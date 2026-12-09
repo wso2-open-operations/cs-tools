@@ -256,6 +256,10 @@ type AccountService interface {
 	// account's ServiceNow record changes for any reason. Intentional, by
 	// product decision — ServiceNow remains authoritative.
 	UpdateAccountTeams(ctx context.Context, req domain.UpdateAccountTeamsRequest) (domain.AccountDetail, error)
+	// CreateAccount creates an account with no Salesforce record, for the CSM
+	// portal backend acting for a signed-in admin only (a 403 for anyone else).
+	// A ValidationError is returned for a missing or too long name.
+	CreateAccount(ctx context.Context, req domain.CreateAccountRequest) (domain.AccountDetail, error)
 }
 
 // SalesforceEventService handles POST /salesforce/events. Account fetch goes

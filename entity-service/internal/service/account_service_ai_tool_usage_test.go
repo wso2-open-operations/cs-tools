@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -163,5 +164,69 @@ func TestGetAccountByID_AIUseSettingIsInternalOnly(t *testing.T) {
 				t.Fatalf("IsAiUseEnabled = %v, want none", *got.AiUseEnabled)
 			}
 		})
+	}
+}
+
+type createAccountRepo struct {
+	repository.AccountRepository
+	calls     int
+	name      string
+	createdBy string
+}
+
+func (r *createAccountRepo) CreateAccount(_ context.Context, name, createdBy string) (repository.AccountRow, error) {
+	r.calls++
+	r.name, r.createdBy = name, createdBy
+	return repository.AccountRow{ID: healthDetailAccountID, Name: name}, nil
+}
+
+func TestCreateAccount_OnlyFromTheCSMPortalBackendActingForAPerson(t *testing.T) {
+	internal := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}
+	cases := []struct {
+		name      string
+		ctx       context.Context
+		clientID  string
+		wantAllow bool
+	}{
+		{"csm portal backend for a person", aiToolCtx(aiToolCSMPortalClientID, "admin@example.com"), aiToolCSMPortalClientID, true},
+		{"another internal client", aiToolCtx("other-client", "admin@example.com"), aiToolCSMPortalClientID, false},
+		{"csm portal backend with no person", aiToolCtx(aiToolCSMPortalClientID, ""), aiToolCSMPortalClientID, false},
+		{"client id not configured", aiToolCtx(aiToolCSMPortalClientID, "admin@example.com"), "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &createAccountRepo{}
+			svc := WithAIToolUsageAdmin(NewAccountService(repo, internal), tc.clientID)
+			got, err := svc.CreateAccount(tc.ctx, domain.CreateAccountRequest{Name: "  Acme Internal  "})
+			if !tc.wantAllow {
+				var forbidden *apierror.ForbiddenError
+				if !errors.As(err, &forbidden) || repo.calls != 0 {
+					t.Fatalf("err = %v, repo calls = %d, want ForbiddenError and no write", err, repo.calls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CreateAccount: %v", err)
+			}
+			if repo.name != "Acme Internal" || repo.createdBy != "admin@example.com" || got.Name != "Acme Internal" {
+				t.Fatalf("stored name %q by %q, returned %q", repo.name, repo.createdBy, got.Name)
+			}
+		})
+	}
+}
+
+func TestCreateAccount_NameValidation(t *testing.T) {
+	internal := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}
+	repo := &createAccountRepo{}
+	svc := WithAIToolUsageAdmin(NewAccountService(repo, internal), aiToolCSMPortalClientID)
+	ctx := aiToolCtx(aiToolCSMPortalClientID, "admin@example.com")
+	for name, in := range map[string]string{"empty": "", "blank": "   ", "too long": strings.Repeat("a", maxAccountNameLength+1)} {
+		var verr *apierror.ValidationError
+		if _, err := svc.CreateAccount(ctx, domain.CreateAccountRequest{Name: in}); !errors.As(err, &verr) {
+			t.Errorf("%s: err = %v, want ValidationError", name, err)
+		}
+	}
+	if repo.calls != 0 {
+		t.Fatalf("repo was written %d times for an invalid name", repo.calls)
 	}
 }

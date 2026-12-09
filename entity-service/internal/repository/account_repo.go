@@ -109,6 +109,9 @@ type AccountRepository interface {
 	// ValidationError if either non-nil id does not reference an existing
 	// team row, or a NotFoundError if the account does not exist.
 	UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string, aiUseEnabled *bool) (AccountRow, error)
+	// CreateAccount inserts an account that has no Salesforce record: a
+	// generated number and sf_id, createdBy as the creator. Returns the stored row.
+	CreateAccount(ctx context.Context, name, createdBy string) (AccountRow, error)
 	// UpsertFromSalesforce writes one Salesforce Account and records state
 	// in salesforce_ingest_state within the same transaction.
 	UpsertFromSalesforce(ctx context.Context, row domain.SalesforceAccountUpsert, state domain.UpsertSalesforceIngestStateRequest) error
@@ -344,6 +347,27 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 		return AccountRow{}, fmt.Errorf("account updated, but reading it back failed: %w", err)
 	}
 	return row, nil
+}
+
+// createAccountQuery builds the number and sf_id from the new id, so both are
+// unique without a counter. The number is not guaranteed free of a Salesforce
+// one, but the UNIQUE constraint would refuse a clash.
+const createAccountQuery = `
+	WITH new AS (SELECT gen_random_uuid() AS id)
+	INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
+	SELECT id, now(), now(), $1, $1, $2,
+	       'ACCT' || upper(left(replace(id::text, '-', ''), 10)),
+	       $3 || id::text
+	FROM new
+	RETURNING id::text`
+
+// CreateAccount implements AccountRepository.
+func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string) (AccountRow, error) {
+	var id string
+	if err := r.db.QueryRow(ctx, createAccountQuery, createdBy, name, domain.InternalSfIDPrefix).Scan(&id); err != nil {
+		return AccountRow{}, fmt.Errorf("create account: %w", err)
+	}
+	return r.GetAccountByID(ctx, id)
 }
 
 // isUndefinedColumn reports whether err is Postgres' "column does not exist" (42703).

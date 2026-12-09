@@ -714,6 +714,12 @@ type AccountDetail struct {
 	AiUseEnabled *bool `json:"isAiUseEnabled,omitempty"`
 }
 
+// CreateAccountRequest is the body of POST /accounts. Only the name is typed;
+// the number and sf_id are generated.
+type CreateAccountRequest struct {
+	Name string `json:"name"`
+}
+
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
 // data source only). At least one of CreTeamID, SreTeamID or AiUseEnabled
 // must be provided.
@@ -756,6 +762,10 @@ const (
 	SalesforceEntityOpportunity       = "Opportunity"
 	SalesforceEntityProject           = "Project__c"
 	SalesforceSyncActor               = "salesforce-sync"
+	// InternalSfIDPrefix starts the sf_id of every account and project created in
+	// the CSM portal. They have no Salesforce record, so nothing may send them
+	// to Salesforce; this prefix is how the code tells them apart.
+	InternalSfIDPrefix = "CSM_INTERNAL-"
 	// SystemActor is created_by/updated_by for a "user" row created on a
 	// caller's own behalf by the system rather than by a deliberate actor --
 	// see CreateUserRequest.SystemProvisioned.

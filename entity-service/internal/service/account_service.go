@@ -30,6 +30,9 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
+// maxAccountNameLength matches account.name VARCHAR(255).
+const maxAccountNameLength = 255
+
 type accountService struct {
 	repo repository.AccountRepository
 	// access decides who may see the account's ARR. Nil means nobody does.
@@ -94,20 +97,42 @@ func WithAIToolUsageAdmin(svc AccountService, csmPortalBackendClientID string) A
 // requireAIToolAdminCaller admits only the CSM portal backend acting for a
 // signed-in internal person to change the AI tool setting.
 func (s *accountService) requireAIToolAdminCaller(ctx context.Context) error {
+	return s.requireCSMPortalAdminCaller(ctx, "the AI tool setting")
+}
+
+// requireCSMPortalAdminCaller admits only the CSM portal backend acting for a
+// signed-in internal person; what names the action in the refusals.
+func (s *accountService) requireCSMPortalAdminCaller(ctx context.Context, what string) error {
 	if s.access == nil {
-		return &apierror.ForbiddenError{Msg: "the AI tool setting is only available to internal staff"}
+		return &apierror.ForbiddenError{Msg: what + " is only available to internal staff"}
 	}
-	if err := RequireInternalCaller(ctx, s.access, "the AI tool setting is only available to internal staff"); err != nil {
+	if err := RequireInternalCaller(ctx, s.access, what+" is only available to internal staff"); err != nil {
 		return err
 	}
 	id := auth.IdentityFromContext(ctx)
 	if id.UserEmail == "" {
-		return &apierror.ForbiddenError{Msg: "the AI tool setting needs a user token, not a service credential"}
+		return &apierror.ForbiddenError{Msg: what + " needs a user token, not a service credential"}
 	}
 	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
-		return &apierror.ForbiddenError{Msg: "the AI tool setting can only be changed through the CSM Portal"}
+		return &apierror.ForbiddenError{Msg: what + " can only be changed through the CSM Portal"}
 	}
 	return nil
+}
+
+// CreateAccount implements AccountService.
+func (s *accountService) CreateAccount(ctx context.Context, req domain.CreateAccountRequest) (domain.AccountDetail, error) {
+	if err := s.requireCSMPortalAdminCaller(ctx, "creating an account"); err != nil {
+		return domain.AccountDetail{}, err
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > maxAccountNameLength {
+		return domain.AccountDetail{}, &apierror.ValidationError{Msg: fmt.Sprintf("name is required and at most %d characters", maxAccountNameLength)}
+	}
+	row, err := s.repo.CreateAccount(ctx, name, auth.IdentityFromContext(ctx).UserEmail)
+	if err != nil {
+		return domain.AccountDetail{}, err
+	}
+	return accountRowToDetail(row), nil
 }
 
 // SearchAccounts implements AccountService.

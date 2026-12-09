@@ -4989,6 +4989,47 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /accounts:
+    post:
+      summary: Create an account that has no Salesforce record.
+      description: |
+        Only the CSM portal backend (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in
+        internal person may call it; whether that person is an admin is the portal backend's
+        own check. The `number` (`ACCT` plus ten characters) and the `sf_id`
+        (`CSM_INTERNAL-` plus the id) are generated, and `createdBy` is the caller's email.
+      operationId: createAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountRequest'
+      responses:
+        "201":
+          description: Account created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDetail'
+        "400":
+          description: The name is missing or longer than 255 characters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller is not the CSM portal backend acting for an internal person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /accounts/search:
     post:
       summary: >-
@@ -27167,6 +27208,13 @@ components:
             $ref: '#/components/schemas/ProductUpdateEntry'
           description: The deployed product's update-history array as it stands after the write.
 
+    CreateAccountRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
     UpdateAccountTeamsRequest:
       type: object
       description: |
