@@ -45,7 +45,7 @@ specific reason (as here) to also hide it.
 chip, `EditProjectClosureStateDialog.tsx`) is a third such exception, gated on
 `usePortalAccess().canUpdateProjectClosureState` — `admin` or the `project_state_manager` role (which
 grants nothing else and no read access, so it is left out of the roles that let someone into the
-portal). The backend genuinely enforces it too: `PATCH /projects/{id}` narrows its `closureState` field to
+portal), and so is the "Exclude this project from automatic closure" switch (`canUpdateProjectSuspensionOverride`, same two roles). The backend genuinely enforces both too: `PATCH /projects/{id}` narrows its `closureState` and `suspensionProcessOverridden` fields to
 `PermManageProjectClosureState` in-handler while every other field on the same route stays at the ordinary write
 permission (see `apps/csm-portal/backend`'s own `CLAUDE.md`, "PATCH /projects/{id}: closureState
 requires PermManageProjectClosureState") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
