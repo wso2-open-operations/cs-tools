@@ -27,6 +27,7 @@ vi.mock("@api/backend/client", async (orig) => ({
 }));
 vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
 
+import { BackendApiError } from "@api/backend/client";
 import StopCallAlertsPage from "./StopCallAlertsPage";
 
 function renderAt(url: string) {
@@ -63,7 +64,7 @@ describe("StopCallAlertsPage", () => {
         reason: "done now",
       }),
     );
-    expect(await screen.findByText(/Call alerts stopped\. The calls end within a minute\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Stop request sent\./)).toBeInTheDocument();
   });
 
   it("decodes a URL-encoded git issue id", async () => {
@@ -73,11 +74,41 @@ describe("StopCallAlertsPage", () => {
     expect(screen.getByRole("combobox", { name: /type/i })).toHaveTextContent("SME Git issue");
   });
 
-  it("hides the form and explains who may stop calls when canStop is false", async () => {
+  it("explains who may stop calls and keeps Stop calls disabled when canStop is false", async () => {
     api.get.mockResolvedValue({ canStop: false });
     renderAt("/operations/call-alerts/stop?id=x&type=case");
     expect(await screen.findByText(/only CRE, SRE and SME rota admins/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/reason/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Stop calls" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /type/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeDisabled();
+  });
+
+  it("keeps the type selector after a denial for the selected type, so the type can be switched back", async () => {
+    api.get.mockImplementation(async (path: string) => ({ canStop: path.includes("targetType=case") }));
+    renderAt("/operations/call-alerts/stop?id=x&type=incident");
+    expect(await screen.findByText(/only CRE, SRE and SME rota admins/i)).toBeInTheDocument();
+    const select = screen.getByRole("combobox", { name: /type/i });
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeDisabled();
+    fireEvent.mouseDown(select);
+    fireEvent.click(await screen.findByRole("option", { name: "Case" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled());
+    expect(screen.queryByText(/only CRE, SRE and SME rota admins/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a retryable error, not the denial, when the permission check fails", async () => {
+    api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
+    api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
+    api.get.mockResolvedValue({ canStop: true });
+    const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/operations/call-alerts/stop?id=x&type=case"]}>
+          <StopCallAlertsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("We couldn't check whether you may stop call alerts.")).toBeInTheDocument();
+    expect(screen.queryByText(/only CRE, SRE and SME rota admins/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText(/reason/i)).toBeInTheDocument();
   });
 });

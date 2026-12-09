@@ -790,6 +790,12 @@ func (p *Pager) step(ctx context.Context, id string) {
 		}
 	}
 	if !p.now().Before(l.OpenedOn.Add(time.Duration(l.Times[l.Round]) * time.Second)) {
+		// The checks above take time: a stop that landed meanwhile ends the
+		// calls before this round rings.
+		if why, err := p.rdb.Get(ctx, stopPrefix+id).Result(); err == nil {
+			p.finish(ctx, l, why)
+			return
+		}
 		round := l.Round + 1
 		// Marked placed before anyone is rung: if the result below cannot
 		// be stored, the schedule resumes at the next round, not this one.

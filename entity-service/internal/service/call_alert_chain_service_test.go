@@ -253,3 +253,52 @@ func TestCallAlertChain_ListValidates(t *testing.T) {
 		t.Errorf("empty list = %+v, %v", got, err)
 	}
 }
+
+// Two chains for one record and ladder can start within one second (two quick
+// severity changes): the id carries milliseconds, so each keeps its own row.
+// An id in whole seconds, from a sender not updated yet, is still accepted.
+func TestCallAlertChain_IDCarriesMilliseconds(t *testing.T) {
+	svc, repo := chainFixture()
+	msID := func(r domain.CallAlertChainReport) string {
+		return r.Ladder + ":" + r.TargetType + ":" + r.TargetID + ":" + strconv.FormatInt(r.StartedAt.UnixMilli(), 10)
+	}
+	a, b := validChainReport(), validChainReport()
+	a.StartedAt = chainStart.Add(100 * time.Millisecond)
+	b.StartedAt = chainStart.Add(800 * time.Millisecond)
+	for _, r := range []domain.CallAlertChainReport{a, b} {
+		if err := svc.Put(serviceCaller(), msID(r), r); err != nil {
+			t.Fatalf("id in milliseconds refused: %v", err)
+		}
+	}
+	if repo.upserts[0].ChainID == repo.upserts[1].ChainID {
+		t.Errorf("two chains started within one second share the id %q", repo.upserts[0].ChainID)
+	}
+	if err := svc.Put(serviceCaller(), chainIDOf(a), a); err != nil {
+		t.Errorf("id in seconds refused: %v", err)
+	}
+	if err := svc.Put(serviceCaller(), msID(b), a); err == nil {
+		t.Error("an id naming another start was accepted")
+	}
+}
+
+// A level with many people (17 people, 3 attempts each) is a valid plan, and
+// its snapshot is accepted; past the bound the sender trims the level itself.
+func TestCallAlertChain_LargeLevelIsAccepted(t *testing.T) {
+	svc, _ := chainFixture()
+	level := func(n int) []domain.CallAlertChainCall {
+		calls := make([]domain.CallAlertChainCall, n)
+		for i := range calls {
+			calls[i] = domain.CallAlertChainCall{Name: "Person " + strconv.Itoa(i/3), Attempt: i%3 + 1, At: chainStart, Outcome: "scheduled"}
+		}
+		return calls
+	}
+	r := validChainReport()
+	r.Levels[0].Calls = level(51)
+	if err := svc.Put(serviceCaller(), chainIDOf(r), r); err != nil {
+		t.Errorf("51 calls on a level refused: %v", err)
+	}
+	r.Levels[0].Calls = level(callAlertChainMaxCalls + 1)
+	if err := svc.Put(serviceCaller(), chainIDOf(r), r); err == nil {
+		t.Errorf("%d calls on a level accepted", callAlertChainMaxCalls+1)
+	}
+}

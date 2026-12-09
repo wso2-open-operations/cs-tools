@@ -120,3 +120,19 @@ func TestRedisStore_StopMark(t *testing.T) {
 		t.Fatal("the stop mark must expire")
 	}
 }
+
+// The stop mark outlives the longest wait between levels: a next level
+// scheduled by a level in flight at the stop is still dropped when it comes due.
+func TestStopMark_OutlivesTheLongestLevelWait(t *testing.T) {
+	ctx := context.Background()
+	mr := miniredis.RunT(t)
+	s := NewRedisStore(redis.NewClient(&redis.Options{Addr: mr.Addr()}))
+	at := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	if err := s.MarkRuleStopped(ctx, "sre", at); err != nil {
+		t.Fatal(err)
+	}
+	mr.FastForward(maxLevelWait + leaseTTL)
+	if _, ok, err := s.RuleStoppedAt(ctx, "sre"); err != nil || !ok {
+		t.Fatalf("stop mark gone after the longest wait (ok %v, err %v)", ok, err)
+	}
+}

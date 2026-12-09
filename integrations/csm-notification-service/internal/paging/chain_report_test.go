@@ -77,7 +77,8 @@ func TestChainReport_RunningSnapshot(t *testing.T) {
 	now := at.Add(12 * time.Minute)
 	r := chainReportOf(LadderSRE, reportPlan(at), chainRunning, "", nil, now)
 
-	if r.ChainID != "SRE:incident:6f1c2a9e-1b2c-4d5e-8f90-1234567890ab:"+itoa(at.Unix()) {
+	// Milliseconds, so two chains started within one second keep their own ids.
+	if r.ChainID != "SRE:incident:6f1c2a9e-1b2c-4d5e-8f90-1234567890ab:"+itoa(at.UnixMilli()) {
 		t.Errorf("chain id = %q", r.ChainID)
 	}
 	if r.TargetType != "incident" || r.Ladder != "SRE" || r.Status != "running" || r.Reference != "INC-1016" || r.Priority != "P2" {
@@ -321,3 +322,54 @@ func TestChainReporter_FullQueueDropsWithoutBlocking(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// Two chains for one record started within the same second get two ids.
+func TestChainReport_IDsOfChainsWithinOneSecondDiffer(t *testing.T) {
+	at := time.Date(2026, 12, 9, 8, 0, 0, 100_000_000, time.UTC)
+	a := chainReportOf(LadderSRE, reportPlan(at), chainRunning, "", nil, at)
+	b := chainReportOf(LadderSRE, reportPlan(at.Add(700*time.Millisecond)), chainRunning, "", nil, at)
+	if a.ChainID == b.ChainID {
+		t.Errorf("both chains are %q", a.ChainID)
+	}
+}
+
+// A level with more planned calls than entity-service keeps is cut to the
+// bound and says so, rather than the whole snapshot being refused.
+func TestChainReport_LargeLevelIsTrimmedAndSaysSo(t *testing.T) {
+	at := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	st := reportPlan(at)
+	st.Plan.Calls, st.Plan.Issues, st.Placed, st.Failed = nil, nil, nil, nil
+	for i := 0; i < chainReportMaxCalls+5; i++ {
+		st.Plan.Calls = append(st.Plan.Calls, PlannedCall{Level: Level0, Ordinal: i%3 + 1, At: at,
+			Recipient: Recipient{Name: "Person " + itoa(int64(i/3))}})
+	}
+	r := chainReportOf(LadderSRE, st, chainRunning, "", nil, at)
+	lv := r.Levels[0]
+	if len(lv.Calls) != chainReportMaxCalls {
+		t.Errorf("calls = %d, want %d", len(lv.Calls), chainReportMaxCalls)
+	}
+	if len(lv.Issues) != 1 || lv.Issues[0] != "MORE_CALLS_NOT_SHOWN" {
+		t.Errorf("issues = %v, want MORE_CALLS_NOT_SHOWN", lv.Issues)
+	}
+	small := chainReportOf(LadderSRE, reportPlan(at), chainRunning, "", nil, at)
+	for _, l := range small.Levels {
+		for _, is := range l.Issues {
+			if is == "MORE_CALLS_NOT_SHOWN" {
+				t.Errorf("a small level says calls were left out: %+v", l)
+			}
+		}
+	}
+}
+
+// With CALL_SENDING_ENABLED=false nobody is contacted: the snapshot says the
+// chain is log only, so the tab reads its steps as logged, not called.
+func TestEngine_SendingDisabledReportsLogOnly(t *testing.T) {
+	store := newMemStore()
+	e := testEngine(store, &fakeCaller{}, &fakeNotes{}, EngineConfig{CallSendingEnabled: false})
+	reports := &fakeChainReports{}
+	e.WithChainReporter(reports)
+	handle(t, e, createdEvent(t, "CRITICAL", testClock))
+	if got := reports.last(t); got.Channel != string(ChannelLog) {
+		t.Errorf("channel = %q, want log", got.Channel)
+	}
+}

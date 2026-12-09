@@ -16,6 +16,7 @@
 
 import { sendCommentWithAttachments } from "@features/csm-cases/utils/sendCommentWithAttachments";
 import CallAlertsTab from "@features/csm-operations/components/CallAlertsTab";
+import CallAlertsPermissionError from "@features/csm-operations/components/CallAlertsPermissionError";
 import { useCallAlertStopPermission } from "@features/csm-operations/api/useCallAlertStops";
 import { Box, Button, Card, Chip, Skeleton, Tab, Tabs, Tooltip, Typography } from "@wso2/oxygen-ui";
 import {
@@ -336,12 +337,13 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     "activities",
   );
   // The Call alerts tab is for the people who may stop calls. While the answer
-  // loads a `?tab=call-alerts` link selects nothing; once it is "no" (or fails)
+  // loads a `?tab=call-alerts` link selects nothing; once it is "no"
   // the page falls back to Activities.
   const callAlertPermission = useCallAlertStopPermission("incident");
   const canSeeCallAlerts = callAlertPermission.data === true;
-  const callAlertsRefused =
-    callAlertPermission.isError || (callAlertPermission.isSuccess && !canSeeCallAlerts);
+  // A failed check (after its retries) is not a "no": the tab stays, with a retry.
+  const callAlertsCheckFailed = callAlertPermission.isError;
+  const callAlertsRefused = !callAlertsCheckFailed && callAlertPermission.isSuccess && !canSeeCallAlerts;
   useEffect(() => {
     if (activeTab === "call-alerts" && callAlertsRefused) setActiveTab("activities");
   }, [activeTab, callAlertsRefused, setActiveTab]);
@@ -1016,12 +1018,12 @@ export default function CsmIncidentDetailPage(): JSX.Element {
 
       <Box className="csm-print-hide" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tabs
-          value={activeTab === "call-alerts" && !canSeeCallAlerts ? false : activeTab}
+          value={activeTab === "call-alerts" && !canSeeCallAlerts && !callAlertsCheckFailed ? false : activeTab}
           onChange={(_, v) => setActiveTab(v as IncidentTabId)}
           variant="scrollable"
           scrollButtons="auto"
         >
-          {TAB_DEFS.filter((t) => t.id !== "call-alerts" || canSeeCallAlerts).map((t) => {
+          {TAB_DEFS.filter((t) => t.id !== "call-alerts" || canSeeCallAlerts || callAlertsCheckFailed).map((t) => {
             const count =
               t.id === "watchers"
                 ? watchList.length
@@ -1252,7 +1254,10 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       )}
 
       {activeTab === "call-alerts" && canSeeCallAlerts && incident.id && (
-        <CallAlertsTab targetType="incident" targetId={incident.id} noun="incident" />
+        <CallAlertsTab key={incident.id} targetType="incident" targetId={incident.id} noun="incident" />
+      )}
+      {activeTab === "call-alerts" && callAlertsCheckFailed && !canSeeCallAlerts && (
+        <CallAlertsPermissionError onRetry={() => void callAlertPermission.refetch()} />
       )}
 
       {activeTab === "watchers" && (

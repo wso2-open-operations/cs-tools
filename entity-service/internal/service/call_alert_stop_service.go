@@ -65,6 +65,9 @@ func NewCallAlertStopService(paging repository.PagingChainRepository, stops repo
 // callAlertStopReasonMax bounds the reason; it is shown on a Chat card.
 const callAlertStopReasonMax = 500
 
+// callAlertStopTargetMax is call_alert_stop.target_id's length.
+const callAlertStopTargetMax = 300
+
 // gitIssueTarget is owner/repo#number, as the SME Git issue calls key it.
 var gitIssueTarget = regexp.MustCompile(`^[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]{0,9}$`)
 
@@ -202,7 +205,8 @@ func normalizeStopTarget(targetType, targetID string) (string, error) {
 		return strings.ToLower(id), nil
 	case events.StopTargetGitIssue:
 		id = strings.ToLower(id)
-		if !gitIssueTarget.MatchString(id) {
+		// call_alert_stop.target_id is VARCHAR(300); the pattern is ASCII only.
+		if len(id) > callAlertStopTargetMax || !gitIssueTarget.MatchString(id) {
 			return "", &apierror.ValidationError{Msg: "targetId must be a Git issue as owner/repository#number"}
 		}
 		return id, nil

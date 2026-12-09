@@ -47,9 +47,10 @@ export const callAlertStopPermissionKey = ["call-alert-stops", "permission"] as 
  * Whether the caller may stop the call alerts of `targetType` (any target when
  * left out). The backend decides per kind: a case's calls are CRE's (a CRE rota
  * admin), an incident's SRE's (an SRE rota admin), and the portal admin and the
- * CRE and CS heads may stop any. The answer is only used to decide whether to
- * offer the action (the backend enforces it), so any failure reads as "no". A
- * 401/403 is not retried.
+ * CRE and CS heads may stop any. A 2xx answer gives its `canStop`; a 401/403 is
+ * a definite `false`. Any other failure (500, network) throws, so the query
+ * retries once and an outage is never cached as a "no"; callers show a
+ * retryable error for `isError`.
  */
 export function useCallAlertStopPermission(targetType?: CallAlertTargetType): UseQueryResult<boolean, Error> {
   const api = useBackendApi();
@@ -63,14 +64,11 @@ export function useCallAlertStopPermission(targetType?: CallAlertTargetType): Us
         const res = await api.get<{ canStop: boolean }>(path);
         return res?.canStop === true;
       } catch (err) {
-        if (err instanceof BackendApiError && (err.status === 401 || err.status === 403)) {
-          throw err;
-        }
-        return false;
+        if (err instanceof BackendApiError && (err.status === 401 || err.status === 403)) return false;
+        throw err;
       }
     },
-    retry: (count, err) =>
-      !(err instanceof BackendApiError && (err.status === 401 || err.status === 403)) && count < 1,
+    retry: 1,
     staleTime: 5 * 60 * 1000,
   });
 }

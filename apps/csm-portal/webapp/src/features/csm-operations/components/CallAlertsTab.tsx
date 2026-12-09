@@ -220,6 +220,8 @@ export default function CallAlertsTab({ targetType, targetId, noun }: CallAlerts
 
   const [latest, ...earlier] = chains;
   const running = latest.status === "running";
+  // Two ladders (CRE and SRE) can ring for one record, and a finished chain can be listed first.
+  const anyRunning = chains.some((c) => c.status === "running");
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <Card
@@ -233,7 +235,7 @@ export default function CallAlertsTab({ targetType, targetId, noun }: CallAlerts
             {chainContext(latest)}
           </Typography>
           <Box sx={{ flexGrow: 1 }} />
-          {running && (
+          {anyRunning && (
             <Button
               variant="outlined"
               color="error"

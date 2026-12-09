@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -54,8 +55,10 @@ func NewCallAlertChainService(paging repository.PagingChainRepository, chains re
 
 // Bounds on a snapshot. A chain has at most five levels; these leave room.
 const (
-	callAlertChainMaxLevels   = 10
-	callAlertChainMaxCalls    = 50
+	callAlertChainMaxLevels = 10
+	// A level can plan many calls (17 people, 3 attempts each is 51); the
+	// sender trims a level past this and says so with MORE_CALLS_NOT_SHOWN.
+	callAlertChainMaxCalls    = 200
 	callAlertChainMaxIssues   = 50
 	callAlertChainListLimit   = 10
 	callAlertChainNameMax     = 200
@@ -65,7 +68,7 @@ const (
 )
 
 var (
-	chainIDPattern    = regexp.MustCompile(`^(CRE|SRE):(case|incident):[0-9a-f-]{36}:[0-9]{1,12}$`)
+	chainIDPattern    = regexp.MustCompile(`^(CRE|SRE):(case|incident):[0-9a-f-]{36}:[0-9]{1,13}$`)
 	chainLevelPattern = regexp.MustCompile(`^L[0-9]$`)
 	chainIssuePattern = regexp.MustCompile(`^[A-Z_]{1,40}$`)
 	chainStatuses     = map[string]bool{"running": true, "acknowledged": true, "stopped": true, "ended": true, "finished": true}
@@ -116,9 +119,13 @@ func validateChainReport(chainID string, r *domain.CallAlertChainReport) error {
 	if r.StartedAt.IsZero() || r.ReportedAt.IsZero() {
 		return bad("startedAt and reportedAt are required")
 	}
-	want := fmt.Sprintf("%s:%s:%s:%d", r.Ladder, r.TargetType, r.TargetID, r.StartedAt.Unix())
-	if !chainIDPattern.MatchString(chainID) || chainID != want {
-		return bad("the chain id must be <ladder>:<targetType>:<targetId>:<startedAt as Unix seconds>")
+	// The start is in milliseconds, so two chains started within one second
+	// keep their own rows; whole seconds are still taken from an older sender.
+	prefix := fmt.Sprintf("%s:%s:%s:", r.Ladder, r.TargetType, r.TargetID)
+	if !chainIDPattern.MatchString(chainID) ||
+		(chainID != prefix+strconv.FormatInt(r.StartedAt.UnixMilli(), 10) &&
+			chainID != prefix+strconv.FormatInt(r.StartedAt.Unix(), 10)) {
+		return bad("the chain id must be <ladder>:<targetType>:<targetId>:<startedAt as Unix milliseconds>")
 	}
 	if !chainStatuses[r.Status] {
 		return bad("status must be running, acknowledged, stopped, ended or finished")

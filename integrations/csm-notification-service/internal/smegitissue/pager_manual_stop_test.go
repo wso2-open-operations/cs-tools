@@ -98,3 +98,40 @@ func TestChatScenario_RoundCardLinksToTheStopPage(t *testing.T) {
 		t.Fatalf("round cards = %+v", chat.rounds)
 	}
 }
+
+// stoppingChecker stops the issue's calls while GitHub is being checked.
+type stoppingChecker struct {
+	p     *Pager
+	id    string
+	clk   *clock
+	after time.Time
+}
+
+func (c *stoppingChecker) Check(ctx context.Context, _ string, _ int, _ time.Time) (IssueStatus, error) {
+	if c.p != nil && !c.clk.now().Before(c.after) {
+		_ = c.p.Stop(ctx, c.id, "stopped during the check")
+		c.p = nil
+	}
+	return IssueStatus{}, nil
+}
+
+// A stop that lands while GitHub is being checked ends the calls before the
+// round is placed: nobody is rung after it.
+func TestScenario_StopDuringTheCheckRingsNobody(t *testing.T) {
+	ctx := context.Background()
+	checker := &stoppingChecker{}
+	p, ent, call, clk := setup(t, checker)
+	ev := p0("Product B")
+	if err := p.HandleOpened(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	// The stop lands in the check made when the first round is due.
+	checker.p, checker.id, checker.clk, checker.after = p, ladderID(ev.Repository, ev.IssueNumber), clk, opened.Add(10*time.Minute)
+	advance(t, p, clk, 11*time.Minute)
+	if call.calls != 0 {
+		t.Fatalf("calls = %d, want none after a stop during the check", call.calls)
+	}
+	if got := lastNote(t, ent); !strings.Contains(got, "stopped during the check") {
+		t.Errorf("summary = %q", got)
+	}
+}

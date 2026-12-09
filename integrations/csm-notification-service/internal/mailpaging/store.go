@@ -39,9 +39,10 @@ const (
 	// (paging.stop_requested); the value is the stop's Unix time. A step of a
 	// ladder started at or before it is dropped when it comes due.
 	stoppedKeyPrefix = "mailpage:stopped:"
-	// stoppedTTL outlives a step leased at the moment of the stop (leaseTTL)
-	// with room to spare; the pending steps are removed at once anyway.
-	stoppedTTL = 10 * time.Minute
+	// stoppedTTL outlives a next level that a level in flight at the stop
+	// schedules after it (up to maxLevelWait later, then leased for
+	// leaseTTL), with room to spare; the pending steps are removed at once.
+	stoppedTTL = 2 * time.Hour
 )
 
 // Store is the Redis state behind the ladder. Every call touches exactly one

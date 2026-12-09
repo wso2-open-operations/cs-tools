@@ -164,6 +164,7 @@ import CaseMetaBand from "@features/csm-cases/components/CaseMetaBand";
 import RefreshButton from "@components/RefreshButton";
 import ExportPdfButton from "@components/ExportPdfButton";
 import CallAlertsTab from "@features/csm-operations/components/CallAlertsTab";
+import CallAlertsPermissionError from "@features/csm-operations/components/CallAlertsPermissionError";
 import { useCallAlertStopPermission } from "@features/csm-operations/api/useCallAlertStops";
 import {
   AttachmentsWidget,
@@ -804,8 +805,9 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // the "force to Activities" effect below falls back.
   const callAlertPermission = useCallAlertStopPermission("case");
   const canSeeCallAlerts = callAlertPermission.data === true;
-  const callAlertsRefused =
-    callAlertPermission.isError || (callAlertPermission.isSuccess && !canSeeCallAlerts);
+  // A failed check (after its retries) is not a "no": the tab stays, with a retry.
+  const callAlertsCheckFailed = callAlertPermission.isError;
+  const callAlertsRefused = !callAlertsCheckFailed && callAlertPermission.isSuccess && !canSeeCallAlerts;
   // Permalink fragment (`/cases/:id#<entry-id>`), consumed by the scroll and
   // highlight effect further down. Hoisted up here because two render-time
   // state adjustments below both need it: the per-case reset and the
@@ -2838,7 +2840,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
 
       <Box className="csm-print-hide" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tabs
-          value={activeTab === "call-alerts" && !canSeeCallAlerts ? false : activeTab}
+          value={activeTab === "call-alerts" && !canSeeCallAlerts && !callAlertsCheckFailed ? false : activeTab}
           onChange={(_, v) => setActiveTab(v as CaseTabId)}
           variant="scrollable"
           scrollButtons="auto"
@@ -2848,7 +2850,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
               !t.hidden &&
               (t.id !== "time" || canUseTimeCardsAndUpdates) &&
               (t.id !== "sla" || canViewSlaTab) &&
-              (t.id !== "call-alerts" || canSeeCallAlerts) &&
+              (t.id !== "call-alerts" || canSeeCallAlerts || callAlertsCheckFailed) &&
               (!isAnnouncement ||
                 (t.id !== "related" &&
                   t.id !== "watchers" &&
@@ -3439,7 +3441,10 @@ export default function CsmCaseDetailPage(): JSX.Element {
       )}
 
       {activeTab === "call-alerts" && canSeeCallAlerts && !isAnnouncement && c.id && (
-        <CallAlertsTab targetType="case" targetId={c.id} noun="case" />
+        <CallAlertsTab key={c.id} targetType="case" targetId={c.id} noun="case" />
+      )}
+      {activeTab === "call-alerts" && callAlertsCheckFailed && !canSeeCallAlerts && !isAnnouncement && (
+        <CallAlertsPermissionError onRetry={() => void callAlertPermission.refetch()} />
       )}
 
       {activeTab === "call-requests" && caseId && (

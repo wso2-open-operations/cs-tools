@@ -81,7 +81,7 @@ describe("StopCallAlertsDialog", () => {
       targetId: ID,
       reason: "Customer confirmed fixed",
     });
-    expect(showSuccess).toHaveBeenCalledWith("Call alerts stopped");
+    expect(showSuccess).toHaveBeenCalledWith("Stop request sent.");
   });
 
   it("shows the backend's message and stays open on failure", async () => {
@@ -121,9 +121,47 @@ describe("useCallAlertStopPermission", () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission"));
   });
 
-  it("reads a failed check as no", async () => {
-    api.get.mockRejectedValue(new BackendApiError(500, "boom", undefined));
+  it("reads a 403 as a definite no", async () => {
+    api.get.mockRejectedValue(new BackendApiError(403, "nope", undefined));
     wrap(<Probe targetType="case" />);
     expect(await screen.findByText("false")).toBeInTheDocument();
+  });
+
+  it("reads a 401 as a definite no", async () => {
+    api.get.mockRejectedValue(new BackendApiError(401, "nope", undefined));
+    wrap(<Probe targetType="case" />);
+    expect(await screen.findByText("false")).toBeInTheDocument();
+  });
+
+  it("does not turn an outage into a cached no: it errors, so the query's retry runs", async () => {
+    api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
+    api.get.mockResolvedValue({ canStop: true });
+    const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+    function ErrProbe() {
+      const { data, isError, isSuccess } = useCallAlertStopPermission("case");
+      return <div data-testid="answer">{isError ? "error" : isSuccess ? String(data) : "loading"}</div>;
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <ErrProbe />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("true")).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("is an error (not false) once the retries are used up", async () => {
+    api.get.mockRejectedValue(new BackendApiError(500, "boom", undefined));
+    const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+    function ErrProbe() {
+      const { data, isError } = useCallAlertStopPermission("case");
+      return <div data-testid="answer">{isError ? "error" : String(data)}</div>;
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <ErrProbe />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("error")).toBeInTheDocument();
   });
 });

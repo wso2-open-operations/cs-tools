@@ -593,7 +593,7 @@ reason}` → 202 with the saved stop). The CSM portal backend proxies both.
   naming who may). No team lead of any family: a stop silences the calls for everyone. The caller must
   be internal with an email (403 otherwise). An unknown `targetType` on the permission read is a 400.
 - **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
-  `owner/repo#n` (lower-cased, the SME pager's schedule id), `mail_alert` a rule name (trimmed, at most
+  `owner/repo#n` (lower-cased, the SME pager's schedule id, at most 300 characters: the column), `mail_alert` a rule name (trimmed, at most
   200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
   is a 400 before anything is saved.
 - **Order**: the row is saved in `call_alert_stop` (migration 0325: target, reason, requester email,
@@ -617,10 +617,12 @@ case and incident call chain for the portal's Call alerts tab. csm-notification-
 `CLAUDE.md`, "Reporting call chains to entity-service"); the live state stays in its Redis.
 
 - `PUT /call-alert-chains/{chainId}` (`serviceOnly`, and an internal caller with no user token): 204. The id
-  is `<CRE|SRE>:<case|incident>:<targetId>:<started unix>` and must match the body. `validateChainReport`
+  is `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>` and must match the body (Unix seconds
+  still accepted from an older sender; milliseconds keep two chains started within one second apart). `validateChainReport`
   bounds everything (levels `L0`-`L9`, issue codes `^[A-Z_]{1,40}$`, known outcomes and statuses, names
-  required and never holding `@`), so a bad report is a 400 and nothing is stored.
-- **Upsert** (`call_alert_chain_repo.go`, one transaction): only a `running` row takes an update, and only from
+  required and never holding `@`, at most 200 calls a level), so a bad report is a 400 and nothing is stored.
+- **Upsert** (`call_alert_chain_repo.go`, one transaction, under an advisory lock on target and ladder so two
+  processes reporting at once cannot both leave a chain running): only a `running` row takes an update, and only from
   a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain. Then
   any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start).
 - `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
@@ -628,7 +630,7 @@ case and incident call chain for the portal's Call alerts tab. csm-notification-
   CRE rota admin, an incident's for an SRE rota admin, both for the portal admin and the heads; anyone
   else 403.
 - Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
-- Tests: `call_alert_chain_service_test.go`.
+- Tests: `call_alert_chain_service_test.go`; the lock in `call_alert_chain_repo_integration_test.go` (real Postgres).
 
 ## Service request events (`sr.*`)
 

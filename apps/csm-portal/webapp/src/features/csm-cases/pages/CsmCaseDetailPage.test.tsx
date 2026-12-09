@@ -16,7 +16,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEffect, type JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
 import {
   MemoryRouter,
   Route,
@@ -57,8 +57,9 @@ vi.mock("@api/backend/client", () => ({
 // Who may see the Call alerts tab: the same answer as "may stop this kind of
 // record's calls" (askedFor records the kind asked about). The tab itself has
 // its own tests (CallAlertsTab.test.tsx); here it is a probe.
-const { callAlertPermission, askedFor } = vi.hoisted(() => ({
-  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false },
+const { callAlertPermission, askedFor, probeMounts } = vi.hoisted(() => ({
+  probeMounts: { n: 0 },
+  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false, refetch: vi.fn() },
   askedFor: [] as (string | undefined)[],
 }));
 vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
@@ -69,9 +70,11 @@ vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
   },
 }));
 vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
-  default: ({ targetType, targetId }: { targetType: string; targetId: string }) => (
-    <div data-testid="call-alerts-tab-probe">{`${targetType}:${targetId}`}</div>
-  ),
+  default: function Probe({ targetType, targetId }: { targetType: string; targetId: string }) {
+    // The mount number shows when the tab was remounted (its open dialog would close with it).
+    const [mount] = useState(() => ++probeMounts.n);
+    return <div data-testid="call-alerts-tab-probe" data-mount={mount}>{`${targetType}:${targetId}`}</div>;
+  },
 }));
 
 const navigateMock = vi.fn();
@@ -1088,6 +1091,7 @@ describe("CsmCaseDetailPage — Call alerts tab", () => {
     callAlertPermission.data = false;
     callAlertPermission.isSuccess = true;
     callAlertPermission.isError = false;
+    callAlertPermission.refetch.mockReset();
     askedFor.length = 0;
   });
 
@@ -1123,6 +1127,30 @@ describe("CsmCaseDetailPage — Call alerts tab", () => {
     expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { selected: true })).not.toBeInTheDocument();
     expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+  });
+
+  it("when the permission check errors: shows the tab with a retryable error, keeps the ?tab link, fetches no chains", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    callAlertPermission.isError = true;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("We couldn't check whether you may see call alerts.")).toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(callAlertPermission.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("remounts the Call alerts tab when the page moves to another case", async () => {
+    callAlertPermission.data = true;
+    renderPageAtCaseId("/cases/case-1?tab=call-alerts");
+    const first = screen.getByTestId("call-alerts-tab-probe");
+    expect(first).toHaveTextContent("case:case-1");
+    const mount = first.getAttribute("data-mount");
+    act(() => navigateMock("/cases/case-2?tab=call-alerts"));
+    await waitFor(() => expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("case:case-2"));
+    expect(screen.getByTestId("call-alerts-tab-probe").getAttribute("data-mount")).not.toBe(mount);
   });
 
   it("is not offered on an announcement", () => {

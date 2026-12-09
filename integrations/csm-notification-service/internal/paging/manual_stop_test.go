@@ -200,3 +200,18 @@ func TestManualStop_StopLink(t *testing.T) {
 		t.Fatalf("links without StopLink gave %q", got)
 	}
 }
+
+// A stop delivered late (from the dead-letter topic, say) names a chain that
+// already ended: a newer chain started after the stop was asked for keeps
+// running.
+func TestManualStop_LateStopLeavesANewerChainRunning(t *testing.T) {
+	ctx := context.Background()
+	e, store, _ := startedCaseChain(t)
+	rec := record(t, events.TypePagingStopRequested, events.PagingStopRequestedPayload{
+		TargetType: events.StopTargetCase, TargetID: testIncidentID, Reason: "old stop",
+		RequestedBy: "Ana Perera", RequestedAt: testClock.Add(-time.Minute).Format(time.RFC3339)})
+	handle(t, e, rec)
+	if _, found, _ := store.Get(ctx, testIncidentID); !found {
+		t.Fatal("a stop asked for before the chain started stopped it")
+	}
+}

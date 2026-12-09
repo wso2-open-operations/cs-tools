@@ -300,16 +300,20 @@ Only what is running stops; nothing is remembered past it, so a later event star
   `stopped manually: <reason>` the same way). A chain of the other kind under that id is left running. An
   incident stop also closes the incident's SME pages raised up to `requestedAt` (`closeSMEPages`, which
   now takes the reason). The stopped card says "Stopped manually" with the reason
-  (`stoppedWording`), and the case or incident note carries it.
+  (`stoppedWording`), and the case or incident note carries it. A chain that started after
+  `requestedAt` is left running: a late delivery (a retry, the DLQ) must not stop a newer chain.
 - **git_issue** (`smegitissue.Pager.Stop`, through `dispatch.WithGitIssueStops`): sets
   `{smegi}:stop:<id>` (only while the schedule exists, one-key Lua, `stateTTL`); `step` reads it after
-  adopting a case and ends the calls through `finish` (which deletes the marker with the schedule), so
+  adopting a case, and again just before a due round is placed (the GitHub and case checks take time),
+  and ends the calls through `finish` (which deletes the marker with the schedule), so
   the case gets its summary with the reason. A stop takes effect at the next step: within
   `observe.checkEvery` when the stop check is on, else at the next round time; no round rings after it.
 - **mail_alert** (`mailpaging.Engine.StopRule`, through `dispatch.WithMailRuleStops`): marks the rule
-  stopped (`mailpage:stopped:<rule>` = `requestedAt`, 10 minutes) and removes every pending step of the
+  stopped (`mailpage:stopped:<rule>` = `requestedAt`, 2 hours: longer than the longest level wait plus a lease) and removes every pending step of the
   rule whose ladder started (`step.Started`, from `receivedAt`) at or before `requestedAt`. A level in
-  flight checks the mark before scheduling the next one. An alert after the stop starts a new ladder.
+  flight checks the mark before scheduling the next one, and a next level it scheduled anyway is
+  dropped by the mark when it comes due. An alert after the stop starts a new ladder. An alert with no
+  readable `receivedAt` reuses the start of its first level already pending, so a retry adds no second ladder.
 - The dispatcher acknowledges case and incident stops (the engines handle them) and a stop for a flow
   that is off here. A stopper error is returned and retried.
 - **Chat "Stop calls" links**: `PortalLinks.StopLink(type, id)` =
@@ -332,20 +336,26 @@ The live state of a case or incident chain is only in Redis, and this service ha
 - **When**: on every save of a running CRE or SRE chain (start, replace, a level placed, a partial
   acknowledgement), as `finished` before the exhausted chain is deleted, and on a stop (`reportEnded`:
   `stopped` for a manual reason, `acknowledged` for the acknowledgement reasons, `ended` otherwise).
+  A chain whose last rung email ends it (`rung_email.go`) is reported `finished` too.
   Only case and incident chains: SME pages (`Routing.SMETeam`) and the other flows are not reported.
-- **Id**: `<CRE|SRE>:<case|incident>:<targetId>:<started unix>`; entity-service checks it against the body.
+- **Id**: `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>`; entity-service checks it against the
+  body. Milliseconds, so two chains for one record started within one second keep their own rows.
 - **Snapshot**: the levels and their roles as the ladder names them (`Level.LabelIn`, `Level.RoleIn`:
   "L1 Support" on the SRE ladder, "First responders" on the CRE one), each planned call's outcome
   (`scheduled`, `called`, `posted` for a chat-only plan, `failed`, `cancelled` once the chain ended
   before it rang, `held` while the number is not verified), the next call time, and per level the
-  issue codes only (`NO_NUMBER`, ...). **Names only**: an empty name or one holding `@` is "Unnamed";
+  issue codes only (`NO_NUMBER`, ...). A level over 200 calls (entity-service's bound) is cut there and
+  carries `MORE_CALLS_NOT_SHOWN`. With `CALL_SENDING_ENABLED=false` the snapshot's channel is `log`,
+  so the tab reads its steps as logged, not called. **Names only**: an empty name or one holding `@` is "Unnamed";
   never an email or a phone number.
 - **Best effort, in order**: `ChainReporter` queues 256 reports and drops (WARN with the chain id) when
   full, so a slow entity-service never delays a call; one goroutine sends them in order, 3 attempts
   (5 s each), a 4xx other than 429 is not retried. Wired only when the entity client is configured.
   entity-service keeps the newest report and ignores any for a chain that already ended, so a
   dropped or late report never rewinds the tab.
-- **Deploy entity-service (migration 0326) first**: until then every PUT is refused and logged.
+- **Deploy order: this service first, then entity-service (migration 0326).** Until entity-service has
+  the endpoint every PUT is refused and logged and the calls are unaffected, while the other order breaks
+  the manual stop (above: entity-service would publish `paging.stop_requested` that this service refuses).
 - Tests: `paging/chain_report_test.go`.
 
 ### Adding a new event type

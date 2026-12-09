@@ -17013,8 +17013,20 @@ paths:
                 properties:
                   canStop:
                     type: boolean
+        "400":
+          description: "Unknown targetType."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
           content:
             application/json:
               schema:

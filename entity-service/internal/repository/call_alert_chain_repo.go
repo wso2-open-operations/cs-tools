@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -58,6 +59,12 @@ func NewCallAlertChainRepository(db *pgxpool.Pool) CallAlertChainRepository {
 	return &callAlertChainRepository{db: db}
 }
 
+// callAlertChainLockKey is the advisory lock a record's chains on one ladder
+// are written under.
+func callAlertChainLockKey(targetType, targetID, ladder string) string {
+	return "call-alert-chain:" + targetType + ":" + strings.ToLower(targetID) + ":" + ladder
+}
+
 // chainReplacedReason is the end of a chain a newer one took over from.
 const chainReplacedReason = "A new call chain started"
 
@@ -71,6 +78,13 @@ func (r *callAlertChainRepository) Upsert(ctx context.Context, row CallAlertChai
 		endReason = &row.EndReason
 	}
 	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		// One writer per record and ladder at a time: two processes reporting
+		// two chains at once (a rolling restart) would otherwise each miss the
+		// other's uncommitted row, and both would stay running.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+			callAlertChainLockKey(row.TargetType, row.TargetID, row.Ladder)); err != nil {
+			return fmt.Errorf("lock call alert chains: %w", err)
+		}
 		// Only a running chain takes a newer snapshot: the first end it is
 		// told of is kept, and a late, older report never rolls it back.
 		if _, err := tx.Exec(ctx, `

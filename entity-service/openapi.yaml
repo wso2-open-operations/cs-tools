@@ -14206,7 +14206,9 @@ paths:
         - name: chainId
           in: path
           required: true
-          description: <ladder>:<targetType>:<targetId>:<startedAt as Unix seconds>.
+          description: >-
+            <ladder>:<targetType>:<targetId>:<startedAt as Unix milliseconds> (whole seconds
+            are still accepted from an older sender).
           schema:
             type: string
       requestBody:
@@ -35984,9 +35986,9 @@ components:
           items:
             type: string
 
-    CallAlertChainReport:
+    CallAlertChainFields:
       type: object
-      required: [targetType, targetId, ladder, status, startedAt, reportedAt, levels]
+      required: [targetType, targetId, ladder, startedAt, reportedAt, levels]
       properties:
         targetType:
           type: string
@@ -36005,9 +36007,6 @@ components:
         channel:
           type: string
           enum: [call, chat, both, log]
-        status:
-          type: string
-          enum: [running, acknowledged, stopped, ended, finished]
         endReason:
           type: string
           maxLength: 600
@@ -36065,11 +36064,24 @@ components:
                 description: Why someone on this level cannot be called (e.g. NO_NUMBER), the reason only.
                 items:
                   type: string
-    CallAlertChain:
+    CallAlertChainReport:
+      description: A chain snapshot as the notification service reports it.
       allOf:
-        - $ref: '#/components/schemas/CallAlertChainReport'
+        - $ref: '#/components/schemas/CallAlertChainFields'
         - type: object
-          required: [chainId]
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [running, acknowledged, stopped, ended, finished]
+    CallAlertChain:
+      description: >-
+        A stored chain. Its status can also be replaced (a newer chain for the same
+        record and ladder took over), which a report never sends.
+      allOf:
+        - $ref: '#/components/schemas/CallAlertChainFields'
+        - type: object
+          required: [chainId, status]
           properties:
             chainId:
               type: string

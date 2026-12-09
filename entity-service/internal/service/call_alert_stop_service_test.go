@@ -190,6 +190,9 @@ func TestCallAlertStop_Targets(t *testing.T) {
 		{"git_issue", "WSO2/Product-APIM#1234", "wso2/product-apim#1234", true},
 		{"git_issue", "wso2/product-apim", "", false},
 		{"git_issue", "wso2/product-apim#0", "", false},
+		// call_alert_stop.target_id is VARCHAR(300): a longer id is a 400, not a 500.
+		{"git_issue", strings.Repeat("a", 296) + "/b#1", strings.Repeat("a", 296) + "/b#1", true},
+		{"git_issue", strings.Repeat("a", 297) + "/b#1", "", false},
 		{"mail_alert", " Prod DB down ", "Prod DB down", true},
 		{"mail_alert", "", "", false},
 		{"mail_alert", "rule\x00x", "", false},

@@ -55,7 +55,7 @@ export default function StopCallAlertsDialog({
       { targetType, targetId, reason: reason.trim() },
       {
         onSuccess: () => {
-          showSuccess("Call alerts stopped");
+          showSuccess("Stop request sent.");
           onClose();
         },
       },

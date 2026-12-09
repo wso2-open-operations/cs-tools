@@ -112,11 +112,11 @@ func (e *Engine) HandleAlert(ctx context.Context, p events.MailAlertReceivedPayl
 	// leaving an alert marked started with nothing scheduled.
 	// Started comes from the event when it can, so a retry schedules the
 	// identical step (a no-op while it is pending).
-	startedAt := e.now()
-	if at, err := time.Parse(time.RFC3339, p.ReceivedAt); err == nil {
-		startedAt = at
+	startedOn, err := e.startedFor(ctx, p)
+	if err != nil {
+		return err
 	}
-	if err := e.schedule(ctx, step{AlertID: p.DedupeKey, Rule: p.RuleName, Subject: p.Subject, Started: startedAt.Unix()}, e.now()); err != nil {
+	if err := e.schedule(ctx, step{AlertID: p.DedupeKey, Rule: p.RuleName, Subject: p.Subject, Started: startedOn}, e.now()); err != nil {
 		return err
 	}
 	if err := e.store.MarkStarted(ctx, p.DedupeKey); err != nil {
@@ -135,6 +135,27 @@ func (e *Engine) schedule(ctx context.Context, s step, at time.Time) error {
 		return fmt.Errorf("mailpaging: schedule level %d: %w", s.Level, err)
 	}
 	return nil
+}
+
+// startedFor is the ladder's start, Unix seconds: the alert's receive time,
+// else the start of a first level already scheduled for it (an earlier
+// attempt that was not marked started), else now. So a retry schedules the
+// identical step, which is a no-op while it is pending.
+func (e *Engine) startedFor(ctx context.Context, p events.MailAlertReceivedPayload) (int64, error) {
+	if at, err := time.Parse(time.RFC3339, p.ReceivedAt); err == nil {
+		return at.Unix(), nil
+	}
+	pending, err := e.store.Pending(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("mailpaging: read pending levels: %w", err)
+	}
+	for _, m := range pending {
+		var s step
+		if json.Unmarshal([]byte(m), &s) == nil && s.AlertID == p.DedupeKey && s.Level == 0 {
+			return s.Started, nil
+		}
+	}
+	return e.now().Unix(), nil
 }
 
 // RunTicker places due levels every interval until ctx ends.

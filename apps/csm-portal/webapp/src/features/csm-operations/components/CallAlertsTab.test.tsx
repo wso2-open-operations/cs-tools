@@ -156,4 +156,26 @@ describe("CallAlertsTab", () => {
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
     expect(await screen.findByText("You don't have access to call alerts.")).toBeInTheDocument();
   });
+
+  it("offers Stop calls when any chain is running, even if a finished one is listed first", async () => {
+    api.get.mockResolvedValue({ chains: [earlier, running] });
+    wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
+    await screen.findByRole("region", { name: "Latest call chain" });
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled();
+  });
+
+  it("closes the stop dialog when the record changes (the pages key the tab by record id)", async () => {
+    api.get.mockResolvedValue({ chains: [running] });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = (id: string) => (
+      <QueryClientProvider client={qc}>
+        <CallAlertsTab key={id} targetType="case" targetId={id} noun="case" />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui(ID));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop calls" }));
+    expect(await screen.findByRole("dialog", { name: "Stop call alerts" })).toBeInTheDocument();
+    rerender(ui("22222222-2222-2222-2222-222222222222"));
+    expect(screen.queryByRole("dialog", { name: "Stop call alerts" })).not.toBeInTheDocument();
+  });
 });

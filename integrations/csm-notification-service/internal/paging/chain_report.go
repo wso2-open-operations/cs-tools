@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -114,6 +115,14 @@ type ChainCallReport struct {
 // chainReportNameMax bounds a name; entity-service refuses a longer one.
 const chainReportNameMax = 200
 
+// chainReportMaxCalls is the most calls a level's snapshot carries, as
+// entity-service keeps; a larger level is cut there and carries
+// chainCallsNotShown, so the rest of the snapshot is still stored.
+const chainReportMaxCalls = 200
+
+// chainCallsNotShown is the issue code of a level cut to chainReportMaxCalls.
+const chainCallsNotShown = "MORE_CALLS_NOT_SHOWN"
+
 // chainReportOf builds the snapshot of st.
 func chainReportOf(ladder Ladder, st LadderState, status chainStatus, endReason string, endedAt *time.Time, now time.Time) CallAlertChainReport {
 	t := st.Plan.Trigger
@@ -126,7 +135,8 @@ func chainReportOf(ladder Ladder, st LadderState, status chainStatus, endReason 
 		ref = t.WSO2CaseID
 	}
 	r := CallAlertChainReport{
-		ChainID:    fmt.Sprintf("%s:%s:%s:%d", ladderName(ladder), target, t.IncidentID, t.At.Unix()),
+		// Milliseconds: two chains for one record can start within one second.
+		ChainID:    fmt.Sprintf("%s:%s:%s:%d", ladderName(ladder), target, t.IncidentID, t.At.UnixMilli()),
 		TargetType: target, TargetID: t.IncidentID, Ladder: ladderName(ladder),
 		Reference: ref, Priority: t.Priority, Channel: string(st.Plan.Channel),
 		Status: string(status), EndReason: endReason,
@@ -170,6 +180,12 @@ func chainReportOf(ladder Ladder, st LadderState, status chainStatus, endReason 
 				at := c.At
 				r.NextAt = &at
 			}
+		}
+		if len(lr.Calls) == chainReportMaxCalls {
+			if !slices.Contains(lr.Issues, chainCallsNotShown) {
+				lr.Issues = append(lr.Issues, chainCallsNotShown)
+			}
+			continue
 		}
 		lr.Calls = append(lr.Calls, ChainCallReport{
 			Name: reportName(c.Recipient.Name), Attempt: c.Ordinal, At: c.At, Outcome: outcome, Held: c.HoldCall,
@@ -224,7 +240,12 @@ func (e *Engine) reportChain(st LadderState, status chainStatus, endReason strin
 	if e.cfg.Kind != LadderCRE && e.cfg.Kind != LadderSRE {
 		return
 	}
-	e.chainSink.Report(chainReportOf(e.cfg.Kind, st, status, endReason, endedAt, e.now()))
+	r := chainReportOf(e.cfg.Kind, st, status, endReason, endedAt, e.now())
+	if !e.cfg.CallSendingEnabled {
+		// The killswitch contacts nobody: the tab reads the steps as logged.
+		r.Channel = string(ChannelLog)
+	}
+	e.chainSink.Report(r)
 }
 
 // reportEnded reports a cancelled chain with its reason.
