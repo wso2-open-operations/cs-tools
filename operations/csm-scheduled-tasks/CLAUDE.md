@@ -938,6 +938,7 @@ task", and the message lists the registered names.
 | `--from-date=YYYY-MM-DD` `--to-date=YYYY-MM-DD` | Report an explicit inclusive window, plain dates in Asia/Colombo. Only `cs_worklogs_weekly_report` and `cs_worklogs_daily_report`. Both are required together, `--to-date` not before `--from-date`, at most 92 days (the entity-service cap), else a startup error. Weekly uses the range as is (any length up to 92 days); daily needs `--from-date` equal to `--to-date` |
 | `--recipients=a@x,b@y` `[--cc=c@x]` | **Replace** the report's whole audience for this one run (To and Cc both; see "Recipient override" below). Every report task takes it. Plain comma list, no spaces or display names; an empty entry, whitespace, or a malformed or dotless-domain address is a startup error. `--cc` needs `--recipients` |
 | `--project-key=KEY` `--to=a@x,b@y` `--cc=c@x` | **Only `time_card_report`** (see "Monthly time card report" below). `--project-key` runs one project, configured or not; `--to` replaces the project's derived contacts with your list (one mail, all in To); `--cc` adds copies. Same address rules as `--recipients`, at most 50 addresses per list, one bare key. `--to` and `--recipients` cannot be combined; every other task refuses `--to` and `--project-key` |
+| `--managers=a@x,b@y` | **Only `account_manager_product_usage_report`**: send only these account managers' emails, for real (see "Monthly account manager product usage emails"). At most 100 addresses, same address rules as `--recipients` |
 
 `--dry-run`, `--limit` and `--states` are valid only together with `--run-now`, and only for a task that
 implements the optional `registry.Task.RunNowNarrow` hook; any other task exits non-zero with `<flag> is not
@@ -1387,7 +1388,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `EOL_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the EOL product usage report and the account manager emails (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No | Comma-separated email domains (e.g. `wso2.com`); the EOL product usage report adds an account's manager or technical owner to To only when the address is in one of them. The account manager emails fall back to it when `ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` is unset. Unset applies no domain check; malformed addresses are always left out |
 | `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS` | To run `account_manager_product_usage_report` | Comma-separated addresses that get the monthly email listing the customer accounts with no usable account manager (and the partial-failure notice); nobody else is on it. Unset, the task does nothing — see "Monthly account manager product usage emails" |
-| `ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No (strongly advised) | Comma-separated email domains; an account manager outside them is never mailed and their accounts go in the no-AM email. Unset uses `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS`; with neither, no domain check (startup warns) |
+| `ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | When the task is on (or `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS`) | Comma-separated email domains; an account manager outside them is never mailed and their accounts go in the no-AM email. Unset uses `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS`; with neither, startup refuses (fail closed) |
 
 No app-level execution timeout is configured here — Choreo's own Scheduled Task execution-time
 limit already bounds how long one invocation can run. `cmd/server/main.go` instead cancels its
@@ -1547,11 +1548,14 @@ full reports. The wording (intro, call to action, section notes) is the text agr
   subject "EOL and Deprecated Product Usage - Your Accounts - <Month YYYY>", To the manager plus the task's optional
   `SUB_CRON_RECIPIENTS` "to", Cc its optional "cc". The accounts with no account manager, or one whose address is
   malformed or outside `ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` (the guardrail against mailing a
-  customer list to an outside party; unset, the EOL report's `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` applies,
-  and with neither startup warns), go in one more email, "... - Customer Accounts Without an Account Manager - <Month YYYY>",
+  customer list to an outside party; unset, the EOL report's `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` applies),
+  go in one more email, "... - Customer Accounts Without an Account Manager - <Month YYYY>", each with a reason under
+  its name ("No account manager set" / "Account manager address not allowed"),
   to `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS` only (no "to", no "cc"). That variable is also the switch:
   unset, and no redirect, no run. Links use the EOL report's portal base.
   `registry.Task.To`/`Cc` stay nil: failures alert `ALERT_RECIPIENTS` only.
+- **Fails closed.** With the task on and no domain list (neither variable), startup refuses: an outside address on a
+  CSM user row would otherwise receive customer data. A quoted local part (`"a@x"@domain`) is rejected too.
 - **Only this task checks addresses.** `notify.Client` passes To/Cc to the email service as given, and nothing
   here relies on the email service to refuse an outside address. The configured lists (no-AM recipients, "to",
   "cc") are not filtered: whoever deploys the task sets them.
@@ -1559,7 +1563,14 @@ full reports. The wording (intro, call to action, section notes) is the text agr
   say so to leadership.
 - **Failures.** A fetch failure fails the run. Each email is sent on its own, and a retry would re-send all of them,
   so the run fails only when every email failed; when only some did, it succeeds and sends a `[PARTLY FAILED]`
-  notice naming the managers not reached to `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS`, to be sent on by hand (`--run-now --recipients`).
+  notice to `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS` naming the managers not reached, with the exact
+  `--run-now=account_manager_product_usage_report --managers=...` command that re-sends theirs. The notice has its own
+  30-second context, so it goes out even when the run's context is ending. If the notice itself fails, the run fails
+  (alert, and a retry that re-sends every email, accepted for that double failure). A cancelled context stops the
+  loop and fails the run. Errors carry counts only: the engine logs them and stores them in the ledger.
+- **`--managers=a@x,b@y`** (run-now only, this task only, at most 100) sends just those managers' emails, for real,
+  dated today: no no-AM email, no notice, and any failure or a listed manager with nothing to send fails the run.
+  Combined with `--recipients`, those emails go to the override as test copies instead.
 - **Testing.** A `debug` list or `--recipients` redirects every email of the run (one per manager) there, each
   `[Test copy]`-prefixed with its real To named in the body.
 

@@ -45,7 +45,7 @@ func UnassignedUsageReportTitle(month string) string {
 
 // The section notes, as agreed with CS. "Extended" and "Deprecated" are bold.
 const (
-	amUsageEOLNote        = `Past the support EOL date. <strong>Extended</strong>: Support extended only at the customer&#39;s request and It will incur extra cost for Extended Life Support (ELS). limited support. Also the pressure of migration commitment while offering ELS.`
+	amUsageEOLNote        = `Past the support EOL date. <strong>Extended</strong>: support continues only at the customer&#39;s request, at extra cost under Extended Life Support (ELS), with limited support and a commitment to migrate.`
 	amUsageDeprecatedNote = `<strong>Deprecated</strong>: the same level of support continues, but no new subscriptions are offered during this grace period.`
 )
 
@@ -70,7 +70,7 @@ func RenderAccountManagerUsageReport(d amusagereport.Digest, month, portalBaseUR
 		if first := d.Manager.FirstName(); first != "" {
 			greeting = "Hi " + first + ","
 		}
-		b.WriteString(amUsagePara(`This monthly summary lists of your customer accounts that run <strong>EOL</strong> or <strong>deprecated</strong> product versions in their Primary Production deployments, as reflected in the deployment details available in the Customer Portal.`))
+		b.WriteString(amUsagePara(`This monthly summary lists your customer accounts that run <strong>EOL</strong> or <strong>deprecated</strong> product versions in their Primary Production deployments, as reflected in the deployment details available in the Customer Portal.`))
 		b.WriteString(amUsagePara(`Please reach out to these customers. If the deployment information is outdated, ask the customer to update their deployment details. If they still run these versions, encourage them to plan their migration to a supported version.`))
 		summary := asOf + escapeHTML(accounts+", with "+versions+" in Primary Production deployments.")
 		if len(d.EOL) > 0 && len(d.Deprecated) > 0 {
@@ -79,9 +79,9 @@ func RenderAccountManagerUsageReport(d amusagereport.Digest, month, portalBaseUR
 		b.WriteString(amUsagePara(summary))
 	} else {
 		title = UnassignedUsageReportTitle(month)
-		b.WriteString(amUsagePara(`These customer accounts run <strong>EOL</strong> or <strong>deprecated</strong> product versions in their Primary Production deployments, but no account manager is set for them in CSM, so no account manager received them in this month&#39;s personal reports.`))
-		b.WriteString(amUsagePara(`Please set an account manager on these customer accounts in CSM, or forward the details to the right person.`))
-		b.WriteString(amUsagePara(asOf + escapeHTML(accounts+" without an account manager, with "+versions+" in Primary Production deployments.")))
+		b.WriteString(amUsagePara(`These customer accounts run <strong>EOL</strong> or <strong>deprecated</strong> product versions in their Primary Production deployments, but they have no usable account manager in CSM: none is set, or the account manager&#39;s email address is not allowed for these emails. No account manager received them in this month&#39;s personal reports.`))
+		b.WriteString(amUsagePara(`Please set a valid account manager on these customer accounts in CSM (the reason is shown under each account name), or forward the details to the right person.`))
+		b.WriteString(amUsagePara(asOf + escapeHTML(accounts+" without a usable account manager, with "+versions+" in Primary Production deployments.")))
 	}
 	b.WriteString(renderAmUsageSection("EOL product versions", amUsageEOLNote, d.EOL, portalBaseURL))
 	b.WriteString(renderAmUsageSection("Deprecated product versions", amUsageDeprecatedNote, d.Deprecated, portalBaseURL))
@@ -161,7 +161,11 @@ func renderAmUsageAccount(acc amusagereport.Account, portalBaseURL string) strin
 		for i, v := range p.Versions {
 			b.WriteString("<tr>")
 			if first {
-				b.WriteString(eolUsageCell(total, eolUsageLink(portalBaseURL, "accounts", acc.AccountID, acc.AccountName)))
+				cell := eolUsageLink(portalBaseURL, "accounts", acc.AccountID, acc.AccountName)
+				if acc.UnassignedReason != "" {
+					cell += `<br/><span style="font-size:11px; color:#8a8f98;">` + escapeHTML(acc.UnassignedReason) + `</span>`
+				}
+				b.WriteString(eolUsageCell(total, cell))
 			}
 			if i == 0 {
 				name := p.ProjectName

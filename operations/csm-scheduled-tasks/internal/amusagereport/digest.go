@@ -64,13 +64,22 @@ type Project struct {
 	Versions    []Version
 }
 
+// Why an account is in the unassigned digest, shown under its name there.
+const (
+	ReasonNoManager         = "No account manager set"
+	ReasonManagerNotAllowed = "Account manager address not allowed"
+)
+
 // Account is one customer account in a section.
 type Account struct {
 	AccountID   string
 	AccountName string
 	// TechnicalOwner is the owner's email, "" when the account has none.
 	TechnicalOwner string
-	Projects       []Project
+	// UnassignedReason is set only in the unassigned digest: ReasonNoManager
+	// or ReasonManagerNotAllowed.
+	UnassignedReason string
+	Projects         []Project
 }
 
 // Versions is how many version rows the account takes.
@@ -125,9 +134,9 @@ type Result struct {
 	// Unassigned is the accounts with no account manager, or one whose
 	// address is not usable (see Group).
 	Unassigned Digest
-	// UnusableManagers counts the accounts moved to Unassigned because their
-	// manager's address failed the usable check.
-	UnusableManagers int
+	// UnusableManagerAccounts counts the accounts (not managers) moved to
+	// Unassigned because their manager's address failed the usable check.
+	UnusableManagerAccounts int
 }
 
 // Group regroups the two reports by account manager. asOf is the date the
@@ -142,23 +151,22 @@ func Group(eol eolusagereport.Report, dep deprecatedusagereport.Report, asOf str
 	res.Unassigned.AsOf = asOf
 	unusable := map[string]bool{}
 
-	target := func(id string, am *Person) *Digest {
-		if am == nil || strings.TrimSpace(am.Email) == "" {
-			return &res.Unassigned
+	// add puts acc in the digest of its manager am, or in Unassigned with the
+	// reason, in the section section picks.
+	add := func(acc Account, am *Person, section func(*Digest) *[]Account) {
+		d := target(acc, am, unusable, byEmail, &res, usable)
+		if d == &res.Unassigned {
+			if am == nil || strings.TrimSpace(am.Email) == "" {
+				acc.UnassignedReason = ReasonNoManager
+			} else {
+				acc.UnassignedReason = ReasonManagerNotAllowed
+			}
 		}
-		email := strings.TrimSpace(am.Email)
-		if !usable(email) {
-			unusable[id] = true
-			return &res.Unassigned
-		}
-		key := strings.ToLower(email)
-		d, ok := byEmail[key]
-		if !ok {
-			d = &Digest{Manager: &Person{Name: strings.TrimSpace(am.Name), Email: email}, AsOf: asOf}
-			byEmail[key] = d
-		}
-		return d
+		s := section(d)
+		*s = append(*s, acc)
 	}
+	eolSection := func(d *Digest) *[]Account { return &d.EOL }
+	depSection := func(d *Digest) *[]Account { return &d.Deprecated }
 
 	for _, region := range eol.Regions {
 		for _, a := range region.Accounts {
@@ -166,8 +174,7 @@ func Group(eol eolusagereport.Report, dep deprecatedusagereport.Report, asOf str
 			if acc.Versions() == 0 {
 				continue
 			}
-			d := target(a.AccountID, personOf(a.AccountManager))
-			d.EOL = append(d.EOL, acc)
+			add(acc, eolPerson(a.AccountManager), eolSection)
 		}
 	}
 	for _, region := range dep.Regions {
@@ -176,12 +183,7 @@ func Group(eol eolusagereport.Report, dep deprecatedusagereport.Report, asOf str
 			if acc.Versions() == 0 {
 				continue
 			}
-			var am *Person
-			if a.AccountManager != nil {
-				am = &Person{Name: a.AccountManager.Name, Email: a.AccountManager.Email}
-			}
-			d := target(a.AccountID, am)
-			d.Deprecated = append(d.Deprecated, acc)
+			add(acc, deprecatedPerson(a.AccountManager), depSection)
 		}
 	}
 
@@ -198,11 +200,44 @@ func Group(eol eolusagereport.Report, dep deprecatedusagereport.Report, asOf str
 	}
 	sortAccounts(res.Unassigned.EOL)
 	sortAccounts(res.Unassigned.Deprecated)
-	res.UnusableManagers = len(unusable)
+	res.UnusableManagerAccounts = len(unusable)
 	return res
 }
 
-func personOf(p *eolusagereport.Person) *Person {
+// target is the digest acc belongs in: its manager's, created on first use,
+// or Unassigned when the manager is missing, has no email or fails usable
+// (recorded in unusable by account key, so an account in both reports, or
+// with no id, counts once).
+func target(acc Account, am *Person, unusable map[string]bool, byEmail map[string]*Digest, res *Result, usable func(string) bool) *Digest {
+	if am == nil || strings.TrimSpace(am.Email) == "" {
+		return &res.Unassigned
+	}
+	email := strings.TrimSpace(am.Email)
+	if !usable(email) {
+		unusable[accountKey(acc)] = true
+		return &res.Unassigned
+	}
+	key := strings.ToLower(email)
+	d, ok := byEmail[key]
+	if !ok {
+		d = &Digest{Manager: &Person{Name: strings.TrimSpace(am.Name), Email: email}, AsOf: res.Unassigned.AsOf}
+		byEmail[key] = d
+	}
+	return d
+}
+
+// eolPerson and deprecatedPerson are the one place each report's manager
+// becomes a Person, so the two reports cannot drift apart. (The two packages'
+// types are distinct named types with the same fields; Go has no generic
+// field access, so one helper per package is the smallest shared form.)
+func eolPerson(p *eolusagereport.Person) *Person {
+	if p == nil {
+		return nil
+	}
+	return &Person{Name: p.Name, Email: p.Email}
+}
+
+func deprecatedPerson(p *deprecatedusagereport.Person) *Person {
 	if p == nil {
 		return nil
 	}

@@ -98,6 +98,11 @@ type Options struct {
 	AllowedRecipientDomains []string
 	// AnyDay sends whatever the date (a manual run-now).
 	AnyDay bool
+	// OnlyManagers, when set (a manual run-now with --managers), sends only
+	// the emails of these account managers (matched ignoring case): no
+	// unassigned email, no partial-failure notice, and any failure fails the
+	// run, since an operator is watching it. The domain check still applies.
+	OnlyManagers []string
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// Anchor is the scheduled firing time outside the engine (a tryout).
@@ -166,9 +171,12 @@ func SendReport(eol EOLReports, dep DeprecatedReports, email EmailSender, r Reci
 		res := amusagereport.Group(eolReport, depReport, date, func(addr string) bool {
 			return allowedRecipient(addr, opts.AllowedRecipientDomains)
 		})
-		if res.UnusableManagers > 0 {
+		if res.UnusableManagerAccounts > 0 {
 			slog.Warn("account manager product usage report: accounts whose manager's address is malformed or outside the allowed domains are in the unassigned email",
-				"accounts", res.UnusableManagers)
+				"accounts", res.UnusableManagerAccounts)
+		}
+		if len(opts.OnlyManagers) > 0 {
+			return sendOnly(ctx, email, res, r, opts, asOf)
 		}
 		if len(res.Managers) == 0 && res.Unassigned.Empty() {
 			slog.Info("account manager product usage report: no customers on EOL or deprecated versions; nothing sent", "asOf", date)
@@ -180,9 +188,15 @@ func SendReport(eol EOLReports, dep DeprecatedReports, email EmailSender, r Reci
 		sent := 0
 		var failed []string
 		for _, d := range res.Managers {
-			mto := Cc(nil, append([]string{d.Manager.Email}, r.To...))
+			// A cancelled context (Choreo's time limit, a redeploy) would fail
+			// every remaining send; stop and fail the run instead. Counts only:
+			// the engine logs and stores this text.
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("amusagescan: stopped after %d of %d account manager emails (%d failed): %w",
+					sent, len(res.Managers), len(failed), err)
+			}
 			body := notify.RenderAccountManagerUsageReport(d, month, opts.PortalBaseURL)
-			if err := email.SendEmail(ctx, mto, Cc(mto, r.Cc), managerSubject, body); err != nil {
+			if err := sendManager(ctx, email, d, r, managerSubject, body); err != nil {
 				slog.Error("account manager product usage report: send failed", "err", err)
 				failed = append(failed, d.Manager.Email)
 				continue
@@ -207,13 +221,68 @@ func SendReport(eol EOLReports, dep DeprecatedReports, email EmailSender, r Reci
 			return fmt.Errorf("amusagescan: every email failed (%d account managers, unassigned %t)", len(failed), unassignedFailed)
 		}
 		if len(failed) > 0 || unassignedFailed {
+			// A fresh, short context: the notice must go out even when the
+			// run's own context is about to end.
+			nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+			defer cancel()
 			notice := partialFailureNotice(month, sent, failed, unassignedFailed)
-			if err := email.SendEmail(ctx, r.NoAccountManager, nil, "[PARTLY FAILED] "+managerSubject, notice); err != nil {
-				slog.Error("account manager product usage report: partial-failure notice not sent", "err", err)
+			if err := email.SendEmail(nctx, r.NoAccountManager, nil, "[PARTLY FAILED] "+managerSubject, notice); err != nil {
+				// Nobody would learn which managers were missed, so fail the
+				// run: the engine alerts ALERT_RECIPIENTS. Its retry re-sends
+				// every email, accepted for this double failure. Counts only:
+				// the engine logs and stores this text.
+				return fmt.Errorf("amusagescan: %d of %d account manager emails failed (no-AM email failed: %t) and the partial-failure notice could not be sent: %w",
+					len(failed), len(res.Managers), unassignedFailed, err)
 			}
 		}
 		return nil
 	}
+}
+
+// noticeTimeout bounds the partial-failure notice's own send.
+const noticeTimeout = 30 * time.Second
+
+// sendManager sends one account manager's email: To the manager plus r.To,
+// Cc r.Cc, each address once.
+func sendManager(ctx context.Context, email EmailSender, d amusagereport.Digest, r Recipients, subject, body string) error {
+	to := Cc(nil, append([]string{d.Manager.Email}, r.To...))
+	return email.SendEmail(ctx, to, Cc(to, r.Cc), subject, body)
+}
+
+// sendOnly is a --managers run: only the listed managers' emails, each sent
+// for real, and any failure (or a listed manager with nothing to send) fails
+// the run so the operator sees it.
+func sendOnly(ctx context.Context, email EmailSender, res amusagereport.Result, r Recipients, opts Options, asOf time.Time) error {
+	want := map[string]bool{}
+	for _, m := range opts.OnlyManagers {
+		want[strings.ToLower(strings.TrimSpace(m))] = true
+	}
+	month, subject := Month(asOf), ManagerSubjectFor(asOf)
+	sent, failed := 0, 0
+	for _, d := range res.Managers {
+		key := strings.ToLower(d.Manager.Email)
+		if !want[key] {
+			continue
+		}
+		delete(want, key)
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("amusagescan: --managers run stopped after %d emails: %w", sent, err)
+		}
+		body := notify.RenderAccountManagerUsageReport(d, month, opts.PortalBaseURL)
+		if err := sendManager(ctx, email, d, r, subject, body); err != nil {
+			slog.Error("account manager product usage report: send failed", "err", err)
+			failed++
+			continue
+		}
+		sent++
+	}
+	slog.Info("sent the account manager product usage report to the listed managers only",
+		"asOf", asOf.Format("2006-01-02"), "sent", sent, "failed", failed, "notFound", len(want))
+	if failed > 0 || len(want) > 0 {
+		return fmt.Errorf("amusagescan: --managers run sent %d, failed %d, and %d listed managers had nothing to send (not in the report, or their address is not allowed)",
+			sent, failed, len(want))
+	}
+	return nil
 }
 
 func boolInt(b bool) int {
@@ -224,10 +293,11 @@ func boolInt(b bool) int {
 }
 
 // partialFailureNotice is the short internal notice listing what was not
-// sent. The run is not retried for it, so the emails are sent on by hand.
+// sent, with the command that sends exactly those emails again. The run is
+// not retried for it (a retry would re-send every email).
 func partialFailureNotice(month string, sent int, failed []string, unassignedFailed bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<p>Some of the EOL and deprecated product usage emails for %s could not be sent. %d went out; the run will not retry, so please send the rest by hand (for example with --run-now and --recipients).</p>",
+	fmt.Fprintf(&b, "<p>Some of the EOL and deprecated product usage emails for %s could not be sent. %d went out. The run will not retry, because a retry would send every email again.</p>",
 		html.EscapeString(month), sent)
 	if len(failed) > 0 {
 		b.WriteString("<p>Account managers not reached:</p><ul>")
@@ -235,9 +305,11 @@ func partialFailureNotice(month string, sent int, failed []string, unassignedFai
 			fmt.Fprintf(&b, "<li>%s</li>", html.EscapeString(a))
 		}
 		b.WriteString("</ul>")
+		fmt.Fprintf(&b, `<p>To send their emails again, to them only, run:</p><pre style="white-space:pre-wrap;">--run-now=%s --managers=%s</pre>`,
+			TaskName, html.EscapeString(strings.Join(failed, ",")))
 	}
 	if unassignedFailed {
-		b.WriteString("<p>The email for the customer accounts without an account manager was not sent either.</p>")
+		fmt.Fprintf(&b, `<p>The email for the customer accounts without a usable account manager was not sent either. To get a copy of every email of the run in your own inbox, run:</p><pre style="white-space:pre-wrap;">--run-now=%s --recipients=&lt;your address&gt;</pre>`, TaskName)
 	}
 	return b.String()
 }
@@ -261,6 +333,11 @@ func allowedRecipient(addr string, domains []string) bool {
 	addr = strings.TrimSpace(addr)
 	parsed, err := mail.ParseAddress(addr)
 	if err != nil || parsed.Name != "" || !strings.EqualFold(parsed.Address, addr) {
+		return false
+	}
+	// A quoted local part ("a@x"@example.com) is legal but never a real
+	// staff address, and makes the domain harder to read at a glance.
+	if strings.ContainsAny(parsed.Address, "\"\\") {
 		return false
 	}
 	at := strings.LastIndex(parsed.Address, "@")

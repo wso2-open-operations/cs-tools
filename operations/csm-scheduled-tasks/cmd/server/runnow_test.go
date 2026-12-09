@@ -97,6 +97,12 @@ func TestParseRunNowArgs(t *testing.T) {
 		{name: "cc without recipients", args: []string{"--run-now=stale_cases_report", "--cc=john.roe@example.com"}, wantErr: "--cc needs --recipients"},
 		{name: "recipients without run-now", args: []string{"--recipients=jane.doe@example.com"}, wantErr: "only valid together with --run-now"},
 		{name: "empty states", args: []string{"--run-now=case_autoclosure", "--states="}, wantErr: "--states is empty"},
+		{name: "managers", args: []string{"--run-now=account_manager_product_usage_report", "--managers=jane.doe@example.com,john.roe@example.com"},
+			want: &runNowArgs{Task: "account_manager_product_usage_report",
+				Options: registry.RunNowOptions{Managers: []string{"jane.doe@example.com", "john.roe@example.com"}},
+				Given:   []string{"--managers"}}},
+		{name: "bad manager address", args: []string{"--run-now=account_manager_product_usage_report", "--managers=Jane <jane.doe@example.com>"}, wantErr: "--managers"},
+		{name: "managers without run-now", args: []string{"--managers=jane.doe@example.com"}, wantErr: "only valid together with --run-now"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

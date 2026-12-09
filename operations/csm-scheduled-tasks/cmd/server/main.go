@@ -1044,7 +1044,7 @@ func main() {
 	// no-account-manager email instead. The email service is not relied on to
 	// filter anything. Unset, the EOL report's
 	// EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS applies, so the guardrail is
-	// not lost by forgetting the new name; with neither, startup warns. The
+	// not lost by forgetting the new name; with neither, startup refuses (fail closed). The
 	// configured lists (the no-AM recipients, "to", "cc") are not filtered.
 	//
 	// registry.Task.To/Cc stay nil, as for the full reports: failures alert ALERT_RECIPIENTS alone, never every account manager.
@@ -1062,9 +1062,13 @@ func main() {
 	amUsageSchedule := scheduleFor(scheduleOverrides, amusagescan.TaskName, amusagescan.DefaultSchedule)
 	amUsageDomains := amUsageAllowedDomains(os.Getenv("ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS"),
 		os.Getenv("EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS"))
+	// Fail closed: the domain list is what keeps customer data from being
+	// mailed to an outside address on a CSM user row, so the task never runs
+	// without one.
 	if len(amUsageRecipients.NoAccountManager) > 0 && len(amUsageDomains) == 0 {
-		slog.Warn("the account manager product usage report has no recipient domain check: set ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS so a manager address outside your domains is never mailed",
+		slog.Error("the account manager product usage report is on (ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS) but no recipient domain list is set; refusing to start: set ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS",
 			"task", amusagescan.TaskName)
+		os.Exit(1)
 	}
 	amUsageOptions := amusagescan.Options{PortalBaseURL: eolUsagePortalBase, EmailsEnabled: alertsEnabled,
 		AllowedRecipientDomains: amUsageDomains}
@@ -1074,13 +1078,15 @@ func main() {
 		Name:     amusagescan.TaskName,
 		Schedule: amUsageSchedule,
 		Handler:  amusagescan.SendReport(eolUsageReportClient, deprecatedUsageReportClient, amUsageEmail, amUsageRecipients, amUsageScheduled),
-		// --recipients/--cc of a manual run-now only; see reportRunNow. Every
-		// email of the run (one per account manager) goes to the override.
-		RunNowFlags: reportRunNowFlags,
-		RunNowNarrow: reportRunNow(amUsageEmail, emailClient,
-			func(email notify.Sender, rec []string) func(ctx context.Context) error {
+		// --recipients/--cc of a manual run-now redirect every email of the
+		// run (see reportRunNow); --managers sends only those managers'
+		// emails, for real (see amusagescan.Options.OnlyManagers).
+		RunNowFlags: amUsageRunNowFlags,
+		RunNowNarrow: amUsageRunNow(amUsageEmail, emailClient,
+			func(email notify.Sender, rec, managers []string) func(ctx context.Context) error {
 				opts := amUsageOptions
 				opts.AnyDay = true
+				opts.OnlyManagers = managers
 				r := amUsageRecipients
 				r.NoAccountManager = orRecipients(r.NoAccountManager, rec)
 				return amusagescan.SendReport(eolUsageReportClient, deprecatedUsageReportClient, email, r, opts)

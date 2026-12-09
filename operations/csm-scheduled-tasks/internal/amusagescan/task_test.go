@@ -66,11 +66,20 @@ type fakeEmail struct {
 	sent []sentMail
 	// failTo makes a send fail when its first To is in it.
 	failTo map[string]bool
+	// cancelAfter, when set, cancels the run's context after that many sends.
+	cancelAfter int
+	cancel      context.CancelFunc
+	// ctxErrs records whether each send's context was already done.
+	ctxDone []bool
 }
 
-func (f *fakeEmail) SendEmail(_ context.Context, to, cc []string, subject, body string) error {
+func (f *fakeEmail) SendEmail(ctx context.Context, to, cc []string, subject, body string) error {
+	f.ctxDone = append(f.ctxDone, ctx.Err() != nil)
 	if len(to) > 0 && f.failTo[to[0]] {
 		return errors.New("rejected")
+	}
+	if f.cancel != nil && len(f.sent)+1 == f.cancelAfter {
+		defer f.cancel()
 	}
 	f.sent = append(f.sent, sentMail{to, cc, subject, body})
 	return nil
@@ -152,7 +161,9 @@ func TestSendReport_OneEmailPerManagerPlusUnassigned(t *testing.T) {
 		"EOL and Deprecated Product Usage - December 2026", "Hi Alex,",
 		"<strong>As of 2026-12-07</strong>: 2 customer accounts, with 3 EOL product versions and 1 deprecated product version in Primary Production deployments. A deprecated version past its EOL date is in both sections.",
 		"EOL product versions <span", "(2 accounts, 3 product versions)", "Deprecated product versions <span", "(1 account, 1 product version)",
-		"<strong>Extended</strong>: Support extended", "<strong>Deprecated</strong>: the same level",
+		"Past the support EOL date. <strong>Extended</strong>: support continues only at the customer&#39;s request, at extra cost under Extended Life Support (ELS), with limited support and a commitment to migrate.",
+		"<strong>Deprecated</strong>: the same level of support continues, but no new subscriptions are offered during this grace period.",
+		"This monthly summary lists your customer accounts",
 		"Example Bank", "Sample Telco", `rowspan="2"`, "owner.one@example.com", "Technical Owner",
 	} {
 		if !strings.Contains(alex.body, want) {
@@ -187,8 +198,9 @@ func TestSendReport_OneEmailPerManagerPlusUnassigned(t *testing.T) {
 	if un.subject != "EOL and Deprecated Product Usage - Customer Accounts Without an Account Manager - December 2026" {
 		t.Errorf("unassigned subject = %q", un.subject)
 	}
-	for _, want := range []string{"Hi,", "no account manager is set for them in CSM", "No Manager Ltd", "Bad Address Co",
-		"2 customer accounts without an account manager, with 2 EOL product versions in"} {
+	for _, want := range []string{"Hi,", "they have no usable account manager in CSM: none is set, or the account manager&#39;s email address is not allowed for these emails.",
+		"No Manager Ltd", "Bad Address Co", "No account manager set", "Account manager address not allowed",
+		"2 customer accounts without a usable account manager, with 2 EOL product versions in"} {
 		if !strings.Contains(un.body, want) {
 			t.Errorf("unassigned body lacks %q", want)
 		}
@@ -341,5 +353,82 @@ func TestSendReport_AllFailedFails(t *testing.T) {
 		amusagescan.Options{EmailsEnabled: true, Now: at(2026, time.December, 7)})(context.Background())
 	if err == nil {
 		t.Fatal("want error when every email failed")
+	}
+}
+
+func TestSendReport_CancelledContextStopsAndFails(t *testing.T) {
+	eol, dep := sample()
+	ctx, cancel := context.WithCancel(context.Background())
+	email := &fakeEmail{cancelAfter: 1, cancel: cancel}
+	err := amusagescan.SendReport(eol, dep, email, amusagescan.Recipients{NoAccountManager: []string{"maintainer@example.com"}},
+		amusagescan.Options{EmailsEnabled: true, Now: at(2026, time.December, 7)})(ctx)
+	if err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("want a cancellation error, got %v", err)
+	}
+	if len(email.sent) != 1 {
+		t.Fatalf("sent %d after cancellation, want 1", len(email.sent))
+	}
+	if strings.Contains(err.Error(), "@") {
+		t.Errorf("error carries an address: %v", err)
+	}
+}
+
+func TestSendReport_NoticeUsesFreshContextAndCommand(t *testing.T) {
+	eol, dep := sample()
+	// The run's context ends right after the no-AM email (the second email
+	// that goes out); the notice after it must still be sent.
+	ctx, cancel := context.WithCancel(context.Background())
+	email := &fakeEmail{failTo: map[string]bool{"sam@example.com": true}, cancelAfter: 2, cancel: cancel}
+	err := amusagescan.SendReport(eol, dep, email, amusagescan.Recipients{NoAccountManager: []string{"maintainer@example.com"}},
+		amusagescan.Options{EmailsEnabled: true, Now: at(2026, time.December, 7)})(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := email.sent[len(email.sent)-1]
+	if !strings.HasPrefix(notice.subject, "[PARTLY FAILED] ") || email.ctxDone[len(email.ctxDone)-1] {
+		t.Fatalf("notice not sent on a live context: %q", notice.subject)
+	}
+	if !strings.Contains(notice.body, "--run-now=account_manager_product_usage_report --managers=sam@example.com") {
+		t.Errorf("notice lacks the --managers command: %s", notice.body)
+	}
+	if strings.Contains(notice.body, "--recipients and") {
+		t.Error("notice still points at --recipients for resending")
+	}
+}
+
+func TestSendReport_NoticeFailureFailsRunWithCountsOnly(t *testing.T) {
+	eol, dep := sample()
+	email := &fakeEmail{failTo: map[string]bool{"sam@example.com": true, "maintainer@example.com": true}}
+	err := amusagescan.SendReport(eol, dep, email, amusagescan.Recipients{NoAccountManager: []string{"maintainer@example.com"}},
+		amusagescan.Options{EmailsEnabled: true, Now: at(2026, time.December, 7)})(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "1 of 2 account manager emails failed") {
+		t.Fatalf("want a counts-only error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "@") {
+		t.Errorf("error carries an address: %v", err)
+	}
+}
+
+func TestSendReport_OnlyManagers(t *testing.T) {
+	eol, dep := sample()
+	email := &fakeEmail{}
+	err := amusagescan.SendReport(eol, dep, email, amusagescan.Recipients{NoAccountManager: []string{"maintainer@example.com"}, To: []string{"group@example.com"}},
+		amusagescan.Options{EmailsEnabled: true, AnyDay: true, Now: at(2026, time.December, 9), OnlyManagers: []string{"SAM@example.com"}})(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(email.sent) != 1 || !reflect.DeepEqual(email.sent[0].to, []string{"sam@example.com", "group@example.com"}) {
+		t.Fatalf("want only sam's real email, got %d: %v", len(email.sent), email.sent)
+	}
+}
+
+func TestSendReport_OnlyManagersUnknownFails(t *testing.T) {
+	eol, dep := sample()
+	email := &fakeEmail{}
+	err := amusagescan.SendReport(eol, dep, email, amusagescan.Recipients{NoAccountManager: []string{"maintainer@example.com"}},
+		amusagescan.Options{EmailsEnabled: true, AnyDay: true, Now: at(2026, time.December, 9),
+			OnlyManagers: []string{"alex@example.com", "nobody@example.com"}})(context.Background())
+	if err == nil || len(email.sent) != 1 {
+		t.Fatalf("want alex sent and an error for the unknown manager, got %v, sent %d", err, len(email.sent))
 	}
 }
