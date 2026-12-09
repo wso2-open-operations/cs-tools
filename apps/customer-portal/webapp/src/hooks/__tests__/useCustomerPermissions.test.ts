@@ -15,7 +15,7 @@
 // under the License.
 
 import { renderHook } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import {
   useCustomerPermissions,
@@ -288,6 +288,40 @@ describe("useCustomerPermissions & Permission Matrix", () => {
         expect(result.current.can("cases", "read")).toBe(true);
         expect(result.current.canAccessTimeCards).toBe(true);
         expect(result.current.canAccessChangeRequests).toBe(true);
+      });
+
+      describe("the owned view", () => {
+        const ownerWith = (portalViews: string[]) =>
+          vi.mocked(useGetUserDetails).mockReturnValue({
+            data: { id: "u", email: "am@x.com", firstName: "A", lastName: "B", timeZone: "UTC", roles: ["internal"], isReadOnly: false, portalViews },
+            isLoading: false,
+            isError: false,
+          } as ReturnType<typeof useGetUserDetails>);
+        afterEach(() => sessionStorage.clear());
+
+        it("is read only, so no write action is offered", () => {
+          sessionStorage.setItem("portal_view", "owned");
+          ownerWith(["my", "owned"]);
+          const { result } = renderHook(() => useCustomerPermissions());
+          expect(result.current.isReadOnly).toBe(true);
+          expect(result.current.canCreateCase).toBe(false);
+          expect(result.current.can("cases", "read")).toBe(true);
+        });
+
+        it("does not affect the My view", () => {
+          sessionStorage.setItem("portal_view", "my");
+          ownerWith(["my", "owned"]);
+          const { result } = renderHook(() => useCustomerPermissions());
+          expect(result.current.isReadOnly).toBe(false);
+          expect(result.current.canCreateCase).toBe(true);
+        });
+
+        it("ignores a stored owned view the user is not offered", () => {
+          sessionStorage.setItem("portal_view", "owned");
+          ownerWith(["my"]);
+          const { result } = renderHook(() => useCustomerPermissions());
+          expect(result.current.isReadOnly).toBe(false);
+        });
       });
 
       it("defaults to false (full access) when the backend omits the field -- the normal case for a genuine customer/partner, who entity-service never classifies INTERNAL", () => {

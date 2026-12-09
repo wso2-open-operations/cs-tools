@@ -14,8 +14,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
+import { getStoredPortalView, subscribeToPortalView } from "@utils/portalView";
 
 /**
  * Canonical customer portal roles.
@@ -330,7 +331,12 @@ export function useCustomerPermissions() {
   // configured write groups on their own token (see UserDetails.isReadOnly's
   // own doc comment). Always false for a genuine customer/partner, so this
   // never narrows what one of them can already do.
-  const isReadOnly = userDetails?.isReadOnly === true;
+  // The owned view is read only whatever the account is: entity-service refuses
+  // every write in it, so hide the actions instead of showing ones that fail.
+  const storedView = useSyncExternalStore(subscribeToPortalView, getStoredPortalView);
+  const inOwnedView =
+    storedView === "owned" && userDetails?.portalViews?.includes("owned") === true;
+  const isReadOnly = userDetails?.isReadOnly === true || inOwnedView;
   const contactProjectIds = userDetails?.contactProjectIds;
 
   return useMemo(() => {

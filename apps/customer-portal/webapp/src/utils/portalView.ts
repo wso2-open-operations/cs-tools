@@ -16,9 +16,10 @@
 
 /**
  * Which projects an internal user is looking at: only the ones they are a
- * contact of ("my") or every project as staff ("all").
+ * contact of ("my"), every project as staff ("all"), or, read only, the projects
+ * of the accounts they own ("owned").
  */
-export type PortalView = "my" | "all";
+export type PortalView = "my" | "all" | "owned";
 
 export const PORTAL_VIEW_HEADER = "x-portal-view";
 
@@ -34,7 +35,7 @@ const PORTAL_VIEW_KEY = "portal_view";
 export function getStoredPortalView(): PortalView | null {
   try {
     const stored = sessionStorage.getItem(PORTAL_VIEW_KEY);
-    return stored === "my" || stored === "all" ? stored : null;
+    return stored === "my" || stored === "all" || stored === "owned" ? stored : null;
   } catch {
     return null;
   }
@@ -51,6 +52,21 @@ export function setStoredPortalView(view: PortalView): void {
   } catch {
     return;
   }
+  listeners.forEach((listener) => listener());
+}
+
+// Lets components re-render when the view changes (see usePortalView).
+const listeners = new Set<() => void>();
+
+/**
+ * Subscribes to changes of the stored view; returns the unsubscribe function.
+ *
+ * @param {() => void} listener - Called after the view is set.
+ * @returns {() => void} Unsubscribes the listener.
+ */
+export function subscribeToPortalView(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 /**
@@ -67,5 +83,6 @@ export function discardDisallowedPortalView(allowedViews?: string[]): void {
     } catch {
       return;
     }
+    listeners.forEach((listener) => listener());
   }
 }

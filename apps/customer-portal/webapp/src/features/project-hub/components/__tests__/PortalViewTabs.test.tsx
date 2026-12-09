@@ -57,6 +57,14 @@ describe("PortalViewTabs", () => {
     expect(screen.getByRole("tab", { name: "All projects" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("offers Owned accounts to an account owner", () => {
+    withViews(["my", "owned"]);
+    renderTabs();
+    fireEvent.click(screen.getByRole("tab", { name: "Owned accounts" }));
+    expect(getStoredPortalView()).toBe("owned");
+    expect(screen.getByRole("tab", { name: "Owned accounts" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("stores the new view and refetches everything except the user", () => {
     withViews(["my", "all"]);
     const client = new QueryClient();
@@ -66,7 +74,7 @@ describe("PortalViewTabs", () => {
     fireEvent.click(screen.getByRole("tab", { name: "All projects" }));
 
     expect(getStoredPortalView()).toBe("all");
-    const { predicate } = reset.mock.calls[0][0] as { predicate: (q: { queryKey: unknown[] }) => boolean };
+    const { predicate } = reset.mock.calls[0][0] as unknown as { predicate: (q: { queryKey: unknown[] }) => boolean };
     expect(predicate({ queryKey: ["userDetails"] })).toBe(false);
     expect(predicate({ queryKey: ["projects", "infinite"] })).toBe(true);
   });

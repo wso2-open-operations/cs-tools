@@ -2,7 +2,8 @@
 
 **Status:** phase 1 is built (entity-service, Customer Portal backend and web app), behind
 `CUSTOMER_PORTAL_VIEW_MODES_ENABLED` (off by default). Phase 2 is being built: entity-service resolves the
-`owned` view (scope, visibility and the read-only guard); the backend and the web app tab are not built yet. Every "today" statement below was checked
+`owned` view (scope, visibility and the read-only guard), the Customer Portal backend (`portalViews`, forwarding)
+and the web app "Owned accounts" tab (write actions hidden while it is open) are built. Every "today" statement below was checked
 against the code (`access_service.go`, `scoped.go`, `rls.go`, migrations 100001–100028, `case_state_transitions.go`).
 
 **Audience:** entity-service, customer-portal and CSM-portal engineers; the product owner for the open

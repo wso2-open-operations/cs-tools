@@ -16,29 +16,31 @@
 
 import { Box, Tab, Tabs } from "@wso2/oxygen-ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type JSX } from "react";
+import { useSyncExternalStore, type JSX } from "react";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import {
   getStoredPortalView,
   setStoredPortalView,
+  subscribeToPortalView,
   type PortalView,
 } from "@utils/portalView";
 
 const VIEW_LABELS: Record<PortalView, string> = {
   my: "My projects",
   all: "All projects",
+  owned: "Owned accounts",
 };
 
 /**
  * Lets an internal user switch between the projects they are a contact of and
- * every project. Renders nothing for anyone who has a single view.
+ * every project (staff), or the accounts they own (an account owner). Renders nothing for anyone who has a single view.
  *
  * @returns {JSX.Element | null} The tab bar, or null when there is nothing to pick.
  */
 export default function PortalViewTabs(): JSX.Element | null {
   const { data: userDetails } = useGetUserDetails();
   const queryClient = useQueryClient();
-  const [storedView, setStoredView] = useState(getStoredPortalView);
+  const storedView = useSyncExternalStore(subscribeToPortalView, getStoredPortalView);
 
   const views = userDetails?.portalViews ?? [];
   if (views.length < 2) return null;
@@ -48,7 +50,6 @@ export default function PortalViewTabs(): JSX.Element | null {
   const handleChange = (_: unknown, next: PortalView) => {
     if (next === view) return;
     setStoredPortalView(next);
-    setStoredView(next);
     // Cached data belongs to the other view, so refetch everything but the user.
     void queryClient.resetQueries({
       predicate: (query) => query.queryKey[0] !== "userDetails",
