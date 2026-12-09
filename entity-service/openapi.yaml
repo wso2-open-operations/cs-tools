@@ -18400,6 +18400,108 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud/monthly-active-users:
+    post:
+      summary: Record one batch of WSO2 Cloud orgs' monthly active users.
+      description: >
+        Counts of the different people who used the WSO2 Cloud console for each org in a month (UTC), as
+        csm-scheduled-tasks' wso2_cloud_mau job read them from Moesif. Upserts the rows (a later computation of
+        the month replaces an earlier one, never the other way round) and records the month as computed, so an
+        org with no row reads 0 for it. At most 500 orgs per request; an org id may appear once. Counts only,
+        no personal data. A service credential only: a user token is refused with 403.
+      operationId: recordWSO2CloudMAU
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordWSO2CloudMAURequest'
+      responses:
+        "200":
+          description: The batch was stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordWSO2CloudMAUResponse'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud/organizations/{orgId}/monthly-active-users:
+    parameters:
+      - name: orgId
+        in: path
+        required: true
+        description: The WSO2 Cloud organization id (Moesif's company id); case is ignored.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,99}$'
+    get:
+      summary: An org's monthly active users.
+      description: >
+        The latest computed months, newest first, with the org's count for each (0 when the org had no activity
+        that month). Empty when no month has been computed yet. Internal callers only.
+      operationId: getWSO2CloudOrgMAU
+      parameters:
+        - name: months
+          in: query
+          required: false
+          description: How many of the latest computed months to return, 1 to 24 (default 12).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 24
+      responses:
+        "200":
+          description: The org's months.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudOrgMAU'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /runbooks:
     get:
       summary: List the runbook catalog.
@@ -42318,6 +42420,60 @@ components:
           type: string
           nullable: true
           description: When the support it sold ends (YYYY-MM-DD).
+    RecordWSO2CloudMAURequest:
+      type: object
+      required: [month, computedAt, items]
+      properties:
+        month:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}$'
+          description: The month, YYYY-MM (UTC). Not after the current month.
+        computedAt:
+          type: string
+          format: date-time
+          description: When the counts were read from Moesif.
+        items:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [orgId, activeUsers]
+            properties:
+              orgId:
+                type: string
+                description: The org id (Moesif's company id); stored lower-cased.
+              activeUsers:
+                type: integer
+                minimum: 0
+                maximum: 100000000
+    RecordWSO2CloudMAUResponse:
+      type: object
+      properties:
+        month:
+          type: string
+        recorded:
+          type: integer
+          description: How many org counts the batch wrote.
+    WSO2CloudOrgMAU:
+      type: object
+      properties:
+        orgId:
+          type: string
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month:
+                type: string
+                description: YYYY-MM.
+              activeUsers:
+                type: integer
+                description: Different people who used the console for the org that month; 0 when none.
+              computedAt:
+                type: string
+                format: date-time
+                description: When the count was last read from Moesif.
     WSO2CloudSalesforceAccount:
       type: object
       required: [id, name, hasActiveSubscription, activeOpportunities, projects]

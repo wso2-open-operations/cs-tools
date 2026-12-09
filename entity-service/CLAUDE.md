@@ -13751,6 +13751,16 @@ and the ServiceNow-backed `SearchCases` call. Default (field absent) is byte-for
 clause is untouched. The ServiceNow service cannot ask upstream to omit it, so it drops the value in Go.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
 
+## WSO2 Cloud orgs' monthly active users (migration 0323)
+
+`wso2_cloud_org_mau` holds, per WSO2 Cloud org (Moesif's company id, lower-cased) and month (its first day, UTC),
+how many different people used the WSO2 Cloud console; `wso2_cloud_mau_month` records each month computed, so an org
+with no row for a computed month reads 0, and a month never computed is not listed. csm-scheduled-tasks'
+`wso2_cloud_mau` job counts them from Moesif once a day and posts them in batches of at most 500 to
+`POST /wso2-cloud/monthly-active-users` (`serviceOnly`); a later computation replaces a count, an older one finishing
+late never does (`computed_at`). `GET /wso2-cloud/organizations/{orgId}/monthly-active-users?months=12` (`internalOnly`,
+1 to 24) serves the CSM portal's org page. Counts only: no user id, name or email is stored.
+
 ## WSO2 Cloud requests: the Salesforce side of an upgrade (migration 0312)
 
 `wso2_cloud_request` (migration 0311) stores the CSM portal's WSO2 Cloud tab requests; the CSM backend applies an

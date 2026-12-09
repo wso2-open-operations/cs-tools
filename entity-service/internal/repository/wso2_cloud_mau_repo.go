@@ -1,0 +1,112 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package repository
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+)
+
+// WSO2CloudMAURepository stores WSO2 Cloud orgs' monthly active users (migration 0323).
+type WSO2CloudMAURepository interface {
+	// Record upserts the counts for month (the first day of the month, UTC) and records the month as computed at
+	// computedAt, in one transaction. Org ids must already be lower-cased.
+	Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) error
+	// OrgMonths returns the org's count for each of the latest `months` computed months, newest first; 0 for a
+	// computed month with no row for the org.
+	OrgMonths(ctx context.Context, orgID string, months int) ([]domain.WSO2CloudOrgMAUMonth, error)
+}
+
+type wso2CloudMAURepository struct {
+	db *pgxpool.Pool
+}
+
+// NewWSO2CloudMAURepository constructs a WSO2CloudMAURepository.
+func NewWSO2CloudMAURepository(db *pgxpool.Pool) WSO2CloudMAURepository {
+	return &wso2CloudMAURepository{db: db}
+}
+
+func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("record wso2 cloud mau: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if len(items) > 0 {
+		ids := make([]string, len(items))
+		counts := make([]int32, len(items))
+		for i, it := range items {
+			ids[i] = it.OrgID
+			counts[i] = int32(it.ActiveUsers) // #nosec G115 -- the service caps a count well below MaxInt32
+		}
+		// A later computation of the same month replaces the count; an older one (a slow run finishing after a newer
+		// one) never overwrites it.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO wso2_cloud_org_mau (org_id, month, active_users, computed_at)
+			SELECT u.org_id, $1::date, u.active_users, $2::timestamptz
+			FROM UNNEST($3::text[], $4::int[]) AS u(org_id, active_users)
+			ON CONFLICT (org_id, month) DO UPDATE
+			   SET active_users = EXCLUDED.active_users, computed_at = EXCLUDED.computed_at
+			 WHERE wso2_cloud_org_mau.computed_at <= EXCLUDED.computed_at`,
+			month, computedAt, ids, counts); err != nil {
+			return fmt.Errorf("record wso2 cloud mau: upsert counts: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO wso2_cloud_mau_month (month, computed_at) VALUES ($1::date, $2::timestamptz)
+		ON CONFLICT (month) DO UPDATE SET computed_at = GREATEST(wso2_cloud_mau_month.computed_at, EXCLUDED.computed_at)`,
+		month, computedAt); err != nil {
+		return fmt.Errorf("record wso2 cloud mau: record month: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("record wso2 cloud mau: commit: %w", err)
+	}
+	return nil
+}
+
+func (r *wso2CloudMAURepository) OrgMonths(ctx context.Context, orgID string, months int) ([]domain.WSO2CloudOrgMAUMonth, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT m.month, COALESCE(o.active_users, 0), COALESCE(o.computed_at, m.computed_at)
+		FROM (SELECT month, computed_at FROM wso2_cloud_mau_month ORDER BY month DESC LIMIT $2) m
+		LEFT JOIN wso2_cloud_org_mau o ON o.month = m.month AND o.org_id = $1
+		ORDER BY m.month DESC`, orgID, months)
+	if err != nil {
+		return nil, fmt.Errorf("wso2 cloud org mau: query: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.WSO2CloudOrgMAUMonth, error) {
+		var (
+			month      time.Time
+			users      int32
+			computedAt time.Time
+		)
+		if err := row.Scan(&month, &users, &computedAt); err != nil {
+			return domain.WSO2CloudOrgMAUMonth{}, err
+		}
+		return domain.WSO2CloudOrgMAUMonth{Month: month.Format("2006-01"), ActiveUsers: int(users), ComputedAt: computedAt.UTC()}, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("wso2 cloud org mau: scan: %w", err)
+	}
+	return out, nil
+}

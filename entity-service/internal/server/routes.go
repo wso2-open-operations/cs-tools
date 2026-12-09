@@ -393,6 +393,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var mttrReportHandler *handler.MTTRReportHandler
 	var runbookHandler *handler.RunbookHandler
 	var wso2CloudRequestHandler *handler.WSO2CloudRequestHandler
+	var wso2CloudMAUHandler *handler.WSO2CloudMAUHandler
 	// standardChangeHandler serves the standard change catalogue and its proposals
 	// (migration 0252); Postgres only. standardChangeRepo is also what the change
 	// request create and PATCH use to apply a template.
@@ -1842,6 +1843,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		}
 		wso2CloudRequestHandler = handler.NewWSO2CloudRequestHandler(
 			service.NewWSO2CloudRequestService(repository.NewWSO2CloudRequestRepository(db), accessSvc, wso2CloudSalesforce, cfg.CSMPortalBackendClientID))
+		// WSO2 Cloud orgs' monthly active users (migration 0323): written by csm-scheduled-tasks' wso2_cloud_mau job,
+		// read by the CSM portal.
+		wso2CloudMAUHandler = handler.NewWSO2CloudMAUHandler(
+			service.NewWSO2CloudMAUService(repository.NewWSO2CloudMAURepository(db)))
 		// Standard change templates and the proposals that create, modify or
 		// retire them: internal callers only.
 		standardChangeRepo = repository.NewStandardChangeRepository(repository.NewScoped(db))
@@ -2511,6 +2516,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("PUT /wso2-cloud-requests/{id}/salesforce-link", internalOnly(accessSvc, wso2CloudRequestHandler.PutWSO2CloudRequestSalesforceLink))
 		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/salesforce", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudOrganizationSalesforce))
 		mux.HandleFunc("GET /wso2-cloud/salesforce-accounts/{accountId}", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudSalesforceAccount))
+	}
+	if wso2CloudMAUHandler != nil {
+		// Counts only, no personal data. Written by a service credential (the scheduled tasks), read by internal callers.
+		mux.HandleFunc("POST /wso2-cloud/monthly-active-users", serviceOnly(accessSvc, wso2CloudMAUHandler.RecordWSO2CloudMAU))
+		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/monthly-active-users", internalOnly(accessSvc, wso2CloudMAUHandler.GetWSO2CloudOrgMAU))
 	}
 	if eolProductUsageReportHandler != nil {
 		// internalOnly: the report names customers and their deployments.
