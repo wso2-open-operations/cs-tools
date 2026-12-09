@@ -237,6 +237,14 @@ Blockers to confirm before building:
 - The webapp tabs ship before the flag is turned on.
 - Inviting an internal email as a contact must not change their staff status (section 7).
 
+### Spike findings (from the code; environment values still to confirm)
+
+- **Groups in the token.** The Customer Portal backend reads the `groups` claim of the caller's own token (`AUTH_INTERNAL_WRITE_GROUPS`). The repo cannot show what Asgardeo puts in that claim for this app: confirm with a decoded Customer Portal token. The CSM Portal uses `app-csm-<role>` group names; the admin group name is in the CSM backend's role mapping.
+- **`AUTH_INTERNAL_WRITE_GROUPS` per environment.** `.env.example` leaves it empty, and the repo holds no deployed values. An empty value turns the gate off, so check each environment's configuration.
+- **Inviting an internal email as a contact keeps `user_type` INTERNAL.** `user_type` is derived from roles (migration 0011) and `admin` / `internal` win over the external roles. The invite adds `external` and `customer` (or the admin pair) to `user_role` and revokes nothing, and no invite code rejects internal emails.
+- **But the roles change.** After such an invite `GET /users/me` returns `internal` plus `external` and `customer`. The web app maps `external` to a customer, so `isExternalUser` becomes true for that person everywhere, and a project admin role adds `customer_admin`. The tabs and view mode (not the roles) must decide customer behaviour, so tickets 4 and 5 must not rely on `isExternalUser` for internal people.
+- **No config change is needed for `AUTH_INTERNAL_WRITE_PROJECT_KEYS`:** it is set nowhere.
+
 Decided: internal people with no project and no special role see the same empty-state message customers see today.
 
 ## 10. Alternatives rejected
