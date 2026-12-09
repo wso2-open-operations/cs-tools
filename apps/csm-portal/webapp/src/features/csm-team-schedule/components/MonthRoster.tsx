@@ -1413,6 +1413,15 @@ export default function MonthRoster({
             // An unmarked weekday is a working day; a weekend is not.
             const shown = cell ?? alloc ?? (weekend ? undefined : defaultFor(row, iso));
             const clash = cell?.absenceKindCode ? row.clash.get(iso) : undefined;
+            // A turn is worked on top of the person's standing hours, not
+            // instead of them: on a weekday the standing chip (IST, say)
+            // stays and the turn sits next to it. An allocation or an
+            // engagement already sits beside the turn, so the cell keeps those
+            // two instead.
+            const standing =
+              !weekend && cell?.isRotation && !cell.absenceKindCode && !cell.filedUnder && !alloc && !engOn(row.userId, iso)
+                ? defaultFor(row, iso)
+                : undefined;
             const key = `${row.userId}|${row.teamKey}|${iso}`;
             return (
               <td
@@ -1442,6 +1451,11 @@ export default function MonthRoster({
                     <span className="duo">
                       {chipOf(cell, iso)}
                       {chipOf(alloc, iso)}
+                    </span>
+                  ) : cell && standing ? (
+                    <span className="duo">
+                      {chipOf(standing, iso)}
+                      {chipOf(cell, iso)}
                     </span>
                   ) : shown ? (
                     chipOf(shown, iso)
