@@ -24,12 +24,14 @@ import type { CloudOrganization } from "@features/csm-wso2-cloud/types/wso2Cloud
  * One organisation from WSO2 Cloud's Directory API, or `null` when no region knows the id.
  * Looked up each time it is shown, never stored (the API's terms). Not retried and not
  * refetched on focus: every call is audited, and a 503 means WSO2 Cloud is not connected.
+ * `region` (optional) names the region to ask, which saves a call when the caller knows it.
  */
-export function useGetCloudOrganization(id: string | undefined) {
+export function useGetCloudOrganization(id: string | undefined, region?: string) {
   const api = useBackendApi();
   return useQuery<CloudOrganization | null, Error>({
-    queryKey: [WSO2_CLOUD_QUERY_KEY, "organization", id],
-    queryFn: () => getCloudOrganization(api, id as string),
+    // With a region only that region is asked; without one, every region, US first.
+    queryKey: [WSO2_CLOUD_QUERY_KEY, "organization", id, region ?? null],
+    queryFn: () => getCloudOrganization(api, id as string, region),
     enabled: !!id,
     retry: false,
     refetchOnWindowFocus: false,

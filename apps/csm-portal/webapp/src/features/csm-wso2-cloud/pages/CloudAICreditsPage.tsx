@@ -40,6 +40,7 @@ import { useState, type JSX } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
 import { useGetAICredits, useGetAICreditStats } from "@features/csm-wso2-cloud/api/useGetAICredits";
+import { useGetCloudOrganization } from "@features/csm-wso2-cloud/api/useGetCloudOrganization";
 import { useGetCloudRegions } from "@features/csm-wso2-cloud/api/useGetCloudRegions";
 import RaiseCreditLimitDialog from "@features/csm-wso2-cloud/components/RaiseCreditLimitDialog";
 import {
@@ -187,6 +188,7 @@ export default function CloudAICreditsPage(): JSX.Element {
                 <TableHead>
                   <TableRow sx={{ bgcolor: "action.hover" }}>
                     <TableCell>Organization</TableCell>
+                    <TableCell>Handle</TableCell>
                     <TableCell>Plan</TableCell>
                     <TableCell align="right">Used</TableCell>
                     <TableCell align="right">Allowance</TableCell>
@@ -199,13 +201,13 @@ export default function CloudAICreditsPage(): JSX.Element {
                 <TableBody>
                   {list.isLoading ? (
                     <TableRow>
-                      <TableCell colSpan={8}>
+                      <TableCell colSpan={9}>
                         <Skeleton variant="rounded" height={32} />
                       </TableCell>
                     </TableRow>
                   ) : rows.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8}>
+                      <TableCell colSpan={9}>
                         <Typography variant="body2" color="text.secondary">
                           No organization used the agent {period === "current" ? "this" : "last"} month.
                         </Typography>
@@ -216,6 +218,7 @@ export default function CloudAICreditsPage(): JSX.Element {
                       <UsageRow
                         key={row.organizationId}
                         row={row}
+                        region={region}
                         showOverride={showOverride}
                         // Rows kept from the previous region or period while the new ones load have no Raise:
                         // the dialog would raise for this row's org with the newly chosen region.
@@ -259,10 +262,12 @@ function Tile({ value, label, loading }: { value: string; label: string; loading
 
 function UsageRow({
   row,
+  region,
   showOverride,
   onRaise,
 }: {
   row: AICreditUsage;
+  region?: string;
   showOverride: boolean;
   onRaise?: () => void;
 }): JSX.Element {
@@ -283,6 +288,9 @@ function UsageRow({
             {row.organizationId}
           </Typography>
         )}
+      </TableCell>
+      <TableCell sx={{ maxWidth: 200 }}>
+        <HandleCell organizationId={row.organizationId} region={region} />
       </TableCell>
       <TableCell sx={{ textTransform: "capitalize" }}>{row.planCode ?? "—"}</TableCell>
       <TableCell align="right">{formatCredits(row.used)}</TableCell>
@@ -312,6 +320,50 @@ function UsageRow({
         </TableCell>
       )}
     </TableRow>
+  );
+}
+
+/**
+ * An org's handle, read from WSO2 Cloud's Directory API only when asked for. Handles may not
+ * be stored, and reading one for every row would spend most of a user's lookup limit (and the
+ * Directory API's shared one) each time a page opens, so each row has a Show button: one
+ * lookup per click, kept for that row while the page is open (the query's 5-minute cache).
+ */
+function HandleCell({ organizationId, region }: { organizationId: string; region?: string }): JSX.Element {
+  const [shown, setShown] = useState(false);
+  const org = useGetCloudOrganization(shown ? organizationId : undefined, region);
+  if (!shown) {
+    return (
+      <Button size="small" variant="text" onClick={() => setShown(true)} aria-label={`Show the handle of ${organizationId}`}>
+        Show
+      </Button>
+    );
+  }
+  if (org.isLoading) return <Skeleton width={80} height={20} />;
+  if (org.isError) {
+    // The backend's own words: not connected, busy, or over the lookup limit ("Try again in N seconds").
+    return (
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+        <Typography variant="caption" color="error" title={org.error.message} noWrap>
+          {errorStatus(org.error) === 429 ? "Too many lookups" : "Not available"}
+        </Typography>
+        <Button size="small" variant="text" onClick={() => void org.refetch()} aria-label={`Try the handle of ${organizationId} again`}>
+          Retry
+        </Button>
+      </Box>
+    );
+  }
+  if (!org.data) {
+    return (
+      <Typography variant="caption" color="text.secondary">
+        Not found
+      </Typography>
+    );
+  }
+  return (
+    <Typography variant="body2" noWrap title={org.data.handle}>
+      {org.data.handle}
+    </Typography>
   );
 }
 

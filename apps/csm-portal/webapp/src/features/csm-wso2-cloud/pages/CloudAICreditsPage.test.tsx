@@ -193,4 +193,53 @@ describe("CloudAICreditsPage: raising an allowance", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Request raise" }));
     expect(await within(dialog).findByText(/already pending/)).toBeInTheDocument();
   });
+
+  describe("the handle column", () => {
+    const orgReads = (spy: { mock: { calls: unknown[][] } }) =>
+      spy.mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/wso2-cloud/organizations/"));
+
+    it("reads no handle until one is asked for, then reads only that one, in the page's region", async () => {
+      fakeCloudBackend.directory["org-northwind"] = "northwind";
+      const get = vi.spyOn(fakeCloudBackend.api, "get");
+      renderPage();
+      await screen.findByText("org-northwind");
+      expect(screen.getByRole("columnheader", { name: "Handle" })).toBeInTheDocument();
+      expect(orgReads(get)).toEqual([]);
+
+      fireEvent.click(within(rowFor("org-northwind")).getByRole("button", { name: "Show the handle of org-northwind" }));
+      expect(await within(rowFor("org-northwind")).findByText("northwind")).toBeInTheDocument();
+      expect(orgReads(get)).toEqual(["/wso2-cloud/organizations/org-northwind?region=us"]);
+      // The other rows still only offer the button.
+      expect(within(rowFor("org-cedar")).getByRole("button", { name: "Show the handle of org-cedar" })).toBeInTheDocument();
+      get.mockRestore();
+    });
+
+    it("says so when WSO2 Cloud does not know the org", async () => {
+      renderPage();
+      await screen.findByText("org-cedar");
+      fireEvent.click(within(rowFor("org-cedar")).getByRole("button", { name: "Show the handle of org-cedar" }));
+      expect(await within(rowFor("org-cedar")).findByText("Not found")).toBeInTheDocument();
+    });
+
+    it("shows the lookup limit plainly, with the backend's words on hover, and can try again", async () => {
+      fakeCloudBackend.directory["org-northwind"] = "northwind";
+      const limited = Object.assign(
+        new Error("You've looked up a lot of WSO2 Cloud organizations and users in a short time. Try again in 12 seconds."),
+        { status: 429 },
+      );
+      renderPage();
+      await screen.findByText("org-northwind");
+      // The list is loaded; from here every read is refused with the backend's per-user limit.
+      const get = vi.spyOn(fakeCloudBackend.api, "get").mockImplementation(async () => {
+        throw limited;
+      });
+      fireEvent.click(within(rowFor("org-northwind")).getByRole("button", { name: "Show the handle of org-northwind" }));
+      const note = await within(rowFor("org-northwind")).findByText("Too many lookups");
+      expect(note).toHaveAttribute("title", limited.message);
+
+      get.mockRestore();
+      fireEvent.click(within(rowFor("org-northwind")).getByRole("button", { name: "Try the handle of org-northwind again" }));
+      expect(await within(rowFor("org-northwind")).findByText("northwind")).toBeInTheDocument();
+    });
+  });
 });

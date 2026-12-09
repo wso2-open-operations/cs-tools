@@ -1148,6 +1148,12 @@ sharing by link"); the webapp only shows them.
   and the stats) and an org's overrides are read only when its Raise dialog opens. The Override column appears only
   if billing returns one with the list. A 503 says WSO2 Cloud is not connected; a 404 says the region has no AI credit
   usage yet.
+- **Handle column** (`HandleCell` in `CloudAICreditsPage.tsx`): a **Show** button per row, not a filled column. Handles
+  may not be stored and are read from the Directory API one at a time; filling all 25 rows on every page would spend
+  most of a user's lookup limit (the backend's `WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE`, default 30) and the Directory
+  API's shared 600 a minute. One click reads that org in the page's region (`useGetCloudOrganization(id, region)`),
+  kept by the query's 5-minute cache; "Not found", or "Too many lookups" / "Not available" with the backend's words on
+  hover and a Retry. If billing ever returns the handle with the usage list, show it directly and drop the button.
 - **Raise** (`components/RaiseCreditLimitDialog.tsx`, this month only) raises a `raise_ai_credit_limit` request: the
   new allowance (starts at twice the current one, at most 10 times the plan's, `utils/aiCredits.ts`), until (default
   end of month UTC, at most a year), a ticket link (https with a real host name) and a reason, joined into `reason`.
