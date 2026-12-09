@@ -329,7 +329,7 @@ describe("buildRotaImportTemplate", () => {
     const sme = {
       ...catalogue,
       zones: [...catalogue.zones, { id: "m1", code: "ALP_D", label: "Alpha · Day", sortOrder: 91, rotaCode: "SME_ALPHA" }, { id: "m2", code: "ALP_N", label: "Alpha · Night", sortOrder: 92, rotaCode: "SME_ALPHA" }],
-      rotas: [...catalogue.rotas, { code: "SME_ALPHA", label: "Alpha", family: "SME", rotates: "WEEKLY", sortOrder: 9 }],
+      rotas: [...(catalogue.rotas ?? []), { code: "SME_ALPHA", label: "Alpha", family: "SME", rotates: "WEEKLY", sortOrder: 9 }],
       teams: [...catalogue.teams, { key: "sme-alpha", name: "Alpha", family: "SME", sortOrder: 9, rotaCode: "SME_ALPHA" }],
       shifts: [
         ...catalogue.shifts,
