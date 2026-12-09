@@ -560,7 +560,17 @@ catalogue.
   same SRE roster, so a second "Day" would read as one crew.
 - **Clear in the roster is decided per day**: over a span, a day its standing
   window is worked on goes back to it and any other day (a weekend, a special
-  day for a zoned window) is emptied, written a run of days at a time.
+  day for a zoned window) is emptied, written a run of days at a time. This
+  holds on every rota: a span over a weekend now empties the weekend days too,
+  where before their turns were left in place. If a run fails, the runs already
+  written are put back, so the span is cleared whole or not at all.
+- **The daily worklog report is not changed**: it narrows to the weekend crew
+  on Saturday and Sunday only, not on a special weekday. The special rotation
+  is one rota's shape (`SRE_SAAS`), while the daily covers every team, and on a
+  weekday it lists the whole roster anyway, so the SaaS crew is in it.
+- **Deploy**: migration 0322 must run before this entity-service is deployed.
+  The catalogue query reads `special_starts_on` / `special_ends_on`, and without
+  them the Team Schedule page, Generate month, import and paging fail.
 
 ## Who may read and change each family
 

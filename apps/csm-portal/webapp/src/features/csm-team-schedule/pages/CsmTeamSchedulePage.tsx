@@ -1297,10 +1297,22 @@ export default function CsmTeamSchedulePage(): JSX.Element {
       }
       recordChange(target, from, to, `cleared, back to ${baseLabel} on the days it is worked`, undo);
     } catch (err) {
-      const what =
-        done === 0
-          ? "That change to the rota was not saved."
-          : `The rota was cleared up to ${fmtRange(runs[0].from, runs[done - 1].to)}; the rest was not saved.`;
+      // The runs are separate requests, so a failure part way leaves the
+      // span half cleared. Put back the runs already written, last first,
+      // so the span is cleared whole or not at all; only when that is not
+      // possible is the partial clear reported.
+      let rolledBack = done === 0;
+      if (!rolledBack && reverts.slice(0, done).every((u) => u !== undefined)) {
+        try {
+          for (let i = done - 1; i >= 0; i--) await reverts[i]!();
+          rolledBack = true;
+        } catch {
+          rolledBack = false;
+        }
+      }
+      const what = rolledBack
+        ? "That change to the rota was not saved."
+        : `The rota was cleared up to ${fmtRange(runs[0].from, runs[done - 1].to)}; the rest was not saved.`;
       showError(notSaved(what, err), err);
     } finally {
       setPicker(null);
