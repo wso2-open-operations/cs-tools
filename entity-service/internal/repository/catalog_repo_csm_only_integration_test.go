@@ -18,7 +18,9 @@
 // csm_only is offered by SearchCatalogs, and its questions are returned by
 // GetCatalogItemVariables, only when includeCSMOnly is true (WSO2 staff in
 // the CSM portal). A category whose only item is csm_only disappears too.
-// IsCatalogItemCSMOnly reads the flag. Same DSN and skip-when-unset pattern
+// IsCatalogItemCSMOnly reads the flag. For staff, an ordinary item is offered
+// only where the project's own type allows a service request on the product.
+// Same DSN and skip-when-unset pattern
 // as the other repository integration tests:
 //
 //	CASE_STATS_TEST_DSN=postgres://... go test ./internal/repository/ -run TestCatalogRepository_CSMOnly
@@ -37,10 +39,13 @@ import (
 )
 
 const (
-	csmOnlyProjectID    = "39111111-1111-1111-1111-111111111111"
-	csmOnlyDeploymentID = "39222222-0000-0000-0000-000000000001"
-	csmOnlyProductID    = "39333333-0000-0000-0000-000000000001"
-	csmOnlyDeployedID   = "39444444-0000-0000-0000-000000000001"
+	// csmOnlyProjectTypeID allows service requests on CL products, so staff
+	// are offered the ordinary item too.
+	csmOnlyProjectTypeID = "39000000-0000-0000-0000-000000000001"
+	csmOnlyProjectID     = "39111111-1111-1111-1111-111111111111"
+	csmOnlyDeploymentID  = "39222222-0000-0000-0000-000000000001"
+	csmOnlyProductID     = "39333333-0000-0000-0000-000000000001"
+	csmOnlyDeployedID    = "39444444-0000-0000-0000-000000000001"
 	// csmOnlySharedCatID holds one ordinary item and one staff-only item.
 	csmOnlySharedCatID = "39555555-0000-0000-0000-000000000001"
 	// csmOnlyStaffCatID holds only the staff-only item.
@@ -62,6 +67,7 @@ func seedCSMOnlyCatalogFixture(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = scoped.Exec(ctx, `DELETE FROM deployment WHERE id = $1`, csmOnlyDeploymentID)
 		_, _ = pool.Exec(ctx, `DELETE FROM product WHERE id = $1`, csmOnlyProductID)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, csmOnlyProjectID)
+		_, _ = pool.Exec(ctx, `DELETE FROM project_type WHERE id = $1`, csmOnlyProjectTypeID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -73,9 +79,14 @@ func seedCSMOnlyCatalogFixture(t *testing.T, pool *pgxpool.Pool) {
 		}
 	}
 
-	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, end_date)
-	          VALUES ($1, now(), now(), 'csm-only-test', 'csm-only-test', 'CSMONLYTEST', 'sf-csmonlytest', (now() + INTERVAL '30 days')::date)`,
-		csmOnlyProjectID)
+	mustExec(`INSERT INTO project_type (id, created_on, updated_on, created_by, updated_by, name,
+	                                  has_service_request_write_access, sr_product_categories)
+	          VALUES ($1, now(), now(), 'csm-only-test', 'csm-only-test', 'CSM Only Test Type',
+	                  true, ARRAY['CL']::deployed_product_category_enum[])`,
+		csmOnlyProjectTypeID)
+	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, end_date, project_type_id)
+	          VALUES ($1, now(), now(), 'csm-only-test', 'csm-only-test', 'CSMONLYTEST', 'sf-csmonlytest', (now() + INTERVAL '30 days')::date, $2)`,
+		csmOnlyProjectID, csmOnlyProjectTypeID)
 	mustExec(`INSERT INTO deployment (id, created_on, updated_on, created_by, updated_by, number, name, is_active, project_id)
 	          VALUES ($1, now(), now(), 'csm-only-test', 'csm-only-test', 'CSMONLYDEP01', 'csm only dep', true, $2)`,
 		csmOnlyDeploymentID, csmOnlyProjectID)
@@ -152,6 +163,23 @@ func TestCatalogRepository_CSMOnly(t *testing.T) {
 		}
 		if _, ok := got[csmOnlyStaffCatID]; ok {
 			t.Fatalf("staff-only category returned to a non-staff caller: %v", got)
+		}
+	})
+
+	t.Run("staff see only the staff-only item where the project's type doesn't allow the product", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `UPDATE project_type SET sr_product_categories = ARRAY['PDP']::deployed_product_category_enum[] WHERE id = $1`, csmOnlyProjectTypeID); err != nil {
+			t.Fatalf("restrict project type: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(ctx, `UPDATE project_type SET sr_product_categories = ARRAY['CL']::deployed_product_category_enum[] WHERE id = $1`, csmOnlyProjectTypeID)
+		})
+		catalogs, _, err := repo.SearchCatalogs(ctx, csmOnlyDeployedID, true, page)
+		if err != nil {
+			t.Fatalf("SearchCatalogs: %v", err)
+		}
+		got := catalogItemsByCategory(catalogs)
+		if items := got[csmOnlySharedCatID]; len(items) != 1 || items[0] != csmOnlyStaffItemID {
+			t.Fatalf("shared category items = %v, want only %s", items, csmOnlyStaffItemID)
 		}
 	})
 
