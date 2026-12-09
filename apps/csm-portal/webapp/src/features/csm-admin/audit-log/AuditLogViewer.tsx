@@ -400,7 +400,6 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
                           label="View"
                           ariaLabel={`View the change to ${wholeRow ? "the whole row" : entry.fieldName} of ${entry.tableName} record ${entry.recordId}`}
                           icon={<Eye size={16} />}
-                          color="primary"
                           onClick={() => setSelected(entry)}
                         />
                       </TableCell>

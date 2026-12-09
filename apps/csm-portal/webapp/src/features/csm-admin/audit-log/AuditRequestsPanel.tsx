@@ -157,7 +157,7 @@ function RequestRow({ request, own, highlighted, onDecide }: RequestRowProps): J
             <>
               <AuditIconAction
                 label="Approve"
-                color="primary"
+                color="success"
                 icon={<Check size={16} />}
                 onClick={() => onDecide(request, "approve")}
               />
