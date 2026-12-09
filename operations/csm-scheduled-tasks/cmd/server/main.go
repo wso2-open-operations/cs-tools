@@ -47,6 +47,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/auditlog"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/autoclosure"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/availability"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/cloudmau"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/cloudstatus"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/deprecatedusagereport"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/deprecatedusagescan"
@@ -383,12 +384,15 @@ func main() {
 	// Off by default; MOESIF_API_KEY is required once it is on.
 	plgMoesifSyncEnabled := envBool("PLG_MOESIF_SYNC_ENABLED", false)
 	plgValidationEnabled := envBool("PLG_REGISTRATION_VALIDATION_ENABLED", false)
+	// WSO2 Cloud orgs' monthly active users, counted from the same Moesif.
+	cloudMAUEnabled := envBool("WSO2_CLOUD_MAU_ENABLED", false)
 	var (
 		moesifClient        *moesif.Client
 		plgSignupsClient    *plgsignups.Client
 		plgValidationClient *plgvalidation.Client
+		cloudMAUClient      *cloudmau.Client
 	)
-	if plgMoesifSyncEnabled || plgValidationEnabled {
+	if plgMoesifSyncEnabled || plgValidationEnabled || cloudMAUEnabled {
 		moesifClient, err = moesif.NewClient(moesif.Config{
 			BaseURL: envString("MOESIF_BASE_URL", moesif.DefaultBaseURL),
 			APIKey:  mustEnv("MOESIF_API_KEY"),
@@ -418,6 +422,17 @@ func main() {
 		})
 		if err != nil {
 			slog.Error("failed to construct entity-service PLG validation client", "err", err)
+			os.Exit(1)
+		}
+		cloudMAUClient, err = cloudmau.NewClient(cloudmau.Config{
+			BaseURL:      entityServiceBaseURL,
+			TokenURL:     oauthTokenURL,
+			ClientID:     oauthClientID,
+			ClientSecret: oauthClientSecret,
+			Scopes:       entityServiceScopes,
+		})
+		if err != nil {
+			slog.Error("failed to construct entity-service WSO2 Cloud MAU client", "err", err)
 			os.Exit(1)
 		}
 	}
@@ -703,6 +718,8 @@ func main() {
 	plgMoesifSyncTo, plgMoesifSyncCc := recipientsFor(recipientOverrides, plgMoesifSyncTaskName)
 	const plgValidationTaskName = "plg_registration_validation"
 	plgValidationTo, plgValidationCc := recipientsFor(recipientOverrides, plgValidationTaskName)
+	const cloudMAUTaskName = "wso2_cloud_mau"
+	cloudMAUTo, cloudMAUCc := recipientsFor(recipientOverrides, cloudMAUTaskName)
 	const unresolvedProductsTaskName = "unresolved_products_digest"
 	unresolvedProductsTo, unresolvedProductsCc := recipientsFor(recipientOverrides, unresolvedProductsTaskName)
 	unresolvedProductsEmail := notify.ForReport(emailClient, debugFor(recipientOverrides, unresolvedProductsTaskName))
@@ -1540,6 +1557,31 @@ func main() {
 			}, time.Now),
 			To: plgValidationTo,
 			Cc: plgValidationCc,
+		})
+	}
+
+	// WSO2 Cloud orgs' monthly active users from Moesif, daily: the current
+	// month so far and the previous month. A dry run (the default) counts and
+	// logs the totals, and stores nothing.
+	if cloudMAUEnabled {
+		var excluded []string
+		if v, ok := os.LookupEnv("WSO2_CLOUD_MAU_EXCLUDED_ACTIONS"); ok {
+			excluded = splitComma(v) // set but empty: every action counts
+			if excluded == nil {
+				excluded = []string{}
+			}
+		}
+		tasks = append(tasks, registry.Task{
+			Name:     cloudMAUTaskName,
+			Schedule: scheduleFor(scheduleOverrides, cloudMAUTaskName, "0 2 * * *"),
+			Handler: cloudmau.Run(moesifClient, cloudMAUClient, cloudmau.Options{
+				ExcludedActions: excluded,
+				MaxOrgs:         envInt("WSO2_CLOUD_MAU_MAX_ORGS", 10000),
+				Partitions:      envInt("WSO2_CLOUD_MAU_PARTITIONS", 1),
+				DryRun:          envBool("WSO2_CLOUD_MAU_DRY_RUN", true),
+			}, time.Now),
+			To: cloudMAUTo,
+			Cc: cloudMAUCc,
 		})
 	}
 
