@@ -39,6 +39,22 @@ func WithCSMOnlyCatalogItemCheck(svc CaseService, items csmOnlyCatalogItems) Cas
 	return svc
 }
 
+// isStaffOnlyItemRaisedByStaff reports whether WSO2 staff in the CSM portal are
+// raising a service request from a staff-only (csm_only) catalog item. Staff
+// raise such an item on a customer's behalf, so the project type's service
+// request product categories, which decide what a customer may raise, don't
+// apply to it. Any other caller is answered false without a lookup, leaving
+// their request to the usual checks.
+func (s *caseService) isStaffOnlyItemRaisedByStaff(ctx context.Context, req domain.CreateCaseRequest) (bool, error) {
+	if s.csmOnlyItems == nil || req.Type != "service_request" || !isCSMPortalStaff(ctx, s.access) {
+		return false, nil
+	}
+	if validateUUIDs("catalogItemId", []string{req.CatalogItemID}) != nil {
+		return false, nil
+	}
+	return s.csmOnlyItems.IsCatalogItemCSMOnly(ctx, req.CatalogItemID)
+}
+
 // validateCSMOnlyCatalogItem refuses a service request raised from a catalog
 // item marked csm_only (migration 0311) unless the caller is WSO2 staff in the
 // CSM portal (isCSMPortalStaff). The catalog already hides such items from

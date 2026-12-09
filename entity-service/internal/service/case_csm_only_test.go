@@ -112,6 +112,52 @@ func TestValidateCSMOnlyCatalogItem(t *testing.T) {
 	}
 }
 
+// panickingCSMOnlyItems fails the test if looked up: a caller who isn't CSM
+// staff must take the usual path with no extra query.
+type panickingCSMOnlyItems struct{ t *testing.T }
+
+func (p panickingCSMOnlyItems) IsCatalogItemCSMOnly(context.Context, string) (bool, error) {
+	p.t.Fatal("the catalog item was looked up for a caller who isn't CSM staff")
+	return false, nil
+}
+
+func TestIsStaffOnlyItemRaisedByStaff(t *testing.T) {
+	sr := domain.CreateCaseRequest{Type: "service_request", CatalogItemID: "9d48f18f-0ae3-466b-b0ab-fdd14038864b"}
+	lookupErr := errors.New("db down")
+	tests := []struct {
+		name    string
+		items   csmOnlyCatalogItems
+		access  AccessService
+		req     domain.CreateCaseRequest
+		want    bool
+		wantErr error
+	}{
+		{name: "staff-only item, CSM portal staff", items: stubCSMOnlyItems{csmOnly: true}, access: stubAccess{scope: csmOnlyStaffScope}, req: sr, want: true},
+		{name: "ordinary item, CSM portal staff", items: stubCSMOnlyItems{}, access: stubAccess{scope: csmOnlyStaffScope}, req: sr},
+		{name: "customer, not looked up", items: panickingCSMOnlyItems{t}, access: stubAccess{scope: csmOnlyCustomerScope}, req: sr},
+		{name: "staff via the customer portal, not looked up", items: panickingCSMOnlyItems{t}, access: stubAccess{scope: csmOnlyStaffViaCPScope}, req: sr},
+		{name: "catalog item id not a UUID", items: panickingCSMOnlyItems{t}, access: stubAccess{scope: csmOnlyStaffScope}, req: domain.CreateCaseRequest{Type: "service_request", CatalogItemID: "not-a-uuid"}},
+		{name: "not a service request", items: panickingCSMOnlyItems{t}, access: stubAccess{scope: csmOnlyStaffScope}, req: domain.CreateCaseRequest{Type: "case"}},
+		{name: "check not wired", items: nil, access: stubAccess{scope: csmOnlyStaffScope}, req: sr},
+		{name: "lookup fails", items: stubCSMOnlyItems{err: lookupErr}, access: stubAccess{scope: csmOnlyStaffScope}, req: sr, wantErr: lookupErr},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &caseService{access: tt.access}
+			if tt.items != nil {
+				s.csmOnlyItems = tt.items
+			}
+			got, err := s.isStaffOnlyItemRaisedByStaff(context.Background(), tt.req)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCatalogService_PassesCallerToRepo(t *testing.T) {
 	ctx := context.Background()
 	const productID = "00000000-0000-0000-0000-000000000001"
