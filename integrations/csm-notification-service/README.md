@@ -348,6 +348,9 @@ and service-request alerts, routed by event type. Off unless `SRE_EVENT_HUB_TOPI
 | `TWILIO_RING_TIMEOUT_SECONDS` | `0` (provider default, 60 s) | How long a call rings before giving up. Applies when positive. | `30` |
 | `CALL_SENDING_ENABLED` | `true` | Killswitch for calls (single incident call and the ladder). `false` logs instead of dialling. | `false` |
 | `INCIDENT_DEFAULT_CALL_TO` | none | Fallback E.164 number for `incident.created` when the payload omits `callTo`. | `+15550100001` |
+| `PUSH_NOTIFICATION_BASE_URL` | none | Super App push notification service. Set, every rung of an SRE incident's ladder also sends a push (`POST /event`, `source: "csm"`) to everyone holding the rung's tier. Unset, no rung push. | `https://<gateway>/push-notifications/v1` |
+| `PUSH_NOTIFICATION_SCOPES` | none | Comma-separated scopes for the push service token (shared `OAUTH2_*` client). | |
+| `PUSH_SENDING_ENABLED` | `false` | Killswitch for the rung push, independent of `CALL_SENDING_ENABLED`. Anything but `true` logs each push instead of sending it. | `true` |
 
 ### Shared OAuth2 client (used by email, entity, SCIM, detector and paging clients)
 

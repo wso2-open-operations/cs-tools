@@ -112,10 +112,12 @@ type LadderState struct {
 	// EmailSent is parallel to Plan.Emails: true once that rung's email has
 	// been sent, or given up on. Absent on a ladder with no rung emails.
 	EmailSent []bool `json:"emailSent,omitempty"`
+	// PushSent is parallel to Plan.Pushes, as EmailSent is to Plan.Emails.
+	PushSent []bool `json:"pushSent,omitempty"`
 }
 
 // AllSettled reports whether every call in the plan has reached an outcome —
-// dialled, or given up on — and every rung email has gone. It is what decides
+// dialled, or given up on — and every rung email and push has gone. It is what decides
 // the ladder has run its course.
 func (s LadderState) AllSettled() bool {
 	for i := range s.Placed {
@@ -125,6 +127,11 @@ func (s LadderState) AllSettled() bool {
 	}
 	for i := range s.Plan.Emails {
 		if !s.emailDone(i) {
+			return false
+		}
+	}
+	for i := range s.Plan.Pushes {
+		if !s.pushDone(i) {
 			return false
 		}
 	}

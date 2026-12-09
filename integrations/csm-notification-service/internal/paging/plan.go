@@ -211,6 +211,9 @@ type Plan struct {
 	// Emails are the rung emails (rung_email.go), one per rung, scheduled
 	// beside the calls on the same clock. Empty unless cre.email is on.
 	Emails []PlannedEmail `json:",omitempty"`
+	// Pushes are the SRE rung pushes (rung_push.go), one per rung, on the
+	// same clock as the calls. Empty unless the engine has a push sender.
+	Pushes []PlannedPush `json:",omitempty"`
 	// IncidentCards are the SRE spaces the "Incident Reported" card already went to, so a retried first rung posts only its reply there.
 	IncidentCards []string `json:",omitempty"`
 }

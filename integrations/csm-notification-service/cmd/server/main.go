@@ -88,6 +88,22 @@ func main() {
 		ReplyTo:      splitComma(emailReplyTo()),
 	})
 
+	// The super app push notification service (operations/push-notification-
+	// service), for the SRE rung push. Optional: with no
+	// PUSH_NOTIFICATION_BASE_URL there is no client and no rung push. Same
+	// shared OAuth2 app as the email client, scoped via PUSH_NOTIFICATION_SCOPES.
+	var pushClient *notifications.PushClient
+	if base := os.Getenv("PUSH_NOTIFICATION_BASE_URL"); base != "" {
+		pushClient = notifications.NewPushClient(notifications.PushConfig{
+			BaseURL:      base,
+			TokenURL:     os.Getenv("OAUTH2_TOKEN_URL"),
+			ClientID:     os.Getenv("OAUTH2_CLIENT_ID"),
+			ClientSecret: os.Getenv("OAUTH2_CLIENT_SECRET"),
+			Scopes:       splitComma(os.Getenv("PUSH_NOTIFICATION_SCOPES")),
+		})
+	}
+	pushSendingEnabled := envBool("PUSH_SENDING_ENABLED", false)
+
 	// Google Chat is likewise optional per deployment; a missing or malformed
 	// value logs a warning and yields no spaces rather than failing startup.
 	// GOOGLE_CHAT_SPACES is audience-keyed (team name, or a standing
@@ -1331,6 +1347,15 @@ func main() {
 					slog.Info("case paging: rung emails are on for the CRE ladder",
 						"teamLists", len(l.cfg.Email.TeamLists), "emailSendingEnabled", emailSendingEnabled,
 						"emailDebugMode", emailDebugMode, "responseSLAFrom", map[bool]string{true: "sla-duration-policy", false: "published defaults"}[slaDurations != nil])
+				}
+
+				// The SRE rung push: a super app push per rung of an SRE
+				// incident's ladder, to everyone holding the rung's tier. Off
+				// until PUSH_SENDING_ENABLED=true, which logs each push instead.
+				if l.kind == paging.LadderSRE && pushClient != nil {
+					escalationEngine.WithRungPush(pushClient, paging.RungPushSending{Enabled: pushSendingEnabled})
+					slog.Info("incident paging: rung pushes are on for the SRE ladder",
+						"pushSendingEnabled", pushSendingEnabled)
 				}
 
 				escalationCount := envInt("INCIDENT_ESCALATION_CONSUMER_COUNT", 1)

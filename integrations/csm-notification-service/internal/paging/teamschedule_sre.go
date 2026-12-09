@@ -407,6 +407,22 @@ func (r TeamScheduleResolver) onCallTier(ctx context.Context, at time.Time, ownT
 // other way round. rota is the one the engine stamped; empty asks rotaFor.
 // With no rotas in the catalogue at all every SRE window counts, as before.
 func (r TeamScheduleResolver) tierPicks(ctx context.Context, at time.Time, ownTeam, rota string, tiers ...string) (map[string]tierHolder, error) {
+	all, err := r.tierHolders(ctx, at, ownTeam, rota, tiers...)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]tierHolder{}
+	for tier, holders := range all {
+		out[tier] = holders[0]
+	}
+	return out, nil
+}
+
+// tierHolders is everyone tierPicks chooses from, per tier, in its order: the
+// pick first. A tier nobody holds is absent. The rung push (rung_push.go)
+// reaches all of them, where a call reaches only the first -- in the
+// 12:00-15:00 overlap that is both zones' L1.
+func (r TeamScheduleResolver) tierHolders(ctx context.Context, at time.Time, ownTeam, rota string, tiers ...string) (map[string][]tierHolder, error) {
 	cat, err := r.entity.ScheduleCatalogue(ctx)
 	if err != nil {
 		return nil, err
@@ -470,7 +486,7 @@ func (r TeamScheduleResolver) tierPicks(ctx context.Context, at time.Time, ownTe
 		}
 		return len(r.sreTeamKeys)
 	}
-	out := map[string]tierHolder{}
+	out := map[string][]tierHolder{}
 	for _, tier := range tiers {
 		holders := preferAvailable(byTier[strings.ToUpper(tier)])
 		if len(holders) == 0 {
@@ -486,7 +502,29 @@ func (r TeamScheduleResolver) tierPicks(ctx context.Context, at time.Time, ownTe
 			}
 			return a.Email < b.Email
 		})
-		out[tier] = holders[0]
+		out[tier] = holders
+	}
+	return out, nil
+}
+
+// TierHolders is everyone holding an SRE rung's tier (L1 for LEVEL_0, L2 for
+// LEVEL_1, L3 for LEVEL_2) on the incident's rota at rc.At, the person the
+// rung calls first. It answers nobody for any other rung, and for a tier
+// nobody holds: the caller then has only what the rung's call resolved to --
+// the leads an unstaffed rota's L3 rung calls, say.
+func (r TeamScheduleResolver) TierHolders(ctx context.Context, level Level, rc RoutingContext) ([]Recipient, error) {
+	tier, ok := sreTier[level]
+	if !ok || rc.Ladder != LadderSRE {
+		return nil, nil
+	}
+	r.callOnLeave = rc.CallOnLeave
+	all, err := r.tierHolders(ctx, rc.At, r.ownSRETeam(rc), rc.Rota, tier)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Recipient, 0, len(all[tier]))
+	for _, h := range all[tier] {
+		out = append(out, h.Recipient)
 	}
 	return out, nil
 }
