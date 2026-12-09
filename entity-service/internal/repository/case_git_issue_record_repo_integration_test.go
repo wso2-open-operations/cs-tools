@@ -20,10 +20,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
+	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -32,7 +33,7 @@ import (
 
 // The Git issue record against a real database (migration 0312), under the
 // caller-scoped connection the RLS lint requires. Skipped unless
-// ENTITY_TEST_DATABASE_URL is set; it needs one case to hang the rows on.
+// ENTITY_TEST_DATABASE_URL is set; it seeds the one case it hangs the rows on.
 func TestCaseGitIssueRecordIntegration(t *testing.T) {
 	dsn := os.Getenv("ENTITY_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -44,17 +45,24 @@ func TestCaseGitIssueRecordIntegration(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(pool.Close)
+	// The test seeds its own case (a work item with its "case" row) so it does
+	// not depend on what other tests left in a reused database; the rows are
+	// removed when it ends, after the Git issue rows that reference them.
 	var caseID string
-	// Pick a work item that has its "case" row: other tests leave bare
-	// type = 'CASE' work items behind in a reused database, and recording
-	// against one of those is a 404 by design. Only an empty database is a reason to skip; an unreachable one or a
-	// missing table must fail, or a configured run passes without checking.
-	err = pool.QueryRow(ctx, `SELECT wi.id::text FROM work_item wi JOIN "case" c ON c.id = wi.id WHERE wi.type = 'CASE' ORDER BY wi.id LIMIT 1`).Scan(&caseID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		t.Skip("no case in the database to record against")
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	system := WithSystemIdentity(ctx)
+	scopedSeed := NewScoped(pool)
+	if err := scopedSeed.QueryRow(system,
+		`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type)
+		 VALUES (gen_random_uuid(), now(), now(), 'git-issue-record-it', 'git-issue-record-it', $1, $1, 'git issue record fixture', 'CASE')
+		 RETURNING id::text`, "GIR-TEST-"+suffix).Scan(&caseID); err != nil {
+		t.Fatalf("seed work_item: %v", err)
 	}
-	if err != nil {
-		t.Fatalf("find a case to record against: %v", err)
+	t.Cleanup(func() {
+		_, _ = scopedSeed.Exec(system, `DELETE FROM work_item WHERE id = $1`, caseID)
+	})
+	if _, err := scopedSeed.Exec(system, `INSERT INTO "case" (id, state) VALUES ($1, 'OPEN')`, caseID); err != nil {
+		t.Fatalf("seed case: %v", err)
 	}
 	const repoName = "example-org/git-issue-record-it"
 	clean := func() {

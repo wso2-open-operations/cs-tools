@@ -240,10 +240,11 @@ func TestCaseTypeTransferIntegration_RelatedCaseCanOnlyBeSetOnACase(t *testing.T
 	}
 }
 
-// The customer's attachments are on the ticket, not on its type: after the
-// conversion the engagement lists them (the ones uploaded through the portal and
-// the ones that came from ServiceNow alike) and each can be opened by id. A
-// still-uploading one stays out of the list, as it does for any ticket.
+// The customer's attachments are on the ticket, not on its type: the ones the
+// engagement lists stay listed, unchanged, through the conversion, and each
+// can be opened by id. A still-uploading one stays out of the list, as it does
+// for any ticket. The older case_attachment rows are not what the list reads;
+// they follow the ticket to its new type (same case id, no storage key gained).
 func TestCaseTypeTransferIntegration_AttachmentsAreAvailableOnTheConvertedTicket(t *testing.T) {
 	f := newCTFixture(t)
 	f.cleanupExtras(t)
@@ -275,29 +276,51 @@ func TestCaseTypeTransferIntegration_AttachmentsAreAvailableOnTheConvertedTicket
 			VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $3, $4, 1, $5::attachment_status_enum)`, ctActor, a.name, a.mime, ctQueryID, a.status)
 	}
 
+	// list reads the attachment list of the ticket as the portal does.
+	list := func(stage string) (map[string]bool, int) {
+		t.Helper()
+		listed, total, err := cases.SearchCaseAttachments(f.ctx, ctQueryID, domain.Pagination{Limit: 50, Offset: 0})
+		if err != nil {
+			t.Fatalf("SearchCaseAttachments %s: %v", stage, err)
+		}
+		names := map[string]bool{}
+		for _, a := range listed {
+			names[a.Name] = true
+			if a.ReferenceID != ctQueryID {
+				t.Errorf("attachment %s belongs to %s %s, want the ticket", a.Name, a.ReferenceID, stage)
+			}
+		}
+		return names, total
+	}
+	// the fixture's own attachment (a.txt), the uploaded one and the synced one; not the pending one
+	wantNames := []string{"a.txt", "customer-logs.zip", "config.xml"}
+	check := func(stage string, names map[string]bool, total int) {
+		t.Helper()
+		for _, want := range wantNames {
+			if !names[want] {
+				t.Errorf("%s is not listed %s (listed: %v)", want, stage, names)
+			}
+		}
+		if names["still-uploading.bin"] || total != len(wantNames) || len(names) != len(wantNames) {
+			t.Errorf("a pending upload must stay out of the list %s: total=%d names=%v", stage, total, names)
+		}
+	}
+	namesBefore, totalBefore := list("before the conversion")
+	check("before the conversion", namesBefore, totalBefore)
+
 	if _, err := f.repo.TransferCaseType(f.ctx, ctEngagementPlan(ctQueryID), nil); err != nil {
 		t.Fatalf("TransferCaseType: %v", err)
 	}
 
-	listed, total, err := cases.SearchCaseAttachments(f.ctx, ctQueryID, domain.Pagination{Limit: 50, Offset: 0})
-	if err != nil {
-		t.Fatalf("SearchCaseAttachments on the converted ticket: %v", err)
+	namesAfter, totalAfter := list("on the converted ticket")
+	check("on the converted ticket", namesAfter, totalAfter)
+	if totalAfter != totalBefore || len(namesAfter) != len(namesBefore) {
+		t.Errorf("the conversion changed the list: before %d %v, after %d %v", totalBefore, namesBefore, totalAfter, namesAfter)
 	}
-	names := map[string]bool{}
-	for _, a := range listed {
-		names[a.Name] = true
-		if a.ReferenceID != ctQueryID {
-			t.Errorf("attachment %s belongs to %s, want the converted ticket", a.Name, a.ReferenceID)
+	for n := range namesBefore {
+		if !namesAfter[n] {
+			t.Errorf("%s was listed before the conversion and is gone after it", n)
 		}
-	}
-	// the fixture's own attachment (a.txt), the uploaded one and the synced one; not the pending one
-	for _, want := range []string{"a.txt", "customer-logs.zip", "config.xml"} {
-		if !names[want] {
-			t.Errorf("%s is not listed on the converted ticket (listed: %v)", want, names)
-		}
-	}
-	if names["still-uploading.bin"] || total != 3 {
-		t.Errorf("a pending upload must stay out of the list: total=%d names=%v", total, names)
 	}
 
 	// Each row now belongs to the converted ticket, and the one with no storage key
