@@ -81,6 +81,8 @@ export interface IncidentSearchPayloadDto {
   filters?: {
     searchQuery?: string;
     priorities?: IncidentPriority[];
+    /** Exact incident number, e.g. INC0012345. */
+    number?: string;
   };
   sortBy?: {
     field?: "createdOn" | "updatedOn" | "openedOn";
@@ -90,6 +92,13 @@ export interface IncidentSearchPayloadDto {
     offset?: number;
     limit?: number;
   };
+}
+
+/** Body of `PATCH /incidents/{id}`: only the fields being changed. */
+export interface IncidentPatchPayloadDto {
+  /** Platform user UUID of the new assignee. */
+  assignedEngineerId?: string;
+  state?: IncidentState;
 }
 
 export interface IncidentSearchResponseDto {

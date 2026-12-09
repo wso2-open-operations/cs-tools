@@ -57,6 +57,9 @@ declare global {
       requestMicroAppVersion: () => void;
       resolveMicroAppVersion: (version: string) => void;
       rejectMicroAppVersion: (error: string) => void;
+      // Optional: super apps older than the get_launch_data topic don't inject these.
+      requestGetLaunchData?: () => void;
+      resolveGetLaunchData?: (data: unknown) => void;
     };
     ReactNativeWebView?: {
       postMessage: (message: string) => void;
@@ -284,4 +287,21 @@ export const getVersion = (callback: Callback<string>): void => {
     Logger.error(ErrorMessages.NATIVE_BRIDGE_NOT_AVAILABLE);
     callback();
   }
+};
+
+/**
+ * Read the data the super app opened this micro app with, e.g. `{ incidentId }` when a
+ * notification's "View incident" action opened it. The super app hands it over already parsed
+ * when it is JSON, else as the raw string.
+ * @param callback - Receives the launch data, or null when there is none or the super app is too
+ *   old to support launch data
+ */
+export const getLaunchData = (callback: (data: unknown) => void): void => {
+  const bridge = window.nativebridge;
+  if (!bridge?.requestGetLaunchData) {
+    callback(null);
+    return;
+  }
+  bridge.resolveGetLaunchData = (data) => callback(data ?? null);
+  bridge.requestGetLaunchData();
 };

@@ -17,6 +17,7 @@
 import { useLayoutEffect } from "react";
 import { HashRouter as Router, Route, Routes } from "react-router-dom";
 import MainLayout from "@components/layout/MainLayout";
+import { LaunchIncidentRedirect } from "@components/launch/LaunchIncidentRedirect";
 import { requestDeviceSafeAreaInsets } from "@components/microapp-bridge";
 import { refreshToken } from "@src/services/auth";
 import { Logger } from "@utils/logger";
@@ -68,6 +69,7 @@ export default function App() {
 
   return (
     <Router>
+      <LaunchIncidentRedirect />
       <Routes>
         <Route element={<MainLayout />}>
           <Route path="/" element={<HomePage />} />

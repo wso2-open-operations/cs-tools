@@ -23,6 +23,7 @@ import { ErrorBoundary } from "@components/common/ErrorBoundary";
 import { ErrorState } from "@components/support/ErrorState";
 import { SectionCard } from "@components/case-detail/SectionCard";
 import { CaseActivityFeed } from "@components/case-detail/CaseActivityFeed";
+import { IncidentAssignBar } from "@components/incident-detail/IncidentAssignBar";
 import {
   incidentPriorityColor,
   incidentPriorityLabel,
@@ -32,8 +33,9 @@ import {
 import { formatDate } from "@utils/dateTime";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
 
-// Read-only counterpart of the webapp's CsmIncidentDetailPage.tsx (no Edit dialog, no comment
-// composer, no attachments — see the scope note on OperationsPage.tsx). Layout follows this app's
+// Mostly read-only counterpart of the webapp's CsmIncidentDetailPage.tsx (no Edit dialog, no
+// comment composer, no attachments — see the scope note on OperationsPage.tsx). The one write is
+// "Assign to me" (IncidentAssignBar), for on-call engineers arriving from an incident notification. Layout follows this app's
 // own ChangeRequestDetailPage.tsx: a stack of SectionCards with DetailRow/TextBlock fields rather
 // than the webapp's responsive MetaCell grid.
 export default function IncidentDetailPage() {
@@ -78,6 +80,8 @@ function IncidentDetailContent({ id }: { id: string }) {
             />
           )}
         </Stack>
+
+        <IncidentAssignBar id={id} incident={incident} />
       </Stack>
 
       <SectionCard title="Overview">
