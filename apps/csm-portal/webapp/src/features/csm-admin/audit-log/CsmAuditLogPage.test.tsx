@@ -129,8 +129,8 @@ describe("CsmAuditLogPage: the log", () => {
     const panel = await screen.findByRole("tabpanel");
     expect(tab).toHaveAttribute("aria-controls", panel.id);
     expect(panel).toHaveAttribute("aria-labelledby", tab.id);
-    fireEvent.click(screen.getByRole("tab", { name: "Audited tables" }));
-    expect(await screen.findByRole("tabpanel")).toHaveAttribute("aria-labelledby", screen.getByRole("tab", { name: "Audited tables" }).id);
+    fireEvent.click(screen.getByRole("tab", { name: "Audit settings" }));
+    expect(await screen.findByRole("tabpanel")).toHaveAttribute("aria-labelledby", screen.getByRole("tab", { name: "Audit settings" }).id);
   });
 
   it("follows a link opened while the page is showing", async () => {
@@ -354,7 +354,7 @@ describe("CsmAuditLogPage: audited tables", () => {
 
   async function openTables(): Promise<void> {
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Audit settings" }));
     await screen.findByText("widget");
   }
 
@@ -464,7 +464,7 @@ describe("CsmAuditLogPage: audited tables", () => {
     // The page reads the waiting requests once; load it again with one waiting.
     cleanup();
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: /Audited tables/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Audit settings/ }));
     await screen.findByText("widget");
     const row = screen.getByText("widget").closest("tr") as HTMLElement;
     expect(await within(row).findByText("Waiting for approval")).toBeInTheDocument();
@@ -475,7 +475,7 @@ describe("CsmAuditLogPage: audited tables", () => {
     getMock.mockImplementation(async (path: string) => (path === "/audit-log/tables" ? null : { columns }));
     renderPage();
     expect(await screen.findByText(/audit log is not available/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Audit settings" }));
     expect(await screen.findByText("Could not load the tables.")).toBeInTheDocument();
   });
 
@@ -496,7 +496,7 @@ describe("CsmAuditLogPage: audited tables", () => {
       path === "/audit-log/tables" ? { tables: [{ ...tables[0], triggerPresent: false }] } : { columns },
     );
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Audit settings" }));
     expect(await screen.findByText("Trigger missing")).toBeInTheDocument();
   });
 
@@ -507,7 +507,7 @@ describe("CsmAuditLogPage: audited tables", () => {
     }));
     getMock.mockImplementation(async (path: string) => (path === "/audit-log/tables" ? { tables: many } : { columns }));
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Audit settings" }));
     expect(await screen.findByText("t_00")).toBeInTheDocument();
     expect(screen.getByText("t_24")).toBeInTheDocument();
     expect(screen.queryByText("t_25")).not.toBeInTheDocument();
@@ -626,7 +626,7 @@ describe("CsmAuditLogPage: requests", () => {
       return { columns };
     });
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Audit settings" }));
     expect(await screen.findByText(/Could not check which requests are waiting/)).toBeInTheDocument();
   });
 

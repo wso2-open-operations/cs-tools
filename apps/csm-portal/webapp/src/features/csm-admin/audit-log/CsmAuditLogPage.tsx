@@ -68,7 +68,7 @@ export default function CsmAuditLogPage(): JSX.Element {
       )}
       <Tabs value={view} onChange={(_, next: AuditLogView) => setView(next)} aria-label="Audit log views">
         <Tab value="log" label="Log" id="audit-tab-log" aria-controls={view === "log" ? "audit-panel" : undefined} />
-        <Tab value="tables" label="Audited tables" id="audit-tab-tables" aria-controls={view === "tables" ? "audit-panel" : undefined} />
+        <Tab value="tables" label="Audit settings" id="audit-tab-tables" aria-controls={view === "tables" ? "audit-panel" : undefined} />
         <Tab
           value="requests"
           label={pendingRequests.length > 0 ? `Requests (${pendingRequests.length})` : "Requests"}
