@@ -30,9 +30,6 @@ export type UserDetails = {
   // Always false for a genuine customer/partner -- see
   // useCustomerPermissions, which is where this actually gates write UI.
   isReadOnly?: boolean;
-  // Only present for a read-only user: the ids of the projects where they may
-  // still write. useCustomerPermissions lifts the read-only rule inside these.
-  writableProjectIds?: string[];
   // Only present for an internal user: the ids of the projects they are a
   // registered contact of. Staff may close cases in these projects only.
   contactProjectIds?: string[];

@@ -181,14 +181,12 @@ the right thing. Implementation checklist:
   acting as a customer are identifiable (built and checked). The mode itself is not recorded on the audit line yet.
 - `GET /users/me` (customer portal) returns `portalViews: ["my","all"|"owned"]` so the web app builds tabs from
   one source instead of guessing from roles. Add `capabilities` (e.g. `canWrite`) per mode for the UI to hide actions.
-- Existing UI-only fields in `GET /users/me` (customer portal backend-v2): `contactProjectIds` (every internal
-  user; the webapp lets staff close a case only there) and `writableProjectIds` with
-  `AUTH_INTERNAL_WRITE_PROJECT_KEYS` (read-only internal users may write only in listed contact projects).
-  Both are UI hints today (the backend gate is separate). With view modes, "My projects" is enforced server-side
-  as CUSTOMER mode, so `contactProjectIds` stays and the key allow-list is no longer needed. The variable is set
-  in no environment, so after the flag is on, remove `AUTH_INTERNAL_WRITE_PROJECT_KEYS`, `WritableProjects` and
-  `writableProjectIds`. Effect: a non-CS internal contact gets customer rights in every contact project.
-- Customer portal backend-v2: forward `view` from the tab on every entity call (lists, search, by-id, cases,
+- `GET /users/me` (customer portal backend-v2) returns `portalViews` (`["my"]` or `["my","all"]`) when
+  `CUSTOMER_PORTAL_VIEW_MODES_ENABLED` is on, and `isReadOnly` is then false. `contactProjectIds` stays for every
+  internal user (the webapp lets staff close a case only there). The project-key allow-list
+  (`AUTH_INTERNAL_WRITE_PROJECT_KEYS`, `writableProjectIds`) is removed: "My projects" is enforced server-side
+  as CUSTOMER mode, so a non-CS internal contact gets customer rights in every contact project.
+- Customer portal backend-v2 (built): forwards `x-portal-view` (`my`/`all`) from the tab on every entity call (lists, search, by-id, cases,
   comments, attachments). The webapp keeps the tab in the URL (`?view=all`) so a project opened from a tab
   stays in that tab's mode after a refresh.
 - The membership/invite flow must be able to create a `project_contact` for an internal email without making
