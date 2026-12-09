@@ -219,6 +219,16 @@ func (s *accessService) internalViewFor(id auth.Identity) internalView {
 	return internalViewCustomer
 }
 
+// OwnsAccounts reports whether the person owns an account, which is what makes
+// the "owned" view available. False while view modes are off.
+func (s *accessService) OwnsAccounts(ctx context.Context, email string) (bool, error) {
+	if !s.client.ViewModesEnabled {
+		return false, nil
+	}
+	ids, err := s.repo.OwnedProjectIDs(ctx, email, s.ownerColumns())
+	return len(ids) > 0, err
+}
+
 func (s *accessService) ownerColumns() []string {
 	if len(s.client.OwnerColumns) == 0 {
 		return repository.DefaultOwnerColumns

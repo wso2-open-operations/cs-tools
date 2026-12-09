@@ -332,6 +332,10 @@ type GetUserMeResponse struct {
 	// membership lookup failed — it is best-effort and never fails the
 	// identity response.
 	Groups []UserGroupRef `json:"groups"`
+	// OwnsAccounts is true when an internal caller owns at least one account (see
+	// CUSTOMER_PORTAL_OWNER_COLUMNS), so the customer portal can offer the "owned"
+	// view. Only set while view modes are on; omitted otherwise.
+	OwnsAccounts bool `json:"ownsAccounts,omitempty"`
 }
 
 // PatchUserMeRequest is the request body for PATCH /users/me.

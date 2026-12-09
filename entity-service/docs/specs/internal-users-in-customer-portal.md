@@ -169,7 +169,8 @@ A READ_ONLY request must not write anywhere. Two layers:
 Built: layer 1 is `transaction_read_only` set in the same statement as the owned project list, mapped from SQLSTATE
 `25006` to 403; layer 2 is in `callerIdentityMiddleware`, which allows GET/HEAD/OPTIONS and POSTs ending in
 `/search`, `/search-all`, `/aggregate` or `/volume-trend`, and refuses the rest (a new write route is refused by
-default). A scan of the Get/Search/List/Aggregate service methods found no read that also writes.
+default). `GET /users/me` returns `ownsAccounts` (internal callers, view modes on) so the Customer Portal backend
+can offer the `owned` view only to real owners. A scan of the Get/Search/List/Aggregate service methods found no read that also writes.
 
 Known edge: some read endpoints also write (a "last viewed" mark, audit rows, rate-limit counters). Under
 layer 1 these fail for an AM. Not yet audited: which read endpoints write (the audit log is written by database triggers inside the

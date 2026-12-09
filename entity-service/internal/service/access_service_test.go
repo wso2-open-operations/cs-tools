@@ -526,6 +526,26 @@ func TestAccessService_ResolveScope_OwnedView(t *testing.T) {
 	})
 }
 
+func TestAccessService_OwnsAccounts(t *testing.T) {
+	on := testClientConfig
+	on.ViewModesEnabled = true
+	for _, tc := range []struct {
+		name   string
+		config AccessClientConfig
+		owned  []string
+		want   bool
+	}{
+		{"an owner", on, []string{"p1"}, true},
+		{"owns nothing", on, nil, false},
+		{"view modes off", testClientConfig, []string{"p1"}, false},
+	} {
+		got, err := NewAccessService(&fakeAccessRepo{owned: tc.owned}, tc.config).(*accessService).OwnsAccounts(context.Background(), "am@wso2.com")
+		if err != nil || got != tc.want {
+			t.Errorf("%s: OwnsAccounts = %v, %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
 func TestAccessService_ResolveScope_PortalView(t *testing.T) {
 	viewModesOn := testClientConfig
 	viewModesOn.ViewModesEnabled = true
