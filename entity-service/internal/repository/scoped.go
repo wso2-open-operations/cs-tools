@@ -190,11 +190,8 @@ func queueIdentity(batch *pgx.Batch, scope SearchScope) {
 	// app.audit_actor rides in the same statement (no extra round trip): see
 	// SearchScope.AuditActor.
 	batch.Queue("SELECT set_config('app.viewer_email', $1, true), set_config('app.audit_actor', $2, true)", viewerEmail, scope.auditActor())
-	if scope.Unrestricted {
-		batch.Queue("SELECT set_config('app.viewer_project_ids', '{}', true)")
-	} else {
-		batch.Queue(setViewerProjectIDsSQL, viewerEmail)
-	}
+	sql, args := viewerProjectIDsStatement(scope)
+	batch.Queue(sql, args...)
 }
 
 // drainIdentity consumes the three queued identity-setting results ahead of

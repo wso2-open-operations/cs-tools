@@ -1,8 +1,8 @@
 # Internal users in the Customer Portal — proposal
 
-**Status:** phase 1 is built in entity-service only, behind `CUSTOMER_PORTAL_VIEW_MODES_ENABLED` (off by
-default): the `x-portal-view` header (`my` / `all`) and the customer and staff scopes. The Customer Portal
-backend, the web app and phase 2 (Owned accounts) are not built. Every "today" statement below was checked
+**Status:** phase 1 is built (entity-service, Customer Portal backend and web app), behind
+`CUSTOMER_PORTAL_VIEW_MODES_ENABLED` (off by default). Phase 2 is being built: entity-service resolves the
+`owned` view (scope and visibility); the read-only guard, the backend and the web app tab are not built yet. Every "today" statement below was checked
 against the code (`access_service.go`, `scoped.go`, `rls.go`, migrations 100001–100028, `case_state_transitions.go`).
 
 **Audience:** entity-service, customer-portal and CSM-portal engineers; the product owner for the open
@@ -126,6 +126,9 @@ literal-array check on `app.viewer_project_ids`. So:
 
 The only change is in `queueIdentity` / `setCallerIdentity` (`scoped.go`, `rls.go`): the third statement
 chooses the array query by mode.
+Built: the owned project ids are resolved once into `ProjectIDs` (one query, `OwnedProjectIDs`, with the owner
+columns from `CUSTOMER_PORTAL_OWNER_COLUMNS`) and that list is what `app.viewer_project_ids` is set to, instead of a
+second `user.id` query.
 
 ```sql
 -- CUSTOMER: unchanged (setViewerProjectIDsSQL)

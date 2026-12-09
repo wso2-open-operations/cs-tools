@@ -30,6 +30,7 @@ import (
 type fakeAccessRepo struct {
 	users    []repository.AccessUser
 	projects []string
+	owned    []string
 	// userLookups/projectCalls count calls, so tests can prove the internal
 	// path never touches the database at all.
 	userLookups  int
@@ -43,6 +44,10 @@ func (f *fakeAccessRepo) UsersByEmail(context.Context, string) ([]repository.Acc
 func (f *fakeAccessRepo) RegisteredProjectIDs(context.Context, string) ([]string, error) {
 	f.projectCalls++
 	return f.projects, nil
+}
+
+func (f *fakeAccessRepo) OwnedProjectIDs(context.Context, string, []string) ([]string, error) {
+	return f.owned, nil
 }
 
 func idCtx(id auth.Identity) context.Context { return auth.WithIdentity(context.Background(), id) }
@@ -467,6 +472,58 @@ func TestAccessService_ResolveScope_ScopeToMemberships(t *testing.T) {
 			t.Errorf("%s: HasInternalAccess must stay true", tt.name)
 		}
 	}
+}
+
+func TestAccessService_ResolveScope_OwnedView(t *testing.T) {
+	viewModesOn := testClientConfig
+	viewModesOn.ViewModesEnabled = true
+	owned := func(email string, users ...repository.AccessUser) (AccessScope, error) {
+		repo := &fakeAccessRepo{users: users, projects: []string{"contact"}, owned: []string{"owned1", "owned2"}}
+		id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: email, PortalView: "owned"}
+		return NewAccessService(repo, viewModesOn).ResolveScope(idCtx(id))
+	}
+
+	t.Run("an owner sees the owned projects read only, as a customer", func(t *testing.T) {
+		scope, err := owned("am@wso2.com", userOf("INTERNAL", true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(scope.ProjectIDs, []string{"owned1", "owned2"}) || !scope.ReadOnly {
+			t.Errorf("scope = %+v, want the owned projects and ReadOnly", scope)
+		}
+		if scope.Unrestricted || scope.HasInternalAccess {
+			t.Errorf("scope = %+v, an owner must not get staff access", scope)
+		}
+		if len(scope.ContactProjectIDs) != 0 {
+			t.Errorf("ContactProjectIDs = %v, owned projects are not contact projects", scope.ContactProjectIDs)
+		}
+	})
+
+	t.Run("someone who owns nothing is refused", func(t *testing.T) {
+		repo := &fakeAccessRepo{users: []repository.AccessUser{userOf("INTERNAL", true)}}
+		id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "am@wso2.com", PortalView: "owned"}
+		_, err := NewAccessService(repo, viewModesOn).ResolveScope(idCtx(id))
+		var forbidden *apierror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Errorf("err = %v, want ForbiddenError", err)
+		}
+	})
+
+	t.Run("with the flag off the view is ignored and staff stay staff", func(t *testing.T) {
+		repo := &fakeAccessRepo{users: []repository.AccessUser{userOf("INTERNAL", true)}, owned: []string{"owned1"}}
+		id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "am@wso2.com", PortalView: "owned"}
+		scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(id))
+		if err != nil || !scope.Unrestricted || scope.ReadOnly {
+			t.Errorf("scope = %+v, err = %v, want today's staff scope", scope, err)
+		}
+	})
+
+	t.Run("a customer asking for owned is still just a customer", func(t *testing.T) {
+		scope, err := owned("c@example.com", userOf("EXTERNAL", true))
+		if err != nil || scope.ReadOnly || !slices.Equal(scope.ProjectIDs, []string{"contact"}) {
+			t.Errorf("scope = %+v, err = %v, want the contact projects, writable", scope, err)
+		}
+	})
 }
 
 func TestAccessService_ResolveScope_PortalView(t *testing.T) {

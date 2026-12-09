@@ -44,6 +44,7 @@ const (
 	ivmContactProj = "1e1f0000-0000-4000-8000-000000000003"
 	ivmOtherProj   = "1e1f0000-0000-4000-8000-000000000004"
 	ivmUserID      = "1e1f0000-0000-4000-8000-000000000005"
+	ivmOwnedAcctID = "1e1f0000-0000-4000-8000-000000000006"
 	ivmContactCase = "1e1f0000-0000-4000-8000-000000000011"
 	ivmOtherCase   = "1e1f0000-0000-4000-8000-000000000012"
 	ivmEmail       = "ivm-staff@test.local"
@@ -87,7 +88,7 @@ func seedInternalUserViewModes(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM project_contact WHERE project_id IN ($1, $2)`, ivmContactProj, ivmOtherProj)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id IN ($1, $2)`, ivmContactProj, ivmOtherProj)
 		_, _ = pool.Exec(ctx, `DELETE FROM account_contact WHERE id = $1`, ivmContactID)
-		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, ivmAccountID)
+		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id IN ($1, $2)`, ivmAccountID, ivmOwnedAcctID)
 		_, _ = pool.Exec(ctx, `DELETE FROM user_role WHERE user_id = $1`, ivmUserID)
 		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, ivmUserID)
 	}
@@ -245,4 +246,45 @@ func TestInternalUserViewModes_ClosingFollowsTheView(t *testing.T) {
 			t.Fatalf("err = %v, want a ValidationError asking for the resolution fields", err)
 		}
 	})
+}
+
+func TestInternalUserViewModes_OwnedSeesTheOwnedAccountsProjectsAsACustomer(t *testing.T) {
+	pool := ivmPool(t)
+	seedInternalUserViewModes(t, pool)
+	scoped := repository.NewScoped(pool)
+	access := ivmAccessService(pool)
+	ctx := repository.WithSystemIdentity(context.Background())
+
+	// The person owns a second account, which holds the project they are not a
+	// contact of; the account of their contact project is not theirs.
+	now := time.Now().UTC()
+	if _, err := pool.Exec(ctx, `INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id, technical_owner_id)
+		VALUES ($1, $2, $2, 'test', 'test', 'View Modes Owned Account', 'IVM-ACC-2', 'sf-ivm-acc-2', $3)`, ivmOwnedAcctID, now, ivmUserID); err != nil {
+		t.Fatalf("seed owned account: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE project SET account_id = $1 WHERE id = $2`, ivmOwnedAcctID, ivmOtherProj); err != nil {
+		t.Fatalf("move project: %v", err)
+	}
+
+	const visibleCases = `SELECT count(*) FROM work_item WHERE id = $1`
+	const visibleWorkNotes = `SELECT count(*) FROM comment WHERE type = 'WORK_NOTE'::comment_type_enum AND work_item_id = $1`
+
+	owned := ivmContext(t, access, ivmCustomerPortalClient, "owned")
+	if got := ivmCount(t, owned, scoped, visibleCases, ivmOtherCase); got != 1 {
+		t.Errorf("owned: the owned account's case is visible %d times, want 1", got)
+	}
+	if got := ivmCount(t, owned, scoped, visibleCases, ivmContactCase); got != 0 {
+		t.Errorf("owned: a contact-only project's case is visible %d times, want 0", got)
+	}
+	if got := ivmCount(t, owned, scoped, visibleWorkNotes, ivmContactCase); got != 0 {
+		t.Errorf("owned: work notes visible %d times, want 0", got)
+	}
+
+	my := ivmContext(t, access, ivmCustomerPortalClient, "my")
+	if got := ivmCount(t, my, scoped, visibleCases, ivmContactCase); got != 1 {
+		t.Errorf("my: the contact project's case is visible %d times, want 1", got)
+	}
+	if got := ivmCount(t, my, scoped, visibleCases, ivmOtherCase); got != 0 {
+		t.Errorf("my: an owned-only project's case is visible %d times, want 0", got)
+	}
 }

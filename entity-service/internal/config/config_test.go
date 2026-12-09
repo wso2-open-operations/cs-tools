@@ -1302,3 +1302,24 @@ func TestLoad_CustomerPortalViewModesEnabled(t *testing.T) {
 		}
 	}
 }
+
+// TestCustomerPortalOwnerColumns pins the default and that only known account
+// columns pass, since each name ends up in SQL.
+func TestCustomerPortalOwnerColumns(t *testing.T) {
+	t.Setenv("CUSTOMER_PORTAL_OWNER_COLUMNS", "")
+	if got := Load().CustomerPortalOwnerColumns; len(got) != 2 || got[0] != "technical_owner_id" || got[1] != "secondary_technical_owner_id" {
+		t.Errorf("default = %v, want the technical and secondary technical owner", got)
+	}
+
+	t.Setenv("CUSTOMER_PORTAL_OWNER_COLUMNS", "account_manager_id, customer_success_manager_id")
+	c := Load()
+	if len(c.CustomerPortalOwnerColumns) != 2 {
+		t.Fatalf("columns = %v, want the two named", c.CustomerPortalOwnerColumns)
+	}
+
+	t.Setenv("CUSTOMER_PORTAL_OWNER_COLUMNS", "technical_owner_id; DROP TABLE account")
+	c = Load()
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "CUSTOMER_PORTAL_OWNER_COLUMNS") {
+		t.Errorf("Validate() = %v, want an error naming CUSTOMER_PORTAL_OWNER_COLUMNS", err)
+	}
+}

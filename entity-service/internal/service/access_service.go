@@ -89,6 +89,10 @@ type AccessClientConfig struct {
 	// customer portal backend's x-portal-view header decides how an INTERNAL
 	// user is scoped. Off, only the older x-scope-to-memberships header counts.
 	ViewModesEnabled bool
+	// OwnerColumns is config.Config.CustomerPortalOwnerColumns: the account
+	// columns that make an internal user an account owner, who may open the
+	// read-only "owned" view. Empty means repository.DefaultOwnerColumns.
+	OwnerColumns []string
 }
 
 type accessService struct {
@@ -158,7 +162,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 					return AccessScope{}, err
 				}
 				scope.ContactProjectIDs = ids
-			} else {
+			} else if !scope.ReadOnly {
 				scope.ContactProjectIDs = scope.ProjectIDs
 			}
 			return scope, nil
@@ -188,9 +192,13 @@ const (
 	internalViewStaff       internalView = iota // every project, as staff (the default)
 	internalViewMemberships                     // contact projects only, still as staff
 	internalViewCustomer                        // contact projects only, as a customer
+	internalViewOwned                           // owned accounts' projects, read only
 )
 
-const portalViewAll = "all"
+const (
+	portalViewAll   = "all"
+	portalViewOwned = "owned"
+)
 
 // internalViewFor picks the view for a customer portal backend request. With
 // view modes on, the tab decides and anything but "all" gets the lowest
@@ -202,10 +210,20 @@ func (s *accessService) internalViewFor(id auth.Identity) internalView {
 		}
 		return internalViewStaff
 	}
-	if id.PortalView == portalViewAll {
+	switch id.PortalView {
+	case portalViewAll:
 		return internalViewStaff
+	case portalViewOwned:
+		return internalViewOwned
 	}
 	return internalViewCustomer
+}
+
+func (s *accessService) ownerColumns() []string {
+	if len(s.client.OwnerColumns) == 0 {
+		return repository.DefaultOwnerColumns
+	}
+	return s.client.OwnerColumns
 }
 
 // isCSMPortalUserDomain reports whether email ends in
@@ -259,6 +277,17 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 		// genuinely WSO2 staff; see AccessScope.HasInternalAccess's own doc
 		// comment for why that distinction has to survive this branch.
 		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: internal}, nil
+	case internal && !other && view == internalViewOwned:
+		// Owning an account is read from the data, not a role, so it cannot drift.
+		// An owner who owns nothing has no such view to open.
+		ids, err := s.repo.OwnedProjectIDs(ctx, email, s.ownerColumns())
+		if err != nil {
+			return AccessScope{}, err
+		}
+		if len(ids) == 0 {
+			return AccessScope{}, &apierror.ForbiddenError{Msg: "no owned accounts for this user"}
+		}
+		return AccessScope{ProjectIDs: ids, ViewerEmail: email, ReadOnly: true, AuditActor: email}, nil
 	case internal && !other && view != internalViewStaff:
 		// Opt-in by the customer portal backend (the only caller that reaches
 		// here with a view other than staff; see ResolveScope): an INTERNAL
