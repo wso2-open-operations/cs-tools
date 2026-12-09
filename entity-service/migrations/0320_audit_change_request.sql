@@ -67,7 +67,7 @@ SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
      WHERE status = 'PENDING' AND expires_on <= now()
 $$;
 
-CREATE OR REPLACE FUNCTION audit_change_request_create(
+CREATE OR REPLACE FUNCTION audit_change_request_submit(
     p_table      TEXT,
     p_action     TEXT,
     p_keys       TEXT[],
@@ -176,7 +176,7 @@ $fn$, '__SCHEMA__', quote_ident(current_schema()));
 END $install$;
 
 REVOKE ALL ON FUNCTION audit_change_request_expire() FROM PUBLIC;
-REVOKE ALL ON FUNCTION audit_change_request_create(TEXT, TEXT, TEXT[], TEXT[], TEXT[], TEXT, TEXT, INT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit_change_request_submit(TEXT, TEXT, TEXT[], TEXT[], TEXT[], TEXT, TEXT, INT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit_change_request_list(TEXT, INT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit_change_request_lock(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit_change_request_decide(UUID, TEXT, TEXT, TEXT) FROM PUBLIC;

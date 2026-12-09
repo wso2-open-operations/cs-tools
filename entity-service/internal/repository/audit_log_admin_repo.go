@@ -223,7 +223,7 @@ func (r *auditLogAdminRepository) CreateChangeRequest(ctx context.Context, actor
 	var created domain.AuditChangeRequest
 	err := r.db.InTx(actorContext(ctx, actor), func(tx pgx.Tx) error {
 		var id string
-		if err := tx.QueryRow(ctx, `SELECT audit_change_request_create($1, $2, $3::text[], $4::text[], $5::text[], $6, $7, $8)::text`,
+		if err := tx.QueryRow(ctx, `SELECT audit_change_request_submit($1, $2, $3::text[], $4::text[], $5::text[], $6, $7, $8)::text`,
 			p.Table, p.Action, auditNonNil(p.Keys), auditNonNil(p.Excluded), auditNonNil(p.Masked), auditFilter(p.Reason), actor, p.ExpiryDays).Scan(&id); err != nil {
 			return err
 		}
