@@ -29,6 +29,21 @@
 -- Not synced from ServiceNow. No RLS: the routes are internal (reads) and
 -- service-only (writes). Re-runnable.
 
+-- Not audited: the rows are counts the nightly job recomputes and overwrites, not
+-- anyone's edits. Excluded before the tables are created, so the audit log's
+-- new-table warning (which fires as each CREATE TABLE ends) has nothing to report;
+-- exclude_from_audit only records the decision and accepts a table not created yet.
+-- Skipped where the audit log is not installed.
+DO $$
+BEGIN
+    IF to_regprocedure('exclude_from_audit(text, text, text)') IS NOT NULL THEN
+        PERFORM exclude_from_audit(current_schema(), 'wso2_cloud_org_mau',
+            'derived counts recomputed and overwritten by the nightly wso2_cloud_mau job; no user edits');
+        PERFORM exclude_from_audit(current_schema(), 'wso2_cloud_mau_month',
+            'record of the months the nightly wso2_cloud_mau job has computed; no user edits');
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS wso2_cloud_org_mau (
     org_id       VARCHAR(100) NOT NULL,
     month        DATE         NOT NULL,

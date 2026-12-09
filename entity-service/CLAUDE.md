@@ -13759,7 +13759,9 @@ with no row for a computed month reads 0, and a month never computed is not list
 `wso2_cloud_mau` job counts them from Moesif once a day and posts them in batches of at most 500 to
 `POST /wso2-cloud/monthly-active-users` (`serviceOnly`); a later computation replaces a count, an older one finishing
 late never does (`computed_at`). `GET /wso2-cloud/organizations/{orgId}/monthly-active-users?months=12` (`internalOnly`,
-1 to 24) serves the CSM portal's org page. Counts only: no user id, name or email is stored.
+1 to 24) serves the CSM portal's org page. Counts only: no user id, name or email is stored. **Not audited:** both
+tables are excluded from the audit log (`exclude_from_audit`, called before the tables are created, so the new-table
+warning stays quiet): the rows are counts the job recomputes, not anyone's edits.
 
 ## WSO2 Cloud requests: the Salesforce side of an upgrade (migration 0312)
 

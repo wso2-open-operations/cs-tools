@@ -106,6 +106,10 @@ failure class turns up during review that isn't on this list, add it here in the
       with a later statement using the new value).
 - [ ] A migration that defines or touches an RLS policy goes in the `1NNNNN_*.sql` track, not the
       4-digit sequence.
+- [ ] A migration that creates a table also calls `register_audit` or `exclude_from_audit` for it (with a reason),
+      guarded by `to_regprocedure(...)` so it still runs where the audit log is not installed; an exclusion can go
+      before the `CREATE TABLE`, which keeps the new-table warning quiet (0323's MAU tables were first created
+      without either, and the warning only showed when the migration was applied by hand).
 - [ ] A SQL function that deletes data on a schedule (`audit_delete_expired_partitions`) refuses an argument that would
       delete everything (a retention of 0 or less put the cutoff in the future), and a test pins its boundary
       (a partition ending exactly at the cutoff goes, the next one stays).
