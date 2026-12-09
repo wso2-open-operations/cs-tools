@@ -297,8 +297,9 @@ giving a reason. The entity service records the stop and publishes
 
 Only the running chain stops. A later event (a new comment, a new alert, an
 issue raised again) starts a new chain as usual. The stopped card and the
-case or incident note say "Stopped manually by <name>: <reason>"; logs only
-say "Stopped manually", never the reason, name or email.
+case or incident note say "Stopped manually: <reason>", without the name of
+whoever stopped it (only an admin or a head can); logs only say "Stopped
+manually", never the reason, name or email.
 
 #### 2.1.7.2 The Call alerts tab
 

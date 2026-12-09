@@ -108,7 +108,7 @@ func TestCallAlertChain_EndedNeedsAnEnd(t *testing.T) {
 	svc, repo := chainFixture()
 	r := validChainReport()
 	r.Status = "stopped"
-	r.EndReason = "Stopped manually by Ash Example: false alarm"
+	r.EndReason = "Stopped manually: false alarm"
 	if err := svc.Put(serviceCaller(), chainIDOf(r), r); err != nil {
 		t.Fatal(err)
 	}

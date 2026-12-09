@@ -39,7 +39,7 @@ export function chainStatus(chain: CallAlertChain): { label: string; color: Chai
     case "acknowledged":
       return { label: "Acknowledged", color: "success" };
     case "stopped":
-      return { label: "Stopped by hand", color: "warning" };
+      return { label: "Stopped manually", color: "warning" };
     case "finished":
       return { label: "Nobody answered", color: "warning" };
     case "replaced":

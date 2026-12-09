@@ -67,7 +67,7 @@ func TestManualStop_StopsTheRunningCaseChain(t *testing.T) {
 	if len(chat.posted) != posted {
 		t.Errorf("%d rung cards after the stop; want none", len(chat.posted)-posted)
 	}
-	want := "Stopped manually by Ana Perera: Converted case, already answered"
+	want := "Stopped manually: Converted case, already answered"
 	var named int
 	for _, n := range e.notes.(*fakeNotes).caseNotes {
 		if strings.Contains(n, want) {
@@ -77,7 +77,12 @@ func TestManualStop_StopsTheRunningCaseChain(t *testing.T) {
 	if named != 1 {
 		t.Errorf("case summaries naming the stop = %d; want 1 with %q", named, want)
 	}
-	// The stopped card says it was stopped by hand, by whom and why.
+	for _, n := range e.notes.(*fakeNotes).caseNotes {
+		if strings.Contains(n, "Ana Perera") {
+			t.Errorf("a case note names who stopped the calls: %q", n)
+		}
+	}
+	// The stopped card says it was stopped by hand and why, never by whom.
 	w := e.stoppedWording(ctx, LadderState{}, manualStopReason(events.PagingStopRequestedPayload{
 		RequestedBy: "Ana Perera", Reason: "Converted case,\nalready answered"}), nil)
 	if w.Outcome != "Stopped manually" || w.Detail != want+"." || w.Answered {
@@ -130,7 +135,7 @@ func TestManualStop_IncidentChain(t *testing.T) {
 	if _, found, _ := store.Get(ctx, testIncidentID); found {
 		t.Fatal("the incident chain is still stored after the manual stop")
 	}
-	if got := notesWith(notes, "Stopped manually by Ana Perera: test incident"); len(got) != 1 {
+	if got := notesWith(notes, "Stopped manually: test incident"); len(got) != 1 {
 		t.Errorf("incident summaries naming the stop = %v", got)
 	}
 }
@@ -155,15 +160,19 @@ func TestManualStop_IncidentClosesItsSMEPages(t *testing.T) {
 	if _, found, _ := store.Get(ctx, smeLadderKey(testIncidentID, "asgardeo")); found {
 		t.Error("the SME ladder is still stored after the stop")
 	}
-	if got := notesWith(notes, "Stopped manually by Ana Perera: SME not needed"); len(got) != 1 {
+	if got := notesWith(notes, "Stopped manually: SME not needed"); len(got) != 1 {
 		t.Errorf("SME summaries naming the stop = %v", got)
 	}
 }
 
 func TestManualStop_ReasonIsBoundedAndNeverLogged(t *testing.T) {
 	r := manualStopReason(events.PagingStopRequestedPayload{RequestedBy: "ana@wso2.com", Reason: strings.Repeat("x", 400)})
-	if !strings.HasPrefix(string(r), "Stopped manually by someone: ") || len([]rune(string(r))) > 340 {
+	if !strings.HasPrefix(string(r), "Stopped manually: x") || strings.Contains(string(r), "@") || len([]rune(string(r))) > len("Stopped manually: ")+303 {
 		t.Errorf("reason = %q", r)
+	}
+	// Only an admin or a head can stop calls, so the reason never names them.
+	if named := manualStopReason(events.PagingStopRequestedPayload{RequestedBy: "Ana Perera", Reason: "false alarm"}); named != "Stopped manually: false alarm" {
+		t.Errorf("reason = %q; want no name", named)
 	}
 	if loggedReason(r) != manualStopPrefix || loggedReason(cancelAssigned) != string(cancelAssigned) {
 		t.Errorf("logged %q / %q", loggedReason(r), loggedReason(cancelAssigned))

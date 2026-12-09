@@ -597,7 +597,8 @@ reason}` → 202 with the saved stop). The CSM portal backend proxies both.
   the target, then `published_on` is set. A publish failure is a 503 and leaves the row without
   `published_on`; no publisher configured is a 503 before saving. A failed `published_on` write only logs.
 - **The event names the person by name** (`requestedBy`, the `"user"` row's name; empty, or one holding
-  `@`, becomes "someone"), never by email: the notification service puts it on a Chat card and a case note.
+  `@`, becomes "someone"), never by email. The notification service no longer shows it: its card, case
+  note and the Call alerts tab say only "Stopped manually: <reason>". The person stays in `call_alert_stop`.
 - What stops, and that only the running chain stops, is the notification service's
   (`integrations/csm-notification-service/CLAUDE.md`, "Stopping calls by hand"). It decodes the event
   strictly: **deploy it first**.

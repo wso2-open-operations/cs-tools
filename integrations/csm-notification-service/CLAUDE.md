@@ -294,8 +294,9 @@ Only what is running stops; nothing is remembered past it, so a later event star
 
 - **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
   SRE) reads the main topic in its own group, finds its chain under the id and stops it with the cancel
-  reason `Stopped manually by <name>: <reason>` (reason one line, cut at 300 runes; a name that is
-  empty or holds `@` becomes "someone"). A chain of the other kind under that id is left running. An
+  reason `Stopped manually: <reason>` (reason one line, cut at 300 runes). It never names who stopped
+  it: only an admin or a head may, so `requestedBy` is not used (the SME Git issue summary reads
+  `stopped manually: <reason>` the same way). A chain of the other kind under that id is left running. An
   incident stop also closes the incident's SME pages raised up to `requestedAt` (`closeSMEPages`, which
   now takes the reason). The stopped card says "Stopped manually" with the reason
   (`stoppedWording`), and the case or incident note carries it.

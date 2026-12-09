@@ -126,8 +126,8 @@ func TestChainReport_EndedChainCancelsWhatNeverRang(t *testing.T) {
 	st.Placed[1] = false
 	st.Failed[1] = "invalid number"
 	ended := at.Add(12 * time.Minute)
-	r := chainReportOf(LadderCRE, st, chainStopped, "Stopped manually by Ash Example: false alarm", &ended, ended)
-	if r.Ladder != "CRE" || r.Status != "stopped" || r.EndReason != "Stopped manually by Ash Example: false alarm" {
+	r := chainReportOf(LadderCRE, st, chainStopped, "Stopped manually: false alarm", &ended, ended)
+	if r.Ladder != "CRE" || r.Status != "stopped" || r.EndReason != "Stopped manually: false alarm" {
 		t.Errorf("header = %+v", r)
 	}
 	if r.EndedAt == nil || !r.EndedAt.Equal(ended) || r.NextAt != nil {

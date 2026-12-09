@@ -39,14 +39,14 @@ func TestScenario_ManualStopEndsTheCalls(t *testing.T) {
 		t.Fatalf("calls before the stop = %d, want 1", call.calls)
 	}
 	id := strings.ToUpper(ladderID(ev.Repository, ev.IssueNumber))
-	if err := p.Stop(ctx, id, "by Ana Perera: wrong repository"); err != nil {
+	if err := p.Stop(ctx, id, "wrong repository"); err != nil {
 		t.Fatal(err)
 	}
 	advance(t, p, clk, 40*time.Minute)
 	if call.calls != 1 {
 		t.Fatalf("calls = %d, want 1 (none after the stop)", call.calls)
 	}
-	if got := lastNote(t, ent); !strings.Contains(got, "stopped manually by Ana Perera: wrong repository") {
+	if got := lastNote(t, ent); !strings.Contains(got, "stopped manually: wrong repository") {
 		t.Fatalf("summary = %q", got)
 	}
 	if n, _ := p.rdb.Exists(ctx, statePrefix+ladderID(ev.Repository, ev.IssueNumber), stopPrefix+ladderID(ev.Repository, ev.IssueNumber)).Result(); n != 0 {
@@ -67,7 +67,7 @@ func TestScenario_ManualStopWithNothingRunningHoldsNothingBack(t *testing.T) {
 	ctx := context.Background()
 	p, _, call, clk := setup(t, &countingChecker{})
 	ev := p0("Product B")
-	if err := p.Stop(ctx, ladderID(ev.Repository, ev.IssueNumber), "by Ana: nothing yet"); err != nil {
+	if err := p.Stop(ctx, ladderID(ev.Repository, ev.IssueNumber), "nothing yet"); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := p.rdb.Exists(ctx, stopPrefix+ladderID(ev.Repository, ev.IssueNumber)).Result(); n != 0 {

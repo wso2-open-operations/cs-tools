@@ -29,7 +29,7 @@ import (
 )
 
 // gitIssueStopper ends an SME Git issue's calls by hand; internal/smegitissue's
-// Pager implements it. id is owner/repo#n; why is "by <name>: <reason>".
+// Pager implements it. id is owner/repo#n; why is the reason.
 type gitIssueStopper interface {
 	Stop(ctx context.Context, id, why string) error
 }
@@ -86,8 +86,9 @@ func (d *Dispatcher) handlePagingStop(ctx context.Context, raw json.RawMessage) 
 	return nil
 }
 
-// stopWhy is "by <name>: <reason>", one line, never an email, the reason cut
-// at 300 runes: it goes on a case note and a Chat card.
+// stopWhy is the reason, one line, cut at 300 runes: it goes on a case note
+// and a Chat card. It never names who stopped the calls (only an admin or a
+// head may), so the event's requestedBy is not used.
 func stopWhy(p events.PagingStopRequestedPayload) string {
 	line := func(s string, max int) string {
 		s = strings.TrimSpace(strings.Join(strings.FieldsFunc(s, unicode.IsControl), " "))
@@ -96,9 +97,5 @@ func stopWhy(p events.PagingStopRequestedPayload) string {
 		}
 		return s
 	}
-	by := line(p.RequestedBy, 80)
-	if by == "" || strings.Contains(by, "@") {
-		by = "someone"
-	}
-	return fmt.Sprintf("by %s: %s", by, line(p.Reason, 300))
+	return line(p.Reason, 300)
 }

@@ -80,7 +80,7 @@ describe("chainStatus", () => {
 
   it.each([
     ["acknowledged", "Acknowledged", "success"],
-    ["stopped", "Stopped by hand", "warning"],
+    ["stopped", "Stopped manually", "warning"],
     ["ended", "Ended", "default"],
     ["finished", "Nobody answered", "warning"],
     ["replaced", "Replaced by a newer chain", "default"],
