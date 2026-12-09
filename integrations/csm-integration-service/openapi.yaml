@@ -1736,6 +1736,132 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /superapp/incidents/{id}:
+    get:
+      summary: Read an incident's acknowledgement state for the Super App.
+      description: >
+        Called by the Super App backend's sre-acknowledge notification action before it
+        acknowledges an incident. Incidents have no acknowledged state of their own: state is
+        resolved for a RESOLVED, CLOSED or CANCELLED incident, acknowledged for an assigned one
+        and open otherwise; acknowledgedBy is the assignee's email.
+      operationId: getSuperAppIncident
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Incident UUID, or its number (e.g. INC0012345).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The incident's acknowledgement state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuperAppIncident'
+        "400":
+          description: BadRequest (not an incident UUID or number)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No incident has that UUID or number
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (upstream unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /superapp/incidents/{id}/acknowledge:
+    post:
+      summary: Acknowledge an incident from the Super App.
+      description: >
+        Claims an open incident for the acknowledger the way the CSM webapp does: they become the
+        assignee, a NEW incident moves to IN_PROGRESS, and a work note records who acknowledged it
+        (the update itself is attributed to this service). An incident that is already assigned
+        or finished is not changed; its current state is returned instead. Updating an incident
+        depends on the target environment's incident data source and M2M ServiceNow credential,
+        as for PATCH /incidents/{id}.
+      operationId: acknowledgeSuperAppIncident
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Incident UUID, or its number (e.g. INC0012345).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [acknowledgedBy]
+              properties:
+                acknowledgedBy:
+                  type: string
+                  format: email
+                  description: Email of the engineer acknowledging the incident.
+      responses:
+        "200":
+          description: The incident after acknowledging, or as it already was.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuperAppIncident'
+        "400":
+          description: BadRequest (invalid incident id or acknowledgedBy)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream rejected this service's M2M credential)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No incident has that UUID or number
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "422":
+          description: No CSM user has the acknowledgedBy email
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (upstream unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /services/search:
     post:
       summary: Search CMDB IT services.
@@ -2500,6 +2626,24 @@ components:
           scopes: {}
 
   schemas:
+    SuperAppIncident:
+      type: object
+      required: [id, state, acknowledgedBy]
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          example: INC0012345
+        state:
+          type: string
+          enum: [open, acknowledged, resolved]
+        acknowledgedBy:
+          type: string
+          format: email
+          nullable: true
+          description: Email of the assignee; null while the incident is open.
     CloudStatusResult:
       type: object
       description: >

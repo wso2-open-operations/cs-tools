@@ -78,6 +78,7 @@ func main() {
 	invoiceHandler := handler.NewInvoiceHandler(entityClient)
 	projectOpportunityLinkHandler := handler.NewProjectOpportunityLinkHandler(entityClient)
 	incidentHandler := handler.NewIncidentHandler(entityClient)
+	superAppIncidentHandler := handler.NewSuperAppIncidentHandler(entityClient)
 	itServiceHandler := handler.NewITServiceHandler(entityClient)
 	alertIncidentMappingHandler := handler.NewAlertIncidentMappingHandler(entityClient)
 	alertMuteRuleHandler := handler.NewAlertMuteRuleHandler(entityClient)
@@ -136,6 +137,10 @@ func main() {
 	mux.HandleFunc("POST /incidents", incidentHandler.CreateIncident)
 	mux.HandleFunc("PATCH /incidents/{id}", incidentHandler.PatchIncident)
 	mux.HandleFunc("POST /incidents/search", incidentHandler.SearchIncidents)
+	// Called by the Super App backend's sre-acknowledge notification action; see
+	// internal/handler/superapp_incidents.go.
+	mux.HandleFunc("GET /superapp/incidents/{id}", superAppIncidentHandler.GetIncident)
+	mux.HandleFunc("POST /superapp/incidents/{id}/acknowledge", superAppIncidentHandler.AcknowledgeIncident)
 	mux.HandleFunc("POST /services/search", itServiceHandler.SearchITServices)
 	mux.HandleFunc("POST /alert-incident-mappings", alertIncidentMappingHandler.CreateAlertIncidentMapping)
 	mux.HandleFunc("POST /alert-incident-mappings/lookup", alertIncidentMappingHandler.LookupAlertIncidentMappings)
