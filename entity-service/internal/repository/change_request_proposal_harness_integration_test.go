@@ -286,11 +286,16 @@ func derefStr(s *string) string {
 	return *s
 }
 
-// rowCounts is the number of rows of every table of the public schema.
+// rowCounts is the number of rows of every table of the public schema, except the audit log
+// (csm_audit_log and its partitions). The audit log is written by a generic row-change trigger
+// for every change to any audited table (migration 0295), so what it gains is a consequence of
+// the writes already counted in the tables themselves, not rows of the feature's own; every
+// other table is still counted.
 func (f *crFlow) rowCounts() map[string]int {
 	f.t.Helper()
 	rows, err := f.scoped.Query(f.sys, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-	                                      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') ORDER BY 1`)
+	                                      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+	                                        AND c.relname NOT LIKE 'csm\_audit\_log%' ORDER BY 1`)
 	if err != nil {
 		f.t.Fatalf("list tables: %v", err)
 	}

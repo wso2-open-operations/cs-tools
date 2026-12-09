@@ -50,13 +50,7 @@ func TestOutageNotificationFieldsLive(t *testing.T) {
 	t.Cleanup(pool.Close)
 	svc := NewOutageService(repository.NewOutageRepository(repository.NewScoped(pool)))
 
-	var offeringID string
-	if err := pool.QueryRow(ctx, `
-SELECT so.id::text FROM service_offering so
- WHERE NOT EXISTS (SELECT 1 FROM cloud_monitor m WHERE m.service_offering_id = so.id)
- LIMIT 1`).Scan(&offeringID); err != nil {
-		t.Fatalf("find unmonitored offering: %v", err)
-	}
+	offeringID := seedOutageLiveFixture(t, pool).Unmonitored[0]
 	begin := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
 	yes := true
 

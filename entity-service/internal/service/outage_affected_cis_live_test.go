@@ -45,21 +45,9 @@ func TestOutageAffectedCIsLive(t *testing.T) {
 	svc := NewOutageService(repository.NewOutageRepository(repository.NewScoped(pool)))
 
 	// Two offerings with a monitor (A, C) and two without (main, B).
-	var main, b, a, c string
-	if err := pool.QueryRow(ctx, `
-SELECT (array_agg(so.id::text ORDER BY so.id))[1], (array_agg(so.id::text ORDER BY so.id))[2]
-  FROM service_offering so
- WHERE NOT EXISTS (SELECT 1 FROM cloud_monitor m WHERE m.service_offering_id = so.id)`).Scan(&main, &b); err != nil {
-		t.Fatalf("pick unmonitored offerings: %v", err)
-	}
-	if err := pool.QueryRow(ctx, `
-SELECT (array_agg(x ORDER BY x))[1], (array_agg(x ORDER BY x))[2]
-  FROM (SELECT DISTINCT m.service_offering_id::text x FROM cloud_monitor m
-         WHERE m.cloud_offering IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM outage_affected_ci ac JOIN outage o ON o.id = ac.outage_id
-                            WHERE ac.ci_id = m.service_offering_id AND o.end_on IS NULL)) s`).Scan(&a, &c); err != nil {
-		t.Fatalf("pick monitored offerings: %v", err)
-	}
+	fx := seedOutageLiveFixture(t, pool)
+	main, b := fx.Unmonitored[0], fx.Unmonitored[1]
+	a, c := fx.Monitored[0], fx.Monitored[1]
 	yes := true
 	create := func(req domain.CreateOutageRequest) domain.Outage {
 		t.Helper()
@@ -150,10 +138,7 @@ SELECT (array_agg(x ORDER BY x))[1], (array_agg(x ORDER BY x))[2]
 
 	// A ServiceNow-synced affected CI can be a service, not an offering. It
 	// shows on the read, and re-saving the list with it kept must not fail.
-	var svcID string
-	if err := pool.QueryRow(ctx, "SELECT id::text FROM service LIMIT 1").Scan(&svcID); err != nil {
-		t.Fatalf("pick a service: %v", err)
-	}
+	svcID := fx.Service
 	if _, err := pool.Exec(ctx, `INSERT INTO outage_affected_ci (id, outage_id, ci_id, created_on, updated_on, created_by, updated_by)
 	   VALUES (gen_random_uuid(), $1::uuid, $2::uuid, NOW(), NOW(), 'sync', 'sync')`, o.ID, svcID); err != nil {
 		t.Fatalf("seed a synced service-class affected CI: %v", err)
