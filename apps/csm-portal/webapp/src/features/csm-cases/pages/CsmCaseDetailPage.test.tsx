@@ -69,6 +69,16 @@ vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
     return callAlertPermission;
   },
 }));
+// Every chains read goes through this hook, so a spy on it shows whether any
+// chains request was made for the case.
+const { chainsHookCalls } = vi.hoisted(() => ({ chainsHookCalls: vi.fn() }));
+vi.mock("@features/csm-operations/api/useCallAlertChains", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertChains")>()),
+  useCallAlertChains: (...args: unknown[]) => {
+    chainsHookCalls(...args);
+    return { data: undefined, isLoading: false, isError: false, error: null };
+  },
+}));
 vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
   default: function Probe({ targetType, targetId }: { targetType: string; targetId: string }) {
     // The mount number shows when the tab was remounted (its open dialog would close with it).
@@ -1092,6 +1102,7 @@ describe("CsmCaseDetailPage — Call alerts tab", () => {
     callAlertPermission.isSuccess = true;
     callAlertPermission.isError = false;
     callAlertPermission.refetch.mockReset();
+    chainsHookCalls.mockReset();
     askedFor.length = 0;
   });
 
@@ -1137,6 +1148,7 @@ describe("CsmCaseDetailPage — Call alerts tab", () => {
     expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("We couldn't check whether you may see call alerts.")).toBeInTheDocument();
     expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    expect(chainsHookCalls).not.toHaveBeenCalled();
     expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(callAlertPermission.refetch).toHaveBeenCalledTimes(1);

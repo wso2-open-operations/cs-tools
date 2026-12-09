@@ -298,7 +298,7 @@ Only what is running stops; nothing is remembered past it, so a later event star
 
 - **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
   SRE) reads the main topic in its own group, finds its chain under the id and stops it with the cancel
-  reason `Stopped manually: <reason>` (reason one line, cut at 300 runes). It never names who stopped
+  reason `Stopped manually: <reason>` (reason one line; 300 runes are kept, longer adds `...`). It never names who stopped
   it: only an admin or a head may, so `requestedBy` is not used (the SME Git issue summary reads
   `stopped manually: <reason>` the same way). A chain of the other kind under that id is left running. An
   incident stop also closes the incident's SME pages raised up to `requestedAt` (`closeSMEPages`, which
@@ -338,7 +338,8 @@ Only what is running stops; nothing is remembered past it, so a later event star
   `paging/manual_stop_more_test.go`, `paging/manual_stop_links_test.go`,
   `mailpaging/manual_stop_errors_test.go`, `smegitissue/pager_manual_stop_more_test.go`,
   `dispatch/call_stop_more_test.go`, `events/paging_stop_more_test.go`,
-  `notifications/stop_calls_link_more_test.go`.
+  `notifications/stop_calls_link_more_test.go`; the reason bounds in
+  `paging/manual_stop_reason_test.go` and `dispatch/call_stop_reason_test.go`.
 - **Known gap**: if `RemoveWakes` fails after the chain was marked cancelled, the retry finds
   `Cancelled` set and skips the stopped reply, so the room never sees it (the stop itself still
   completes). `TestManualStop_RemoveWakesAndDeleteErrorsAreReturned` leaves that reply count unpinned.
@@ -353,13 +354,14 @@ The live state of a case or incident chain is only in Redis, and this service ha
   acknowledgement), as `finished` before the exhausted chain is deleted, and on a stop (`reportEnded`:
   `stopped` for a manual reason, `acknowledged` for the acknowledgement reasons, `ended` otherwise).
   A chain whose last rung email ends it (`rung_email.go`) is reported `finished` too.
+  A partial acknowledgement is reported for incidents only (a case's half-acknowledgement is not).
   Only case and incident chains: SME pages (`Routing.SMETeam`) and the other flows are not reported.
 - **Id**: `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>`; entity-service checks it against the
   body. Milliseconds, so two chains for one record started within one second keep their own rows.
 - **Snapshot**: the levels and their roles as the ladder names them (`Level.LabelIn`, `Level.RoleIn`:
   "L1 Support" on the SRE ladder, "First responders" on the CRE one), each planned call's outcome
   (`scheduled`, `called`, `posted` for a chat-only plan, `failed`, `cancelled` once the chain ended
-  before it rang, `held` while the number is not verified), the next call time, and per level the
+  before it rang; a held call (number not verified) is a `scheduled` call with `held: true`), the next call time, and per level the
   issue codes only (`NO_NUMBER`, ...), each code once and at most 50 (entity-service's bound). A level
   over 200 calls (entity-service's bound) is cut there and carries `MORE_CALLS_NOT_SHOWN`, which is
   listed first so the issue bound never pushes it out. With `CALL_SENDING_ENABLED=false` the snapshot's channel is `log`,
@@ -373,7 +375,9 @@ The live state of a case or incident chain is only in Redis, and this service ha
 - **Deploy order: this service first, then entity-service (migration 0326).** Until entity-service has
   the endpoint every PUT is refused and logged and the calls are unaffected, while the other order breaks
   the manual stop (above: entity-service would publish `paging.stop_requested` that this service refuses).
-- Tests: `paging/chain_report_test.go`.
+- Tests: `paging/chain_report_test.go`; every way a chain ends, never-reported chains and the SRE flow in
+  `paging/chain_report_ends_test.go`; the entity-service wire, retries and snapshot details in
+  `paging/chain_report_reporter_test.go`.
 
 ### Adding a new event type
 
