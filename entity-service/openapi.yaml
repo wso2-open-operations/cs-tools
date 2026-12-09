@@ -11438,7 +11438,7 @@ paths:
         /absences/apply): one slot per person per day, one holder of an SRE tier, the
         window's day scope, a Night cover move filed under its team. Either the whole
         file lands or nothing does. People are named by email and resolved against the
-        team schedule's members. Only SRE rotas are accepted. Every entry needs a writer
+        team schedule's members. Only SRE and SME rotas are accepted. Every entry needs a writer
         of its team (a lead, the team's rota marker, or the family's rota admin), and a
         replace also needs a writer of every team of the rota. mode "replace" first
         removes every assignment of the rota's teams dated inside the period, except
