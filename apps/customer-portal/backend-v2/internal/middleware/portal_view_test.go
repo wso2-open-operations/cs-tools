@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,9 +29,13 @@ import (
 )
 
 func viewResolver(userType string, viewModes bool, getMeErr error) *CachedRoleResolver {
+	return viewResolverOwning(userType, viewModes, false, getMeErr)
+}
+
+func viewResolverOwning(userType string, viewModes, ownsAccounts bool, getMeErr error) *CachedRoleResolver {
 	client := &mockEntityUserClient{
 		getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
-			return entity.GetUserMeResponse{ID: "usr-1", UserType: userType}, getMeErr
+			return entity.GetUserMeResponse{ID: "usr-1", UserType: userType, OwnsAccounts: ownsAccounts}, getMeErr
 		},
 	}
 	return NewCachedRoleResolver(client, time.Minute).
@@ -72,7 +77,11 @@ func TestPortalView(t *testing.T) {
 		{"the header is case-insensitive", viewResolver(entity.UserTypeInternal, true, nil), staff, " ALL ", 200, entity.PortalViewAll},
 		{"staff on My", viewResolver(entity.UserTypeInternal, true, nil), staff, "my", 200, entity.PortalViewMy},
 		{"no header means My", viewResolver(entity.UserTypeInternal, true, nil), staff, "", 200, entity.PortalViewMy},
-		{"an unknown view means My", viewResolver(entity.UserTypeInternal, true, nil), staff, "owned", 200, entity.PortalViewMy},
+		{"an unknown view means My", viewResolver(entity.UserTypeInternal, true, nil), staff, "everything", 200, entity.PortalViewMy},
+		{"an owner on Owned", viewResolverOwning(entity.UserTypeInternal, true, true, nil), other, "owned", 200, entity.PortalViewOwned},
+		{"someone who owns nothing asking for Owned is refused", viewResolver(entity.UserTypeInternal, true, nil), other, "owned", 403, ""},
+		{"staff get no Owned view even when they own accounts", viewResolverOwning(entity.UserTypeInternal, true, true, nil), staff, "owned", 403, ""},
+		{"a customer is never given Owned", viewResolverOwning("external", true, true, nil), other, "owned", 200, ""},
 		{"a read-only internal user on My", viewResolver(entity.UserTypeInternal, true, nil), other, "my", 200, entity.PortalViewMy},
 		{"a read-only internal user asking for All is refused", viewResolver(entity.UserTypeInternal, true, nil), other, "all", 403, ""},
 		{"an unresolvable caller is narrowed, never given All", viewResolver(entity.UserTypeInternal, true, errors.New("boom")), staff, "all", 403, ""},
@@ -97,5 +106,28 @@ func TestPortalViews_WriteGate(t *testing.T) {
 	on := viewResolver(entity.UserTypeInternal, true, nil)
 	if blocked, _ := on.IsInternalWriteBlocked(ctx); blocked {
 		t.Error("view modes on: entity-service decides, so the user is not blocked here")
+	}
+}
+
+func TestPortalViews_List(t *testing.T) {
+	ctx := func(groups ...string) context.Context {
+		return WithUserInfo(context.Background(), &UserInfo{UserID: "usr-1", Groups: groups})
+	}
+	for _, tc := range []struct {
+		name     string
+		resolver *CachedRoleResolver
+		groups   []string
+		want     []string
+	}{
+		{"staff", viewResolverOwning(entity.UserTypeInternal, true, true, nil), []string{"writers"}, []string{"my", "all"}},
+		{"an owner who is not staff", viewResolverOwning(entity.UserTypeInternal, true, true, nil), []string{"other"}, []string{"my", "owned"}},
+		{"internal, owns nothing", viewResolver(entity.UserTypeInternal, true, nil), []string{"other"}, []string{"my"}},
+		{"view modes off", viewResolverOwning(entity.UserTypeInternal, false, true, nil), []string{"other"}, nil},
+		{"a customer", viewResolverOwning("external", true, true, nil), []string{"other"}, nil},
+	} {
+		got, err := tc.resolver.PortalViews(ctx(tc.groups...))
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: views = %v, %v, want %v", tc.name, got, err, tc.want)
+		}
 	}
 }

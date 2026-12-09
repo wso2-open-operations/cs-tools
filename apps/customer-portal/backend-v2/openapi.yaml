@@ -6671,14 +6671,15 @@ components:
           type: array
           items:
             type: string
-            enum: [my, all]
+            enum: [my, all, owned]
           description: >-
             Present only for an internal user while
             CUSTOMER_PORTAL_VIEW_MODES_ENABLED is on: the views they may send in
             the x-portal-view header. "my" is a customer on the projects they
             are a contact of; "all" (staff, only for a user in a write group)
-            is every project. A request for a view the user may not use is a
-            403. isReadOnly is false whenever this is present.
+            is every project; "owned" (read only, for a user outside the write
+            group who owns an account) is the projects of the accounts they own.
+            A request for a view the user may not use is a 403. isReadOnly is false whenever this is present.
 
     UserUpdateRequest:
       type: object

@@ -85,6 +85,8 @@ func scopeToMembershipsFromContext(ctx context.Context) bool {
 const (
 	PortalViewMy  = "my"  // customer behaviour on the projects the user is a contact of
 	PortalViewAll = "all" // staff behaviour on every project
+	// PortalViewOwned is a read-only customer view of the projects of the accounts the user owns.
+	PortalViewOwned = "owned"
 )
 
 const portalViewHeader = "x-portal-view"

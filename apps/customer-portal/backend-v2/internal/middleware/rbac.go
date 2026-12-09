@@ -239,9 +239,12 @@ type RoleResolver interface {
 
 // cachedRoleEntry holds cached user roles alongside an expiration timestamp.
 type cachedRoleEntry struct {
-	roles     []CanonicalRole
-	userType  string
-	expiresAt time.Time
+	roles    []CanonicalRole
+	userType string
+	// ownsAccounts is GetMe's OwnsAccounts, cached with the rest so the portal
+	// views cost no extra call.
+	ownsAccounts bool
+	expiresAt    time.Time
 }
 
 // CachedRoleResolver implements RoleResolver with an in-memory TTL cache.
@@ -336,8 +339,9 @@ func (r *CachedRoleResolver) resolve(ctx context.Context) (cachedRoleEntry, erro
 	}
 
 	entry = cachedRoleEntry{
-		roles:    NormalizeRoles(resp.Roles),
-		userType: resp.UserType,
+		roles:        NormalizeRoles(resp.Roles),
+		userType:     resp.UserType,
+		ownsAccounts: resp.OwnsAccounts,
 	}
 
 	// Sweeping the whole map under the write lock is O(n), but it runs only on
@@ -397,8 +401,9 @@ func (r *CachedRoleResolver) IsInternalWriteBlocked(ctx context.Context) (bool, 
 }
 
 // PortalViews lists the views the caller may use: nothing for a customer or
-// partner, or while view modes are off; My for an internal user who is
-// read-only (not in a write group); My and All for any other internal user.
+// partner, or while view modes are off; for an internal user in a write group
+// (staff) My and All; for any other internal user My, plus Owned when they own
+// an account. Staff get no Owned view: All already covers their accounts.
 func (r *CachedRoleResolver) PortalViews(ctx context.Context) ([]string, error) {
 	if !r.viewModes {
 		return nil, nil
@@ -414,10 +419,13 @@ func (r *CachedRoleResolver) PortalViews(ctx context.Context) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	if readOnly {
-		return []string{entity.PortalViewMy}, nil
+	if !readOnly {
+		return []string{entity.PortalViewMy, entity.PortalViewAll}, nil
 	}
-	return []string{entity.PortalViewMy, entity.PortalViewAll}, nil
+	if entry.ownsAccounts {
+		return []string{entity.PortalViewMy, entity.PortalViewOwned}, nil
+	}
+	return []string{entity.PortalViewMy}, nil
 }
 
 // IsReadOnlyInternal reports whether the caller is an INTERNAL-type user who

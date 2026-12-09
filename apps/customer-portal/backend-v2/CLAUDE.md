@@ -702,10 +702,10 @@ logged and the request is marked anyway, so a failure can only narrow a read, ne
 Their writes stay blocked, except closing a case (above).
 
 **View modes** (`CUSTOMER_PORTAL_VIEW_MODES_ENABLED`, exactly `true`, off by default; turn it on in entity-service first).
-The webapp sends `x-portal-view: my|all` and `middleware.PortalView` (after `ScopeInternalReadOnly`) forwards it on every
+The webapp sends `x-portal-view: my|all|owned` and `middleware.PortalView` (after `ScopeInternalReadOnly`) forwards it on every
 entity call (`entity.WithPortalView`; `GetMe` strips it, and the contact-project lookup always uses `my`). Only an internal
-user is touched: no header or an unknown one means `my`, `all` needs a user not blocked by the write group (else 403), and a
-failed lookup counts as `my`. With it on, `IsInternalWriteBlocked` is false and `GET /users/me` returns `portalViews` and
+user is touched: no header or an unknown one means `my`, `all` needs a user not blocked by the write group (else 403), `owned` (a read-only customer view of the projects of the accounts the user owns) needs a user outside the write group whose `GET /users/me` in entity-service says `ownsAccounts` (else 403; staff get no `owned`, `all` covers them), and a
+failed lookup counts as `my`. Entity-service refuses every write in `owned`. With it on, `IsInternalWriteBlocked` is false and `GET /users/me` returns `portalViews` and
 `isReadOnly: false`: in My the user is a customer, so entity-service decides what they may do. `ScopeInternalReadOnly` still
 runs; entity-service ignores its header once its own flag is on.
 

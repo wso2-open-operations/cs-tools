@@ -27,7 +27,7 @@ import (
 )
 
 // PortalViewHeader is the request header the webapp sends with the tab the
-// internal user is on: "my" or "all".
+// internal user is on: "my", "all" or "owned".
 const PortalViewHeader = "x-portal-view"
 
 // portalViewResolver is the optional extension of RoleResolver that lists the
@@ -39,7 +39,7 @@ type portalViewResolver interface {
 // PortalView forwards the caller's view to entity-service on every call. It
 // changes nothing for a customer or partner, or while view modes are off (no
 // views). For an internal user a missing or unknown view means My; All is
-// accepted only from a user who may use it, anyone else gets a 403.
+// and Owned are accepted only from a user who may use them, anyone else gets a 403.
 func PortalView(resolver RoleResolver) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,12 +60,13 @@ func PortalView(resolver RoleResolver) func(http.Handler) http.Handler {
 			}
 
 			view := entity.PortalViewMy
-			if strings.EqualFold(strings.TrimSpace(r.Header.Get(PortalViewHeader)), entity.PortalViewAll) {
-				if !slices.Contains(views, entity.PortalViewAll) {
+			switch asked := strings.ToLower(strings.TrimSpace(r.Header.Get(PortalViewHeader))); asked {
+			case entity.PortalViewAll, entity.PortalViewOwned:
+				if !slices.Contains(views, asked) {
 					writeForbiddenError(w, "You do not have permission to perform this action.")
 					return
 				}
-				view = entity.PortalViewAll
+				view = asked
 			}
 			next.ServeHTTP(w, r.WithContext(entity.WithPortalView(r.Context(), view)))
 		})
