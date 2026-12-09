@@ -21,9 +21,11 @@ package repository_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -56,5 +58,58 @@ func TestCreateAccountIntegration_GeneratesNumberAndSfID(t *testing.T) {
 	}
 	if !strings.HasPrefix(sfID, domain.InternalSfIDPrefix) || createdBy != creator {
 		t.Errorf("sf_id %q created_by %q, want the %s prefix and the creator", sfID, createdBy, domain.InternalSfIDPrefix)
+	}
+}
+
+func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing.T) {
+	pool := caseStatsPool(t)
+	ctx := repository.WithSystemIdentity(context.Background())
+	const creator = "create-project-test@example.com"
+	const typeID = "a7000000-0000-0000-0000-0000000000a1"
+	const realAccountID = "a7000000-0000-0000-0000-0000000000a2"
+	cleanup := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE created_by = $1`, creator)
+		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE created_by = $1`, creator)
+		_, _ = pool.Exec(ctx, `DELETE FROM project_type WHERE id = $1`, typeID)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	if _, err := pool.Exec(ctx, `INSERT INTO project_type (id, created_on, updated_on, created_by, updated_by, name)
+		SELECT $1::uuid, now(), now(), $2::varchar, $2::varchar, $3::varchar
+		WHERE NOT EXISTS (SELECT 1 FROM project_type WHERE name = $3::varchar)`,
+		typeID, creator, domain.InternalProjectTypeName); err != nil {
+		t.Fatalf("seed project type: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
+		VALUES ($1, now(), now(), $2, $2, 'Real', 'ACCT-REAL-TEST', 'SF-REAL-TEST')`, realAccountID, creator); err != nil {
+		t.Fatalf("seed account: %v", err)
+	}
+	repo := repository.NewAccountRepository(repository.NewScoped(pool))
+	account, err := repo.CreateAccount(ctx, "Internal", creator)
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+
+	project, err := repo.CreateProject(ctx, account.ID, "Platform", "TST-PLAT", creator)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	var sfID, typeName string
+	var accountID string
+	if err := pool.QueryRow(ctx, `SELECT p.sf_id, p.account_id::text, pt.name FROM project p JOIN project_type pt ON pt.id = p.project_type_id WHERE p.id = $1`,
+		project.ID).Scan(&sfID, &accountID, &typeName); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if !strings.HasPrefix(sfID, domain.InternalSfIDPrefix) || accountID != account.ID || typeName != domain.InternalProjectTypeName {
+		t.Errorf("sf_id %q account %q type %q, want the internal prefix, the account and the Internal type", sfID, accountID, typeName)
+	}
+
+	var conflict *apierror.ConflictError
+	if _, err := repo.CreateProject(ctx, account.ID, "Again", "TST-PLAT", creator); !errors.As(err, &conflict) {
+		t.Errorf("duplicate key: err = %v, want ConflictError", err)
+	}
+	var notFound *apierror.NotFoundError
+	if _, err := repo.CreateProject(ctx, realAccountID, "Sneaky", "TST-REAL", creator); !errors.As(err, &notFound) {
+		t.Errorf("account with a Salesforce record: err = %v, want NotFoundError", err)
 	}
 }

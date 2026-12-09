@@ -20,6 +20,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,9 @@ import (
 
 // maxAccountNameLength matches account.name VARCHAR(255).
 const maxAccountNameLength = 255
+
+// projectKeyPattern is what a typed project key must look like once upper-cased.
+var projectKeyPattern = regexp.MustCompile(`^[A-Z0-9][A-Z0-9-]{1,49}$`)
 
 type accountService struct {
 	repo repository.AccountRepository
@@ -236,6 +240,25 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 		detail.AiUseEnabled = nil
 	}
 	return detail, nil
+}
+
+// CreateAccountProject implements AccountService.
+func (s *accountService) CreateAccountProject(ctx context.Context, accountID string, req domain.CreateAccountProjectRequest) (domain.CreatedProject, error) {
+	if err := s.requireCSMPortalAdminCaller(ctx, "creating a project"); err != nil {
+		return domain.CreatedProject{}, err
+	}
+	if err := validateUUIDs("id", []string{accountID}); err != nil {
+		return domain.CreatedProject{}, err
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > maxAccountNameLength {
+		return domain.CreatedProject{}, &apierror.ValidationError{Msg: fmt.Sprintf("name is required and at most %d characters", maxAccountNameLength)}
+	}
+	key := strings.ToUpper(strings.TrimSpace(req.Key))
+	if !projectKeyPattern.MatchString(key) {
+		return domain.CreatedProject{}, &apierror.ValidationError{Msg: "key must be 2 to 50 letters, digits or hyphens, starting with a letter or digit"}
+	}
+	return s.repo.CreateProject(ctx, accountID, name, key, auth.IdentityFromContext(ctx).UserEmail)
 }
 
 // accountTeamRef builds an EntityRef from a joined "group" id/name pair,

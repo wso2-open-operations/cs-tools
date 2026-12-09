@@ -112,6 +112,11 @@ type AccountRepository interface {
 	// CreateAccount inserts an account that has no Salesforce record: a
 	// generated number and sf_id, createdBy as the creator. Returns the stored row.
 	CreateAccount(ctx context.Context, name, createdBy string) (AccountRow, error)
+	// CreateProject inserts an Internal-type project, with a generated sf_id,
+	// under an account made by CreateAccount. A NotFoundError is returned when
+	// the account does not exist or has a Salesforce record, a ConflictError
+	// when the key is taken.
+	CreateProject(ctx context.Context, accountID, name, key, createdBy string) (domain.CreatedProject, error)
 	// UpsertFromSalesforce writes one Salesforce Account and records state
 	// in salesforce_ingest_state within the same transaction.
 	UpsertFromSalesforce(ctx context.Context, row domain.SalesforceAccountUpsert, state domain.UpsertSalesforceIngestStateRequest) error
@@ -368,6 +373,37 @@ func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string)
 		return AccountRow{}, fmt.Errorf("create account: %w", err)
 	}
 	return r.GetAccountByID(ctx, id)
+}
+
+// createProjectQuery only matches an account whose sf_id carries the internal
+// prefix, so a project can never be added to a real Salesforce account.
+const createProjectQuery = `
+	WITH new AS (SELECT gen_random_uuid() AS id)
+	INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, account_id, is_active, project_type_id)
+	SELECT new.id, now(), now(), $1, $1, $2, $5 || new.id::text, $3, a.id, TRUE, $6::uuid
+	FROM new, account a
+	WHERE a.id = $4::uuid AND starts_with(a.sf_id, $5) AND a.deleted_on IS NULL
+	RETURNING id::text`
+
+// CreateProject implements AccountRepository.
+func (r *accountRepo) CreateProject(ctx context.Context, accountID, name, key, createdBy string) (domain.CreatedProject, error) {
+	var typeID string
+	err := r.db.QueryRow(ctx, `SELECT id::text FROM project_type WHERE name = $1`, domain.InternalProjectTypeName).Scan(&typeID)
+	if err != nil {
+		return domain.CreatedProject{}, fmt.Errorf("create project: find the %s project type: %w", domain.InternalProjectTypeName, err)
+	}
+	project := domain.CreatedProject{AccountID: accountID, Name: name, Key: key}
+	err = r.db.QueryRow(ctx, createProjectQuery, createdBy, key, name, accountID, domain.InternalSfIDPrefix, typeID).Scan(&project.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.CreatedProject{}, &apierror.NotFoundError{Msg: "account not found"}
+	}
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return domain.CreatedProject{}, &apierror.ConflictError{Msg: "a project with this key already exists"}
+	}
+	if err != nil {
+		return domain.CreatedProject{}, fmt.Errorf("create project: %w", err)
+	}
+	return project, nil
 }
 
 // isUndefinedColumn reports whether err is Postgres' "column does not exist" (42703).

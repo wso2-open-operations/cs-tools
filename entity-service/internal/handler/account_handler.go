@@ -109,6 +109,22 @@ func (h *AccountHandler) CreateAccount(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(account)
 }
 
+// CreateAccountProject handles POST /accounts/{id}/projects.
+func (h *AccountHandler) CreateAccountProject(w http.ResponseWriter, r *http.Request) {
+	var req domain.CreateAccountProjectRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	project, err := h.svc.CreateAccountProject(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(project)
+}
+
 // AccountContactHandler handles HTTP requests for account contacts.
 type AccountContactHandler struct {
 	svc service.AccountContactService

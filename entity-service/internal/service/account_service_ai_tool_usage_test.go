@@ -230,3 +230,65 @@ func TestCreateAccount_NameValidation(t *testing.T) {
 		t.Fatalf("repo was written %d times for an invalid name", repo.calls)
 	}
 }
+
+type createProjectRepo struct {
+	repository.AccountRepository
+	calls int
+	got   domain.CreatedProject
+}
+
+func (r *createProjectRepo) CreateProject(_ context.Context, accountID, name, key, _ string) (domain.CreatedProject, error) {
+	r.calls++
+	r.got = domain.CreatedProject{AccountID: accountID, Name: name, Key: key}
+	return r.got, nil
+}
+
+func TestCreateAccountProject(t *testing.T) {
+	internal := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}
+	ctx := aiToolCtx(aiToolCSMPortalClientID, "admin@example.com")
+
+	t.Run("trims the name and upper-cases the key", func(t *testing.T) {
+		repo := &createProjectRepo{}
+		svc := WithAIToolUsageAdmin(NewAccountService(repo, internal), aiToolCSMPortalClientID)
+		if _, err := svc.CreateAccountProject(ctx, healthDetailAccountID, domain.CreateAccountProjectRequest{Name: " Platform ", Key: " plat-1 "}); err != nil {
+			t.Fatalf("CreateAccountProject: %v", err)
+		}
+		if repo.got.Name != "Platform" || repo.got.Key != "PLAT-1" {
+			t.Fatalf("stored %+v, want name Platform and key PLAT-1", repo.got)
+		}
+	})
+
+	t.Run("refuses other callers", func(t *testing.T) {
+		repo := &createProjectRepo{}
+		svc := WithAIToolUsageAdmin(NewAccountService(repo, internal), aiToolCSMPortalClientID)
+		_, err := svc.CreateAccountProject(aiToolCtx("other-client", "admin@example.com"), healthDetailAccountID, domain.CreateAccountProjectRequest{Name: "P", Key: "PLAT"})
+		var forbidden *apierror.ForbiddenError
+		if !errors.As(err, &forbidden) || repo.calls != 0 {
+			t.Fatalf("err = %v, repo calls = %d, want ForbiddenError and no write", err, repo.calls)
+		}
+	})
+
+	t.Run("validates the input", func(t *testing.T) {
+		repo := &createProjectRepo{}
+		svc := WithAIToolUsageAdmin(NewAccountService(repo, internal), aiToolCSMPortalClientID)
+		for name, in := range map[string]struct {
+			accountID string
+			req       domain.CreateAccountProjectRequest
+		}{
+			"malformed account id": {"not-a-uuid", domain.CreateAccountProjectRequest{Name: "P", Key: "PLAT"}},
+			"no name":              {healthDetailAccountID, domain.CreateAccountProjectRequest{Key: "PLAT"}},
+			"no key":               {healthDetailAccountID, domain.CreateAccountProjectRequest{Name: "P"}},
+			"key with a space":     {healthDetailAccountID, domain.CreateAccountProjectRequest{Name: "P", Key: "PL AT"}},
+			"key starts with dash": {healthDetailAccountID, domain.CreateAccountProjectRequest{Name: "P", Key: "-PLAT"}},
+			"one character key":    {healthDetailAccountID, domain.CreateAccountProjectRequest{Name: "P", Key: "P"}},
+		} {
+			var verr *apierror.ValidationError
+			if _, err := svc.CreateAccountProject(ctx, in.accountID, in.req); !errors.As(err, &verr) {
+				t.Errorf("%s: err = %v, want ValidationError", name, err)
+			}
+		}
+		if repo.calls != 0 {
+			t.Fatalf("repo was written %d times for invalid input", repo.calls)
+		}
+	})
+}

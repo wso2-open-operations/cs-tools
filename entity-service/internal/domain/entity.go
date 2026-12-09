@@ -720,6 +720,25 @@ type CreateAccountRequest struct {
 	Name string `json:"name"`
 }
 
+// CreateAccountProjectRequest is the body of POST /accounts/{id}/projects. The
+// name and key are typed; the sf_id is generated and the type is always Internal.
+type CreateAccountProjectRequest struct {
+	Name string `json:"name"`
+	Key  string `json:"key"`
+}
+
+// CreatedProject is the project POST /accounts/{id}/projects made.
+type CreatedProject struct {
+	ID        string `json:"id"`
+	AccountID string `json:"accountId"`
+	Name      string `json:"name"`
+	Key       string `json:"key"`
+}
+
+// InternalProjectTypeName is the project_type every project created in the CSM
+// portal gets.
+const InternalProjectTypeName = "Internal"
+
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
 // data source only). At least one of CreTeamID, SreTeamID or AiUseEnabled
 // must be provided.
