@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +86,26 @@ func (r *callAlertChainRepository) Upsert(ctx context.Context, row CallAlertChai
 			callAlertChainLockKey(row.TargetType, row.TargetID, row.Ladder)); err != nil {
 			return fmt.Errorf("lock call alert chains: %w", err)
 		}
+		// A sender that named chains by their start in Unix seconds may have
+		// reported this very chain (same id prefix and second, same start)
+		// before a restart: that running row is this chain, so it takes the
+		// millisecond id rather than staying behind as a second running row.
+		if legacy, ok := legacyChainID(row.ChainID); ok {
+			if _, err := tx.Exec(ctx, `
+				UPDATE call_alert_chain SET chain_id = $1, updated_on = now()
+				 WHERE chain_id = $2 AND started_on = $3 AND status = 'running'
+				   AND NOT EXISTS (SELECT 1 FROM call_alert_chain WHERE chain_id = $1)`,
+				row.ChainID, legacy, row.StartedOn); err != nil {
+				return fmt.Errorf("take over call alert chain: %w", err)
+			}
+			// Both stored already (reported before this fix): the seconds row
+			// is a copy of this chain and goes.
+			if _, err := tx.Exec(ctx, `
+				DELETE FROM call_alert_chain WHERE chain_id = $1 AND started_on = $2 AND status = 'running'`,
+				legacy, row.StartedOn); err != nil {
+				return fmt.Errorf("drop copied call alert chain: %w", err)
+			}
+		}
 		// Only a running chain takes a newer snapshot: the first end it is
 		// told of is kept, and a late, older report never rolls it back.
 		if _, err := tx.Exec(ctx, `
@@ -117,6 +138,21 @@ func (r *callAlertChainRepository) Upsert(ctx context.Context, row CallAlertChai
 		}
 		return nil
 	})
+}
+
+// legacyChainID is the id an older sender gave the chain named chainID: its
+// start in Unix seconds where chainID has milliseconds. ok is false for an id
+// that is not in milliseconds.
+func legacyChainID(chainID string) (string, bool) {
+	i := strings.LastIndexByte(chainID, ':')
+	if i < 0 {
+		return "", false
+	}
+	ms, err := strconv.ParseInt(chainID[i+1:], 10, 64)
+	if err != nil || ms < 1e12 {
+		return "", false
+	}
+	return chainID[:i+1] + strconv.FormatInt(ms/1000, 10), true
 }
 
 func (r *callAlertChainRepository) List(ctx context.Context, targetType, targetID string, limit int) ([]domain.CallAlertChain, error) {

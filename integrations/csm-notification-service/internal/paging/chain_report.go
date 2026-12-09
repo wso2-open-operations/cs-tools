@@ -120,6 +120,11 @@ const chainReportNameMax = 200
 // chainCallsNotShown, so the rest of the snapshot is still stored.
 const chainReportMaxCalls = 200
 
+// chainReportMaxIssues is the most issue codes a level's snapshot carries, as
+// entity-service keeps. Each code is listed once, so it is reached only by many
+// distinct codes; chainCallsNotShown, added first, always keeps its place.
+const chainReportMaxIssues = 50
+
 // chainCallsNotShown is the issue code of a level cut to chainReportMaxCalls.
 const chainCallsNotShown = "MORE_CALLS_NOT_SHOWN"
 
@@ -193,6 +198,9 @@ func chainReportOf(ladder Ladder, st LadderState, status chainStatus, endReason 
 	}
 	for _, is := range st.Plan.Issues {
 		lr := level(is.Level, is.At)
+		if len(lr.Issues) == chainReportMaxIssues || slices.Contains(lr.Issues, is.Reason) {
+			continue
+		}
 		lr.Issues = append(lr.Issues, is.Reason)
 	}
 	levels := make([]Level, 0, len(byLevel))

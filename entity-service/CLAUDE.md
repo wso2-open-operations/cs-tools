@@ -639,7 +639,10 @@ case and incident call chain for the portal's Call alerts tab. csm-notification-
 - **Upsert** (`call_alert_chain_repo.go`, one transaction, under an advisory lock on target and ladder so two
   processes reporting at once cannot both leave a chain running): only a `running` row takes an update, and only from
   a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain. Then
-  any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start).
+  any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start). A
+  report under a millisecond id first takes over a running row with the same chain's seconds id (same
+  prefix, same second, same `started_on`: an older sender's name for this chain before a restart), so
+  a resumed chain never leaves a second row running.
 - `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
   `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
   CRE rota admin, an incident's for an SRE rota admin, both for the portal admin and the heads; anyone

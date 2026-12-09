@@ -373,3 +373,39 @@ func TestEngine_SendingDisabledReportsLogOnly(t *testing.T) {
 		t.Errorf("channel = %q, want log", got.Channel)
 	}
 }
+
+// A large level with many missing numbers still fits entity-service's
+// bounds: each issue code is listed once (the tab shows one chip per code),
+// at most chainReportMaxIssues of them, and the "calls left out" marker
+// always has its place.
+func TestChainReport_IssuesAreListedOnceWithinTheLimit(t *testing.T) {
+	at := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	st := reportPlan(at)
+	st.Plan.Calls, st.Plan.Issues, st.Placed, st.Failed = nil, nil, nil, nil
+	for i := 0; i < chainReportMaxCalls+4; i++ {
+		st.Plan.Calls = append(st.Plan.Calls, PlannedCall{Level: Level0, Ordinal: 1, At: at,
+			Recipient: Recipient{Name: "Person " + itoa(int64(i))}})
+	}
+	for i := 0; i < chainReportMaxIssues; i++ {
+		st.Plan.Issues = append(st.Plan.Issues, PlanIssue{Level: Level0, At: at, Reason: "NO_NUMBER"})
+	}
+	// More distinct codes than the limit allows.
+	for i := 0; i < chainReportMaxIssues+3; i++ {
+		st.Plan.Issues = append(st.Plan.Issues, PlanIssue{Level: Level0, At: at, Reason: "CODE_" + itoa(int64(i))})
+	}
+	r := chainReportOf(LadderSRE, st, chainRunning, "", nil, at)
+	lv := r.Levels[0]
+	if len(lv.Issues) > chainReportMaxIssues {
+		t.Fatalf("issues = %d, want at most %d", len(lv.Issues), chainReportMaxIssues)
+	}
+	seen := map[string]bool{}
+	for _, is := range lv.Issues {
+		if seen[is] {
+			t.Fatalf("issue %q listed twice: %v", is, lv.Issues)
+		}
+		seen[is] = true
+	}
+	if !seen[chainCallsNotShown] || !seen["NO_NUMBER"] {
+		t.Fatalf("issues = %v, want NO_NUMBER and %s kept", lv.Issues, chainCallsNotShown)
+	}
+}

@@ -353,8 +353,9 @@ The live state of a case or incident chain is only in Redis, and this service ha
   "L1 Support" on the SRE ladder, "First responders" on the CRE one), each planned call's outcome
   (`scheduled`, `called`, `posted` for a chat-only plan, `failed`, `cancelled` once the chain ended
   before it rang, `held` while the number is not verified), the next call time, and per level the
-  issue codes only (`NO_NUMBER`, ...). A level over 200 calls (entity-service's bound) is cut there and
-  carries `MORE_CALLS_NOT_SHOWN`. With `CALL_SENDING_ENABLED=false` the snapshot's channel is `log`,
+  issue codes only (`NO_NUMBER`, ...), each code once and at most 50 (entity-service's bound). A level
+  over 200 calls (entity-service's bound) is cut there and carries `MORE_CALLS_NOT_SHOWN`, which is
+  listed first so the issue bound never pushes it out. With `CALL_SENDING_ENABLED=false` the snapshot's channel is `log`,
   so the tab reads its steps as logged, not called. **Names only**: an empty name or one holding `@` is "Unnamed";
   never an email or a phone number.
 - **Best effort, in order**: `ChainReporter` queues 256 reports and drops (WARN with the chain id) when

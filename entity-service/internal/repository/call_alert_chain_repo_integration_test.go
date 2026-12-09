@@ -97,3 +97,89 @@ func TestCallAlertChainRepository_UpsertWaitsForTheRecordLock(t *testing.T) {
 		t.Fatal("Upsert still waiting after the lock was released")
 	}
 }
+
+// A chain an older sender reported under its start in Unix seconds, resumed
+// after a restart by a sender that names it in milliseconds, stays one row:
+// the seconds row is taken over, and ends when the chain ends.
+func TestCallAlertChainRepository_ResumedChainKeepsOneRow(t *testing.T) {
+	pool := newCallAlertChainIntegrationPool(t)
+	ctx := context.Background()
+	const target = "7a2d3b8f-1e4c-4d66-8b62-2f3a4b5c6d7e"
+	cleanup := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM call_alert_chain WHERE target_id = $1::uuid`, target); err != nil {
+			t.Errorf("clean up: %v", err)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	start := time.Date(2026, 12, 9, 8, 0, 0, 250_000_000, time.UTC)
+	row := func(id, status string, reported time.Time) CallAlertChainRow {
+		r := CallAlertChainRow{ChainID: id, TargetType: "case", TargetID: target, Ladder: "CRE",
+			Status: status, StartedOn: start, ReportedOn: reported,
+			Snapshot: domain.CallAlertChainReport{TargetType: "case", TargetID: target, Ladder: "CRE", Status: status,
+				Channel: "log", StartedAt: start, ReportedAt: reported, Levels: []domain.CallAlertChainLevel{}}}
+		if status != "running" {
+			end := reported
+			r.EndedOn = &end
+		}
+		return r
+	}
+	repo := NewCallAlertChainRepository(pool)
+	prefix := "CRE:case:" + target + ":"
+	if err := repo.Upsert(ctx, row(prefix+"1796803200", "running", start)); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Upsert(ctx, row(prefix+"1796803200250", "running", start.Add(time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Upsert(ctx, row(prefix+"1796803200250", "finished", start.Add(2*time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	chains, err := repo.List(ctx, "case", target, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chains) != 1 || chains[0].ChainID != prefix+"1796803200250" || chains[0].Status != "finished" {
+		t.Fatalf("chains = %+v; want the one chain, finished, under its millisecond id", chains)
+	}
+}
+
+// A different chain an older sender reported in the same second is not taken
+// over: it started earlier, so the new chain replaces it.
+func TestCallAlertChainRepository_OtherChainInTheSameSecondIsReplaced(t *testing.T) {
+	pool := newCallAlertChainIntegrationPool(t)
+	ctx := context.Background()
+	const target = "8b3e4c9a-2f5d-4e77-9c73-3a4b5c6d7e8f"
+	cleanup := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM call_alert_chain WHERE target_id = $1::uuid`, target); err != nil {
+			t.Errorf("clean up: %v", err)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	sec := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	row := func(id string, start time.Time) CallAlertChainRow {
+		return CallAlertChainRow{ChainID: id, TargetType: "case", TargetID: target, Ladder: "CRE",
+			Status: "running", StartedOn: start, ReportedOn: start,
+			Snapshot: domain.CallAlertChainReport{TargetType: "case", TargetID: target, Ladder: "CRE", Status: "running",
+				Channel: "log", StartedAt: start, ReportedAt: start, Levels: []domain.CallAlertChainLevel{}}}
+	}
+	repo := NewCallAlertChainRepository(pool)
+	prefix := "CRE:case:" + target + ":"
+	if err := repo.Upsert(ctx, row(prefix+"1796803200", sec.Add(100*time.Millisecond))); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Upsert(ctx, row(prefix+"1796803200900", sec.Add(900*time.Millisecond))); err != nil {
+		t.Fatal(err)
+	}
+	chains, err := repo.List(ctx, "case", target, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chains) != 2 || chains[0].ChainID != prefix+"1796803200900" || chains[0].Status != "running" ||
+		chains[1].ChainID != prefix+"1796803200" || chains[1].Status != "replaced" {
+		t.Fatalf("chains = %+v; want the new chain running and the earlier one replaced", chains)
+	}
+}
