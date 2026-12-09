@@ -191,3 +191,77 @@ func TestManualStop_StopLink(t *testing.T) {
 		t.Fatalf("links without StopLink gave %q", got)
 	}
 }
+
+// A stop delivered late (from the dead-letter topic, say) names a chain that
+// already ended: a newer chain started after the stop was asked for keeps
+// running.
+func TestManualStop_LateStopLeavesANewerChainRunning(t *testing.T) {
+	ctx := context.Background()
+	e, store, _ := startedCaseChain(t)
+	rec := record(t, events.TypePagingStopRequested, events.PagingStopRequestedPayload{
+		TargetType: events.StopTargetCase, TargetID: testIncidentID, Reason: "old stop",
+		RequestedBy: "Ana Perera", RequestedAt: testClock.Add(-time.Minute).Format(time.RFC3339)})
+	handle(t, e, rec)
+	if _, found, _ := store.Get(ctx, testIncidentID); !found {
+		t.Fatal("a stop asked for before the chain started stopped it")
+	}
+}
+
+// An incident stop whose SME ladder could not be cancelled (a store write
+// failed) is retried, and the retry still finds and cancels the ladder: its
+// page stays open until the ladder is stopped, so no SME round rings after
+// the stop.
+func TestManualStop_RetriedIncidentStopStillCancelsTheSMELadder(t *testing.T) {
+	ctx := context.Background()
+	smeChat, store, notes := &fakeChat{}, newMemStore(), &fakeNotes{}
+	e := smeEngine(smeTieredReader(), store, notes, &fakeChat{}, smeChat, smeOn)
+	raise(t, e, handoff("Apollo", "asgardeo", "asgardeo", testClock))
+	rec := stopRecord(t, events.StopTargetIncident, "SME not needed")
+	store.failSave = true
+	if err := e.Handle(ctx, rec); err == nil {
+		t.Fatal("a stop whose ladder could not be cancelled reported success")
+	}
+	store.failSave = false
+	handle(t, e, rec)
+	if _, found, _ := store.Get(ctx, smeLadderKey(testIncidentID, "asgardeo")); found {
+		t.Fatal("the retried stop left the SME ladder running")
+	}
+	if err := e.Tick(ctx, testClock.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(smeChat.posted) != 1 {
+		t.Errorf("%d SME cards; the retried stop must end the ladder before L2", len(smeChat.posted))
+	}
+}
+
+// The stop time carries its fraction of a second: a chain started later in
+// the same second as the stop is newer than it and keeps running, while a
+// whole-second stop (an older publisher) still stops a chain started within
+// its second.
+func TestManualStop_SubSecondStopTime(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name    string
+		stopAt  func(sec time.Time) string
+		running bool
+	}{
+		{"stop earlier in the chain's second", func(sec time.Time) string { return sec.Add(100 * time.Millisecond).Format(time.RFC3339Nano) }, true},
+		{"whole-second stop in the chain's second", func(sec time.Time) string { return sec.Format(time.RFC3339) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, store, _ := startedCaseChain(t)
+			st, _, _ := store.Get(ctx, testIncidentID)
+			sec := st.Plan.Trigger.At.Truncate(time.Second)
+			st.Plan.Trigger.At = sec.Add(900 * time.Millisecond)
+			if err := store.Save(ctx, testIncidentID, st); err != nil {
+				t.Fatal(err)
+			}
+			handle(t, e, record(t, events.TypePagingStopRequested, events.PagingStopRequestedPayload{
+				TargetType: events.StopTargetCase, TargetID: testIncidentID, Reason: "a stop",
+				RequestedBy: "Ana Perera", RequestedAt: tc.stopAt(sec)}))
+			if _, found, _ := store.Get(ctx, testIncidentID); found != tc.running {
+				t.Fatalf("chain running = %v, want %v", found, tc.running)
+			}
+		})
+	}
+}

@@ -797,7 +797,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
           </Box>
           <Box sx={{ flexShrink: 0, alignSelf: { xs: "stretch", md: "flex-start" } }}>
             <Box className="csm-print-hide" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <StopCallAlertsButton targetType="incident" targetId={incident.id} noun="incident" />
+              <StopCallAlertsButton key={incident.id} targetType="incident" targetId={incident.id} noun="incident" />
               {/* A caller without full write access (product_team) gets the same
                   lifecycle actions (Change state) on an incident that is theirs:
                   unassigned (In Progress claims it in the same patch) or assigned

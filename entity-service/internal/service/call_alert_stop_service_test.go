@@ -71,7 +71,7 @@ func stopFixture(pub EventPublisherService) (*callAlertStopService, *stubStopRep
 	repo.callers["vegaeng@wso2.com"] = member("vega", "engineer")
 	repo.callers["apollolead@wso2.com"] = member("apollo", "lead")
 	stops := &stubStopRepo{name: "Ana Perera"}
-	svc := NewCallAlertStopService(repo, stops, alwaysUnrestrictedAccess{}, pub).(*callAlertStopService)
+	svc := NewCallAlertStopService(repo, stops, alwaysUnrestrictedAccess{}, pub, []string{"cs_admin"}).(*callAlertStopService)
 	svc.now = func() time.Time { return time.Date(2026, 12, 8, 7, 5, 0, 0, time.UTC) }
 	return svc, stops
 }
@@ -90,6 +90,42 @@ func TestCallAlertStop_PermissionTable(t *testing.T) {
 		if err != nil || got.CanStop != want {
 			t.Errorf("%s: canStop=%v err=%v, want %v", caller, got.CanStop, err, want)
 		}
+	}
+}
+
+// A portal admin whose admin status comes only from an AUTH_ADMIN_ROLES token
+// role (no stored admin role) may stop calls, as on the rota access tab; the
+// match is exact, so another casing is not admin.
+func TestCallAlertStop_TokenOnlyAdmin(t *testing.T) {
+	tokenCaller := func(roles ...string) context.Context {
+		return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "tokenadmin@wso2.com", Roles: roles})
+	}
+	svc, _ := stopFixture(&mockEventPublisher{})
+	if got, err := svc.Permission(tokenCaller("cs_admin")); err != nil || !got.CanStop {
+		t.Fatalf("token admin: canStop=%v err=%v, want true", got.CanStop, err)
+	}
+	if _, err := svc.Stop(tokenCaller("cs_admin"), domain.CallAlertStopRequest{TargetType: "case", TargetID: stopCaseID, Reason: "paged by mistake"}); err != nil {
+		t.Fatalf("token admin stop: %v", err)
+	}
+	if got, err := svc.Permission(tokenCaller("CS_ADMIN")); err != nil || got.CanStop {
+		t.Fatalf("other casing: canStop=%v err=%v, want false", got.CanStop, err)
+	}
+}
+
+// The stop time keeps its fraction of a second: the notification service
+// compares it with when a chain or page started, and a whole-second time
+// would make a page raised earlier in that second look newer than the stop.
+func TestCallAlertStop_RequestedAtKeepsSubSeconds(t *testing.T) {
+	pub := &mockEventPublisher{}
+	svc, _ := stopFixture(pub)
+	svc.now = func() time.Time { return time.Date(2026, 12, 8, 7, 5, 0, 900_000_000, time.UTC) }
+	if _, err := svc.Stop(pagingCaller("admin@wso2.com"), domain.CallAlertStopRequest{TargetType: "incident", TargetID: stopCaseID, Reason: "paged by mistake"}); err != nil {
+		t.Fatal(err)
+	}
+	var p events.PagingStopRequestedPayload
+	_ = json.Unmarshal(pub.calls[0].payload, &p)
+	if p.RequestedAt != "2026-12-08T07:05:00.9Z" {
+		t.Errorf("requestedAt = %q, want 2026-12-08T07:05:00.9Z", p.RequestedAt)
 	}
 }
 
@@ -149,6 +185,9 @@ func TestCallAlertStop_Targets(t *testing.T) {
 		{"git_issue", "WSO2/Product-APIM#1234", "wso2/product-apim#1234", true},
 		{"git_issue", "wso2/product-apim", "", false},
 		{"git_issue", "wso2/product-apim#0", "", false},
+		// call_alert_stop.target_id is VARCHAR(300): a longer id is a 400, not a 500.
+		{"git_issue", strings.Repeat("a", 296) + "/b#1", strings.Repeat("a", 296) + "/b#1", true},
+		{"git_issue", strings.Repeat("a", 297) + "/b#1", "", false},
 		{"mail_alert", " Prod DB down ", "Prod DB down", true},
 		{"mail_alert", "", "", false},
 		{"mail_alert", "rule\x00x", "", false},

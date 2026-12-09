@@ -41,9 +41,10 @@ export const CALL_ALERT_REASON_MAX = 500;
 export const callAlertStopPermissionKey = ["call-alert-stops", "permission"] as const;
 
 /**
- * Whether the caller may stop call alerts. The answer is only used to decide
- * whether to offer the action (the backend enforces it), so any failure reads
- * as "no". A 401/403 is not retried.
+ * Whether the caller may stop call alerts. A 2xx answer gives its `canStop`; a
+ * 401/403 is a definite `false`. Any other failure (500, network) throws, so the
+ * query retries once and an outage is never cached as a "no"; callers show a
+ * retryable error for `isError`.
  */
 export function useCallAlertStopPermission(): UseQueryResult<boolean, Error> {
   const api = useBackendApi();
@@ -55,13 +56,12 @@ export function useCallAlertStopPermission(): UseQueryResult<boolean, Error> {
         return res?.canStop === true;
       } catch (err) {
         if (err instanceof BackendApiError && (err.status === 401 || err.status === 403)) {
-          throw err;
+          return false;
         }
-        return false;
+        throw err;
       }
     },
-    retry: (count, err) =>
-      !(err instanceof BackendApiError && (err.status === 401 || err.status === 403)) && count < 1,
+    retry: 1,
     staleTime: 5 * 60 * 1000,
   });
 }
@@ -83,9 +83,27 @@ export function stopCallAlertsErrorMessage(err: unknown): string {
   return "Could not stop the call alerts. Please try again.";
 }
 
+/**
+ * The reason as the service stores it: runs of control characters become one
+ * space, then trimmed (Go: strings.FieldsFunc(reason, unicode.IsControl) joined
+ * by " ", TrimSpace).
+ */
+export function normaliseCallAlertReason(reason: string): string {
+  return reason
+    .split(/\p{Cc}+/u)
+    .filter((part) => part !== "")
+    .join(" ")
+    .trim();
+}
+
+/** The length the service counts: Unicode code points of the normalised reason. */
+export function callAlertReasonLength(reason: string): number {
+  return [...normaliseCallAlertReason(reason)].length;
+}
+
 /** Null when the reason is acceptable, else what is wrong with it. */
 export function callAlertReasonError(reason: string): string | null {
-  const n = reason.trim().length;
+  const n = callAlertReasonLength(reason);
   if (n < CALL_ALERT_REASON_MIN) return `Reason must be at least ${CALL_ALERT_REASON_MIN} characters.`;
   if (n > CALL_ALERT_REASON_MAX) return `Reason must be at most ${CALL_ALERT_REASON_MAX} characters.`;
   return null;

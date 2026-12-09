@@ -35,13 +35,18 @@ const (
 	startedKeyPrefix = "mailpage:started:"
 	// startedTTL outlives any realistic redelivery window.
 	startedTTL = 7 * 24 * time.Hour
+	// firstStartPrefix holds the start fixed for an alert with no receive
+	// time (Unix milliseconds), so every retry schedules the same step.
+	firstStartPrefix = "mailpage:start:"
 	// stoppedKeyPrefix marks a rule whose ladders were stopped by hand
-	// (paging.stop_requested); the value is the stop's Unix time. A step of a
+	// (paging.stop_requested); the value is the stop's Unix time in
+	// milliseconds (seconds when an older build wrote it). A step of a
 	// ladder started at or before it is dropped when it comes due.
 	stoppedKeyPrefix = "mailpage:stopped:"
-	// stoppedTTL outlives a step leased at the moment of the stop (leaseTTL)
-	// with room to spare; the pending steps are removed at once anyway.
-	stoppedTTL = 10 * time.Minute
+	// stoppedTTL outlives a next level that a level in flight at the stop
+	// schedules after it (up to maxLevelWait later, then leased for
+	// leaseTTL), with room to spare; the pending steps are removed at once.
+	stoppedTTL = 2 * time.Hour
 )
 
 // Store is the Redis state behind the ladder. Every call touches exactly one
@@ -65,6 +70,9 @@ type Store interface {
 	Ack(ctx context.Context, member string) error
 	// Pending lists every stored step, due or not.
 	Pending(ctx context.Context) ([]string, error)
+	// FirstStart fixes the start of alertID's ladder at at, once: a later
+	// call returns the start the first one fixed.
+	FirstStart(ctx context.Context, alertID string, at time.Time) (time.Time, error)
 	// MarkRuleStopped records a manual stop of rule's ladders at at.
 	MarkRuleStopped(ctx context.Context, rule string, at time.Time) error
 	// RuleStoppedAt is the last manual stop of rule, if one is recorded.
@@ -130,7 +138,7 @@ func (s *RedisStore) Pending(ctx context.Context) ([]string, error) {
 
 // MarkRuleStopped implements Store.
 func (s *RedisStore) MarkRuleStopped(ctx context.Context, rule string, at time.Time) error {
-	return s.rdb.Set(ctx, stoppedKeyPrefix+strings.ToLower(rule), at.Unix(), stoppedTTL).Err()
+	return s.rdb.Set(ctx, stoppedKeyPrefix+strings.ToLower(rule), at.UnixMilli(), stoppedTTL).Err()
 }
 
 // RuleStoppedAt implements Store.
@@ -142,5 +150,21 @@ func (s *RedisStore) RuleStoppedAt(ctx context.Context, rule string) (time.Time,
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	return time.Unix(n, 0), true, nil
+	if n < 1e12 { // seconds, from a build before milliseconds
+		return time.Unix(n, 0), true, nil
+	}
+	return time.UnixMilli(n), true, nil
+}
+
+// FirstStart implements Store: SET NX, then the stored value. One key.
+func (s *RedisStore) FirstStart(ctx context.Context, alertID string, at time.Time) (time.Time, error) {
+	key := firstStartPrefix + alertID
+	if err := s.rdb.SetNX(ctx, key, at.UnixMilli(), startedTTL).Err(); err != nil {
+		return time.Time{}, err
+	}
+	n, err := s.rdb.Get(ctx, key).Int64()
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.UnixMilli(n), nil
 }

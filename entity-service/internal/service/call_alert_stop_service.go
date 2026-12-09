@@ -50,18 +50,25 @@ type callAlertStopService struct {
 	stops     repository.CallAlertStopRepository
 	access    AccessService
 	publisher EventPublisherService
-	now       func() time.Time
+	// adminRoles is AUTH_ADMIN_ROLES: a token holding one is a portal admin
+	// even without the stored admin role, as on the rota access tab.
+	adminRoles []string
+	now        func() time.Time
 }
 
 // NewCallAlertStopService constructs the service; a nil publisher makes
 // every stop a 503 (nothing could reach the calls).
 func NewCallAlertStopService(paging repository.PagingChainRepository, stops repository.CallAlertStopRepository,
-	access AccessService, publisher EventPublisherService) CallAlertStopService {
-	return &callAlertStopService{paging: paging, stops: stops, access: access, publisher: publisher, now: time.Now}
+	access AccessService, publisher EventPublisherService, adminRoles []string) CallAlertStopService {
+	return &callAlertStopService{paging: paging, stops: stops, access: access, publisher: publisher,
+		adminRoles: adminRoles, now: time.Now}
 }
 
 // callAlertStopReasonMax bounds the reason; it is shown on a Chat card.
 const callAlertStopReasonMax = 500
+
+// callAlertStopTargetMax is call_alert_stop.target_id's length.
+const callAlertStopTargetMax = 300
 
 // gitIssueTarget is owner/repo#number, as the SME Git issue calls key it.
 var gitIssueTarget = regexp.MustCompile(`^[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]{0,9}$`)
@@ -78,9 +85,13 @@ func (s *callAlertStopService) caller(ctx context.Context) (string, bool, error)
 	if err := RequireInternalCaller(ctx, s.access, "call alerts can only be stopped by internal staff"); err != nil {
 		return "", false, err
 	}
-	email := auth.IdentityFromContext(ctx).UserEmail
+	id := auth.IdentityFromContext(ctx)
+	email := id.UserEmail
 	if email == "" {
 		return "", false, &apierror.ForbiddenError{Msg: "stopping call alerts needs a user token, not a service credential"}
+	}
+	if holdsAnyRole(id.Roles, s.adminRoles) {
+		return email, true, nil
 	}
 	c, err := s.paging.CallerAuthority(ctx, email)
 	if err != nil {
@@ -132,7 +143,9 @@ func (s *callAlertStopService) Stop(ctx context.Context, req domain.CallAlertSto
 	}
 	payload, err := json.Marshal(events.PagingStopRequestedPayload{
 		TargetType: req.TargetType, TargetID: target, Reason: reason,
-		RequestedBy: name, RequestedAt: at.Format(time.RFC3339),
+		// Nanoseconds: the notification service compares it with when a
+		// chain or page started, so a whole second would blur the cutoff.
+		RequestedBy: name, RequestedAt: at.Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return domain.CallAlertStop{}, fmt.Errorf("marshal stop request: %w", err)
@@ -164,7 +177,8 @@ func normalizeStopTarget(targetType, targetID string) (string, error) {
 		return strings.ToLower(id), nil
 	case events.StopTargetGitIssue:
 		id = strings.ToLower(id)
-		if !gitIssueTarget.MatchString(id) {
+		// call_alert_stop.target_id is VARCHAR(300); the pattern is ASCII only.
+		if len(id) > callAlertStopTargetMax || !gitIssueTarget.MatchString(id) {
 			return "", &apierror.ValidationError{Msg: "targetId must be a Git issue as owner/repository#number"}
 		}
 		return id, nil

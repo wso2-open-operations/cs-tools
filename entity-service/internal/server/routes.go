@@ -1696,7 +1696,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// goes out on the main shared topic, which every paging engine of
 		// csm-notification-service reads.
 		callAlertStops := handler.NewCallAlertStopHandler(service.NewCallAlertStopService(
-			repository.NewPagingChainRepository(db), repository.NewCallAlertStopRepository(db), accessSvc, eventPublisher))
+			repository.NewPagingChainRepository(db), repository.NewCallAlertStopRepository(db), accessSvc, eventPublisher,
+			cfg.AuthAdminRoles))
 		mux.HandleFunc("GET /call-alert-stops/permission", callAlertStops.GetPermission)
 		mux.HandleFunc("POST /call-alert-stops", callAlertStops.Stop)
 	}

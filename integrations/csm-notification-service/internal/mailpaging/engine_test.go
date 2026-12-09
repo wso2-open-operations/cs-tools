@@ -89,6 +89,10 @@ type fakeStore struct {
 	started map[string]bool
 	wake    map[string]time.Time
 	stopped map[string]time.Time
+	// firstStart is FirstStart's fixed start per alert.
+	firstStart map[string]time.Time
+	// markFails fails that many MarkStarted calls.
+	markFails int
 }
 
 func newFakeStore() *fakeStore {
@@ -118,6 +122,19 @@ func (s *fakeStore) RuleStoppedAt(_ context.Context, rule string) (time.Time, bo
 	return at, ok, nil
 }
 
+func (s *fakeStore) FirstStart(_ context.Context, id string, at time.Time) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.firstStart == nil {
+		s.firstStart = map[string]time.Time{}
+	}
+	if got, ok := s.firstStart[id]; ok {
+		return got, nil
+	}
+	s.firstStart[id] = at.Truncate(time.Millisecond)
+	return s.firstStart[id], nil
+}
+
 func (s *fakeStore) Started(_ context.Context, id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -126,6 +143,10 @@ func (s *fakeStore) Started(_ context.Context, id string) (bool, error) {
 func (s *fakeStore) MarkStarted(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.markFails > 0 {
+		s.markFails--
+		return errors.New("redis down")
+	}
 	s.started[id] = true
 	return nil
 }
@@ -416,5 +437,26 @@ func TestSpokenMessage_CleansSubject(t *testing.T) {
 	got := spokenMessage("sre", "R1", "line1\nline2\t"+strings.Repeat("x", 300))
 	if strings.ContainsAny(got, "\n\t") || len([]rune(got)) > 220 {
 		t.Errorf("message = %q", got)
+	}
+}
+
+// An alert with no readable receive time is retried after its first level was
+// scheduled but not marked started: the retry finds that level and adds no
+// second ladder, though the clock has moved.
+func TestLadder_RetryWithoutReceiveTimeSchedulesOnce(t *testing.T) {
+	e, st, _, now := newTestEngine(t, true)
+	ctx := context.Background()
+	st.markFails = 1
+	a := alert
+	a.ReceivedAt = "not a time"
+	if err := e.HandleAlert(ctx, a); err == nil {
+		t.Fatal("HandleAlert() error = nil, want the mark-started failure")
+	}
+	*now = now.Add(7 * time.Second)
+	if err := e.HandleAlert(ctx, a); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got, _ := st.Pending(ctx); len(got) != 1 {
+		t.Fatalf("pending steps = %v, want one", got)
 	}
 }

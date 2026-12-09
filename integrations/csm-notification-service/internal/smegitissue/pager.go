@@ -171,15 +171,18 @@ if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
 if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 end
 return 0`)
 
-// finishScript ends a schedule: it reads the adopted case's link and removes
-// the schedule, the link and the wake entry in one step, returning the link
-// (nil when none). A case adopting in between is then either in the returned
-// link, so its summary is written, or refused because the schedule is gone.
+// finishScript ends a schedule: it reads the adopted case's link and the
+// stop mark, and removes the schedule, the link, the mark and the wake entry
+// in one step, returning {link, mark} (each false when none). A case adopting
+// in between is then either in the returned link, so its summary is written,
+// or refused because the schedule is gone; a stop made while the last round
+// rang is returned, not deleted unread.
 var finishScript = redis.NewScript(`
 local link = redis.call('GET', KEYS[2])
+local mark = redis.call('GET', KEYS[4])
 redis.call('DEL', KEYS[1], KEYS[2], KEYS[4])
 redis.call('ZREM', KEYS[3], ARGV[1])
-return link`)
+return {link, mark}`)
 
 // stopScript marks a running schedule stopped, in one step: an issue with no
 // schedule is left unmarked, so a stop never holds back a later one. 1 marked,
@@ -752,7 +755,10 @@ func (p *Pager) step(ctx context.Context, id string) {
 		p.finish(ctx, l, why)
 		return
 	case !errors.Is(err, redis.Nil):
-		slog.WarnContext(ctx, "sme git issue: could not read the stop mark; carrying on", append([]any{"ladder", id}, errAttrs(err)...)...)
+		// An accepted stop must not be skipped by one failed read: the
+		// claim lapses and the step is tried again.
+		slog.ErrorContext(ctx, "sme git issue: could not read the stop mark; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
+		return
 	}
 	if l.Round >= len(l.Times) {
 		// The last round was placed but its end was not stored.
@@ -790,6 +796,16 @@ func (p *Pager) step(ctx context.Context, id string) {
 		}
 	}
 	if !p.now().Before(l.OpenedOn.Add(time.Duration(l.Times[l.Round]) * time.Second)) {
+		// The checks above take time: a stop that landed meanwhile ends the
+		// calls before this round rings.
+		switch why, err := p.rdb.Get(ctx, stopPrefix+id).Result(); {
+		case err == nil:
+			p.finish(ctx, l, why)
+			return
+		case !errors.Is(err, redis.Nil):
+			slog.ErrorContext(ctx, "sme git issue: could not read the stop mark; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
+			return
+		}
 		round := l.Round + 1
 		// Marked placed before anyone is rung: if the result below cannot
 		// be stored, the schedule resumes at the next round, not this one.
@@ -1071,10 +1087,20 @@ func (p *Pager) finish(ctx context.Context, l ladder, why string) {
 	// that moment gets the summary, and one after it is refused (no schedule).
 	// If the step fails nothing has gone: the wake entry is still leased, so
 	// the step comes back and ends the calls then.
-	raw, err := finishScript.Run(ctx, p.rdb, []string{statePrefix + l.ID, casePrefix + l.ID, wakeKey, stopPrefix + l.ID}, l.ID).Text()
-	if err != nil && !errors.Is(err, redis.Nil) {
+	res, err := finishScript.Run(ctx, p.rdb, []string{statePrefix + l.ID, casePrefix + l.ID, wakeKey, stopPrefix + l.ID}, l.ID).Slice()
+	if err != nil {
 		slog.ErrorContext(ctx, "sme git issue: could not end the calls; tried again when the claim lapses", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
 		return
+	}
+	raw := ""
+	if len(res) > 0 {
+		raw, _ = res[0].(string)
+	}
+	// A stop made while the last round rang ends the calls with its reason.
+	if len(res) > 1 {
+		if mark, ok := res[1].(string); ok && mark != "" {
+			why = mark
+		}
 	}
 	if l.CaseID == "" && raw != "" {
 		var c caseLink

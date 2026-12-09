@@ -33,7 +33,7 @@ import StopCallAlertsDialog from "./StopCallAlertsDialog";
 import StopCallAlertsButton from "./StopCallAlertsButton";
 
 function wrap(ui: React.ReactElement) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 const ID = "11111111-1111-1111-1111-111111111111";
@@ -70,7 +70,7 @@ describe("StopCallAlertsDialog", () => {
       targetId: ID,
       reason: "Customer confirmed fixed",
     });
-    expect(showSuccess).toHaveBeenCalledWith("Call alerts stopped");
+    expect(showSuccess).toHaveBeenCalledWith("Stop request sent.");
   });
 
   it("shows the backend's message and stays open on failure", async () => {
@@ -85,6 +85,41 @@ describe("StopCallAlertsDialog", () => {
   });
 });
 
+describe("StopCallAlertsDialog reason length", () => {
+  it("counts Unicode code points: 499 letters and one emoji is accepted and counts 500", () => {
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
+    fireEvent.change(reason(), { target: { value: `${"a".repeat(499)}\u{1F642}` } });
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled();
+    expect(screen.getByText("500/500")).toBeInTheDocument();
+  });
+
+  it("rejects a reason of 2 code points (an emoji and a letter)", () => {
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
+    fireEvent.change(reason(), { target: { value: "\u{1F642}a" } });
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeDisabled();
+    expect(screen.getByText("2/500")).toBeInTheDocument();
+  });
+
+  it("counts a run of control characters as one space", () => {
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
+    fireEvent.change(reason(), { target: { value: "a\u0000\u0001\u0002b" } });
+    expect(screen.getByText("3/500")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled();
+  });
+});
+
+describe("StopCallAlertsDialog submission error", () => {
+  it("clears the old error when the reason is edited, and keeps it until then", async () => {
+    api.post.mockRejectedValue(new BackendApiError(403, "Only rota admins can stop calls", undefined));
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
+    fireEvent.change(reason(), { target: { value: "because" } });
+    fireEvent.click(screen.getByRole("button", { name: "Stop calls" }));
+    expect(await screen.findByText("Only rota admins can stop calls")).toBeInTheDocument();
+    fireEvent.change(reason(), { target: { value: "because 2" } });
+    await waitFor(() => expect(screen.queryByText("Only rota admins can stop calls")).not.toBeInTheDocument());
+  });
+});
+
 describe("StopCallAlertsButton", () => {
   it("is hidden when the caller cannot stop calls", async () => {
     api.get.mockResolvedValue({ canStop: false });
@@ -93,11 +128,32 @@ describe("StopCallAlertsButton", () => {
     expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
   });
 
-  it("is hidden when the permission check fails", async () => {
+  it("is hidden, without an error, when the check answers 403", async () => {
+    api.get.mockRejectedValue(new BackendApiError(403, "no", undefined));
+    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("retries a failed check once, then shows an error with Try again instead of the button", async () => {
     api.get.mockRejectedValue(new BackendApiError(500, "boom", undefined));
     wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    expect(await screen.findByText("We couldn't check whether you may stop call alerts.")).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
+  });
+
+  it("offers the button once Try again succeeds", async () => {
+    api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
+    api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
+    api.get.mockResolvedValue({ canStop: true });
+    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: /stop call alerts/i })).toBeInTheDocument();
+    expect(screen.queryByText("We couldn't check whether you may stop call alerts.")).not.toBeInTheDocument();
   });
 
   it("opens the dialog when the caller can stop calls", async () => {

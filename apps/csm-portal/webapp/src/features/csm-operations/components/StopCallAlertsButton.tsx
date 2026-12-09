@@ -18,6 +18,7 @@ import { Button } from "@wso2/oxygen-ui";
 import { BellOff } from "@wso2/oxygen-ui-icons-react";
 import { useState, type JSX } from "react";
 import { useCallAlertStopPermission, type CallAlertTargetType } from "@features/csm-operations/api/useCallAlertStops";
+import CallAlertsPermissionError from "@features/csm-operations/components/CallAlertsPermissionError";
 import StopCallAlertsDialog from "@features/csm-operations/components/StopCallAlertsDialog";
 
 interface StopCallAlertsButtonProps {
@@ -26,10 +27,21 @@ interface StopCallAlertsButtonProps {
   noun: string;
 }
 
-/** "Stop call alerts" for a record's header; renders nothing unless the caller may stop calls. */
+/**
+ * "Stop call alerts" for a record's header; renders nothing unless the caller may stop calls.
+ * A failed permission check (not a refusal) keeps the button unavailable and shows a retry.
+ */
 export default function StopCallAlertsButton({ targetType, targetId, noun }: StopCallAlertsButtonProps): JSX.Element | null {
-  const { data: canStop } = useCallAlertStopPermission();
+  const { data: canStop, isError, refetch } = useCallAlertStopPermission();
   const [open, setOpen] = useState(false);
+  if (isError) {
+    return (
+      <CallAlertsPermissionError
+        message="We couldn't check whether you may stop call alerts."
+        onRetry={() => void refetch()}
+      />
+    );
+  }
   if (!canStop || !targetId) return null;
   return (
     <>

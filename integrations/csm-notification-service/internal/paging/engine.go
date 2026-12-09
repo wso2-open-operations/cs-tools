@@ -77,6 +77,9 @@ type ladderStore interface {
 	// SME team, closed by an assignment.
 	OpenSMEPage(ctx context.Context, incidentID, team string, changedOn time.Time, ttl time.Duration) (bool, error)
 	CloseSMEPage(ctx context.Context, incidentID, team string) error
+	// SMEPagesThrough lists the SME teams whose pages on the incident are
+	// open and were raised at or before at, changing nothing.
+	SMEPagesThrough(ctx context.Context, incidentID string, at time.Time) ([]string, error)
 	CloseSMEPages(ctx context.Context, incidentID string, answeredAt time.Time) ([]string, error)
 	SMEClosedThrough(ctx context.Context, incidentID string) (time.Time, error)
 }

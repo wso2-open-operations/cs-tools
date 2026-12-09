@@ -289,7 +289,10 @@ entity-service's `POST /call-alert-stops` (the portal admin, the CRE/SRE/SME rot
 and CS heads; see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
 target: `{targetType: case|incident|git_issue|mail_alert, targetId, reason, requestedBy (a name, never
 an email), requestedAt}`. Decoded strictly (`events.Validate`: a known type, `entityId == targetId`,
-RFC 3339 `requestedAt`), so **deploy this service before the entity-service that publishes it**.
+RFC 3339 `requestedAt`; entity-service sends it with its fraction of a second, an older one in whole
+seconds), so **deploy this service before the entity-service that publishes it**. A chain started after
+`requestedAt` is newer than the stop and keeps running; a whole-second `requestedAt` covers its whole
+second (`startedAfterStop` in `paging` and `mailpaging`).
 Only what is running stops; nothing is remembered past it, so a later event starts a new chain.
 
 - **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
@@ -297,17 +300,26 @@ Only what is running stops; nothing is remembered past it, so a later event star
   reason `Stopped manually by <name>: <reason>` (reason one line, cut at 300 runes; a name that is
   empty or holds `@` becomes "someone"). A chain of the other kind under that id is left running. An
   incident stop also closes the incident's SME pages raised up to `requestedAt` (`closeSMEPages`, which
-  now takes the reason). The stopped card says "Stopped manually" with the reason
+  now takes the reason): it stops each listed page's ladder first (`Store.SMEPagesThrough`, read-only)
+  and only then closes the pages, so a ladder whose stop failed is still found by the retry. The stopped card says "Stopped manually" with the reason
   (`stoppedWording`), and the case or incident note carries it.
 - **git_issue** (`smegitissue.Pager.Stop`, through `dispatch.WithGitIssueStops`): sets
   `{smegi}:stop:<id>` (only while the schedule exists, one-key Lua, `stateTTL`); `step` reads it after
-  adopting a case and ends the calls through `finish` (which deletes the marker with the schedule), so
-  the case gets its summary with the reason. A stop takes effect at the next step: within
+  adopting a case and ends the calls through `finish` (which reads and deletes the marker with the
+  schedule in one step, so a stop made while the last round rang still gives its reason), so the case
+  gets its summary with the reason. A mark that cannot be read holds the step back until the lease
+  lapses, rather than ringing past an accepted stop. A stop takes effect at the next step: within
   `observe.checkEvery` when the stop check is on, else at the next round time; no round rings after it.
 - **mail_alert** (`mailpaging.Engine.StopRule`, through `dispatch.WithMailRuleStops`): marks the rule
-  stopped (`mailpage:stopped:<rule>` = `requestedAt`, 10 minutes) and removes every pending step of the
-  rule whose ladder started (`step.Started`, from `receivedAt`) at or before `requestedAt`. A level in
-  flight checks the mark before scheduling the next one. An alert after the stop starts a new ladder.
+  stopped (`mailpage:stopped:<rule>` = `requestedAt` in Unix milliseconds, `stoppedTTL` 2 hours, past
+  the longest level wait plus the lease; a value in seconds from an older build still reads) and removes
+  every pending step of the rule whose ladder started at or before `requestedAt` (`step.StartedMs`, else
+  `Started` for a step stored before it, from `receivedAt`). A level in flight checks the mark before
+  scheduling the next one, and the next one checks it again when it comes due. An alert after the stop
+  starts a new ladder. An alert with no readable `receivedAt` gets its start fixed once per dedupe key
+  (`Store.FirstStart`, `mailpage:start:<key>`, SET NX), so a retry schedules the identical step.
+  csm-mail-paging-service still sends `receivedAt` in whole seconds, so an alert in the stop's own
+  second counts as before it until that producer sends fractions.
 - The dispatcher acknowledges case and incident stops (the engines handle them) and a stop for a flow
   that is off here. A stopper error is returned and retried.
 - **Chat "Stop calls" links**: `PortalLinks.StopLink(type, id)` =

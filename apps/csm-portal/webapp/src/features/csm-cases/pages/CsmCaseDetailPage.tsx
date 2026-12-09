@@ -2578,7 +2578,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
           Back
         </Button>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <StopCallAlertsButton targetType="case" targetId={c.id} noun="case" />
+          <StopCallAlertsButton key={c.id} targetType="case" targetId={c.id} noun="case" />
           {canWrite && (
             <ExportPdfButton
               onExport={handleExportCasePdf}

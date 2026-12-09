@@ -56,7 +56,19 @@ vi.mock("@api/backend/client", () => ({
 
 // The header's "Stop call alerts" button reads the caller's permission over the
 // backend; it has its own tests (StopCallAlertsDialog.test.tsx).
-vi.mock("@features/csm-operations/components/StopCallAlertsButton", () => ({ default: () => null }));
+vi.mock("@features/csm-operations/components/StopCallAlertsButton", async () => {
+  const { useState } = await import("react");
+  // Holds "dialog open" state, so a test can see whether the page remounts it.
+  function StopCallAlertsButtonStub({ targetId }: { targetId: string }): JSX.Element {
+    const [open, setOpen] = useState(false);
+    return (
+      <button type="button" data-testid="stop-stub" onClick={() => setOpen(true)}>
+        {`${targetId}:${open ? "open" : "closed"}`}
+      </button>
+    );
+  }
+  return { default: StopCallAlertsButtonStub };
+});
 
 const navigateMock = vi.fn();
 vi.mock("@hooks/useNavTransition", () => ({
@@ -1135,6 +1147,17 @@ describe("CsmCaseDetailPage — permalink fragment forces the Activities tab", (
       "aria-selected",
       "true",
     );
+  });
+});
+
+describe("CsmCaseDetailPage — Stop call alerts button", () => {
+  it("remounts the button for another case, closing a dialog left open", () => {
+    renderPage();
+    fireEvent.click(screen.getByTestId("stop-stub"));
+    expect(screen.getByTestId("stop-stub")).toHaveTextContent("case-1:open");
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to case 2" }));
+    expect(screen.getByTestId("stop-stub")).toHaveTextContent("case-2:closed");
   });
 });
 
