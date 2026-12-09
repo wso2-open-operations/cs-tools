@@ -104,7 +104,7 @@ func isValidStateTransition(from, to string) bool {
 // along only in that same case -- entity-service stores it write-only and it
 // is dropped here otherwise, since it has no meaning without a genuine
 // admin reopen. Matching is case-insensitive (mirroring encoding/json's own
-// key-matching rules, same reasoning as projectUpdateAdminOnlyField in
+// key-matching rules, same reasoning as projectUpdateTargetsClosure in
 // projects.go) -- a plain `delete(m, "adminReopen")` would leave an
 // "ADMINREOPEN" key untouched, which entity-service's own decoder would
 // still bind to AdminReopen.
