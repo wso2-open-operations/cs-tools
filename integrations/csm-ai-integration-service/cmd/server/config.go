@@ -26,7 +26,15 @@ import (
 const (
 	defaultClaudeModel      = "claude-sonnet-5-5"
 	defaultEmailDomainModel = "claude-haiku-5-5"
-	defaultClaudeTimeout    = 45 * time.Second
+	// defaultSmartIncidentModel is the most capable model: a smart incident's
+	// grouping and root cause ranking are what an engineer acts on.
+	defaultSmartIncidentModel = "claude-opus-5-5"
+	defaultClaudeTimeout      = 45 * time.Second
+	// defaultSmartIncidentTimeout is longer than defaultClaudeTimeout: the
+	// smart incident call runs the most capable model with up to 8192 output
+	// tokens over up to 50 alerts. It stays under entity-service's own client
+	// timeout (120s), so a slow call is a 504 here, not a dropped connection.
+	defaultSmartIncidentTimeout = 90 * time.Second
 )
 
 // config is the model call's configuration, shared by every feature.
@@ -44,7 +52,9 @@ const (
 // still set: the catalogue is the one built into the binary (see package
 // catalogue) and they are no longer read, so the start warns rather than fails.
 //
-// EmailDomainModel is the model asked about email domains.
+// EmailDomainModel is the model asked about email domains, SmartIncidentModel
+// the one that groups a window of SRE alerts, and SmartIncidentTimeout that
+// call's own timeout (Timeout is for the dashboard and email domain calls).
 type config struct {
 	APIKey               string
 	Model                string
@@ -52,6 +62,14 @@ type config struct {
 	BaseURL              string
 	IgnoredCatalogueVars []string
 	EmailDomainModel     string
+	SmartIncidentModel   string
+	SmartIncidentTimeout time.Duration
+}
+
+// LongestTimeout is the longest a model call may run, for the server's write
+// and shutdown timeouts.
+func (c config) LongestTimeout() time.Duration {
+	return max(c.Timeout, c.SmartIncidentTimeout)
 }
 
 // GatewayHost is the host model calls go to, for the startup log line:
@@ -74,22 +92,21 @@ func (c config) Enabled() bool { return c.APIKey != "" }
 // loadConfig reads ANTHROPIC_API_KEY, CLAUDE_MODEL (default
 // defaultClaudeModel), CLAUDE_TIMEOUT (a Go duration, default
 // defaultClaudeTimeout, must be > 0), CLAUDE_BASE_URL (an absolute http or
-// https URL; required when ANTHROPIC_API_KEY is set) and EMAIL_DOMAIN_MODEL
-// (default defaultEmailDomainModel), and notes CATALOGUE_DIR and
+// https URL; required when ANTHROPIC_API_KEY is set), EMAIL_DOMAIN_MODEL
+// (default defaultEmailDomainModel), SMART_INCIDENT_MODEL (default
+// defaultSmartIncidentModel) and SMART_INCIDENT_TIMEOUT (a Go duration,
+// default defaultSmartIncidentTimeout, must be > 0), and notes CATALOGUE_DIR and
 // CATALOGUE_FILE when set, which are no longer read.
 // Values are trimmed, so a key pasted with a trailing newline still works.
 // Pure, so tests pass their own getenv.
 func loadConfig(getenv func(string) string) (config, error) {
-	timeout := defaultClaudeTimeout
-	if raw := strings.TrimSpace(getenv("CLAUDE_TIMEOUT")); raw != "" {
-		d, err := time.ParseDuration(raw)
-		if err != nil {
-			return config{}, fmt.Errorf("CLAUDE_TIMEOUT: invalid duration %q: %w", raw, err)
-		}
-		if d <= 0 {
-			return config{}, fmt.Errorf("CLAUDE_TIMEOUT: duration must be > 0, got %q", raw)
-		}
-		timeout = d
+	timeout, err := positiveDuration(getenv, "CLAUDE_TIMEOUT", defaultClaudeTimeout)
+	if err != nil {
+		return config{}, err
+	}
+	smartIncidentTimeout, err := positiveDuration(getenv, "SMART_INCIDENT_TIMEOUT", defaultSmartIncidentTimeout)
+	if err != nil {
+		return config{}, err
 	}
 	baseURL := strings.TrimSpace(getenv("CLAUDE_BASE_URL"))
 	if baseURL != "" {
@@ -115,7 +132,26 @@ func loadConfig(getenv func(string) string) (config, error) {
 		BaseURL:              baseURL,
 		IgnoredCatalogueVars: ignored,
 		EmailDomainModel:     orDefault(getenv("EMAIL_DOMAIN_MODEL"), defaultEmailDomainModel),
+		SmartIncidentModel:   orDefault(getenv("SMART_INCIDENT_MODEL"), defaultSmartIncidentModel),
+		SmartIncidentTimeout: smartIncidentTimeout,
 	}, nil
+}
+
+// positiveDuration reads name as a Go duration greater than zero, or def when
+// it is unset.
+func positiveDuration(getenv func(string) string, name string, def time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(getenv(name))
+	if raw == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s: invalid duration %q: %w", name, raw, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s: duration must be > 0, got %q", name, raw)
+	}
+	return d, nil
 }
 
 // orDefault is raw trimmed, or def when that is empty.
