@@ -797,7 +797,7 @@ func (p Plan) WorkNote(placed []bool, failed []string, cancelledAt *time.Time, r
 	const stamp = "2006-01-02 15:04:05"
 	var b strings.Builder
 	lines, problems := p.executionSummary(placed, failed, cancelledAt, reason)
-	b.WriteString("Execution Summary Of the Escalation Flow\n\n")
+	b.WriteString("Call alert summary\n\n")
 	if problems > 0 {
 		b.WriteString(callProblemsLine(problems))
 	}

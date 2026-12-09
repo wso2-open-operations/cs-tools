@@ -596,8 +596,9 @@ ticker, with Redis as its only durable state — the same `REDIS_URL`/
   deliberately absent, section 7.0 has no row below P4). `BuildPlan` expands a
   `Trigger` into every `PlannedCall`, resolving recipients **once per rung**
   (a live roster could otherwise answer two attempts of one rung
-  differently). `ExecutionSummary`/`WorkNote` render section 11.0's work note
-  from the engine's *placed flags*, not from scheduled times — a cancellation
+  differently). `ExecutionSummary`/`WorkNote` render section 11.0's work note,
+  titled "Call alert summary" (it was "Execution Summary Of the Escalation Flow";
+  a call alert is not an escalation, EL1-EL4), from the engine's *placed flags*, not from scheduled times — a cancellation
   and a call due at the same instant race, the cancellation wins, and
   reporting by time alone claimed calls that never happened.
 - **`resolver.go` — the seam.** `RoutingContext.HasNotificationLevel` decides
