@@ -28,11 +28,9 @@ internal/repository/TestChangeRequestFlowIntegration_SeedCustomerGroupFixtures
 internal/repository/TestChangeRequestDeploymentRLS_InternalSessionCanUpsertWhatTheSyncWrites
 
 # Fixtures that need rows no empty database has (a case, an active internal
-# user), or a schema piece that a failing migration on an empty database did not
-# create (outage_communication.channel).
+# user).
 msg: no case in the database to record against
 msg: no active internal user to (borrow|put on a team)
-msg: outage_communication.channel does not exist in this database
 
 # Classes of skip matched by message.
 #
