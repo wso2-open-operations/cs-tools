@@ -294,6 +294,60 @@ func TestSmartIncidentRepositoryIntegration_ClaimReleaseAndComplete(t *testing.T
 	}
 }
 
+// G14 (NFR 2, "never leave alerts waiting"): a replica that claimed a window and died never completes or releases it;
+// once its lease runs out another replica claims the window again, as the next attempt.
+func TestSmartIncidentRepositoryIntegration_ExpiredLeaseIsClaimedAgain(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentRepository(db)
+	a1 := storeSmartAlert(t, ctx, db, "l1", "it-smart-lease", "prod", itSmartAt)
+	var windowID string
+	if _, err := repo.WithAssignLock(ctx, func(tx SmartAssignTx) error {
+		var err error
+		windowID, err = tx.CreateWindow(ctx, domain.NewSmartWindow{GroupKey: "it-smart-lease|prod", Service: "it-smart-lease",
+			Environment: "prod", OpenedOn: itSmartAt, ClosesOn: itSmartAt.Add(2 * time.Minute), Mode: domain.SmartIncidentModeShadow})
+		if err != nil {
+			return err
+		}
+		return tx.Assign(ctx, a1, windowID, "fp1")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	closedBefore := itSmartAt.Add(3 * time.Minute)
+	// claimOurs claims due windows until it gets this test's own, so another test's due window cannot get in the way.
+	claimOurs := func(lease time.Duration) (domain.SmartWindow, bool) {
+		t.Helper()
+		for range 50 {
+			w, ok, err := repo.ClaimDueWindow(ctx, closedBefore, lease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok || w.ID == windowID {
+				return w, ok
+			}
+		}
+		t.Fatal("too many other due windows")
+		return domain.SmartWindow{}, false
+	}
+	// The first replica claims it with a short lease and dies.
+	if w, ok := claimOurs(200 * time.Millisecond); !ok || w.Attempts != 1 {
+		t.Fatalf("first claim = %+v, %v; want attempt 1", w, ok)
+	}
+	if _, ok := claimOurs(time.Minute); ok {
+		t.Fatal("claimed again while the lease still held")
+	}
+	time.Sleep(400 * time.Millisecond)
+	w, ok := claimOurs(time.Minute)
+	if !ok || w.Attempts != 2 {
+		t.Fatalf("claim after the lease ran out = %+v, %v; want the window again, attempt 2", w, ok)
+	}
+	var state string
+	if err := db.QueryRow(ctx, `SELECT state FROM smart_incident_window WHERE id = $1::uuid`, windowID).Scan(&state); err != nil || state != "OPEN" {
+		t.Errorf("state %q, %v: an expired lease must leave the window open to finish", state, err)
+	}
+}
+
 func TestSmartIncidentRepositoryIntegration_HiddenFromCallersThatAreNotInternal(t *testing.T) {
 	pool := newSmartIntegrationPool(t)
 	ctx := context.Background()

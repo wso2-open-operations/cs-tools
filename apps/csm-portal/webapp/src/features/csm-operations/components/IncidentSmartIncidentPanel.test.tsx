@@ -81,6 +81,35 @@ function renderPanel(data: BeIncidentSmartIncident | null | undefined): ReturnTy
 }
 
 describe("IncidentSmartIncidentPanel", () => {
+  // G15 (RIA requirement BR 3, "mark AI incidents clearly"): a smart incident grouped without the AI (the analysis
+  // failed or was too large) or the group the model left over is never labelled as AI output.
+  it.each([
+    ["a fallback grouping", { analysisStatus: "FALLBACK", leftover: false }],
+    ["the leftover group", { analysisStatus: "SUCCEEDED", leftover: true }],
+  ])("does not mark %s as AI generated", (_name, fields) => {
+    renderPanel({
+      ...SMART,
+      smartIncident: {
+        ...SMART.smartIncident!,
+        ...fields,
+        title: "checkout prod: 2 alerts (analysis unavailable)",
+        aiGenerated: false,
+        summary: "",
+        reasoning: "",
+        rootCauses: [],
+      },
+    });
+    const panel = screen.getByTestId("smart-incident-panel");
+    expect(within(panel).getByText("Smart incident (2 alerts)")).toBeInTheDocument();
+    expect(within(panel).queryByText("AI generated")).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/An AI analysis grouped these alerts/)).not.toBeInTheDocument();
+    expect(screen.queryAllByTestId("smart-root-cause")).toHaveLength(0);
+    expect(within(panel).getByText("ALT000000001")).toBeInTheDocument();
+    if (fields.leftover) {
+      expect(within(panel).getByText(/could not be placed under a single root cause/)).toBeInTheDocument();
+    }
+  });
+
   it("shows a smart incident's analysis, root causes most likely first, and its grouped alerts", () => {
     renderPanel(SMART);
     const panel = screen.getByTestId("smart-incident-panel");
