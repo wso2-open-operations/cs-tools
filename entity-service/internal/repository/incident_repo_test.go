@@ -37,6 +37,24 @@ func TestIncidentWhereClause_CorrelationIDExactMatch(t *testing.T) {
 	}
 }
 
+// The Product filter must narrow the list: an incident belongs to a service, and
+// the filter's values are service names. It used to be accepted and ignored, so
+// filtering by a product returned every incident.
+func TestIncidentWhereClause_ProductNameNarrowsByServiceName(t *testing.T) {
+	where, args := incidentWhereClause(domain.SearchIncidentsFilters{ProductNames: []string{"asgardeo", "choreo"}}, nil, nil, nil, nil, nil, nil, nil, nil)
+
+	if !strings.Contains(where, "inc.service_id IN (SELECT s.id FROM service s WHERE LOWER(BTRIM(s.name)) = ANY($1::text[]))") {
+		t.Fatalf("expected a service-name clause, got: %s", where)
+	}
+	got, ok := args[0].([]string)
+	if len(args) != 1 || !ok || len(got) != 2 || got[0] != "asgardeo" || got[1] != "choreo" {
+		t.Fatalf("args = %v, want the two names", args)
+	}
+	if where, _ := incidentWhereClause(domain.SearchIncidentsFilters{}, nil, nil, nil, nil, nil, nil, nil, nil); strings.Contains(where, "service s") {
+		t.Fatalf("no product filter must add no service clause, got: %s", where)
+	}
+}
+
 func TestIncidentWhereClause_CorrelationIDOmittedWhenAbsentOrEmpty(t *testing.T) {
 	for _, id := range []*string{nil, strPtr("")} {
 		where, args := incidentWhereClause(domain.SearchIncidentsFilters{CorrelationID: id}, nil, nil, nil, nil, nil, nil, nil, nil)

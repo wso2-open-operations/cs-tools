@@ -86,3 +86,25 @@ func readAccountArrTodayByID(ctx context.Context, q querier, accountID string) (
 	}
 	return arr, nil
 }
+
+// projectAccountAIUseEnabledQuery reads the AI tool setting of the account a
+// project belongs to.
+const projectAccountAIUseEnabledQuery = `
+	SELECT a.ai_tool_use_enabled
+	FROM project p
+	JOIN account a ON a.id = p.account_id
+	WHERE p.id = $1::uuid`
+
+// readProjectAccountAIUseEnabled returns the AI tool setting of the project's
+// account, nil when the project has no linked account.
+func readProjectAccountAIUseEnabled(ctx context.Context, q querier, projectID string) (*bool, error) {
+	var enabled *bool
+	err := q.QueryRow(ctx, projectAccountAIUseEnabledQuery, projectID).Scan(&enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read project account ai use setting: %w", err)
+	}
+	return enabled, nil
+}

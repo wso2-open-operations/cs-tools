@@ -402,6 +402,12 @@ func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, se
 	if len(serviceIDs) > 0 {
 		add("inc.service_id = ANY($%d::uuid[])", serviceIDs)
 	}
+	if len(f.ProductNames) > 0 {
+		// An incident has no product of its own: it belongs to a service, and the
+		// Product filter lists service names. The service table is small, so
+		// matching by name here is cheap.
+		add("inc.service_id IN (SELECT s.id FROM service s WHERE LOWER(BTRIM(s.name)) = ANY($%d::text[]))", f.ProductNames)
+	}
 	if len(assignedUserIDs) > 0 {
 		add("wi.assigned_to_id = ANY($%d::uuid[])", assignedUserIDs)
 	}
@@ -473,11 +479,11 @@ func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, se
 		}
 		where += " AND (" + strings.Join(branches, " OR ") + ")"
 	}
-	// productName has no confirmed product-to-incident mapping -- deliberately
-	// not applied here. businessServiceId IS applied above, mapped to
-	// inc.service_id -- "business service" is ServiceNow's own name for
-	// what this schema calls "service" (service_offering.parent_id in
-	// service_offering_repo.go already makes the same identification).
+	// businessServiceId is applied above, mapped to inc.service_id --
+	// "business service" is ServiceNow's own name for what this schema calls
+	// "service" (service_offering.parent_id in service_offering_repo.go already
+	// makes the same identification). productName is applied there too, by the
+	// service's name.
 
 	return where, args
 }

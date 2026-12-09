@@ -50,8 +50,10 @@ import CasesFilterBar, {
 import CasesList from "@features/csm-cases/components/CasesList";
 import {
   CASE_OPTIONAL_COLUMNS,
+  defaultCaseOptionalColumns,
   type CaseOptionalColumnId,
 } from "@features/csm-cases/utils/caseListColumns";
+import { caseCsvHeader, caseCsvRow } from "@features/csm-cases/utils/caseCsvColumns";
 import { useGetCsmCases } from "@features/csm-cases/api/useGetCsmCases";
 import {
   ASSIGNEE_FILTER_RESOLVED_EMPTY,
@@ -650,16 +652,21 @@ export default function CsmIssuesView({
     [api, queryFilters, exportSearch, sortField, sortOrder, currentUserId, currentUserEmail],
   );
 
-  // Same gate `CasesList` is given (`hideSeverityColumn={isServiceRequestOnly
-  // || hideSeverityColumn}`) so the export's column set can never drift from
-  // what's actually rendered.
-  const showExportSeverityColumn = !(isServiceRequestOnly || hideSeverityColumn);
+  // The export mirrors the list: the same optional columns, in the same order,
+  // that `CasesList` is given below -- the user's own column layout when this
+  // view has the column picker, else the list's default. Without this the export
+  // had a fixed column set and ignored what the user had chosen to show.
+  const exportOptionalColumns: CaseOptionalColumnId[] = enableColumnCustomization
+    ? columnPrefs.visibleColumns.map((c) => c.id as CaseOptionalColumnId)
+    : defaultCaseOptionalColumns(isServiceRequestOnly || !!hideSeverityColumn);
+  const exportHeader = useMemo(
+    () => caseCsvHeader(exportOptionalColumns),
+    // `exportOptionalColumns` is rebuilt every render; its content is the key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [exportOptionalColumns.join(",")],
+  );
   const caseToCsvRow = useCallback(
     (c: CsmCaseRow): string[] => {
-      const caseId =
-        c.wso2CaseId && c.caseNumber
-          ? `${c.wso2CaseId}/${c.caseNumber}`
-          : c.wso2CaseId || c.caseNumber || "";
       const fmt = (ts: string | undefined) =>
         formatBackendTimestampForDisplay(ts, {
           year: "numeric",
@@ -673,26 +680,12 @@ export default function CsmIssuesView({
         (c.state === "work_in_progress" && c.workState
           ? ` (${WORK_STATE_LABEL[c.workState]})`
           : "");
-      const row = [caseId, c.subject, c.projectName, c.product];
-      if (showExportSeverityColumn) row.push(c.severity);
       // Resolved = moved to solution proposed (kept through closure); Closed only once closed.
-      row.push(stateText, fmt(c.updatedAt), fmt(c.createdAt), fmt(c.resolvedAt), fmt(c.closedAt));
-      return row;
+      return caseCsvRow(c, exportOptionalColumns, stateText, fmt);
     },
-    [showExportSeverityColumn],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [exportOptionalColumns.join(",")],
   );
-  const exportHeader = [
-    "Case ID",
-    "Subject",
-    "Project",
-    "Product",
-    ...(showExportSeverityColumn ? ["Severity"] : []),
-    "State",
-    "Updated",
-    "Created",
-    "Resolved",
-    "Closed",
-  ];
 
   const { showSuccess } = useSuccessBanner();
   // Export selected: no paging needed — every selected row's data is already

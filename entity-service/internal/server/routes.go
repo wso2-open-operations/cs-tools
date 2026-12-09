@@ -393,7 +393,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var customerHealthHandler *handler.CustomerHealthHandler
 
 	accountRepo := repository.NewAccountRepository(repository.NewScoped(db))
-	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo, accessSvc))
+	accountHandler := handler.NewAccountHandler(service.WithAIToolUsageAdmin(service.NewAccountService(accountRepo, accessSvc), cfg.CSMPortalBackendClientID))
 
 	// teamHandler: see TeamService's own doc comment for why this is a new
 	// capability, not a migrated one. Gated on db != nil like every other
@@ -2379,6 +2379,22 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		auditLogMaintenanceHandler := handler.NewAuditLogMaintenanceHandler(
 			service.NewAuditLogMaintenanceService(repository.NewAuditLogRepository(repository.NewScoped(db)), cfg.AuditLogMonthsAhead, cfg.AuditLogRetentionMonths))
 		mux.HandleFunc("POST /audit-log/maintenance", serviceOnly(accessSvc, auditLogMaintenanceHandler.Run))
+
+		// The CSM portal's audit log screen (migrations 0318, 0320): read the log, and ask
+		// for changes to which tables are audited. The service accepts only csm-portal-backend acting for a
+		// signed-in internal person, after its own admin check.
+		auditLogAdminHandler := handler.NewAuditLogAdminHandler(service.NewAuditLogAdminService(
+			repository.NewAuditLogAdminRepository(repository.NewScoped(db)),
+			repository.NewCaseEscalationAccessRepository(db), accessSvc, cfg.CSMPortalBackendClientID))
+		mux.HandleFunc("POST /audit-log/search", auditLogAdminHandler.Search)
+		mux.HandleFunc("GET /audit-log/tables", auditLogAdminHandler.ListTables)
+		mux.HandleFunc("GET /audit-log/tables/{table}/columns", auditLogAdminHandler.ListColumns)
+		// What is audited changes only through a request that a second admin approves.
+		mux.HandleFunc("POST /audit-log/requests", auditLogAdminHandler.CreateRequest)
+		mux.HandleFunc("GET /audit-log/requests", auditLogAdminHandler.ListRequests)
+		mux.HandleFunc("POST /audit-log/requests/{id}/approve", auditLogAdminHandler.Approve)
+		mux.HandleFunc("POST /audit-log/requests/{id}/reject", auditLogAdminHandler.Reject)
+		mux.HandleFunc("POST /audit-log/requests/{id}/cancel", auditLogAdminHandler.Cancel)
 	}
 
 	// PLG Customer Success Portal. Every repository, service, handler and route
