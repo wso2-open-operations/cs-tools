@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,7 +80,27 @@ func optionalJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if len(body) == 0 {
 		return nil, true
 	}
-	if !json.Valid(body) {
+	if !isAuditJSONObject(body) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return nil, false
+	}
+	return body, true
+}
+
+// isAuditJSONObject is whether body is valid JSON whose top level is an object. Every audit
+// call takes an object; entity-service reads `null` as an empty one, so it is refused here.
+func isAuditJSONObject(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed)
+}
+
+// requiredJSONObject reads a body that must be present and be a JSON object.
+func requiredJSONObject(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, ok := readJSONBody(w, r)
+	if !ok {
+		return nil, false
+	}
+	if !isAuditJSONObject(body) {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return nil, false
 	}
@@ -174,7 +195,7 @@ func (h *AuditLogAdminHandler) CreateRequest(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
 		return
 	}
-	body, ok := readJSONBody(w, r)
+	body, ok := requiredJSONObject(w, r)
 	if !ok {
 		return
 	}
@@ -243,7 +264,7 @@ func (h *AuditLogAdminHandler) decide(w http.ResponseWriter, r *http.Request, de
 	var body []byte
 	var ok bool
 	if bodyRequired {
-		body, ok = readJSONBody(w, r)
+		body, ok = requiredJSONObject(w, r)
 	} else {
 		body, ok = optionalJSONBody(w, r)
 	}

@@ -2823,6 +2823,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /audit-log/tables:
     get:
       summary: Every table of the audit schema and whether it is audited.
@@ -2872,6 +2878,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:
@@ -2931,6 +2943,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:
@@ -3022,6 +3040,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
     get:
       summary: The requests to change what is audited, newest first.
       operationId: listAuditChangeRequests
@@ -3088,6 +3112,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:
@@ -3272,6 +3302,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /audit-log/requests/{id}/cancel:
     post:
       summary: Withdraw a request.
@@ -3354,6 +3390,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:

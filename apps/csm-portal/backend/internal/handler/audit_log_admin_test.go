@@ -165,6 +165,15 @@ func TestAuditLogAdmin_RefusesABadRequestWithoutCallingOut(t *testing.T) {
 		"reject, no body (a note is required)": func(w *httptest.ResponseRecorder) {
 			h.Reject(w, withUser(auditDecideRequest(auditRequestID, "")))
 		},
+		"search, body is not an object": func(w *httptest.ResponseRecorder) {
+			h.Search(w, withUser(httptest.NewRequest(http.MethodPost, "/audit-log/search", strings.NewReader("[]"))))
+		},
+		"create request, body is null": func(w *httptest.ResponseRecorder) {
+			h.CreateRequest(w, withUser(httptest.NewRequest(http.MethodPost, "/audit-log/requests", strings.NewReader("null"))))
+		},
+		"reject, body is a string": func(w *httptest.ResponseRecorder) {
+			h.Reject(w, withUser(auditDecideRequest(auditRequestID, `"x"`)))
+		},
 		"approve, body is not JSON": func(w *httptest.ResponseRecorder) {
 			h.Approve(w, withUser(auditDecideRequest(auditRequestID, "nope")))
 		},
