@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -108,7 +109,8 @@ func (v *invitationValidator) Validate(ctx context.Context, target domain.Member
 	}
 
 	if publicEmailDomains[domainPart] {
-		return &apierror.ForbiddenError{Msg: "We're sorry, but we cannot accept public email domains like " + domainPart + "."}
+		return reject(ctx, "public_domain", &apierror.ForbiddenError{Msg: "We're sorry, but we cannot accept public email domains like " + domainPart + "."},
+			"domain", domainPart)
 	}
 
 	invitees, err := v.sales.SearchContactsByEmail(ctx, email, 2)
@@ -116,7 +118,7 @@ func (v *invitationValidator) Validate(ctx context.Context, target domain.Member
 		return err
 	}
 	if len(invitees) > 1 {
-		return &apierror.ConflictError{Msg: msgDuplicateContact}
+		return reject(ctx, "duplicate_invitee", &apierror.ConflictError{Msg: msgDuplicateContact})
 	}
 
 	partnerSfIDs, err := v.partners.PartnerAccountSfIDs(ctx, target.AccountID)
@@ -131,16 +133,25 @@ func (v *invitationValidator) Validate(ctx context.Context, target domain.Member
 			return err
 		}
 		if len(inviters) == 0 || accountSfIDOf(inviters[0]) == "" {
-			return &apierror.ForbiddenError{Msg: msgInviterNoAccount}
+			return reject(ctx, "inviter_no_account", &apierror.ForbiddenError{Msg: msgInviterNoAccount})
 		}
 		inviterAccount := accountSfIDOf(inviters[0])
 		if inviterAccount != target.AccountSfID && !containsID(partnerSfIDs, inviterAccount) {
-			return &apierror.ForbiddenError{Msg: msgNoPermission}
+			return reject(ctx, "inviter_no_permission", &apierror.ForbiddenError{Msg: msgNoPermission},
+				"inviterAccountSfId", inviterAccount, "projectAccountSfId", target.AccountSfID, "partnerCount", len(partnerSfIDs))
 		}
 		if len(invitees) == 1 && belongsElsewhereWithLiveMembership(invitees[0], target.ProjectSfID, inviterAccount) {
-			return &apierror.ValidationError{Msg: msgDuplicateContact}
+			return reject(ctx, "contact_elsewhere", &apierror.ValidationError{Msg: msgDuplicateContact},
+				"contactAccountSfId", accountSfIDOf(invitees[0]))
 		}
 		baseAccountSfID = inviterAccount
+	}
+
+	// The project's own account owns the list unless an inviter from a
+	// partner account started it from their own.
+	listOwner := "base_customer"
+	if baseAccountSfID != target.AccountSfID {
+		listOwner = "base_partner"
 	}
 
 	base, err := v.sales.GetCustomer(ctx, baseAccountSfID)
@@ -149,10 +160,19 @@ func (v *invitationValidator) Validate(ctx context.Context, target domain.Member
 	}
 	baseDomains := splitDomainList(base.DomainList)
 	if len(baseDomains) == 0 {
-		return &apierror.ValidationError{Msg: msgNoDomainList}
+		listState := "blank"
+		if base.DomainList == nil {
+			listState = "null"
+		}
+		return reject(ctx, "no_domain_list", &apierror.ValidationError{Msg: msgNoDomainList},
+			"listOwner", listOwner, "baseAccountSfId", baseAccountSfID, "listState", listState)
 	}
 	if containsID(baseDomains, domainPart) {
-		return foreignContact(invitees, target.AccountSfID, partnerSfIDs)
+		if err := foreignContact(ctx, invitees, target.AccountSfID, partnerSfIDs); err != nil {
+			return err
+		}
+		slog.DebugContext(ctx, "invitation allowed", "matchedList", "base", "listOwner", listOwner)
+		return nil
 	}
 	for _, id := range partnerSfIDs {
 		partner, err := v.sales.GetCustomer(ctx, id)
@@ -160,22 +180,37 @@ func (v *invitationValidator) Validate(ctx context.Context, target domain.Member
 			return err
 		}
 		if containsID(splitDomainList(partner.DomainList), domainPart) {
-			return foreignContact(invitees, target.AccountSfID, partnerSfIDs)
+			if err := foreignContact(ctx, invitees, target.AccountSfID, partnerSfIDs); err != nil {
+				return err
+			}
+			slog.DebugContext(ctx, "invitation allowed", "matchedList", "partner:"+id, "listOwner", listOwner)
+			return nil
 		}
 	}
-	return &apierror.ForbiddenError{Msg: msgDomainNotAllowed}
+	return reject(ctx, "domain_not_allowed", &apierror.ForbiddenError{Msg: msgDomainNotAllowed},
+		"listOwner", listOwner, "domain", domainPart, "baseAccountSfId", baseAccountSfID,
+		"baseListSize", len(baseDomains), "partnersChecked", len(partnerSfIDs), "partnerAccountSfIds", partnerSfIDs)
+}
+
+// reject logs why an invitation was refused and returns err unchanged. Every
+// refusal in Validate goes through it, so a refused invitation can always be
+// traced to one reason code. Attributes carry ids and counts only: never the
+// address and never the contents of a domain list.
+func reject(ctx context.Context, reason string, err error, attrs ...any) error {
+	slog.InfoContext(ctx, "invitation rejected", append([]any{"reason", reason}, attrs...)...)
+	return err
 }
 
 // foreignContact refuses an existing contact of an account that is neither the
 // project's nor a partner's, which Salesforce would reject at the write. Checked
 // only once the domain is allowed, with a message that does not confirm the
 // contact exists, so the validator is not an existence oracle for addresses.
-func foreignContact(invitees []salesentity.Contact, accountSfID string, partnerSfIDs []string) error {
+func foreignContact(ctx context.Context, invitees []salesentity.Contact, accountSfID string, partnerSfIDs []string) error {
 	if len(invitees) != 1 {
 		return nil
 	}
 	if a := accountSfIDOf(invitees[0]); a != "" && a != accountSfID && !containsID(partnerSfIDs, a) {
-		return &apierror.ForbiddenError{Msg: msgContactNotAllowed}
+		return reject(ctx, "foreign_contact", &apierror.ForbiddenError{Msg: msgContactNotAllowed}, "contactAccountSfId", a)
 	}
 	return nil
 }
