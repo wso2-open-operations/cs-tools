@@ -8963,6 +8963,13 @@ is an empty one and lists everything.
 - A `CASE` (`it_service_repo.go`) expression ahead of `created_on DESC`.
   Its four bound parameters (the query, then the prefix, word-prefix and hyphen-prefix patterns) go after the filter's and only into the data query; the
   count query binds none of them (Postgres rejects an unreferenced parameter).
+**`filters.ids` (resolve ids to names).** `POST /services/search` also accepts
+`filters.ids`, an array of service UUIDs (max 200, `validateUUIDs` + a
+`ValidationError` over the cap), so the CSM portal can turn a service id restored from a
+URL back into a name. It is ANDed with `searchQuery`; absent or `[]` means no id filter
+(same convention as `SearchDeploymentsRequest.IDs`); unknown ids are ignored. SQL is
+`s.id = ANY($n::uuid[])`.
+
 Tests: `it_service_repo_integration_test.go` (real Postgres in a
 private schema; `IT_SERVICE_TEST_DSN`, skipped without it).
 

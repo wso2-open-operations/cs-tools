@@ -6405,8 +6405,15 @@ type SearchServiceOfferingsResponse struct {
 }
 
 // SearchITServicesFilters holds optional filter criteria for IT service searches.
+//
+// IDs narrows the result to the services with those ids (the way a caller that
+// holds only an id, such as a filter restored from a URL, resolves it back to a
+// name). It combines with SearchQuery (both must match). Omitted or empty means
+// no id filter, the same as SearchDeploymentsRequest.IDs. Only applied on the
+// Postgres data source; the other data source ignores it.
 type SearchITServicesFilters struct {
-	SearchQuery string `json:"searchQuery,omitempty"`
+	SearchQuery string   `json:"searchQuery,omitempty"`
+	IDs         []string `json:"ids,omitempty"`
 }
 
 // SearchITServicesRequest is the input for POST /services/search.
