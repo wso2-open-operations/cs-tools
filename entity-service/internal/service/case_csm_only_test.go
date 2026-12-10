@@ -227,20 +227,21 @@ func TestCaseService_CreateCase_StaffOnlyItemByStaffIsInternal(t *testing.T) {
 	}
 }
 
-func TestWatchListUserEmails_InternalCaseKeepsOnlyStaff(t *testing.T) {
+func TestCaseRecipients_InternalCaseKeepsOnlyStaff(t *testing.T) {
 	watchList := []domain.WatchListUser{{Email: "cre@wso2.com"}, {Email: "customer@example.com"}, {}}
+	defaultWatchers := []string{"am@wso2.com", "owner@example.com"}
 	for _, tt := range []struct {
 		name     string
 		internal bool
 		want     []string
 	}{
-		{"internal case", true, []string{"cre@wso2.com"}},
-		{"ordinary case", false, []string{"cre@wso2.com", "customer@example.com"}},
+		{"internal case", true, []string{"cre@wso2.com", "am@wso2.com"}},
+		{"ordinary case", false, []string{"cre@wso2.com", "customer@example.com", "am@wso2.com", "owner@example.com"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := watchListUserEmails(domain.CaseView{WatchList: watchList, IsInternal: tt.internal})
+			got := caseRecipients(domain.CaseView{WatchList: watchList, IsInternal: tt.internal}, defaultWatchers)
 			if !slices.Equal(got, tt.want) {
-				t.Fatalf("watchListUserEmails = %v, want %v", got, tt.want)
+				t.Fatalf("caseRecipients = %v, want %v", got, tt.want)
 			}
 		})
 	}

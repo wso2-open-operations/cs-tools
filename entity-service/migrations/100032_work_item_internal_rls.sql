@@ -43,6 +43,8 @@
 -- portal until it is deployed; customers are hidden either way.
 BEGIN;
 
+SET LOCAL lock_timeout = '5s';
+
 DROP POLICY IF EXISTS work_item_internal_hidden ON work_item;
 CREATE POLICY work_item_internal_hidden ON work_item
   AS RESTRICTIVE
@@ -57,8 +59,6 @@ CREATE POLICY work_item_internal_hidden ON work_item
     OR ((SELECT current_setting('app.is_internal', true) = 'true')
         AND (SELECT COALESCE(current_setting('app.via_customer_portal', true), '') <> 'true'))
   );
-
-SET LOCAL lock_timeout = '5s';
 
 CREATE OR REPLACE FUNCTION next_wso2_id(p_project_id UUID)
 RETURNS TEXT AS $$

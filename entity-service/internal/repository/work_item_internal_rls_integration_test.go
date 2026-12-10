@@ -35,14 +35,18 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-const internalWorkItemStaff = "cre-internal-test@wso2.com"
+const (
+	internalWorkItemStaff = "cre-internal-test@wso2.com"
+	// internalWorkItemWorkDate is the time cards' work date and the report's
+	// range: one fixed day, so the two never fall either side of midnight.
+	internalWorkItemWorkDate = "2026-01-15"
+)
 
 var (
 	internalWorkItemCustomer    = repository.SearchScope{ViewerEmail: ccmCustomer, ViaCustomerPortal: true}
@@ -74,8 +78,8 @@ func TestInternalWorkItemRLS(t *testing.T) {
 		}
 		if _, err := scoped.Exec(sys, `INSERT INTO time_card (id, created_on, updated_on, created_by, updated_by, case_id, user_id,
 		                                                      work_date, is_billable, state, analyzing_minutes)
-		                               VALUES (gen_random_uuid(), now(), now(), 't', 't', $1, $2, CURRENT_DATE, true, 'APPROVED', 30)`,
-			id, ccmUserID); err != nil {
+		                               VALUES (gen_random_uuid(), now(), now(), 't', 't', $1, $2, $3::date, true, 'APPROVED', 30)`,
+			id, ccmUserID, internalWorkItemWorkDate); err != nil {
 			t.Fatalf("seed time card: %v", err)
 		}
 	}
@@ -197,8 +201,7 @@ func TestInternalWorkItemRLS(t *testing.T) {
 	}
 
 	t.Run("time card report leaves internal service requests out", func(t *testing.T) {
-		today := time.Now().UTC().Format("2006-01-02")
-		report, err := repository.NewProjectStatsRepository(scoped).TimeCardReport(sys, ccmProjectID, today, today)
+		report, err := repository.NewProjectStatsRepository(scoped).TimeCardReport(sys, ccmProjectID, internalWorkItemWorkDate, internalWorkItemWorkDate)
 		if err != nil {
 			t.Fatalf("TimeCardReport: %v", err)
 		}

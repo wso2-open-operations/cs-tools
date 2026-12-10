@@ -3118,7 +3118,7 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 
 	cv.WatchList = s.filterActiveWatchListUsers(ctx, cv, cv.WatchList)
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, s.AccountDefaultWatcherEmails, cv, "update case")
-	recipients := mergeUnique(watchListUserEmails(cv), defaultWatchers)
+	recipients := caseRecipients(cv, defaultWatchers)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "update case: case.assigned not published, case has no watchers to email", "caseId", caseID)
 		return

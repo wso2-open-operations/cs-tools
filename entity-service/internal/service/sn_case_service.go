@@ -103,16 +103,27 @@ const applyCustomerReplyTimeout = 5 * time.Second
 // Recipients for every case.* event this file publishes is the case's
 // WatchList emails only (an explicit, deliberate decision — this service
 // has no other notion of who should be emailed for a case; see
-// publishCaseCreated's own doc comment). For an internal case, which
-// customers never see, only the wso2.com addresses are kept, as for a work
-// note (filterWso2Emails).
-func watchListUserEmails(cv domain.CaseView) []string {
-	recipients := make([]string, 0, len(cv.WatchList))
-	for _, w := range cv.WatchList {
+// publishCaseCreated's own doc comment).
+func watchListUserEmails(watchList []domain.WatchListUser) []string {
+	recipients := make([]string, 0, len(watchList))
+	for _, w := range watchList {
 		if w.Email != "" {
 			recipients = append(recipients, w.Email)
 		}
 	}
+	return recipients
+}
+
+// caseRecipients is who a case.* event about cv emails: its watch list and its
+// account's default watchers, narrowed by onlyStaffIfInternal.
+func caseRecipients(cv domain.CaseView, defaultWatchers []string) []string {
+	return onlyStaffIfInternal(cv, mergeUnique(watchListUserEmails(cv.WatchList), defaultWatchers))
+}
+
+// onlyStaffIfInternal keeps only the wso2.com addresses in recipients when cv
+// is internal, which customers never see, as for a work note (filterWso2Emails).
+// Applied to the complete list: a default watcher is not necessarily staff.
+func onlyStaffIfInternal(cv domain.CaseView, recipients []string) []string {
 	if cv.IsInternal {
 		return filterWso2Emails(recipients)
 	}
@@ -1326,12 +1337,12 @@ func publishCaseCreatedEvent(
 			// No project contact holds the requested role -- fall back to
 			// the case's own WatchList (plus the account's default watchers,
 			// unioned below) rather than notifying no one.
-			recipients = watchListUserEmails(cv)
+			recipients = watchListUserEmails(cv.WatchList)
 		}
 	} else {
-		recipients = watchListUserEmails(cv)
+		recipients = watchListUserEmails(cv.WatchList)
 	}
-	recipients = mergeUnique(recipients, defaultWatchers)
+	recipients = onlyStaffIfInternal(cv, mergeUnique(recipients, defaultWatchers))
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "create case: case.created not published, case has no watchers to email", "caseId", caseID)
 		return
@@ -1467,7 +1478,7 @@ func (s *snCaseService) publishCommentAdded(ctx context.Context, req domain.Crea
 		return
 	}
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, s.AccountDefaultWatcherEmails, cv, "sn create comment")
-	recipients := mergeUnique(watchListUserEmails(cv), defaultWatchers)
+	recipients := caseRecipients(cv, defaultWatchers)
 	if req.Type == domain.CommentTypeWorkNote {
 		recipients = filterWso2Emails(recipients)
 	}
@@ -1521,7 +1532,7 @@ func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherServi
 	}
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, cv, "create comment")
-	recipients := mergeUnique(watchListUserEmails(cv), defaultWatchers)
+	recipients := caseRecipients(cv, defaultWatchers)
 	if req.Type == domain.CommentTypeWorkNote {
 		recipients = filterWso2Emails(recipients)
 	}
@@ -1899,7 +1910,7 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 	}
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, before, "update case")
-	recipients := mergeUnique(watchListUserEmails(before), defaultWatchers)
+	recipients := caseRecipients(before, defaultWatchers)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "update case: case.status_changed not published, case has no watchers to email", "caseId", caseID)
 		return
@@ -1980,7 +1991,7 @@ func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherSe
 	defer cancel()
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, before, "update case")
-	recipients := mergeUnique(watchListUserEmails(before), defaultWatchers)
+	recipients := caseRecipients(before, defaultWatchers)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "update case: case.severity_changed not published, case has no watchers to email", "caseId", caseID)
 		return
@@ -2081,7 +2092,7 @@ func (s *snCaseService) publishCaseAssigned(ctx context.Context, caseID, assigne
 	defer cancel()
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, s.AccountDefaultWatcherEmails, before, "sn update case")
-	recipients := mergeUnique(watchListUserEmails(before), defaultWatchers)
+	recipients := caseRecipients(before, defaultWatchers)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "sn update case: case.assigned not published, case has no watchers to email", "caseId", caseID)
 		return

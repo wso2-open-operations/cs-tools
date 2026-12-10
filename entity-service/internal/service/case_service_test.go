@@ -2338,7 +2338,8 @@ func TestCaseService_UpdateCase_PublishesStatusChanged(t *testing.T) {
 }
 
 // TestCaseService_UpdateCase_StatusChanged_InternalCaseEmailsStaffOnly: a
-// customer on an internal case's watch list is not emailed about it.
+// customer on an internal case's watch list, or among its account's default
+// watchers, is not emailed about it.
 func TestCaseService_UpdateCase_StatusChanged_InternalCaseEmailsStaffOnly(t *testing.T) {
 	newState := domain.CaseStateWaitingOnWSO2
 	repo := &stubCaseRepo{
@@ -2352,6 +2353,9 @@ func TestCaseService_UpdateCase_StatusChanged_InternalCaseEmailsStaffOnly(t *tes
 		},
 		updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
 			return domain.Case{ID: req.ID, State: req.State}, nil, nil
+		},
+		accountDefaultWatcherEmails: func(context.Context, string) ([]string, error) {
+			return []string{"am@wso2.com", "owner@example.com"}, nil
 		},
 	}
 	publisher := &mockEventPublisher{}
@@ -2367,7 +2371,7 @@ func TestCaseService_UpdateCase_StatusChanged_InternalCaseEmailsStaffOnly(t *tes
 	if err := json.Unmarshal(publisher.calls[0].payload, &payload); err != nil {
 		t.Fatalf("decode payload: %v", err)
 	}
-	if want := []string{"cre@wso2.com"}; !slices.Equal(payload.Recipients, want) {
+	if want := []string{"cre@wso2.com", "am@wso2.com"}; !slices.Equal(payload.Recipients, want) {
 		t.Errorf("Recipients = %v, want %v", payload.Recipients, want)
 	}
 }
