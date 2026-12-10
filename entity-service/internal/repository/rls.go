@@ -64,7 +64,7 @@ const setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COAL
 // exactly that under an index scan in testing, silently using whatever value
 // the GUC held before this call ran.
 func setCallerIdentity(ctx context.Context, tx pgx.Tx, scope SearchScope) error {
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.is_internal', $1, true), set_config('app.is_internal_staff', $2, true)", fmt.Sprintf("%t", scope.Unrestricted), isInternalStaffArg(scope)); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.is_internal', $1, true), set_config('app.is_internal_staff', $2, true), set_config('app.via_customer_portal', $3, true)", fmt.Sprintf("%t", scope.Unrestricted), isInternalStaffArg(scope), fmt.Sprintf("%t", scope.ViaCustomerPortal)); err != nil {
 		return fmt.Errorf("set caller identity: is_internal: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.viewer_email', $1, true), set_config('app.audit_actor', $2, true)", scope.ViewerEmail, scope.auditActor()); err != nil {

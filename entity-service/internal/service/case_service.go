@@ -793,6 +793,8 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	if err := s.validateCSMOnlyCatalogItem(ctx, req); err != nil {
 		return domain.CreateCaseResponse{}, err
 	}
+	// A service request raised from a staff-only item is hidden from the customer.
+	req.IsInternal = staffOnlyItemByStaff
 	// Before both create paths: derive subject and description for a service
 	// request if not already provided, and forward both onto ServiceNow and
 	// Postgres.
@@ -3116,7 +3118,7 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 
 	cv.WatchList = s.filterActiveWatchListUsers(ctx, cv, cv.WatchList)
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, s.AccountDefaultWatcherEmails, cv, "update case")
-	recipients := mergeUnique(watchListUserEmails(cv.WatchList), defaultWatchers)
+	recipients := caseRecipients(cv, defaultWatchers)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "update case: case.assigned not published, case has no watchers to email", "caseId", caseID)
 		return
