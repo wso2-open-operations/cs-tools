@@ -35,8 +35,10 @@ const (
 	startedKeyPrefix = "mailpage:started:"
 	// startedTTL outlives any realistic redelivery window.
 	startedTTL = 7 * 24 * time.Hour
-	// firstStartPrefix holds the start fixed for an alert with no receive
-	// time (Unix milliseconds), so every retry schedules the same step.
+	// firstStartPrefix holds each alert's ladder start (Unix milliseconds):
+	// its receive time, else when it was first handled. A manual stop
+	// compares it; it is kept out of the step so the step's member string
+	// is the same in every build.
 	firstStartPrefix = "mailpage:start:"
 	// stoppedKeyPrefix marks a rule whose ladders were stopped by hand
 	// (paging.stop_requested); the value is the stop's Unix time in
@@ -73,6 +75,8 @@ type Store interface {
 	// FirstStart fixes the start of alertID's ladder at at, once: a later
 	// call returns the start the first one fixed.
 	FirstStart(ctx context.Context, alertID string, at time.Time) (time.Time, error)
+	// StartOf is the start FirstStart fixed for alertID, if one is recorded.
+	StartOf(ctx context.Context, alertID string) (time.Time, bool, error)
 	// MarkRuleStopped records a manual stop of rule's ladders at at.
 	MarkRuleStopped(ctx context.Context, rule string, at time.Time) error
 	// RuleStoppedAt is the last manual stop of rule, if one is recorded.
@@ -167,4 +171,16 @@ func (s *RedisStore) FirstStart(ctx context.Context, alertID string, at time.Tim
 		return time.Time{}, err
 	}
 	return time.UnixMilli(n), nil
+}
+
+// StartOf implements Store. One key.
+func (s *RedisStore) StartOf(ctx context.Context, alertID string) (time.Time, bool, error) {
+	n, err := s.rdb.Get(ctx, firstStartPrefix+alertID).Int64()
+	if errors.Is(err, redis.Nil) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return time.UnixMilli(n), true, nil
 }

@@ -182,18 +182,46 @@ func TestManualStop_SubSecondOrder(t *testing.T) {
 	}
 }
 
-// A step stored before the millisecond start existed is compared by its
-// whole-second start.
-func TestManualStop_OldStepComparedBySeconds(t *testing.T) {
+// A step an older build scheduled has no recorded start: it was running when
+// the stop was asked, so the stop removes it and drops it when it comes due.
+func TestManualStop_StepWithNoRecordedStartIsStopped(t *testing.T) {
 	e, st, _, _ := newTestEngine(t, true)
 	ctx := context.Background()
 	sec := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
-	old, _ := json.Marshal(step{AlertID: "old", Rule: "sre", Subject: "x", Started: sec.Unix()})
+	old, _ := json.Marshal(step{AlertID: "old", Rule: "sre", Subject: "x"})
 	if err := st.Schedule(ctx, string(old), sec); err != nil {
 		t.Fatal(err)
 	}
+	if e.stoppedByHand(ctx, step{AlertID: "old", Rule: "sre"}) {
+		t.Fatal("no stop yet: the level must call")
+	}
 	if removed, err := e.StopRule(ctx, "sre", sec.Add(100*time.Millisecond)); err != nil || removed != 1 {
 		t.Fatalf("StopRule = %d, %v; want the old step removed", removed, err)
+	}
+	if !e.stoppedByHand(ctx, step{AlertID: "old", Rule: "sre", Level: 1}) {
+		t.Fatal("a next level of the old ladder must be dropped")
+	}
+}
+
+// The stored step is exactly the member main's build writes, so an older and
+// a newer replica sharing Redis schedule one member per level, never two
+// (ZADD NX). A field added to step would split a ladder during a rollout.
+func TestStep_MemberIsTheSameAsBeforeTheStop(t *testing.T) {
+	e, st, _, _ := newTestEngine(t, true)
+	ctx := context.Background()
+	if err := e.HandleAlert(ctx, alert); err != nil {
+		t.Fatal(err)
+	}
+	pending, _ := st.Pending(ctx)
+	if len(pending) != 1 {
+		t.Fatalf("pending = %v, want one", pending)
+	}
+	want := `{"a":"` + alert.DedupeKey + `","r":"` + alert.RuleName + `","s":"` + alert.Subject + `","l":0}`
+	if pending[0] != want {
+		t.Fatalf("member = %s\nwant     %s", pending[0], want)
+	}
+	if _, ok, _ := st.StartOf(ctx, alert.DedupeKey); !ok {
+		t.Fatal("the ladder's start must be recorded beside the step")
 	}
 }
 
@@ -230,6 +258,12 @@ func TestRedisStore_FirstStartIsFixedOnce(t *testing.T) {
 	}
 	if got, err := s.FirstStart(ctx, "m1/sre", first.Add(7*time.Second)); err != nil || !got.Equal(first) {
 		t.Fatalf("second FirstStart = %v, %v; want the first %v", got, err, first)
+	}
+	if got, ok, err := s.StartOf(ctx, "m1/sre"); err != nil || !ok || !got.Equal(first) {
+		t.Fatalf("StartOf = %v, %v, %v; want %v", got, ok, err, first)
+	}
+	if _, ok, err := s.StartOf(ctx, "none"); err != nil || ok {
+		t.Fatalf("StartOf(none) = %v, %v; want not found", ok, err)
 	}
 	if ttl := mr.TTL(firstStartPrefix + "m1/sre"); ttl <= 0 {
 		t.Fatalf("first-start key has no expiry (%v)", ttl)

@@ -150,6 +150,10 @@ review catches it too.
       shared `{hash tag}`, as `{smegi}:…`) — prod Redis is sharded behind one endpoint and refuses a
       call across slots (CROSSSLOT); the SME pager's untagged keys failed every P0 on prod while
       miniredis and the local stack accepted them.
+- [ ] A value stored as a Redis set or sorted-set member (the mail ladder's step) keeps its exact
+      encoding between builds; extra data goes under its own key. Adding fields to the step made an
+      older and a newer replica write two members for one level during a rollout, so ZADD NX let
+      both schedule it and the rest of the ladder rang twice.
 - [ ] A switch that stops new work (a priority switched off, a flow disabled) returns only after the
       work already running has been handed what it needs: a case event for a running P2 schedule whose
       priority was switched off returned early and the case never got its notes. Everything it is handed

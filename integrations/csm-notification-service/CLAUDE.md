@@ -279,7 +279,7 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 - **Config** (`config.go`): a JSON file keyed by the mail rule's `name` — `{"rules": {"<name>": {"levelWait": "3m", "levels": [{"name": "R1", "emails": [...]}, ...]}}}`. **Emails, not phone numbers**: a person's number lives in entity-service. Strict decode (an unknown key — including `phones` — is refused, so a misspelt field cannot drop a level), emails lower-cased and de-duplicated per level, unique level names (default `R<n>`), `levelWait` 10s–1h, default 3m. A rule with no entry is ignored.
 - **Flow** (`engine.go`): `HandleAlert` schedules level 1 for now; `RunTicker` (`MAIL_ESCALATION_TICK_INTERVAL`, default 5s) **leases** each due step, **schedules the next level first**, resolves the level's numbers, calls everyone, and only then removes the step. A worker that stops mid-level leaves the step stored, and it is placed again when the lease (2 minutes) runs out: **at-least-once, so a person may be called twice, never zero times** (a single-level ladder has no next level to cover for a lost one). A failed call or an unreachable number lookup is logged and counts as finished, so a broken dependency cannot repeat a level for ever. No acknowledgement: every level is called.
 - **Numbers** (`numbersFor`): resolved **when the level fires**, not at config load, so a number someone just changed is used — one `DialNumbers` request per level (their CSM profile number, else the paging-only one; no Asgardeo fallback). Up to 3 attempts, 1s apart, then the level's calls are skipped and the ladder carries on. Someone with no number, or one that is not E.164, is counted (`noNumber` in the log) and skipped.
-- **State** (`store.go`): one sorted set `mailpage:wake` whose member is a self-contained step (alert id, rule, subject, level), plus `mailpage:started:<dedupeKey>` so a redelivered event starts no second ladder. Every Redis call touches one key, because a sharded Redis rejects a call across slots (CROSSSLOT). A step is leased with a one-key Lua script that moves its score to the lease expiry (so of two replicas racing, the second sees a future score) and removed with `ZREM` once done.
+- **State** (`store.go`): one sorted set `mailpage:wake` whose member is a self-contained step (alert id, rule, subject, level), plus `mailpage:started:<dedupeKey>` so a redelivered event starts no second ladder, and `mailpage:start:<dedupeKey>`, the ladder's start, for a manual stop (see "Stopping calls by hand"). Every Redis call touches one key, because a sharded Redis rejects a call across slots (CROSSSLOT). A step is leased with a one-key Lua script that moves its score to the lease expiry (so of two replicas racing, the second sees a future score) and removed with `ZREM` once done.
 - **Wiring**: `dispatch.WithMailAlertPaging`, `events.TypeMailAlertReceived` (+ `MailAlertReceivedPayload`, mirroring the mail service's `poller.Payload`). Honours `CALL_SENDING_ENABLED` (false logs each call instead of placing it).
 - **Logs** carry rule and level names and counts, never emails or phone numbers. The spoken subject is email-supplied text: control characters dropped, cut at 100 runes; the Twilio client builds the TwiML with `encoding/xml`, so it cannot inject markup.
 
@@ -316,11 +316,15 @@ Only what is running stops; nothing is remembered past it, so a later event star
 - **mail_alert** (`mailpaging.Engine.StopRule`, through `dispatch.WithMailRuleStops`): marks the rule
   stopped (`mailpage:stopped:<rule>` = `requestedAt` in Unix milliseconds, `stoppedTTL` 2 hours, past
   the longest level wait plus the lease; a value in seconds from an older build still reads) and removes
-  every pending step of the rule whose ladder started at or before `requestedAt` (`step.StartedMs`, else
-  `Started` for a step stored before it, from `receivedAt`). A level in flight checks the mark before
-  scheduling the next one, and the next one checks it again when it comes due. An alert after the stop
-  starts a new ladder. An alert with no readable `receivedAt` gets its start fixed once per dedupe key
-  (`Store.FirstStart`, `mailpage:start:<key>`, SET NX), so a retry schedules the identical step.
+  every pending step of the rule whose ladder started at or before `requestedAt`. The start is kept
+  beside the step, not in it: `HandleAlert` fixes it once per dedupe key before scheduling level 1
+  (`Store.FirstStart`, `mailpage:start:<key>`, SET NX, 7 days; `receivedAt`, else now), and the stop
+  reads it (`Store.StartOf`). The step itself is exactly the member main's build writes, so an older and
+  a newer replica sharing Redis during a rollout schedule one member per level, not two
+  (`TestStep_MemberIsTheSameAsBeforeTheStop`). A step with no recorded start (scheduled by an older
+  build) counts as started before the stop. A start that cannot be read fails the stop (retried) but
+  lets a due level call. A level in flight checks the mark before scheduling the next one, and the next
+  one checks it again when it comes due. An alert after the stop starts a new ladder.
   csm-mail-paging-service still sends `receivedAt` in whole seconds, so an alert in the stop's own
   second counts as before it until that producer sends fractions.
 - The dispatcher acknowledges case and incident stops (the engines handle them) and a stop for a flow

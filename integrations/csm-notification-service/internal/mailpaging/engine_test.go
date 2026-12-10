@@ -135,6 +135,13 @@ func (s *fakeStore) FirstStart(_ context.Context, id string, at time.Time) (time
 	return s.firstStart[id], nil
 }
 
+func (s *fakeStore) StartOf(_ context.Context, id string) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok := s.firstStart[id]
+	return at, ok, nil
+}
+
 func (s *fakeStore) Started(_ context.Context, id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

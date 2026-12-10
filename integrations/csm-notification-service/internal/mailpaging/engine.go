@@ -66,32 +66,20 @@ type step struct {
 	Rule    string `json:"r"`
 	Subject string `json:"s"`
 	Level   int    `json:"l"`
-	// Started is when the alert was received (else when its ladder started),
-	// Unix seconds: a manual stop ends the ladders started at or before it.
-	// Zero on a step stored before it existed.
-	Started int64 `json:"t,omitempty"`
-	// StartedMs is the same instant in Unix milliseconds, so an alert
-	// received later in a stop's own second is not stopped. Zero on a step
-	// stored before it existed, which is compared by Started.
-	StartedMs int64 `json:"ms,omitempty"`
+	// No other field: the step is the sorted-set member, so a builds' worth
+	// of difference in it would let an older and a newer replica schedule
+	// the same level twice (ZADD NX sees two members). The ladder's start,
+	// which a manual stop needs, is kept per alert instead (Store.FirstStart).
 }
 
-// startMs is the step's start in Unix milliseconds.
-func (s step) startMs() int64 {
-	if s.StartedMs != 0 {
-		return s.StartedMs
-	}
-	return s.Started * 1000
-}
-
-// startedAfterStop reports whether a ladder started at s's start is newer
-// than a stop at at. A stop time in whole seconds (an older entity-service)
-// covers every ladder started within its second.
-func (s step) startedAfterStop(at time.Time) bool {
+// startedAfterStop reports whether a ladder started at started is newer than
+// a stop at at. A stop time in whole seconds (an older entity-service) covers
+// every ladder started within its second.
+func startedAfterStop(started, at time.Time) bool {
 	if at.Nanosecond() == 0 {
-		return s.startMs()/1000 > at.Unix()
+		return started.Unix() > at.Unix()
 	}
-	return s.startMs() > at.UnixMilli()
+	return started.UnixMilli() > at.UnixMilli()
 }
 
 // Engine runs the ladders.
@@ -129,17 +117,15 @@ func (e *Engine) HandleAlert(ctx context.Context, p events.MailAlertReceivedPayl
 		slog.InfoContext(ctx, "mailpaging: ladder already started for this alert", "rule", p.RuleName)
 		return nil
 	}
+	// The start is fixed before the first level exists, so a manual stop
+	// never finds a step without one.
+	if err := e.fixStart(ctx, p); err != nil {
+		return err
+	}
 	// Scheduled before it is marked: a failure in between makes a retry
 	// schedule the same step again (a no-op while it is pending) rather than
 	// leaving an alert marked started with nothing scheduled.
-	// Started comes from the event when it can, so a retry schedules the
-	// identical step (a no-op while it is pending).
-	startedOn, err := e.startedFor(ctx, p)
-	if err != nil {
-		return err
-	}
-	first := step{AlertID: p.DedupeKey, Rule: p.RuleName, Subject: p.Subject, Started: startedOn.Unix(), StartedMs: startedOn.UnixMilli()}
-	if err := e.schedule(ctx, first, e.now()); err != nil {
+	if err := e.schedule(ctx, step{AlertID: p.DedupeKey, Rule: p.RuleName, Subject: p.Subject}, e.now()); err != nil {
 		return err
 	}
 	if err := e.store.MarkStarted(ctx, p.DedupeKey); err != nil {
@@ -160,18 +146,28 @@ func (e *Engine) schedule(ctx context.Context, s step, at time.Time) error {
 	return nil
 }
 
-// startedFor is the ladder's start: the alert's receive time, else a start
-// fixed once per alert in Redis (FirstStart). So a retry, on this replica or
-// another, schedules the identical step, which is a no-op while it is pending.
-func (e *Engine) startedFor(ctx context.Context, p events.MailAlertReceivedPayload) (time.Time, error) {
-	if at, err := time.Parse(time.RFC3339Nano, p.ReceivedAt); err == nil {
-		return at, nil
-	}
-	at, err := e.store.FirstStart(ctx, p.DedupeKey, e.now())
+// fixStart records the ladder's start once per alert (Store.FirstStart): the
+// alert's receive time, else now. A retry keeps the first one.
+func (e *Engine) fixStart(ctx context.Context, p events.MailAlertReceivedPayload) error {
+	at, err := time.Parse(time.RFC3339Nano, p.ReceivedAt)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("mailpaging: fix the ladder's start: %w", err)
+		at = e.now()
 	}
-	return at, nil
+	if _, err := e.store.FirstStart(ctx, p.DedupeKey, at); err != nil {
+		return fmt.Errorf("mailpaging: fix the ladder's start: %w", err)
+	}
+	return nil
+}
+
+// stoppedBefore reports whether s's ladder started at or before a stop at
+// at. A ladder with no recorded start (scheduled by a build before starts were
+// kept) counts as started before it: it was running when the stop was asked.
+func (e *Engine) stoppedBefore(ctx context.Context, s step, at time.Time) (bool, error) {
+	started, ok, err := e.store.StartOf(ctx, s.AlertID)
+	if err != nil {
+		return false, err
+	}
+	return !ok || !startedAfterStop(started, at), nil
 }
 
 // RunTicker places due levels every interval until ctx ends.
@@ -351,7 +347,14 @@ func (e *Engine) StopRule(ctx context.Context, rule string, at time.Time) (int, 
 	removed := 0
 	for _, member := range pending {
 		var s step
-		if json.Unmarshal([]byte(member), &s) != nil || !strings.EqualFold(s.Rule, rule) || s.startedAfterStop(at) {
+		if json.Unmarshal([]byte(member), &s) != nil || !strings.EqualFold(s.Rule, rule) {
+			continue
+		}
+		stop, err := e.stoppedBefore(ctx, s, at)
+		if err != nil {
+			return removed, fmt.Errorf("mailpaging: read a ladder's start: %w", err)
+		}
+		if !stop {
 			continue
 		}
 		if err := e.store.Ack(ctx, member); err != nil {
@@ -371,7 +374,15 @@ func (e *Engine) stoppedByHand(ctx context.Context, s step) bool {
 		slog.WarnContext(ctx, "mailpaging: could not read the rule's stop mark; carrying on", "rule", s.Rule, "err", err)
 		return false
 	}
-	if !ok || s.startedAfterStop(at) {
+	if !ok {
+		return false
+	}
+	stop, err := e.stoppedBefore(ctx, s, at)
+	if err != nil {
+		slog.WarnContext(ctx, "mailpaging: could not read the ladder's start; carrying on", "rule", s.Rule, "err", err)
+		return false
+	}
+	if !stop {
 		return false
 	}
 	slog.InfoContext(ctx, "mailpaging: level dropped; the ladder was stopped by hand", "rule", s.Rule, "level", s.Level)
