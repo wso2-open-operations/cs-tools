@@ -779,12 +779,11 @@ type userCandidate struct {
 }
 
 // userNameAdoptable reports whether a user found only by its user_name may be
-// taken over by the contact being written: it must not already belong to
-// another Salesforce contact. A row with no sf_id (a legacy row) or the same
-// one is the same person; anything else is somebody else who happens to hold
-// the text, and is left alone.
-func (c userCandidate) userNameAdoptable(contactSfID string) bool {
-	return c.sfID == "" || (contactSfID != "" && c.sfID == contactSfID)
+// taken over by the contact being written. It may when it already is that
+// contact's (the same Salesforce id) or already holds the incoming address.
+// Anything else is a different person who happens to hold the text.
+func (c userCandidate) userNameAdoptable(contactSfID, email string) bool {
+	return (contactSfID != "" && c.sfID == contactSfID) || strings.ToLower(strings.TrimSpace(c.email)) == email
 }
 
 // upsertMembershipUser resolves the "user" row for a contact, or inserts one.
@@ -795,7 +794,9 @@ func (c userCandidate) userNameAdoptable(contactSfID string) bool {
 //     which finds a user whose own sf_id was never stamped or was replaced;
 //  3. lower(email), which must be unique;
 //  4. user_name, the contact's address as a login name, but only for a row that
-//     no other Salesforce contact owns.
+//     is already that contact's or already holds the address. Any other row is
+//     refused with a ConflictError: it is somebody else, and a new user cannot
+//     take the same user_name.
 //
 // An existing user keeps its user_name: it is a login handle, not the address,
 // and nothing joins on it any more. Its email is replaced by the contact's. A
@@ -885,7 +886,7 @@ func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceM
 
 	// 4. By user_name, for a legacy row whose address was changed while its
 	// user_name stayed behind. Only a contact with a Salesforce id of its own
-	// may take such a row over.
+	// reaches this, and only the contact's own row may be taken over.
 	if found == nil && contactSfID != "" {
 		var c userCandidate
 		err := tx.QueryRow(ctx, `
@@ -894,7 +895,10 @@ func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceM
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return out, fmt.Errorf("upsert membership: resolve user by user_name: %w", err)
 		}
-		if err == nil && c.userNameAdoptable(contactSfID) {
+		if err == nil {
+			if !c.userNameAdoptable(contactSfID, email) {
+				return out, &apierror.ConflictError{Msg: fmt.Sprintf("user %s holds the contact's address as its user_name but belongs to someone else; contact %s needs manual review", c.id, contactSfID)}
+			}
 			found = &c
 		}
 	}

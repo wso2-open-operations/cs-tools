@@ -216,20 +216,23 @@ func TestContactResolvesLegacyUserAndReplacedContact(t *testing.T) {
 	}
 }
 
-// A new user whose address is already some other user's user_name gets an
-// id-shaped user_name instead of colliding.
-func TestNewUserNameNeverCollides(t *testing.T) {
+// A row found only by user_name that is someone else's is refused (ids only),
+// not taken over and not duplicated; the row is left untouched.
+func TestUserNameHeldBySomeoneElseIsRefused(t *testing.T) {
 	e := newSceEnv(t)
-	other := e.user("held@sce.example.com", "other@sce.example.com", "003SCEOTHER0001")
-	res, err := e.contactUpsert(sceContactIn(sceContact1, "held@sce.example.com"))
-	if err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if res.UserID == other || !res.CreatedUser {
-		t.Fatalf("a user whose user_name is only text must not be taken over when it has another sf_id/email: %+v", res)
-	}
-	if got := e.str(`SELECT user_name FROM "user" WHERE id = $1`, res.UserID); !strings.HasPrefix(got, "user:") {
-		t.Errorf("user_name = %q", got)
+	for _, sf := range []string{"", "003SCEOTHER0001"} {
+		other := e.user("held"+sf+"@sce.example.com", "other"+sf+"@sce.example.com", sf)
+		_, err := e.contactUpsert(sceContactIn(sceContact1, "held"+sf+"@sce.example.com"))
+		var ce *apierror.ConflictError
+		if !errors.As(err, &ce) {
+			t.Fatalf("sf %q: err = %v, want ConflictError", sf, err)
+		}
+		if !strings.Contains(ce.Msg, other) || strings.Contains(ce.Msg, "@") {
+			t.Errorf("message must name the user id and no address: %q", ce.Msg)
+		}
+		if got := e.str(`SELECT email FROM "user" WHERE id = $1`, other); got != "other"+sf+"@sce.example.com" {
+			t.Errorf("the other user's email was rewritten: %q", got)
+		}
 	}
 }
 
