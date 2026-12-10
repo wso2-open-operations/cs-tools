@@ -370,7 +370,7 @@ function UpgradeForm({
               onChange={(e) => setNote(e.target.value)}
               multiline
               minRows={2}
-              helperText="Optional: a reference, such as the customer's email. Sent to WSO2 Cloud with this request's number."
+              helperText="Optional: a ticket or Salesforce reference. Sent to WSO2 Cloud with this request's number, so leave out personal data such as emails."
               slotProps={{ htmlInput: { maxLength: 2000 } }}
             />
           </>

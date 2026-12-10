@@ -83,7 +83,7 @@ export default function RejectRequestDialog({
           minRows={3}
           value={remark}
           onChange={(e) => setRemark(e.target.value)}
-          helperText="Shown to the requester with the decision."
+          helperText="Shown to the requester with the decision. Leave out personal data."
           autoFocus
         />
         {resolve.isError && <Alert severity="error">{resolve.error.message}</Alert>}

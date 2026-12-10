@@ -89,7 +89,7 @@ export default function ConfirmRequestDialog({
             minRows={3}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            helperText="Shown to the approver with the request."
+            helperText="Shown to the approver with the request. Leave out personal data."
             autoFocus
           />
         )}

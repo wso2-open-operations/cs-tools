@@ -1119,9 +1119,11 @@ sharing by link"); the webapp only shows them.
   account needs an active subscription, and editing the ID drops the check), **Internal** needs nothing. Customer is
   disabled when Salesforce is not connected. When the upgrade is applied, entity-service moves the org's record to
   the checked account if the account it is under has no active subscription; under one that has, the link fails
-  (`ORG_OTHER_ACCOUNT`) until a person moves it in Salesforce. An optional **Note** (a reference such as the
-  customer's email) is sent as the request's `reason` and reaches WSO2 Cloud in the plan change's notes; there is no
-  billing period (always monthly) or customer email to set.
+  (`ORG_OTHER_ACCOUNT`) until a person moves it in Salesforce. An optional **Note** (a ticket or Salesforce
+  reference; its hint asks for no personal data) is sent as the request's `reason` and reaches WSO2 Cloud in the plan
+  change's notes; there is no billing period (always monthly) or customer email to set. Every free-text field of the
+  tab (the note, a raise's reason, a request's reason, a reject reason) says to leave out personal data: entity-service
+  masks `reason` and `remark` in the audit log (migration 0325), and the note also goes to WSO2 Cloud's billing.
 - **Contract end** (required on the form, sent as `contractEnd`): the last day of the customer's contract, which WSO2
   Cloud keeps the Enterprise plan until. `utils/contractEnd.ts` starts it at the latest end date of the customer's
   active opportunities that it would accept (a customer upgrade), else one year from today, and refuses a date not

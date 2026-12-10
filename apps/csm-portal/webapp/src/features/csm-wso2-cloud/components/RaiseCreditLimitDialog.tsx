@@ -209,7 +209,7 @@ function RaiseForm({
           onChange={(e) => setReason(e.target.value)}
           multiline
           minRows={2}
-          helperText="Why the customer needs more. The approver and WSO2 Cloud's billing audit log see it."
+          helperText="Why the customer needs more. The approver and WSO2 Cloud's billing audit log see it, so leave out personal data."
           slotProps={{ htmlInput: { maxLength: 1500 } }}
         />
         {touched && problem && <Alert severity="error">{problem}</Alert>}
