@@ -24,7 +24,7 @@ import (
 
 // The SME calls' Chat cards (internal/smegitissue, channel "both"): one per
 // round and one when the calls end, posted to the product SME team's own
-// space (the team's name as the audience: its team.chat_webhook_url). Every
+// room (saved on the Alert Settings SME tab; no room, no card). Every
 // card of one issue shares smeGitIssueThreadKey, so the rounds read as one
 // thread. Names only: never an email or a phone number.
 

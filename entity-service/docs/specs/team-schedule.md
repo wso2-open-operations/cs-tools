@@ -738,7 +738,10 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   it are called, else the all-products leads, else nobody.
 - **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
   `channel` (`call` / `both` / `log`; `both` also posts a Chat card at each
-  level in the team's own space, `team.chat_webhook_url`),
+  level in the team's Chat room: the SME room saved for the team key on the
+  Alert Settings SME tab (`paging_chat_room`, ladder `SME`, set by an SME rota
+  admin, read by csm-notification-service at start); a team with no room gets
+  no card, never another or a shared space, and its calls still go out),
   `initial_wait_minutes` (0-60, default 10),
   `interval_minutes` (1-30, default 10), `rounds` (always 3: the roster's L1,
   L2, L3; a value sent is ignored), `priorities` (0323, default `{P0}`: the Git

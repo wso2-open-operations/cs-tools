@@ -27,7 +27,16 @@ const PRODUCT_SME_PREFIX = "SMEG_";
  */
 export function rotaGroupOf(family: RotaFamily, code: string): string | undefined {
   if (family !== "SME") return undefined;
-  return code.startsWith(PRODUCT_SME_PREFIX) ? "Product SMEs" : "Cloud SMEs";
+  return isProductSmeRota(code) ? "Product SMEs" : "Cloud SMEs";
+}
+
+/**
+ * Whether a team's rota is a Product SME team's (a Git-issue team, called for
+ * CRE cases). Such a team is never escalated to from an incident, so the SRE
+ * tab leaves it out; its Chat room is set on the Alert Settings SME tab.
+ */
+export function isProductSmeRota(code: string | undefined): boolean {
+  return !!code && code.startsWith(PRODUCT_SME_PREFIX);
 }
 
 /**

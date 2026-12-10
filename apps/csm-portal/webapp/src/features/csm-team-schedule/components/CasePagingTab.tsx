@@ -129,7 +129,7 @@ interface Props {
    *  Every chain when absent, as for a CSM admin or the CRE and CS heads. */
   visibleChains?: readonly CaseAlertChain[];
   /** The Team Schedule's teams, for the SME teams' chat spaces. */
-  teams?: readonly Pick<ScheduleTeam, "key" | "name" | "family">[];
+  teams?: readonly Pick<ScheduleTeam, "key" | "name" | "family" | "rotaCode">[];
   /** Teams people are only moved onto (Migration, SaaS Night cover). */
   moveTargetKeys?: readonly string[];
 }

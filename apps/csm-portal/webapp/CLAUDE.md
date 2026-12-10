@@ -471,7 +471,7 @@ are kept apart from team members everywhere else, so:
 - A lead is called for the whole team: "Make lead" and "Also make them a lead" send `products: []`.
   There is no per-product scope in the UI any more; the endpoint still takes one.
 - **Alert Settings > SME** (`SmeGitIssueAlertsPanel.tsx`) holds only the settings: on/off (first, with
-  a status line that reads the channel too: On with Log only says nobody is called), channel (Call, Call and Chat card (`both`: a card at each level in the team's Chat space, the link set on the team's admin page), or Log only),
+  a status line that reads the channel too: On with Log only says nobody is called), channel (Call, Call and Chat card (`both`: a card at each level in the team's Chat room), or Log only),
   first wait and interval, and which priorities call. The fixed rules (who is called, what stops the
   calls, the case note) sit in a closed "How the calls work" disclosure. The Roster legend names SME
   tiers "L1 level" to "L3 level" and always lists all three; the rota picker groups SME rotas into
@@ -484,6 +484,15 @@ are kept apart from team members everywhere else, so:
   saved as `priorities` (always with P0, `smePriorities`), and called like P0. The note names the
   priorities still off (`offPrioritiesText`). An entity service that sends no `priorities` reads as
   P0 only.
+- **Each Product SME team's Chat room is set on the same tab** (`SmeGitIssueChatRooms.tsx`), by
+  whoever may change SME rooms (`canManage.roomLadders` has `SME`: an SME rota admin, the CS head, a
+  portal admin), not on the team's admin page. It is an Alert Settings SME room (`ladder: "SME"`,
+  the team's key), saved and tested through the same endpoints as the SRE tab's rooms: the room is
+  saved first, then its URL. The SME panel is outside the CRE/SRE drafts, so each save applies at
+  once; the alert service reads it at its next start. The SRE tab's "After escalation" table and its
+  "SME spaces saved here" count leave out the Product SME teams (`isProductSmeRota`, `SMEG_` codes):
+  an incident never escalates to them. A team with no room gets no card (its calls still go out): the
+  alert service never falls back to the team's admin-page space or a shared one, so "Not set" says so.
 
 ## Data fetching
 

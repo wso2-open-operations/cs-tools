@@ -79,12 +79,15 @@ type Pager struct {
 	flow    flows.CaseGitIssues
 	sending bool // CALL_SENDING_ENABLED
 	now     func() time.Time
-	// chat posts the "both" channel's cards; nil posts none. caseLink builds
-	// a case's portal link for them.
-	chat     ChatSender
+	// caseLink builds a case's portal link for the Chat cards.
 	caseLink func(caseID string) string
 	// cases reads the case for the caseResolved stop rule; nil reads none.
 	cases CaseStateReader
+	// rooms are the SME rooms saved on the Alert Settings SME tab, by team
+	// key. A team's cards go only to its own room; a team with none gets no
+	// card, so one team's cards never land in another team's or a shared
+	// space.
+	rooms *Rooms
 }
 
 // New builds a Pager. github may be nil (no token configured).
@@ -92,10 +95,18 @@ func New(rdb *redis.Client, entity Entity, caller Caller, github IssueChecker, f
 	return &Pager{rdb: rdb, entity: entity, caller: caller, github: github, flow: flow, sending: callSending, now: time.Now}
 }
 
-// WithChat makes the "both" channel post a Chat card per round, and one when
-// the calls end, to the team's own space. caseLink may be nil (no case link).
-func (p *Pager) WithChat(chat ChatSender, caseLink func(caseID string) string) *Pager {
-	p.chat, p.caseLink = chat, caseLink
+// WithCaseLink links each Chat card to the issue's case; caseLink may be nil
+// (no case link).
+func (p *Pager) WithCaseLink(caseLink func(caseID string) string) *Pager {
+	p.caseLink = caseLink
+	return p
+}
+
+// WithRooms makes the "both" channel post a Chat card per round, and one when
+// the calls end, to the room saved for the team on the Alert Settings SME
+// tab; a team with no room gets no card. rooms may be filled later.
+func (p *Pager) WithRooms(rooms *Rooms) *Pager {
+	p.rooms = rooms
 	return p
 }
 
@@ -763,10 +774,19 @@ func (p *Pager) callRound(ctx context.Context, l ladder) string {
 	return line
 }
 
-// postsChat reports whether the schedule posts Chat cards: channel "both",
-// with a sender wired and a team to post to.
-func (p *Pager) postsChat(l ladder) bool {
-	return l.Channel == "both" && p.chat != nil && strings.TrimSpace(l.Team) != ""
+// chatFor picks where the schedule's Chat cards go: on channel "both", the
+// room saved for the team's key on the Alert Settings SME tab. ok is false
+// when the team has none (or the schedule has no team key): then no card is
+// posted anywhere, and the calls go on.
+func (p *Pager) chatFor(l ladder) (ChatSender, string, bool) {
+	if l.Channel != "both" || strings.TrimSpace(l.TeamKey) == "" {
+		return nil, "", false
+	}
+	room, ok := p.rooms.lookup(l.TeamKey)
+	if !ok {
+		return nil, "", false
+	}
+	return room.Chat, room.Audience, true
 }
 
 func (p *Pager) linkOf(caseID string) string {
@@ -780,7 +800,8 @@ func (p *Pager) linkOf(caseID string) string {
 // reached (rung, or logged when nobody is rung). A card that cannot be posted
 // is logged and changes nothing: the calls are the alert.
 func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string, reached []lead, skip string) {
-	if !p.postsChat(l) {
+	chat, audience, ok := p.chatFor(l)
+	if !ok {
 		return
 	}
 	a := notifications.SMEGitIssueRoundAlert{Repository: l.Repository, IssueNumber: l.IssueNumber, IssueURL: l.IssueURL,
@@ -795,7 +816,7 @@ func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string
 			a.Called = append(a.Called, name)
 		}
 	}
-	if err := p.chat.SendSMEGitIssueRoundAlert(ctx, l.Team, a); err != nil {
+	if err := chat.SendSMEGitIssueRoundAlert(ctx, audience, a); err != nil {
 		slog.WarnContext(ctx, "sme git issue: Chat card not posted", append([]any{"ladder", l.ID, "round", round}, errAttrs(err)...)...)
 	}
 }
@@ -1025,8 +1046,8 @@ func (p *Pager) finish(ctx context.Context, l ladder, why string) {
 		summary = strings.Join(l.Log, "; ")
 	}
 	p.note(ctx, l.CaseID, fmt.Sprintf("SME call alerts ended for %s Git issue %s: %s. %s.", issuePriority(l.Priority), l.IssueURL, why, summary))
-	if p.postsChat(l) {
-		if err := p.chat.SendSMEGitIssueEndedAlert(context.WithoutCancel(ctx), l.Team, notifications.SMEGitIssueEndedAlert{
+	if chat, audience, ok := p.chatFor(l); ok {
+		if err := chat.SendSMEGitIssueEndedAlert(context.WithoutCancel(ctx), audience, notifications.SMEGitIssueEndedAlert{
 			Repository: l.Repository, IssueNumber: l.IssueNumber, IssueURL: l.IssueURL, Priority: issuePriority(l.Priority),
 			Team: l.Team, CaseNumber: l.CaseNumber, CaseLink: p.linkOf(l.CaseID), Reason: why}); err != nil {
 			slog.WarnContext(ctx, "sme git issue: Chat card not posted", append([]any{"ladder", l.ID, "ended", true}, errAttrs(err)...)...)

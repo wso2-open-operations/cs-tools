@@ -27,9 +27,10 @@ import (
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/notifications"
 )
 
-// The "both" channel posts a Chat card to the SME team's own space for each
-// round, and one when the calls end. A closed case, or one with a solution
-// proposed, stops the calls like a closed issue.
+// The "both" channel posts a Chat card to the SME team's own room (saved on
+// the Alert Settings SME tab) for each round, and one when the calls end. A
+// closed case, or one with a solution proposed, stops the calls like a closed
+// issue.
 
 type fakeChat struct {
 	mu        sync.Mutex
@@ -57,16 +58,23 @@ func (c *fakeChat) SendSMEGitIssueEndedAlert(_ context.Context, audience string,
 
 func caseLinkFor(id string) string { return "https://csm.example/cases/" + id }
 
+// withRoom gives the test team (key "integration") chat as its saved room.
+func withRoom(p *Pager, chat *fakeChat) {
+	rooms := NewRooms()
+	rooms.Set(map[string]Room{"integration": {Chat: chat, Audience: "SME Integration room"}})
+	p.WithCaseLink(caseLinkFor).WithRooms(rooms)
+}
+
 func withChannel(saved, channel string) string {
 	return strings.Replace(saved, `"channel":"call"`, `"channel":"`+channel+`"`, 1)
 }
 
 // Scenario: channel "both" calls each level and posts one card per round to
-// the team's space, then one when the calls end, all naming the issue.
+// the team's room, then one when the calls end, all naming the issue.
 func TestChatScenario_BothPostsACardEachRoundAndAtTheEnd(t *testing.T) {
 	p, ent, call, clk := setup(t, nil)
 	chat := &fakeChat{}
-	p.WithChat(chat, caseLinkFor)
+	withRoom(p, chat)
 	ent.saved = withChannel(savedJSON, "both")
 	ent.roster("L1=l1@example.com", "L2=l2@example.com")
 	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
@@ -80,8 +88,8 @@ func TestChatScenario_BothPostsACardEachRoundAndAtTheEnd(t *testing.T) {
 		t.Fatalf("cards: %d rounds, %d ended; want 3 and 1", len(chat.rounds), len(chat.ended))
 	}
 	for _, a := range chat.audiences {
-		if a != "Integration" {
-			t.Fatalf("audience %q, want the team's own space", a)
+		if a != "SME Integration room" {
+			t.Fatalf("audience %q, want the team's own room", a)
 		}
 	}
 	first := chat.rounds[0]
@@ -102,7 +110,7 @@ func TestChatScenario_BothPostsACardEachRoundAndAtTheEnd(t *testing.T) {
 func TestChatScenario_ASkippedRoundSaysWhy(t *testing.T) {
 	p, ent, _, clk := setup(t, nil)
 	chat := &fakeChat{}
-	p.WithChat(chat, caseLinkFor)
+	withRoom(p, chat)
 	ent.saved = withChannel(savedJSON, "both")
 	ent.roster("L1=l1@example.com", "L3=l3@example.com")
 	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
@@ -129,7 +137,7 @@ func (c *failingCaller) MakeCall(context.Context, string, string) (notifications
 func TestChatScenario_TheCardNamesOnlyThoseCalled(t *testing.T) {
 	p, ent, call, clk := setup(t, nil)
 	chat := &fakeChat{}
-	p.WithChat(chat, caseLinkFor)
+	withRoom(p, chat)
 	ent.saved = withChannel(savedJSON, "both")
 	ent.roster("L1=l1@example.com,l1b@example.com")
 	ent.noNumber = map[string]bool{"l1b@example.com": true}
@@ -151,7 +159,7 @@ func TestChatScenario_NobodyWithANumberSaysWhyAndWarns(t *testing.T) {
 	logs := captureLog(t)
 	p, ent, call, clk := setup(t, nil)
 	chat := &fakeChat{}
-	p.WithChat(chat, caseLinkFor)
+	withRoom(p, chat)
 	ent.saved = withChannel(savedJSON, "both")
 	ent.roster("L1=l1@example.com", "L2=l2@example.com")
 	ent.noNumber = map[string]bool{"l1@example.com": true}
@@ -186,7 +194,7 @@ func TestChatScenario_EveryCallFailedSaysWhyAndWarns(t *testing.T) {
 	failing := &failingCaller{}
 	p.caller = failing
 	chat := &fakeChat{}
-	p.WithChat(chat, caseLinkFor)
+	withRoom(p, chat)
 	ent.saved = withChannel(savedJSON, "both")
 	ent.roster("L1=l1@example.com")
 	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
@@ -209,7 +217,7 @@ func TestChatScenario_CallAndLogPostNoCard(t *testing.T) {
 	for _, channel := range []string{"call", "log"} {
 		p, ent, _, clk := setup(t, nil)
 		chat := &fakeChat{}
-		p.WithChat(chat, caseLinkFor)
+		withRoom(p, chat)
 		ent.saved = withChannel(savedJSON, channel)
 		if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
 			t.Fatal(err)
@@ -225,7 +233,7 @@ func TestChatScenario_CallAndLogPostNoCard(t *testing.T) {
 func TestChatScenario_AFailedCardDoesNotStopTheCalls(t *testing.T) {
 	p, ent, call, clk := setup(t, nil)
 	chat := &fakeChat{err: errors.New("chat down")}
-	p.WithChat(chat, caseLinkFor)
+	withRoom(p, chat)
 	ent.saved = withChannel(savedJSON, "both")
 	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
 		t.Fatal(err)
@@ -241,7 +249,7 @@ func TestChatScenario_EndedCardSaysTheIssueWasTaken(t *testing.T) {
 	checker := &countingChecker{}
 	p, ent, _, clk := setup(t, checker)
 	chat := &fakeChat{}
-	p.WithChat(chat, caseLinkFor)
+	withRoom(p, chat)
 	ent.saved = withChannel(savedJSON, "both")
 	if err := p.HandleOpened(context.Background(), p0("Product B")); err != nil {
 		t.Fatal(err)

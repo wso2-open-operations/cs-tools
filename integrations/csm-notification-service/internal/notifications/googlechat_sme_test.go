@@ -23,7 +23,7 @@ import (
 )
 
 // The SME calls' Chat cards: one per round and one when the calls end, all in
-// one thread per issue in the SME team's own space.
+// one thread per issue in the SME team's own room.
 
 const smeThreadKey = "sme-git-issue-example-org/integration-repo-42"
 
