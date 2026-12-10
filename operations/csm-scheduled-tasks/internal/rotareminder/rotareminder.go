@@ -22,6 +22,9 @@
 //     person) and Evening windows, one email per window carrying its
 //     invitation. Runs Sunday to Thursday, so a Monday is announced on the
 //     Sunday before it.
+//   - MondayReminder: the coming Monday's windows again, on the Friday
+//     before, so a Monday is announced before the weekend as well as on the
+//     Sunday.
 //   - WeekendNotice: runs every morning from Monday to Thursday for the coming
 //     weekend. Once the weekend is fully marked (Config.Required: by default
 //     3 on LK Weekend and 1 on Americas Weekend, each day) it sends one summary
@@ -61,6 +64,7 @@ import (
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/schedule"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/teamschedule"
 )
 
@@ -167,7 +171,8 @@ type Config struct {
 	// Now returns the current time; injected so tests are deterministic.
 	Now func() time.Time
 	// Anchor returns the scheduled firing time of the run being made (its
-	// ledger period key). The rota days are counted from it, not from Now: a
+	// ledger period key), used when the run's context carries no claimed
+	// period (schedule.PeriodFromContext). The rota days are counted from it, not from Now: a
 	// failed run is retried every tick until its next period, so a retry of
 	// Thursday's run on Friday must still announce Friday, and one of
 	// Friday's weekend notice on Saturday this weekend, not the next. Nil
@@ -193,13 +198,53 @@ func WeekdayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx co
 		if err != nil || !on {
 			return err
 		}
-		day := dayOf(cfg.anchor(), cfg.Zone)
+		day := dayOf(cfg.anchor(ctx), cfg.Zone)
 		return announce(ctx, rota, email, cfg, []time.Time{NextWorkingDay(day)})
 	}
 }
 
-// anchor is the moment the run's rota days are counted from (Config.Anchor).
-func (cfg Config) anchor() time.Time {
+// MondayReminder returns the handler that emails the coming Monday's weekday
+// windows ahead of the weekend: an extra reminder on top of Sunday's, which
+// WeekdayReminder still sends. It runs on Friday, so the email reads as an
+// advance notice; its invitation is the same event as Sunday's, which then
+// arrives as an update. The weekday switch on the Rota Access card turns it on
+// and off, as it does Sunday's.
+func MondayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		if !cfg.EmailsEnabled {
+			return nil
+		}
+		cfg, on, err := withSettings(ctx, cfg, false)
+		if err != nil || !on {
+			return err
+		}
+		day := dayOf(cfg.anchor(ctx), cfg.Zone)
+		return announce(ctx, rota, email, cfg, []time.Time{ComingMonday(day)})
+	}
+}
+
+// ComingMonday is the first Monday after today: from Friday three days on.
+// From a Monday it is next week's, since this one is already under way.
+func ComingMonday(today time.Time) time.Time {
+	ahead := (int(time.Monday) - int(today.Weekday()) + 7) % 7
+	if ahead == 0 {
+		ahead = 7
+	}
+	return today.AddDate(0, 0, ahead)
+}
+
+// anchor is the moment the run's rota days are counted from: for a scheduled
+// reminder the period the engine claimed for this run, when there is one,
+// since re-deriving it from the clock (Config.Anchor) after slow earlier
+// tasks in the same tick can already give the next period and announce the
+// wrong days under this claim. A "Send now" (Manual) keeps the anchor it was
+// given (from a Saturday, the Friday before, so it is this weekend), whatever
+// period the manual task claimed. Outside the engine (run-now, a tryout) it is
+// Config.Anchor, then Now.
+func (cfg Config) anchor(ctx context.Context) time.Time {
+	if p, ok := schedule.PeriodFromContext(ctx); ok && !cfg.Manual {
+		return p
+	}
 	if cfg.Anchor != nil {
 		return cfg.Anchor()
 	}

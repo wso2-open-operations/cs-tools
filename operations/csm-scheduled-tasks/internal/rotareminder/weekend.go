@@ -165,7 +165,7 @@ func weekend(ctx context.Context, rota RotaReader, store ReminderStore, sender E
 	if err != nil || !on {
 		return err
 	}
-	sat, sun := ComingWeekend(dayOf(cfg.anchor(), cfg.Zone))
+	sat, sun := ComingWeekend(dayOf(cfg.anchor(ctx), cfg.Zone))
 	days := []time.Time{sat, sun}
 	period := sat.Format(dateLayout)
 

@@ -171,6 +171,9 @@ describe("RotaReminderSettings", () => {
     expect(screen.getByRole("checkbox", { name: "Send weekday reminders" })).toHaveAccessibleDescription(
       /one email at 09:00 IST the day before \(Sunday to Thursday; on Sunday for Monday\), with a calendar invitation unless invitations are turned off below/,
     );
+    expect(screen.getByRole("checkbox", { name: "Send weekday reminders" })).toHaveAccessibleDescription(
+      /Monday's people also get an advance notice on the Friday before, at 09:00 IST by default/,
+    );
     const weekend = screen.getByRole("checkbox", { name: "Send weekend reminders" });
     expect(weekend).toHaveAccessibleDescription(/Sent at 09:00 IST on Monday once the weekend is fully marked/);
     expect(weekend).toHaveAccessibleDescription(/On Friday at 09:00 IST a final reminder with any changes goes to everyone on the weekend, even if gaps remain/);

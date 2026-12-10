@@ -197,9 +197,18 @@ func longDay(d time.Time) string { return dayList([]time.Time{d}) }
 // asTest is cfg for "Send a test to me": everything, alerts included, goes
 // only to the person who asked, and nothing is copied or recorded.
 func asTest(cfg Config, to string) Config {
+	return AsTryout(cfg, []string{to})
+}
+
+// AsTryout is cfg run as a test sent to the addresses in to (a tryout's debug
+// list): every email, alerts and the rota admins' included, goes only there
+// with "[Test]" in its subject, invitations carry test event ids, nothing is
+// copied, and the weekend's send record is neither read nor written, so the
+// real reminders are unaffected.
+func AsTryout(cfg Config, to []string) Config {
 	cfg.Test = true
-	cfg.RedirectTo = []string{to}
+	cfg.RedirectTo = to
 	cfg.Copy, cfg.WeekendCopy, cfg.InviteCopy = nil, nil, nil
-	cfg.AlertTo, cfg.AlertCc = []string{to}, nil
+	cfg.AlertTo, cfg.AlertCc = to, nil
 	return cfg
 }
