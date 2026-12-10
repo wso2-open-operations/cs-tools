@@ -11416,7 +11416,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
-          description: The month already has generated turns; send regenerate.
+          description: >
+            The month already has generated turns (send regenerate), or the
+            rota's special rotation changed while the month was being
+            generated (generate it again).
           content:
             application/json:
               schema:
@@ -11534,8 +11537,9 @@ paths:
         stored span. A null or missing startsOn switches it off (an endsOn
         without one is a 400); with a startsOn, a null or missing endsOn keeps
         it on until switched off. Turns already set are not changed: regenerate
-        every month the span touches (a span from 2026-12-20 to 2027-01-05
-        needs December and January). Only SRE_SAAS. A lead of one of its teams
+        every coming month the old span or the new one touches (moving a span
+        from 2026-12-20..2027-01-05 to February needs December, January and
+        February; switching it off needs the months it covered). Only SRE_SAAS. A lead of one of its teams
         or an SRE rota admin, with a user token.
       operationId: setRotaSpecialRotation
       parameters:
@@ -11576,6 +11580,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: Not a rota with a special rotation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
           content:
             application/json:
               schema:
@@ -32673,6 +32683,14 @@ components:
             rest of the day. (An escalation turn only ever displaces what is in
             its own zone or overlaps it in time, so one engineer can hold turns
             in two zones on one day.)
+        emptyOtherDays:
+          type: boolean
+          description: >-
+            With a shiftCode, empties each day of the span the window is not
+            worked on (a weekend, a special rotation day) instead of skipping
+            it, in the same transaction. The roster's Clear: the days the
+            standing window is worked go back to it and the rest are emptied,
+            all or nothing.
 
     ApplyScheduleRangeResponse:
       type: object

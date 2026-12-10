@@ -289,3 +289,22 @@ func TestSetRotaSpecialRotation_KeepsTheRefusalReason(t *testing.T) {
 		}
 	}
 }
+
+// A body that is not an object would reach entity-service as "no dates" and
+// switch the span off, so it is refused here; {} still switches it off.
+func TestSetRotaSpecialRotation_RefusesABodyThatIsNotAnObject(t *testing.T) {
+	for _, body := range []string{`null`, `[]`, `"2026-12-20"`, `1`} {
+		fake := &fakeRotaGenerateClient{}
+		w := httptest.NewRecorder()
+		NewRotaGenerateHandler(fake).SetRotaSpecialRotation(w, withUser(specialRotationRequest(body)))
+		if w.Code != http.StatusBadRequest || fake.gotCode != "" {
+			t.Fatalf("%s: status %d, forwarded %q", body, w.Code, fake.gotCode)
+		}
+	}
+	fake := &fakeRotaGenerateClient{resp: []byte(`{"code":"SRE_SAAS"}`)}
+	w := httptest.NewRecorder()
+	NewRotaGenerateHandler(fake).SetRotaSpecialRotation(w, withUser(specialRotationRequest(` {} `)))
+	if w.Code != http.StatusOK || fake.gotCode != "SRE_SAAS" {
+		t.Fatalf("{}: status %d, forwarded %q", w.Code, fake.gotCode)
+	}
+}

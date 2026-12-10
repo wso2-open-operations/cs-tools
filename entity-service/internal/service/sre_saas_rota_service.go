@@ -300,10 +300,14 @@ func (s *rotaGenerateService) GenerateMonth(ctx context.Context, req domain.Gene
 	}
 
 	special := map[string]bool{}
+	// The span the month is planned against; the write is refused if it has
+	// changed by the time the write holds the rota's lock.
+	var specialStartsOn, specialEndsOn *string
 	for _, ro := range cat.Rotas {
 		if !strings.EqualFold(ro.Code, RotaSRESaaS) {
 			continue
 		}
+		specialStartsOn, specialEndsOn = ro.SpecialStartsOn, ro.SpecialEndsOn
 		for d := readFrom; !d.After(readTo); d = d.AddDate(0, 0, 1) {
 			if ro.SpecialOn(saasISO(d)) {
 				special[saasISO(d)] = true
@@ -396,6 +400,9 @@ func (s *rotaGenerateService) GenerateMonth(ctx context.Context, req domain.Gene
 		// list them under the night cover; nobody chosen clears the record.
 		RotaCode: RotaSRESaaS,
 		Month:    saasISO(monthStart),
+		// The span the plan was worked out for.
+		SpecialStartsOn: specialStartsOn,
+		SpecialEndsOn:   specialEndsOn,
 	}
 	for _, team := range teams {
 		for _, id := range crew[team] {

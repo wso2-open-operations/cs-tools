@@ -24,12 +24,15 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 )
 
 const (
@@ -389,5 +392,33 @@ func TestRotaGenerateIntegration_SetSpecialRotationWaitsForTheRotaLock(t *testin
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("SetSpecialRotation still waiting after the lock was released")
+	}
+}
+
+// A month planned against one special rotation span is refused if the stored
+// span has moved by the time the write holds the rota's lock; planned against
+// the stored span, it goes through.
+func TestRotaGenerateIntegration_RefusesAMonthPlannedForAnotherSpecialSpan(t *testing.T) {
+	repo, pool := newRotaGenerateIntegrationRepo(t)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		mustExec(t, pool, `UPDATE team_schedule_rota SET special_starts_on = NULL, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
+	})
+	mustExec(t, pool, `UPDATE team_schedule_rota SET special_starts_on = '2026-11-02'::date, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
+
+	write := RotaMonthWrite{
+		ActorEmail: "lead@example.test", Owner: RotaGeneratorOwner("SRE_SAAS"), TeamKeys: []string{genTeamKey},
+		ShiftCodes: []string{"SRE_TZ1_L1"}, From: "2026-11-01", To: "2026-11-30", RotaCode: "SRE_SAAS",
+	}
+	_, err := repo.ReplaceGeneratedMonth(ctx, write)
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) || !strings.Contains(conflict.Msg, "special rotation changed") {
+		t.Fatalf("want a ConflictError naming the special rotation, got %v", err)
+	}
+
+	starts := "2026-11-02"
+	write.SpecialStartsOn = &starts
+	if _, err := repo.ReplaceGeneratedMonth(ctx, write); err != nil {
+		t.Fatalf("month planned against the stored span: %v", err)
 	}
 }

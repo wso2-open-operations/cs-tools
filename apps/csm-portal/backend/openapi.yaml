@@ -19191,8 +19191,9 @@ paths:
         Proxied to entity-service. The body replaces the stored span. A null
         or missing startsOn switches it off (an endsOn without one is a 400);
         with a startsOn, a null or missing endsOn keeps it on until switched
-        off. Turns already set are not changed: regenerate every month the
-        span touches. Only SRE_SAAS. Entity-service decides who may: a lead of
+        off. Turns already set are not changed: regenerate every coming month
+        the old span or the new one touches (switching it off needs the months
+        it covered). Only SRE_SAAS. Entity-service decides who may: a lead of
         one of the rota's teams, or an SRE rota admin.
       operationId: setTeamScheduleRotaSpecialRotation
       parameters:
@@ -19307,7 +19308,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "409":
-          description: The month is already generated; send regenerate.
+          description: >
+            The month is already generated (send regenerate), or the special
+            rotation changed while it was being generated (generate it again).
           content:
             application/json:
               schema:

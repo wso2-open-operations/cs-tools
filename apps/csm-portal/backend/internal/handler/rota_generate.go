@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -96,6 +97,12 @@ func (h *RotaGenerateHandler) GenerateRotaMonth(w http.ResponseWriter, r *http.R
 func (h *RotaGenerateHandler) SetRotaSpecialRotation(w http.ResponseWriter, r *http.Request) {
 	body, userID, ok := readScheduleBody(w, r)
 	if !ok {
+		return
+	}
+	// A literal null would reach entity-service as "no dates" and switch the
+	// span off; only an object ({} or {"startsOn": null} included) may.
+	if b := bytes.TrimSpace(body); len(b) == 0 || b[0] != '{' {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
 	result, err := h.entity.SetRotaSpecialRotation(r.Context(), r.PathValue("code"), body)

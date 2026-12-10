@@ -1257,20 +1257,22 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     }
     // A day the standing window is worked on goes back to it; any other day
     // (a weekend, a special rotation day for a zoned window) is emptied. One
-    // code cannot say both, so a span that needs both is written a run of
-    // days at a time.
+    // code cannot say both, so a span that needs both goes as one request
+    // that empties the days the window is not worked (emptyOtherDays): the
+    // server writes the whole span in one transaction, all or nothing.
     const runs = clearRuns(shiftCode, shifts.get(shiftCode), from, to, specialDay);
     if (runs.length <= 1) {
       applyToCell(runs[0]?.code ?? shiftCode, from, to);
       return;
     }
-    void clearInRuns(picker, runs, from, to, shifts.get(shiftCode)?.label ?? shiftCode);
+    void clearSpan(picker, shiftCode, runs, from, to, shifts.get(shiftCode)?.label ?? shiftCode);
   };
 
-  /** Clear a span whose days need different writes, one run after another.
-   *  One change is recorded for the span, and its undo puts back every run. */
-  const clearInRuns = async (
+  /** Clear a span whose days need different writes, in one request. One
+   *  change is recorded for the span, and its undo puts back every run. */
+  const clearSpan = async (
     target: CellPickerTarget,
+    shiftCode: string,
     runs: ClearRun[],
     from: string,
     to: string,
@@ -1282,38 +1284,20 @@ export default function CsmTeamSchedulePage(): JSX.Element {
           for (const u of reverts) await u!();
         }
       : undefined;
-    let done = 0;
     try {
-      for (const r of runs) {
-        await applyRange.mutateAsync({
-          userId: target.userId,
-          teamKey: target.teamKey,
-          shiftCode: r.code,
-          from: r.from,
-          to: r.to,
-          note: "set from the roster",
-        });
-        done++;
-      }
+      await applyRange.mutateAsync({
+        userId: target.userId,
+        teamKey: target.teamKey,
+        shiftCode,
+        from,
+        to,
+        emptyOtherDays: true,
+        note: "set from the roster",
+      });
       recordChange(target, from, to, `cleared, back to ${baseLabel} on the days it is worked`, undo);
     } catch (err) {
-      // The runs are separate requests, so a failure part way leaves the
-      // span half cleared. Put back the runs already written, last first,
-      // so the span is cleared whole or not at all; only when that is not
-      // possible is the partial clear reported.
-      let rolledBack = done === 0;
-      if (!rolledBack && reverts.slice(0, done).every((u) => u !== undefined)) {
-        try {
-          for (let i = done - 1; i >= 0; i--) await reverts[i]!();
-          rolledBack = true;
-        } catch {
-          rolledBack = false;
-        }
-      }
-      const what = rolledBack
-        ? "That change to the rota was not saved."
-        : `The rota was cleared up to ${fmtRange(runs[0].from, runs[done - 1].to)}; the rest was not saved.`;
-      showError(notSaved(what, err), err);
+      // One transaction on the server: a refusal leaves the whole span as it was.
+      showError(notSaved("That change to the rota was not saved.", err), err);
     } finally {
       setPicker(null);
     }

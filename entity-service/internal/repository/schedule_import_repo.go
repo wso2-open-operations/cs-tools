@@ -83,7 +83,7 @@ func (r *scheduleRepository) ImportRota(ctx context.Context, w RotaImportWrite, 
 	if err := nameTheActor(ctx, tx, actorEmail); err != nil {
 		return out, err
 	}
-	if err := sameSpecialSpan(ctx, tx, w); err != nil {
+	if err := sameSpecialSpan(ctx, tx, w.RotaCode, w.SpecialStartsOn, w.SpecialEndsOn, "the file was being checked; import it again"); err != nil {
 		return out, err
 	}
 
@@ -200,24 +200,25 @@ func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplySch
 	return cut, flush(to)
 }
 
-// sameSpecialSpan refuses an import whose rota's special rotation changed
-// after the file was checked. It runs under the rota's lock, which
-// SetSpecialRotation takes too, so the span cannot change again before the
-// import commits.
-func sameSpecialSpan(ctx context.Context, tx pgx.Tx, w RotaImportWrite) error {
+// sameSpecialSpan refuses a write whose rota's special rotation changed
+// after the write was worked out (an import's file checked, a month
+// generated). It runs under the rota's lock, which SetSpecialRotation takes
+// too, so the span cannot change again before the write commits. while names
+// what was happening and what to do, for the refusal.
+func sameSpecialSpan(ctx context.Context, tx pgx.Tx, rotaCode string, startsOn, endsOn *string, while string) error {
 	var starts, ends *string
 	err := tx.QueryRow(ctx, `
 		SELECT special_starts_on::text, special_ends_on::text
-		  FROM team_schedule_rota WHERE upper(code) = upper($1)`, w.RotaCode).Scan(&starts, &ends)
+		  FROM team_schedule_rota WHERE upper(code) = upper($1)`, rotaCode).Scan(&starts, &ends)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read the special rotation: %w", err)
 	}
-	if optionalDate(starts) != optionalDate(w.SpecialStartsOn) || optionalDate(ends) != optionalDate(w.SpecialEndsOn) {
+	if optionalDate(starts) != optionalDate(startsOn) || optionalDate(ends) != optionalDate(endsOn) {
 		return &apierror.ConflictError{Msg: fmt.Sprintf(
-			"the %s special rotation changed while the file was being checked; import it again", w.RotaCode)}
+			"the %s special rotation changed while %s", rotaCode, while)}
 	}
 	return nil
 }

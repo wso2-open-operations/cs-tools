@@ -545,8 +545,12 @@ catalogue.
   generated as usual.
 - **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
   the Day and Night windows are paged as they are at a weekend.
-- Switching does not change turns already set: regenerate every month the span
-  touches.
+- Switching does not change turns already set: regenerate every coming month
+  the old span or the new one touches (moving a December-January span to
+  February needs all three; switching it off needs the months it covered).
+- **Generate month plans against the span it read.** The write carries that
+  span and is refused (409, "generate it again") if the stored span differs
+  once it holds the rota's lock, as an import is.
 - **Everything that asks "is this window worked today" agrees**: the rota
   import's overlap check (`worksOn`) and its leave cutting
   (`cutLeaveUnderAssignment`) read a special day as a weekend too, so an import
@@ -562,10 +566,11 @@ catalogue.
   same SRE roster, so a second "Day" would read as one crew.
 - **Clear in the roster is decided per day**: over a span, a day its standing
   window is worked on goes back to it and any other day (a weekend, a special
-  day for a zoned window) is emptied, written a run of days at a time. This
-  holds on every rota: a span over a weekend now empties the weekend days too,
-  where before their turns were left in place. If a run fails, the runs already
-  written are put back, so the span is cleared whole or not at all.
+  day for a zoned window) is emptied. It is one `ApplyRange` with the standing
+  window and `emptyOtherDays`, which empties the days the window is not worked
+  instead of skipping them, so the server writes the whole span in one
+  transaction, all or nothing. This holds on every rota: a span over a weekend
+  now empties the weekend days too, where before their turns were left in place.
 - **The daily worklog report is not changed**: it narrows to the weekend crew
   on Saturday and Sunday only, not on a special weekday. The special rotation
   is one rota's shape (`SRE_SAAS`), while the daily covers every team, and on a

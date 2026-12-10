@@ -544,6 +544,34 @@ export function escalationTurnOf(
 }
 
 /**
+ * A TZ1 or TZ2 turn a lead set by hand, kept on a special rotation weekday,
+ * as the Day crew turn it stands in for: the generator treats it as filling
+ * its team's Day slot for that tier (`saasClashesWithHand`), so the views
+ * count it there instead of leaving the Day slot empty. A generated row, an
+ * ordinary day or a weekend gets null: there such a row covers only its own
+ * hours.
+ */
+export function specialDayStandIn(
+  a: ScheduleAssignment,
+  shifts: Map<string, ScheduleShift>,
+  iso: string,
+  special: boolean,
+): EscalationTurn | null {
+  const dow = new Date(`${iso}T00:00:00`).getDay();
+  if (!special || dow === 0 || dow === 6 || a.source === "GENERATED") return null;
+  const sh = shifts.get(a.shiftCode);
+  const zone = a.zoneCode ?? sh?.zoneCode;
+  if (!sh || sh.family !== "SRE" || !sh.isEscalation || sh.dayScope !== "WEEKDAY" || (zone !== "TZ1" && zone !== "TZ2")) {
+    return null;
+  }
+  const day = [...shifts.values()].find(
+    (s) => s.family === "SRE" && s.isEscalation && !s.tier && s.zoneCode && s.dayScope === "WEEKEND" && !s.sharedAcrossTeams,
+  );
+  const tier = a.tier ?? sh.tier ?? "L1";
+  return day?.zoneCode ? { zoneCode: day.zoneCode, tier, weekend: true } : null;
+}
+
+/**
  * No tier on a zone's shared escalation window. That is what "works this
  * zone, is not on the escalation rota" looks like -- the zone's regular hours
  * -- so the views read it as that rather than as a turn missing its tier.

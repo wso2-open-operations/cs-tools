@@ -149,8 +149,8 @@ describe("MyWeekStrip: a special rotation day", () => {
           mine={[]}
           everyone={[
             tiered("Dana", DAY.code, "TZ1", "L1"),
-            // Set before the special rotation was switched on.
-            tiered("Jane", TZ1_L1.code, "TZ1", "L1"),
+            // Generated before the special rotation was switched on.
+            { ...tiered("Jane", TZ1_L1.code, "TZ1", "L1"), source: "GENERATED" },
           ]}
           shifts={shiftMap(TZ1, TZ1_L1, TZ2, { ...TZ3, dayScope: "ANY" }, DAY)}
           tz={TZ}
@@ -166,5 +166,30 @@ describe("MyWeekStrip: a special rotation day", () => {
     expect(dayL1).not.toHaveTextContent("Jane");
     // Jane is still shown, on her window's own card.
     expect(container.querySelector(".peekzones")?.parentElement).toHaveTextContent("Jane");
+  });
+
+  it("counts a TZ1 or TZ2 turn a lead set by hand as the Day turn it stands in for", () => {
+    const DAY = { ...TZ1_WE, isEscalation: true, label: "Day" };
+    const TZ2_L2 = { ...TZ2, isEscalation: true };
+    const { container } = render(
+      <SpecialDayContext.Provider value={(iso) => iso === "2026-09-21"}>
+        <MyWeekStrip
+          weekStart={MONDAY}
+          mine={[]}
+          everyone={[
+            { ...assignment({ name: "Kai", rotaDate: "2026-09-21", shiftCode: TZ1_L1.code, zoneCode: "TZ1" }), tier: "L1", source: "MANUAL" },
+            { ...assignment({ name: "Ravi", rotaDate: "2026-09-21", shiftCode: TZ2_L2.code, zoneCode: "TZ2" }), tier: "L2", source: "MANUAL" },
+          ]}
+          shifts={shiftMap(TZ1, TZ1_L1, TZ2_L2, { ...TZ3, dayScope: "ANY" }, DAY)}
+          tz={TZ}
+          myAbsences={[]}
+          absenceKinds={[ANNUAL_LEAVE]}
+        />
+      </SpecialDayContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Mon Sep 21 2026: show everyone on rotation/ }));
+    const dayTiers = [...container.querySelectorAll(".peekzones .pz")][0].querySelectorAll(".pzt");
+    expect(dayTiers[0]).toHaveTextContent("Kai");
+    expect(dayTiers[1]).toHaveTextContent("Ravi");
   });
 });

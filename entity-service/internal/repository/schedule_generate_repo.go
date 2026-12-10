@@ -108,6 +108,12 @@ type RotaMonthWrite struct {
 	RotaCode  string
 	Month     string
 	NightCrew []RotaNightCrewRow
+	// SpecialStartsOn / SpecialEndsOn are the rota's special rotation as the
+	// month was generated against. With RotaCode set, the write is refused
+	// (409) if the stored span differs once it holds the rota's lock: the
+	// month's turns were worked out for the old span.
+	SpecialStartsOn *string
+	SpecialEndsOn   *string
 }
 
 // RotaMonthWriteResult counts what the write did.
@@ -187,6 +193,11 @@ func (r *rotaGenerateRepository) ReplaceGeneratedMonth(ctx context.Context, w Ro
 	// here, then replaces what the first wrote.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, w.Owner); err != nil {
 		return out, fmt.Errorf("lock generated month: %w", err)
+	}
+	if w.RotaCode != "" {
+		if err := sameSpecialSpan(ctx, tx, w.RotaCode, w.SpecialStartsOn, w.SpecialEndsOn, "the month was being generated; generate it again"); err != nil {
+			return out, err
+		}
 	}
 
 	if err := nameTheActor(ctx, tx, w.ActorEmail); err != nil {

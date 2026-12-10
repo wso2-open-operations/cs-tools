@@ -2033,10 +2033,16 @@ func applyRangeTx(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeR
 	}
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
 		weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday || special.covers(d)
+		// A day the window is not worked on is skipped -- or, for the
+		// roster's Clear (EmptyOtherDays), emptied like a clear of the day.
+		dayDisplace, dayClearing := displace, clearing
 		if (scope == "WEEKDAY" && weekend) || (scope == "WEEKEND" && !weekend) {
-			out.Skipped++
-			out.SkippedDates = append(out.SkippedDates, d.Format("2006-01-02"))
-			continue
+			if !req.EmptyOtherDays {
+				out.Skipped++
+				out.SkippedDates = append(out.SkippedDates, d.Format("2006-01-02"))
+				continue
+			}
+			dayDisplace, dayClearing = "day", true
 		}
 		iso := d.Format("2006-01-02")
 
@@ -2049,7 +2055,7 @@ func applyRangeTx(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeR
 		// Refused before anything of the day is touched, though the rollback
 		// would undo it anyway: the whole span is one transaction, so a clash
 		// on its last day leaves its first days as they were too.
-		if holdsTier {
+		if holdsTier && !dayClearing {
 			if err := tierHolderConflict(ctx, tx, *zoneID, slotZoneCode, slotTier, iso,
 				req.UserID, req.TeamKey, sharedAcrossTeams); err != nil {
 				return out, err
@@ -2089,7 +2095,7 @@ func applyRangeTx(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeR
 			                     ($2::date::timestamp + make_interval(mins => n.start_minute)) AT TIME ZONE n.authoring_time_zone,
 			                     ($2::date::timestamp + make_interval(mins => n.end_minute))   AT TIME ZONE n.authoring_time_zone,
 			                     '[)')))))`,
-			req.UserID, iso, req.TeamKey, displace, zoneID, req.ShiftCode)
+			req.UserID, iso, req.TeamKey, dayDisplace, zoneID, req.ShiftCode)
 		if err != nil {
 			return out, fmt.Errorf("read displaced assignments: %w", err)
 		}
@@ -2112,7 +2118,7 @@ func applyRangeTx(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeR
 			}
 		}
 
-		if clearing {
+		if dayClearing {
 			// A day that held nothing is not a day that was changed, so it
 			// does not count towards what the caller is told was applied.
 			out.Applied += len(displaced)

@@ -72,8 +72,8 @@ export default function SpecialRotationDialog({ open, onClose, rota, shifts }: S
           {crews
             ? `${crews.day.name} (${crews.day.from}–${crews.day.to}) and ${crews.night.name} (${crews.night.from}–${crews.night.to})`
             : "the weekend's Day and Night crews"}{" "}
-          instead of TZ1, TZ2 and TZ3. Turns already on the roster are not changed: regenerate every month the
-          span covers afterwards.
+          instead of TZ1, TZ2 and TZ3. Turns already on the roster are not changed: afterwards, regenerate every
+          coming month the old span or the new one covers.
         </Typography>
         <Alert severity={on ? "warning" : "info"} sx={{ mb: 2 }}>
           {on

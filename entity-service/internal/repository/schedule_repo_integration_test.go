@@ -892,6 +892,43 @@ func TestScheduleIntegration_ApplyRangeSkipsDaysTheWindowIsNotWorkedOn(t *testin
 	}
 }
 
+// The roster's Clear over a span: the weekdays go back to the weekday window
+// and the weekend days, which it is not worked on, are emptied, in the same
+// transaction (EmptyOtherDays), rather than skipped and left as they were.
+func TestScheduleIntegration_ApplyRangeEmptiesTheDaysTheWindowIsNotWorkedOn(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	weekday := shiftWithScope(t, pool, "CRE", "WEEKDAY")
+	weekend := shiftWithScope(t, pool, "CRE", "WEEKEND")
+	if _, err := repo.ApplyRange(ctx, domain.ApplyScheduleRangeRequest{
+		UserID: schedMemberID, TeamKey: schedTeamKey, ShiftCode: weekend, From: "2026-09-26", To: "2026-09-27",
+	}, schedLeadEmail); err != nil {
+		t.Fatalf("weekend turns: %v", err)
+	}
+
+	res, err := repo.ApplyRange(ctx, domain.ApplyScheduleRangeRequest{
+		UserID: schedMemberID, TeamKey: schedTeamKey, ShiftCode: weekday,
+		From: schedMonday, To: "2026-09-27", EmptyOtherDays: true,
+	}, schedLeadEmail)
+	if err != nil {
+		t.Fatalf("ApplyRange: %v", err)
+	}
+	if res.Skipped != 0 || res.Applied != 7 {
+		t.Fatalf("applied %d, skipped %d; want 5 weekdays set and 2 weekend days emptied, none skipped", res.Applied, res.Skipped)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM team_schedule_assignment WHERE user_id = $1::uuid AND rota_date BETWEEN '2026-09-26' AND '2026-09-27'`,
+		schedMemberID); n != 0 {
+		t.Fatalf("%d rows left on the weekend, want it emptied", n)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM team_schedule_assignment a JOIN team_schedule_shift s ON s.id = a.shift_id
+		  WHERE a.user_id = $1::uuid AND a.rota_date BETWEEN $2::date AND '2026-09-25' AND s.code = $3`,
+		schedMemberID, schedMonday, weekday); n != 5 {
+		t.Fatalf("%d weekday rows on the window, want 5", n)
+	}
+}
+
 // Every day is one slot per person, so applying over a day that already holds
 // something replaces it -- and the replaced row is recorded before it goes,
 // or the history would show a row appearing from nowhere.

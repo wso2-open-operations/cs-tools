@@ -892,3 +892,39 @@ func TestScheduleRota_SpecialOn(t *testing.T) {
 		t.Error("open-ended span ended")
 	}
 }
+
+// The write carries the span the month was planned against, so the
+// repository can refuse it if the span changed before it took the rota's
+// lock; with no span on, it carries none.
+func TestGenerateMonth_CarriesTheSpecialRotationItWasPlannedFor(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		starts, ends *string
+	}{
+		{"on", importStr("2026-11-04"), importStr("2026-11-06")},
+		{"on with no end", importStr("2026-11-04"), nil},
+		{"off", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}}
+			writer := &fakeRotaWriter{}
+			svc := newTestRotaService(repo, writer, saasTestNow)
+			repo.catalogue.Rotas = append(repo.catalogue.Rotas,
+				domain.ScheduleRota{Code: "SRE_SAAS", Family: "SRE", SpecialStartsOn: tc.starts, SpecialEndsOn: tc.ends})
+			if _, err := svc.GenerateMonth(leadCtx("apollo.lead@example.com"), generateReq("2026-11")); err != nil {
+				t.Fatal(err)
+			}
+			got := writer.got
+			if got.RotaCode != RotaSRESaaS || optionalStr(got.SpecialStartsOn) != optionalStr(tc.starts) || optionalStr(got.SpecialEndsOn) != optionalStr(tc.ends) {
+				t.Fatalf("write carried %s %q..%q, want %q..%q", got.RotaCode, optionalStr(got.SpecialStartsOn), optionalStr(got.SpecialEndsOn), optionalStr(tc.starts), optionalStr(tc.ends))
+			}
+		})
+	}
+}
+
+func optionalStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

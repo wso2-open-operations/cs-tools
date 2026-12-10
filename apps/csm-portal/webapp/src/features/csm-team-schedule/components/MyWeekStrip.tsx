@@ -28,6 +28,7 @@ import {
   addDays,
   escalationGrid,
   escalationTurnOf,
+  specialDayStandIn,
   groupBy,
   initialsOf,
   isPeerRotation,
@@ -319,9 +320,11 @@ function PeekRows({
       }
     }
     // Only a turn whose window is worked on this kind of day fills the grid:
-    // a weekday turn kept on a special rotation day (set before it was
-    // switched on) sits in TZ1's zone too, and would otherwise be counted as
-    // the Day crew. It gets its own card below instead.
+    // a weekday turn the generator left on a special rotation day (set before
+    // it was switched on) sits in TZ1's zone too, and would otherwise be
+    // counted as the Day crew. It gets its own card below instead. A TZ1 or
+    // TZ2 turn a lead set by hand is the exception: the generator counts it as
+    // its team's Day turn for that tier, so it fills the Day slot here too.
     const day = new Date(`${iso}T00:00:00`).getDay();
     const crewDay = day === 0 || day === 6 || specialDay(iso);
     const workedToday = (code: string): boolean => {
@@ -330,7 +333,9 @@ function PeekRows({
     };
     const others: ScheduleAssignment[] = [];
     for (const r of rows) {
-      const turn = workedToday(r.shiftCode) ? escalationTurnOf(r, shifts) : undefined;
+      const turn = workedToday(r.shiftCode)
+        ? escalationTurnOf(r, shifts)
+        : specialDayStandIn(r, shifts, iso, specialDay(iso));
       const g = turn ? byTurn.get(`esc:${turn.zoneCode}|${turn.tier}`) : undefined;
       if (g) g.list.push(r);
       else others.push(r);
