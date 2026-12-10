@@ -43,9 +43,11 @@ const testIncidentID = "11111111-1111-1111-1111-111111111111"
 // exercising that against a map keeps these tests about the ladder's behaviour
 // rather than about go-redis.
 type memStore struct {
-	states   map[string]LadderState
-	wakes    map[string]time.Time
-	failSave bool
+	// smeClosedErr makes SMEClosedThrough fail.
+	smeClosedErr error
+	states       map[string]LadderState
+	wakes        map[string]time.Time
+	failSave     bool
 	// failAddWakeAfter makes AddWake start failing once it has written this
 	// many entries, leaving a ladder part-seeded the way a Redis blip would.
 	// Zero never fails.
@@ -67,6 +69,56 @@ type memStore struct {
 	// time; smeClosed is the latest press an assignment closed, per incident.
 	smePages  map[string]time.Time
 	smeClosed map[string]time.Time
+	// ladderLocks holds each locked ladder's token and when it lapses,
+	// under lockMu.
+	ladderLocks map[string]heldLadderLock
+}
+
+type heldLadderLock struct {
+	token string
+	until time.Time
+}
+
+func (m *memStore) LockLadder(_ context.Context, key, token string, ttl time.Duration) (bool, error) {
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	if m.ladderLocks == nil {
+		m.ladderLocks = map[string]heldLadderLock{}
+	}
+	if held, ok := m.ladderLocks[key]; ok && time.Now().Before(held.until) {
+		return false, nil
+	}
+	m.ladderLocks[key] = heldLadderLock{token: token, until: time.Now().Add(ttl)}
+	return true, nil
+}
+
+func (m *memStore) UnlockLadder(_ context.Context, key, token string) error {
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	if m.ladderLocks[key].token == token {
+		delete(m.ladderLocks, key)
+	}
+	return nil
+}
+
+func (m *memStore) DeleteIfUnchanged(_ context.Context, key string, st LadderState) (bool, error) {
+	cur, ok := m.states[key]
+	if !ok {
+		return false, nil
+	}
+	a, err := json.Marshal(cur)
+	if err != nil {
+		return false, err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return false, err
+	}
+	if string(a) != string(b) {
+		return false, nil
+	}
+	delete(m.states, key)
+	return true, nil
 }
 
 func (m *memStore) ClaimCall(_ context.Context, member string, _ time.Duration) (bool, error) {
@@ -195,6 +247,17 @@ func (m *memStore) CloseSMEPage(_ context.Context, incidentID, team string) erro
 	return nil
 }
 
+func (m *memStore) SMEPagesThrough(_ context.Context, incidentID string, at time.Time) ([]string, error) {
+	var teams []string
+	for k, raised := range m.smePages {
+		if strings.HasPrefix(k, incidentID+"|") && !raised.After(at) {
+			teams = append(teams, strings.TrimPrefix(k, incidentID+"|"))
+		}
+	}
+	sort.Strings(teams)
+	return teams, nil
+}
+
 func (m *memStore) CloseSMEPages(_ context.Context, incidentID string, answeredAt time.Time) ([]string, error) {
 	if m.smeClosed == nil {
 		m.smeClosed = map[string]time.Time{}
@@ -214,6 +277,9 @@ func (m *memStore) CloseSMEPages(_ context.Context, incidentID string, answeredA
 }
 
 func (m *memStore) SMEClosedThrough(_ context.Context, incidentID string) (time.Time, error) {
+	if m.smeClosedErr != nil {
+		return time.Time{}, m.smeClosedErr
+	}
 	return m.smeClosed[incidentID], nil
 }
 

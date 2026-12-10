@@ -255,6 +255,9 @@ type Dispatcher struct {
 	// caseGitIssues calls the SME leads for case.github_issue_opened; set via
 	// WithCaseGitIssuePager, nil means the event is logged and acknowledged.
 	caseGitIssues caseGitIssuePager
+	// gitIssueStops and mailStops act on paging.stop_requested (call_stop.go).
+	gitIssueStops gitIssueStopper
+	mailStops     mailRuleStopper
 
 	// specialOps is the SME page for incident.special_ops_alert; see
 	// DeferSpecialOpsPage.
@@ -1282,6 +1285,8 @@ func (d *Dispatcher) dispatchByType(ctx context.Context, record eventbus.Record,
 		return d.handleMailAlert(ctx, env.Payload)
 	case events.TypeCaseGitHubIssueOpened:
 		return d.handleCaseGitIssueOpened(ctx, env.Payload)
+	case events.TypePagingStopRequested:
+		return d.handlePagingStop(ctx, env.Payload)
 	case events.TypeIncidentSpecialOpsAlert:
 		return d.handleSpecialOpsAlert(ctx, env.EntityID, env.Payload)
 	case events.TypeSLATierReached:

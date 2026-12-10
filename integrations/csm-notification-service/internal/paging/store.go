@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -391,6 +392,45 @@ func (s *Store) Delete(ctx context.Context, incidentID string) error {
 	return s.rdb.Del(ctx, s.stateKey(incidentID)).Err()
 }
 
+// ladderLockKey is the SME ladder lock of key: a key of its own (one key per
+// call, as a sharded Redis needs), never one a ladder's state could take.
+func (s *Store) ladderLockKey(key string) string {
+	return strings.TrimSuffix(s.state, "state:") + "ladder-lock:" + key
+}
+
+// LockLadder takes key's ladder lock for ttl under token, and reports
+// whether it got it.
+func (s *Store) LockLadder(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+	return s.rdb.SetNX(ctx, s.ladderLockKey(key), token, ttl).Result()
+}
+
+// UnlockLadder releases the lock taken with token; one that lapsed and was
+// taken by another holder is left alone (unlockScript).
+func (s *Store) UnlockLadder(ctx context.Context, key, token string) error {
+	return unlockScript.Run(ctx, s.rdb, []string{s.ladderLockKey(key)}, token).Err()
+}
+
+// deleteIfScript deletes the key only while it holds exactly ARGV[1].
+var deleteIfScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+
+// DeleteIfUnchanged deletes the ladder only while its stored state is
+// exactly st, encoded as Save encodes it, and reports whether it did. Meant
+// for a state this process has just saved: a replacement saved since (or a
+// stop that marked it cancelled) differs, and is kept.
+func (s *Store) DeleteIfUnchanged(ctx context.Context, key string, st LadderState) (bool, error) {
+	body, err := json.Marshal(st)
+	if err != nil {
+		return false, fmt.Errorf("escalation: encode ladder state: %w", err)
+	}
+	n, err := deleteIfScript.Run(ctx, s.rdb, []string{s.stateKey(key)}, string(body)).Int()
+	return n == 1, err
+}
+
 // AddWake schedules call index at the given time.
 func (s *Store) AddWake(ctx context.Context, member string, at time.Time) error {
 	return s.rdb.ZAdd(ctx, s.wake, redis.Z{Score: float64(at.Unix()), Member: member}).Err()
@@ -545,6 +585,32 @@ func (s *Store) CloseSMEPage(ctx context.Context, incidentID, team string) error
 	return s.rdb.SRem(ctx, smeOpenPrefix+incidentID, team).Err()
 }
 
+// SMEPagesThrough lists the SME teams whose pages on the incident are open
+// and were raised at or before at. It changes nothing, so a stop can cancel
+// their ladders before CloseSMEPages forgets them.
+func (s *Store) SMEPagesThrough(ctx context.Context, incidentID string, at time.Time) ([]string, error) {
+	teams, err := s.rdb.SMembers(ctx, smeOpenPrefix+incidentID).Result()
+	if err != nil {
+		return nil, err
+	}
+	var open []string
+	for _, team := range teams {
+		raw, err := s.rdb.Get(ctx, smePageKey(incidentID, team)).Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if raised, perr := time.Parse(time.RFC3339Nano, raw); perr == nil && raised.After(at) {
+			continue
+		}
+		open = append(open, team)
+	}
+	sort.Strings(open)
+	return open, nil
+}
+
 // CloseSMEPages records an assignment made at answeredAt: the SME pages on
 // the incident raised at or before it are answered. It closes those open now,
 // keeping any raised after it (an escalation after this assignment), and
@@ -583,7 +649,7 @@ func (s *Store) CloseSMEPages(ctx context.Context, incidentID string, answeredAt
 		answered = append(answered, team)
 	}
 	if !latest.IsZero() {
-		if err := s.rdb.Set(ctx, smeClosedPrefix+incidentID, latest.UTC().Format(time.RFC3339Nano), smeClosedTTL).Err(); err != nil {
+		if err := s.setClosedThrough(ctx, incidentID, latest); err != nil {
 			return nil, err
 		}
 	}
@@ -602,6 +668,37 @@ func (s *Store) CloseSMEPages(ctx context.Context, incidentID string, answeredAt
 		}
 	}
 	return answered, nil
+}
+
+// smeClosedLayout writes the watermark with all nine fraction digits, so two
+// values compare as strings in setClosedLaterScript. RFC3339Nano still reads it.
+const smeClosedLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
+// setClosedLaterScript writes the SME closed watermark only when it is later
+// than the stored one, in one step: an assignment (incident topic) and a
+// manual stop (main topic) can close pages at the same moment, and a plain
+// read-then-write could move it back, letting a ladder the later one answered
+// ring (smeAlreadyClosed reads it before each SME call). A value an earlier
+// build wrote in RFC3339Nano (trailing zeros dropped) is padded to nine
+// digits first; one that does not read is replaced, as SMEClosedThrough
+// treats it as absent. One key.
+var setClosedLaterScript = redis.NewScript(`
+local cur = redis.call('GET', KEYS[1])
+if cur then
+  local base, frac = string.match(cur, '^(%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d)%.?(%d*)Z$')
+  if base and (base .. '.' .. string.sub(frac .. '000000000', 1, 9) .. 'Z') >= ARGV[1] then
+    return 0
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return 1
+`)
+
+// setClosedThrough moves the incident's SME closed watermark forward to at,
+// never back.
+func (s *Store) setClosedThrough(ctx context.Context, incidentID string, at time.Time) error {
+	return setClosedLaterScript.Run(ctx, s.rdb, []string{smeClosedPrefix + incidentID},
+		at.UTC().Format(smeClosedLayout), smeClosedTTL.Milliseconds()).Err()
 }
 
 // SMEClosedThrough is the time through which the incident's SME alerts have

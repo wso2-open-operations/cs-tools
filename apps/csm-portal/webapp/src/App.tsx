@@ -76,6 +76,7 @@ import DashboardWidgetPreviewPage from "@features/csm-dashboard/pages/DashboardW
 import CsmCasesPage from "@features/csm-cases/pages/CsmCasesPage";
 import CsmCaseCreatePage from "@features/csm-cases/pages/CsmCaseCreatePage";
 import OperationsPage from "@features/csm-operations/pages/OperationsPage";
+import StopCallAlertsPage from "@features/csm-operations/pages/StopCallAlertsPage";
 import CreateServiceRequestPage from "@features/csm-operations/pages/CreateServiceRequestPage";
 import CreateChangeRequestPage from "@features/csm-operations/pages/CreateChangeRequestPage";
 import CreateIncidentPage from "@features/csm-operations/pages/CreateIncidentPage";
@@ -582,6 +583,9 @@ export default function App(): JSX.Element {
                       }
                     />
                     <Route path=":tab" element={<OperationsPage />} />
+                    {/* Reached from the "Stop calls" links in Google Chat
+                        cards; deliberately in no menu. */}
+                    <Route path="call-alerts/stop" element={<StopCallAlertsPage />} />
                     <Route
                       path="service-requests/new"
                       element={

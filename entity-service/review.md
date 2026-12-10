@@ -189,4 +189,7 @@ failure class turns up during review that isn't on this list, add it here in the
       and the two could deadlock, failing the Status delivery.
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.
+- [ ] An OpenAPI value that contains `: ` (most often a `description`) is quoted: an unquoted
+      `description: Bad request: an unknown target type...` made the whole spec unparseable, and the
+      OpenAPI spec check failed on two PRs although the precommit check's Redocly step passed.
 - [ ] A new invitation-validator rejection goes through `reject` so it logs a reason code: a refused invitation was untraceable until someone dug through several systems to find the inviter's account had no domain list.

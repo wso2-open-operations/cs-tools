@@ -279,9 +279,99 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 - **Config** (`config.go`): a JSON file keyed by the mail rule's `name` — `{"rules": {"<name>": {"levelWait": "3m", "levels": [{"name": "R1", "emails": [...]}, ...]}}}`. **Emails, not phone numbers**: a person's number lives in entity-service. Strict decode (an unknown key — including `phones` — is refused, so a misspelt field cannot drop a level), emails lower-cased and de-duplicated per level, unique level names (default `R<n>`), `levelWait` 10s–1h, default 3m. A rule with no entry is ignored.
 - **Flow** (`engine.go`): `HandleAlert` schedules level 1 for now; `RunTicker` (`MAIL_ESCALATION_TICK_INTERVAL`, default 5s) **leases** each due step, **schedules the next level first**, resolves the level's numbers, calls everyone, and only then removes the step. A worker that stops mid-level leaves the step stored, and it is placed again when the lease (2 minutes) runs out: **at-least-once, so a person may be called twice, never zero times** (a single-level ladder has no next level to cover for a lost one). A failed call or an unreachable number lookup is logged and counts as finished, so a broken dependency cannot repeat a level for ever. No acknowledgement: every level is called.
 - **Numbers** (`numbersFor`): resolved **when the level fires**, not at config load, so a number someone just changed is used — one `DialNumbers` request per level (their CSM profile number, else the paging-only one; no Asgardeo fallback). Up to 3 attempts, 1s apart, then the level's calls are skipped and the ladder carries on. Someone with no number, or one that is not E.164, is counted (`noNumber` in the log) and skipped.
-- **State** (`store.go`): one sorted set `mailpage:wake` whose member is a self-contained step (alert id, rule, subject, level), plus `mailpage:started:<dedupeKey>` so a redelivered event starts no second ladder. Every Redis call touches one key, because a sharded Redis rejects a call across slots (CROSSSLOT). A step is leased with a one-key Lua script that moves its score to the lease expiry (so of two replicas racing, the second sees a future score) and removed with `ZREM` once done.
+- **State** (`store.go`): one sorted set `mailpage:wake` whose member is a self-contained step (alert id, rule, subject, level), plus `mailpage:started:<dedupeKey>` so a redelivered event starts no second ladder, and `mailpage:start:<dedupeKey>`, the ladder's start, for a manual stop (see "Stopping calls by hand"). Every Redis call touches one key, because a sharded Redis rejects a call across slots (CROSSSLOT). A step is leased with a one-key Lua script that moves its score to the lease expiry (so of two replicas racing, the second sees a future score) and removed with `ZREM` once done.
 - **Wiring**: `dispatch.WithMailAlertPaging`, `events.TypeMailAlertReceived` (+ `MailAlertReceivedPayload`, mirroring the mail service's `poller.Payload`). Honours `CALL_SENDING_ENABLED` (false logs each call instead of placing it).
 - **Logs** carry rule and level names and counts, never emails or phone numbers. The spoken subject is email-supplied text: control characters dropped, cut at 100 runes; the Twilio client builds the TwiML with `encoding/xml`, so it cannot inject markup.
+
+### Stopping calls by hand (`paging.stop_requested`)
+
+entity-service's `POST /call-alert-stops` (the portal admin, the CRE/SRE/SME rota admins and the CRE
+and CS heads; see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
+target: `{targetType: case|incident|git_issue|mail_alert, targetId, reason, requestedBy (a name, never
+an email), requestedAt}`. Decoded strictly (`events.Validate`: a known type, `entityId == targetId`,
+RFC 3339 `requestedAt`; entity-service sends it with its fraction of a second, an older one in whole
+seconds), so **deploy this service before the entity-service that publishes it**. A chain started after
+the stop's cutoff is newer than it and keeps running. Every target reads the cutoff through
+`events.PagingStopRequestedPayload.Cutoff`: the time as sent when it has a fraction, else the last
+nanosecond of its second (the format is read from the text), and compares with it exactly.
+Only what is running stops; nothing is remembered past it, so a later event starts a new chain.
+
+- **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
+  SRE) reads the main topic in its own group, finds its chain under the id and stops it with the cancel
+  reason `Stopped manually by <name>: <reason>` (reason one line, cut at 300 runes; a name that is
+  empty or holds `@` becomes "someone"). A chain of the other kind under that id is left running. An
+  incident stop also closes the incident's SME pages raised up to the cutoff (`closeSMEPages`, which
+  now takes the reason): it stops each listed page's ladder first (`Store.SMEPagesThrough`, read-only)
+  and only then closes the pages, so a ladder whose stop failed is still found by the retry. Each
+  SME call also re-reads the incident's closed watermark first (`smeAlreadyClosed` in `processDue`;
+  an assignment writes it too): a ladder whose press is at or before it stops with `cancelSMEClosed`
+  ("SME page closed") instead of calling, which catches a ladder no stop pass could find (created
+  after both passes, its page lost by a failed pass, or its page expired after 24 hours). A watermark
+  that cannot be read holds the call to the next tick; a card still owed for a call already placed
+  posts regardless. A newer press for a team whose ladder is still stored but already covered by the
+  watermark (or cancelled) retires that ladder, with its summary, and gets its own
+  (`replaceAnsweredSMELadder` in `startSMELadder`); only the same live press reuses the stored one,
+  since the covered ladder's next call would delete it and leave the new page open with nobody called.
+  The old ladder's key and wake members are the new one's, so a stop of it still under way (a tick,
+  a manual stop) would take the new ladder's state and calls: the replacement and every SME ladder
+  stop hold the ladder's lock (`sme_ladder_lock.go`, one key `ladder-lock:<key>`, 2 minutes), and a
+  stop works only on the chain it read (`stopSMELadder`). A press or stop waits up to the lock's
+  lapse, then fails and is retried; a tick does not wait (the next tick retries). A finished SME
+  ladder is deleted only while it is still the state just saved (`DeleteIfUnchanged`).
+  The watermark only moves forward (`setClosedLaterScript`, one key, nine fraction
+  digits compared as strings; a value an earlier build wrote is padded first), so an assignment and a
+  stop closing pages at once cannot move it back. The stopped card says "Stopped manually" with the reason
+  (`stoppedWording`), and the case or incident note carries it.
+- **git_issue** (`smegitissue.Pager.Stop`, through `dispatch.WithGitIssueStops`): sets
+  `{smegi}:stop:<id>` (only while the schedule exists and was made at or before the cutoff: the
+  schedule's `scheduledOn`, 19-digit Unix nanoseconds compared as strings in the same Lua step, so a
+  stop delivered late never ends a schedule made after it; a schedule with none, from an earlier
+  build, is marked; one-key Lua, `stateTTL`); `step` reads it after
+  adopting a case and ends the calls through `finish` (which reads and deletes the marker with the
+  schedule in one step, so a stop made while the last round rang still gives its reason), so the case
+  gets its summary with the reason. A mark that cannot be read holds the step back until the lease
+  lapses, rather than ringing past an accepted stop. A stop takes effect at the next step: within
+  `observe.checkEvery` when the stop check is on, else at the next round time; no round rings after it.
+- **mail_alert** (`mailpaging.Engine.StopRule`, through `dispatch.WithMailRuleStops`): marks the rule
+  stopped (`mailpage:stopped:<rule>` = the cutoff in Unix nanoseconds, written by a one-key Lua step
+  only when newer than the stored mark, so a retried older stop never moves it back; `stoppedTTL` 2
+  hours, past the longest level wait plus the lease; a mark in seconds or milliseconds from an earlier
+  build still reads, seconds as the end of their second) and removes
+  every pending step of the rule whose ladder started at or before the cutoff. The start is kept
+  beside the step, not in it: `HandleAlert` fixes it once per dedupe key before scheduling level 1
+  (`Store.FirstStart`, `mailpage:start:<key>`, SET NX, 7 days, Unix nanoseconds; `receivedAt`, else
+  now), and the stop
+  reads it (`Store.StartOf`). The step itself is exactly the member main's build writes, so an older and
+  a newer replica sharing Redis during a rollout schedule one member per level, not two
+  (`TestStep_MemberIsTheSameAsBeforeTheStop`). A step with no recorded start (scheduled by an older
+  build) counts as started before the stop. A start that cannot be read fails the stop (retried) but
+  lets a due level call. A level in flight checks the mark before scheduling the next one, and the next
+  one checks it again when it comes due. An alert after the stop starts a new ladder.
+  csm-mail-paging-service still sends `receivedAt` in whole seconds, so an alert in the stop's own
+  second counts as before it until that producer sends fractions.
+- The dispatcher acknowledges case and incident stops (the engines handle them) and a stop for a flow
+  that is off here. A stopper error is returned and retried.
+- **Chat "Stop calls" links**: `PortalLinks.StopLink(type, id)` =
+  `<CSM_PORTAL_WEB_BASE_URL>/operations/call-alerts/stop?id=<id>&type=<type>`, on the rung card and
+  rung reply (`EscalationAlert.StopURL`), the SME incident card (`StopLink`, a button) and the SME Git
+  issue round card (`Pager.WithStopLink`). A link, because a webhook card cannot carry an action; the
+  portal checks who may stop. Mail alerts post no card, so their stop is reached from the portal only.
+- **Logs** never carry the reason, the name or an email: `loggedReason` / `loggedWhy` log only the
+  "Stopped manually" prefix.
+- Tests: `paging/manual_stop_test.go`, `smegitissue/pager_manual_stop_test.go`,
+  `mailpaging/manual_stop_test.go`, `dispatch/call_stop_test.go`, `events/paging_stop_test.go`,
+  `notifications/stop_calls_link_test.go`; failures, retries, repeats and missing links in
+  `paging/manual_stop_more_test.go`, `paging/manual_stop_links_test.go`,
+  `paging/sme_closed_watermark_test.go`, `paging/sme_closed_store_test.go`,
+  `paging/sme_ladder_lock_test.go`,
+  `mailpaging/manual_stop_cutoff_test.go`,
+  `smegitissue/pager_manual_stop_cutoff_test.go`, `events/paging_stop_cutoff_test.go`,
+  `mailpaging/manual_stop_errors_test.go`, `smegitissue/pager_manual_stop_more_test.go`,
+  `dispatch/call_stop_more_test.go`, `events/paging_stop_more_test.go`,
+  `notifications/stop_calls_link_more_test.go`.
+- **Known gap**: if `RemoveWakes` fails after the chain was marked cancelled, the retry finds
+  `Cancelled` set and skips the stopped reply, so the room never sees it (the stop itself still
+  completes). `TestManualStop_RemoveWakesAndDeleteErrorsAreReturned` leaves that reply count unpinned.
 
 ### Adding a new event type
 

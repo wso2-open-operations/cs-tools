@@ -17658,6 +17658,119 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /call-alert-stops/permission:
+    get:
+      summary: Whether the caller may stop a running call chain by hand.
+      operationId: getCallAlertStopPermission
+      description: >
+        True for a CRE, SRE or SME rota admin, the portal admin, the CRE head and the CS head (no
+        team lead). The portal shows "Stop call alerts"
+        only when it is true.
+      responses:
+        "200":
+          description: The caller's permission.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [canStop]
+                properties:
+                  canStop:
+                    type: boolean
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: The caller has no portal access.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /call-alert-stops:
+    post:
+      summary: Stop one running call chain by hand.
+      operationId: stopCallAlerts
+      description: >
+        Records the stop with its reason and sends it to the notification service, which ends the
+        chain that is running now: a case's CRE and SRE calls, an incident's calls and its SME pages,
+        an SME Git issue's calls, or an alert email rule's ladders. Only the running chain stops; a
+        later event starts a new one as usual. Any signed-in portal user reaches entity-service,
+        which decides who may stop (a rota admin may hold only the view role); 403 for a caller who
+        may not stop calls, 503 when the stop could not be sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetType, targetId, reason]
+              properties:
+                targetType:
+                  type: string
+                  enum: [case, incident, git_issue, mail_alert]
+                targetId:
+                  type: string
+                  description: The case or incident id (UUID), owner/repo#number for a Git issue, or the alert email rule's name.
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 500
+      responses:
+        "202":
+          description: The stop is recorded and sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  targetType:
+                    type: string
+                  targetId:
+                    type: string
+                  reason:
+                    type: string
+                  requestedOn:
+                    type: string
+                    format: date-time
+                  status:
+                    type: string
+                    enum: [sent]
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The stop could not be sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /team-schedule/paging-contacts/{userId}/test:
     post:
       summary: Place a test call to the number Case Alerts dials for a person.

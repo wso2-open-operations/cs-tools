@@ -162,6 +162,7 @@ import { scrollToFragmentWithRetry } from "@features/csm-cases/utils/permalinkSc
 import CaseMetaBand from "@features/csm-cases/components/CaseMetaBand";
 import RefreshButton from "@components/RefreshButton";
 import ExportPdfButton from "@components/ExportPdfButton";
+import StopCallAlertsButton from "@features/csm-operations/components/StopCallAlertsButton";
 import {
   AttachmentsWidget,
   CustomerContextWidget,
@@ -2576,23 +2577,26 @@ export default function CsmCaseDetailPage(): JSX.Element {
         >
           Back
         </Button>
-        {canWrite && (
-          <ExportPdfButton
-            onExport={handleExportCasePdf}
-            disabled={
-              isCommentsLoading ||
-              isActivityLoading ||
-              isAttachmentsLoading ||
-              isFeedbackLoading ||
-              isChatLoading ||
-              isCommentsError ||
-              isActivityError ||
-              isAttachmentsError ||
-              isFeedbackError ||
-              isChatError
-            }
-          />
-        )}
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <StopCallAlertsButton key={c.id} targetType="case" targetId={c.id} noun="case" />
+          {canWrite && (
+            <ExportPdfButton
+              onExport={handleExportCasePdf}
+              disabled={
+                isCommentsLoading ||
+                isActivityLoading ||
+                isAttachmentsLoading ||
+                isFeedbackLoading ||
+                isChatLoading ||
+                isCommentsError ||
+                isActivityError ||
+                isAttachmentsError ||
+                isFeedbackError ||
+                isChatError
+              }
+            />
+          )}
+        </Box>
       </Box>
 
       <Box

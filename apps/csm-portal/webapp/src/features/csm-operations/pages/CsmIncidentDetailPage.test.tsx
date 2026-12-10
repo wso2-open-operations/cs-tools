@@ -50,6 +50,22 @@ vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ get: vi.fn(), patch: vi.fn() }),
 }));
 
+// The header's "Stop call alerts" button reads the caller's permission over the
+// backend; it has its own tests (StopCallAlertsDialog.test.tsx).
+vi.mock("@features/csm-operations/components/StopCallAlertsButton", async () => {
+  const { useState } = await import("react");
+  // Holds "dialog open" state, so a test can see whether the page remounts it.
+  function StopCallAlertsButtonStub({ targetId }: { targetId: string }): JSX.Element {
+    const [open, setOpen] = useState(false);
+    return (
+      <button type="button" data-testid="stop-stub" onClick={() => setOpen(true)}>
+        {`${targetId}:${open ? "open" : "closed"}`}
+      </button>
+    );
+  }
+  return { default: StopCallAlertsButtonStub };
+});
+
 vi.mock("@hooks/useNavTransition", () => ({
   useNavTransition: () => navigateMock,
 }));
@@ -829,6 +845,37 @@ describe("CsmIncidentDetailPage — state-transition action bar", () => {
     expect(screen.queryByRole("dialog", { name: /cancel this incident\?/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^cancel incident$/i })).not.toBeInTheDocument();
     expect(patchMutateMock).not.toHaveBeenCalled();
+  });
+
+  it("remounts the Stop call alerts button for another incident, closing a dialog left open", () => {
+    function GoToOtherIncident(): JSX.Element {
+      const navigate = useNavigate();
+      return <button type="button" data-testid="go-inc-2" onClick={() => navigate("/operations/incidents/inc-2")} />;
+    }
+    mockQueryResult({ data: { ...BASE_INCIDENT, state: "IN_PROGRESS" } });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/operations/incidents/inc-1"]}>
+          <Routes>
+            <Route
+              path="/operations/incidents/:id"
+              element={
+                <>
+                  <CsmIncidentDetailPage />
+                  <GoToOtherIncident />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId("stop-stub"));
+    expect(screen.getByTestId("stop-stub")).toHaveTextContent("inc-1:open");
+
+    mockQueryResult({ data: { ...BASE_INCIDENT, id: "inc-2", number: "INC0099999", state: "IN_PROGRESS" } });
+    fireEvent.click(screen.getByTestId("go-inc-2"));
+    expect(screen.getByTestId("stop-stub")).toHaveTextContent("inc-2:closed");
   });
 
   it("offers no Cancelled on a NEW incident", () => {

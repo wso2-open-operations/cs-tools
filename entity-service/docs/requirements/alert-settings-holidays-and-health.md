@@ -120,6 +120,27 @@ database; the revision; and a summary of at most 32 KB), and the settings page s
 as "running" next to what is "saved". A report with an unknown mode or a negative revision is
 refused.
 
+### Stopping calls by hand
+
+**CUS-443** The service shall let an allowed person stop a call chain that is ringing now: a
+case's, an incident's (with its specialist pages), an SME Git issue's or an alert email rule's.
+The allowed people are a CRE, SRE or SME rota admin, the portal admin, the CRE head and the CS
+head. Anyone else is refused, team leads included.
+
+**CUS-444** A stop shall carry a reason of 3 to 500 characters. The target is checked first (a
+case or incident id, `owner/repository#number` for a Git issue, a rule name for an alert email),
+so a wrong one is refused before anything is saved.
+
+**CUS-445** Every stop shall be saved (what, why, who, when) before it is sent to the
+notification service. A stop that could not be sent stays saved without a sent time, and the
+person is told it failed.
+
+**CUS-446** Only the chain running at the time stops. A later event starts a new chain as usual.
+The event names the person by name only, never by email.
+
+**CUS-447** The portal shall be able to ask whether the person may stop calls, so it shows the
+button only to them.
+
 ## 4. Public holidays
 
 **CUS-450** The service shall keep a local copy of public holidays by country and date, and the
@@ -197,4 +218,5 @@ not part of what the service does today.
 | Holiday routes | `POST /team-schedule/public-holidays/search`, `POST /team-schedule/public-holidays/refresh` |
 | Holiday settings | `HOLIDAY_CALENDAR_*`, `HR_ENTITY_*` (set together or not at all) |
 | Existing spec | [../specs/team-schedule.md](../specs/team-schedule.md) |
-| Tests | `case_alert_*_test.go`, `public_holiday_service_test.go` |
+| Stopping calls by hand | `internal/service/call_alert_stop_service.go`, `internal/repository/call_alert_stop_repo.go`, `GET /call-alert-stops/permission`, `POST /call-alert-stops`, migration `0325` |
+| Tests | `case_alert_*_test.go`, `public_holiday_service_test.go`, `call_alert_stop_service_test.go` |

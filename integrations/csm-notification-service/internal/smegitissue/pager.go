@@ -83,6 +83,8 @@ type Pager struct {
 	// a case's portal link for them.
 	chat     ChatSender
 	caseLink func(caseID string) string
+	// stopLink builds the round card's "Stop calls" link from the schedule id.
+	stopLink func(id string) string
 	// cases reads the case for the caseResolved stop rule; nil reads none.
 	cases CaseStateReader
 }
@@ -96,6 +98,13 @@ func New(rdb *redis.Client, entity Entity, caller Caller, github IssueChecker, f
 // the calls end, to the team's own space. caseLink may be nil (no case link).
 func (p *Pager) WithChat(chat ChatSender, caseLink func(caseID string) string) *Pager {
 	p.chat, p.caseLink = chat, caseLink
+	return p
+}
+
+// WithStopLink puts a "Stop calls" link on each round card: stopLink gets
+// the schedule's id (owner/repo#n) and returns the portal's stop page, or "".
+func (p *Pager) WithStopLink(stopLink func(id string) string) *Pager {
+	p.stopLink = stopLink
 	return p
 }
 
@@ -127,7 +136,10 @@ const (
 	// issue and case, so it is written once. It is not the schedule's marker:
 	// a later event for the same issue that does find someone to call (one
 	// carrying a product, say) still schedules the calls.
-	nonePrefix   = "{smegi}:none:"
+	nonePrefix = "{smegi}:none:"
+	// stopPrefix marks a schedule stopped by hand (paging.stop_requested);
+	// the value is the reason, and step ends the calls with it.
+	stopPrefix   = "{smegi}:stop:"
 	pageTTL      = 7 * 24 * time.Hour
 	stateTTL     = 48 * time.Hour
 	tickBatch    = 50
@@ -159,15 +171,78 @@ if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
 if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 end
 return 0`)
 
-// finishScript ends a schedule: it reads the adopted case's link and removes
-// the schedule, the link and the wake entry in one step, returning the link
-// (nil when none). A case adopting in between is then either in the returned
-// link, so its summary is written, or refused because the schedule is gone.
+// finishScript ends a schedule: it reads the adopted case's link and the
+// stop mark, and removes the schedule, the link, the mark and the wake entry
+// in one step, returning {link, mark} (each false when none). A case adopting
+// in between is then either in the returned link, so its summary is written,
+// or refused because the schedule is gone; a stop made while the last round
+// rang is returned, not deleted unread.
 var finishScript = redis.NewScript(`
 local link = redis.call('GET', KEYS[2])
-redis.call('DEL', KEYS[1], KEYS[2])
+local mark = redis.call('GET', KEYS[4])
+redis.call('DEL', KEYS[1], KEYS[2], KEYS[4])
 redis.call('ZREM', KEYS[3], ARGV[1])
-return link`)
+return {link, mark}`)
+
+// stopScript marks a running schedule stopped, in one step: an issue with no
+// schedule is left unmarked, so a stop never holds back a later one, and a
+// schedule made after the stop's cutoff is left running (a stop asked before
+// it existed, delivered late: the stop and the issue events travel on
+// different topics). Times are 19-digit Unix nanosecond strings, compared as
+// strings: Lua numbers are doubles and would round them. A schedule with no
+// scheduledOn (stored by an earlier build) was running when the stop was
+// asked, so it is marked. 1 marked, 0 nothing running, 2 newer than the stop.
+var stopScript = redis.NewScript(`
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local ok, st = pcall(cjson.decode, raw)
+if ok and type(st) == 'table' and type(st.scheduledOn) == 'string'
+  and #st.scheduledOn == #ARGV[3] and st.scheduledOn > ARGV[3] then
+  return 2
+end
+redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
+return 1`)
+
+// manualStopPrefix starts the reason of calls stopped by hand; the log
+// carries only it, since the rest is free text.
+const manualStopPrefix = "stopped manually"
+
+// Stop ends an issue's running calls by hand (paging.stop_requested), if they
+// were scheduled at or before at, the stop's cutoff. The schedule is marked
+// and its next step ends it with why, through finish (the case note and the
+// ended card), before any further round is rung: within observe.checkEvery
+// when the stop check is on, else at the next round's time. A round being
+// rung at that moment finishes. id is owner/repo#n.
+func (p *Pager) Stop(ctx context.Context, id, why string, at time.Time) error {
+	id = strings.ToLower(strings.TrimSpace(id))
+	n, err := stopScript.Run(ctx, p.rdb, []string{statePrefix + id, stopPrefix + id},
+		manualStopPrefix+" "+why, stateTTL.Milliseconds(), nanoString(at)).Int()
+	if err != nil {
+		return fmt.Errorf("sme git issue: mark %s stopped: %w", id, err)
+	}
+	switch n {
+	case 0:
+		slog.InfoContext(ctx, "sme git issue: manual stop; no calls running for this issue", "ladder", id)
+	case 2:
+		slog.InfoContext(ctx, "sme git issue: manual stop is older than the running calls; left running", "ladder", id)
+	default:
+		slog.InfoContext(ctx, "sme git issue: calls marked stopped by hand; ended at the next step", "ladder", id)
+	}
+	return nil
+}
+
+// nanoString is t in Unix nanoseconds, 19 digits, so two compare as strings.
+func nanoString(t time.Time) string {
+	return fmt.Sprintf("%019d", t.UnixNano())
+}
+
+// loggedWhy is an end reason as the log carries it.
+func loggedWhy(why string) string {
+	if strings.HasPrefix(why, manualStopPrefix) {
+		return manualStopPrefix
+	}
+	return why
+}
 
 // claimScript leases a due schedule to this replica: its wake entry moves to
 // now + the lease, only while it is still due, so one replica acts on it and
@@ -232,13 +307,17 @@ type ladder struct {
 	TeamKey string `json:"teamKey,omitempty"`
 	// Leads are the team's leads for the issue's product: the fallback when
 	// nobody is rostered, or nobody holds L3.
-	Leads      []lead        `json:"leads"`
-	Channel    string        `json:"channel"`
-	OpenedOn   time.Time     `json:"openedOn"`
-	Times      []int64       `json:"times"` // seconds after OpenedOn
-	Round      int           `json:"round"` // the next round to call
-	Log        []string      `json:"log"`
-	CheckEvery time.Duration `json:"checkEvery"`
+	Leads    []lead    `json:"leads"`
+	Channel  string    `json:"channel"`
+	OpenedOn time.Time `json:"openedOn"`
+	// ScheduledOn is when this schedule was made, Unix nanoseconds as a
+	// 19-digit string (nanoString), which a manual stop's cutoff is compared
+	// with in Lua. Empty on a schedule stored by an earlier build.
+	ScheduledOn string        `json:"scheduledOn,omitempty"`
+	Times       []int64       `json:"times"` // seconds after OpenedOn
+	Round       int           `json:"round"` // the next round to call
+	Log         []string      `json:"log"`
+	CheckEvery  time.Duration `json:"checkEvery"`
 }
 
 // The saved Alert Settings, as entity-service returns them.
@@ -355,7 +434,7 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 	id := ladderID(ev.Repository, ev.IssueNumber)
 	l := ladder{ID: id, CaseID: ev.CaseID, CaseNumber: ev.CaseNumber, Repository: ev.Repository,
 		IssueNumber: ev.IssueNumber, IssueURL: ev.IssueURL, Priority: issuePriority(ev.Priority), Channel: channel, OpenedOn: opened,
-		CheckEvery: p.flow.Observe.CheckEvery.D()}
+		ScheduledOn: nanoString(p.now()), CheckEvery: p.flow.Observe.CheckEvery.D()}
 	for _, t := range sched.CallTimes() {
 		l.Times = append(l.Times, int64(t/time.Second))
 	}
@@ -695,6 +774,16 @@ func (p *Pager) step(ctx context.Context, id string) {
 		slog.ErrorContext(ctx, "sme git issue: could not read the adopted case; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
 		return
 	}
+	switch why, err := p.rdb.Get(ctx, stopPrefix+id).Result(); {
+	case err == nil:
+		p.finish(ctx, l, why)
+		return
+	case !errors.Is(err, redis.Nil):
+		// An accepted stop must not be skipped by one failed read: the
+		// claim lapses and the step is tried again.
+		slog.ErrorContext(ctx, "sme git issue: could not read the stop mark; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
+		return
+	}
 	if l.Round >= len(l.Times) {
 		// The last round was placed but its end was not stored.
 		p.finish(ctx, l, fmt.Sprintf("all %d rounds completed and nobody took the issue", len(l.Times)))
@@ -731,6 +820,16 @@ func (p *Pager) step(ctx context.Context, id string) {
 		}
 	}
 	if !p.now().Before(l.OpenedOn.Add(time.Duration(l.Times[l.Round]) * time.Second)) {
+		// The checks above take time: a stop that landed meanwhile ends the
+		// calls before this round rings.
+		switch why, err := p.rdb.Get(ctx, stopPrefix+id).Result(); {
+		case err == nil:
+			p.finish(ctx, l, why)
+			return
+		case !errors.Is(err, redis.Nil):
+			slog.ErrorContext(ctx, "sme git issue: could not read the stop mark; tried again when the claim lapses", append([]any{"ladder", id}, errAttrs(err)...)...)
+			return
+		}
 		round := l.Round + 1
 		// Marked placed before anyone is rung: if the result below cannot
 		// be stored, the schedule resumes at the next round, not this one.
@@ -786,6 +885,9 @@ func (p *Pager) postRound(ctx context.Context, l ladder, round int, label string
 	a := notifications.SMEGitIssueRoundAlert{Repository: l.Repository, IssueNumber: l.IssueNumber, IssueURL: l.IssueURL,
 		Priority: issuePriority(l.Priority), Team: l.Team, CaseNumber: l.CaseNumber, CaseLink: p.linkOf(l.CaseID),
 		Round: round, Rounds: len(l.Times), Level: label, Skipped: skip}
+	if p.stopLink != nil {
+		a.StopLink = p.stopLink(l.ID)
+	}
 	if skip == "" {
 		for _, x := range reached {
 			name := strings.TrimSpace(x.Name)
@@ -1009,10 +1111,20 @@ func (p *Pager) finish(ctx context.Context, l ladder, why string) {
 	// that moment gets the summary, and one after it is refused (no schedule).
 	// If the step fails nothing has gone: the wake entry is still leased, so
 	// the step comes back and ends the calls then.
-	raw, err := finishScript.Run(ctx, p.rdb, []string{statePrefix + l.ID, casePrefix + l.ID, wakeKey}, l.ID).Text()
-	if err != nil && !errors.Is(err, redis.Nil) {
+	res, err := finishScript.Run(ctx, p.rdb, []string{statePrefix + l.ID, casePrefix + l.ID, wakeKey, stopPrefix + l.ID}, l.ID).Slice()
+	if err != nil {
 		slog.ErrorContext(ctx, "sme git issue: could not end the calls; tried again when the claim lapses", append([]any{"ladder", l.ID}, errAttrs(err)...)...)
 		return
+	}
+	raw := ""
+	if len(res) > 0 {
+		raw, _ = res[0].(string)
+	}
+	// A stop made while the last round rang ends the calls with its reason.
+	if len(res) > 1 {
+		if mark, ok := res[1].(string); ok && mark != "" {
+			why = mark
+		}
 	}
 	if l.CaseID == "" && raw != "" {
 		var c caseLink
@@ -1032,5 +1144,5 @@ func (p *Pager) finish(ctx context.Context, l ladder, why string) {
 			slog.WarnContext(ctx, "sme git issue: Chat card not posted", append([]any{"ladder", l.ID, "ended", true}, errAttrs(err)...)...)
 		}
 	}
-	slog.InfoContext(ctx, "sme git issue: calls ended", "ladder", l.ID, "rounds", l.Round, "reason", why)
+	slog.InfoContext(ctx, "sme git issue: calls ended", "ladder", l.ID, "rounds", l.Round, "reason", loggedWhy(why))
 }

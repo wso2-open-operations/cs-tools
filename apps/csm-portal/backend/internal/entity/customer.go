@@ -1303,6 +1303,17 @@ func (c *CustomerEntityClient) TestPagingContact(ctx context.Context, userID str
 	return c.do(ctx, http.MethodPost, "/team-schedule/paging-contacts/"+url.PathEscape(userID)+"/test", nil)
 }
 
+// GetCallAlertStopPermission calls GET /call-alert-stops/permission: whether
+// the caller may stop a running call chain by hand.
+func (c *CustomerEntityClient) GetCallAlertStopPermission(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/call-alert-stops/permission", nil)
+}
+
+// StopCallAlerts calls POST /call-alert-stops: stop one running call chain.
+func (c *CustomerEntityClient) StopCallAlerts(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/call-alert-stops", body)
+}
+
 // GetPagingReadiness calls GET /team-schedule/paging-readiness: whether each
 // Case Paging chain has someone to page on every day of the next `days`.
 func (c *CustomerEntityClient) GetPagingReadiness(ctx context.Context, days int) ([]byte, error) {
