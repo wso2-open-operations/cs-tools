@@ -126,13 +126,25 @@ describe("CallAlertsTab", () => {
     expect(await screen.findByRole("dialog", { name: "Stop call alerts" })).toBeInTheDocument();
   });
 
-  it("offers no stop once the chain has ended, and says why it ended", async () => {
+  it("says why an ended chain ended, and keeps only a quiet stop for calls the tab may not show", async () => {
     api.get.mockResolvedValue({ chains: [earlier] });
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
     const current = await screen.findByRole("region", { name: "Latest call chain" });
     expect(within(current).getByText("Acknowledged", { selector: ".MuiChip-label" })).toBeInTheDocument();
     expect(within(current).getByText(/Ended .*: Acknowledged/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop calls" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop calls anyway" }));
+    expect(await screen.findByRole("dialog", { name: "Stop call alerts" })).toBeInTheDocument();
+  });
+
+  // A missing snapshot does not mean nothing rings: the reporter can drop one,
+  // and the stop works on the record, not on a listed chain.
+  it("keeps a stop when no chain is listed", async () => {
+    api.get.mockResolvedValue({ chains: [] });
+    wrap(<CallAlertsTab targetType="incident" targetId={ID} noun="incident" />);
+    expect(await screen.findByText("No call alerts for this incident yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop calls anyway" }));
+    expect(await screen.findByRole("dialog", { name: "Stop call alerts" })).toBeInTheDocument();
   });
 
   it("keeps earlier chains below, folded", async () => {

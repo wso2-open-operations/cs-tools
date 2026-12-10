@@ -17908,6 +17908,18 @@ paths:
           description: Not signed in.
         "403":
           description: The caller may not see call alerts.
+        "500":
+          description: The call alerts could not be loaded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "503":
+          description: The entity service is unavailable; try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
   /team-schedule/paging-contacts/{userId}/test:
     post:
       summary: Place a test call to the number Case Alerts dials for a person.

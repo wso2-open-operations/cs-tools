@@ -310,12 +310,16 @@ people who may stop that record's calls: the portal admin and the CRE and CS
 heads on both, a CRE rota admin on a case, an SRE rota admin on an incident. It shows where the chain is (the level being
 called now, or how it ended), who each level calls, when, and how each call
 went, with **Stop calls** while it rings, and the earlier chains below.
+When no listed chain is running (or none is listed), a quieter **Stop calls
+anyway** stays: a chain can ring with no state shown here, since a report
+can be dropped, and a stop acts on the record, not on a listed chain.
 Each level carries its role as its own ladder names it ("L1 Support" on the
 SRE ladder, "First responders" on the CRE one). On a chain whose channel is
 log only, a step that was only logged reads "Logged only (nobody
 contacted)", never as a call or a card. This service sends each chain's state to the entity service whenever it
 changes (best effort: a report that cannot be sent is dropped, never
-delaying a call). Names only, never an email or a phone number. Specialist
+delaying a call). A call that went out while the chain was being stopped is
+still shown as called, even though the stop arrived first. Names only, never an email or a phone number. Specialist
 (SME) pages are not shown yet.
 
 #### 2.1.8 Where this configuration actually lives, and what happens if it's wrong

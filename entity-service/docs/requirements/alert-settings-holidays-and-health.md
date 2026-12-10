@@ -149,8 +149,11 @@ A stop starts with the reason "False alarm", which the person may change.
 **CUS-448** The service shall keep the latest state of each case and incident call chain, as the
 notification service reports it: the level being called, who each level calls, when, how each
 call went, and how the chain ended. Only an internal service may report it; names only, never an
-email. A report older than the stored one, or for a chain that already ended, is ignored. A new
-chain for the same record and ladder marks the running one replaced.
+email. A report older than the stored one, or for a chain that already ended, does not change
+its status, its end or its snapshot, with one exception: how a call went only moves forward. A
+call shown called, posted or failed is never shown scheduled or cancelled again, and a late report
+that a call went out is kept even on an ended chain. A new chain for the same record and ladder
+marks the running one replaced.
 
 **CUS-449** The portal shall show a record's chains (newest first, at most 10) only to the people
 who may stop that record's calls (CUS-443); anyone else is refused.

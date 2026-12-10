@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
@@ -216,7 +217,9 @@ func chainReportOf(ladder Ladder, st LadderState, status chainStatus, endReason 
 
 // reportName is a recipient's name for the tab: never an email.
 func reportName(name string) string {
-	n := strings.TrimSpace(name)
+	// entity-service collapses control characters the same way and refuses
+	// a name left empty, which would drop the whole snapshot.
+	n := strings.TrimSpace(strings.Join(strings.FieldsFunc(name, unicode.IsControl), " "))
 	if n == "" || strings.Contains(n, "@") {
 		return "Unnamed"
 	}
@@ -224,6 +227,24 @@ func reportName(name string) string {
 		n = string([]rune(n)[:chainReportNameMax])
 	}
 	return n
+}
+
+// reportLateOutcome reports the outcome of call index, which went out while
+// st's chain was ended or replaced: the end's snapshot froze it as never
+// called, and nothing is left to record it on. entity-service takes a definite
+// outcome (called, posted, failed) over a cancelled or scheduled one, whatever
+// the order the two arrive in. The report is stamped readAt, when the running
+// chain was read: the end came after that, so it is at least as new and this
+// report can never make the chain look running again.
+func (e *Engine) reportLateOutcome(st LadderState, index int, failure string, readAt time.Time) {
+	st.Placed = slices.Clone(st.Placed)
+	st.Failed = slices.Clone(st.Failed)
+	if failure != "" {
+		st.setFailure(index, failure)
+	} else {
+		st.Placed[index] = true
+	}
+	e.reportChainAt(st, chainRunning, "", nil, readAt)
 }
 
 // ChainSink receives chain snapshots. ChainReporter sends them to
@@ -242,13 +263,18 @@ func (e *Engine) WithChainReporter(s ChainSink) *Engine {
 // reportChain reports st's snapshot. An SME page (its own key, its own
 // SMETeam) is not a case or incident chain and is not reported.
 func (e *Engine) reportChain(st LadderState, status chainStatus, endReason string, endedAt *time.Time) {
+	e.reportChainAt(st, status, endReason, endedAt, e.now())
+}
+
+// reportChainAt is reportChain with the report stamped at.
+func (e *Engine) reportChainAt(st LadderState, status chainStatus, endReason string, endedAt *time.Time, at time.Time) {
 	if e.chainSink == nil || st.Plan.Trigger.IncidentID == "" || st.Plan.Trigger.Routing.SMETeam != "" {
 		return
 	}
 	if e.cfg.Kind != LadderCRE && e.cfg.Kind != LadderSRE {
 		return
 	}
-	r := chainReportOf(e.cfg.Kind, st, status, endReason, endedAt, e.now())
+	r := chainReportOf(e.cfg.Kind, st, status, endReason, endedAt, at)
 	if !e.cfg.CallSendingEnabled {
 		// The killswitch contacts nobody: the tab reads the steps as logged.
 		r.Channel = string(ChannelLog)

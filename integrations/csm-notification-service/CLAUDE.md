@@ -404,11 +404,20 @@ The live state of a case or incident chain is only in Redis, and this service ha
   full, so a slow entity-service never delays a call; one goroutine sends them in order, 3 attempts
   (5 s each), a 4xx other than 429 is not retried. Wired only when the entity client is configured.
   entity-service keeps the newest report and ignores any for a chain that already ended, so a
-  dropped or late report never rewinds the tab.
+  dropped or late report never rewinds the tab; call outcomes only move forward there.
+- **A call that went out while the chain was being stopped** (`processDue` placed it, then found
+  the chain cancelled, replaced or gone: the end report froze it as `cancelled`) is reported again
+  as `called` (or `failed`) by `reportLateOutcome`, a `running` report stamped when the chain was
+  read (before the stop), so it is never newer than the end and only corrects that one outcome.
+- **The `finished` report is sent before the wakes are cleared**, right after the last save, so a
+  failed `RemoveWakes` never leaves the tab showing a finished chain as running.
+- **Names**: control characters are collapsed to one space before the "Unnamed" check, so a name
+  of only control characters is "Unnamed" (entity-service refuses an empty one).
 - **Deploy order: this service first, then entity-service (migration 0326).** Until entity-service has
   the endpoint every PUT is refused and logged and the calls are unaffected, while the other order breaks
   the manual stop (above: entity-service would publish `paging.stop_requested` that this service refuses).
-- Tests: `paging/chain_report_test.go`; every way a chain ends, never-reported chains and the SRE flow in
+- Tests: `paging/chain_report_test.go`; late outcomes, the finished report and names in
+  `paging/chain_report_late_test.go`; every way a chain ends, never-reported chains and the SRE flow in
   `paging/chain_report_ends_test.go`; the entity-service wire, retries and snapshot details in
   `paging/chain_report_reporter_test.go`.
 

@@ -14232,6 +14232,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not served by this deployment (no database configured).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: The chains could not be read or stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /call-alert-chains/{chainId}:
     put:
       summary: Store a call chain's snapshot (csm-notification-service only).
@@ -14274,6 +14286,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
           description: A user token, or a client that is not internal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not served by this deployment (no database configured).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: The chains could not be read or stored.
           content:
             application/json:
               schema:

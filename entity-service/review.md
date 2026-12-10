@@ -189,6 +189,7 @@ failure class turns up during review that isn't on this list, add it here in the
       and the two could deadlock, failing the Status delivery.
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.
+- [ ] A store that keeps the first end it is told of, or the newest report, still takes a fact that only moves forward (a call's outcome) from a late or older report, merged per item: ignoring the whole report left a call that rang during a stop shown as cancelled (found in review on the call alert chains).
 - [ ] An OpenAPI value that contains `: ` (most often a `description`) is quoted: an unquoted
       `description: Bad request: an unknown target type...` made the whole spec unparseable, and the
       OpenAPI spec check failed on two PRs although the precommit check's Redocly step passed.

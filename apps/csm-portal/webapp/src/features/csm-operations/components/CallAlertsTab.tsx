@@ -188,8 +188,10 @@ function LevelsTable({ chain }: { chain: CallAlertChain }): JSX.Element {
 /**
  * The Call alerts tab of a case or an incident: where its call chain is (the
  * level now being called), who each level calls and how each call went, and
- * Stop calls while it rings. Earlier chains are kept below, folded. Rendered
- * only for the people who may stop calls; the backend refuses everyone else.
+ * Stop calls while it rings. Earlier chains are kept below, folded. When no
+ * listed chain is running, a quieter "Stop calls anyway" stays, since a chain
+ * can ring without a snapshot here. Rendered only for the people who may stop
+ * calls; the backend refuses everyone else.
  */
 export default function CallAlertsTab({ targetType, targetId, noun }: CallAlertsTabProps): JSX.Element {
   const { data, isLoading, isError, error } = useCallAlertChains(targetType, targetId);
@@ -218,13 +220,40 @@ export default function CallAlertsTab({ targetType, targetId, noun }: CallAlerts
     const denied = error instanceof BackendApiError && (error.status === 401 || error.status === 403);
     return <Alert severity={denied ? "info" : "error"}>{denied ? "You don't have access to call alerts." : "Could not load the call alerts."}</Alert>;
   }
+  const stopDialog = stopOpen && visible && (
+    <StopCallAlertsDialog
+      targetType={targetType}
+      targetId={targetId}
+      noun={noun}
+      onClose={() => {
+        setStopOpen(false);
+        void queryClient.invalidateQueries({ queryKey: callAlertChainsKey(targetType, targetId) });
+      }}
+    />
+  );
+  // A chain can ring with no snapshot here (the reporter drops one when it
+  // cannot deliver it), and a stop acts on the record, not on a listed chain.
+  // So a quieter stop stays when the list shows nothing running.
+  const quietStop = (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+      <Typography variant="caption" color="text.secondary">
+        Still getting calls? This list may not show every chain.
+      </Typography>
+      <Button variant="text" color="error" size="small" startIcon={<BellOff size={14} />} onClick={() => setStopOpen(true)}>
+        Stop calls anyway
+      </Button>
+    </Box>
+  );
+
   const chains = data ?? [];
   if (chains.length === 0) {
     return (
-      <Card sx={{ p: 2.5 }}>
+      <Card sx={{ p: 2.5, display: "flex", flexDirection: "column", gap: 1 }}>
         <Typography variant="body2" color="text.secondary">
           {`No call alerts for this ${noun} yet.`}
         </Typography>
+        {quietStop}
+        {stopDialog}
       </Card>
     );
   }
@@ -260,6 +289,7 @@ export default function CallAlertsTab({ targetType, targetId, noun }: CallAlerts
         </Box>
         <ChainTimes chain={latest} />
         <LevelsTable chain={latest} />
+        {!anyRunning && quietStop}
       </Card>
 
       {earlier.length > 0 && (
@@ -284,17 +314,7 @@ export default function CallAlertsTab({ targetType, targetId, noun }: CallAlerts
         </Box>
       )}
 
-      {stopOpen && visible && (
-        <StopCallAlertsDialog
-          targetType={targetType}
-          targetId={targetId}
-          noun={noun}
-          onClose={() => {
-            setStopOpen(false);
-            void queryClient.invalidateQueries({ queryKey: callAlertChainsKey(targetType, targetId) });
-          }}
-        />
-      )}
+      {stopDialog}
     </Box>
   );
 }

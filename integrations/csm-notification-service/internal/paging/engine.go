@@ -1628,6 +1628,9 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 		return e.processDueEmail(ctx, ladderKey, index, member)
 	}
 
+	// Before the read: anything that ends the chain from here on reports
+	// its end at or after this instant (see reportLateOutcome).
+	readAt := e.now()
 	st, found, err := e.store.Get(ctx, incidentID)
 	if err != nil {
 		return fmt.Errorf("escalation: load ladder for %s: %w", incidentID, err)
@@ -1744,7 +1747,11 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 	}
 	if !stillRunning {
 		// Acknowledged or completed while the call was in flight. The call
-		// did go out, but there is nothing left to record it on.
+		// did go out, but there is nothing left to record it on: the tab
+		// gets its outcome.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return e.store.RemoveWakes(ctx, member)
 	}
 	if !sameChain(fresh.Plan.Trigger, st.Plan.Trigger) {
@@ -1752,11 +1759,18 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 		// elevation). The replacement reuses this rung's slot and wake entry,
 		// so recording this result on it would mark its call placed or owe it
 		// a card, and retiring the wake would drop its call. Leave both to the
-		// replacement; this send has already happened.
+		// replacement; this send has already happened, and the replaced
+		// chain's tab entry gets its outcome.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return nil
 	}
 	if fresh.Cancelled != nil || index >= len(fresh.Placed) {
 		// Cancelled while the call was in flight.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return e.store.RemoveWakes(ctx, member)
 	}
 	switch {
@@ -1774,7 +1788,12 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 	if err := e.store.Save(ctx, incidentID, st); err != nil {
 		return fmt.Errorf("escalation: record placed call for %s: %w", incidentID, err)
 	}
-	if !st.AllSettled() {
+	// Reported before the wake clean-up below, which can fail: the tick that
+	// retries it only drops the wake entry, so a finished report left for
+	// after it would never be sent.
+	if st.AllSettled() {
+		e.reportChain(st, chainFinished, "", nil)
+	} else {
 		e.reportChain(st, chainRunning, "", nil)
 	}
 	if retryCard {
@@ -1799,7 +1818,6 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 			"incidentId", incidentID, "priority", st.Plan.Trigger.Priority,
 			"rule", st.Plan.Trigger.Routing.Rule(), "reachedLevel", st.ReachedLevel(),
 			"placedCalls", st.PlacedCount())
-		e.reportChain(st, chainFinished, "", nil)
 		return e.deleteFinishedLadder(ctx, incidentID, st)
 	}
 	return nil

@@ -19,7 +19,9 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +49,9 @@ type CallAlertChainRow struct {
 // CallAlertChainRepository is the call_alert_chain table.
 type CallAlertChainRepository interface {
 	// Upsert stores a snapshot. An older snapshot than the stored one, or any
-	// snapshot of a chain that has already ended, changes nothing.
+	// snapshot of a chain that has already ended, changes nothing but call
+	// outcomes, which only move forward: a call it shows called, posted or
+	// failed replaces one stored as scheduled or cancelled.
 	Upsert(ctx context.Context, row CallAlertChainRow) error
 	// List returns a record's chains, newest first.
 	List(ctx context.Context, targetType, targetID string, limit int) ([]domain.CallAlertChain, error)
@@ -99,27 +103,14 @@ func (r *callAlertChainRepository) Upsert(ctx context.Context, row CallAlertChai
 				return fmt.Errorf("take over call alert chain: %w", err)
 			}
 			// Both stored already (reported before this fix): the seconds row
-			// is a copy of this chain and goes.
-			if _, err := tx.Exec(ctx, `
-				DELETE FROM call_alert_chain WHERE chain_id = $1 AND started_on = $2 AND status = 'running'`,
-				legacy, row.StartedOn); err != nil {
-				return fmt.Errorf("drop copied call alert chain: %w", err)
+			// is a copy of this chain and goes, after its snapshot is folded
+			// into the millisecond row.
+			if err := foldLegacyChainRow(ctx, tx, row.ChainID, legacy, row.StartedOn); err != nil {
+				return err
 			}
 		}
-		// Only a running chain takes a newer snapshot: the first end it is
-		// told of is kept, and a late, older report never rolls it back.
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO call_alert_chain (chain_id, target_type, target_id, ladder, status, end_reason,
-			                              started_on, ended_on, reported_on, snapshot)
-			VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10)
-			ON CONFLICT (chain_id) DO UPDATE
-			   SET status = EXCLUDED.status, end_reason = EXCLUDED.end_reason, ended_on = EXCLUDED.ended_on,
-			       reported_on = EXCLUDED.reported_on, snapshot = EXCLUDED.snapshot, updated_on = now()
-			 WHERE call_alert_chain.status = 'running'
-			   AND call_alert_chain.reported_on <= EXCLUDED.reported_on`,
-			row.ChainID, row.TargetType, row.TargetID, row.Ladder, row.Status, endReason,
-			row.StartedOn, row.EndedOn, row.ReportedOn, snapshot); err != nil {
-			return fmt.Errorf("store call alert chain: %w", err)
+		if err := writeChainRow(ctx, tx, row, endReason, snapshot); err != nil {
+			return err
 		}
 		// A newer chain for the same record and ladder replaces any older
 		// one still running, whichever of the two was reported first.
@@ -138,6 +129,176 @@ func (r *callAlertChainRepository) Upsert(ctx context.Context, row CallAlertChai
 		}
 		return nil
 	})
+}
+
+// storedChain is a call_alert_chain row as the upsert reads it.
+type storedChain struct {
+	status     string
+	startedOn  time.Time
+	endReason  *string
+	endedOn    *time.Time
+	reportedOn time.Time
+	snapshot   domain.CallAlertChainReport
+}
+
+// readStoredChain locks and reads chainID's row; found is false when there is
+// none.
+func readStoredChain(ctx context.Context, tx pgx.Tx, chainID string) (storedChain, bool, error) {
+	var (
+		c   storedChain
+		raw []byte
+	)
+	err := tx.QueryRow(ctx, `
+		SELECT status, started_on, end_reason, ended_on, reported_on, snapshot
+		  FROM call_alert_chain WHERE chain_id = $1 FOR UPDATE`, chainID).
+		Scan(&c.status, &c.startedOn, &c.endReason, &c.endedOn, &c.reportedOn, &raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedChain{}, false, nil
+	}
+	if err != nil {
+		return storedChain{}, false, fmt.Errorf("read call alert chain: %w", err)
+	}
+	if err := json.Unmarshal(raw, &c.snapshot); err != nil {
+		return storedChain{}, false, fmt.Errorf("decode call alert chain: %w", err)
+	}
+	return c, true, nil
+}
+
+// writeChainRow stores row. Only a running chain takes a newer snapshot: the
+// first end it is told of is kept, and a late, older report never rolls it
+// back. Call outcomes only move forward, whatever the order reports arrive
+// in: a call shown called, posted or failed is never shown scheduled or
+// cancelled again, and an ended chain still takes the outcome of a call that
+// went out while it was being stopped (its end froze it as cancelled).
+func writeChainRow(ctx context.Context, tx pgx.Tx, row CallAlertChainRow, endReason *string, snapshot []byte) error {
+	stored, found, err := readStoredChain(ctx, tx, row.ChainID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !found:
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO call_alert_chain (chain_id, target_type, target_id, ladder, status, end_reason,
+			                              started_on, ended_on, reported_on, snapshot)
+			VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10)`,
+			row.ChainID, row.TargetType, row.TargetID, row.Ladder, row.Status, endReason,
+			row.StartedOn, row.EndedOn, row.ReportedOn, snapshot); err != nil {
+			return fmt.Errorf("store call alert chain: %w", err)
+		}
+	case stored.status == "running" && !row.ReportedOn.Before(stored.reportedOn):
+		merged, changed := mergeChainOutcomes(row.Snapshot, stored.snapshot)
+		if changed {
+			if snapshot, err = json.Marshal(merged); err != nil {
+				return fmt.Errorf("encode call alert chain: %w", err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE call_alert_chain
+			   SET status = $2, end_reason = $3, ended_on = $4, reported_on = $5, snapshot = $6, updated_on = now()
+			 WHERE chain_id = $1`,
+			row.ChainID, row.Status, endReason, row.EndedOn, row.ReportedOn, snapshot); err != nil {
+			return fmt.Errorf("store call alert chain: %w", err)
+		}
+	default:
+		// Ended, or newer than this report: only an outcome it lacks is taken.
+		merged, changed := mergeChainOutcomes(stored.snapshot, row.Snapshot)
+		if !changed {
+			return nil
+		}
+		raw, err := json.Marshal(merged)
+		if err != nil {
+			return fmt.Errorf("encode call alert chain: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE call_alert_chain SET snapshot = $2, updated_on = now() WHERE chain_id = $1`,
+			row.ChainID, raw); err != nil {
+			return fmt.Errorf("store call alert chain outcomes: %w", err)
+		}
+	}
+	return nil
+}
+
+// foldLegacyChainRow removes a running seconds-id copy of chainID once both
+// are stored. A copy reported later than the millisecond row, which is still
+// running, gives it its snapshot first, so the newest one is kept; an ended
+// millisecond row keeps its end. Either way no call outcome is lost.
+func foldLegacyChainRow(ctx context.Context, tx pgx.Tx, chainID, legacy string, startedOn time.Time) error {
+	copyRow, found, err := readStoredChain(ctx, tx, legacy)
+	if err != nil || !found || copyRow.status != "running" || !copyRow.startedOn.Equal(startedOn) {
+		return err
+	}
+	ms, found, err := readStoredChain(ctx, tx, chainID)
+	if err != nil {
+		return err
+	}
+	if found {
+		next := ms
+		if ms.status == "running" && copyRow.reportedOn.After(ms.reportedOn) {
+			next = copyRow
+			next.snapshot, _ = mergeChainOutcomes(copyRow.snapshot, ms.snapshot)
+		} else {
+			next.snapshot, _ = mergeChainOutcomes(ms.snapshot, copyRow.snapshot)
+		}
+		raw, err := json.Marshal(next.snapshot)
+		if err != nil {
+			return fmt.Errorf("encode call alert chain: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE call_alert_chain
+			   SET status = $2, end_reason = $3, ended_on = $4, reported_on = $5, snapshot = $6, updated_on = now()
+			 WHERE chain_id = $1`,
+			chainID, next.status, next.endReason, next.endedOn, next.reportedOn, raw); err != nil {
+			return fmt.Errorf("keep copied call alert chain: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM call_alert_chain WHERE chain_id = $1`, legacy); err != nil {
+		return fmt.Errorf("drop copied call alert chain: %w", err)
+	}
+	return nil
+}
+
+// definiteOutcome is a call that went out, or was tried and failed.
+func definiteOutcome(o string) bool {
+	return o == "called" || o == "posted" || o == "failed"
+}
+
+// mergeChainOutcomes returns into with each call that is scheduled or
+// cancelled there and definite in from given from's outcome. Calls are
+// matched by level, attempt, time and name. into is not modified.
+func mergeChainOutcomes(into, from domain.CallAlertChainReport) (domain.CallAlertChainReport, bool) {
+	type key struct {
+		level, name string
+		attempt     int
+		at          int64
+	}
+	definite := map[key]string{}
+	for _, l := range from.Levels {
+		for _, c := range l.Calls {
+			if definiteOutcome(c.Outcome) {
+				definite[key{l.Level, c.Name, c.Attempt, c.At.UnixNano()}] = c.Outcome
+			}
+		}
+	}
+	if len(definite) == 0 {
+		return into, false
+	}
+	out := into
+	out.Levels = make([]domain.CallAlertChainLevel, len(into.Levels))
+	changed := false
+	for i, l := range into.Levels {
+		l.Calls = slices.Clone(l.Calls)
+		for j, c := range l.Calls {
+			if definiteOutcome(c.Outcome) {
+				continue
+			}
+			if o, ok := definite[key{l.Level, c.Name, c.Attempt, c.At.UnixNano()}]; ok {
+				l.Calls[j].Outcome = o
+				changed = true
+			}
+		}
+		out.Levels[i] = l
+	}
+	return out, changed
 }
 
 // legacyChainID is the id an older sender gave the chain named chainID: its
