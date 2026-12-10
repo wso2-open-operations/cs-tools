@@ -180,8 +180,11 @@ func TestContactEmailChangeKeepsOneUserAndTheLink(t *testing.T) {
 	if got := e.str(`SELECT email FROM "user" WHERE id = $1`, uid); got != "jane.roe@sce.example.com" {
 		t.Errorf("email = %q", got)
 	}
-	if got := e.str(`SELECT user_name FROM "user" WHERE id = $1`, uid); got != "sce-jane@sce.example.com" {
-		t.Errorf("user_name must not change, got %q", got)
+	if got := e.str(`SELECT user_name FROM "user" WHERE id = $1`, uid); got != "jane.roe@sce.example.com" {
+		t.Errorf("user_name must follow the address, got %q", got)
+	}
+	if got := e.str(`SELECT user_name FROM account_contact WHERE id = $1`, acID); got != "jane.roe@sce.example.com" {
+		t.Errorf("account_contact.user_name must move with it, got %q", got)
 	}
 	if res.AccountContactID != acID || e.str(`SELECT user_id::text FROM account_contact WHERE id = $1`, acID) != uid {
 		t.Errorf("the account_contact must stay linked to the same user")
@@ -233,6 +236,20 @@ func TestUserNameHeldBySomeoneElseIsRefused(t *testing.T) {
 		if got := e.str(`SELECT email FROM "user" WHERE id = $1`, other); got != "other"+sf+"@sce.example.com" {
 			t.Errorf("the other user's email was rewritten: %q", got)
 		}
+	}
+}
+
+// An address that is another user's user_name (not its email) is refused too,
+// so the unique user_name constraint is never what fails.
+func TestEmailChangeOntoAnotherUsersUserNameIsRefused(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-k@sce.example.com", "k@sce.example.com", sceContact1)
+	e.membership(uid, "sce-k@sce.example.com", sceContact1, "", "k@sce.example.com", "REGISTERED")
+	holder := e.user("taken@sce.example.com", "someone.else@sce.example.com", "003SCEHOLDER001")
+	_, err := e.contactUpsert(sceContactIn(sceContact1, "Taken@sce.example.com"))
+	var ce *apierror.ConflictError
+	if !errors.As(err, &ce) || !strings.Contains(ce.Msg, holder) || strings.Contains(ce.Msg, "@") {
+		t.Fatalf("err = %v, want ConflictError naming ids only", err)
 	}
 }
 

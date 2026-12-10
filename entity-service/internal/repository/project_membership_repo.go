@@ -798,13 +798,15 @@ func (c userCandidate) userNameAdoptable(contactSfID, email string) bool {
 //     refused with a ConflictError: it is somebody else, and a new user cannot
 //     take the same user_name.
 //
-// An existing user keeps its user_name: it is a login handle, not the address,
-// and nothing joins on it any more. Its email is replaced by the contact's. A
-// replacement is refused (ConflictError naming both user ids) when any other
-// user row, active or not, already holds the new address.
+// user_name is kept equal to lower(email). When an existing user's email is
+// replaced, its user_name and the user_name of its account_contact rows move to
+// the new address in the same transaction (the user_id link keeps joins correct
+// either way). A replacement is refused (ConflictError naming both user ids)
+// when any other user row, active or not, already holds the new address as its
+// email or its user_name, so the unique user_name constraint is never what fails.
 //
-// A new user takes lower(email) as its user_name when that text is free,
-// otherwise "user:" plus its own id, which can never look like an address.
+// A new user takes lower(email) as its user_name; only if that text is somehow
+// taken does it get "user:" plus its own id (logged at WARN, ids only).
 func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceMembershipUpsert, actor string) (membershipUser, error) {
 	var out membershipUser
 	email := strings.ToLower(strings.TrimSpace(in.ContactEmail))
@@ -920,16 +922,21 @@ func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceM
 			return membershipUser{}, fmt.Errorf("upsert membership: insert user: %w", err)
 		}
 		out.Created = true
+		if strings.HasPrefix(out.UserName, "user:") {
+			slog.WarnContext(ctx, "salesforce: new user could not take its address as user_name, using an id-based name",
+				"userId", out.ID, "contactSfId", contactSfID)
+		}
 		return out, nil
 	}
 
 	out.ID, out.UserName = found.id, found.userName
+	renamed := false
 	if previous := strings.ToLower(strings.TrimSpace(found.email)); previous != email {
 		// Another row at the new address, whoever it is and whatever its state,
 		// makes the address ambiguous: refuse rather than create a second user
 		// who shares it. The message carries ids only.
 		var other string
-		err := tx.QueryRow(ctx, `SELECT id::text FROM "user" WHERE LOWER(email) = $1 AND id <> $2 ORDER BY id LIMIT 1`, email, found.id).Scan(&other)
+		err := tx.QueryRow(ctx, `SELECT id::text FROM "user" WHERE (LOWER(email) = $1 OR LOWER(user_name) = $1) AND id <> $2 ORDER BY id LIMIT 1`, email, found.id).Scan(&other)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return membershipUser{}, fmt.Errorf("upsert membership: check new address: %w", err)
 		}
@@ -938,22 +945,29 @@ func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceM
 		}
 		out.EmailChanged = previous != ""
 		out.PreviousEmail = previous
+		renamed = true
+		out.UserName = email
 	}
 
-	// Existing row: refresh profile fields and stamp the Salesforce id. user_name
-	// is left alone. A blank id (deferred write) keeps whatever id the row
-	// already has.
+	// Existing row: refresh profile fields and stamp the Salesforce id; when the
+	// address changed, user_name follows it. A blank id (deferred write) keeps
+	// whatever id the row already has.
 	if _, err := tx.Exec(ctx, `
 		UPDATE "user"
 		SET name = COALESCE($2, name), first_name = COALESCE($3, first_name), last_name = COALESCE($4, last_name),
-		    email = $5, is_system_user = $6, sf_id = COALESCE($7, sf_id), updated_on = NOW(), updated_by = $8,
+		    email = $5, user_name = CASE WHEN $10::boolean THEN $5 ELSE user_name END, is_system_user = $6, sf_id = COALESCE($7, sf_id), updated_on = NOW(), updated_by = $8,
 		    is_active = CASE WHEN $9 THEN TRUE ELSE is_active END
 		WHERE id = $1`,
 		found.id, nullIfBlank(in.ContactName), nullIfBlank(in.ContactFirstName), nullIfBlank(in.ContactLastName),
 		email, in.IsCsIntegrationUser, nullIfBlank(contactSfID), actor,
 		// Only a replacement contact reactivates (either writer); the same contact never does.
-		replacedContact && in.State != domain.MembershipStateDeactivated); err != nil {
+		replacedContact && in.State != domain.MembershipStateDeactivated, renamed); err != nil {
 		return membershipUser{}, fmt.Errorf("upsert membership: update user: %w", err)
+	}
+	if renamed {
+		if _, err := tx.Exec(ctx, `UPDATE account_contact SET user_name = $2, updated_on = NOW(), updated_by = $3 WHERE user_id = $1`, found.id, email, actor); err != nil {
+			return membershipUser{}, fmt.Errorf("upsert membership: move account_contact user_name: %w", err)
+		}
 	}
 	return out, nil
 }
