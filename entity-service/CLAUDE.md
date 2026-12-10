@@ -10452,6 +10452,14 @@ is an empty one and lists everything.
   holds 249 of its 250 rows) is filled from the rows right after the window like the page
   that crosses its end, never asking the upstream for more than its page ceiling of 50.
 
+**`filters.ids` (resolve ids to names).** `POST /services/search` also accepts
+`filters.ids`, an array of service UUIDs (max 200, `validateUUIDs` + a
+`ValidationError` over the cap), so the CSM portal can turn a service id restored from a
+URL back into a name. It is ANDed with `searchQuery`; absent or `[]` means no id filter
+(same convention as `SearchDeploymentsRequest.IDs`); unknown ids are ignored. SQL is
+`s.id = ANY($n::uuid[])`. Postgres data source only: the other data source's service
+ignores it.
+
 Tests: `sn_it_service_service_test.go` (a fake upstream shaped like production, with
 the 55 "Choreo" matches), `it_service_repo_integration_test.go` (real Postgres in a
 private schema; `IT_SERVICE_TEST_DSN`, skipped without it).
