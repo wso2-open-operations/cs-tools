@@ -11567,7 +11567,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ScheduleRota'
         "400":
-          description: A bad date, an end before the start, or an end with no start.
+          description: >
+            A bad date, a date outside 2000-2100, an end before the start, an
+            end with no start, a new start before today, or an end moved before
+            yesterday (days already over are not re-read).
           content:
             application/json:
               schema:

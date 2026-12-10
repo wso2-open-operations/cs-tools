@@ -310,7 +310,7 @@ function PeekRows({
     const zoned = rows.map((r) => shifts.get(r.shiftCode)).find((sh) => sh?.zoneCode && sh.family !== "CRE");
     if (zoned) {
       const zonedShifts = [...shifts.values()].filter((sh) => sh.family === zoned.family);
-      for (const row of escalationGrid(zonedShifts, iso, specialDay(iso))) {
+      for (const row of escalationGrid(zonedShifts, iso, (zone) => specialDay(iso, zone))) {
         const tiers = row.tiers.map(({ tier }, ti) => {
           const g: Group = { key: `esc:${row.zoneCode}|${tier}`, label: `${tier} support`, token: tier, list: [], sort: ti };
           byTurn.set(g.key, g);
@@ -335,7 +335,7 @@ function PeekRows({
     for (const r of rows) {
       const turn = workedToday(r.shiftCode)
         ? escalationTurnOf(r, shifts)
-        : specialDayStandIn(r, shifts, iso, specialDay(iso));
+        : specialDayStandIn(r, shifts, iso, specialDay(iso, r.zoneCode ?? shifts.get(r.shiftCode)?.zoneCode));
       const g = turn ? byTurn.get(`esc:${turn.zoneCode}|${turn.tier}`) : undefined;
       if (g) g.list.push(r);
       else others.push(r);

@@ -455,8 +455,13 @@ func (s *rotaGenerateService) SetSpecialRotation(ctx context.Context, req domain
 		if d == nil {
 			continue
 		}
-		if _, err := time.Parse("2006-01-02", *d); err != nil {
+		t, err := time.Parse("2006-01-02", *d)
+		if err != nil {
 			return out, &apierror.ValidationError{Msg: "startsOn and endsOn must be YYYY-MM-DD"}
+		}
+		// A sanity bound, so a typo (0026-12-01, 9999-12-31) never reaches the table.
+		if t.Year() < 2000 || t.Year() > 2100 {
+			return out, &apierror.ValidationError{Msg: "startsOn and endsOn must be between 2000 and 2100"}
 		}
 	}
 	if starts != nil && ends != nil && *ends < *starts {
@@ -468,6 +473,9 @@ func (s *rotaGenerateService) SetSpecialRotation(ctx context.Context, req domain
 	}
 	teams, _ := saasRotaTeams(cat)
 	if err := s.requireGenerator(ctx, actor, teams); err != nil {
+		return out, err
+	}
+	if err := specialSpanKeepsThePast(cat, starts, ends, s.today()); err != nil {
 		return out, err
 	}
 	ok, err := s.writer.SetSpecialRotation(ctx, RotaSRESaaS, starts, ends, actor)
@@ -836,4 +844,38 @@ func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, 
 		}
 	}
 	return false
+}
+
+// specialSpanKeepsThePast refuses a span change that would re-read days
+// already over: every place that decides a day (ApplyRange, move rows, paging
+// readiness, the import's overlap check and leave cut) reads the stored span,
+// so a back-dated start would turn past weekdays into special days after the
+// fact, as Generate month refuses a month that is over. A start already
+// stored may stay as it is (a running span keeps its start while its end is
+// changed), and an end may be set to yesterday or later, which ends a running
+// span without touching the days it covered. Switching the span off is
+// always allowed: it is how a span is stopped, and the turns already set on
+// its past days stay as they are.
+func specialSpanKeepsThePast(cat domain.ScheduleCatalogue, starts, ends *string, today time.Time) error {
+	if starts == nil {
+		return nil
+	}
+	var stored domain.ScheduleRota
+	for _, ro := range cat.Rotas {
+		if strings.EqualFold(ro.Code, RotaSRESaaS) {
+			stored = ro
+		}
+	}
+	todayISO := today.Format("2006-01-02")
+	yesterday := today.AddDate(0, 0, -1).Format("2006-01-02")
+	sameStart := stored.SpecialStartsOn != nil && *stored.SpecialStartsOn == *starts
+	if *starts < todayISO && !sameStart {
+		return &apierror.ValidationError{Msg: "startsOn is in the past; a special rotation can start today or later"}
+	}
+	sameEnd := (stored.SpecialEndsOn == nil && ends == nil) ||
+		(stored.SpecialEndsOn != nil && ends != nil && *stored.SpecialEndsOn == *ends)
+	if ends != nil && *ends < yesterday && !sameEnd {
+		return &apierror.ValidationError{Msg: "endsOn is before yesterday; a special rotation can end yesterday at the earliest"}
+	}
+	return nil
 }

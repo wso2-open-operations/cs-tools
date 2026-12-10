@@ -531,6 +531,11 @@ catalogue.
   catalogue as `specialStartsOn` / `specialEndsOn`; set with
   `PUT /team-schedule/rotas/{code}/special-rotation {startsOn, endsOn}` (null
   `startsOn` switches it off).
+- **Days already over are not re-read.** A new `startsOn` before today is
+  refused (a running span keeps its stored start), as is an `endsOn` moved
+  before yesterday; ending a running span yesterday is allowed. Dates must be
+  between 2000 and 2100. Switching the span off is always allowed: it is how a
+  span is stopped, and the turns already set on its past days stay as stored.
 - **A special day is a weekend for the rota's zoned windows**: `ApplyRange`
   skips a WEEKDAY window on it and accepts a WEEKEND one, the move
   materialisation uses `team_schedule_shift_works_on(shift, day)`, and paging
@@ -561,9 +566,13 @@ catalogue.
   hold for their whole write; an import also carries the span its file was
   checked against and is refused (409) if the stored one differs once it holds
   the lock.
-- **The portal names a special day's zones as at a weekend** (TZ1+2, TZ3), not
-  "Day" / "Night": those are IaaS's own zones (`IAAS_D`, `IAAS_N`), shown on the
-  same SRE roster, so a second "Day" would read as one crew.
+- **The portal names a special day's zones as at a weekend**, by the weekend
+  crew the catalogue serves: "Day" / "Night" once the Day/Night weekend is on
+  (`SRE_WE_DAY` / `SRE_WE_NIGHT`), "TZ1+2" / "TZ3" before it (`zoneLabelOn`,
+  `saasWeekendCrews`). Only the special rota's own zones change: IaaS's zones
+  (`IAAS_D`, `IAAS_N`), shown on the same SRE roster, keep their weekday, as
+  on the server, where a day is special only for a zone of the rota that has
+  the span.
 - **Clear in the roster is decided per day**: over a span, a day its standing
   window is worked on goes back to it and any other day (a weekend, a special
   day for a zoned window) is emptied. It is one `ApplyRange` with the standing

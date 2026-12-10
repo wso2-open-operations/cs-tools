@@ -488,7 +488,7 @@ func (r *scheduleRepository) Catalogue(ctx context.Context) (domain.ScheduleCata
 	// products), with the rules their sheets state.
 	rotaRows, err := r.db.Query(ctx, `
 		SELECT code, label, family::text, rotates, escalation_minutes, source_sheet, sort_order,
-		       special_starts_on::text, special_ends_on::text
+		       to_char(special_starts_on, 'YYYY-MM-DD'), to_char(special_ends_on, 'YYYY-MM-DD')
 		FROM team_schedule_rota WHERE is_active ORDER BY family, sort_order, code`)
 	if err != nil {
 		return cat, fmt.Errorf("query schedule rotas: %w", err)

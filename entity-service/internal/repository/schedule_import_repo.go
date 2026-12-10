@@ -208,7 +208,7 @@ func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplySch
 func sameSpecialSpan(ctx context.Context, tx pgx.Tx, rotaCode string, startsOn, endsOn *string, while string) error {
 	var starts, ends *string
 	err := tx.QueryRow(ctx, `
-		SELECT special_starts_on::text, special_ends_on::text
+		SELECT to_char(special_starts_on, 'YYYY-MM-DD'), to_char(special_ends_on, 'YYYY-MM-DD')
 		  FROM team_schedule_rota WHERE upper(code) = upper($1)`, rotaCode).Scan(&starts, &ends)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil

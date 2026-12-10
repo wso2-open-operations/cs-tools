@@ -1782,7 +1782,7 @@ export default function MonthRoster({
                     >
                       {/* "TZ1+2" at the weekend and on a special day, when TZ1 and TZ2 are one crew;
                           "Day" / "Night" once SaaS SRE's weekend is Day/Night. */}
-                      {leftover ? zoneDisplayName(z) : zoneLabelOn(shifts, z, weekend, special)}
+                      {leftover ? zoneDisplayName(z) : zoneLabelOn(shifts, z, weekend, specialDay(iso, z))}
                     </th>
                     );
                   });

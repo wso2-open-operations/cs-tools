@@ -861,6 +861,50 @@ func TestSetSpecialRotation(t *testing.T) {
 	}
 }
 
+// Days already over are not re-read: a new start before today, or an end
+// moved before yesterday, is refused; a running span keeps its own start and
+// may end yesterday; a typo'd year is refused. Today is 2026-10-09.
+func TestSetSpecialRotation_KeepsThePast(t *testing.T) {
+	s := func(v string) *string { return &v }
+	cases := []struct {
+		name                     string
+		storedStarts, storedEnds *string
+		starts, ends             *string
+		ok                       bool
+	}{
+		{"starts today", nil, nil, s("2026-10-09"), nil, true},
+		{"a new start in the past", nil, nil, s("2026-10-01"), nil, false},
+		{"a running span keeps its start, its end changed", s("2026-10-01"), nil, s("2026-10-01"), s("2026-10-20"), true},
+		{"a running span ends yesterday", s("2026-10-01"), nil, s("2026-10-01"), s("2026-10-08"), true},
+		{"a running span cut back over past days", s("2026-10-01"), nil, s("2026-10-01"), s("2026-10-05"), false},
+		{"a running span's start moved earlier", s("2026-10-05"), nil, s("2026-10-01"), nil, false},
+		{"an over span re-sent unchanged", s("2026-09-01"), s("2026-09-05"), s("2026-09-01"), s("2026-09-05"), true},
+		{"switched off while running", s("2026-10-01"), nil, nil, nil, true},
+		{"a typo'd year", nil, nil, s("9999-12-31"), nil, false},
+		{"a typo'd year in the end", nil, nil, s("2026-12-20"), s("0027-01-05"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}}
+			writer := &fakeRotaWriter{}
+			svc := newTestRotaService(repo, writer, saasTestNow)
+			repo.catalogue.Rotas = append(repo.catalogue.Rotas,
+				domain.ScheduleRota{Code: "SRE_SAAS", Family: "SRE", SpecialStartsOn: tc.storedStarts, SpecialEndsOn: tc.storedEnds})
+			_, err := svc.SetSpecialRotation(leadCtx("apollo.lead@example.com"),
+				domain.SetRotaSpecialRotationRequest{RotaCode: "SRE_SAAS", StartsOn: tc.starts, EndsOn: tc.ends})
+			var ve *apierror.ValidationError
+			switch {
+			case tc.ok && err != nil:
+				t.Fatalf("want ok, got %v", err)
+			case !tc.ok && !errors.As(err, &ve):
+				t.Fatalf("want 400, got %v", err)
+			case !tc.ok && writer.specialCalls != 0:
+				t.Fatal("a refused request was written")
+			}
+		})
+	}
+}
+
 // specialDate prints an optional date, <nil> for none.
 func specialDate(s *string) string {
 	if s == nil {

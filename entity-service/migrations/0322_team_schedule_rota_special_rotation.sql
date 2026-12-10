@@ -14,8 +14,8 @@
 -- specific language governing permissions and limitations
 -- under the License.
 
--- Special rotation: while on, a rota runs every day like a weekend (SaaS: Day
--- SRE_WE_TZ1 06:00-21:00 and Night SRE_TZ3) instead of TZ1, TZ2 and TZ3.
+-- Special rotation: while on, a rota runs every day like a weekend, on the
+-- weekend's Day and Night crews, instead of TZ1, TZ2 and TZ3.
 -- A NULL end keeps it on until it is switched off.
 ALTER TABLE team_schedule_rota
     ADD COLUMN IF NOT EXISTS special_starts_on DATE NULL,

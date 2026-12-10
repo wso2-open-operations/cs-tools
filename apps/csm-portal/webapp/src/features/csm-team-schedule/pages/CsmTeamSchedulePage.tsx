@@ -687,7 +687,18 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     );
   const [specialOpen, setSpecialOpen] = useState(false);
   const scopeRotaRow = (catalogue.data?.rotas ?? []).find((r) => r.code === scopeRota);
-  const specialDay = useCallback((iso: string) => specialOn(scopeRotaRow, iso), [scopeRotaRow]);
+  // The rota the Special rotation dialog switches: always the SaaS rota, which
+  // is the one PUT to, whatever else is in scope.
+  const specialRotaRow = (catalogue.data?.rotas ?? []).find((r) => r.code === GENERATED_ROTA);
+  // A special day is a weekend only for the zones of the rota that has the
+  // span, as on the server (team_schedule_shift_works_on): the SRE roster also
+  // holds IaaS's zones, which keep their weekdays.
+  const specialDay = useCallback(
+    (iso: string, zoneCode?: string) =>
+      specialOn(scopeRotaRow, iso) &&
+      (zoneCode === undefined || rotaOfZone.get(zoneCode) === scopeRotaRow?.code),
+    [scopeRotaRow, rotaOfZone],
+  );
   // An SRE or SME rota's "Import rota", on its roster, to a reader who may edit one of its teams; the server checks every entry again.
   const [importOpen, setImportOpen] = useState(false);
   const canImportRota =
@@ -1396,12 +1407,12 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         },
       ];
     }
-    const special = specialDay(anchorIso);
-    const weekendDay = anchor.getDay() === 0 || anchor.getDay() === 6 || special;
+    const weekendDay = anchor.getDay() === 0 || anchor.getDay() === 6;
     return zonesOnDay.map((z) => {
-      // At the weekend, and on a special rotation day, the TZ1 lane is TZ1 and
-      // TZ2 together (TZ1+2, the Day crew).
-      const name = zoneLabelOn(shifts, z.code, weekendDay, special);
+      // At the weekend, and on a special rotation day (for the special rota's
+      // own zones), the TZ1 lane is TZ1 and TZ2 together (TZ1+2, the Day crew).
+      const special = specialDay(anchorIso, z.code);
+      const name = zoneLabelOn(shifts, z.code, weekendDay || special, special);
       // A zone whose tiers are one crew for every team (SaaS TZ3) is the
       // night cover, whichever team each of its people is on.
       const shared = [...shifts.values()].some((sh) => sh.zoneCode === z.code && sh.sharedAcrossTeams);
@@ -1813,7 +1824,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
 
             {canGenerateRota ? (
               <button className="btn sm" onClick={() => setSpecialOpen(true)}>
-                <span>{scopeRotaRow?.specialStartsOn ? "Special rotation: on" : "Special rotation"}</span>
+                <span>{specialRotaRow?.specialStartsOn ? "Special rotation: on" : "Special rotation"}</span>
               </button>
             ) : null}
 
@@ -2105,7 +2116,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         <SpecialRotationDialog
           open={specialOpen}
           onClose={() => setSpecialOpen(false)}
-          rota={scopeRotaRow}
+          rota={specialRotaRow}
           shifts={catalogue.data?.shifts}
         />
       ) : null}
