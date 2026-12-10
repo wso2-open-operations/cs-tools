@@ -110,6 +110,15 @@ describe("ProblemsFilterBar", () => {
     });
   });
 
+  it("shows a restored service's name from the labels given, not its id", () => {
+    renderFilterBar({
+      filters: { ...DEFAULT_PROBLEM_FILTERS, serviceIds: ["svc-9"] },
+      serviceLabels: { "svc-9": "Restored Service" },
+    });
+    expect(screen.getByText("Restored Service")).toBeInTheDocument();
+    expect(screen.queryByText("svc-9")).not.toBeInTheDocument();
+  });
+
   it("counts a selected service as an active filter", () => {
     renderFilterBar({ filters: { ...DEFAULT_PROBLEM_FILTERS, serviceIds: ["svc-1"] } });
     expect(screen.getByRole("button", { name: /filters \(1\)/i })).toBeInTheDocument();

@@ -49,6 +49,8 @@ interface ProblemsFilterBarProps {
   onReset: () => void;
   isFiltersOpen: boolean;
   onFiltersToggle: () => void;
+  /** Names for selected service ids that a restored filter has only ids for. */
+  serviceLabels?: Record<string, string>;
 }
 
 /**
@@ -62,6 +64,7 @@ export default function ProblemsFilterBar({
   onReset,
   isFiltersOpen,
   onFiltersToggle,
+  serviceLabels,
 }: ProblemsFilterBarProps): JSX.Element {
   const activeCount = countActiveProblemFilters(filters);
   const hasActive = activeCount > 0;
@@ -194,6 +197,7 @@ export default function ProblemsFilterBar({
                 useSearch={useSearchItServices}
                 getId={(svc) => svc.id}
                 getLabel={(svc) => svc.name ?? svc.id}
+                knownLabels={serviceLabels}
                 compactSelectedValues
               />
             </Grid>

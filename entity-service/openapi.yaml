@@ -38087,8 +38087,9 @@ components:
           type: string
           nullable: true
         service:
-          $ref: '#/components/schemas/EntityRef'
           nullable: true
+          allOf:
+            - $ref: '#/components/schemas/EntityRef'
           description: The problem's own service, else its primary incident's.
 
     SearchProblemsResponse:

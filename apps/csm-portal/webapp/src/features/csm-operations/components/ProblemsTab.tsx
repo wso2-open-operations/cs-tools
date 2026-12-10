@@ -96,6 +96,16 @@ export default function ProblemsTab(): JSX.Element {
     useSearchProblems(payload);
 
   const problems = data?.problems ?? [];
+  // Names for the Service filter's selected ids, read from the rows on screen:
+  // a restored selection (page load from a shared link) has only ids, and the
+  // results are of those services.
+  const serviceLabels = useMemo(
+    () =>
+      Object.fromEntries(
+        problems.flatMap((p) => (p.service?.id && p.service.name ? [[p.service.id, p.service.name]] : [])),
+      ),
+    [problems],
+  );
   const total = data?.total ?? 0;
 
   const setFilters = useCallback(
@@ -148,6 +158,7 @@ export default function ProblemsTab(): JSX.Element {
       </Box>
 
       <ProblemsFilterBar
+        serviceLabels={serviceLabels}
         filters={filters}
         onChange={handleFiltersChange}
         onReset={handleReset}
