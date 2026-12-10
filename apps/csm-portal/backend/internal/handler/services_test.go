@@ -18,6 +18,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,6 +74,38 @@ func TestSearchITServices(t *testing.T) {
 		assertContentType(t, w, "application/json")
 		if string(capturedBody) != reqPayload {
 			t.Errorf("upstream received body %q, want %q", capturedBody, reqPayload)
+		}
+	})
+
+	t.Run("forwards the ids filter to upstream intact", func(t *testing.T) {
+		const reqPayload = `{"filters":{"ids":["00000000-0000-0000-0000-00000000000a"],"searchQuery":"Acme Service"},"pagination":{"limit":20,"offset":0}}`
+		var capturedBody []byte
+		client := &mockEntityITServiceClient{
+			searchITServicesFn: func(_ context.Context, body []byte) ([]byte, error) {
+				capturedBody = body
+				return []byte(`{"services":[],"total":0,"limit":20,"offset":0}`), nil
+			},
+		}
+		h := NewITServiceHandler(client)
+		r := withUser(httptest.NewRequest(http.MethodPost, "/services/search", strings.NewReader(reqPayload)))
+		w := httptest.NewRecorder()
+		h.SearchITServices(w, r)
+
+		assertStatus(t, w, http.StatusOK)
+		var got struct {
+			Filters struct {
+				IDs         []string `json:"ids"`
+				SearchQuery string   `json:"searchQuery"`
+			} `json:"filters"`
+		}
+		if err := json.Unmarshal(capturedBody, &got); err != nil {
+			t.Fatalf("upstream body is not valid JSON: %v", err)
+		}
+		if len(got.Filters.IDs) != 1 || got.Filters.IDs[0] != "00000000-0000-0000-0000-00000000000a" {
+			t.Errorf("upstream filters.ids = %v, want the single forwarded id", got.Filters.IDs)
+		}
+		if got.Filters.SearchQuery != "Acme Service" {
+			t.Errorf("upstream filters.searchQuery = %q, want %q", got.Filters.SearchQuery, "Acme Service")
 		}
 	})
 
