@@ -533,7 +533,9 @@ catalogue.
   `startsOn` switches it off).
 - **Days already over are not re-read.** A new `startsOn` before today is
   refused (a running span keeps its stored start), as is an `endsOn` moved
-  before yesterday; ending a running span yesterday is allowed. Dates must be
+  before yesterday; ending a running span yesterday is allowed. A span that
+  ended before yesterday cannot be extended under its own start, which would
+  make the ordinary days since its end special after the fact. Dates must be
   between 2000 and 2100. Switching the span off is always allowed: it is how a
   span is stopped, and the turns already set on its past days stay as stored.
 - **A special day is a weekend for the rota's zoned windows**: `ApplyRange`
@@ -565,7 +567,8 @@ catalogue.
   generator lock (`RotaGeneratorOwner`), which an import and Generate month
   hold for their whole write; an import also carries the span its file was
   checked against and is refused (409) if the stored one differs once it holds
-  the lock.
+  the lock. A switch does the same: it carries the span its checks read and is
+  refused (409) if another switch replaced it first.
 - **The portal names a special day's zones as at a weekend**, by the weekend
   crew the catalogue serves: "Day" / "Night" once the Day/Night weekend is on
   (`SRE_WE_DAY` / `SRE_WE_NIGHT`), "TZ1+2" / "TZ3" before it (`zoneLabelOn`,
@@ -573,6 +576,8 @@ catalogue.
   (`IAAS_D`, `IAAS_N`), shown on the same SRE roster, keep their weekday, as
   on the server, where a day is special only for a zone of the rota that has
   the span.
+  This Week edits a special day the same way: the weekend crew's tiers get
+  rows and its weekday zones are not offered there.
 - **Clear in the roster is decided per day**: over a span, a day its standing
   window is worked on goes back to it and any other day (a weekend, a special
   day for a zoned window) is emptied. It is one `ApplyRange` with the standing

@@ -361,6 +361,7 @@ func TestRotaGenerateIntegration_SetSpecialRotationWaitsForTheRotaLock(t *testin
 	t.Cleanup(func() {
 		mustExec(t, pool, `UPDATE team_schedule_rota SET special_starts_on = NULL, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
 	})
+	mustExec(t, pool, `UPDATE team_schedule_rota SET special_starts_on = NULL, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
 
 	holder, err := pool.Begin(ctx)
 	if err != nil {
@@ -374,7 +375,7 @@ func TestRotaGenerateIntegration_SetSpecialRotationWaitsForTheRotaLock(t *testin
 	done := make(chan error, 1)
 	start := "2026-11-02"
 	go func() {
-		_, err := repo.SetSpecialRotation(ctx, "SRE_SAAS", &start, nil, "lead@example.test")
+		_, err := repo.SetSpecialRotation(ctx, SpecialRotationWrite{RotaCode: "SRE_SAAS", StartsOn: &start, ActorEmail: "lead@example.test"})
 		done <- err
 	}()
 	select {
@@ -392,6 +393,43 @@ func TestRotaGenerateIntegration_SetSpecialRotationWaitsForTheRotaLock(t *testin
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("SetSpecialRotation still waiting after the lock was released")
+	}
+}
+
+// A span change checked against one stored span is refused if another switch
+// replaced it before the write held the rota's lock, and nothing is written;
+// checked against the stored span, it goes through.
+func TestRotaGenerateIntegration_RefusesASpecialSpanCheckedAgainstAStaleOne(t *testing.T) {
+	repo, pool := newRotaGenerateIntegrationRepo(t)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		mustExec(t, pool, `UPDATE team_schedule_rota SET special_starts_on = NULL, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
+	})
+	mustExec(t, pool, `UPDATE team_schedule_rota SET special_starts_on = '2026-11-02'::date, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
+
+	readStarts, readEnds := "2026-09-01", "2026-09-05"
+	starts, ends := "2026-09-01", "2026-09-05"
+	w := SpecialRotationWrite{
+		RotaCode: "SRE_SAAS", ActorEmail: "lead@example.test",
+		StartsOn: &starts, EndsOn: &ends, ReadStartsOn: &readStarts, ReadEndsOn: &readEnds,
+	}
+	_, err := repo.SetSpecialRotation(ctx, w)
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) || !strings.Contains(conflict.Msg, "special rotation changed") {
+		t.Fatalf("want a ConflictError naming the special rotation, got %v", err)
+	}
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT to_char(special_starts_on, 'YYYY-MM-DD') FROM team_schedule_rota WHERE code = 'SRE_SAAS'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "2026-11-02" {
+		t.Fatalf("the refused change was written: stored start %q", stored)
+	}
+
+	current := "2026-11-02"
+	w.ReadStartsOn, w.ReadEndsOn = &current, nil
+	if ok, err := repo.SetSpecialRotation(ctx, w); err != nil || !ok {
+		t.Fatalf("checked against the stored span: ok %v, err %v", ok, err)
 	}
 }
 

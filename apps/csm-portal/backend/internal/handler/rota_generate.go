@@ -111,7 +111,7 @@ func (h *RotaGenerateHandler) SetRotaSpecialRotation(w http.ResponseWriter, r *h
 		var apiErr *apierror.Error
 		if errors.As(err, &apiErr) {
 			switch apiErr.StatusCode {
-			case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound:
+			case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict:
 				writeError(w, apiErr.StatusCode, upstreamErrorMessageStrict(apiErr.Body, "Failed to switch the special rotation."))
 				return
 			}

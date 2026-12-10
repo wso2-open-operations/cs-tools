@@ -46,6 +46,7 @@ import {
 } from "../utils/engagementAllocations";
 import { holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
 import { accentOf } from "../utils/rotaHues";
+import { useSpecialDay } from "../utils/specialDayContext";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
 
 interface WeekTableProps {
@@ -337,6 +338,7 @@ export default function WeekTable({
   const teamColourOf = useTeamColour();
   const teamNameOf = useTeamName();
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+  const specialDay = useSpecialDay();
   /** Public holidays, `${userId}|${day}`. */
   const holidayByPerson = useMemo(() => holidaysByPersonAndDay(publicHolidays ?? []), [publicHolidays]);
 
@@ -374,6 +376,10 @@ export default function WeekTable({
     const weekdayIso = toIsoDate(days.find((d) => d.getDay() !== 0 && d.getDay() !== 6) ?? days[0]);
     const weekendIso = toIsoDate(days.find((d) => d.getDay() === 0 || d.getDay() === 6) ?? days[0]);
     const windowFor = new Map<string, ScheduleShift | undefined>();
+    /** A weekday of this week that runs as a weekend for the zone: the special
+     *  rotation's Day/Night crew works it, so that crew's tiers need rows. */
+    const specialWeekdayFor = (zone: string) =>
+      days.some((d) => d.getDay() !== 0 && d.getDay() !== 6 && specialDay(toIsoDate(d), zone));
     for (const [scope, iso] of [["wd", weekdayIso], ["we", weekendIso]] as const) {
       escalationGrid(familyShifts, iso).forEach((row, zi) =>
         row.tiers.forEach(({ tier, shift }, ti) => {
@@ -387,6 +393,16 @@ export default function WeekTable({
               label: `${row.label} ${tier} support`,
               token: tier,
               sort: 110 + zi * 10 + ti,
+              tiered: true,
+            });
+          } else if (scope === "we" && shift && specialWeekdayFor(row.zoneCode)) {
+            out.push({
+              code: `esc:${key}`,
+              shift,
+              list: [],
+              label: `${shift.label ?? `Weekend ${row.zoneCode}`} ${tier} support`,
+              token: tier,
+              sort: 200 + TIERS.indexOf(tier),
               tiered: true,
             });
           }
@@ -484,7 +500,7 @@ export default function WeekTable({
     // The empty tier rows only belong to a week that has an SRE rota at all.
     if (!out.some((r) => r.list.length > 0)) return [];
     return out.sort((a, b) => a.sort - b.sort);
-  }, [assignments, shifts, family, days]);
+  }, [assignments, shifts, family, days, specialDay]);
 
   const todayIso = toIsoDate(new Date());
 
@@ -660,7 +676,12 @@ export default function WeekTable({
                   const iso = toIsoDate(d);
                   const cell = byDay.get(iso) ?? [];
                   const weekend = d.getDay() === 0 || d.getDay() === 6;
-                  const editable = Boolean(turn && shift && worksOn(shift, weekend));
+                  // A special rotation day runs as a weekend for its rota's
+                  // zones, as the server applies it: the weekend windows are
+                  // worked there and the weekday ones are not.
+                  const editable = Boolean(
+                    turn && shift && worksOn(shift, weekend || specialDay(iso, shift.zoneCode)),
+                  );
                   const dayName = `${shortDayName(d)} ${d.getDate()}`;
                   const onCell = new Set(cell.map((a) => a.engineer.userId));
                   return (

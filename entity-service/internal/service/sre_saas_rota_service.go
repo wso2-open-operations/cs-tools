@@ -475,23 +475,36 @@ func (s *rotaGenerateService) SetSpecialRotation(ctx context.Context, req domain
 	if err := s.requireGenerator(ctx, actor, teams); err != nil {
 		return out, err
 	}
-	if err := specialSpanKeepsThePast(cat, starts, ends, s.today()); err != nil {
+	stored := saasRotaOf(cat)
+	if err := specialSpanKeepsThePast(stored, starts, ends, s.today()); err != nil {
 		return out, err
 	}
-	ok, err := s.writer.SetSpecialRotation(ctx, RotaSRESaaS, starts, ends, actor)
+	// Checked against the span read above; the write refuses it (409) if
+	// another switch replaced that span before it holds the rota's lock.
+	ok, err := s.writer.SetSpecialRotation(ctx, repository.SpecialRotationWrite{
+		RotaCode: RotaSRESaaS, ActorEmail: actor, StartsOn: starts, EndsOn: ends,
+		ReadStartsOn: stored.SpecialStartsOn, ReadEndsOn: stored.SpecialEndsOn,
+	})
 	if err != nil {
 		return out, err
 	}
 	if !ok {
 		return out, &apierror.NotFoundError{Msg: fmt.Sprintf("rota %s is not active", RotaSRESaaS)}
 	}
+	out = stored
+	out.SpecialStartsOn, out.SpecialEndsOn = starts, ends
+	return out, nil
+}
+
+// saasRotaOf is the SaaS rota as the catalogue serves it; zero when absent.
+func saasRotaOf(cat domain.ScheduleCatalogue) domain.ScheduleRota {
+	var out domain.ScheduleRota
 	for _, ro := range cat.Rotas {
 		if strings.EqualFold(ro.Code, RotaSRESaaS) {
 			out = ro
 		}
 	}
-	out.SpecialStartsOn, out.SpecialEndsOn = starts, ends
-	return out, nil
+	return out
 }
 
 func trimDate(s *string) *string {
@@ -853,18 +866,14 @@ func saasClashesWithHand(t saasPlannedTurn, byHand []domain.ScheduleAssignment, 
 // fact, as Generate month refuses a month that is over. A start already
 // stored may stay as it is (a running span keeps its start while its end is
 // changed), and an end may be set to yesterday or later, which ends a running
-// span without touching the days it covered. Switching the span off is
-// always allowed: it is how a span is stopped, and the turns already set on
-// its past days stay as they are.
-func specialSpanKeepsThePast(cat domain.ScheduleCatalogue, starts, ends *string, today time.Time) error {
+// span without touching the days it covered. A span that ended before
+// yesterday cannot be extended under its own start: the days between its end
+// and today are over and were ordinary. Switching the span off is always
+// allowed: it is how a span is stopped, and the turns already set on its past
+// days stay as they are.
+func specialSpanKeepsThePast(stored domain.ScheduleRota, starts, ends *string, today time.Time) error {
 	if starts == nil {
 		return nil
-	}
-	var stored domain.ScheduleRota
-	for _, ro := range cat.Rotas {
-		if strings.EqualFold(ro.Code, RotaSRESaaS) {
-			stored = ro
-		}
 	}
 	todayISO := today.Format("2006-01-02")
 	yesterday := today.AddDate(0, 0, -1).Format("2006-01-02")
@@ -876,6 +885,13 @@ func specialSpanKeepsThePast(cat domain.ScheduleCatalogue, starts, ends *string,
 		(stored.SpecialEndsOn != nil && ends != nil && *stored.SpecialEndsOn == *ends)
 	if ends != nil && *ends < yesterday && !sameEnd {
 		return &apierror.ValidationError{Msg: "endsOn is before yesterday; a special rotation can end yesterday at the earliest"}
+	}
+	// The stored start kept on a span already over: a later end would cover
+	// days after its stored end that are over too.
+	if sameStart && *starts < todayISO && stored.SpecialEndsOn != nil && *stored.SpecialEndsOn < yesterday &&
+		(ends == nil || *ends > *stored.SpecialEndsOn) {
+		return &apierror.ValidationError{Msg: "this special rotation ended on " + *stored.SpecialEndsOn +
+			"; extending it would turn the days since then into special days after they are over, so start a new one from today"}
 	}
 	return nil
 }

@@ -20,6 +20,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import WeekTable, { type WeekEditControls } from "./WeekTable";
+import { SpecialDayContext } from "../utils/specialDayContext";
 import type { EngagementAllocation } from "../types";
 import {
   ANNUAL_LEAVE,
@@ -31,6 +32,7 @@ import {
   TZ1_L1,
   TZ2,
   TZ3,
+  WE_DAY,
   absence,
   shift,
   assignment,
@@ -411,5 +413,37 @@ describe("WeekTable: a rota admin editing the week", () => {
     fireEvent.change(tue, { target: { value: optionValue(tue, /Jane Doe/) } });
     // The window carries its own tier, so none is sent with it.
     expect(edit.onAdd).toHaveBeenCalledWith(expect.objectContaining({ shiftCode: TZ1_L1.code, tier: undefined }), "2026-09-22", PEOPLE[0]);
+  });
+  it("edits a special rotation weekday as a weekend: the Day crew's tiers, not the weekday zones", () => {
+    const edit = editControls();
+    // Tuesday 22 is a special day for the SaaS rota's zones.
+    const special = (iso: string, zone?: string) => iso === "2026-09-22" && (zone === undefined || zone === "TZ1");
+    render(
+      <SpecialDayContext.Provider value={special}>
+        <WeekTable
+          weekStart={MONDAY}
+          shifts={shiftMap(TZ1_L1, WE_DAY)}
+          absences={[]}
+          absenceKinds={[ANNUAL_LEAVE]}
+          {...scopeControls()}
+          family="SRE"
+          assignments={[assignment({ name: "Kasun", rotaDate: "2026-09-21", shiftCode: TZ1_L1.code, zoneCode: "TZ1", tier: "L1" })]}
+          edit={edit}
+        />
+      </SpecialDayContext.Provider>,
+    );
+    // The Day crew has a row for every tier, though nobody holds one yet.
+    for (const tier of ["L1", "L2", "L3"]) {
+      expect(screen.getByRole("combobox", { name: `Add someone to Weekend Day ${tier} support on Tue 22` })).toBeInTheDocument();
+      // Only on the special day: an ordinary weekday is still TZ1's.
+      expect(screen.queryByRole("combobox", { name: `Add someone to Weekend Day ${tier} support on Wed 23` })).not.toBeInTheDocument();
+    }
+    // The weekday window is not worked on the special day, so it is not offered there.
+    expect(screen.queryByRole("combobox", { name: /Add someone to TZ1 L1 support on Tue 22/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /Add someone to TZ1 L1 support on Wed 23/ })).toBeInTheDocument();
+
+    const tue = screen.getByRole("combobox", { name: "Add someone to Weekend Day L2 support on Tue 22" });
+    fireEvent.change(tue, { target: { value: optionValue(tue, /Jane Doe/) } });
+    expect(edit.onAdd).toHaveBeenCalledWith(expect.objectContaining({ shiftCode: WE_DAY.code, tier: "L2" }), "2026-09-22", PEOPLE[0]);
   });
 });

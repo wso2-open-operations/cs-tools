@@ -43,7 +43,10 @@ failure class turns up during review that isn't on this list, add it here in the
 
 - [ ] A change to which days a Team Schedule window is worked (the special rotation) reaches every place that asks: `applyRangeTx`, the
       import's overlap check (`worksOn`) and leave cut (`cutLeaveUnderAssignment`), move rows (`team_schedule_shift_works_on`), readiness
-      and the portal's grid; the import once cut leave from special days that `applyRangeTx` then skipped, so the leave was lost.
+      and every portal grid that edits a day (the roster and This Week); the import once cut leave from special days that `applyRangeTx`
+      then skipped, so the leave was lost, and This Week kept offering weekday zones on a special day after the roster was fixed.
+- [ ] A write checked against a stored value read before its transaction (the special rotation span) carries what it read and is
+      refused under the lock if the stored value changed; a concurrent switch could restore a span the check no longer allowed.
 
 ## API design and naming
 

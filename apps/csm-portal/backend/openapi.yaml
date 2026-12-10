@@ -19227,6 +19227,8 @@ paths:
           description: Not a lead of the rota's teams nor an SRE rota admin.
         "404":
           description: Not a rota with a special rotation.
+        "409":
+          description: The span was switched by someone else after this request read it; reload and try again.
   /team-schedule/rotas/{code}/generate:
     post:
       summary: Generate (or preview) a month of a rota from the availability marked on it.

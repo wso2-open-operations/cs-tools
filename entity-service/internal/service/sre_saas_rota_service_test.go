@@ -40,6 +40,7 @@ type fakeRotaWriter struct {
 	crew         []repository.RotaNightCrewRow
 	crewAsked    [3]string
 	special      [2]*string
+	specialRead  [2]*string
 	specialCalls int
 }
 
@@ -60,8 +61,9 @@ func (f *fakeRotaWriter) NightCrew(_ context.Context, rotaCode, from, to string)
 	return f.crew, nil
 }
 
-func (f *fakeRotaWriter) SetSpecialRotation(_ context.Context, _ string, startsOn, endsOn *string, _ string) (bool, error) {
-	f.special = [2]*string{startsOn, endsOn}
+func (f *fakeRotaWriter) SetSpecialRotation(_ context.Context, w repository.SpecialRotationWrite) (bool, error) {
+	f.special = [2]*string{w.StartsOn, w.EndsOn}
+	f.specialRead = [2]*string{w.ReadStartsOn, w.ReadEndsOn}
 	f.specialCalls++
 	return true, nil
 }
@@ -879,6 +881,9 @@ func TestSetSpecialRotation_KeepsThePast(t *testing.T) {
 		{"a running span cut back over past days", s("2026-10-01"), nil, s("2026-10-01"), s("2026-10-05"), false},
 		{"a running span's start moved earlier", s("2026-10-05"), nil, s("2026-10-01"), nil, false},
 		{"an over span re-sent unchanged", s("2026-09-01"), s("2026-09-05"), s("2026-09-01"), s("2026-09-05"), true},
+		{"an over span extended over past days", s("2026-09-01"), s("2026-09-05"), s("2026-09-01"), s("2026-10-20"), false},
+		{"an over span left running", s("2026-09-01"), s("2026-09-05"), s("2026-09-01"), nil, false},
+		{"a span that ended yesterday extended", s("2026-10-01"), s("2026-10-08"), s("2026-10-01"), s("2026-10-20"), true},
 		{"switched off while running", s("2026-10-01"), nil, nil, nil, true},
 		{"a typo'd year", nil, nil, s("9999-12-31"), nil, false},
 		{"a typo'd year in the end", nil, nil, s("2026-12-20"), s("0027-01-05"), false},
@@ -900,6 +905,12 @@ func TestSetSpecialRotation_KeepsThePast(t *testing.T) {
 				t.Fatalf("want 400, got %v", err)
 			case !tc.ok && writer.specialCalls != 0:
 				t.Fatal("a refused request was written")
+			case tc.ok && (!sameDate(writer.specialRead[0], tc.storedStarts) || !sameDate(writer.specialRead[1], tc.storedEnds)):
+				// The write carries the span the check read, so it can refuse
+				// one another switch replaced in the meantime.
+				t.Fatalf("write carried read span %v..%v, want the stored %v..%v",
+					specialDate(writer.specialRead[0]), specialDate(writer.specialRead[1]),
+					specialDate(tc.storedStarts), specialDate(tc.storedEnds))
 			}
 		})
 	}

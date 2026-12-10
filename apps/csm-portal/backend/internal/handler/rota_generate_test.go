@@ -273,6 +273,7 @@ func TestSetRotaSpecialRotation_KeepsTheRefusalReason(t *testing.T) {
 		{http.StatusBadRequest, "endsOn is before startsOn", "endsOn is before startsOn"},
 		{http.StatusForbidden, "switching needs a lead of one of its teams, or an SRE rota admin", "needs a lead"},
 		{http.StatusNotFound, `rota "CRE" has no special rotation; only SRE_SAAS has`, "no special rotation"},
+		{http.StatusConflict, "the SRE_SAAS special rotation changed while it was being switched; reload and try again", "reload and try again"},
 		{http.StatusInternalServerError, "pq: column does not exist", "Failed to switch the special rotation."},
 	} {
 		fake := &fakeRotaGenerateClient{err: &apierror.Error{StatusCode: c.status, Body: `{"code":1,"message":"` + strings.ReplaceAll(c.msg, `"`, `\"`) + `"}`}}

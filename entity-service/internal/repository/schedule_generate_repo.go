@@ -44,8 +44,20 @@ type RotaGenerateRepository interface {
 	// fromMonth..toMonth (first days of months), in month order.
 	NightCrew(ctx context.Context, rotaCode, fromMonth, toMonth string) ([]RotaNightCrewRow, error)
 	// SetSpecialRotation sets the rota's special rotation days; a nil start
-	// switches it off. False when no active rota has the code.
-	SetSpecialRotation(ctx context.Context, rotaCode string, startsOn, endsOn *string, actorEmail string) (bool, error)
+	// switches it off. False when no active rota has the code. Refused (409)
+	// when the stored span is no longer the one the caller read.
+	SetSpecialRotation(ctx context.Context, w SpecialRotationWrite) (bool, error)
+}
+
+// SpecialRotationWrite is one change of a rota's special rotation span.
+type SpecialRotationWrite struct {
+	RotaCode   string
+	ActorEmail string
+	// StartsOn / EndsOn are the new span; a nil StartsOn switches it off.
+	StartsOn, EndsOn *string
+	// ReadStartsOn / ReadEndsOn are the span the caller checked the change
+	// against; the write is refused if the stored one differs under the lock.
+	ReadStartsOn, ReadEndsOn *string
 }
 
 // RotaNightCrewRow is one person chosen for a month's TZ3 night crew.
@@ -130,7 +142,7 @@ func NewRotaGenerateRepository(db *pgxpool.Pool) RotaGenerateRepository {
 	return &rotaGenerateRepository{db: db}
 }
 
-func (r *rotaGenerateRepository) SetSpecialRotation(ctx context.Context, rotaCode string, startsOn, endsOn *string, actorEmail string) (bool, error) {
+func (r *rotaGenerateRepository) SetSpecialRotation(ctx context.Context, w SpecialRotationWrite) (bool, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin special rotation: %w", err)
@@ -139,10 +151,15 @@ func (r *rotaGenerateRepository) SetSpecialRotation(ctx context.Context, rotaCod
 	// The lock an import and a Generate month of this rota hold, so the span
 	// never changes in the middle of one: an import checks it once it holds
 	// the lock and writes by it until it commits.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, RotaGeneratorOwner(rotaCode)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, RotaGeneratorOwner(w.RotaCode)); err != nil {
 		return false, fmt.Errorf("lock special rotation: %w", err)
 	}
-	if err := nameTheActor(ctx, tx, actorEmail); err != nil {
+	// The change was checked against the span the caller read (days already
+	// over are not re-read); another switch since then makes that check stale.
+	if err := sameSpecialSpan(ctx, tx, w.RotaCode, w.ReadStartsOn, w.ReadEndsOn, "it was being switched; reload and try again"); err != nil {
+		return false, err
+	}
+	if err := nameTheActor(ctx, tx, w.ActorEmail); err != nil {
 		return false, err
 	}
 	tag, err := tx.Exec(ctx, `
@@ -150,7 +167,7 @@ func (r *rotaGenerateRepository) SetSpecialRotation(ctx context.Context, rotaCod
 		   SET special_starts_on = $2::date, special_ends_on = $3::date,
 		       updated_on = now(), updated_by = $4
 		 WHERE upper(code) = upper($1) AND is_active`,
-		rotaCode, startsOn, endsOn, actorEmail)
+		w.RotaCode, w.StartsOn, w.EndsOn, w.ActorEmail)
 	if err != nil {
 		return false, fmt.Errorf("set special rotation: %w", err)
 	}

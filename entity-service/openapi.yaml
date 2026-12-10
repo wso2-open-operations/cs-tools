@@ -11569,8 +11569,9 @@ paths:
         "400":
           description: >
             A bad date, a date outside 2000-2100, an end before the start, an
-            end with no start, a new start before today, or an end moved before
-            yesterday (days already over are not re-read).
+            end with no start, a new start before today, an end moved before
+            yesterday, or a span that ended before yesterday extended under its
+            own start (days already over are not re-read).
           content:
             application/json:
               schema:
@@ -11583,6 +11584,15 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: Not a rota with a special rotation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >
+            The stored span changed after this request read it (another switch
+            in between), so the checks above ran against a stale span; reload
+            and try again.
           content:
             application/json:
               schema:
