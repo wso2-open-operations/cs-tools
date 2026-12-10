@@ -398,7 +398,9 @@ The live state of a case or incident chain is only in Redis, and this service ha
   issue codes only (`NO_NUMBER`, ...), each code once and at most 50 (entity-service's bound). A level
   over 200 calls (entity-service's bound) is cut there and carries `MORE_CALLS_NOT_SHOWN`, which is
   listed first so the issue bound never pushes it out. With `CALL_SENDING_ENABLED=false` the snapshot's channel is `log`,
-  so the tab reads its steps as logged, not called. **Names only**: an empty name or one holding `@` is "Unnamed";
+  so the tab reads its steps as logged, not called. Calls are listed in the plan's order, which never
+  changes within a chain: entity-service tells two people with one name apart by that order when it
+  merges outcomes. **Names only**: an empty name or one holding `@` is "Unnamed";
   never an email or a phone number.
 - **Best effort, in order**: `ChainReporter` queues 256 reports and drops (WARN with the chain id) when
   full, so a slow entity-service never delays a call; one goroutine sends them in order, 3 attempts

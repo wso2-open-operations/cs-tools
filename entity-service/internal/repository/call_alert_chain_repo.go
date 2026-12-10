@@ -82,6 +82,9 @@ func (r *callAlertChainRepository) Upsert(ctx context.Context, row CallAlertChai
 	if row.EndReason != "" {
 		endReason = &row.EndReason
 	}
+	// Both id forms name one chain: a report under the seconds id is stored
+	// under the millisecond id, whichever form arrived first.
+	row.ChainID = millisecondChainID(row.ChainID, row.StartedOn)
 	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		// One writer per record and ladder at a time: two processes reporting
 		// two chains at once (a rolling restart) would otherwise each miss the
@@ -90,21 +93,20 @@ func (r *callAlertChainRepository) Upsert(ctx context.Context, row CallAlertChai
 			callAlertChainLockKey(row.TargetType, row.TargetID, row.Ladder)); err != nil {
 			return fmt.Errorf("lock call alert chains: %w", err)
 		}
-		// A sender that named chains by their start in Unix seconds may have
-		// reported this very chain (same id prefix and second, same start)
-		// before a restart: that running row is this chain, so it takes the
-		// millisecond id rather than staying behind as a second running row.
+		// A row stored under the seconds id (same prefix and second, same
+		// start) before this is this chain, running or ended: it takes the
+		// millisecond id rather than staying behind as a second row.
 		if legacy, ok := legacyChainID(row.ChainID); ok {
 			if _, err := tx.Exec(ctx, `
 				UPDATE call_alert_chain SET chain_id = $1, updated_on = now()
-				 WHERE chain_id = $2 AND started_on = $3 AND status = 'running'
+				 WHERE chain_id = $2 AND started_on = $3
 				   AND NOT EXISTS (SELECT 1 FROM call_alert_chain WHERE chain_id = $1)`,
 				row.ChainID, legacy, row.StartedOn); err != nil {
 				return fmt.Errorf("take over call alert chain: %w", err)
 			}
 			// Both stored already (reported before this fix): the seconds row
 			// is a copy of this chain and goes, after its snapshot is folded
-			// into the millisecond row.
+			// into the millisecond row. An end in either one is kept.
 			if err := foldLegacyChainRow(ctx, tx, row.ChainID, legacy, row.StartedOn); err != nil {
 				return err
 			}
@@ -224,7 +226,7 @@ func writeChainRow(ctx context.Context, tx pgx.Tx, row CallAlertChainRow, endRea
 // millisecond row keeps its end. Either way no call outcome is lost.
 func foldLegacyChainRow(ctx context.Context, tx pgx.Tx, chainID, legacy string, startedOn time.Time) error {
 	copyRow, found, err := readStoredChain(ctx, tx, legacy)
-	if err != nil || !found || copyRow.status != "running" || !copyRow.startedOn.Equal(startedOn) {
+	if err != nil || !found || !copyRow.startedOn.Equal(startedOn) {
 		return err
 	}
 	ms, found, err := readStoredChain(ctx, tx, chainID)
@@ -233,7 +235,9 @@ func foldLegacyChainRow(ctx context.Context, tx pgx.Tx, chainID, legacy string, 
 	}
 	if found {
 		next := ms
-		if ms.status == "running" && copyRow.reportedOn.After(ms.reportedOn) {
+		// The copy wins over a running millisecond row when it ended (an end
+		// is final) or was reported later; an ended millisecond row stays.
+		if ms.status == "running" && (copyRow.status != "running" || copyRow.reportedOn.After(ms.reportedOn)) {
 			next = copyRow
 			next.snapshot, _ = mergeChainOutcomes(copyRow.snapshot, ms.snapshot)
 		} else {
@@ -264,18 +268,32 @@ func definiteOutcome(o string) bool {
 
 // mergeChainOutcomes returns into with each call that is scheduled or
 // cancelled there and definite in from given from's outcome. Calls are
-// matched by level, attempt, time and name. into is not modified.
+// matched by level, attempt, time and name, and among calls alike in all
+// four (two people with one display name) by their order in the level, which
+// the sender keeps from its plan. into is not modified.
 func mergeChainOutcomes(into, from domain.CallAlertChainReport) (domain.CallAlertChainReport, bool) {
 	type key struct {
 		level, name string
 		attempt     int
 		at          int64
+		nth         int
+	}
+	keyer := func() func(level string, c domain.CallAlertChainCall) key {
+		seen := map[key]int{}
+		return func(level string, c domain.CallAlertChainCall) key {
+			k := key{level, c.Name, c.Attempt, c.At.UnixNano(), 0}
+			n := seen[k]
+			seen[k] = n + 1
+			k.nth = n
+			return k
+		}
 	}
 	definite := map[key]string{}
+	keyOf := keyer()
 	for _, l := range from.Levels {
 		for _, c := range l.Calls {
-			if definiteOutcome(c.Outcome) {
-				definite[key{l.Level, c.Name, c.Attempt, c.At.UnixNano()}] = c.Outcome
+			if k := keyOf(l.Level, c); definiteOutcome(c.Outcome) {
+				definite[k] = c.Outcome
 			}
 		}
 	}
@@ -285,13 +303,15 @@ func mergeChainOutcomes(into, from domain.CallAlertChainReport) (domain.CallAler
 	out := into
 	out.Levels = make([]domain.CallAlertChainLevel, len(into.Levels))
 	changed := false
+	keyOf = keyer()
 	for i, l := range into.Levels {
 		l.Calls = slices.Clone(l.Calls)
 		for j, c := range l.Calls {
+			k := keyOf(l.Level, c)
 			if definiteOutcome(c.Outcome) {
 				continue
 			}
-			if o, ok := definite[key{l.Level, c.Name, c.Attempt, c.At.UnixNano()}]; ok {
+			if o, ok := definite[k]; ok {
 				l.Calls[j].Outcome = o
 				changed = true
 			}
@@ -299,6 +319,17 @@ func mergeChainOutcomes(into, from domain.CallAlertChainReport) (domain.CallAler
 		out.Levels[i] = l
 	}
 	return out, changed
+}
+
+// millisecondChainID is chainID with its start in Unix milliseconds when it
+// names the chain by its start in Unix seconds (an older sender), else
+// chainID unchanged.
+func millisecondChainID(chainID string, startedOn time.Time) string {
+	i := strings.LastIndexByte(chainID, ':')
+	if i < 0 || chainID[i+1:] != strconv.FormatInt(startedOn.Unix(), 10) {
+		return chainID
+	}
+	return chainID[:i+1] + strconv.FormatInt(startedOn.UnixMilli(), 10)
 }
 
 // legacyChainID is the id an older sender gave the chain named chainID: its

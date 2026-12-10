@@ -127,3 +127,65 @@ func TestCallAlertChainRepository_BothIDsKeepTheNewerSnapshot(t *testing.T) {
 		}
 	})
 }
+
+// An older sender names a chain by its start in Unix seconds, a newer one in
+// milliseconds. Whichever arrives first, the chain keeps one row, under the
+// millisecond id, and an end reported under either id is kept.
+func TestCallAlertChainRepository_BothIDFormsResolveToOneRow(t *testing.T) {
+	const target = "6f3a4b5c-7d8e-4f9a-8b12-c3d4e5f6a7b8"
+	start := time.Date(2026, 12, 9, 8, 0, 0, 250_000_000, time.UTC)
+	prefix := "CRE:case:" + target + ":"
+	secID, msID := prefix+"1796803200", prefix+"1796803200250"
+	row := func(id, status string, reported time.Time, ref string) CallAlertChainRow {
+		return moreChainRow(target, start, status, reported, func(r *CallAlertChainRow) {
+			r.ChainID = id
+			r.Snapshot.Reference = ref
+		})
+	}
+	one := func(t *testing.T, repo CallAlertChainRepository, status, ref string) {
+		t.Helper()
+		chains := moreChainList(t, repo, target, 10)
+		if len(chains) != 1 || chains[0].ChainID != msID || chains[0].Status != status || chains[0].Reference != ref {
+			t.Fatalf("chains = %+v; want one %s row %q under the millisecond id", chains, status, ref)
+		}
+	}
+
+	t.Run("milliseconds first, then seconds", func(t *testing.T) {
+		_, repo := moreChainSetup(t, target)
+		moreChainUpsert(t, repo, row(msID, "running", start.Add(time.Minute), "t+1"))
+		moreChainUpsert(t, repo, row(secID, "running", start.Add(2*time.Minute), "t+2"))
+		one(t, repo, "running", "t+2")
+	})
+
+	t.Run("an end under the seconds id, then a milliseconds report", func(t *testing.T) {
+		_, repo := moreChainSetup(t, target)
+		moreChainUpsert(t, repo, row(secID, "stopped", start.Add(time.Minute), "stop"))
+		moreChainUpsert(t, repo, row(msID, "running", start.Add(2*time.Minute), "t+2"))
+		one(t, repo, "stopped", "stop")
+	})
+
+	t.Run("an end under the milliseconds id, then a seconds report", func(t *testing.T) {
+		_, repo := moreChainSetup(t, target)
+		moreChainUpsert(t, repo, row(msID, "finished", start.Add(time.Minute), "done"))
+		moreChainUpsert(t, repo, row(secID, "running", start.Add(2*time.Minute), "t+2"))
+		one(t, repo, "finished", "done")
+	})
+
+	// Both already stored (before this fix): an ended seconds row ends the
+	// running millisecond row instead of being dropped.
+	t.Run("a stored ended seconds row ends the running millisecond row", func(t *testing.T) {
+		pool, repo := moreChainSetup(t, target)
+		for _, r := range []CallAlertChainRow{row(secID, "stopped", start.Add(time.Minute), "stop"),
+			row(msID, "running", start.Add(30*time.Second), "t+0.5")} {
+			snap, _ := json.Marshal(r.Snapshot)
+			if _, err := pool.Exec(context.Background(), `
+				INSERT INTO call_alert_chain (chain_id, target_type, target_id, ladder, status, end_reason, started_on, ended_on, reported_on, snapshot)
+				VALUES ($1, 'case', $2::uuid, 'CRE', $3, NULLIF($4, ''), $5, $6, $7, $8)`,
+				r.ChainID, target, r.Status, r.EndReason, start, r.EndedOn, r.ReportedOn, snap); err != nil {
+				t.Fatalf("insert %s: %v", r.ChainID, err)
+			}
+		}
+		moreChainUpsert(t, repo, row(msID, "running", start.Add(2*time.Minute), "t+2"))
+		one(t, repo, "stopped", "stop")
+	})
+}

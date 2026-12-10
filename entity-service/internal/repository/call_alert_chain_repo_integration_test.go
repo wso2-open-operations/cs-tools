@@ -146,7 +146,8 @@ func TestCallAlertChainRepository_ResumedChainKeepsOneRow(t *testing.T) {
 }
 
 // A different chain an older sender reported in the same second is not taken
-// over: it started earlier, so the new chain replaces it.
+// over: it started earlier, so the new chain replaces it. The older sender's
+// seconds id is stored under its own start in milliseconds.
 func TestCallAlertChainRepository_OtherChainInTheSameSecondIsReplaced(t *testing.T) {
 	pool := newCallAlertChainIntegrationPool(t)
 	ctx := context.Background()
@@ -179,7 +180,7 @@ func TestCallAlertChainRepository_OtherChainInTheSameSecondIsReplaced(t *testing
 		t.Fatal(err)
 	}
 	if len(chains) != 2 || chains[0].ChainID != prefix+"1796803200900" || chains[0].Status != "running" ||
-		chains[1].ChainID != prefix+"1796803200" || chains[1].Status != "replaced" {
+		chains[1].ChainID != prefix+"1796803200100" || chains[1].Status != "replaced" {
 		t.Fatalf("chains = %+v; want the new chain running and the earlier one replaced", chains)
 	}
 }

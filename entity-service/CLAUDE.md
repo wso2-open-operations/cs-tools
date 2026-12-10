@@ -645,17 +645,19 @@ case and incident call chain for the portal's Call alerts tab. csm-notification-
   a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain.
   **Call outcomes only move forward** (`writeChainRow`, `mergeChainOutcomes`; the stored row is read
   `FOR UPDATE` and merged in Go): a call `called`, `posted` or `failed` in either report wins over
-  `scheduled` or `cancelled` in the other (matched by level, attempt, time and name), in both
+  `scheduled` or `cancelled` in the other (matched by level, attempt, time and name, and among calls
+  alike in all four, two people with one display name, by their order in the level), in both
   directions, so a running report never undoes one and an ended or newer row still takes one. That
   is how a call that went out while the chain was being stopped (its end froze it as cancelled) is
   shown called, whichever report arrives first. Nothing else about an ended row changes. Then
   any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start). A
-  report under a millisecond id first takes over a running row with the same chain's seconds id (same
-  prefix, same second, same `started_on`: an older sender's name for this chain before a restart), so
-  a resumed chain never leaves a second row running. When both ids are already stored and running
-  (reported before that takeover existed), the seconds row is folded in before it is deleted
-  (`foldLegacyChainRow`): a seconds snapshot reported later than a still-running millisecond row
-  replaces it, an ended millisecond row keeps its end, and no call outcome is lost either way.
+  report under the seconds id (an older sender) is stored under the millisecond id
+  (`millisecondChainID`, from `started_on`), and a row stored under the seconds id before (same prefix,
+  same second, same `started_on`), running or ended, is renamed to the millisecond id, so the chain has
+  one row whichever form arrives first. When both ids are already stored (reported before that), the
+  seconds row is folded in before it is deleted (`foldLegacyChainRow`): it replaces a running
+  millisecond row when it ended or was reported later, an ended millisecond row keeps its end, and no
+  call outcome is lost either way.
 - `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
   `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
   CRE rota admin, an incident's for an SRE rota admin, both for the portal admin and the heads; anyone

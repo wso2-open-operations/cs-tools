@@ -214,13 +214,14 @@ func TestCallAlertChainRepository_BothIDsStoredLeavesOneRow(t *testing.T) {
 		}
 	})
 
-	t.Run("an ended seconds row is not deleted", func(t *testing.T) {
+	t.Run("an ended seconds row ends the one row", func(t *testing.T) {
 		pool, repo := moreChainSetup(t, target)
 		insert(t, pool, secID, "finished")
 		insert(t, pool, msID, "running")
 		moreChainUpsert(t, repo, moreChainRow(target, start, "running", start.Add(time.Minute), nil))
-		if chains := moreChainList(t, repo, target, 10); len(chains) != 2 {
-			t.Fatalf("chains = %+v; want both rows, only a running copy goes", chains)
+		chains := moreChainList(t, repo, target, 10)
+		if len(chains) != 1 || chains[0].ChainID != msID || chains[0].Status != "finished" {
+			t.Fatalf("chains = %+v; want only the millisecond row, carrying the end", chains)
 		}
 	})
 }

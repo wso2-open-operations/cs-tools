@@ -32,6 +32,17 @@ func outcomeReport(outcomes ...string) domain.CallAlertChainReport {
 	return domain.CallAlertChainReport{Status: "running", Levels: []domain.CallAlertChainLevel{{Level: "L0", Role: "First responders", At: at, Calls: calls}}}
 }
 
+// sameCallReport is one level whose calls share name, attempt and time: two
+// people with the same display name, called on the same attempt at once.
+func sameCallReport(outcomes ...string) domain.CallAlertChainReport {
+	r := outcomeReport(outcomes...)
+	for i := range r.Levels[0].Calls {
+		r.Levels[0].Calls[i].Attempt = 1
+		r.Levels[0].Calls[i].At = r.Levels[0].At
+	}
+	return r
+}
+
 func outcomesOf(r domain.CallAlertChainReport) []string {
 	var out []string
 	for _, l := range r.Levels {
@@ -75,6 +86,24 @@ func TestMergeChainOutcomes(t *testing.T) {
 		got, changed := mergeChainOutcomes(outcomeReport("cancelled"), from)
 		if changed || outcomesOf(got)[0] != "cancelled" {
 			t.Fatalf("another person's outcome was taken: %v", outcomesOf(got))
+		}
+	})
+
+	// Two people with one display name, called on the same attempt at once,
+	// are told apart by their order in the level, which the sender keeps.
+	t.Run("same-name calls keep their own outcomes", func(t *testing.T) {
+		cases := []struct {
+			into, from domain.CallAlertChainReport
+			want       []string
+		}{
+			{sameCallReport("called", "cancelled"), sameCallReport("called", "scheduled"), []string{"called", "cancelled"}},
+			{sameCallReport("cancelled", "cancelled"), sameCallReport("called", "scheduled"), []string{"called", "cancelled"}},
+			{sameCallReport("cancelled", "cancelled"), sameCallReport("scheduled", "called"), []string{"cancelled", "called"}},
+		}
+		for _, c := range cases {
+			if got, _ := mergeChainOutcomes(c.into, c.from); !equalStrings(outcomesOf(got), c.want) {
+				t.Errorf("merge %v <- %v = %v; want %v", outcomesOf(c.into), outcomesOf(c.from), outcomesOf(got), c.want)
+			}
 		}
 	})
 
