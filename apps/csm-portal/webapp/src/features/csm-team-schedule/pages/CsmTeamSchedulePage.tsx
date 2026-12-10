@@ -1087,6 +1087,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         ...(clear.zoneCode ? { zoneCode: clear.zoneCode } : {}),
         from: a.rotaDate,
         to: a.rotaDate,
+        // As the roster's Clear: the server puts the day back to the standing
+        // window where that window is worked, and empties it where it is not
+        // (a special rotation day), instead of skipping the day and leaving
+        // the turn in place.
+        ...(clear.shiftCode ? { emptyOtherDays: true } : {}),
         note: "cleared from the week",
       },
       {

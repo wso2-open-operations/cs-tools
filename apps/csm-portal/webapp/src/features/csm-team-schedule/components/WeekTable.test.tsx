@@ -446,4 +446,52 @@ describe("WeekTable: a rota admin editing the week", () => {
     fireEvent.change(tue, { target: { value: optionValue(tue, /Jane Doe/) } });
     expect(edit.onAdd).toHaveBeenCalledWith(expect.objectContaining({ shiftCode: WE_DAY.code, tier: "L2" }), "2026-09-22", PEOPLE[0]);
   });
+  /** This Week for an SRE rota whose Tuesday 22 is a special rotation day. */
+  function renderSpecialWeek(assignments: ReturnType<typeof assignment>[], edit: WeekEditControls, extra = shiftMap()) {
+    const special = (iso: string, zone?: string) =>
+      iso === "2026-09-22" && (zone === undefined || zone === "TZ1" || zone === "TZ3");
+    return render(
+      <SpecialDayContext.Provider value={special}>
+        <WeekTable
+          weekStart={MONDAY}
+          shifts={new Map([...shiftMap(TZ1_L1, WE_DAY), ...extra])}
+          absences={[]}
+          absenceKinds={[ANNUAL_LEAVE]}
+          {...scopeControls()}
+          family="SRE"
+          assignments={assignments}
+          edit={edit}
+        />
+      </SpecialDayContext.Provider>,
+    );
+  }
+
+  it("keeps a weekday turn set before the span removable on the special day, with nobody added to it", () => {
+    const edit = editControls();
+    renderSpecialWeek(
+      [assignment({ name: "Kasun", userId: "u-kasun", rotaDate: "2026-09-22", shiftCode: TZ1_L1.code, zoneCode: "TZ1", tier: "L1" })],
+      edit,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Take Kasun off TZ1 L1 support on Tue 22" }));
+    expect(edit.onRemove).toHaveBeenCalledWith(expect.objectContaining({ rotaDate: "2026-09-22", shiftCode: TZ1_L1.code }));
+    expect(screen.queryByRole("combobox", { name: /Add someone to TZ1 L1 support on Tue 22/ })).not.toBeInTheDocument();
+  });
+
+  it("gives a window worked every day (TZ3 before the Day/Night weekend) no second set of rows", () => {
+    const anyTz3 = shift({ ...TZ3, dayScope: "ANY" });
+    const { container } = renderSpecialWeek(
+      [assignment({ name: "Kasun", rotaDate: "2026-09-21", shiftCode: TZ1_L1.code, zoneCode: "TZ1", tier: "L1" })],
+      editControls(),
+      shiftMap(anyTz3),
+    );
+    const labels = [...container.querySelectorAll("tbody th.lab small")].map((el) => el.textContent);
+    for (const tier of ["L1", "L2", "L3"]) {
+      expect(labels.filter((l) => l?.startsWith("TZ3") && l.endsWith(`${tier} support`))).toHaveLength(1);
+    }
+  });
+
+  it("offers the special day's tiers in an empty week while editing, so the first turn can be added", () => {
+    renderSpecialWeek([], editControls());
+    expect(screen.getByRole("combobox", { name: "Add someone to Weekend Day L1 support on Tue 22" })).toBeInTheDocument();
+  });
 });

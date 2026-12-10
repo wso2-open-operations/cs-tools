@@ -577,7 +577,10 @@ catalogue.
   on the server, where a day is special only for a zone of the rota that has
   the span.
   This Week edits a special day the same way: the weekend crew's tiers get
-  rows and its weekday zones are not offered there.
+  rows (kept in an empty week while editing) and nobody is added to a weekday
+  zone there, though a weekday turn set before the span can still be taken
+  off. Taking someone off sends `emptyOtherDays`, as the roster's Clear does,
+  so a special day is emptied instead of skipped.
 - **Clear in the roster is decided per day**: over a span, a day its standing
   window is worked on goes back to it and any other day (a weekend, a special
   day for a zoned window) is emptied. It is one `ApplyRange` with the standing
