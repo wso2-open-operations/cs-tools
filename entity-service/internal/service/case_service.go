@@ -571,8 +571,14 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 			return domain.CreateCaseResponse{}, err
 		}
 	}
-	if err := s.validateDeployedProductCategoryForType(ctx, req); err != nil {
+	staffOnlyItemByStaff, err := s.isStaffOnlyItemRaisedByStaff(ctx, req)
+	if err != nil {
 		return domain.CreateCaseResponse{}, err
+	}
+	if !staffOnlyItemByStaff {
+		if err := s.validateDeployedProductCategoryForType(ctx, req); err != nil {
+			return domain.CreateCaseResponse{}, err
+		}
 	}
 	if err := s.validateCSMOnlyCatalogItem(ctx, req); err != nil {
 		return domain.CreateCaseResponse{}, err

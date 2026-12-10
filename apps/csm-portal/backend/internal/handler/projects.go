@@ -180,7 +180,7 @@ func (h *ProjectHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, h.sf.annotateObject(result, salesforceProjectObject))
+	writeJSON(w, http.StatusOK, h.sf.annotateObject(withStaffServiceRequestsOnProject(result), salesforceProjectObject))
 }
 
 // GetProjectMetadata handles GET /projects/{id}/metadata.
@@ -204,7 +204,7 @@ func (h *ProjectHandler) GetProjectMetadata(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, withStaffServiceRequestsOnMetadata(result))
 }
 
 // SearchProjects handles POST /projects/search.
