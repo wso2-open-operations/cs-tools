@@ -38087,10 +38087,15 @@ components:
           type: string
           nullable: true
         service:
+          type: object
           nullable: true
-          allOf:
-            - $ref: '#/components/schemas/EntityRef'
           description: The problem's own service, else its primary incident's.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
 
     SearchProblemsResponse:
       type: object
