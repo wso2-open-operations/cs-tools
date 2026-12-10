@@ -68,6 +68,11 @@ func (r idRow) Scan(dest ...any) error {
 	return nil
 }
 
+// textRow answers a single text column.
+type textRow string
+
+func (r textRow) Scan(dest ...any) error { *dest[0].(*string) = string(r); return nil }
+
 func (q *userQuerier) found() userRow {
 	email := q.userEmail
 	if email == "" {
@@ -82,14 +87,12 @@ func (q *userQuerier) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row 
 		if q.bySfID {
 			return q.found()
 		}
-	case strings.Contains(sql, `FROM account_contact ac`):
-		if q.byLink {
-			return q.found()
-		}
 	case strings.Contains(sql, `WHERE LOWER(user_name) = $1`):
 		if q.byUserName {
 			return q.found()
 		}
+	case strings.Contains(sql, `user_type::text`):
+		return textRow("EXTERNAL")
 	case strings.Contains(sql, `id <> $2`):
 		return idRow(q.heldBy)
 	}
@@ -101,7 +104,13 @@ func (q *userQuerier) Exec(_ context.Context, sql string, args ...any) (pgconn.C
 	return pgconn.CommandTag{}, nil
 }
 
-func (q *userQuerier) Query(context.Context, string, ...any) (pgx.Rows, error) {
+func (q *userQuerier) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, `FROM account_contact ac`) {
+		if q.byLink {
+			return &userRows{rows: []userRow{q.found()}}, nil
+		}
+		return &userRows{}, nil
+	}
 	if q.byEmail {
 		return &userRows{rows: []userRow{q.found()}}, nil
 	}

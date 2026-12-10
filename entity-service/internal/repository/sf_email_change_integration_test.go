@@ -390,3 +390,57 @@ func sceTx(pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
 	}
 	return tx.Commit(ctx)
 }
+
+// Step 2 never guesses between users: one contact id linked to two distinct
+// users is refused with ids only and nothing is rewritten.
+func TestAccountContactLinkedToTwoUsersIsRefused(t *testing.T) {
+	e := newSceEnv(t)
+	u1 := e.user("sce-m1@sce.example.com", "m1@sce.example.com", "")
+	u2 := e.user("sce-m2@sce.example.com", "m2@sce.example.com", "")
+	e.membership(u1, "sce-m1@sce.example.com", sceContact1, "", "m1@sce.example.com", "REGISTERED")
+	e.membership(u2, "sce-m2@sce.example.com", sceContact1, "", "m2@sce.example.com", "REGISTERED")
+	_, err := e.contactUpsert(sceContactIn(sceContact1, "m3@sce.example.com"))
+	var ce *apierror.ConflictError
+	if !errors.As(err, &ce) || !strings.Contains(ce.Msg, u1) || !strings.Contains(ce.Msg, u2) || strings.Contains(ce.Msg, "@") {
+		t.Fatalf("err = %v, want ConflictError naming both user ids", err)
+	}
+	for _, id := range []string{u1, u2} {
+		if got := e.str(`SELECT email FROM "user" WHERE id = $1`, id); !strings.HasPrefix(got, "m") || strings.HasPrefix(got, "m3") {
+			t.Errorf("a user's email was rewritten: %q", got)
+		}
+	}
+}
+
+// A user linked through the contact but owned by a different contact is not
+// taken (step 2), so its address is not rewritten.
+func TestLinkedUserOfAnotherContactIsNotTaken(t *testing.T) {
+	e := newSceEnv(t)
+	owner := e.user("sce-n@sce.example.com", "n@sce.example.com", sceContact2)
+	e.membership(owner, "sce-n@sce.example.com", sceContact1, "", "n@sce.example.com", "REGISTERED")
+	res, err := e.contactUpsert(sceContactIn(sceContact1, "n.new@sce.example.com"))
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if res.UserID == owner {
+		t.Fatalf("took a user that belongs to another contact")
+	}
+	if got := e.str(`SELECT email FROM "user" WHERE id = $1`, owner); got != "n@sce.example.com" {
+		t.Errorf("the other contact's user was rewritten: %q", got)
+	}
+}
+
+// A non-customer user's address is never rewritten by the ingest.
+func TestNonExternalUserAddressIsNeverRewritten(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-p@sce.example.com", "p@sce.example.com", sceContact1)
+	e.exec(`UPDATE "user" SET user_type = 'INTERNAL'::user_type_enum WHERE id = $1`, uid)
+	e.membership(uid, "sce-p@sce.example.com", sceContact1, "", "p@sce.example.com", "REGISTERED")
+	_, err := e.contactUpsert(sceContactIn(sceContact1, "p.new@sce.example.com"))
+	var ce *apierror.ConflictError
+	if !errors.As(err, &ce) || !strings.Contains(ce.Msg, uid) || strings.Contains(ce.Msg, "@") {
+		t.Fatalf("err = %v, want ConflictError naming the user id", err)
+	}
+	if got := e.str(`SELECT email FROM "user" WHERE id = $1`, uid); got != "p@sce.example.com" {
+		t.Errorf("email rewritten: %q", got)
+	}
+}

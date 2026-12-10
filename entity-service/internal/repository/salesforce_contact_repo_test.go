@@ -151,7 +151,7 @@ func TestUpsertContactTx_NewContact(t *testing.T) {
 	q := &scriptedQuerier{t: t, execTags: map[string]string{"SET is_active = FALSE": "UPDATE 1"}, script: []scriptStep{
 		{match: "FROM salesforce_ingest_state", row: noRows},
 		{match: `FROM "user" WHERE sf_id`, row: noRows},
-		{match: `JOIN "user" u ON u.id = ac.user_id`, row: noRows},
+		{match: `JOIN "user" u ON u.id = ac.user_id`, rows: nil},
 		{match: `FROM "user" WHERE LOWER(email)`, rows: nil},
 		{match: `FROM "user" WHERE LOWER(user_name)`, row: noRows},
 		{match: `INSERT INTO "user"`, row: scriptedRow{vals: []any{"user-1", "jane@acme.com"}}},

@@ -836,23 +836,42 @@ func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceM
 		}
 	}
 
-	// 2. By the contact's account_contact row: the user it is linked to.
+	// 2. By the contact's account_contact rows: the user they are linked to. A
+	// Salesforce id can sit on several rows, so more than one distinct user here
+	// is ambiguous and refused (ids only) rather than guessed. A single user is
+	// taken only when it carries no Salesforce id or this contact's own.
 	if found == nil && contactSfID != "" {
-		var c userCandidate
-		err := tx.QueryRow(ctx, `
-		SELECT u.id, u.user_name, COALESCE(u.email, ''), COALESCE(u.sf_id, '')
+		lrows, qerr := tx.Query(ctx, `
+		SELECT DISTINCT u.id::text, u.user_name, COALESCE(u.email, ''), COALESCE(u.sf_id, '')
 		FROM account_contact ac
 		JOIN "user" u ON u.id = ac.user_id
 		WHERE ac.sf_id = $1
-		ORDER BY u.is_active IS TRUE DESC,
-		         EXISTS (SELECT 1 FROM project_contact pc WHERE pc.account_contact_id = ac.id) DESC,
-		         ac.created_on, u.id
-		LIMIT 1`, contactSfID).Scan(&c.id, &c.userName, &c.email, &c.sfID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return out, fmt.Errorf("upsert membership: resolve user by account_contact: %w", err)
+		ORDER BY 1 LIMIT 3`, contactSfID)
+		if qerr != nil {
+			return out, fmt.Errorf("upsert membership: resolve user by account_contact: %w", qerr)
 		}
-		if err == nil {
-			found = &c
+		var linked []userCandidate
+		for lrows.Next() {
+			var c userCandidate
+			if serr := lrows.Scan(&c.id, &c.userName, &c.email, &c.sfID); serr != nil {
+				lrows.Close()
+				return out, fmt.Errorf("upsert membership: scan linked user: %w", serr)
+			}
+			linked = append(linked, c)
+		}
+		lrows.Close()
+		if err := lrows.Err(); err != nil {
+			return out, fmt.Errorf("upsert membership: iterate linked users: %w", err)
+		}
+		if len(linked) > 1 {
+			ids := make([]string, 0, len(linked))
+			for _, c := range linked {
+				ids = append(ids, c.id)
+			}
+			return out, &apierror.ConflictError{Msg: fmt.Sprintf("contact %s is linked to more than one user (%s); needs manual review", contactSfID, strings.Join(ids, ", "))}
+		}
+		if len(linked) == 1 && (linked[0].sfID == "" || linked[0].sfID == contactSfID) {
+			found = &linked[0]
 		}
 	}
 
@@ -932,6 +951,15 @@ func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceM
 	out.ID, out.UserName = found.id, found.userName
 	renamed := false
 	if previous := strings.ToLower(strings.TrimSpace(found.email)); previous != email {
+		// Rewriting a user's address is only for the contact's own customer user:
+		// never a non-EXTERNAL user, and never one that belongs to another contact.
+		var userType string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(user_type::text, '') FROM "user" WHERE id = $1`, found.id).Scan(&userType); err != nil {
+			return membershipUser{}, fmt.Errorf("upsert membership: read user type: %w", err)
+		}
+		if userType != "EXTERNAL" || (found.sfID != "" && found.sfID != contactSfID) {
+			return membershipUser{}, &apierror.ConflictError{Msg: fmt.Sprintf("user %s is not this contact's customer user and its address is not rewritten; contact %s needs manual review", found.id, contactSfID)}
+		}
 		// Another row at the new address, whoever it is and whatever its state,
 		// makes the address ambiguous: refuse rather than create a second user
 		// who shares it. The message carries ids only.
