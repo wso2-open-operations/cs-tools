@@ -119,4 +119,7 @@ type RunNowOptions struct {
 	// configured; empty means not given. Only time_card_report takes it, and for
 	// that task Recipients carries its --to list.
 	ProjectKey string
+	// Managers limits a manual run of account_manager_product_usage_report to
+	// these account managers' emails, sent for real; nil means not given.
+	Managers []string
 }
