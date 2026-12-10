@@ -22,7 +22,8 @@ import OperationsAdvancedFilters from "@features/csm-operations/components/Opera
 import type { OperationsAdvancedField } from "@features/csm-operations/utils/operationsAdvancedFields";
 
 interface Filters {
-  projectIds: string[];
+  inIds: string[];
+  notInIds: string[];
 }
 
 const PROJECT_ID = "00000000-0000-0000-0000-000000000000";
@@ -60,15 +61,21 @@ const fields: OperationsAdvancedField<Filters>[] = [
   {
     key: "project",
     label: "Project",
-    ops: [{ op: "in", label: "is one of" }],
-    read: (f) => [{ op: "in", values: f.projectIds }],
-    write: (f, _op, values) => ({ ...f, projectIds: values }),
+    ops: [
+      { op: "in", label: "is one of" },
+      { op: "notIn", label: "is not one of" },
+    ],
+    read: (f) => [
+      { op: "in", values: f.inIds },
+      { op: "notIn", values: f.notInIds },
+    ],
+    write: (f, op, values) => (op === "in" ? { ...f, inIds: values } : { ...f, notInIds: values }),
     renderValue: ({ values, onChange }) => <CachingPicker values={values} onChange={onChange} />,
   },
 ];
 
 function Harness(): JSX.Element {
-  const [filters, setFilters] = useState<Filters>({ projectIds: [] });
+  const [filters, setFilters] = useState<Filters>({ inIds: [], notInIds: [] });
   return (
     <OperationsAdvancedFilters idPrefix="t" fields={fields} filters={filters} onChange={setFilters} />
   );
@@ -79,6 +86,17 @@ describe("OperationsAdvancedFilters", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
     fireEvent.click(screen.getByRole("button", { name: "Pick Acme Corp" }));
+
+    expect(screen.getByTestId("selected")).toHaveTextContent("Acme Corp");
+    expect(screen.getByTestId("selected")).not.toHaveTextContent(PROJECT_ID);
+  });
+
+  it("keeps showing the name when the operator of a row is changed", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pick Acme Corp" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Operator" }));
+    fireEvent.click(screen.getByRole("option", { name: "is not one of" }));
 
     expect(screen.getByTestId("selected")).toHaveTextContent("Acme Corp");
     expect(screen.getByTestId("selected")).not.toHaveTextContent(PROJECT_ID);

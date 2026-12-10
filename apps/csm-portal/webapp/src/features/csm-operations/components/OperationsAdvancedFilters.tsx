@@ -36,6 +36,8 @@ interface Row {
   draft: boolean;
   /** Set on a draft row: its id in `drafts`. */
   draftId?: number;
+  /** `field:op`, what the row's key is when it has not been re-operated. */
+  natural: string;
 }
 
 interface OperationsAdvancedFiltersProps<F> {
@@ -60,30 +62,49 @@ export default function OperationsAdvancedFilters<F>({
 }: OperationsAdvancedFiltersProps<F>): JSX.Element {
   const [drafts, setDrafts] = useState<Array<{ id: number; field: string; op: string }>>([]);
   const [nextId, setNextId] = useState(1);
+  // A committed row whose operator was changed keeps its old key (natural key
+  // -> key it renders under), so its value picker is not remounted and does not
+  // lose the names it cached for the selected values.
+  const [aliases, setAliases] = useState<Record<string, string>>({});
   const byKey = new Map(fields.map((f) => [f.key, f]));
 
   const committed: Row[] = fields.flatMap((f) =>
     f
       .read(filters)
       .filter((r) => r.values.length > 0)
-      .map((r) => ({ key: `${f.key}:${r.op}`, field: f.key, op: r.op, values: r.values, draft: false })),
+      .map((r) => {
+        const natural = `${f.key}:${r.op}`;
+        return { key: aliases[natural] ?? natural, natural, field: f.key, op: r.op, values: r.values, draft: false };
+      }),
   );
   // A draft is keyed like the committed row it becomes (field + op), so the
   // value picker is not remounted when its first value is picked: a remount
   // would drop the name the picker cached for that value and show the raw id.
   // Only a draft whose field + op is already taken falls back to its own id.
-  const taken = new Set(committed.map((r) => r.key));
+  // An alias can equal another row's natural key; keep keys unique regardless.
+  const taken = new Set<string>();
+  for (const r of committed) {
+    if (taken.has(r.key)) r.key = `${r.key}#${r.natural}`;
+    taken.add(r.key);
+  }
   const draftRows: Row[] = drafts.map((d) => {
     const natural = `${d.field}:${d.op}`;
     const key = taken.has(natural) ? `draft:${d.id}` : natural;
     taken.add(key);
-    return { key, field: d.field, op: d.op, values: [], draft: true, draftId: d.id };
+    return { key, natural, field: d.field, op: d.op, values: [], draft: true, draftId: d.id };
   });
   const rows: Row[] = [...committed, ...draftRows];
 
   const dropDraft = (row: Row): void => setDrafts((ds) => ds.filter((d) => d.id !== row.draftId));
 
-  const clear = (row: Row, f: F): F => (row.draft ? f : byKey.get(row.field)!.write(f, row.op, []));
+  const dropAlias = (row: Row): void =>
+    setAliases((a) => Object.fromEntries(Object.entries(a).filter(([k]) => k !== row.natural)));
+
+  const clear = (row: Row, f: F): F => {
+    if (row.draft) return f;
+    dropAlias(row);
+    return byKey.get(row.field)!.write(f, row.op, []);
+  };
 
   const changeField = (row: Row, fieldKey: string): void => {
     const field = byKey.get(fieldKey)!;
@@ -99,6 +120,8 @@ export default function OperationsAdvancedFilters<F>({
       return;
     }
     const field = byKey.get(row.field)!;
+    dropAlias(row);
+    setAliases((a) => ({ ...a, [`${row.field}:${op}`]: row.key }));
     onChange(field.write(field.write(filters, row.op, []), op, row.values));
   };
 
