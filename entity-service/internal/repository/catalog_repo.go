@@ -100,15 +100,18 @@ func NewCatalogRepository(db *Scoped) CatalogRepository {
 //
 // A csm_only item matches a rule's product_unit only when the product's unit is
 // known and equal, not when it is unknown: it is raised on a customer's behalf
-// for given product lines (a Component Log Request is for CDP Choreo), and the
-// cloud products, which have no unit, would otherwise all match. Their unit is
-// taken from their product line: "WSO2 Developer Platform" (CDP Choreo) is
-// CHOREO; the other cloud products stay unknown. A recorded unit always wins.
+// for given product lines (a Component Log Request is for CDP Choreo, Bijira
+// and Devant), and the cloud products, which have no unit, would otherwise all
+// match. Their unit is taken from their product line: "WSO2 Developer Platform"
+// (CDP Choreo) is CHOREO, Bijira and Devant are BIJIRA and DEVANT, like their
+// installable counterparts; Asgardeo stays unknown. A recorded unit always wins.
 const availableCatalogItemsCTE = `
 	WITH dp AS (
 		SELECT p.unit::TEXT AS unit,
 		       COALESCE(p.unit::TEXT, CASE WHEN p.category = 'SERVICE' THEN
-		                                   CASE p.name WHEN 'WSO2 Developer Platform' THEN 'CHOREO' END END) AS staff_only_unit,
+		                                   CASE p.name WHEN 'WSO2 Developer Platform' THEN 'CHOREO'
+		                                               WHEN 'Bijira' THEN 'BIJIRA'
+		                                               WHEN 'Devant' THEN 'DEVANT' END END) AS staff_only_unit,
 		       d.product_category::TEXT AS classification,
 		       COALESCE(
 		         CASE WHEN pt.name = '` + cloudSupportProjectTypeName + `' THEN pr.is_pdp_subscription
