@@ -32,7 +32,6 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 )
 
 // CallAlertStopService stops a running call alert by hand: a case's or an
@@ -172,9 +171,10 @@ func normalizeStopTarget(targetType, targetID string) (string, error) {
 	id := strings.TrimSpace(targetID)
 	switch targetType {
 	case events.StopTargetCase, events.StopTargetIncident:
-		// A fixed message: validateUUIDs echoes the value, and a stray value
-		// (an email pasted into the field) would reach the error log.
-		if !validate.IsUUID(id) {
+		// validateUUIDs echoes the value in its message, and a stray value
+		// (an email pasted into the field) would reach the error log, so its
+		// error is swapped for a fixed one.
+		if validateUUIDs("targetId", []string{id}) != nil {
 			return "", &apierror.ValidationError{Msg: "targetId must be a UUID"}
 		}
 		return strings.ToLower(id), nil

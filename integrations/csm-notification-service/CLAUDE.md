@@ -308,7 +308,11 @@ Only what is running stops; nothing is remembered past it, so a later event star
   ("SME page closed") instead of calling, which catches a ladder no stop pass could find (created
   after both passes, its page lost by a failed pass, or its page expired after 24 hours). A watermark
   that cannot be read holds the call to the next tick; a card still owed for a call already placed
-  posts regardless. The watermark only moves forward (`setClosedLaterScript`, one key, nine fraction
+  posts regardless. A newer press for a team whose ladder is still stored but already covered by the
+  watermark (or cancelled) retires that ladder, with its summary, and gets its own
+  (`replaceAnsweredSMELadder` in `startSMELadder`); only the same live press reuses the stored one,
+  since the covered ladder's next call would delete it and leave the new page open with nobody called.
+  The watermark only moves forward (`setClosedLaterScript`, one key, nine fraction
   digits compared as strings; a value an earlier build wrote is padded first), so an assignment and a
   stop closing pages at once cannot move it back. The stopped card says "Stopped manually" with the reason
   (`stoppedWording`), and the case or incident note carries it.

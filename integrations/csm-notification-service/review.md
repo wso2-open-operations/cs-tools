@@ -166,3 +166,6 @@ review catches it too.
       fixed: every P1-P3 call said "A P zero GitHub issue".
 - [ ] A manual stop (`paging.stop_requested`) ends only what is running and leaves nothing behind that
       blocks a later chain, and its log lines carry no reason, name or email (only "Stopped manually").
+- [ ] A start that finds state already stored under its key (`Create` false) reuses it only when it is
+      the same live run: an SME press reused a ladder a stop had already covered, whose next call then
+      deleted it, leaving the new page open with nobody called.
