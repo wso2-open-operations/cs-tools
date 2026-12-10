@@ -25,7 +25,6 @@
 # Order and tracking mirror `make migrate` in entity-service/Makefile:
 #   1. migrations/NNNN_*.sql (4 digits), ascending
 #   2. migrations/1NNNNN_*.sql (RLS track), ascending
-#   3. migrations/0NNNNN_*.up.sql (6 digits with leading zero), ascending
 # A file is recorded in csm_migration_applied_migration only when it succeeds.
 # If the SQL succeeds but that record cannot be written, the file is reported
 # FAIL (its SQL stays applied).
@@ -50,8 +49,7 @@ psql "$url" -v ON_ERROR_STOP=1 -qc "CREATE TABLE IF NOT EXISTS csm_migration_app
 : > "$report"
 
 files=$( { ls migrations/[0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort
-           ls migrations/1[0-9][0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort
-           ls migrations/0[0-9][0-9][0-9][0-9][0-9]_*.up.sql 2>/dev/null | sort; } )
+           ls migrations/1[0-9][0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort; } )
 
 errfile=$(mktemp)
 trap 'rm -f "$errfile"' EXIT

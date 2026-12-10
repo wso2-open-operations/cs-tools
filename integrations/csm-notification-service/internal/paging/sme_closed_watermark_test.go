@@ -151,3 +151,41 @@ func TestSMEWatermark_OwedCardStillPosts(t *testing.T) {
 		t.Fatalf("%d SME cards; the owed L2 card must still post", len(smeChat.posted))
 	}
 }
+
+// Scenario: a manual stop missed a ladder whose page was gone, then a newer
+// press for the same team opened a new page before the old ladder's next
+// call. The newer press must get its own ladder: reusing the covered one
+// would have its next call stop it, leaving the new page open with nobody
+// called.
+func TestSMEWatermark_NewerPressReplacesACoveredLadder(t *testing.T) {
+	ctx := context.Background()
+	e, store, smeChat, notes := smeRaised(t, testClock)
+	key := smeLadderKey(testIncidentID, "asgardeo")
+	if err := store.CloseSMEPage(ctx, testIncidentID, "asgardeo"); err != nil { // the page expired
+		t.Fatal(err)
+	}
+	handle(t, e, record(t, events.TypePagingStopRequested, events.PagingStopRequestedPayload{
+		TargetType: events.StopTargetIncident, TargetID: testIncidentID, Reason: "SME not needed",
+		RequestedBy: "Ana Perera", RequestedAt: testClock.Add(time.Minute).Format(time.RFC3339Nano)}))
+	newer := testClock.Add(2 * time.Minute)
+	p := handoff("Apollo", "asgardeo", "asgardeo", newer)
+	p.ChangedOn = newer.Format(time.RFC3339Nano)
+	raise(t, e, p)
+	st, found, _ := store.Get(ctx, key)
+	if !found || !st.Plan.Trigger.At.Equal(newer) {
+		t.Fatalf("stored SME ladder found=%v at=%v; want the newer press's", found, st.Plan.Trigger.At)
+	}
+	if got := notesWith(notes, string(cancelSMEClosed)); len(got) != 1 {
+		t.Errorf("SME summaries naming the close = %v; the covered ladder must be retired", got)
+	}
+	before := len(smeChat.posted)
+	if err := e.Tick(ctx, newer.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(smeChat.posted) <= before {
+		t.Fatalf("%d SME cards; the newer press must keep ringing", len(smeChat.posted))
+	}
+	if got := notesWith(notes, string(cancelSMEClosed)); len(got) != 1 {
+		t.Errorf("SME summaries naming the close = %v; the newer press's ladder must not be stopped", got)
+	}
+}

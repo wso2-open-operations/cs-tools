@@ -16,7 +16,6 @@
 import {
   Alert,
   Box,
-  Button,
   Chip,
   FormControl,
   InputLabel,
@@ -34,9 +33,11 @@ import {
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
+import { Pencil, Play, Plus, Square } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type ChangeEvent, type JSX } from "react";
 import type { BeAuditChangeRequest, BeAuditTable, BeAuditTableStatus } from "@api/backend/types";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
+import AuditIconAction from "@features/csm-admin/audit-log/AuditIconAction";
 import AuditTableSettingsDialog from "@features/csm-admin/audit-log/AuditTableSettingsDialog";
 import StopAuditingDialog from "@features/csm-admin/audit-log/StopAuditingDialog";
 import { useCreateAuditChangeRequest } from "@features/csm-admin/audit-log/useAuditLog";
@@ -198,7 +199,7 @@ export default function AuditedTablesPanel({ tables, pendingRequests, isLoading,
                 <TableCell>Status</TableCell>
                 <TableCell>What is logged</TableCell>
                 <TableCell>Set up</TableCell>
-                <TableCell align="right" />
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -266,23 +267,34 @@ export default function AuditedTablesPanel({ tables, pendingRequests, isLoading,
                         return (
                           <>
                             {table.status === "UNREGISTERED" && (
-                              <Button size="small" disabled={waiting} onClick={() => setSettings(table)}>
-                                Request to start
-                              </Button>
+                              <AuditIconAction
+                                label="Request to start"
+                                icon={<Plus size={16} />}
+                                disabled={waiting}
+                                onClick={() => setSettings(table)}
+                              />
                             )}
                             {table.status === "AUDITED" && (
                               <>
-                                <Button size="small" disabled={waiting} onClick={() => setSettings(table)}>
-                                  Request edit
-                                </Button>
-                                <Button size="small" color="error" disabled={waiting} onClick={() => setStopping(table)}>
-                                  Request stop
-                                </Button>
+                                <AuditIconAction
+                                  label="Request edit"
+                                  icon={<Pencil size={16} />}
+                                  disabled={waiting}
+                                  onClick={() => setSettings(table)}
+                                />
+                                <AuditIconAction
+                                  label="Request stop"
+                                  color="error"
+                                  icon={<Square size={16} />}
+                                  disabled={waiting}
+                                  onClick={() => setStopping(table)}
+                                />
                               </>
                             )}
                             {table.status === "NOT_AUDITED" && (
-                              <Button
-                                size="small"
+                              <AuditIconAction
+                                label="Request to turn on"
+                                icon={<Play size={16} />}
                                 disabled={waiting || turnOn.isPending}
                                 onClick={() =>
                                   turnOn.mutate(
@@ -295,9 +307,7 @@ export default function AuditedTablesPanel({ tables, pendingRequests, isLoading,
                                     },
                                   )
                                 }
-                              >
-                                Request to turn on
-                              </Button>
+                              />
                             )}
                           </>
                         );

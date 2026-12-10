@@ -37,6 +37,7 @@ import {
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
+import { Eye } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type ChangeEvent, type JSX, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router";
 import type { BeAuditLogEntry } from "@api/backend/types";
@@ -55,6 +56,7 @@ import {
   type AuditFilterState,
 } from "@features/csm-admin/audit-log/auditLogFormat";
 import { useGetAuditTableColumns, useSearchAuditLog } from "@features/csm-admin/audit-log/useAuditLog";
+import AuditIconAction from "@features/csm-admin/audit-log/AuditIconAction";
 import { auditShareUrl, useCopyLink } from "@features/csm-admin/audit-log/useCopyLink";
 
 const { DesktopDatePicker: DatePicker, LocalizationProvider } = DatePickers;
@@ -332,7 +334,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
                 <TableCell>Before</TableCell>
                 <TableCell>After</TableCell>
                 <TableCell>Changed by</TableCell>
-                <TableCell align="right" />
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -394,16 +396,12 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
                       </TableCell>
                       <TableCell align="right">
                         {/* The row also opens on a click, for a pointer; this is the way in from the keyboard. */}
-                        <Button
-                          size="small"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setSelected(entry);
-                          }}
-                          aria-label={`View the change to ${wholeRow ? "the whole row" : entry.fieldName} of ${entry.tableName} record ${entry.recordId}`}
-                        >
-                          View
-                        </Button>
+                        <AuditIconAction
+                          label="View"
+                          ariaLabel={`View the change to ${wholeRow ? "the whole row" : entry.fieldName} of ${entry.tableName} record ${entry.recordId}`}
+                          icon={<Eye size={16} />}
+                          onClick={() => setSelected(entry)}
+                        />
                       </TableCell>
                     </TableRow>
                   );

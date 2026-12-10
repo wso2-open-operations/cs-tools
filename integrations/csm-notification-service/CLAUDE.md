@@ -310,7 +310,17 @@ Only what is running stops; nothing is remembered past it, so a later event star
   ("SME page closed") instead of calling, which catches a ladder no stop pass could find (created
   after both passes, its page lost by a failed pass, or its page expired after 24 hours). A watermark
   that cannot be read holds the call to the next tick; a card still owed for a call already placed
-  posts regardless. The watermark only moves forward (`setClosedLaterScript`, one key, nine fraction
+  posts regardless. A newer press for a team whose ladder is still stored but already covered by the
+  watermark (or cancelled) retires that ladder, with its summary, and gets its own
+  (`replaceAnsweredSMELadder` in `startSMELadder`); only the same live press reuses the stored one,
+  since the covered ladder's next call would delete it and leave the new page open with nobody called.
+  The old ladder's key and wake members are the new one's, so a stop of it still under way (a tick,
+  a manual stop) would take the new ladder's state and calls: the replacement and every SME ladder
+  stop hold the ladder's lock (`sme_ladder_lock.go`, one key `ladder-lock:<key>`, 2 minutes), and a
+  stop works only on the chain it read (`stopSMELadder`). A press or stop waits up to the lock's
+  lapse, then fails and is retried; a tick does not wait (the next tick retries). A finished SME
+  ladder is deleted only while it is still the state just saved (`DeleteIfUnchanged`).
+  The watermark only moves forward (`setClosedLaterScript`, one key, nine fraction
   digits compared as strings; a value an earlier build wrote is padded first), so an assignment and a
   stop closing pages at once cannot move it back. The stopped card says "Stopped manually" with the reason
   (`stoppedWording`), and the case or incident note carries it.
@@ -356,6 +366,7 @@ Only what is running stops; nothing is remembered past it, so a later event star
   `notifications/stop_calls_link_test.go`; failures, retries, repeats and missing links in
   `paging/manual_stop_more_test.go`, `paging/manual_stop_links_test.go`,
   `paging/sme_closed_watermark_test.go`, `paging/sme_closed_store_test.go`,
+  `paging/sme_ladder_lock_test.go`,
   `mailpaging/manual_stop_cutoff_test.go`,
   `smegitissue/pager_manual_stop_cutoff_test.go`, `events/paging_stop_cutoff_test.go`,
   `mailpaging/manual_stop_errors_test.go`, `smegitissue/pager_manual_stop_more_test.go`,

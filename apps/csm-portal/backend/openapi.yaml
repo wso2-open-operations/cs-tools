@@ -8958,6 +8958,17 @@ paths:
           application/json:
             schema:
               type: object
+              properties:
+                filters:
+                  type: object
+                  properties:
+                    ids:
+                      type: array
+                      maxItems: 200
+                      items:
+                        type: string
+                        format: uuid
+                      description: "Restrict the search to these service ids (UUIDs, at most 200). Absent or empty means no id filter and every service is eligible. A non-UUID value or more than 200 ids is a 400. Supported by the PostgreSQL data source only. The body is forwarded to the entity service unchanged."
       responses:
         "200":
           description: Matching IT services.
@@ -31607,11 +31618,13 @@ components:
                 properties:
                   field:
                     type: string
-                    enum: [state, assignmentGroupId]
+                    enum: [state, assignmentGroupId, serviceId]
                     description: >-
                       `state` takes problem state values (NEW, ASSESS,
                       ROOT_CAUSE_ANALYSIS, FIX_IN_PROGRESS, RESOLVED, CLOSED);
-                      `assignmentGroupId` takes group UUIDs.
+                      `assignmentGroupId` takes group UUIDs; `serviceId` takes
+                      service UUIDs and matches the problem's own service,
+                      else its primary incident's.
                   op:
                     type: string
                     enum: [in]
@@ -31649,6 +31662,16 @@ components:
         assignedTo:
           $ref: '#/components/schemas/EntityRef'
           nullable: true
+        service:
+          type: object
+          nullable: true
+          description: The problem's own service, else its primary incident's.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
 
     CreateProblemPayload:
       type: object

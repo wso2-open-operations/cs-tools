@@ -67,6 +67,9 @@ vi.mock("@hooks/useIdTokenClaims", () => ({
   useIdTokenClaims: () => ({ email: "user@example.test" }),
 }));
 
+vi.mock("@features/csm-projects/api/useProjectNames", () => ({
+  useProjectNames: () => new Map<string, string>(),
+}));
 vi.mock("@features/csm-operations/api/useSearchChangeRequests", () => ({
   useSearchChangeRequests: vi.fn(),
 }));

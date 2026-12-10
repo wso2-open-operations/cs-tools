@@ -18,10 +18,16 @@ package service
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
+
+// maxITServiceSearchIDs bounds the ids filter: a list longer than this is a
+// mistake, not a filter (same bound as the skill search filter lists).
+const maxITServiceSearchIDs = 200
 
 type itServiceService struct {
 	repo repository.ITServiceRepository
@@ -38,14 +44,22 @@ func (s *itServiceService) SearchITServices(ctx context.Context, req domain.Sear
 		return domain.SearchITServicesResponse{}, err
 	}
 	searchQuery := ""
+	var ids []string
 	if req.Filters != nil {
 		if err := validateSearchQuery(req.Filters.SearchQuery); err != nil {
 			return domain.SearchITServicesResponse{}, err
 		}
 		searchQuery = req.Filters.SearchQuery
+		if len(req.Filters.IDs) > maxITServiceSearchIDs {
+			return domain.SearchITServicesResponse{}, &apierror.ValidationError{Msg: fmt.Sprintf("ids cannot hold more than %d ids", maxITServiceSearchIDs)}
+		}
+		if err := validateUUIDs("ids", req.Filters.IDs); err != nil {
+			return domain.SearchITServicesResponse{}, err
+		}
+		ids = req.Filters.IDs
 	}
 
-	services, total, err := s.repo.SearchITServices(ctx, searchQuery, req.Pagination.Limit, req.Pagination.Offset)
+	services, total, err := s.repo.SearchITServices(ctx, searchQuery, ids, req.Pagination.Limit, req.Pagination.Offset)
 	if err != nil {
 		return domain.SearchITServicesResponse{}, err
 	}

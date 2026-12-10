@@ -54,6 +54,15 @@ vi.mock("@features/csm-operations/api/useSearchProblems", () => ({
 
 // The filter bar's SRE Team control goes through the shared team registry
 // query — stub it out, same as ChangeRequestsTab.test.tsx's own mock.
+vi.mock("@api/useSearchItServices", () => ({
+  useSearchItServices: () => ({ data: [], isFetching: false, isError: false }),
+}));
+// The Service filter looks selected ids up by name; stubbed so this test needs
+// no QueryClientProvider. Tests steer the result per case.
+const useServiceNamesMock = vi.fn(() => new Map<string, string>());
+vi.mock("@api/useServiceNames", () => ({
+  useServiceNames: () => useServiceNamesMock(),
+}));
 vi.mock("@features/csm-dashboard/api/useTeams", () => ({
   useTeams: () => ({ data: [], isLoading: false }),
 }));
@@ -108,6 +117,8 @@ beforeEach(() => {
   window.localStorage?.clear();
   savedViewsState.views = [];
   mockResult({});
+  useServiceNamesMock.mockReset();
+  useServiceNamesMock.mockImplementation(() => new Map<string, string>());
 });
 
 describe("ProblemsTab — filters live in the URL", () => {
@@ -131,6 +142,23 @@ describe("ProblemsTab — filters live in the URL", () => {
     expect(
       screen.getByPlaceholderText("Search by number or subject…"),
     ).toHaveValue("");
+  });
+});
+
+describe("ProblemsTab — a service restored from the URL", () => {
+  const SERVICE_ID = "00000000-0000-0000-0000-00000000000a";
+
+  it("shows its name, not its id, even with no problem on screen for it", () => {
+    useServiceNamesMock.mockImplementation(() => new Map([[SERVICE_ID, "Acme Service"]]));
+    mockResult({ data: { problems: [], total: 0 } } as never);
+    renderTab(`/operations?tab=problems&probServices=${SERVICE_ID}`);
+    expect(screen.getByText("Acme Service")).toBeInTheDocument();
+    expect(screen.queryByText(SERVICE_ID)).not.toBeInTheDocument();
+  });
+
+  it("falls back to the id when the name is not resolved", () => {
+    renderTab(`/operations?tab=problems&probServices=${SERVICE_ID}`);
+    expect(screen.getByText(SERVICE_ID)).toBeInTheDocument();
   });
 });
 

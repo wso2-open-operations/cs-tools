@@ -157,6 +157,66 @@ const (
 	crCustomerFlagIndependentTestID      = "37777777-0000-0000-0000-000000000017"
 )
 
+// changeRequestTestDSN returns CHANGE_REQUEST_TEST_DSN ("" when unset, so the
+// caller skips as before). When it is set it also makes sure, for the calling
+// test, that the team and "group" rows behind seededGroupID exist.
+//
+// Those rows are the local seed's ("Example Corp ABT", see seededGroupID), and
+// a database that only had its migrations applied does not have them: every
+// fixture that points team_member.team_id or approval_stage.assignment_group_id
+// at seededGroupID then fails its foreign key in setup. The inserts are the
+// seed's own (same ids and values, ON CONFLICT DO NOTHING), so where the seed
+// already ran they change nothing. A row this call created is deleted again when
+// the test ends, so it does not outlive the test: the id is a fixed one that
+// other packages' fixtures also insert (the worklog report fixture numbers its
+// teams from ...0900), and a leftover row makes them fail on a duplicate key.
+// Cleanups run last-in-first-out and this is registered before the fixture's
+// own, so the fixture's rows that reference the team are gone by then.
+func changeRequestTestDSN(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	if dsn == "" {
+		return ""
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect to seed the shared team: %v", err)
+	}
+	defer pool.Close()
+	scoped := repository.NewScoped(pool)
+	sys := repository.WithSystemIdentity(ctx)
+	for _, s := range []struct{ insert, remove string }{
+		{`INSERT INTO team (id, created_on, updated_on, created_by, updated_by, name, type, key)
+		  VALUES ($1, now(), now(), 'seed', 'seed', 'Example Corp ABT', 'ABT', 'example corp abt') ON CONFLICT (id) DO NOTHING`,
+			`DELETE FROM team WHERE id = $1`},
+		{`INSERT INTO "group" (id, created_on, updated_on, created_by, updated_by, name, is_active)
+		  VALUES ($1, now(), now(), 'seed', 'seed', 'Example Corp ABT', true) ON CONFLICT (id) DO NOTHING`,
+			`DELETE FROM "group" WHERE id = $1`},
+	} {
+		tag, err := scoped.Exec(sys, s.insert, seededGroupID)
+		if err != nil {
+			t.Fatalf("seed the shared team and group %s: %v", seededGroupID, err)
+		}
+		if tag.RowsAffected() == 0 {
+			continue // already there (the local seed): not ours to remove
+		}
+		remove := s.remove
+		t.Cleanup(func() {
+			cleanPool, err := pgxpool.New(ctx, dsn)
+			if err != nil {
+				t.Errorf("connect to remove the shared team: %v", err)
+				return
+			}
+			defer cleanPool.Close()
+			if _, err := repository.NewScoped(cleanPool).Exec(sys, remove, seededGroupID); err != nil {
+				t.Errorf("remove the shared team or group %s: %v", seededGroupID, err)
+			}
+		})
+	}
+	return dsn
+}
+
 // seedApprovalUserForDecisionTest inserts one "user" row per given id --
 // approval_stage_approver.approver_user_id's FK needs a real one -- as its
 // own fresh rows (not relying on any of the local docker-compose stack's own
@@ -232,7 +292,7 @@ func seedChangeRequestForApprovalTest(t *testing.T, pool *repository.Scoped, sta
 // Assess->Authorize, handled entirely by DecideChangeRequestApproval, which
 // this test does not touch.
 func TestChangeRequestIntegration_RequestApprovalIsBookkeepingOnly(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -315,7 +375,7 @@ func seedApprovalStageForDecisionTest(t *testing.T, pool *repository.Scoped, app
 // change request's Assess-stage approval, while it's actually sitting in
 // Assess, must now advance it to Authorize.
 func TestChangeRequestIntegration_DecideApprovalCascadesAssessToAuthorize(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -366,7 +426,7 @@ func TestChangeRequestIntegration_DecideApprovalCascadesAssessToAuthorize(t *tes
 // target for a rejected Assess stage in this schema, so this must be a
 // pure no-op on change_request.state.
 func TestChangeRequestIntegration_DecideApprovalRejectionDoesNotCascade(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -413,7 +473,7 @@ func TestChangeRequestIntegration_DecideApprovalRejectionDoesNotCascade(t *testi
 // account this test asserted that 409; a native stage (which always has a label)
 // is still refused, see the StaleApprovals tests.
 func TestChangeRequestIntegration_DecideApprovalDoesNotCascadeOutsideAssess(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -465,7 +525,7 @@ func TestChangeRequestIntegration_DecideApprovalDoesNotCascadeOutsideAssess(t *t
 // them resolves the stage AND cancels the other two -- not just the acted-on
 // row.
 func TestChangeRequestIntegration_DecideApprovalCancelsSiblingApprovers(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -567,7 +627,7 @@ func seedPriorApprovalStagesForDecisionTest(t *testing.T, pool *repository.Scope
 // TestChangeRequestIntegration_DecideApprovalRejectionDoesNotCascade's own
 // doc comment -- a rejection never cascades state, forward or backward).
 func TestChangeRequestIntegration_DecideRejectionCancelsSiblingApprovers(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -639,7 +699,7 @@ func TestChangeRequestIntegration_DecideRejectionCancelsSiblingApprovers(t *test
 // pushes the real stage to the given ordinal the same way a genuine
 // Assess-then-Authorize(-then-Review) history would.
 func TestChangeRequestIntegration_DecideRejectionCancelsSiblingApproversAtEveryCheckpoint(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -727,7 +787,7 @@ func TestChangeRequestIntegration_DecideRejectionCancelsSiblingApproversAtEveryC
 // exactly wrong: the earlier approval already had every right to leave
 // those rows alone.
 func TestChangeRequestIntegration_DecideRejectionDoesNotDisturbAlreadyApprovedStage(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -842,7 +902,7 @@ func seedChangeRequestForAssignedTeamTest(t *testing.T, pool *repository.Scoped)
 // "group" id must round-trip through work_item.assignment_group_id and come
 // back as ChangeRequest.AssignedTeam on a subsequent read.
 func TestChangeRequestIntegration_PatchAssignedTeamID(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -896,7 +956,7 @@ func TestChangeRequestIntegration_PatchAssignedTeamID(t *testing.T) {
 // changeRequestPatchFKField mapping's "assignedTeamId" entry), not a raw
 // Postgres foreign-key-violation error surfaced to the caller.
 func TestChangeRequestIntegration_PatchAssignedTeamIDUnknownTeamIsValidationError(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1043,7 +1103,7 @@ func seedTeamMembersForAssessGateTest(t *testing.T, pool *pgxpool.Pool, userIDs 
 // request has no assigned team and the request itself doesn't supply one --
 // never a silent state change with nothing to assign the Assess stage to.
 func TestChangeRequestIntegration_PatchAssessRequiresAssignedTeam(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1085,7 +1145,7 @@ func TestChangeRequestIntegration_PatchAssessRequiresAssignedTeam(t *testing.T) 
 // "Move to Assess" is sent as its own request with no assignedTeamId at
 // all) -- not just a team supplied in the very same request.
 func TestChangeRequestIntegration_PatchAssessWithTeamAlreadyOnRecordSucceeds(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1134,7 +1194,7 @@ func TestChangeRequestIntegration_PatchAssessWithTeamAlreadyOnRecordSucceeds(t *
 // freshly created Assess-stage approval_stage -- not an empty Approvals tab
 // with nobody to approve it.
 func TestChangeRequestIntegration_PatchAssessProvisionsApproversFromGroupMembers(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1210,7 +1270,7 @@ func TestChangeRequestIntegration_PatchAssessProvisionsApproversFromGroupMembers
 // re-seeds approvers -- DecideChangeRequestApproval owns everything about
 // an existing stage from the moment it's created.
 func TestChangeRequestIntegration_PatchAssessDoesNotReprovisionWhenStageExists(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1270,7 +1330,7 @@ func TestChangeRequestIntegration_PatchAssessDoesNotReprovisionWhenStageExists(t
 // members must instead reject the whole PATCH with a ValidationError and
 // leave no approval_stage behind at all.
 func TestChangeRequestIntegration_PatchAssessRejectsEmptyGroup(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1332,7 +1392,7 @@ func TestChangeRequestIntegration_PatchAssessRejectsEmptyGroup(t *testing.T) {
 // still provision exactly one requested approval_stage_approver per person,
 // never two.
 func TestChangeRequestIntegration_PatchAssessDeduplicatesGroupMembers(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1407,7 +1467,7 @@ func setAssessGateRequestedBy(t *testing.T, pool *repository.Scoped, userID stri
 // already shows State: Cancelled, not a later transition from Requested),
 // while every other team member's row stays "requested" exactly as before.
 func TestChangeRequestIntegration_PatchAssessProvisionsRequesterAsCancelled(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1483,7 +1543,7 @@ func TestChangeRequestIntegration_PatchAssessProvisionsRequesterAsCancelled(t *t
 // {state: "assess"} PATCH must be rejected with a ValidationError and leave
 // no approval_stage row behind at all.
 func TestChangeRequestIntegration_PatchAssessRejectsWhenOnlyMemberIsRequester(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1696,7 +1756,7 @@ func setReviewGateRequestedBy(t *testing.T, pool *repository.Scoped, userID stri
 // approval_stage_approver row per member of the assigned team, at a new,
 // third approval_stage.
 func TestChangeRequestIntegration_PatchReviewProvisionsApproversFromGroupMembers(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1787,7 +1847,7 @@ func TestChangeRequestIntegration_PatchReviewProvisionsApproversFromGroupMembers
 // its Review-position stage must never create a duplicate stage or re-seed
 // approvers.
 func TestChangeRequestIntegration_PatchReviewDoesNotReprovisionWhenStageExists(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1847,7 +1907,7 @@ func TestChangeRequestIntegration_PatchReviewDoesNotReprovisionWhenStageExists(t
 // ValidationError and leave no new approval_stage behind -- only the two
 // pre-existing stages this test seeds up front.
 func TestChangeRequestIntegration_PatchReviewRejectsEmptyGroup(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1896,7 +1956,7 @@ func TestChangeRequestIntegration_PatchReviewRejectsEmptyGroup(t *testing.T) {
 // Review-checkpoint counterpart of
 // TestChangeRequestIntegration_PatchAuthorizeDeduplicatesGroupMembers.
 func TestChangeRequestIntegration_PatchReviewDeduplicatesGroupMembers(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -1953,7 +2013,7 @@ func TestChangeRequestIntegration_PatchReviewDeduplicatesGroupMembers(t *testing
 // TestChangeRequestIntegration_PatchAuthorizeProvisionsRequesterAsCancelled --
 // the identical self-approval-exclusion rule applies at this checkpoint too.
 func TestChangeRequestIntegration_PatchReviewProvisionsRequesterAsCancelled(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2026,7 +2086,7 @@ func TestChangeRequestIntegration_PatchReviewProvisionsRequesterAsCancelled(t *t
 // the Review-checkpoint counterpart of
 // TestChangeRequestIntegration_PatchAuthorizeRejectsWhenOnlyMemberIsRequester.
 func TestChangeRequestIntegration_PatchReviewRejectsWhenOnlyMemberIsRequester(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2094,7 +2154,7 @@ func TestChangeRequestIntegration_PatchReviewRejectsWhenOnlyMemberIsRequester(t 
 // (reconcileStaleApprovers) -- a stage's approvers can only act while the change
 // is in the stage's own state.
 func TestChangeRequestIntegration_AssessAuthorizeAndReviewStagesCoexist(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2338,7 +2398,7 @@ func seedChangeRequestForOnHoldTest(t *testing.T, pool *repository.Scoped, state
 // on_hold_reason, both in PatchChangeRequest's own
 // response and independently on a fresh GetChangeRequestByID read.
 func TestChangeRequestIntegration_PatchOnHoldPersistsAndReadsBack(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2388,7 +2448,7 @@ func TestChangeRequestIntegration_PatchOnHoldPersistsAndReadsBack(t *testing.T) 
 // be refused with a ValidationError, and the state column itself must stay
 // untouched.
 func TestChangeRequestIntegration_PatchStateRejectedWhileOnHold(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2437,7 +2497,7 @@ func TestChangeRequestIntegration_PatchStateRejectedWhileOnHold(t *testing.T) {
 // on_hold_reason exactly the same way a standalone
 // {onHold: false} would.
 func TestChangeRequestIntegration_PatchClearsOnHoldAndAdvancesStateTogether(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2476,7 +2536,7 @@ func TestChangeRequestIntegration_PatchClearsOnHoldAndAdvancesStateTogether(t *t
 // is never blocked, regardless of the record's current lifecycle state,
 // terminal states included.
 func TestChangeRequestIntegration_PatchOffHoldAlwaysSucceeds(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2521,7 +2581,7 @@ func TestChangeRequestIntegration_PatchOffHoldAlwaysSucceeds(t *testing.T) {
 // untouched -- being on hold only ever blocks a state-changing PATCH, never
 // any other field.
 func TestChangeRequestIntegration_PatchNonStateFieldSucceedsWhileOnHold(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2749,7 +2809,7 @@ func externalCallerCtx(email string) context.Context {
 // customer's own answer now (compliance: ServiceNow's record of it is audited),
 // and the customer gives it in the Customer Portal.
 func TestChangeRequestIntegration_PatchCustomerFlagInternalCallerCannotSetEither(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2856,7 +2916,7 @@ func snapshotCustomerFlagRow(t *testing.T, pool *repository.Scoped, id string) s
 // Customer Approval and Customer Review, is covered end to end by
 // TestChangeRequestCustomerOutcomeIntegration_*.
 func TestChangeRequestIntegration_PatchCustomerFlagQualifyingPortalUserContactNeedsTheCustomerState(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2925,7 +2985,7 @@ func TestChangeRequestIntegration_PatchCustomerFlagQualifyingPortalUserContactNe
 // this same scenario one layer earlier, as a NotFoundError from work_item's
 // own RLS instead -- either way, the caller cannot flip the flag.
 func TestChangeRequestIntegration_PatchCustomerFlagContactOnDifferentProjectCannot(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -2982,7 +3042,7 @@ func TestChangeRequestIntegration_PatchCustomerFlagContactOnDifferentProjectCann
 // TestChangeRequestIntegration_PatchStateRejectedWhileOnHold's own doc
 // comment already uses) still succeeds normally.
 func TestChangeRequestIntegration_PatchCustomerFlagWrongRoleContactForbiddenStateUnaffected(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -3048,7 +3108,7 @@ func TestChangeRequestIntegration_PatchCustomerFlagWrongRoleContactForbiddenStat
 // unconditionally bypasses work_item's own RLS, so this feature's own
 // check is genuinely what is exercised here).
 func TestChangeRequestIntegration_PatchCustomerFlagInvitedContactCannotReach(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -3088,7 +3148,7 @@ func TestChangeRequestIntegration_PatchCustomerFlagInvitedContactCannotReach(t *
 // the flags at all, and for the qualifying customer contact because the
 // customer's answer is final once given.
 func TestChangeRequestIntegration_PatchCustomerFlagLockedTrueCannotRevert(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -3158,7 +3218,7 @@ func TestChangeRequestIntegration_PatchCustomerFlagLockedTrueCannotRevert(t *tes
 // false -> false is unchanged (see TestChangeRequestIntegration_PatchCustomerFlag
 // InternalCallerCanSetBoth for the internal path).
 func TestChangeRequestIntegration_PatchCustomerFlagFalseFromNonContactIsRefused(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -3211,7 +3271,7 @@ func TestChangeRequestIntegration_PatchCustomerFlagFalseFromNonContactIsRefused(
 // stored flags stay exactly as they were. (A no-op used to be accepted: it
 // would have let a client resend a stamp it was no longer allowed to make.)
 func TestChangeRequestIntegration_PatchCustomerFlagsNeverFromStaffWhateverIsStored(t *testing.T) {
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -3461,7 +3521,7 @@ func newCRFlow(t *testing.T) *crFlow {
 // Approval groups: for tests about what a seeded database holds in them.
 func newCRFlowNoIsolation(t *testing.T) *crFlow {
 	t.Helper()
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}

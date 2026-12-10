@@ -34723,6 +34723,13 @@ components:
             a page that starts past them continues in the source's own order, and the
             page that crosses the 250th match is completed from the rows after it, so
             pages are always full. A whitespace-only query is the same as no query.
+        ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+          description: "Restricts the result to the services with these ids, for a caller that holds only an id and needs its name (for example a filter restored from a URL). Combines with searchQuery: a service must match both. Omitted or empty means no id filter. At most 200 ids; more, or an id that is not a UUID, is rejected with a validation error. Ids that match no service are ignored. Applied on the PostgreSQL data source only; other data sources ignore it."
 
     SearchITServicesRequest:
       type: object
@@ -38335,6 +38342,7 @@ components:
             - state
             - assignmentGroupId
             - assignedUserId
+            - serviceId
         op:
           type: string
           enum: [in]
@@ -38354,6 +38362,9 @@ components:
           assignment group by.
         - **assignedUserId** (in): assignee UUIDs to filter the problem's
           assigned user by.
+        - **serviceId** (in): service UUIDs. Matches the problem's own
+          service, else its primary incident's (most problems have no service
+          of their own but hang off an incident that has one).
 
     SearchProblemsRequest:
       type: object
@@ -38433,6 +38444,16 @@ components:
         subject:
           type: string
           nullable: true
+        service:
+          type: object
+          nullable: true
+          description: The problem's own service, else its primary incident's.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
 
     SearchProblemsResponse:
       type: object

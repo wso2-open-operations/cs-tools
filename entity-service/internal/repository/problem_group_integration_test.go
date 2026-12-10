@@ -91,7 +91,7 @@ func TestProblemAssignmentGroupIntegration(t *testing.T) {
 	}
 
 	req := domain.SearchProblemsRequest{Filters: domain.SearchProblemsFilters{SearchQuery: "PRB-PG-"}, Pagination: domain.Pagination{Limit: 10}}
-	views, total, err := repo.SearchProblems(ctx, req, nil, nil, []string{pgGroupID})
+	views, total, err := repo.SearchProblems(ctx, req, nil, nil, []string{pgGroupID}, nil)
 	if err != nil {
 		t.Fatalf("SearchProblems: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestProblemAssignmentGroupIntegration(t *testing.T) {
 	if views[0].AssignmentGroup == nil || views[0].AssignmentGroup.Name != "Choreo Special Ops (test)" {
 		t.Errorf("list assignmentGroup = %+v", views[0].AssignmentGroup)
 	}
-	if _, total, err := repo.SearchProblems(ctx, req, nil, nil, nil); err != nil || total != 2 {
+	if _, total, err := repo.SearchProblems(ctx, req, nil, nil, nil, nil); err != nil || total != 2 {
 		t.Errorf("no group filter: total %d err %v, want 2", total, err)
 	}
 }

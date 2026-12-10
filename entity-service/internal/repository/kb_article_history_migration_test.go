@@ -26,7 +26,10 @@
 // knowledge_article fixture from kb_article_repo_integration_test.go (same DSN
 // and skip-when-unset pattern, package repository_test):
 //
-//	CASE_STATS_TEST_DSN=postgres://... go test ./internal/repository/ -run KBArticleHistory
+//	MIGRATION_TEST_DSN=postgres://... go test ./internal/repository/ -run KBArticleHistory
+//
+// MIGRATION_TEST_DSN must be a superuser (or schema/table owner) connection:
+// the tests create a schema and run DDL, which the application role may not.
 
 package repository_test
 
@@ -38,9 +41,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
+
+// migrationPool connects with MIGRATION_TEST_DSN, a role allowed to CREATE
+// SCHEMA and to run DDL on the real tables. The application-role pool behind
+// CASE_STATS_TEST_DSN is deliberately not used: it cannot, and must not, run
+// DDL.
+func migrationPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("MIGRATION_TEST_DSN")
+	if dsn == "" {
+		t.Skip("MIGRATION_TEST_DSN not set")
+	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
 
 const kbHistoryMigrationPath = "../../migrations/0203_knowledge_article_history.sql"
 
@@ -110,7 +132,7 @@ func TestKBArticleHistoryLegacyFilesAreGone(t *testing.T) {
 // is rolled back, so nothing is left behind and the table in the real schema is
 // never touched.
 func TestKBArticleHistoryMigrationCreatesMissingTable(t *testing.T) {
-	pool := caseStatsPool(t)
+	pool := migrationPool(t)
 	seedKBArticleNullFixture(t, pool)
 	ctx := context.Background()
 	migration := readKBHistoryMigration(t)
@@ -199,7 +221,7 @@ func TestKBArticleHistoryMigrationCreatesMissingTable(t *testing.T) {
 // after the migration has run again over it, and still readable through
 // ListKBArticleHistory.
 func TestKBArticleHistoryMigrationKeepsExistingRows(t *testing.T) {
-	pool := caseStatsPool(t)
+	pool := migrationPool(t)
 	seedKBArticleNullFixture(t, pool)
 	ctx := context.Background()
 	migration := readKBHistoryMigration(t)

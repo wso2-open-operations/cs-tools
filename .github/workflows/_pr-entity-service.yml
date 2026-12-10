@@ -31,8 +31,8 @@
 # What it checks, in a PostgreSQL 18 service container:
 #   1. go build and go vet of pr/entity-service.
 #   2. Every migration applied from an empty database in the canonical order
-#      (4-digit track, then the 1NNNNN RLS track, then the 6-digit .up.sql
-#      track), then the test database variables are set.
+#      (4-digit track, then the 1NNNNN RLS track), then the test database
+#      variables are set.
 #   3. go test -json -count=1 -p 1 over ./... . Tests named in
 #      known-failures.txt are excluded (-skip); each group has its observed
 #      reason above it. That list is debt, never a place to park a red test.

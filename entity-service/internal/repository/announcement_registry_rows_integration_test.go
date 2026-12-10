@@ -248,10 +248,9 @@ func rrOracle(t *testing.T, pool *pgxpool.Pool, req domain.SearchCasesRequest, o
 			if rv.count != nil {
 				count = *rv.count
 			}
-			by := rv.createdBy
-			if rv.email != nil && *rv.email != "" {
-				by = *rv.email
-			}
+			// An announcement's author is shown as the system, never the person
+			// who typed it; the real author stays stored (rv.createdBy, rv.email).
+			by := domain.SystemAuthorLabel
 			memberIDs[len(rows)] = rv.ids
 			rows = append(rows, domain.AnnouncementRegistryRow{
 				Kind: "batch", Subject: rv.subject, CreatedBy: by,
@@ -269,12 +268,7 @@ func rrOracle(t *testing.T, pool *pgxpool.Pool, req domain.SearchCasesRequest, o
 		if c.State != nil {
 			row.State = *c.State
 		}
-		if c.CreatedBy != nil {
-			row.CreatedBy = c.CreatedBy.Name
-			if row.CreatedBy == "" {
-				row.CreatedBy = c.CreatedBy.Email
-			}
-		}
+		row.CreatedBy = domain.SystemAuthorLabel
 		if c.Project != nil {
 			row.ProjectName = c.Project.Name
 		}
@@ -423,7 +417,7 @@ func TestAnnouncementRegistryRowsFilterKeepsAllMembersIntegration(t *testing.T) 
 			t.Fatalf("member %d = %s, want %s (published_case_ids order)", i, m.CaseID, rrCaseID(i))
 		}
 	}
-	if batch.ProjectCount != 7 || !batch.IsSecurityAnnouncement || batch.CreatedBy != "jane.doe@example.com" {
+	if batch.ProjectCount != 7 || !batch.IsSecurityAnnouncement || batch.CreatedBy != domain.SystemAuthorLabel {
 		t.Fatalf("batch fields wrong: %+v", *batch)
 	}
 
