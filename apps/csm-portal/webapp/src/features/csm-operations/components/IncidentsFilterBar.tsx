@@ -59,7 +59,7 @@ import {
 import OperationsAnyOfGroups, { type AnyOfFieldDef } from "@features/csm-operations/components/OperationsAnyOfGroups";
 import { completeAnyOfGroups } from "@features/csm-operations/utils/operationsAnyOf";
 import AsyncEntityMultiSelect from "@components/AsyncEntityMultiSelect";
-import { useSearchItServices } from "@api/useSearchItServices";
+import ServiceFilterMultiSelect from "@features/csm-operations/components/ServiceFilterMultiSelect";
 import {
   useIncidentFilterGroupLabels,
   useSearchIncidentFilterGroups,
@@ -214,16 +214,12 @@ export default function IncidentsFilterBar({
         <MultiSelectField id={id} label="Value(s)" values={values} options={categoryOptions} onChange={set} />
       ),
       service: ({ id, values, onChange: set }: P) => (
-        <AsyncEntityMultiSelect
+        <ServiceFilterMultiSelect
           id={id}
           label="Value(s)"
           placeholder="Search services…"
           values={values}
           onChange={set}
-          useSearch={useSearchItServices}
-          getId={(svc) => svc.id}
-          getLabel={(svc) => svc.name ?? svc.id}
-          compactSelectedValues
         />
       ),
       group: ({ id, values, onChange: set }: P) => (
@@ -449,16 +445,12 @@ export default function IncidentsFilterBar({
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <AsyncEntityMultiSelect
+              <ServiceFilterMultiSelect
                 id="incident-filter-service"
                 label="Service"
                 placeholder="Search services…"
                 values={filters.serviceIds}
                 onChange={(next) => onChange({ ...filters, serviceIds: next })}
-                useSearch={useSearchItServices}
-                getId={(svc) => svc.id}
-                getLabel={(svc) => svc.name ?? svc.id}
-                compactSelectedValues
               />
             </Grid>
 

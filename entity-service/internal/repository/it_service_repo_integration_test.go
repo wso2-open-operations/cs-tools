@@ -122,7 +122,7 @@ func seedITServices(t *testing.T, pool *pgxpool.Pool, names []string, groupOf ma
 
 func searchServiceNames(t *testing.T, repo repository.ITServiceRepository, query string, limit, offset int) ([]string, int) {
 	t.Helper()
-	services, total, err := repo.SearchITServices(context.Background(), query, limit, offset)
+	services, total, err := repo.SearchITServices(context.Background(), query, nil, limit, offset)
 	if err != nil {
 		t.Fatalf("SearchITServices(%q, %d, %d): %v", query, limit, offset, err)
 	}
@@ -197,7 +197,7 @@ func TestITServiceSearchRankingKeepsTheSupportGroup(t *testing.T) {
 	pool := itServiceTestPool(t)
 	seedITServices(t, pool, []string{"Choreo", "Choreo EU - Plane"}, map[string]bool{"Choreo": true})
 
-	services, _, err := repository.NewITServiceRepository(pool).SearchITServices(context.Background(), "choreo", 20, 0)
+	services, _, err := repository.NewITServiceRepository(pool).SearchITServices(context.Background(), "choreo", nil, 20, 0)
 	if err != nil {
 		t.Fatalf("SearchITServices: %v", err)
 	}
@@ -274,5 +274,44 @@ func TestITServiceSearchStillMatchesTheNumber(t *testing.T) {
 	got, total := searchServiceNames(t, repository.NewITServiceRepository(pool), "SVC0000001", 20, 0)
 	if total != 1 || len(got) != 1 || got[0] != "Beta" {
 		t.Errorf("number search = %q (total %d), want Beta", got, total)
+	}
+}
+
+// The ids filter returns exactly the listed services, combines with the name
+// query (both must match), and an empty list applies no id filter.
+func TestITServiceSearchByIDs(t *testing.T) {
+	pool := itServiceTestPool(t)
+	seedITServices(t, pool, []string{"Acme Service", "Acme Gateway", "Other Thing"}, nil)
+	repo := repository.NewITServiceRepository(pool)
+	ctx := context.Background()
+
+	var acmeService, acmeGateway string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM service WHERE name = 'Acme Service'`).Scan(&acmeService); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM service WHERE name = 'Acme Gateway'`).Scan(&acmeGateway); err != nil {
+		t.Fatal(err)
+	}
+	missing := "00000000-0000-0000-0000-000000000000"
+
+	services, total, err := repo.SearchITServices(ctx, "", []string{acmeService, missing}, 20, 0)
+	if err != nil {
+		t.Fatalf("by ids: %v", err)
+	}
+	if total != 1 || len(services) != 1 || services[0].ID != acmeService || services[0].Name == nil || *services[0].Name != "Acme Service" {
+		t.Errorf("by ids = %+v total %d, want only Acme Service", services, total)
+	}
+
+	// Combined with a query that does not match the listed id: nothing.
+	if _, total, err = repo.SearchITServices(ctx, "gateway", []string{acmeService}, 20, 0); err != nil || total != 0 {
+		t.Errorf("query+ids: total %d err %v, want 0", total, err)
+	}
+	// Combined with a query that does match it: that one service, ranked query intact.
+	if services, total, err = repo.SearchITServices(ctx, "acme", []string{acmeService, acmeGateway}, 20, 0); err != nil || total != 2 || len(services) != 2 {
+		t.Errorf("query+ids both: %+v total %d err %v, want 2", services, total, err)
+	}
+	// Empty ids: no id filter.
+	if _, total, err = repo.SearchITServices(ctx, "", []string{}, 20, 0); err != nil || total != 3 {
+		t.Errorf("empty ids: total %d err %v, want 3", total, err)
 	}
 }

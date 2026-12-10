@@ -41,6 +41,10 @@ vi.mock("@api/useSearchItServices", () => ({
     isError: false,
   }),
 }));
+const useServiceNamesMock = vi.fn(() => new Map<string, string>());
+vi.mock("@api/useServiceNames", () => ({
+  useServiceNames: () => useServiceNamesMock(),
+}));
 vi.mock("@features/saved-filter-views/useSavedFilterViews", () => ({
   useSavedFilterViews: () => ({
     views: [],
@@ -110,13 +114,22 @@ describe("ProblemsFilterBar", () => {
     });
   });
 
-  it("shows a restored service's name from the labels given, not its id", () => {
-    renderFilterBar({
-      filters: { ...DEFAULT_PROBLEM_FILTERS, serviceIds: ["svc-9"] },
-      serviceLabels: { "svc-9": "Restored Service" },
+  describe("a service restored from the URL or a saved view", () => {
+    const SERVICE_ID = "00000000-0000-0000-0000-00000000000a";
+    const restored = { ...DEFAULT_PROBLEM_FILTERS, serviceIds: [SERVICE_ID] };
+
+    it("shows its looked-up name, not its id", () => {
+      useServiceNamesMock.mockImplementation(() => new Map([[SERVICE_ID, "Acme Service"]]));
+      renderFilterBar({ filters: restored });
+      expect(screen.getByText("Acme Service")).toBeInTheDocument();
+      expect(screen.queryByText(SERVICE_ID)).not.toBeInTheDocument();
     });
-    expect(screen.getByText("Restored Service")).toBeInTheDocument();
-    expect(screen.queryByText("svc-9")).not.toBeInTheDocument();
+
+    it("falls back to the id when no name is resolved", () => {
+      useServiceNamesMock.mockImplementation(() => new Map());
+      renderFilterBar({ filters: restored });
+      expect(screen.getByText(SERVICE_ID)).toBeInTheDocument();
+    });
   });
 
   it("counts a selected service as an active filter", () => {

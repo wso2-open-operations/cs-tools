@@ -38,8 +38,7 @@ import {
   readProblemFiltersFromUrl,
   writeProblemFiltersToUrl,
 } from "@features/csm-operations/utils/problemsFiltersUrl";
-import { useSearchItServices } from "@api/useSearchItServices";
-import AsyncEntityMultiSelect from "@components/AsyncEntityMultiSelect";
+import ServiceFilterMultiSelect from "@features/csm-operations/components/ServiceFilterMultiSelect";
 import SavedViewsMenu from "@features/csm-operations/components/SavedViewsMenu";
 import MultiSelectField from "@components/MultiSelectField";
 
@@ -49,8 +48,6 @@ interface ProblemsFilterBarProps {
   onReset: () => void;
   isFiltersOpen: boolean;
   onFiltersToggle: () => void;
-  /** Names for selected service ids that a restored filter has only ids for. */
-  serviceLabels?: Record<string, string>;
 }
 
 /**
@@ -64,7 +61,6 @@ export default function ProblemsFilterBar({
   onReset,
   isFiltersOpen,
   onFiltersToggle,
-  serviceLabels,
 }: ProblemsFilterBarProps): JSX.Element {
   const activeCount = countActiveProblemFilters(filters);
   const hasActive = activeCount > 0;
@@ -188,17 +184,12 @@ export default function ProblemsFilterBar({
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-              <AsyncEntityMultiSelect
+              <ServiceFilterMultiSelect
                 id="problem-filter-service"
                 label="Service"
                 placeholder="Search services…"
                 values={filters.serviceIds}
                 onChange={(next) => onChange({ ...filters, serviceIds: next })}
-                useSearch={useSearchItServices}
-                getId={(svc) => svc.id}
-                getLabel={(svc) => svc.name ?? svc.id}
-                knownLabels={serviceLabels}
-                compactSelectedValues
               />
             </Grid>
           </Grid>
