@@ -59,7 +59,8 @@ export interface AsyncEntityMultiSelectProps<T> {
   /** Labels for `values` that didn't come from a search this component ran
    * itself (e.g. pre-filled from another source, like an incident's existing
    * watch list) — shown until a real search result for the same id replaces
-   * them. Same purpose as `AsyncEntitySelect`'s `knownLabel`, plural. */
+   * them. Read live, so labels that arrive after mount (an async lookup) are
+   * shown too; a label from a pick this component made wins. Same purpose as `AsyncEntitySelect`'s `knownLabel`, plural. */
   knownLabels?: Record<string, string>;
   /** Render selected values as a compact, single-line summary matching
    * Select-based multi-filters. Other form usages retain removable chips by
@@ -98,16 +99,16 @@ export default function AsyncEntityMultiSelect<T>({
   const { data, isFetching, isError } = useSearch(query, open);
   const items = useMemo(() => data ?? [], [data]);
 
-  const [labelById, setLabelById] = useState<Record<string, string>>(() => knownLabels ?? {});
+  const [labelById, setLabelById] = useState<Record<string, string>>({});
 
   const selectedOptions = useMemo<AsyncEntityMultiSelectOption[]>(
     () =>
       values.map((v) => {
         const match = items.find((item) => getId(item) === v);
-        const label = match ? getLabel(match) : (labelById[v] ?? v);
+        const label = match ? getLabel(match) : (labelById[v] ?? knownLabels?.[v] ?? v);
         return { id: v, label };
       }),
-    [values, items, labelById, getId, getLabel],
+    [values, items, labelById, knownLabels, getId, getLabel],
   );
 
   const options = useMemo<AsyncEntityMultiSelectOption[]>(() => {

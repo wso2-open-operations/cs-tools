@@ -3348,7 +3348,9 @@ export interface BeItService {
 }
 
 export interface BeItServiceSearchPayload {
-  filters?: { searchQuery?: string };
+  /** `ids` narrows to those services. Absent or empty means no id filter (the
+   * whole catalogue), so callers must not send an empty list. Max 200. */
+  filters?: { searchQuery?: string; ids?: string[] };
   pagination: BePagination;
 }
 

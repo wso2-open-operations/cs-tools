@@ -61,6 +61,7 @@ import OperationsAnyOfGroups, { type AnyOfFieldDef } from "@features/csm-operati
 import { completeAnyOfGroups } from "@features/csm-operations/utils/operationsAnyOf";
 import AsyncEntityMultiSelect from "@components/AsyncEntityMultiSelect";
 import { useSearchItServices } from "@api/useSearchItServices";
+import { useServiceNames } from "@api/useServiceNames";
 import { useSearchIncidentExtraGroups } from "@api/useSearchGroups";
 import AsyncAssignedUserIdMultiSelect from "@features/csm-cases/components/AsyncAssignedUserIdMultiSelect";
 
@@ -104,6 +105,31 @@ interface IncidentsFilterBarProps {
   onReset: () => void;
   isFiltersOpen: boolean;
   onFiltersToggle: () => void;
+}
+
+/**
+ * The Service picker, with the selected services' names looked up by id so a
+ * service restored from the URL or a saved view is shown by name, not id.
+ */
+function ServiceFilterMultiSelect(props: {
+  id: string;
+  label: string;
+  placeholder: string;
+  values: string[];
+  onChange: (next: string[]) => void;
+}): JSX.Element {
+  const names = useServiceNames(props.values);
+  const knownLabels = useMemo(() => Object.fromEntries(names), [names]);
+  return (
+    <AsyncEntityMultiSelect
+      {...props}
+      useSearch={useSearchItServices}
+      getId={(svc) => svc.id}
+      getLabel={(svc) => svc.name ?? svc.id}
+      knownLabels={knownLabels}
+      compactSelectedValues
+    />
+  );
 }
 
 /**
@@ -204,16 +230,12 @@ export default function IncidentsFilterBar({
         <MultiSelectField id={id} label="Value(s)" values={values} options={categoryOptions} onChange={set} />
       ),
       service: ({ id, values, onChange: set }: P) => (
-        <AsyncEntityMultiSelect
+        <ServiceFilterMultiSelect
           id={id}
           label="Value(s)"
           placeholder="Search services…"
           values={values}
           onChange={set}
-          useSearch={useSearchItServices}
-          getId={(svc) => svc.id}
-          getLabel={(svc) => svc.name ?? svc.id}
-          compactSelectedValues
         />
       ),
       group: ({ id, values, onChange: set }: P) => (
@@ -453,16 +475,12 @@ export default function IncidentsFilterBar({
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <AsyncEntityMultiSelect
+              <ServiceFilterMultiSelect
                 id="incident-filter-service"
                 label="Service"
                 placeholder="Search services…"
                 values={filters.serviceIds}
                 onChange={(next) => onChange({ ...filters, serviceIds: next })}
-                useSearch={useSearchItServices}
-                getId={(svc) => svc.id}
-                getLabel={(svc) => svc.name ?? svc.id}
-                compactSelectedValues
               />
             </Grid>
 
