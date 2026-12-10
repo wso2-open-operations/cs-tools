@@ -300,8 +300,15 @@ case and primary incident. Impact and urgency start at Low, so the priority star
 Planning.
 
 **CHG-304** Only internal callers shall create, read, search, aggregate or change
-problems. Search filters are state, assigned user and assignment group; grouping is by
-state or assignment group.
+problems. Search filters are state, assigned user, assignment group and service;
+grouping is by state or assignment group.
+
+**CHG-305** The service filter (`serviceId`, in) matches a problem's own service, else its
+primary incident's: most problems were loaded with no service of their own but hang off an
+incident that has one, and a list of problems per service is needed as audit evidence. The
+search result carries that same service. A problem created from an incident takes the
+incident's service when it is created. A problem with neither has no service and matches
+no service filter.
 
 ---
 

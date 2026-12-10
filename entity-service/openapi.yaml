@@ -37984,6 +37984,7 @@ components:
             - state
             - assignmentGroupId
             - assignedUserId
+            - serviceId
         op:
           type: string
           enum: [in]
@@ -38003,6 +38004,9 @@ components:
           assignment group by.
         - **assignedUserId** (in): assignee UUIDs to filter the problem's
           assigned user by.
+        - **serviceId** (in): service UUIDs. Matches the problem's own
+          service, else its primary incident's (most problems have no service
+          of their own but hang off an incident that has one).
 
     SearchProblemsRequest:
       type: object
@@ -38082,6 +38086,10 @@ components:
         subject:
           type: string
           nullable: true
+        service:
+          $ref: '#/components/schemas/EntityRef'
+          nullable: true
+          description: The problem's own service, else its primary incident's.
 
     SearchProblemsResponse:
       type: object

@@ -38,6 +38,8 @@ import {
   readProblemFiltersFromUrl,
   writeProblemFiltersToUrl,
 } from "@features/csm-operations/utils/problemsFiltersUrl";
+import { useSearchItServices } from "@api/useSearchItServices";
+import AsyncEntityMultiSelect from "@components/AsyncEntityMultiSelect";
 import SavedViewsMenu from "@features/csm-operations/components/SavedViewsMenu";
 import MultiSelectField from "@components/MultiSelectField";
 
@@ -50,7 +52,7 @@ interface ProblemsFilterBarProps {
 }
 
 /**
- * Search + State + SRE Team filter bar for the Problem management tab. Kept
+ * Search + State + SRE Team + Service filter bar for the Problem management tab. Kept
  * simple by design: the backend only accepts the fields in
  * `BeProblemFieldFilterField`, so check it before adding more filter fields.
  */
@@ -180,6 +182,19 @@ export default function ProblemsFilterBar({
                 values={filters.sreTeamIds}
                 options={sreTeamOptions}
                 onChange={(next) => onChange({ ...filters, sreTeamIds: next })}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <AsyncEntityMultiSelect
+                id="problem-filter-service"
+                label="Service"
+                placeholder="Search services…"
+                values={filters.serviceIds}
+                onChange={(next) => onChange({ ...filters, serviceIds: next })}
+                useSearch={useSearchItServices}
+                getId={(svc) => svc.id}
+                getLabel={(svc) => svc.name ?? svc.id}
+                compactSelectedValues
               />
             </Grid>
           </Grid>

@@ -7490,6 +7490,8 @@ type SearchProblemsFilters struct {
 	//   - "state" (op in): domain ProblemState enum values, translated to
 	//     ServiceNow's raw problem_state numeric keys.
 	//   - "assignmentGroupId" (op in): sys_user_group UUIDs.
+	//   - "serviceId" (op in): service UUIDs; matches the problem's own service,
+	//     else its primary incident's.
 	// See service.ParseProblemFieldFilters.
 	Filters []ProblemFieldFilter `json:"filters,omitempty"`
 }
@@ -7527,6 +7529,8 @@ type SearchProblemView struct {
 	State           *string    `json:"state"`
 	AssignmentGroup *EntityRef `json:"assignmentGroup"`
 	AssignedTo      *EntityRef `json:"assignedTo"`
+	// Service is the problem's own service, else its primary incident's.
+	Service *EntityRef `json:"service"`
 }
 
 // SearchProblemsResponse is the paginated result of a problem search.

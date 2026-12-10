@@ -34,6 +34,13 @@ const useTeamsMock = vi.fn(() => ({
 vi.mock("@features/csm-dashboard/api/useTeams", () => ({
   useTeams: () => useTeamsMock(),
 }));
+vi.mock("@api/useSearchItServices", () => ({
+  useSearchItServices: () => ({
+    data: [{ id: "svc-1", name: "Example Service" }],
+    isFetching: false,
+    isError: false,
+  }),
+}));
 vi.mock("@features/saved-filter-views/useSavedFilterViews", () => ({
   useSavedFilterViews: () => ({
     views: [],
@@ -89,6 +96,23 @@ describe("ProblemsFilterBar", () => {
       ...DEFAULT_PROBLEM_FILTERS,
       sreTeamIds: ["team-apollo"],
     });
+  });
+
+  it("selecting a service sets its id on the filter object", () => {
+    const { onChange } = renderFilterBar();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Service" }));
+    fireEvent.click(screen.getByRole("option", { name: "Example Service" }));
+
+    expect(onChange).toHaveBeenCalledWith({
+      ...DEFAULT_PROBLEM_FILTERS,
+      serviceIds: ["svc-1"],
+    });
+  });
+
+  it("counts a selected service as an active filter", () => {
+    renderFilterBar({ filters: { ...DEFAULT_PROBLEM_FILTERS, serviceIds: ["svc-1"] } });
+    expect(screen.getByRole("button", { name: /filters \(1\)/i })).toBeInTheDocument();
   });
 
   it("shows the active-filter count and a Clear filters action once a filter is set", () => {
