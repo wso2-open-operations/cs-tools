@@ -2077,6 +2077,7 @@ func callerIsRegisteredPortalContact(ctx context.Context, tx crQuerier, projectI
 			  AND LOWER(pc.email) = LOWER($2)
 			  AND pc.state = 'REGISTERED'::project_contact_state_enum
 			  AND pr.role = 'PORTAL_USER'::project_role_enum
+			  AND `+linkedMemberUserExists("$2")+`
 		)`, *projectID, actorEmail,
 	).Scan(&qualifies)
 	if err != nil {

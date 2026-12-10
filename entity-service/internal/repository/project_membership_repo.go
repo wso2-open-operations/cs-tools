@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -50,6 +51,10 @@ type ProjectMembershipRepository interface {
 	// caller-supplied step — the portal writes' Salesforce half. See
 	// MembershipWritePlan for the ordering and why it is safe.
 	UpsertWithin(ctx context.Context, projectID, email string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error)
+	// LatestLiveMembershipOfUser returns the membership, not DEACTIVATED and with
+	// a Salesforce id of its own, that was changed most recently among those of
+	// the contacts linked to userID, or nil when there is none.
+	LatestLiveMembershipOfUser(ctx context.Context, userID string) (*domain.ProjectMembershipRow, error)
 	// GetMembershipByEmail returns the membership of projectID held by
 	// email, outside any transaction. A NotFoundError when there is none.
 	GetMembershipByEmail(ctx context.Context, projectID, email string) (domain.ProjectMembershipRow, error)
@@ -216,7 +221,7 @@ func deactivateBySfIDTx(ctx context.Context, tx pgx.Tx, membershipSfID string, b
 
 // membershipAffectedUsers names the users behind the memberships with this
 // Salesforce id, resolved the way rederiveAdminAfterDeactivate resolves its
-// user (project_contact -> account_contact -> "user" by user_name). A
+// user (project_contact -> account_contact -> "user" by user_id). A
 // membership with no matching user row is named by its own email instead.
 // Always non-nil.
 func membershipAffectedUsers(ctx context.Context, tx querier, membershipSfID string) ([]domain.AffectedUser, error) {
@@ -224,7 +229,7 @@ func membershipAffectedUsers(ctx context.Context, tx querier, membershipSfID str
 		SELECT COALESCE(u.id::text, ''), COALESCE(NULLIF(u.email, ''), pc.email, '')
 		FROM project_contact pc
 		LEFT JOIN account_contact ac ON ac.id = pc.account_contact_id
-		LEFT JOIN "user" u ON LOWER(u.user_name) = LOWER(ac.user_name)
+		LEFT JOIN "user" u ON u.id = ac.user_id
 		WHERE pc.sf_id = $1`, membershipSfID)
 	if err != nil {
 		return nil, fmt.Errorf("deactivate project contact: resolve affected users: %w", err)
@@ -254,7 +259,7 @@ func rederiveAdminAfterDeactivate(ctx context.Context, tx querier, membershipSfI
 		SELECT u.id, COALESCE(NULLIF(TRIM(ac.sf_id), ''), NULLIF(TRIM(u.sf_id), ''), '')
 		FROM project_contact pc
 		JOIN account_contact ac ON ac.id = pc.account_contact_id
-		JOIN "user" u ON LOWER(u.user_name) = LOWER(ac.user_name)
+		JOIN "user" u ON u.id = ac.user_id
 		WHERE pc.sf_id = $1
 		ORDER BY pc.created_on
 		LIMIT 1`, membershipSfID).Scan(&userID, &contactSfID)
@@ -421,6 +426,11 @@ func (r *projectMembershipRepo) GetMembershipByEmail(ctx context.Context, projec
 	return *row, nil
 }
 
+// LatestLiveMembershipOfUser implements ProjectMembershipRepository.
+func (r *projectMembershipRepo) LatestLiveMembershipOfUser(ctx context.Context, userID string) (*domain.ProjectMembershipRow, error) {
+	return latestLiveMembershipOfUser(ctx, r.db, userID)
+}
+
 // ResolveWriteContext implements ProjectMembershipRepository.
 func (r *projectMembershipRepo) ResolveWriteContext(ctx context.Context, projectID, email string) (MembershipWriteContext, error) {
 	target, err := resolveWriteTarget(ctx, r.db, projectID)
@@ -477,9 +487,32 @@ func resolveWriteTarget(ctx context.Context, q querier, projectID string) (domai
 // ordinary answer on the write path: it is what makes a call an invitation
 // rather than a change.
 func membershipByEmail(ctx context.Context, q querier, projectID, email string) (*domain.ProjectMembershipRow, error) {
+	return queryMembershipRow(ctx, q,
+		`WHERE pc.project_id = $3 AND LOWER(pc.email) = LOWER($4)
+		ORDER BY pc.created_on`,
+		projectID, strings.ToLower(strings.TrimSpace(email)))
+}
+
+// latestLiveMembershipOfUser reads the live membership (not DEACTIVATED, with a
+// Salesforce id of its own) that was changed most recently among those of the
+// contacts linked to userID. nil with no error when there is none.
+func latestLiveMembershipOfUser(ctx context.Context, q querier, userID string) (*domain.ProjectMembershipRow, error) {
+	return queryMembershipRow(ctx, q,
+		`WHERE ac.user_id = $3::uuid
+		  AND NULLIF(TRIM(pc.sf_id), '') IS NOT NULL
+		  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)
+		ORDER BY pc.updated_on DESC, pc.created_on DESC, pc.id`,
+		userID)
+}
+
+// queryMembershipRow reads one membership with the shape ProjectMembershipRow
+// has. whereOrder is the WHERE and ORDER BY of the query: $1 and $2 are the two
+// membership types, so the query's own arguments (args) start at $3.
+func queryMembershipRow(ctx context.Context, q querier, whereOrder string, args ...any) (*domain.ProjectMembershipRow, error) {
 	var row domain.ProjectMembershipRow
 	var membershipSfID, contactSfID, userSfID, userID, state, firstName, lastName, projectName *string
 	var isIntegrationUser *bool
+	all := append([]any{domain.MembershipTypePartnerContact, domain.MembershipTypeOwnContact}, args...)
 	err := q.QueryRow(ctx, `
 		SELECT pc.id, pc.sf_id, ac.sf_id, u.sf_id, u.id, pc.email, pc.state::text,
 			COALESCE((
@@ -491,15 +524,13 @@ func membershipByEmail(ctx context.Context, q querier, projectID, email string) 
 			u.first_name, u.last_name, u.is_system_user,
 			p.key, p.name,
 			CASE WHEN p.account_id IS NOT NULL AND ac.account_id <> p.account_id
-				THEN $3 ELSE $4 END
+				THEN $1 ELSE $2 END
 		FROM project_contact pc
 		JOIN project p ON p.id = pc.project_id
 		JOIN account_contact ac ON ac.id = pc.account_contact_id
-		LEFT JOIN "user" u ON LOWER(u.user_name) = LOWER(ac.user_name)
-		WHERE pc.project_id = $1 AND LOWER(pc.email) = LOWER($2)
-		ORDER BY pc.created_on
-		LIMIT 1`, projectID, strings.ToLower(strings.TrimSpace(email)),
-		domain.MembershipTypePartnerContact, domain.MembershipTypeOwnContact).
+		LEFT JOIN "user" u ON u.id = ac.user_id
+		`+whereOrder+`
+		LIMIT 1`, all...).
 		Scan(&row.ProjectContactID, &membershipSfID, &contactSfID, &userSfID, &userID, &row.Email, &state, &row.ProjectGroups,
 			&firstName, &lastName, &isIntegrationUser, &row.ProjectKey, &projectName, &row.Type)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -598,12 +629,27 @@ func upsertMembershipTx(ctx context.Context, tx pgx.Tx, in domain.SalesforceMemb
 		}
 	}
 
-	// 3. user — by sf_id, then by email (must be unique), else insert.
-	var userName string
-	res.UserID, userName, res.CreatedUser, err = upsertMembershipUser(ctx, tx, in, actor)
+	// 3. user — by sf_id, then the account_contact link, then email (must be
+	// unique), then user_name, else insert.
+	user, err := upsertMembershipUser(ctx, tx, in, actor)
 	if err != nil {
+		// A contact the source system has removed must stop having access even
+		// when its user cannot be resolved (two users share the address, or the
+		// new address is taken): refusing the whole write would leave the
+		// membership REGISTERED.
+		var conflict *apierror.ConflictError
+		if errors.As(err, &conflict) && strings.EqualFold(in.State, domain.MembershipStateDeactivated) {
+			if dres, ok, derr := deactivateMembershipWithoutUser(ctx, tx, in, res, actor); derr != nil {
+				return res, derr
+			} else if ok {
+				return dres, nil
+			}
+		}
 		return res, err
 	}
+	res.UserID, res.CreatedUser = user.ID, user.Created
+	res.EmailChanged, res.PreviousEmail = user.EmailChanged, user.PreviousEmail
+	userName := user.UserName
 
 	// 4. global roles (external + customer/partner, the pair managed when
 	// the account classification is known). The admin role is NOT decided
@@ -612,11 +658,11 @@ func upsertMembershipTx(ctx context.Context, tx pgx.Tx, in domain.SalesforceMemb
 		return res, err
 	}
 
-	// 5. account_contact — by sf_id, then (account, user_name), else insert.
+	// 5. account_contact — by sf_id, then (account, user), else insert.
 	// A deferred row being completed (AdoptProjectContactID) binds to the
 	// account_contact that row already has, moving it to the resolved
 	// account when Salesforce placed the contact elsewhere.
-	res.AccountContactID, res.CreatedAccountContact, err = upsertAccountContact(ctx, tx, in.ContactSfID, res.AccountID, userName, in.IsPrimaryContact, actor, in.AdoptProjectContactID)
+	res.AccountContactID, res.CreatedAccountContact, err = upsertAccountContact(ctx, tx, in.ContactSfID, res.AccountID, res.UserID, userName, in.IsPrimaryContact, actor, in.AdoptProjectContactID)
 	if err != nil {
 		return res, err
 	}
@@ -656,86 +702,256 @@ func upsertMembershipTx(ctx context.Context, tx pgx.Tx, in domain.SalesforceMemb
 	return res, nil
 }
 
-func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceMembershipUpsert, actor string) (id, userName string, created bool, err error) {
+// deactivateMembershipWithoutUser applies a DEACTIVATED membership when the
+// contact's user could not be resolved (a ConflictError from
+// upsertMembershipUser). Only the membership that carries in.MembershipSfID is
+// touched: the state flips, nothing else is written, and the user, roles and
+// account_contact are left for a later event that can resolve them. ok is
+// false when no membership carries the id, and the caller then returns the
+// original error.
+func deactivateMembershipWithoutUser(ctx context.Context, tx querier, in domain.SalesforceMembershipUpsert, res domain.SalesforceMembershipUpsertResult, actor string) (domain.SalesforceMembershipUpsertResult, bool, error) {
+	membershipSfID := strings.TrimSpace(in.MembershipSfID)
+	if membershipSfID == "" {
+		return res, false, nil
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT pc.id::text, pc.project_id::text, COALESCE(pc.account_contact_id::text, ''), COALESCE(pc.state::text, ''),
+		       COALESCE(ac.user_id::text, '')
+		FROM project_contact pc
+		LEFT JOIN account_contact ac ON ac.id = pc.account_contact_id
+		WHERE pc.sf_id = $1
+		ORDER BY pc.created_on, pc.id
+		FOR UPDATE OF pc`, membershipSfID)
+	if err != nil {
+		return res, false, fmt.Errorf("upsert membership: find membership to deactivate: %w", err)
+	}
+	type held struct{ id, projectID, accountContactID, state, userID string }
+	var memberships []held
+	for rows.Next() {
+		var h held
+		if err := rows.Scan(&h.id, &h.projectID, &h.accountContactID, &h.state, &h.userID); err != nil {
+			rows.Close()
+			return res, false, fmt.Errorf("upsert membership: scan membership to deactivate: %w", err)
+		}
+		memberships = append(memberships, h)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return res, false, fmt.Errorf("upsert membership: iterate memberships to deactivate: %w", err)
+	}
+	if len(memberships) == 0 {
+		return res, false, nil
+	}
+	for _, h := range memberships {
+		if strings.EqualFold(h.state, domain.MembershipStateDeactivated) {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE project_contact
+			SET state = 'DEACTIVATED'::project_contact_state_enum, updated_on = NOW(), updated_by = $2
+			WHERE id = $1`, h.id, actor); err != nil {
+			return res, false, fmt.Errorf("upsert membership: deactivate membership: %w", err)
+		}
+	}
+	first := memberships[0]
+	res.ProjectContactID, res.ProjectID, res.AccountContactID, res.UserID = first.id, first.projectID, first.accountContactID, first.userID
+	res.PreviousState = first.state
+	slog.WarnContext(ctx, "salesforce: membership deactivated without resolving its user",
+		"membershipSfId", membershipSfID, "contactSfId", strings.TrimSpace(in.ContactSfID), "projectContactId", first.id)
+	return res, true, nil
+}
+
+// membershipUser is what upsertMembershipUser resolved or created.
+type membershipUser struct {
+	ID       string
+	UserName string
+	Created  bool
+	// EmailChanged is true when an existing user's address was replaced by a
+	// different one; PreviousEmail is the address it held. Both stay zero for a
+	// created user and for a write that left the address as it was.
+	EmailChanged  bool
+	PreviousEmail string
+}
+
+// userCandidate is one "user" row a resolution step found.
+type userCandidate struct {
+	id, userName, email, sfID string
+}
+
+// userNameAdoptable reports whether a user found only by its user_name may be
+// taken over by the contact being written: it must not already belong to
+// another Salesforce contact. A row with no sf_id (a legacy row) or the same
+// one is the same person; anything else is somebody else who happens to hold
+// the text, and is left alone.
+func (c userCandidate) userNameAdoptable(contactSfID string) bool {
+	return c.sfID == "" || (contactSfID != "" && c.sfID == contactSfID)
+}
+
+// upsertMembershipUser resolves the "user" row for a contact, or inserts one.
+//
+// Resolution order, first hit wins:
+//  1. "user".sf_id (the contact's Salesforce id);
+//  2. the user linked through account_contact.sf_id (account_contact.user_id),
+//     which finds a user whose own sf_id was never stamped or was replaced;
+//  3. lower(email), which must be unique;
+//  4. user_name, the contact's address as a login name, but only for a row that
+//     no other Salesforce contact owns.
+//
+// An existing user keeps its user_name: it is a login handle, not the address,
+// and nothing joins on it any more. Its email is replaced by the contact's. A
+// replacement is refused (ConflictError naming both user ids) when any other
+// user row, active or not, already holds the new address.
+//
+// A new user takes lower(email) as its user_name when that text is free,
+// otherwise "user:" plus its own id, which can never look like an address.
+func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceMembershipUpsert, actor string) (membershipUser, error) {
+	var out membershipUser
 	email := strings.ToLower(strings.TrimSpace(in.ContactEmail))
 	if email == "" {
-		return "", "", false, &apierror.ValidationError{Msg: "contact email is required to resolve the user"}
+		return out, &apierror.ValidationError{Msg: "contact email is required to resolve the user"}
 	}
 
-	// One copy per sf_id: active first, then oldest (an account_contact EXISTS has no index here).
 	// A blank id (a deferred write that has no Salesforce record yet) is not
 	// a key: matching on it would hand every such write the same row.
-	var copies int64
-	var replacedContact bool
 	contactSfID := strings.TrimSpace(in.ContactSfID)
+	var found *userCandidate
+	var replacedContact bool
+
+	// 1. By user sf_id: one copy per sf_id, active first, then oldest.
 	if contactSfID != "" {
-		err = tx.QueryRow(ctx, `
-		SELECT id, user_name, count(*) OVER () FROM "user" WHERE sf_id = $1
-		ORDER BY is_active IS TRUE DESC, created_on, id LIMIT 1`, contactSfID).Scan(&id, &userName, &copies)
+		var c userCandidate
+		var copies int64
+		err := tx.QueryRow(ctx, `
+		SELECT id, user_name, COALESCE(email, ''), COALESCE(sf_id, ''), count(*) OVER () FROM "user" WHERE sf_id = $1
+		ORDER BY is_active IS TRUE DESC, created_on, id LIMIT 1`, contactSfID).Scan(&c.id, &c.userName, &c.email, &c.sfID, &copies)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return "", "", false, fmt.Errorf("upsert membership: resolve user by sf_id: %w", err)
+			return out, fmt.Errorf("upsert membership: resolve user by sf_id: %w", err)
 		}
-		warnDuplicateSfID(ctx, "user", contactSfID, id, copies)
+		if err == nil {
+			found = &c
+			warnDuplicateSfID(ctx, "user", contactSfID, c.id, copies)
+		}
 	}
-	if id == "" {
-		rows, qerr := tx.Query(ctx, `SELECT id, user_name, COALESCE(sf_id, '') FROM "user" WHERE LOWER(email) = $1 LIMIT 2`, email)
-		if qerr != nil {
-			return "", "", false, fmt.Errorf("upsert membership: resolve user by email: %w", qerr)
+
+	// 2. By the contact's account_contact row: the user it is linked to.
+	if found == nil && contactSfID != "" {
+		var c userCandidate
+		err := tx.QueryRow(ctx, `
+		SELECT u.id, u.user_name, COALESCE(u.email, ''), COALESCE(u.sf_id, '')
+		FROM account_contact ac
+		JOIN "user" u ON u.id = ac.user_id
+		WHERE ac.sf_id = $1
+		ORDER BY u.is_active IS TRUE DESC,
+		         EXISTS (SELECT 1 FROM project_contact pc WHERE pc.account_contact_id = ac.id) DESC,
+		         ac.created_on, u.id
+		LIMIT 1`, contactSfID).Scan(&c.id, &c.userName, &c.email, &c.sfID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, fmt.Errorf("upsert membership: resolve user by account_contact: %w", err)
 		}
-		var matches [][3]string
+		if err == nil {
+			found = &c
+		}
+	}
+
+	// 3. By email, which must pick exactly one user.
+	if found == nil {
+		rows, qerr := tx.Query(ctx, `SELECT id, user_name, COALESCE(email, ''), COALESCE(sf_id, '') FROM "user" WHERE LOWER(email) = $1 LIMIT 2`, email)
+		if qerr != nil {
+			return out, fmt.Errorf("upsert membership: resolve user by email: %w", qerr)
+		}
+		var matches []userCandidate
 		for rows.Next() {
-			var mid, mname, msf string
-			if serr := rows.Scan(&mid, &mname, &msf); serr != nil {
+			var c userCandidate
+			if serr := rows.Scan(&c.id, &c.userName, &c.email, &c.sfID); serr != nil {
 				rows.Close()
-				return "", "", false, fmt.Errorf("upsert membership: scan user: %w", serr)
+				return out, fmt.Errorf("upsert membership: scan user: %w", serr)
 			}
-			matches = append(matches, [3]string{mid, mname, msf})
+			matches = append(matches, c)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return "", "", false, fmt.Errorf("upsert membership: iterate users: %w", err)
+			return out, fmt.Errorf("upsert membership: iterate users: %w", err)
 		}
 		switch len(matches) {
 		case 0:
 		case 1:
-			id, userName = matches[0][0], matches[0][1]
+			found = &matches[0]
 			// The person's earlier Salesforce contact was replaced by a new one.
-			replacedContact = contactSfID != "" && matches[0][2] != "" && matches[0][2] != contactSfID
+			replacedContact = contactSfID != "" && found.sfID != "" && found.sfID != contactSfID
 		default:
-			return "", "", false, &apierror.ConflictError{Msg: "more than one user matches the contact email; cannot resolve the membership"}
+			return out, &apierror.ConflictError{Msg: "more than one user matches the contact email; cannot resolve the membership"}
 		}
 	}
 
-	if id == "" {
-		err = tx.QueryRow(ctx, `
+	// 4. By user_name, for a legacy row whose address was changed while its
+	// user_name stayed behind. Only a contact with a Salesforce id of its own
+	// may take such a row over.
+	if found == nil && contactSfID != "" {
+		var c userCandidate
+		err := tx.QueryRow(ctx, `
+		SELECT id, user_name, COALESCE(email, ''), COALESCE(sf_id, '') FROM "user" WHERE LOWER(user_name) = $1
+		ORDER BY (user_name = $1) DESC, is_active IS TRUE DESC, created_on, id LIMIT 1`, email).Scan(&c.id, &c.userName, &c.email, &c.sfID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, fmt.Errorf("upsert membership: resolve user by user_name: %w", err)
+		}
+		if err == nil && c.userNameAdoptable(contactSfID) {
+			found = &c
+		}
+	}
+
+	if found == nil {
+		err := tx.QueryRow(ctx, `
+			WITH new_user AS (SELECT gen_random_uuid() AS id)
 			INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by,
 				user_name, name, first_name, last_name, email, is_active, is_system_user, sf_id)
-			VALUES (gen_random_uuid(), NOW(), NOW(), $1, $1, $2, $3, $4, $5, $2, TRUE, $6, $7)
+			SELECT new_user.id, NOW(), NOW(), $1, $1,
+				CASE WHEN EXISTS (SELECT 1 FROM "user" held WHERE LOWER(held.user_name) = $2::text)
+				     THEN 'user:' || new_user.id::text ELSE $2::text END,
+				$3, $4, $5, $2::text, TRUE, $6, $7
+			FROM new_user
 			RETURNING id, user_name`,
 			actor, email, nullIfBlank(in.ContactName), nullIfBlank(in.ContactFirstName), nullIfBlank(in.ContactLastName),
-			in.IsCsIntegrationUser, nullIfBlank(contactSfID)).Scan(&id, &userName)
+			in.IsCsIntegrationUser, nullIfBlank(contactSfID)).Scan(&out.ID, &out.UserName)
 		if err != nil {
-			return "", "", false, fmt.Errorf("upsert membership: insert user: %w", err)
+			return membershipUser{}, fmt.Errorf("upsert membership: insert user: %w", err)
 		}
-		return id, userName, true, nil
+		out.Created = true
+		return out, nil
 	}
 
-	// Existing row: refresh profile fields and stamp the Salesforce id, but
-	// never touch user_name — it is the join key to account_contact. A blank
-	// id (deferred write) keeps whatever id the row already has.
-	if _, err = tx.Exec(ctx, `
+	out.ID, out.UserName = found.id, found.userName
+	if previous := strings.ToLower(strings.TrimSpace(found.email)); previous != email {
+		// Another row at the new address, whoever it is and whatever its state,
+		// makes the address ambiguous: refuse rather than create a second user
+		// who shares it. The message carries ids only.
+		var other string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM "user" WHERE LOWER(email) = $1 AND id <> $2 ORDER BY id LIMIT 1`, email, found.id).Scan(&other)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return membershipUser{}, fmt.Errorf("upsert membership: check new address: %w", err)
+		}
+		if err == nil {
+			return membershipUser{}, &apierror.ConflictError{Msg: fmt.Sprintf("user %s cannot take the contact's new email: user %s already holds it", found.id, other)}
+		}
+		out.EmailChanged = previous != ""
+		out.PreviousEmail = previous
+	}
+
+	// Existing row: refresh profile fields and stamp the Salesforce id. user_name
+	// is left alone. A blank id (deferred write) keeps whatever id the row
+	// already has.
+	if _, err := tx.Exec(ctx, `
 		UPDATE "user"
 		SET name = COALESCE($2, name), first_name = COALESCE($3, first_name), last_name = COALESCE($4, last_name),
 		    email = $5, is_system_user = $6, sf_id = COALESCE($7, sf_id), updated_on = NOW(), updated_by = $8,
 		    is_active = CASE WHEN $9 THEN TRUE ELSE is_active END
 		WHERE id = $1`,
-		id, nullIfBlank(in.ContactName), nullIfBlank(in.ContactFirstName), nullIfBlank(in.ContactLastName),
+		found.id, nullIfBlank(in.ContactName), nullIfBlank(in.ContactFirstName), nullIfBlank(in.ContactLastName),
 		email, in.IsCsIntegrationUser, nullIfBlank(contactSfID), actor,
 		// Only a replacement contact reactivates (either writer); the same contact never does.
 		replacedContact && in.State != domain.MembershipStateDeactivated); err != nil {
-		return "", "", false, fmt.Errorf("upsert membership: update user: %w", err)
+		return membershipUser{}, fmt.Errorf("upsert membership: update user: %w", err)
 	}
-	return id, userName, false, nil
+	return out, nil
 }
 
 // syncGlobalRoles grants every role in wanted that the user does not already
@@ -857,7 +1073,7 @@ func syncDerivedAdminRole(ctx context.Context, tx querier, userID, adminRole str
 			SELECT EXISTS (
 				SELECT 1
 				FROM "user" u
-				JOIN account_contact ac ON LOWER(ac.user_name) = LOWER(u.user_name)
+				JOIN account_contact ac ON ac.user_id = u.id
 				JOIN project_contact pc ON pc.account_contact_id = ac.id
 				JOIN project_contact_group pcg ON pcg.project_contact_id = pc.id
 				JOIN project_group_role pgr ON pgr.project_group_id = pcg.project_group_id
@@ -898,11 +1114,12 @@ func syncDerivedAdminRole(ctx context.Context, tx querier, userID, adminRole str
 }
 
 // upsertAccountContact resolves the contact's account_contact row on
-// accountID (by sf_id, then by user_name), inserting it when absent, and
-// marks it active. isPrimary is Salesforce's primary_contact__c: written on
+// accountID (by sf_id, then by user), inserting it when absent, and
+// marks it active. Whenever it writes user_id it writes the user's own
+// user_name beside it, so the text column never disagrees with the link. isPrimary is Salesforce's primary_contact__c: written on
 // insert and on update when known, FALSE on insert and untouched on update
 // when nil.
-func upsertAccountContact(ctx context.Context, tx querier, contactSfID, accountID, userName string, isPrimary *bool, actor, adoptProjectContactID string) (id string, created bool, err error) {
+func upsertAccountContact(ctx context.Context, tx querier, contactSfID, accountID, userID, userName string, isPrimary *bool, actor, adoptProjectContactID string) (id string, created bool, err error) {
 	var copies int64
 	contactSfID = strings.TrimSpace(contactSfID)
 	// A blank id (deferred write) is not a key -- see upsertMembershipUser.
@@ -918,8 +1135,8 @@ func upsertAccountContact(ctx context.Context, tx querier, contactSfID, accountI
 	}
 	if id == "" {
 		err = tx.QueryRow(ctx, `
-			SELECT id FROM account_contact WHERE account_id = $1 AND LOWER(user_name) = LOWER($2)
-			ORDER BY created_on LIMIT 1`, accountID, userName).Scan(&id)
+			SELECT id FROM account_contact WHERE account_id = $1 AND user_id = $2
+			ORDER BY created_on LIMIT 1`, accountID, userID).Scan(&id)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", false, fmt.Errorf("upsert membership: resolve account_contact: %w", err)
 		}
@@ -932,7 +1149,7 @@ func upsertAccountContact(ctx context.Context, tx querier, contactSfID, accountI
 		err = tx.QueryRow(ctx, `
 			SELECT ac.id FROM project_contact pc
 			JOIN account_contact ac ON ac.id = pc.account_contact_id
-			WHERE pc.id = $1 AND ac.sf_id IS NULL AND LOWER(ac.user_name) = LOWER($2)`, adoptProjectContactID, userName).Scan(&id)
+			WHERE pc.id = $1 AND ac.sf_id IS NULL AND ac.user_id = $2`, adoptProjectContactID, userID).Scan(&id)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", false, fmt.Errorf("upsert membership: resolve deferred account_contact: %w", err)
 		}
@@ -940,9 +1157,9 @@ func upsertAccountContact(ctx context.Context, tx querier, contactSfID, accountI
 			if _, err = tx.Exec(ctx, `
 				UPDATE account_contact
 				SET account_id = $2, is_active = TRUE, sf_id = COALESCE($3, sf_id), is_primary_contact = COALESCE($5::boolean, is_primary_contact),
-				    updated_on = NOW(), updated_by = $4
+				    user_id = $6, user_name = $7, updated_on = NOW(), updated_by = $4
 				WHERE id = $1`,
-				id, accountID, nullIfBlank(contactSfID), actor, isPrimary); err != nil {
+				id, accountID, nullIfBlank(contactSfID), actor, isPrimary, userID, userName); err != nil {
 				return "", false, fmt.Errorf("upsert membership: move deferred account_contact: %w", err)
 			}
 			return id, false, nil
@@ -951,9 +1168,9 @@ func upsertAccountContact(ctx context.Context, tx querier, contactSfID, accountI
 	if id == "" {
 		err = tx.QueryRow(ctx, `
 			INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by,
-				is_active, user_name, is_primary_contact, account_id, sf_id)
-			VALUES (gen_random_uuid(), NOW(), NOW(), $1, $1, TRUE, $2, COALESCE($5::boolean, FALSE), $3, $4)
-			RETURNING id`, actor, userName, accountID, nullIfBlank(contactSfID), isPrimary).Scan(&id)
+				is_active, user_name, is_primary_contact, account_id, sf_id, user_id)
+			VALUES (gen_random_uuid(), NOW(), NOW(), $1, $1, TRUE, $2, COALESCE($5::boolean, FALSE), $3, $4, $6)
+			RETURNING id`, actor, userName, accountID, nullIfBlank(contactSfID), isPrimary, userID).Scan(&id)
 		if err != nil {
 			return "", false, fmt.Errorf("upsert membership: insert account_contact: %w", err)
 		}
@@ -962,9 +1179,9 @@ func upsertAccountContact(ctx context.Context, tx querier, contactSfID, accountI
 	if _, err = tx.Exec(ctx, `
 		UPDATE account_contact
 		SET is_active = TRUE, sf_id = COALESCE($2, sf_id), is_primary_contact = COALESCE($4::boolean, is_primary_contact),
-		    updated_on = NOW(), updated_by = $3
+		    user_id = $5, user_name = $6, updated_on = NOW(), updated_by = $3
 		WHERE id = $1`,
-		id, nullIfBlank(contactSfID), actor, isPrimary); err != nil {
+		id, nullIfBlank(contactSfID), actor, isPrimary, userID, userName); err != nil {
 		return "", false, fmt.Errorf("upsert membership: update account_contact: %w", err)
 	}
 	return id, false, nil

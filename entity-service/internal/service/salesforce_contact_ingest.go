@@ -18,13 +18,17 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/mail"
 	"strings"
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/salesentity"
 )
@@ -65,6 +69,13 @@ func (s *salesforceEventService) RetryContactIngest(ctx context.Context, contact
 // A failed contact write returns before the fan-out: the envelope is
 // redelivered and the whole thing runs again. The fan-out itself processes
 // every membership and returns the first error, as before.
+//
+// When the write changed the contact's email, the fan-out is followed by a
+// check that no live membership of the contact still carries the old address:
+// the fan-out collects its errors and rolls nothing back, and a membership it
+// never reached (or skipped as already ingested) would otherwise keep the old
+// address and the access that goes with it. If one does, the event fails and
+// the ledger says so, so it is redelivered.
 func (s *salesforceEventService) ingestContact(ctx context.Context, contactSfID, eventType string) error {
 	if s.membership.Contacts == nil || s.support.States == nil {
 		return errContactWriterNotConfigured
@@ -76,7 +87,8 @@ func (s *salesforceEventService) ingestContact(ctx context.Context, contactSfID,
 	if id := strings.TrimSpace(derefString(contact.ID)); id != "" {
 		contactSfID = id
 	}
-	if err := s.writeContact(ctx, contactSfID, eventType, contact); err != nil {
+	written, err := s.writeContact(ctx, contactSfID, eventType, contact)
+	if err != nil {
 		return err
 	}
 
@@ -93,7 +105,35 @@ func (s *salesforceEventService) ingestContact(ctx context.Context, contactSfID,
 			}
 		}
 	}
-	return firstErr
+	if firstErr != nil || written.emailChange == nil {
+		return firstErr
+	}
+	// The fan-out is done and reported no error: the old address must be gone.
+	left, err := s.membership.Contacts.CountLiveMembershipsWithEmail(ctx, written.emailChange.userID, contactSfID, written.emailChange.previousEmail)
+	if err != nil {
+		return err
+	}
+	if left > 0 {
+		err := fmt.Errorf("salesforce: contact %s changed its email but %d live membership(s) still carry the previous address", contactSfID, left)
+		s.recordContactIngestFailed(ctx, written.ledger, err)
+		return err
+	}
+	return nil
+}
+
+// contactEmailChange is an applied change of a contact's address: whose it is
+// and what it replaced. previousEmail is personal data and is never logged.
+type contactEmailChange struct {
+	userID        string
+	previousEmail string
+}
+
+// contactWrite is what writeContact did: the ledger row it wrote (so a later
+// failure can overwrite it as FAILED) and the email change it applied, nil when
+// the address did not change or the write was skipped.
+type contactWrite struct {
+	ledger      domain.UpsertSalesforceIngestStateRequest
+	emailChange *contactEmailChange
 }
 
 // writeContact is the contact half of ingestContact. A contact version the
@@ -101,13 +141,14 @@ func (s *salesforceEventService) ingestContact(ctx context.Context, contactSfID,
 // failed last time must get its redelivery). A contact with no account is
 // acknowledged and not written — account_contact cannot exist without one —
 // with a warning.
-func (s *salesforceEventService) writeContact(ctx context.Context, contactSfID, eventType string, contact salesentity.Contact) error {
+func (s *salesforceEventService) writeContact(ctx context.Context, contactSfID, eventType string, contact salesentity.Contact) (contactWrite, error) {
+	var out contactWrite
 	skip, eventModifiedOn, err := shouldSkipIngest(ctx, s.support.States, domain.SalesforceIngestEntityContact, contactSfID, eventType, contact.LastModifiedDate)
 	if err != nil {
-		return err
+		return out, err
 	}
 	if skip {
-		return nil
+		return out, nil
 	}
 	state := domain.UpsertSalesforceIngestStateRequest{
 		Entity:          domain.SalesforceIngestEntityContact,
@@ -116,11 +157,12 @@ func (s *salesforceEventService) writeContact(ctx context.Context, contactSfID, 
 		EventType:       eventType,
 		Status:          domain.SalesforceIngestSucceeded,
 	}
+	out.ledger = state
 
 	accountSfID := contactAccountSfID(contact)
 	if accountSfID == "" {
 		slog.WarnContext(ctx, "salesforce: contact has no account, user and account_contact not written", "contactSfId", contactSfID)
-		return nil
+		return out, nil
 	}
 	// Parent before child. A NotFoundError (the account is not in CSM and
 	// the Account ingest is off) fails the event so Service Bus redelivers
@@ -128,26 +170,124 @@ func (s *salesforceEventService) writeContact(ctx context.Context, contactSfID, 
 	accountID, err := s.EnsureAccount(ctx, accountSfID)
 	if err != nil {
 		s.recordContactIngestFailed(ctx, state, err)
-		return err
+		return out, err
 	}
 
 	in, err := buildContactUpsert(contact, contactSfID, accountID, accountSfID)
 	if err != nil {
 		s.recordContactIngestFailed(ctx, state, err)
-		return err
+		return out, err
 	}
 	res, err := s.membership.Contacts.Upsert(ctx, in, state)
 	if err != nil {
 		s.recordContactIngestFailed(ctx, state, err)
-		return err
+		return out, err
 	}
-	invalidateUser(ctx, s.membership.UserCache, res.UserID, in.Email)
+	s.afterUserWrite(ctx, res.UserID, in.Email, res.EmailChanged, res.PreviousEmail, contactSfID, in.FirstName, in.LastName, in.IsCsIntegrationUser)
+	if res.EmailChanged {
+		out.emailChange = &contactEmailChange{userID: res.UserID, previousEmail: res.PreviousEmail}
+	}
 	slog.InfoContext(ctx, "salesforce: contact ingested",
 		"contactSfId", contactSfID, "accountSfId", accountSfID, "userId", res.UserID, "accountContactId", res.AccountContactID,
 		"createdUser", res.CreatedUser, "createdAccountContact", res.CreatedAccountContact,
 		"deactivatedAccountContacts", res.DeactivatedAccountContacts, "isAccountAdmin", res.IsAccountAdmin)
-	return nil
+	return out, nil
 }
+
+// afterUserWrite is what follows a committed write of a user, shared by the
+// Contact writer and the membership upsert.
+//
+// It drops the user's cached profile under the address now stored. When the
+// write replaced an address it drops the old address too, so the old one stops
+// resolving at once instead of when the cache entry expires, and it announces
+// the new address to the identity provider (publishEmailChangeInvite).
+func (s *salesforceEventService) afterUserWrite(ctx context.Context, userID, email string, emailChanged bool, previousEmail, contactSfID, givenName, familyName string, isIntegrationUser bool) {
+	invalidateUser(ctx, s.membership.UserCache, userID, email)
+	if !emailChanged {
+		return
+	}
+	invalidateUser(ctx, s.membership.UserCache, userID, previousEmail)
+	// Ids only: the addresses are personal data.
+	slog.InfoContext(ctx, "salesforce: contact email changed",
+		"userId", userID, "contactSfId", contactSfID, "actor", domain.SalesforceSyncActor)
+	s.publishEmailChangeInvite(ctx, userID, email, contactSfID, givenName, familyName, isIntegrationUser)
+}
+
+// publishEmailChangeInvite tells csm-notification-service about a contact's new
+// address by publishing the existing project_contact.invited event for ONE of
+// the contact's live memberships (the most recently changed one that has a
+// Salesforce id), with the new address, a fresh eventModifiedOn and no resend
+// flag. The consumer creates the identity-provider user for the new address if
+// it is absent and sends the invitation; the identity for the old address is
+// left as it is. No new event type: one event per change, not one per
+// membership, so the person gets one email.
+//
+// Skipped, with a log line, for an integration user (they never sign in and get
+// no email), without a publisher, and for a contact with no such membership.
+// Failures are logged, never returned: the database write has committed.
+func (s *salesforceEventService) publishEmailChangeInvite(ctx context.Context, userID, email, contactSfID, givenName, familyName string, isIntegrationUser bool) {
+	if s.membership.Publisher == nil {
+		return
+	}
+	if isIntegrationUser {
+		slog.InfoContext(ctx, "salesforce: contact email changed for an integration user, no invitation published", "userId", userID, "contactSfId", contactSfID)
+		return
+	}
+	row, err := s.membership.Memberships.LatestLiveMembershipOfUser(ctx, userID)
+	if err != nil {
+		slog.ErrorContext(ctx, "salesforce: find a membership to announce a contact email change", "userId", userID, "contactSfId", contactSfID, "err", err)
+		return
+	}
+	if row == nil {
+		slog.InfoContext(ctx, "salesforce: contact email changed but it has no live membership, no invitation published", "userId", userID, "contactSfId", contactSfID)
+		return
+	}
+	roles := salesforceRolesForGroups(row.ProjectGroups)
+	if roles == nil {
+		roles = []string{}
+	}
+	payload, err := json.Marshal(events.ProjectContactInvitedPayload{
+		MembershipSfID:  row.MembershipSfID,
+		ContactSfID:     contactSfID,
+		Email:           email,
+		GivenName:       givenName,
+		FamilyName:      familyName,
+		ProjectName:     row.ProjectName,
+		ProjectKey:      row.ProjectKey,
+		Roles:           roles,
+		Type:            row.Type,
+		EventModifiedOn: time.Now().UTC().Format(time.RFC3339Nano),
+		Resend:          false,
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "salesforce: encode project_contact.invited payload for an email change", "membershipSfId", row.MembershipSfID, "err", err)
+		return
+	}
+	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishInvitedTimeout)
+	defer cancel()
+	if err := s.membership.Publisher.Publish(pubCtx, events.TypeProjectContactInvited, row.MembershipSfID, payload); err != nil {
+		slog.ErrorContext(ctx, "salesforce: publish project_contact.invited for an email change", "membershipSfId", row.MembershipSfID, "err", err)
+	}
+}
+
+// normalizeContactEmail lower-cases and trims a Salesforce-provided address and
+// checks it with net/mail: a bare address, nothing else. The value is never
+// echoed in the error.
+func normalizeContactEmail(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	addr, err := mail.ParseAddress(trimmed)
+	if err != nil || addr.Name != "" || addr.Address != trimmed {
+		return "", errInvalidContactEmail
+	}
+	return strings.ToLower(trimmed), nil
+}
+
+// errInvalidContactEmail is normalizeContactEmail's refusal; callers wrap it with
+// the record it belongs to.
+var errInvalidContactEmail = errors.New("is not a valid email address")
 
 // deactivateContact is the Contact writer's DELETED branch: no fetch
 // (Salesforce hides a deleted record from reads), soft delete by sf_id, and a
@@ -225,7 +365,10 @@ func contactAccountSfID(contact salesentity.Contact) string {
 // buildContactUpsert translates a Sales Entity Contact into the Contact
 // writer's request. accountID is the CSM account EnsureAccount resolved.
 func buildContactUpsert(contact salesentity.Contact, contactSfID, accountID, accountSfID string) (domain.SalesforceContactUpsert, error) {
-	email := strings.ToLower(strings.TrimSpace(derefString(contact.Email)))
+	email, err := normalizeContactEmail(derefString(contact.Email))
+	if err != nil {
+		return domain.SalesforceContactUpsert{}, &apierror.ValidationError{Msg: "contact " + contactSfID + " email " + err.Error()}
+	}
 	if email == "" {
 		return domain.SalesforceContactUpsert{}, &apierror.ValidationError{Msg: "contact " + contactSfID + " has no email"}
 	}

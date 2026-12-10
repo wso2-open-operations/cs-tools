@@ -3757,7 +3757,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			    OR EXISTS (
 			        SELECT 1 FROM project_contact pc
 			        JOIN account_contact ac ON ac.id = pc.account_contact_id
-			        WHERE LOWER(ac.user_name) = LOWER(u.user_name)
+			        WHERE ac.user_id = u.id
 			          AND pc.project_id = (SELECT project_id FROM case_context)
 			          AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)
 			    )

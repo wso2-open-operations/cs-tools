@@ -396,7 +396,7 @@ const hasCustomerAdminContactExists = `EXISTS (
 		    SELECT 1
 		      FROM project_contact pc
 		      JOIN account_contact ac ON ac.id = pc.account_contact_id
-		      JOIN "user" u ON LOWER(u.user_name) = LOWER(ac.user_name)
+		      JOIN "user" u ON u.id = ac.user_id
 		      JOIN user_role ur ON ur.user_id = u.id
 		      JOIN role rl ON rl.id = ur.role_id
 		     WHERE pc.project_id = $1::uuid AND rl.name = 'customer_admin'
