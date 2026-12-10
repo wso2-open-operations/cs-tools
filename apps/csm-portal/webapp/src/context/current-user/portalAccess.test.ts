@@ -40,6 +40,7 @@ const NONE = {
   canViewPlgOverview: false,
   canManagePlaybooks: false,
   canCreateAnnouncement: false,
+  canApproveRequests: false,
   canUpdateDeleteAnyComment: false,
   isSplAudience: false,
   canViewCustomerHealth: false,
@@ -214,6 +215,7 @@ describe("getPortalAccess", () => {
       canEscalate: true,
       canManagePlaybooks: false,
       canCreateAnnouncement: false,
+      canApproveRequests: false,
       canUpdateDeleteAnyComment: false,
       isAdmin: false,
     });
@@ -229,6 +231,7 @@ describe("getPortalAccess", () => {
       canEscalate: true,
       canManagePlaybooks: true,
       canCreateAnnouncement: true,
+      canApproveRequests: true,
       canUpdateDeleteAnyComment: true,
       isAdmin: true,
       canViewProductDiscussionDashboard: true,
@@ -542,6 +545,20 @@ describe("getPortalAccess", () => {
   // Mirrors the backend's PermCreateAnnouncement, which is checked on top of
   // PermWrite: the role narrows who may send an announcement, it does not make
   // anyone a writer.
+  describe("canApproveRequests", () => {
+    it("is held by admin and the approver role only", () => {
+      expect(getPortalAccess(["admin"]).canApproveRequests).toBe(true);
+      expect(getPortalAccess(["approver"]).canApproveRequests).toBe(true);
+      expect(getPortalAccess(["cs_engineer"]).canApproveRequests).toBe(false);
+      expect(getPortalAccess(["timecard_approver"]).canApproveRequests).toBe(false);
+      expect(getPortalAccess(undefined).canApproveRequests).toBe(false);
+    });
+
+    it("grants nothing else, not even entry past the no-access screen", () => {
+      expect(getPortalAccess(["approver"])).toEqual({ ...NONE, canApproveRequests: true });
+    });
+  });
+
   describe("canCreateAnnouncement", () => {
     it("a CS engineer without the announcement_creator role cannot create an announcement but still writes", () => {
       expect(getPortalAccess(["cs_engineer"])).toMatchObject({ canWrite: true, canCreateAnnouncement: false });
