@@ -16,7 +16,7 @@
 
 import { Button } from "@wso2/oxygen-ui";
 import { BellOff } from "@wso2/oxygen-ui-icons-react";
-import { useEffect, useState, type JSX } from "react";
+import { useState, type JSX } from "react";
 import { useIsCaseTabVisible } from "@context/case-tabs/CaseTabVisibilityContext";
 import { useCallAlertStopPermission, type CallAlertTargetType } from "@features/csm-operations/api/useCallAlertStops";
 import CallAlertsPermissionError from "@features/csm-operations/components/CallAlertsPermissionError";
@@ -39,9 +39,11 @@ export default function StopCallAlertsButton({ targetType, targetId, noun }: Sto
   const { data: canStop, isError, refetch } = useCallAlertStopPermission();
   const [open, setOpen] = useState(false);
   const visible = useIsCaseTabVisible();
-  useEffect(() => {
+  const [lastVisible, setLastVisible] = useState(visible);
+  if (lastVisible !== visible) {
+    setLastVisible(visible);
     if (!visible) setOpen(false);
-  }, [visible]);
+  }
   if (isError) {
     return (
       <CallAlertsPermissionError
