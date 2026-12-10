@@ -815,19 +815,20 @@ func guardOpenUnderEndedIncident(ctx context.Context, tx pgx.Tx, patch OutagePat
 	if patch.IncidentID != nil {
 		effective = patch.IncidentID
 	}
-	if effective == nil {
-		return nil
-	}
-	number, state, found, err := lockIncidentState(ctx, tx, *effective)
-	if err != nil {
-		return err
-	}
-	if !found || !incidentStateEnds(state) {
-		return nil
+	var number, state string
+	var found bool
+	if effective != nil {
+		number, state, found, err = lockIncidentState(ctx, tx, *effective)
+		if err != nil {
+			return err
+		}
 	}
 
-	// The outage row is locked only now, after the incident's, and what was read
-	// above is checked again under that lock.
+	// The outage row is locked after the incident's, on every path out of here
+	// (an unlinked outage and an open incident included), and the link read above
+	// is checked again under that lock. Without it a reopen that saw the outage
+	// under open incident A could run after another patch moved it to an ended
+	// incident B, and open it there: the lock on A does not cover B.
 	var storedNow *string
 	var storedEnd *time.Time
 	if err := tx.QueryRow(ctx,
@@ -837,6 +838,9 @@ func guardOpenUnderEndedIncident(ctx context.Context, tx pgx.Tx, patch OutagePat
 	}
 	if (stored == nil) != (storedNow == nil) || (stored != nil && !strings.EqualFold(*stored, *storedNow)) {
 		return &apierror.ConflictError{Msg: "The outage was changed by someone else. Reload it and try again."}
+	}
+	if effective == nil || !found || !incidentStateEnds(state) {
+		return nil
 	}
 
 	relinked := patch.IncidentID != nil && (stored == nil || !strings.EqualFold(*patch.IncidentID, *stored))

@@ -37856,6 +37856,7 @@ components:
             outage of this incident is a 400. Ignored when the incident is already in that state.
           items:
             type: object
+            additionalProperties: false
             required: [outageId]
             properties:
               outageId:

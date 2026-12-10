@@ -179,7 +179,7 @@ omitted): they are then closed in the same transaction as the state change, and 
 id that is not an outage of this incident is a 400. Every open outage has to be listed, and
 nothing is saved when one is not. The rule is in the one place an incident's state is
 written, so the portal, bulk edit and the API all meet it. An incident that is already in
-the state sent is not checked, and moves to In Progress, On Hold or New never are.
+the state sent is not checked (unless the request lists outages to close, which are then closed), and moves to In Progress, On Hold or New never are.
 Outages from before the rule that sit open under a Resolved incident are caught when it is
 moved to Closed. See CUS-611 to CUS-613.
 

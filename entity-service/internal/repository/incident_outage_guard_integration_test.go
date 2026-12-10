@@ -483,3 +483,35 @@ func (f *iogFixture) outageIDInTx(t *testing.T, tx interface {
 	}
 	return id
 }
+
+// A list of outages to close sent with the state the incident is already in is
+// acted on, not reported as saved and ignored.
+func TestIncidentOutageGuard_ClosureListWithTheCurrentStateIsActedOn(t *testing.T) {
+	f := newIncidentOutageGuardFixture(t)
+	f.incident(t, iogIncidentA, "INC-IOG-A", "IN_PROGRESS")
+	o := f.outage(t, iogIncidentA, time.Now().Add(-time.Hour).UTC(), nil)
+	mustExec(t, f.pool, `UPDATE incident SET state = 'RESOLVED' WHERE id = $1`, iogIncidentA)
+
+	if err := f.incs.UpdateIncidentLifecycle(f.ctx, iogIncidentA,
+		resolveUpdate("RESOLVED", IncidentOutageEnd{OutageID: o}), "tester"); err != nil {
+		t.Fatalf("re-send with the outage listed: %v", err)
+	}
+	if end, _ := f.outageEnd(t, o); end == nil {
+		t.Fatalf("the listed outage must be closed")
+	}
+}
+
+// An open outage can start in the future; closing it with the default end
+// (now) would store an end before its start and a negative duration.
+func TestIncidentOutageGuard_DefaultEndIsCheckedAgainstTheStart(t *testing.T) {
+	f := newIncidentOutageGuardFixture(t)
+	f.incident(t, iogIncidentA, "INC-IOG-A", "IN_PROGRESS")
+	o := f.outage(t, iogIncidentA, time.Now().Add(2*time.Hour).UTC(), nil)
+
+	err := f.incs.UpdateIncidentLifecycle(f.ctx, iogIncidentA,
+		resolveUpdate("RESOLVED", IncidentOutageEnd{OutageID: o}), "tester")
+	wantValidation(t, err, "end must not be before begin")
+	if got := f.incidentState(t, iogIncidentA); got != "IN_PROGRESS" {
+		t.Fatalf("state = %s, want it unchanged", got)
+	}
+}

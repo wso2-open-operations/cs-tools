@@ -1583,7 +1583,11 @@ func (r *incidentRepo) updateIncidentLifecycleTx(ctx context.Context, tx pgx.Tx,
 	if len(u.CloseOutages) > 0 && !(u.State != nil && incidentStateEnds(*u.State)) {
 		return &apierror.ValidationError{Msg: "closeOutages applies only when moving an incident to resolved, closed or cancelled"}
 	}
-	if u.State != nil && incidentStateEnds(*u.State) && *u.State != currentState {
+	// A re-send of the state the incident is already in is not checked (an
+	// outage left open by an older version stays editable), but a list of
+	// outages to close is a request, not a re-send: it is acted on, never
+	// reported as saved and ignored.
+	if u.State != nil && incidentStateEnds(*u.State) && (*u.State != currentState || len(u.CloseOutages) > 0) {
 		if err := closeOutagesBeforeEnding(ctx, tx, id, *u.State, u.CloseOutages, actorEmail); err != nil {
 			return err
 		}
@@ -1759,10 +1763,18 @@ func closeOutagesBeforeEnding(ctx context.Context, tx pgx.Tx, incidentID, state 
 			noun, strings.Join(missing, ", "), incidentEndVerb(state))}
 	}
 
+	now := time.Now().UTC()
 	for _, o := range open {
 		c := chosen[strings.ToLower(o.id)]
-		// A nil End binds NULL, which the COALESCE below turns into now.
-		if c.End != nil && o.start != nil && c.End.Before(*o.start) {
+		// The end is settled here, before it is checked and stored, so the
+		// default (now) is held to the same rule as a given one: an open outage
+		// can start in the future, and an end before its start would store a
+		// negative duration.
+		end := now
+		if c.End != nil {
+			end = *c.End
+		}
+		if o.start != nil && end.Before(*o.start) {
 			return &apierror.ValidationError{Msg: "end must not be before begin for outage " + o.number}
 		}
 		// Same effect as the outage's own update: end_on, and the duration the
@@ -1770,10 +1782,10 @@ func closeOutagesBeforeEnding(ctx context.Context, tx pgx.Tx, incidentID, state 
 		// (notice, outbox) fire exactly as for a close from the outage page.
 		if _, err := tx.Exec(ctx, `
 			UPDATE outage
-			SET end_on = COALESCE($2::timestamptz, NOW()),
-			    duration = COALESCE($2::timestamptz, NOW()) - start_on,
+			SET end_on = $2::timestamptz,
+			    duration = $2::timestamptz - start_on,
 			    updated_by = $3, updated_on = NOW()
-			WHERE id = $1::uuid`, o.id, c.End, actorEmail); err != nil {
+			WHERE id = $1::uuid`, o.id, end, actorEmail); err != nil {
 			return fmt.Errorf("update incident: close outage %s: %w", o.number, err)
 		}
 	}
