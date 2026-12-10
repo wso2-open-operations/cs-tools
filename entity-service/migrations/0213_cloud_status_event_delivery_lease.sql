@@ -34,6 +34,42 @@
 -- consumed) is safe to hand to the scheduled task: nothing was sent.
 --
 -- NULL on every existing row: they are pending exactly as before.
+--
+-- The enum, table and index are created first, with the exact definitions
+-- from 000086_create_cloud_status_events.up.sql (since renamed
+-- 0334_create_cloud_status_events.sql), all guarded (duplicate_object / IF NOT
+-- EXISTS). make migrate applied every 4-digit file before the 6-digit ones,
+-- and 0334 still runs after this file, so on a database built from empty
+-- 000086 has not run yet when this file does, and the ALTERs below failed with `relation
+-- "cloud_status_events" does not exist`. Where 000086 already ran, these
+-- statements are no-ops; where it has not, 000086 finds everything in place
+-- later and does nothing. A database that recorded this file never re-runs
+-- it.
+DO $$ BEGIN
+    CREATE TYPE cloud_status_event_enum AS ENUM (
+        'OUTAGE_BEGIN', 'OUTAGE_END'
+    );
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE TABLE IF NOT EXISTS cloud_status_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    outage_id UUID NOT NULL,
+    event cloud_status_event_enum NOT NULL,
+    cloud VARCHAR(40) NOT NULL,
+    delivered      BOOLEAN NOT NULL DEFAULT FALSE,
+    attempt_count  INTEGER NOT NULL DEFAULT 0,
+    last_error     TEXT,
+    last_attempt_on TIMESTAMPTZ,
+    delivered_on   TIMESTAMPTZ,
+    created_on TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_on TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (outage_id, event, cloud)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cloud_status_events_undelivered
+    ON cloud_status_events (created_on)
+    WHERE delivered IS FALSE;
+
 ALTER TABLE cloud_status_events ADD COLUMN IF NOT EXISTS claim_token UUID;
 ALTER TABLE cloud_status_events ADD COLUMN IF NOT EXISTS claimed_until TIMESTAMPTZ;
 ALTER TABLE cloud_status_events ADD COLUMN IF NOT EXISTS attempt_started_on TIMESTAMPTZ;

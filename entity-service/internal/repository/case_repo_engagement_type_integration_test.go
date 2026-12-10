@@ -60,22 +60,16 @@ func seedEngagementTypeFixture(t *testing.T, pool *pgxpool.Pool) {
 			t.Fatalf("seed scoped (%.80s): %v", sql, err)
 		}
 	}
-	mustExec := func(sql string, args ...any) {
-		t.Helper()
-		if _, err := pool.Exec(ctx, sql, args...); err != nil {
-			t.Fatalf("seed (%.80s): %v", sql, err)
-		}
-	}
 
 	mustExecScoped(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type)
 		VALUES ($1, $2, $2, 'test', 'test', 'ET-TEST-0001', 'ET-TEST-WSO2-0001', 'engagement-type integration test fixture', 'ENGAGEMENT')`,
 		etEngagementID, now)
-	mustExec(`INSERT INTO engagement (id, state, type, payment_type) VALUES ($1, 'OPEN', 'MIGRATION', 'FOC')`, etEngagementID)
+	mustExecScoped(`INSERT INTO engagement (id, state, type, payment_type) VALUES ($1, 'OPEN', 'MIGRATION', 'FOC')`, etEngagementID)
 
 	mustExecScoped(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type)
 		VALUES ($1, $2, $2, 'test', 'test', 'ET-TEST-0002', 'ET-TEST-WSO2-0002', 'engagement-type integration test fixture (case)', 'CASE')`,
 		etCaseID, now)
-	mustExec(`INSERT INTO "case" (id, state) VALUES ($1, 'OPEN')`, etCaseID)
+	mustExecScoped(`INSERT INTO "case" (id, state) VALUES ($1, 'OPEN')`, etCaseID)
 }
 
 // TestEngagementTypeIntegration_GetCaseByIDReturnsItLowerCased proves

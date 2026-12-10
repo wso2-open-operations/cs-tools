@@ -707,10 +707,16 @@ type AccountDetail struct {
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
 	// LifeCycle mirrors AccountView.LifeCycle.
 	LifeCycle *string `json:"lifeCycle"`
+	// AiUseEnabled is whether the AI tools may be used for the account
+	// (account.ai_tool_use_enabled, default true). Internal staff only: this
+	// route is internalOnly and no customer-facing shape carries it. Absent when
+	// the data source or the database does not have it.
+	AiUseEnabled *bool `json:"isAiUseEnabled,omitempty"`
 }
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
-// data source only). At least one of CreTeamID/SreTeamID must be provided.
+// data source only). At least one of CreTeamID, SreTeamID or AiUseEnabled
+// must be provided.
 //
 // A nil field leaves that team assignment unchanged, the same "pointer nil
 // means don't touch this field" convention as UpdateCaseRequest's
@@ -728,6 +734,10 @@ type UpdateAccountTeamsRequest struct {
 	CreTeamID *string `json:"creTeamId"`
 	// SreTeamID references team.id. Nil leaves the current SRE team unchanged.
 	SreTeamID *string `json:"sreTeamId"`
+	// AiUseEnabled turns the AI tools on or off for the account. Nil leaves
+	// it unchanged. Only the CSM portal backend acting for a signed-in internal
+	// person may send it; the team fields keep their own, looser rule.
+	AiUseEnabled *bool `json:"isAiUseEnabled"`
 }
 
 const (
@@ -1465,6 +1475,11 @@ type ProjectAccountRef struct {
 	AgentEnabled        bool       `json:"agentEnabled"`
 	KbReferencesEnabled bool       `json:"kbReferencesEnabled"`
 	DeactivationDate    *time.Time `json:"deactivationDate"`
+	// IsAiUseEnabled is whether the AI tools may be used for the account
+	// (account.ai_tool_use_enabled, default true). Internal staff on an internal
+	// portal only: a customer, and the customer portal's backend, never get it
+	// (see GetProjectByID). Absent when not returned or not readable.
+	IsAiUseEnabled *bool `json:"isAiUseEnabled,omitempty"`
 	// OwnerEmail/TechnicalOwnerEmail are the account's owning and technical
 	// contacts. They sit on the account rather than the project, matching
 	// Ballerina's ProjectResponse.account and the portal's ProjectDetailsAccount.
@@ -6885,7 +6900,9 @@ type SearchIncidentsFilters struct {
 	//     parity with SN's native incident dashboards. Prefer "slaViolated"
 	//     unless dashboard parity is the explicit goal.
 	//   - "productName" (op in): one or more product names, matched as a
-	//     union against the incident's backing business_service name.
+	//     union against the name of the incident's service (its backing
+	//     business_service), trimmed and case-insensitive. An incident with no
+	//     service never matches.
 	//   - "incidentStateKeys" (op in): one or more raw ServiceNow
 	//     `incident_state` numeric keys, passed through unmapped (unlike
 	//     "state" above, which translates the domain IncidentState enum to
@@ -6920,6 +6937,10 @@ type SearchIncidentsFilters struct {
 	Categories         []string   `json:"-"`
 	UpdatedStart       *time.Time `json:"-"`
 	UpdatedEnd         *time.Time `json:"-"`
+	// ProductNames are the values of the "productName" filter, trimmed and
+	// lower-cased, set by the Postgres incident service from Filters. An incident
+	// has no product of its own: it matches when its service's name is one of them.
+	ProductNames []string `json:"-"`
 
 	// AnyOf expresses cross-field OR, as on case search: each branch's Filters
 	// are ANDed, the branches are OR'd, and the result is ANDed with everything

@@ -231,7 +231,10 @@ func TestDeploymentRLSIntegration_IncludeInactive(t *testing.T) {
 	pool := caseStatsPool(t)
 	seedDeploymentRLSFixture(t, pool)
 	ctx := repository.WithSystemIdentity(context.Background())
-	if _, err := pool.Exec(ctx, `UPDATE deployment SET is_active = FALSE WHERE id = $1`, depDeployOne); err != nil {
+	// deployment is protected by row-level security: update it through the scoped
+	// pool with the system identity. The bare pool carries no identity, so as the
+	// application role the update matches no row and still reports success.
+	if _, err := repository.NewScoped(pool).Exec(ctx, `UPDATE deployment SET is_active = FALSE WHERE id = $1`, depDeployOne); err != nil {
 		t.Fatalf("seed: deactivate deployment: %v", err)
 	}
 
@@ -368,10 +371,19 @@ func TestDeploymentRLSIntegration_ProductCountExcludesInactiveProducts(t *testin
 	ctx := repository.WithSystemIdentity(context.Background())
 	now := time.Now().UTC()
 
+	// A deployment of its own, in a project, holding nothing but the soft-deleted
+	// product. It cannot be the orphan deployment (project_id NULL): searches
+	// never return a deployment without a project (the inner join on project).
+	const onlyInactiveDeployID = "a3000000-0000-0000-0000-00000000009a"
+	if _, err := scoped.Exec(ctx, `INSERT INTO deployment (id, created_on, updated_on, created_by, updated_by, number, name, type, is_active, project_id)
+		VALUES ($1, $2, $2, $3, $3, 'DEP-NUM-9A', 'dep only inactive product', 'DEVELOPMENT', TRUE, $4)`,
+		onlyInactiveDeployID, now, depCreatedBy, depProjectOne); err != nil {
+		t.Fatalf("seed deployment: %v", err)
+	}
 	inactiveID := "a5000000-0000-0000-0000-00000000009a"
 	if _, err := scoped.Exec(ctx, `INSERT INTO deployed_product (id, created_on, updated_on, created_by, updated_by, number, active, project_id, deployment_id, product_id)
 		VALUES ($1, $2, $2, $3, $3, 'DEPP-INACTIVE', FALSE, $4, $5, $6)`,
-		inactiveID, now, depCreatedBy, depProjectOne, depDeployOrphn, depProductID); err != nil {
+		inactiveID, now, depCreatedBy, depProjectOne, onlyInactiveDeployID, depProductID); err != nil {
 		t.Fatalf("seed inactive deployed_product: %v", err)
 	}
 	t.Cleanup(func() {
@@ -380,12 +392,12 @@ func TestDeploymentRLSIntegration_ProductCountExcludesInactiveProducts(t *testin
 
 	repo := repository.NewDeploymentRepository(scoped)
 	views, _, err := repo.SearchDeployments(depCtx(repository.SearchScope{Unrestricted: true}),
-		domain.SearchDeploymentsRequest{Pagination: domain.Pagination{Limit: 50}, IDs: []string{depDeployOrphn}})
+		domain.SearchDeploymentsRequest{Pagination: domain.Pagination{Limit: 50}, IDs: []string{onlyInactiveDeployID}})
 	if err != nil {
 		t.Fatalf("SearchDeployments: %v", err)
 	}
 	if len(views) != 1 {
-		t.Fatalf("want exactly the orphan deployment, got %d rows", len(views))
+		t.Fatalf("want exactly the deployment holding only the soft-deleted product, got %d rows", len(views))
 	}
 	if views[0].DeployedProductCount != 0 {
 		t.Errorf("a deployment whose only product is soft-deleted must report productCount 0, got %d", views[0].DeployedProductCount)

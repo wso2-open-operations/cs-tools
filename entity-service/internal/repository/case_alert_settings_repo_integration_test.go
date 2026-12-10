@@ -288,8 +288,12 @@ func TestCaseAlertIntegration_Values(t *testing.T) {
 	if err := repo.SaveValues(ctx, caseAlertActor, "SRE", map[string][]byte{"timing interval": []byte(`"5m"`)}); err == nil {
 		t.Fatal("a key with a space was stored")
 	}
-	if err := repo.SaveValues(ctx, caseAlertActor, "SME", map[string][]byte{"onLeave": []byte(`"skip"`)}); err == nil {
-		t.Fatal("an SME value was stored")
+	// A ladder the table does not know is refused. SME is no longer one of
+	// them: the SME page's values are stored (migration 0238 widened the
+	// table's ladder check to CRE, SRE and SME), so the refusal is checked
+	// with a ladder outside that set.
+	if err := repo.SaveValues(ctx, caseAlertActor, "NOLADDER", map[string][]byte{"onLeave": []byte(`"skip"`)}); err == nil {
+		t.Fatal("a value on an unknown ladder was stored")
 	}
 
 	if found, err := repo.DeleteValue(ctx, caseAlertActor, interval.ID); err != nil || !found {

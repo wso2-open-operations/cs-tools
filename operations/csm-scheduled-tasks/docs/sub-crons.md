@@ -68,6 +68,7 @@ Colombo is UTC+5:30 with no daylight saving.
 | `product_regression_report_apim`, `_iam`, `_integration` | `30 3 1 * *` each | Always (send only with a `to`) | Last month's regression cases, one report per business unit |
 | `eol_product_usage_report` | `30 4 * * 1` | Always (sends only with a `to`; first Monday of the month) | Customers still running a product version past its EOL date |
 | `deprecated_product_usage_report` | `30 4 * * 1` | Always (sends only with a `to`; first Monday of the month) | Customers running a product version whose support status is Deprecated |
+| `account_manager_product_usage_report` | `0 5 * * 1` | Always (sends only with `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS`; first Monday of the month) | One email per account manager with their own customer accounts on EOL or deprecated versions (To the manager plus the task's `to`); accounts without one to `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS` |
 | `sla_breach_weekly_report`, `sla_breach_weekly_report_onboarding` | `30 4 * * 1` each | Always (send only with a `to`) | Last week's breached SLA clocks, one report per team |
 | `time_card_report` | `30 5 2 * *` | Always (does nothing without `TIME_CARD_REPORT_PROJECT_KEYS`) | Mail each configured project's contacts last month's approved effort |
 | `publish_scheduled_announcements` | `*/15 * * * *` | Always | Publish scheduled announcements that have come due |

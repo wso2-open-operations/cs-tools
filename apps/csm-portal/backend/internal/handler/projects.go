@@ -62,7 +62,7 @@ func NewProjectHandler(entity entityProjectClient) *ProjectHandler {
 
 // WithAccessGuard attaches the access guard UpdateProject consults to decide
 // whether a caller may set closureState or suspensionProcessOverridden -- see
-// projectUpdateAdminOnlyField's own doc comment. Mirrors CaseHandler.WithAccessGuard's own shape.
+// projectUpdateTargetsClosure's own doc comment. Mirrors CaseHandler.WithAccessGuard's own shape.
 func (h *ProjectHandler) WithAccessGuard(g *AccessGuard) *ProjectHandler {
 	h.access = g
 	return h
@@ -101,31 +101,27 @@ func projectUpdateKeys(body []byte) []string {
 	return keys
 }
 
-// projectAdminOnlyKeys are the PATCH /projects/{id} request keys that need
-// PermAdmin: suspensionProcessOverridden (the flag that exempts a project from
-// the automatic Account Closure Process). closureState is gated separately, by
-// PermManageProjectClosureState, so the project_state_manager role can set it.
-var projectAdminOnlyKeys = []string{"suspensionProcessOverridden"}
+// projectClosureKeys are the PATCH /projects/{id} request keys that need
+// PermManageProjectClosureState (held by project_state_manager and admin):
+// closureState (entity-service's direct override of a project's overall closure
+// status, rather than letting it derive from the three closure sub-state
+// fields) and suspensionProcessOverridden (the flag that exempts a project from
+// the automatic Account Closure Process).
+var projectClosureKeys = []string{"closureState", "suspensionProcessOverridden"}
 
-// projectClosureStateKey is entity-service's direct override of a project's
-// overall closure status (rather than letting it derive from the three closure
-// sub-state fields). Setting it needs PermManageProjectClosureState.
-const projectClosureStateKey = "closureState"
-
-// projectUpdateAdminOnlyField returns the first projectAdminOnlyKeys name the
-// PATCH /projects/{id} body sets, or "" when it sets none. Key matching is
-// case-insensitive -- see projectUpdateKeys. Presence alone is enough to
-// require admin -- even an explicit null (e.g. "closureState": null) is
-// treated as targeting the field, since there is no legitimate reason a
-// non-admin caller sends these fields at all.
-func projectUpdateAdminOnlyField(body []byte) string {
+// projectUpdateTargetsClosure reports whether the PATCH /projects/{id} body sets
+// any projectClosureKeys field. Key matching is case-insensitive -- see
+// projectUpdateKeys. Presence alone is enough -- even an explicit null (e.g.
+// "closureState": null) is treated as targeting the field, since there is no
+// legitimate reason a caller without the permission sends these fields at all.
+func projectUpdateTargetsClosure(body []byte) bool {
 	keys := projectUpdateKeys(body)
-	for _, name := range projectAdminOnlyKeys {
+	for _, name := range projectClosureKeys {
 		if hasProjectUpdateKey(keys, name) {
-			return name
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
 // hasProjectUpdateKey reports whether keys contains name, matching the way
@@ -145,12 +141,12 @@ var projectOnboardingKeys = []string{
 // projectUpdateTargets reports whether a PATCH /projects/{id} body sets any
 // onboarding field (see projectOnboardingKeys) and whether it sets
 // any other field. Same presence-only, case-insensitive matching as
-// projectUpdateAdminOnlyField. An empty object targets neither, so it
+// projectUpdateTargetsClosure. An empty object targets neither, so it
 // falls through to the PermWrite check and entity-service's own "at least one
 // field" validation.
 func projectUpdateTargets(body []byte) (onboarding, other bool) {
 	for _, key := range projectUpdateKeys(body) {
-		if strings.EqualFold(key, projectClosureStateKey) {
+		if hasProjectUpdateKey(projectClosureKeys, key) {
 			// Judged on its own, by PermManageProjectClosureState.
 			continue
 		}
@@ -391,17 +387,12 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if field := projectUpdateAdminOnlyField(body); field != "" && !(h.access != nil && h.access.Permits(PermAdmin, user.Roles)) {
-		slog.WarnContext(r.Context(), "access denied: non-admin attempted to set admin-only project field "+field, "userID", user.UserID, "projectID", id)
-		writeError(w, http.StatusForbidden, ErrMsgForbidden)
-		return
-	}
-
-	// closureState (suspend / reactivate) has its own permission; presence alone
-	// targets it, even an explicit null, same as the admin-only keys.
-	closure := hasProjectUpdateKey(projectUpdateKeys(body), projectClosureStateKey)
+	// closureState (suspend / reactivate) and suspensionProcessOverridden (the
+	// automatic-closure switch) share one permission; presence alone targets
+	// them, even an explicit null.
+	closure := projectUpdateTargetsClosure(body)
 	if closure && !(h.access != nil && h.access.Permits(PermManageProjectClosureState, user.Roles)) {
-		slog.WarnContext(r.Context(), "access denied: caller lacks permission to set a project's closure state", "userID", user.UserID, "projectID", id)
+		slog.WarnContext(r.Context(), "access denied: caller lacks permission to set a project's closure fields", "userID", user.UserID, "projectID", id)
 		writeError(w, http.StatusForbidden, ErrMsgForbidden)
 		return
 	}

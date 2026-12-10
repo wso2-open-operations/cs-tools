@@ -285,7 +285,7 @@ func (c *CustomerEntityClient) SearchAccountContacts(ctx context.Context, accoun
 }
 
 // UpdateAccountTeams calls PATCH /accounts/{id} on the entity service to update an
-// account's CRE team and/or SRE team assignment.
+// account's CRE team and/or SRE team assignment, or its AI tool setting.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) UpdateAccountTeams(ctx context.Context, id string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/accounts/%s", url.PathEscape(id)), body)
@@ -1333,6 +1333,43 @@ func (c *CustomerEntityClient) PutCaseDeescalator(ctx context.Context, userID st
 // DeleteCaseDeescalator calls DELETE /case-escalation-access/deescalators/{userId}.
 func (c *CustomerEntityClient) DeleteCaseDeescalator(ctx context.Context, userID string) ([]byte, error) {
 	return c.do(ctx, http.MethodDelete, "/case-escalation-access/deescalators/"+url.PathEscape(userID), nil)
+}
+
+// SearchAuditLog calls POST /audit-log/search on the entity service: one page of the
+// audit log. The body (filters and cursor) is forwarded as is.
+func (c *CustomerEntityClient) SearchAuditLog(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/search", body)
+}
+
+// ListAuditTables calls GET /audit-log/tables: every table with its audit state.
+func (c *CustomerEntityClient) ListAuditTables(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/audit-log/tables", nil)
+}
+
+// ListAuditTableColumns calls GET /audit-log/tables/{table}/columns.
+func (c *CustomerEntityClient) ListAuditTableColumns(ctx context.Context, table string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/audit-log/tables/"+url.PathEscape(table)+"/columns", nil)
+}
+
+// CreateAuditChangeRequest calls POST /audit-log/requests: ask for a change to what is
+// audited. Nothing changes until another admin approves it.
+func (c *CustomerEntityClient) CreateAuditChangeRequest(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/requests", body)
+}
+
+// ListAuditChangeRequests calls GET /audit-log/requests; an empty status is every state.
+func (c *CustomerEntityClient) ListAuditChangeRequests(ctx context.Context, status string) ([]byte, error) {
+	path := "/audit-log/requests"
+	if status != "" {
+		path += "?status=" + url.QueryEscape(status)
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// DecideAuditChangeRequest calls POST /audit-log/requests/{id}/{decision}, where decision
+// is approve, reject or cancel.
+func (c *CustomerEntityClient) DecideAuditChangeRequest(ctx context.Context, id, decision string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/requests/"+url.PathEscape(id)+"/"+url.PathEscape(decision), body)
 }
 
 // PutRotaAdmin calls PUT /team-schedule/rota-access/admins/{family}/{userId}.

@@ -1,0 +1,3 @@
+# Packages share one database and fixture ids; run in parallel they delete
+# each other rows (the module Makefile test target also uses -p 1).
+-p 1

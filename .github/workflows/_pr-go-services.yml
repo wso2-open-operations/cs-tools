@@ -1,0 +1,248 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+
+# Reusable workflow: builds, vets and tests every Go module in the PR tree
+# except entity-service (covered by its own workflow). Called by the manually
+# dispatched PR test suite; it has no trigger of its own.
+#
+# Two checkouts, so the PR cannot change how it is judged:
+#   suite/  the suite's own commit (github.repository @ github.sha): trusted
+#           scripts, module discovery rules, skip allow-lists, known failures.
+#   pr/     the code under test (inputs.repository @ inputs.ref). Only built
+#           and tested, never used as a source of scripts or lists.
+# `ref` must be an exact 40-hex commit sha, checked before checkout and again
+# after it.
+#
+# Modules are discovered by scanning pr/ (a go.mod with at least one _test.go),
+# so the matrix adapts to the PR. Per-module settings are read from
+# suite/.github/scripts/go-tests/ (<name> is the module dir with "/" -> "-"):
+#   skip-allowlists/<name>.txt  tests allowed to skip (anything else fails)
+#   known-failures/<name>.txt   tests excluded because they fail (debt)
+#   test-flags/<name>.txt       extra `go test` flags
+#   services/<name>.sh          prepares a Postgres container for the leg
+# A module with no files in the suite gets empty lists: every skip fails it.
+name: PR Go services tests
+
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: Repository to test, as owner/name
+        required: true
+        type: string
+      ref:
+        description: Exact 40-hex commit sha to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-go-services-${{ inputs.repository }}-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: Discover Go modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+      count: ${{ steps.find.outputs.count }}
+    steps:
+      - name: Validate inputs
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a 40-hex commit sha"; exit 1; }
+          [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "bad repository"; exit 1; }
+
+      - name: Checkout suite
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: suite
+          persist-credentials: false
+
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: pr
+          persist-credentials: false
+
+      - name: Verify checked-out commit
+        env:
+          REF: ${{ inputs.ref }}
+        run: '[ "$(git -C pr rev-parse HEAD)" = "$REF" ] || { echo "pr checkout is not $REF"; exit 1; }'
+
+      # Scans pr/ for modules (go.mod with a _test.go), minus entity-service.
+      # Reads which legs need Postgres from suite/ (the trusted scripts).
+      - name: Find modules
+        id: find
+        run: |
+          matrix=$(python3 suite/.github/scripts/go-tests/discover-modules.py pr entity-service)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "count=$(echo "$matrix" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]))')" >> "$GITHUB_OUTPUT"
+          echo "$matrix" | python3 -m json.tool
+
+  test:
+    name: ${{ matrix.name }}
+    needs: discover
+    if: needs.discover.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    env:
+      SCRIPTS: ${{ github.workspace }}/suite/.github/scripts/go-tests
+      PR_ROOT: ${{ github.workspace }}/pr
+
+    steps:
+      - name: Validate inputs
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a 40-hex commit sha"; exit 1; }
+          [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "bad repository"; exit 1; }
+
+      - name: Checkout suite
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: suite
+          persist-credentials: false
+
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: pr
+          persist-credentials: false
+
+      - name: Verify checked-out commit
+        env:
+          REF: ${{ inputs.ref }}
+        run: '[ "$(git -C pr rev-parse HEAD)" = "$REF" ] || { echo "pr checkout is not $REF"; exit 1; }'
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: pr/${{ matrix.dir }}/go.mod
+          cache: false
+
+      # Throwaway container: fictional credentials, published on loopback only,
+      # image pinned to a version tag. Only legs whose module has a
+      # services/<name>.sh script in the suite get one.
+      - name: Start Postgres 18
+        if: matrix.postgres
+        run: |
+          docker run -d --name pg -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 postgres:18.1
+          for i in $(seq 1 40); do
+            docker exec pg pg_isready -U postgres && exit 0
+            sleep 2
+          done
+          docker logs pg
+          exit 1
+
+      - name: Prepare test database
+        if: matrix.postgres
+        env:
+          ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+          MODULE_DIR: ${{ github.workspace }}/pr/${{ matrix.dir }}
+          MODULE_NAME: ${{ matrix.name }}
+        run: bash "$SCRIPTS/services/$MODULE_NAME.sh" >> "$GITHUB_ENV"
+
+      # Build, vet, test (-json, -count=1), then check-skips.py fails the leg
+      # on any skip not in the module's allow-list and prints failed tests.
+      # Always writes result.json; the step fails if anything failed.
+      # Module name and dir come from the PR tree: passed via env, never
+      # interpolated into the script.
+      - name: Build, vet and test
+        env:
+          MODULE_NAME: ${{ matrix.name }}
+          MODULE_DIR: ${{ matrix.dir }}
+        run: |
+          "$SCRIPTS/run-module.sh" "$MODULE_NAME" "$MODULE_DIR" "$RUNNER_TEMP/go-result"
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: go-result-${{ matrix.name }}
+          path: ${{ runner.temp }}/go-result/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: go-logs-${{ matrix.name }}
+          path: ${{ runner.temp }}/go-result/
+          retention-days: 7
+
+  summary:
+    name: Go services summary
+    needs: [discover, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download results
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          pattern: go-result-*
+          path: results
+
+      - name: Write summary
+        env:
+          DISCOVER: ${{ needs.discover.result }}
+          TEST: ${{ needs.test.result }}
+          MATRIX: ${{ needs.discover.outputs.matrix }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json, os
+          print("## Go services tests (all modules except entity-service)\n")
+          if os.environ["DISCOVER"] != "success":
+              print(f"Module discovery did not succeed ({os.environ['DISCOVER']}); nothing ran.")
+          else:
+              expected = [m["name"] for m in json.loads(os.environ["MATRIX"])["include"]]
+              got = {}
+              for p in glob.glob("results/*/result.json"):
+                  r = json.load(open(p))
+                  got[r["name"]] = r
+              print("| Module | Build | Vet | Tests passed | Failed | Skipped |")
+              print("|---|---|---|---|---|---|")
+              for n in expected:
+                  r = got.get(n)
+                  if r is None:
+                      print(f"| {n} | no result | no result | - | - | - |")
+                  else:
+                      print(f"| {r['dir']} | {r['build']} | {r['vet']} | {r['passed']} | {r['failed']} | {r['skipped']} |")
+              print(f"\nModules discovered: {len(expected)}. Test job result: {os.environ['TEST']}.")
+              print("Skips are checked against the per-module allow-lists; an unlisted skip fails the leg.")
+              print("Modules whose tests need a broker, cache, blob service or other external system "
+                    "(MySQL, Redis, blob emulator, live endpoints) run without it; those tests skip and must be on the allow-list.")
+          PY
+          if [ "$DISCOVER" != success ] || { [ "$TEST" != success ] && [ "$TEST" != skipped ]; }; then exit 1; fi

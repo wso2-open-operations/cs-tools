@@ -14,6 +14,7 @@ failure class turns up during review that isn't on this list, add it here in the
 
 - [ ] No secret, token, webhook URL, or `.env`/`Config.toml` staged in the diff.
 - [ ] No PII (customer/user email, name, phone) in a log line — IDs and sanitized summaries only.
+- [ ] An approval rule (a second person, only the owner may cancel) is checked in the service on the row as it is under its lock, never only by hiding a button, and an approval re-checks what it applies: the target may have changed since the request (found building the audit change requests).
 - [ ] No raw upstream error body / driver error (`pgErr.Detail`, a raw `err.Error()`) echoed to a
       caller — it can leak schema internals or an upstream's internal message.
 - [ ] Every SQL value is parameterized — never string-interpolated, even for a value that "can't"
@@ -192,3 +193,4 @@ failure class turns up during review that isn't on this list, add it here in the
       and the two could deadlock, failing the Status delivery.
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.
+- [ ] A new invitation-validator rejection goes through `reject` so it logs a reason code: a refused invitation was untraceable until someone dug through several systems to find the inviter's account had no domain list.

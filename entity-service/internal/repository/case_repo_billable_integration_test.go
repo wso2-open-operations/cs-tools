@@ -73,6 +73,8 @@ func seedBillableCase(t *testing.T, pool *pgxpool.Pool, suffix, caseID string) {
 		_, _ = scoped.Exec(ctx, `DELETE FROM work_item WHERE created_by = $1`, actor)
 		_, _ = pool.Exec(ctx, `DELETE FROM tag WHERE created_by = $1`, actor)
 		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE user_name = $1`, actor+"@example.com")
+		// Last, after the work items that reference it.
+		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1 AND created_by = 'billable-test'`, billableTestProjectID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -84,6 +86,12 @@ func seedBillableCase(t *testing.T, pool *pgxpool.Pool, suffix, caseID string) {
 		}
 	}
 
+	// The case's project must exist (work_item.project_id is a foreign key). It is
+	// created if absent and removed only if this test created it, so a database
+	// that already has it is left as it was found.
+	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, sf_id)
+	          VALUES ($1, now(), now(), 'billable-test', 'billable-test', 'BILLTEST', 'Billable test project', 'sf-billable-test')
+	          ON CONFLICT (id) DO NOTHING`, billableTestProjectID)
 	mustExec(`INSERT INTO "user" (id, created_on, updated_on, user_name, email, is_active)
 	          VALUES ($1, now(), now(), $2, $2, true)`,
 		billableTestUserID, actor+"@example.com")
@@ -102,7 +110,9 @@ func caseIsBillable(t *testing.T, pool *pgxpool.Pool, caseID string) bool {
 	t.Helper()
 	ctx := repository.WithSystemIdentity(context.Background())
 	var isBillable bool
-	if err := pool.QueryRow(ctx, `SELECT bool_and(is_billable) FROM time_card WHERE case_id = $1`, caseID).Scan(&isBillable); err != nil {
+	// time_card is protected by row-level security: read it through the scoped
+	// pool with the system identity, or the application role sees no row.
+	if err := repository.NewScoped(pool).QueryRow(ctx, `SELECT bool_and(is_billable) FROM time_card WHERE case_id = $1`, caseID).Scan(&isBillable); err != nil {
 		t.Fatalf("read back is_billable: %v", err)
 	}
 	return isBillable
@@ -151,7 +161,7 @@ func TestBillableIntegration_EnteringLowWithoutPatchTagBecomesBillable(t *testin
 	// seedBillableCase leaves is_billable=true -- flip it false first so
 	// this test can tell entering LOW actually set it, not left it alone.
 	ctx := repository.WithSystemIdentity(context.Background())
-	if _, err := pool.Exec(ctx, `UPDATE time_card SET is_billable = false WHERE case_id = $1`, caseID); err != nil {
+	if _, err := repository.NewScoped(pool).Exec(ctx, `UPDATE time_card SET is_billable = false WHERE case_id = $1`, caseID); err != nil {
 		t.Fatalf("seed: force non-billable: %v", err)
 	}
 	repo := repository.NewCaseRepository(repository.NewScoped(pool))

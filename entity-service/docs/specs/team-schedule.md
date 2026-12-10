@@ -421,6 +421,8 @@ Migration 0236 corrected both to Day 06:00–18:00 and Night 18:00–06:00 (from
 
 Migration 0235 does the same for the other seven SME rotations' teams (keys `asgardeo`, `choreo-runtime`, `bijira`, `devant`, `cloud-agent`, `cloud-core`, `moesif`, with the names and types the local seed uses). They never arrive from the ServiceNow sync, so without them a deployed SME rota has nobody to roster and an escalation to Special Ops pages nobody (the SME page finds no team for SPECIALIST_HANDOFF_CONFIG's `smeTeam`). It also adds IaaS's team (key `iaas`, type `sre-iaas`, as production has it), which a database that did not get it from production lacks, leaving the IaaS rota with no team. A key already held by a team of another type is left alone and named in a NOTICE.
 
+Migration 0325 adds five Choreo Cloud SME teams (keys `choreo-cloud-core`, `choreo-cloud-agent-manager`, `choreo-cloud-integration`, `choreo-cloud-api-management`, `choreo-cloud-identity`, type `sme-<key>`), each with a weekly rota (`SME_CC_CORE`, `SME_CC_AGENT`, `SME_CC_INTEG`, `SME_CC_APIM`, `SME_CC_IDP`), a Day 06:00–18:00 and a Night 18:00–06:00 zone and window (LK time, 5 min between tiers), and five alert-integration services (`choreocloud-*-alert-integration`) whose support group is Artemis. The services have fixed ids so `SPECIALIST_HANDOFF_CONFIG` can name them, one product entry per service with its one team keyed by the team key (no `groupId`), which is also its `smeTeam`. Where no active group is named Artemis the services are skipped with a NOTICE. The teams start with no members, so each rota has nobody on duty until the roster is filled.
+
 **How it hangs together:**
 - **Teams join a rota by type.** A team is on the rota whose `team_type` matches
   `team.type`, read the same way the family always has been
@@ -912,9 +914,9 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   entity-service reads the column by that name, so renaming it is a code
   change as well as a migration.
 
-## Rota import (SRE)
+## Rota import (SRE and SME)
 
-A whole SRE rota for a period, written from one JSON file:
+A whole SRE or SME rota for a period, written from one JSON file:
 `POST /team-schedule/rotas/{code}/import` (and the same path on the CSM portal
 backend, `PermWrite`). `?dryRun=true` runs the import and rolls it back, so the
 answer is exactly what it would do. No schema change: every entry goes through
@@ -922,7 +924,7 @@ the picker's own rules (`applyRangeTx` / `applyAbsenceTx`, the transaction-takin
 cores of `ApplyRange` / `ApplyAbsence`), all inside one transaction, so the file
 lands whole or not at all.
 
-In the CSM portal, the roster of an SRE rota offers **Import rota** (next to
+In the CSM portal, the roster of an SRE or SME rota offers **Import rota** (next to
 Generate month) to anyone who may edit one of its teams: choose the file, Preview
 (a dry run), then Import. The dialog checks the file is for the rota on screen and
 offers a template as a download, built from the catalogue for that rota: next month
@@ -961,13 +963,13 @@ The standard structure, schema version 1:
 | Field | Rule |
 |---|---|
 | `schemaVersion` | `1` |
-| `family`, `rotaCode` | `SRE` and a rota of that family (`SRE_SAAS`, `SRE_IAAS`); `rotaCode` must equal the path's `{code}` |
+| `family`, `rotaCode` | `SRE` or `SME` and a rota of that family (`SRE_SAAS`, `SRE_IAAS`; `SME_ASGARDEO`, `SME_CHOREO`, `SME_BIJIRA`, `SME_DEVANT`, `SME_CLOUD_AGENT`, `SME_CLOUD_CORE`, `SME_MOESIF`, `SME_U2`, `SME_B_CENTRAL`); `rotaCode` must equal the path's `{code}`. CRE has no importable rota |
 | `period` | `YYYY-MM-DD`, both ends inclusive, at most a year |
 | `mode` | `replace`: first remove every assignment of the rota's teams dated inside the period, except the shifts a move derives (`source` MOVE, e.g. the SaaS Night cover), and cut the time away of each person in the file on the days their entries are worked (`leaveWrittenOver`); a move is never cut. `merge`: keep them; each entry replaces only what the picker would |
 | `email` | resolved against the team schedule's members (case-insensitive); unknown, or shared by two users, is refused |
-| `teamKey` | a team on that rota (`apollo`, `artemis`, `saas-night-cover`; `iaas`) |
+| `teamKey` | a team on that rota (`apollo`, `artemis`, `saas-night-cover`; `iaas`; each SME rota's own team, e.g. `moesif`) |
 | `shiftCode` | a window of one of the rota's zones; `SRE_WE_TZ2` is retired and refused |
-| `tier` | on an escalation window that does not fix one (`SRE_TZ1`, `SRE_TZ2`, `SRE_TZ3`, the weekend `SRE_WE_TZ1`, `SRE_IAAS_DAY`, `SRE_IAAS_NIGHT`), required; none on regular hours; `SRE_TZ1_L1` / `SRE_TZ2_L1` take only L1. TZ3 is one crew for the whole SaaS rota |
+| `tier` | on an escalation window that does not fix one (`SRE_TZ1`, `SRE_TZ2`, `SRE_TZ3`, the weekend `SRE_WE_TZ1`, `SRE_IAAS_DAY`, `SRE_IAAS_NIGHT`, and each SME rota's Day and Night, e.g. `SME_MOE_DAY` / `SME_MOE_NIGHT`), required; none on regular hours; `SRE_TZ1_L1` / `SRE_TZ2_L1` take only L1. TZ3 is one crew for the whole SaaS rota |
 | assignment `from`..`to` | inside the period; days the window is not worked are skipped and reported |
 | `kindCode` | a kind offered on the family (leave, `ALLO_INT`, `ALLO_EXT`, `ALLO_BR`, `RND`, `SRE_NIGHT_COVER`, `EXCLUDED`); retired kinds refused |
 | absence `from`..`to` | must overlap the period; may run past it (a Night cover move of three months) |
