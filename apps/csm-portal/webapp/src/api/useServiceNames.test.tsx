@@ -56,12 +56,51 @@ describe("useServiceNames", () => {
     expect(result.current.size).toBe(0);
   });
 
-  it("sends at most 200 ids", async () => {
-    post.mockResolvedValue({ services: [], total: 0, offset: 0, limit: 200 });
-    const many = Array.from({ length: 250 }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, "0")}`);
-    renderHook(() => useServiceNames(many), { wrapper });
+  const makeIds = (n: number): string[] =>
+    Array.from({ length: n }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, "0")}`);
+  const echo = (_url: string, body: { filters: { ids: string[] } }) =>
+    Promise.resolve({
+      services: body.filters.ids.map((id) => ({ id, name: `Name ${id}` })),
+      total: body.filters.ids.length,
+      offset: 0,
+      limit: body.filters.ids.length,
+    });
+
+  it("sends exactly 50 ids in one request", async () => {
+    post.mockImplementation(echo);
+    renderHook(() => useServiceNames(makeIds(50)), { wrapper });
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(post.mock.calls[0][1].filters.ids).toHaveLength(200);
+    expect(post.mock.calls[0][1].pagination).toEqual({ offset: 0, limit: 50 });
+  });
+
+  it("splits 51 ids into 50 + 1, each limit at most 50, and merges every name", async () => {
+    post.mockImplementation(echo);
+    const ids = makeIds(51);
+    const { result } = renderHook(() => useServiceNames(ids), { wrapper });
+    await waitFor(() => expect(result.current.size).toBe(51));
+    expect(post).toHaveBeenCalledTimes(2);
+    const sizes = post.mock.calls.map((c) => c[1].filters.ids.length).sort((a, b) => b - a);
+    expect(sizes).toEqual([50, 1]);
+    for (const c of post.mock.calls) expect(c[1].pagination.limit).toBeLessThanOrEqual(50);
+    expect(result.current.get(ids[50])).toBe(`Name ${ids[50]}`);
+  });
+
+  it("sends at most 200 ids, as 4 requests of 50", async () => {
+    post.mockImplementation(echo);
+    renderHook(() => useServiceNames(makeIds(250)), { wrapper });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(4));
+    expect(post.mock.calls.flatMap((c) => c[1].filters.ids)).toHaveLength(200);
+    for (const c of post.mock.calls) expect(c[1].pagination.limit).toBe(50);
+  });
+
+  it("keeps the names of the other requests when one rejects", async () => {
+    let n = 0;
+    post.mockImplementation((u: string, body: { filters: { ids: string[] } }) =>
+      n++ === 1 ? Promise.reject(new Error("boom")) : echo(u, body),
+    );
+    const { result } = renderHook(() => useServiceNames(makeIds(150)), { wrapper });
+    await waitFor(() => expect(result.current.size).toBe(100));
+    expect(post).toHaveBeenCalledTimes(3);
   });
 
   it("returns an empty map, without retrying, when the lookup fails", async () => {
