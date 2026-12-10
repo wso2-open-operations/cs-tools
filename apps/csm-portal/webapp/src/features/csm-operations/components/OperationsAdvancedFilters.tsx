@@ -62,9 +62,9 @@ export default function OperationsAdvancedFilters<F>({
 }: OperationsAdvancedFiltersProps<F>): JSX.Element {
   const [drafts, setDrafts] = useState<Array<{ id: number; field: string; op: string }>>([]);
   const [nextId, setNextId] = useState(1);
-  // A committed row whose operator was changed keeps its old key (natural key
-  // -> key it renders under), so its value picker is not remounted and does not
-  // lose the names it cached for the selected values.
+  // A committed row keeps the key it had as a draft, or before its operator was
+  // changed (natural key -> key it renders under), so its value picker is not
+  // remounted and does not lose the names it cached for the selected values.
   const [aliases, setAliases] = useState<Record<string, string>>({});
   const byKey = new Map(fields.map((f) => [f.key, f]));
 
@@ -77,22 +77,24 @@ export default function OperationsAdvancedFilters<F>({
         return { key: aliases[natural] ?? natural, natural, field: f.key, op: r.op, values: r.values, draft: false };
       }),
   );
-  // A draft is keyed like the committed row it becomes (field + op), so the
-  // value picker is not remounted when its first value is picked: a remount
-  // would drop the name the picker cached for that value and show the raw id.
-  // Only a draft whose field + op is already taken falls back to its own id.
   // An alias can equal another row's natural key; keep keys unique regardless.
   const taken = new Set<string>();
   for (const r of committed) {
     if (taken.has(r.key)) r.key = `${r.key}#${r.natural}`;
     taken.add(r.key);
   }
-  const draftRows: Row[] = drafts.map((d) => {
-    const natural = `${d.field}:${d.op}`;
-    const key = taken.has(natural) ? `draft:${d.id}` : natural;
-    taken.add(key);
-    return { key, natural, field: d.field, op: d.op, values: [], draft: true, draftId: d.id };
-  });
+  // A draft keeps its own key when its first value is picked and it becomes a
+  // committed row (see `changeValues`), so the value picker is not remounted:
+  // a remount would drop the name it cached for that value and show the id.
+  const draftRows: Row[] = drafts.map((d) => ({
+    key: `draft:${d.id}`,
+    natural: `${d.field}:${d.op}`,
+    field: d.field,
+    op: d.op,
+    values: [],
+    draft: true,
+    draftId: d.id,
+  }));
   const rows: Row[] = [...committed, ...draftRows];
 
   const dropDraft = (row: Row): void => setDrafts((ds) => ds.filter((d) => d.id !== row.draftId));
@@ -127,7 +129,10 @@ export default function OperationsAdvancedFilters<F>({
 
   const changeValues = (row: Row, values: string[]): void => {
     const field = byKey.get(row.field)!;
-    if (row.draft && values.length > 0) dropDraft(row);
+    if (row.draft && values.length > 0) {
+      dropDraft(row);
+      setAliases((a) => ({ ...a, [row.natural]: row.key }));
+    }
     if (!row.draft || values.length > 0) onChange(field.write(filters, row.op, values));
   };
 

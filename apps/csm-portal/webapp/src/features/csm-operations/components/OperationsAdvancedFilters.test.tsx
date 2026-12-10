@@ -101,4 +101,15 @@ describe("OperationsAdvancedFilters", () => {
     expect(screen.getByTestId("selected")).toHaveTextContent("Acme Corp");
     expect(screen.getByTestId("selected")).not.toHaveTextContent(PROJECT_ID);
   });
+
+  it("keeps showing the name of a value picked on the second of two identical new rows", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Pick Acme Corp" })[1]);
+
+    const shown = screen.getAllByTestId("selected").map((el) => el.textContent);
+    expect(shown).toContain("Acme Corp");
+    expect(shown).not.toContain(PROJECT_ID);
+  });
 });
