@@ -19,6 +19,10 @@
 -- service request raised from a staff-only catalog item (catalog_item.csm_only,
 -- migration 0311) is created internal (caseService.CreateCase).
 --
--- Every existing row is false, so nothing that is visible today is hidden. A
--- constant default makes this a catalog-only change, with no table rewrite.
-ALTER TABLE work_item ADD COLUMN IF NOT EXISTS is_internal BOOLEAN NOT NULL DEFAULT FALSE;
+-- Only TRUE means internal. The column is nullable with no default: every
+-- existing row, and any work item this flag does not decide (an internal-only
+-- type such as a product discussion, hidden by its type in 100030), is NULL
+-- rather than a FALSE that would contradict it. Read it with IS TRUE /
+-- IS NOT TRUE (or COALESCE), never NOT is_internal, which is NULL for those
+-- rows. Adding a nullable column is a catalog-only change, with no table rewrite.
+ALTER TABLE work_item ADD COLUMN IF NOT EXISTS is_internal BOOLEAN;

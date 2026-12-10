@@ -71,7 +71,17 @@ func TestInternalWorkItemRLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateCase (service request) as CSM staff: %v", err)
 	}
-	for _, id := range []string{internalSR.ID, publicSR.ID} {
+	// A case's create does not set is_internal, so it is NULL, like every row
+	// that existed before the column: it must read as not internal everywhere.
+	unmarkedCase, err := repo.CreateCase(staff, ccmRequest("case", ccmProjectID))
+	if err != nil {
+		t.Fatalf("CreateCase (case) as CSM staff: %v", err)
+	}
+	var unmarkedIsNull bool
+	if err := scoped.QueryRow(sys, `SELECT is_internal IS NULL FROM work_item WHERE id = $1`, unmarkedCase.ID).Scan(&unmarkedIsNull); err != nil || !unmarkedIsNull {
+		t.Fatalf("unmarked case is_internal IS NULL = %v, err %v; want true", unmarkedIsNull, err)
+	}
+	for _, id := range []string{internalSR.ID, publicSR.ID, unmarkedCase.ID} {
 		if _, err := scoped.Exec(sys, `INSERT INTO comment (id, created_on, created_by, type, work_item_id, content)
 		                               VALUES (gen_random_uuid(), now(), 't', 'COMMENT', $1, 'c')`, id); err != nil {
 			t.Fatalf("seed comment: %v", err)
@@ -123,12 +133,14 @@ func TestInternalWorkItemRLS(t *testing.T) {
 			if !errors.As(err, &notFound) {
 				t.Fatalf("GetCaseByID(internal) err = %v, want NotFoundError", err)
 			}
-			if cv, err := repo.GetCaseByID(context.Background(), publicSR.ID, scope); err != nil || cv.IsInternal {
-				t.Fatalf("GetCaseByID(public) = isInternal %v, err %v; want visible, not internal", cv.IsInternal, err)
+			for _, id := range []string{publicSR.ID, unmarkedCase.ID} {
+				if cv, err := repo.GetCaseByID(context.Background(), id, scope); err != nil || cv.IsInternal {
+					t.Fatalf("GetCaseByID(%s) = isInternal %v, err %v; want visible, not internal", id, cv.IsInternal, err)
+				}
 			}
 			ids := searchIDs(t, scope)
-			if slices.Contains(ids, internalSR.ID) || !slices.Contains(ids, publicSR.ID) {
-				t.Fatalf("SearchCases ids = %v, want %s and not %s", ids, publicSR.ID, internalSR.ID)
+			if slices.Contains(ids, internalSR.ID) || !slices.Contains(ids, publicSR.ID) || !slices.Contains(ids, unmarkedCase.ID) {
+				t.Fatalf("SearchCases ids = %v, want %s and %s and not %s", ids, publicSR.ID, unmarkedCase.ID, internalSR.ID)
 			}
 			tag, err := scoped.Exec(repository.WithCallerIdentity(context.Background(), scope),
 				`UPDATE work_item SET subject = 'changed' WHERE id = $1`, internalSR.ID)
@@ -209,8 +221,8 @@ func TestInternalWorkItemRLS(t *testing.T) {
 		for _, c := range report.Cases {
 			caseIDs = append(caseIDs, c.CaseID)
 		}
-		if slices.Contains(caseIDs, internalSR.ID) || !slices.Contains(caseIDs, publicSR.ID) {
-			t.Fatalf("report cases = %v, want %s and not %s", caseIDs, publicSR.ID, internalSR.ID)
+		if slices.Contains(caseIDs, internalSR.ID) || !slices.Contains(caseIDs, publicSR.ID) || !slices.Contains(caseIDs, unmarkedCase.ID) {
+			t.Fatalf("report cases = %v, want %s and %s and not %s", caseIDs, publicSR.ID, unmarkedCase.ID, internalSR.ID)
 		}
 	})
 }

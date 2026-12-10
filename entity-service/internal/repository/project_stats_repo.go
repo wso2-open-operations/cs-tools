@@ -218,7 +218,7 @@ func (r *projectStatsRepo) TimeCardReport(ctx context.Context, projectID, from, 
 			  LEFT JOIN change_request cr ON cr.id = wi.id
 			  LEFT JOIN announcement ann ON ann.id = wi.id
 			 WHERE wi.project_id = $1::uuid
-			   AND NOT wi.is_internal
+			   AND wi.is_internal IS NOT TRUE
 			   AND tc.state = 'APPROVED'
 			   AND tc.work_date >= $2::date
 			   AND tc.work_date <= $3::date

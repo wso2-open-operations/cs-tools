@@ -19,9 +19,10 @@
 --
 -- 1. work_item_internal_hidden is RESTRICTIVE, like work_item_internal_only_types
 --    (100030): it is ANDed with the permissive policies, for every command. An
---    internal row is visible only to an internal session (app.is_internal) that
---    did not come through the customer portal's backend (app.via_customer_portal,
---    set by the service from SearchScope.ViaCustomerPortal). The portal shows
+--    internal row (is_internal IS TRUE; NULL is not internal) is visible only
+--    to an internal session (app.is_internal) that did not come through the
+--    customer portal's backend (app.via_customer_portal, set by the service
+--    from SearchScope.ViaCustomerPortal). The portal shows
 --    WSO2 staff the customer's view, so staff using it do not see the row either.
 --    A session that never sets app.via_customer_portal (csm-sync-service, jobs,
 --    migrations) is not a customer-portal one.
@@ -50,12 +51,12 @@ CREATE POLICY work_item_internal_hidden ON work_item
   AS RESTRICTIVE
   FOR ALL
   USING (
-    NOT is_internal
+    is_internal IS NOT TRUE
     OR ((SELECT current_setting('app.is_internal', true) = 'true')
         AND (SELECT COALESCE(current_setting('app.via_customer_portal', true), '') <> 'true'))
   )
   WITH CHECK (
-    NOT is_internal
+    is_internal IS NOT TRUE
     OR ((SELECT current_setting('app.is_internal', true) = 'true')
         AND (SELECT COALESCE(current_setting('app.via_customer_portal', true), '') <> 'true'))
   );

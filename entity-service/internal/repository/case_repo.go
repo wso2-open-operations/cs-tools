@@ -1843,7 +1843,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		        pw.id, pw.number, pw.type::TEXT,
 		        rc_wi.id, rc_wi.number, rc_wi.type::TEXT,
 		        conv.id, conv.subject,
-		        wi.is_internal
+		        COALESCE(wi.is_internal, false)
 		 FROM work_item wi
 		 LEFT JOIN "case" c ON c.id = wi.id
 		 `+caseLikeJoins+`
