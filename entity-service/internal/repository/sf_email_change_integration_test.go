@@ -1,0 +1,372 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package repository
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+)
+
+// Live-database tests for a contact's email change: identity resolution, the
+// new-address collision guard, the fail-closed visibility rule, registration
+// bound to the linked user, and a deactivation that must not fail open.
+// Skipped unless ENTITY_TEST_DATABASE_URL is set; migrations 0339-0342 must be
+// applied. All values are fictional.
+
+const (
+	sceAccount  = "5ce00000-0000-4000-8000-000000000001"
+	sceProject  = "5ce00000-0000-4000-8000-000000000002"
+	sceAcctSf   = "001SCEACCOUNT0001"
+	sceContact1 = "003SCECONTACT0001"
+	sceContact2 = "003SCECONTACT0002"
+	sceMember1  = "a0eSCEMEMBER00001"
+)
+
+type sceEnv struct {
+	t    *testing.T
+	pool *pgxpool.Pool
+}
+
+func newSceEnv(t *testing.T) *sceEnv {
+	t.Helper()
+	dsn := os.Getenv("ENTITY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ENTITY_TEST_DATABASE_URL is not set; skipping the live-database tests")
+	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	e := &sceEnv{t: t, pool: pool}
+	e.clean()
+	t.Cleanup(e.clean)
+	e.exec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
+	        VALUES ($1, now(), now(), 'sce', 'sce', 'SCE Account', 'SCE-ACC', $2)`, sceAccount, sceAcctSf)
+	e.exec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, account_id)
+	        VALUES ($1, now(), now(), 'sce', 'sce', 'SCEPROJ', 'SCE Project', $2)`, sceProject, sceAccount)
+	return e
+}
+
+func (e *sceEnv) exec(sql string, args ...any) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
+		e.t.Fatalf("exec %.60s: %v", sql, err)
+	}
+}
+
+func (e *sceEnv) clean() {
+	ctx := context.Background()
+	_, _ = e.pool.Exec(ctx, `DELETE FROM project_contact WHERE created_by = 'sce' OR updated_by IN ('sce', 'salesforce-sync') AND project_id = $1`, sceProject)
+	_, _ = e.pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, sceProject)
+	_, _ = e.pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, sceAccount)
+	_, _ = e.pool.Exec(ctx, `DELETE FROM "user" WHERE created_by = 'sce' OR user_name LIKE 'sce-%' OR email LIKE '%@sce.example.com' OR sf_id LIKE '003SCE%'`)
+}
+
+// user inserts an active EXTERNAL user and returns its id.
+func (e *sceEnv) user(userName, email, sfID string) string {
+	e.t.Helper()
+	var id string
+	var sf any
+	if sfID != "" {
+		sf = sfID
+	}
+	if err := e.pool.QueryRow(context.Background(), `
+		INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, sf_id)
+		VALUES (gen_random_uuid(), now(), now(), 'sce', 'sce', $1, $2, true, $3) RETURNING id::text`, userName, email, sf).Scan(&id); err != nil {
+		e.t.Fatalf("user: %v", err)
+	}
+	e.exec(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, id)
+	return id
+}
+
+// membership links a new account_contact to userID and a project_contact to it.
+func (e *sceEnv) membership(userID, userName, acSf, pcSf, pcEmail, state string) (acID, pcID string) {
+	e.t.Helper()
+	var ac, pc any
+	if acSf != "" {
+		ac = acSf
+	}
+	if pcSf != "" {
+		pc = pcSf
+	}
+	if err := e.pool.QueryRow(context.Background(), `
+		INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, user_id, account_id, sf_id)
+		VALUES (gen_random_uuid(), now(), now(), 'sce', 'sce', $1, $2, $3, $4) RETURNING id::text`, userName, userID, sceAccount, ac).Scan(&acID); err != nil {
+		e.t.Fatalf("account_contact: %v", err)
+	}
+	if err := e.pool.QueryRow(context.Background(), `
+		INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state, sf_id)
+		VALUES (gen_random_uuid(), now(), now(), 'sce', 'sce', $1, $2, $3, $4::project_contact_state_enum, $5) RETURNING id::text`,
+		pcEmail, acID, sceProject, state, pc).Scan(&pcID); err != nil {
+		e.t.Fatalf("project_contact: %v", err)
+	}
+	return acID, pcID
+}
+
+func (e *sceEnv) contactUpsert(in domain.SalesforceContactUpsert) (domain.SalesforceContactUpsertResult, error) {
+	e.t.Helper()
+	var res domain.SalesforceContactUpsertResult
+	err := sceTx(e.pool, func(tx pgx.Tx) error {
+		var err error
+		res, err = upsertContactTx(context.Background(), tx, in)
+		return err
+	})
+	return res, err
+}
+
+func sceContactIn(sfID, email string) domain.SalesforceContactUpsert {
+	return domain.SalesforceContactUpsert{ContactSfID: sfID, Email: email, Name: "Jane Doe", AccountID: sceAccount, AccountSfID: sceAcctSf}
+}
+
+func (e *sceEnv) str(sql string, args ...any) string {
+	e.t.Helper()
+	var s *string
+	if err := e.pool.QueryRow(context.Background(), sql, args...).Scan(&s); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		e.t.Fatalf("query %.60s: %v", sql, err)
+	}
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func (e *sceEnv) count(sql string, args ...any) int {
+	e.t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		e.t.Fatalf("count: %v", err)
+	}
+	return n
+}
+
+// The incident: an address edit used to rewrite "user".email but leave the
+// account_contact link and user_name behind; a later contact for the new
+// address then collided with the old user_name and created a duplicate.
+func TestContactEmailChangeKeepsOneUserAndTheLink(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-jane@sce.example.com", "jane.doe@sce.example.com", sceContact1)
+	acID, _ := e.membership(uid, "sce-jane@sce.example.com", sceContact1, sceMember1, "jane.doe@sce.example.com", "REGISTERED")
+
+	res, err := e.contactUpsert(sceContactIn(sceContact1, "jane.roe@sce.example.com"))
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if res.UserID != uid || !res.EmailChanged || res.PreviousEmail != "jane.doe@sce.example.com" || res.CreatedUser {
+		t.Fatalf("result = %+v", res)
+	}
+	if got := e.str(`SELECT email FROM "user" WHERE id = $1`, uid); got != "jane.roe@sce.example.com" {
+		t.Errorf("email = %q", got)
+	}
+	if got := e.str(`SELECT user_name FROM "user" WHERE id = $1`, uid); got != "sce-jane@sce.example.com" {
+		t.Errorf("user_name must not change, got %q", got)
+	}
+	if res.AccountContactID != acID || e.str(`SELECT user_id::text FROM account_contact WHERE id = $1`, acID) != uid {
+		t.Errorf("the account_contact must stay linked to the same user")
+	}
+	if n := e.count(`SELECT count(*) FROM "user" WHERE created_by = 'sce' OR sf_id = $1`, sceContact1); n != 1 {
+		t.Errorf("users = %d, want 1", n)
+	}
+	// The old address no longer resolves, the new one does, at once.
+	ar := &accessRepo{db: e.pool}
+	if us, _ := ar.UsersByEmail(context.Background(), "jane.doe@sce.example.com"); len(us) != 0 {
+		t.Errorf("old address still resolves: %d", len(us))
+	}
+	if us, _ := ar.UsersByEmail(context.Background(), "jane.roe@sce.example.com"); len(us) != 1 {
+		t.Errorf("new address does not resolve: %d", len(us))
+	}
+}
+
+// A legacy user with no sf_id is found through the contact's account_contact,
+// not duplicated; a replaced contact (new sf_id, same address) reuses the user.
+func TestContactResolvesLegacyUserAndReplacedContact(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-legacy@sce.example.com", "legacy@sce.example.com", "")
+	e.membership(uid, "sce-legacy@sce.example.com", sceContact1, "", "legacy@sce.example.com", "REGISTERED")
+
+	res, err := e.contactUpsert(sceContactIn(sceContact1, "legacy.new@sce.example.com"))
+	if err != nil || res.UserID != uid || res.CreatedUser || !res.EmailChanged {
+		t.Fatalf("legacy via account_contact: res = %+v err = %v", res, err)
+	}
+	res, err = e.contactUpsert(sceContactIn(sceContact2, "legacy.new@sce.example.com"))
+	if err != nil || res.UserID != uid || res.CreatedUser || res.EmailChanged {
+		t.Fatalf("replaced contact: res = %+v err = %v", res, err)
+	}
+}
+
+// A new user whose address is already some other user's user_name gets an
+// id-shaped user_name instead of colliding.
+func TestNewUserNameNeverCollides(t *testing.T) {
+	e := newSceEnv(t)
+	other := e.user("held@sce.example.com", "other@sce.example.com", "003SCEOTHER0001")
+	res, err := e.contactUpsert(sceContactIn(sceContact1, "held@sce.example.com"))
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if res.UserID == other || !res.CreatedUser {
+		t.Fatalf("a user whose user_name is only text must not be taken over when it has another sf_id/email: %+v", res)
+	}
+	if got := e.str(`SELECT user_name FROM "user" WHERE id = $1`, res.UserID); !strings.HasPrefix(got, "user:") {
+		t.Errorf("user_name = %q", got)
+	}
+}
+
+// An address held by any other user, active or not, is refused with ids only.
+func TestEmailChangeOntoAnotherUsersAddressIsRefused(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-a@sce.example.com", "a@sce.example.com", sceContact1)
+	e.membership(uid, "sce-a@sce.example.com", sceContact1, "", "a@sce.example.com", "REGISTERED")
+	holder := e.user("sce-b@sce.example.com", "b@sce.example.com", "")
+	e.exec(`UPDATE "user" SET is_active = false WHERE id = $1`, holder)
+
+	_, err := e.contactUpsert(sceContactIn(sceContact1, "B@sce.example.com"))
+	var ce *apierror.ConflictError
+	if !errors.As(err, &ce) {
+		t.Fatalf("err = %v, want ConflictError", err)
+	}
+	if !strings.Contains(ce.Msg, uid) || !strings.Contains(ce.Msg, holder) || strings.Contains(ce.Msg, "@") {
+		t.Errorf("message must name both ids and no address: %q", ce.Msg)
+	}
+	if got := e.str(`SELECT email FROM "user" WHERE id = $1`, uid); got != "a@sce.example.com" {
+		t.Errorf("email changed despite the refusal: %q", got)
+	}
+}
+
+// Visibility: the membership's address alone grants nothing.
+func TestVisibilityRequiresTheLinkedUserToHoldTheAddress(t *testing.T) {
+	e := newSceEnv(t)
+	ar := &accessRepo{db: e.pool}
+	ctx := context.Background()
+
+	// Linked to a user with another address: no grant.
+	linked := e.user("sce-c@sce.example.com", "c.new@sce.example.com", "")
+	e.membership(linked, "sce-c@sce.example.com", "", "", "c.old@sce.example.com", "REGISTERED")
+	// Someone else (two users share an address) holds the membership's address.
+	e.user("sce-d1@sce.example.com", "c.old@sce.example.com", "")
+	e.user("sce-d2@sce.example.com", "c.old@sce.example.com", "")
+	if ids, err := ar.RegisteredProjectIDs(ctx, "c.old@sce.example.com"); err != nil || len(ids) != 0 {
+		t.Fatalf("ids = %v err = %v, want none", ids, err)
+	}
+
+	// No linked user at all: fails closed.
+	e.exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
+	        VALUES ('5ce00000-0000-4000-8000-0000000000a1', now(), now(), 'sce', 'sce', 'no-such-user', $1)`, sceAccount)
+	e.exec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
+	        VALUES (gen_random_uuid(), now(), now(), 'sce', 'sce', 'e@sce.example.com', '5ce00000-0000-4000-8000-0000000000a1', $1, 'REGISTERED')`, sceProject)
+	e.user("sce-e@sce.example.com", "e@sce.example.com", "")
+	if ids, _ := ar.RegisteredProjectIDs(ctx, "e@sce.example.com"); len(ids) != 0 {
+		t.Errorf("an unlinked membership granted %v", ids)
+	}
+
+	// Matching link: granted, and the RLS id list agrees.
+	good := e.user("sce-f@sce.example.com", "f@sce.example.com", "")
+	e.membership(good, "sce-f@sce.example.com", "", "", "f@sce.example.com", "REGISTERED")
+	if ids, _ := ar.RegisteredProjectIDs(ctx, "f@sce.example.com"); len(ids) != 1 || ids[0] != sceProject {
+		t.Errorf("ids = %v, want the project", ids)
+	}
+	var list string
+	tx, _ := e.pool.Begin(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, setViewerProjectIDsSQL, "f@sce.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.QueryRow(ctx, `SELECT current_setting('app.viewer_project_ids', true)`).Scan(&list)
+	if !strings.Contains(list, sceProject) {
+		t.Errorf("viewer_project_ids = %q", list)
+	}
+	if _, err := tx.Exec(ctx, setViewerProjectIDsSQL, "c.old@sce.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.QueryRow(ctx, `SELECT current_setting('app.viewer_project_ids', true)`).Scan(&list)
+	if strings.Contains(list, sceProject) {
+		t.Errorf("stale address granted via RLS list: %q", list)
+	}
+}
+
+// Registration is bound to the linked user.
+func TestRegistrationIsBoundToTheLinkedUser(t *testing.T) {
+	e := newSceEnv(t)
+	rr := &registrationRepo{db: e.pool}
+	ctx := context.Background()
+	linked := e.user("sce-g@sce.example.com", "g.new@sce.example.com", "")
+	e.membership(linked, "sce-g@sce.example.com", "003SCEG00000001", "a0eSCEG00000001", "g.old@sce.example.com", "INVITED")
+	e.user("sce-h@sce.example.com", "g.old@sce.example.com", "")
+	got, err := rr.InvitedMembershipsByEmail(ctx, "g.old@sce.example.com")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("a different person at the old address got %v (err %v)", got, err)
+	}
+	ok := e.user("sce-i@sce.example.com", "i@sce.example.com", "")
+	e.membership(ok, "sce-i@sce.example.com", "003SCEI00000001", "a0eSCEI00000001", "i@sce.example.com", "INVITED")
+	if got, err := rr.InvitedMembershipsByEmail(ctx, "i@sce.example.com"); err != nil || len(got) != 1 {
+		t.Fatalf("the linked person got %v (err %v)", got, err)
+	}
+}
+
+// A DEACTIVATED membership still applies when its user cannot be resolved.
+func TestDeactivationAppliesWhenUserResolutionIsAmbiguous(t *testing.T) {
+	e := newSceEnv(t)
+	u1 := e.user("sce-j1@sce.example.com", "j@sce.example.com", "")
+	e.user("sce-j2@sce.example.com", "j@sce.example.com", "")
+	_, pcID := e.membership(u1, "sce-j1@sce.example.com", "", sceMember1, "j@sce.example.com", "REGISTERED")
+
+	in := domain.SalesforceMembershipUpsert{
+		MembershipSfID: sceMember1, ContactSfID: sceContact1, State: domain.MembershipStateDeactivated,
+		Email: "j@sce.example.com", ContactEmail: "j@sce.example.com", ProjectKey: "SCEPROJ", ContactAccountSfID: sceAcctSf,
+	}
+	err := sceTx(e.pool, func(tx pgx.Tx) error {
+		_, err := upsertMembershipTx(context.Background(), tx, in)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("deactivation must not fail: %v", err)
+	}
+	if got := e.str(`SELECT state::text FROM project_contact WHERE id = $1`, pcID); got != "DEACTIVATED" {
+		t.Errorf("state = %q", got)
+	}
+	// The same ambiguity on a live state is still refused.
+	in.State = domain.MembershipStateRegistered
+	err = sceTx(e.pool, func(tx pgx.Tx) error {
+		_, err := upsertMembershipTx(context.Background(), tx, in)
+		return err
+	})
+	var ce *apierror.ConflictError
+	if !errors.As(err, &ce) {
+		t.Errorf("err = %v, want ConflictError", err)
+	}
+}
+
+// sceTx runs fn in one transaction, committing when it returns nil.
+func sceTx(pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

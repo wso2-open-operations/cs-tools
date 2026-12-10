@@ -58,6 +58,7 @@ func seedConversationCreateFixture(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, ccProjectID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account_contact WHERE id = $1`, ccContactID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, ccAccountID)
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, ccContactID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -72,8 +73,7 @@ func seedConversationCreateFixture(t *testing.T, pool *pgxpool.Pool) {
 
 	mustExec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'CC Test Account', 'CC-ACC-1', 'sf-cc-acc-1')`, ccAccountID, now)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'CC Test Contact', $3)`, ccContactID, now, ccAccountID)
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, ccContactID, ccAccountID, ccMember, now)
 	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'CCTEST', 'sf-cctest', $3)`, ccProjectID, now, ccAccountID)
 	mustExec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)

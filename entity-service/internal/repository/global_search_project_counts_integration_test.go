@@ -145,9 +145,12 @@ func seedProjectActivity(t *testing.T, pool *pgxpool.Pool) {
 	for _, u := range []struct{ id, email string }{{plcUserDesig, plcEmailDesig}, {plcUserUndesig, plcEmailUndesig}, {plcUserOther, plcEmailOther}} {
 		exec(`INSERT INTO "user" (id, created_on, updated_on, user_name, email, is_active)
 		      VALUES ($1, $2, $2, $3, $4, true)`, u.id, now, "plc-"+u.email, u.email)
+		// user_type is recomputed from roles on insert; a membership grants only an EXTERNAL user.
+		exec(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, u.id)
 	}
 	exec(`INSERT INTO "user" (id, created_on, updated_on, user_name, email, is_active)
 	      VALUES ($1, $2, $2, $3, $4, true)`, plcUserPartner, now, "plc-"+plcEmailPartner, plcEmailPartner)
+	exec(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, plcUserPartner)
 	for i := 1; i <= plcExtraProjects; i++ {
 		exec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, account_id)
 		      VALUES ($1, $2, $2, $3, $3, $4, $5, $6, $7)`, plcExtraProject(i), now, plcCreatedBy,
@@ -157,19 +160,19 @@ func seedProjectActivity(t *testing.T, pool *pgxpool.Pool) {
 	for i := 1; i <= plcExtraProjects; i++ {
 		partnerProjects = append(partnerProjects, plcExtraProject(i))
 	}
-	exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-	      VALUES ($1, $2, $2, $3, $3, $4, $5)`, plcContactPartn, now, plcCreatedBy, "plc-contact-"+plcEmailPartner, plcAccount)
+	exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+	      VALUES ($1, $2, $2, $3, $3, $4, $5, $6)`, plcContactPartn, now, plcCreatedBy, "plc-contact-"+plcEmailPartner, plcAccount, plcUserPartner)
 	for _, pr := range partnerProjects {
 		exec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
 		      VALUES (gen_random_uuid(), $1, $1, $2, $2, $3, $4, $5, 'REGISTERED')`, now, plcCreatedBy, plcEmailPartner, plcContactPartn, pr)
 	}
-	for _, c := range []struct{ contact, email, project string }{
-		{plcContactDesig, plcEmailDesig, plcProjectMain},
-		{plcContactUndes, plcEmailUndesig, plcProjectMain},
-		{plcContactOther, plcEmailOther, plcProjectOther},
+	for _, c := range []struct{ contact, email, project, user string }{
+		{plcContactDesig, plcEmailDesig, plcProjectMain, plcUserDesig},
+		{plcContactUndes, plcEmailUndesig, plcProjectMain, plcUserUndesig},
+		{plcContactOther, plcEmailOther, plcProjectOther, plcUserOther},
 	} {
-		exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		      VALUES ($1, $2, $2, $3, $3, $4, $5)`, c.contact, now, plcCreatedBy, "plc-contact-"+c.email, plcAccount)
+		exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+		      VALUES ($1, $2, $2, $3, $3, $4, $5, $6)`, c.contact, now, plcCreatedBy, "plc-contact-"+c.email, plcAccount, c.user)
 		exec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
 		      VALUES (gen_random_uuid(), $1, $1, $2, $2, $3, $4, $5, 'REGISTERED')`, now, plcCreatedBy, c.email, c.contact, c.project)
 	}

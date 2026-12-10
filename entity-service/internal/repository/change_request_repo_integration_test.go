@@ -2726,11 +2726,36 @@ func seedProjectContactWithRole(t *testing.T, pool *pgxpool.Pool, projectID, ema
 		t.Fatalf("seed project_group_role: %v", err)
 	}
 
+	// A membership grants access only through its own account_contact linked
+	// to an active EXTERNAL user holding the same email: give each contact both.
+	userName := "cr-cf-user-" + strings.ToLower(email)
+	var userID, accountContactID string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, name, first_name, last_name, email, is_active, is_system_user)
+		 VALUES (gen_random_uuid(), now(), now(), 'cr-customer-flag-test', 'cr-customer-flag-test', $1, 'Flag Contact', 'Flag', 'Contact', $2, true, false)
+		 ON CONFLICT (user_name) DO UPDATE SET email = EXCLUDED.email
+		 RETURNING id::text`, userName, email).Scan(&userID); err != nil {
+		t.Fatalf("seed user %s: %v", email, err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, userID); err != nil {
+		t.Fatalf("type user %s EXTERNAL: %v", email, err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+		 VALUES (gen_random_uuid(), now(), now(), 'cr-customer-flag-test', 'cr-customer-flag-test', $1, $2, $3)
+		 RETURNING id::text`, userName, crCustomerFlagAccountID, userID).Scan(&accountContactID); err != nil {
+		t.Fatalf("seed account_contact %s: %v", email, err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM account_contact WHERE id = $1`, accountContactID)
+	})
+
 	var contactID string
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
 		 VALUES (gen_random_uuid(), now(), now(), 'cr-customer-flag-test', 'cr-customer-flag-test', $1, $2, $3, $4::project_contact_state_enum)
-		 RETURNING id::text`, email, crCustomerFlagAccountContactID, projectID, state).Scan(&contactID); err != nil {
+		 RETURNING id::text`, email, accountContactID, projectID, state).Scan(&contactID); err != nil {
 		t.Fatalf("seed project_contact %s: %v", email, err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM project_contact WHERE id = $1`, contactID) })

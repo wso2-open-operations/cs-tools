@@ -42,6 +42,19 @@ type fakeContactRepo struct {
 	deactivateErr    error
 	// deactivateAffected is the users the DELETED path reports deactivating.
 	deactivateAffected []domain.AffectedUser
+	// emailChanged / previousEmail make the upsert report a replaced address.
+	emailChanged  bool
+	previousEmail string
+	// leftWithEmail is what CountLiveMembershipsWithEmail answers; countCalls
+	// records the address it was asked about.
+	leftWithEmail int64
+	countErr      error
+	countCalls    []string
+}
+
+func (f *fakeContactRepo) CountLiveMembershipsWithEmail(_ context.Context, _, _, email string) (int64, error) {
+	f.countCalls = append(f.countCalls, email)
+	return f.leftWithEmail, f.countErr
 }
 
 func (f *fakeContactRepo) Upsert(_ context.Context, in domain.SalesforceContactUpsert, state domain.UpsertSalesforceIngestStateRequest) (domain.SalesforceContactUpsertResult, error) {
@@ -50,7 +63,10 @@ func (f *fakeContactRepo) Upsert(_ context.Context, in domain.SalesforceContactU
 	if f.upsertErr != nil {
 		return domain.SalesforceContactUpsertResult{}, f.upsertErr
 	}
-	return domain.SalesforceContactUpsertResult{UserID: "user-1", AccountContactID: "ac-1", CreatedUser: true, CreatedAccountContact: true}, nil
+	return domain.SalesforceContactUpsertResult{
+		UserID: "user-1", AccountContactID: "ac-1", CreatedUser: true, CreatedAccountContact: true,
+		EmailChanged: f.emailChanged, PreviousEmail: f.previousEmail,
+	}, nil
 }
 
 func (f *fakeContactRepo) DeactivateBySfID(_ context.Context, id string, state domain.UpsertSalesforceIngestStateRequest) (bool, []domain.AffectedUser, error) {
