@@ -110,6 +110,9 @@ failure class turns up during review that isn't on this list, add it here in the
       guarded by `to_regprocedure(...)` so it still runs where the audit log is not installed; an exclusion can go
       before the `CREATE TABLE`, which keeps the new-table warning quiet (0323's MAU tables were first created
       without either, and the warning only showed when the migration was applied by hand).
+- [ ] Registering a table for the audit log masks its free-text columns (notes, reasons, comments) unless there is a
+      stated reason to log their text: they can hold personal data, and the log cannot be corrected or erased row by row
+      (0325 masks `wso2_cloud_request.reason` and `remark`; the upgrade form had been asking for a customer's email).
 - [ ] A SQL function that deletes data on a schedule (`audit_delete_expired_partitions`) refuses an argument that would
       delete everything (a retention of 0 or less put the cutoff in the future), and a test pins its boundary
       (a partition ending exactly at the cutoff goes, the next one stays).

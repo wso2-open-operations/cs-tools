@@ -234,7 +234,7 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 | `0300` | `deployed_product`, `deployment`, `deployment_attachment`, `product`, `product_version`, `product_vulnerability`, `project_group`, `project_group_role`, `project_role`, `project_type` |
 | `0301`, `0302` | `case_escalation_notification_list`; `team`, `team_member` |
 | `0303` | `sf_invoice`, `sf_opportunity`, `sf_opportunity_link`, `sf_opportunity_product` (`sync_time_stamp` and `updated_on` left out), `sla_policy`, `plg_note_revision` |
-| `0325` | `wso2_cloud_request` (`apply_claimed_by` and `apply_claimed_until` left out: they only guard a double approval and are set and cleared on every attempt). Its writes go through a plain pool, so the service names the person with `repository.WithAuditActor` and the repository sets `app.audit_actor` in each write's transaction (`writeAsActor`) |
+| `0325` | `wso2_cloud_request` (`apply_claimed_by` and `apply_claimed_until` left out: they only guard a double approval and are set and cleared on every attempt; `reason` and `remark` masked: free text that can hold personal data, which the log cannot erase). Its writes go through a plain pool, so the service names the person with `repository.WithAuditActor` and the repository sets `app.audit_actor` in each write's transaction (`writeAsActor`) |
 
 Other tables are added in their own migration when wanted. The Salesforce ingest writes the `sf_*` tables, so a bulk run pays the audit cost per row, and its rows name the ingest's database role. A column added to an audited table later is recorded with no change. Exclusions, masks and the binary-column rule are fixed by column name at registration: a `bytea` column added later is recorded, and renaming an excluded or masked column starts recording it, so call `register_audit` again after either.
 
@@ -13769,7 +13769,11 @@ warning stays quiet): the rows are counts the job recomputes, not anyone's edits
 **Audited (migration 0325).** Every change to a request, and a cancellation (which deletes the row), is in the
 field-level audit log under the person who made it: each write method of the service passes the caller's email to
 `repository.WithAuditActor`, and the repository's `writeAsActor` sets `app.audit_actor` in the write's own transaction.
-The claim columns are left out. A new write must do the same, or its change is logged under the database role.
+The claim columns are left out, and the two free-text columns (`reason`, the note; `remark`, the approver's comment)
+are masked: logged as changed, by whom and when, with the value `[hidden]`, because free text can hold personal data
+and the audit log cannot be corrected or erased row by row. Both stay on the row (decided requests are never deleted),
+so only a cancelled request's note is lost. A new write must name the person too, or its change is logged under the
+database role.
 
 `wso2_cloud_request` (migration 0311) stores the CSM portal's WSO2 Cloud tab requests; the CSM backend applies an
 approved change in WSO2 Cloud. An `upgrade_organization` request now carries `upgradeKind` (required on create):

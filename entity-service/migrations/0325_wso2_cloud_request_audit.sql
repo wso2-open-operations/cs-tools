@@ -25,12 +25,19 @@
 -- Left out: apply_claimed_by and apply_claimed_until, which only guard against a double approval and are set and
 -- cleared on every approval attempt. Key: the primary key (id).
 --
+-- Masked (logged as changed, by whom and when, the value shown as [hidden]): reason and remark, the free-text note
+-- and the approver's comment. Free text can hold personal data (the upgrade form once suggested a customer's email),
+-- and the audit log cannot be corrected or erased row by row, only dropped month by month after the retention
+-- period, so personal data must not be copied into it. Little is lost: reason is written once and reaches the log
+-- only when a request is cancelled; remark is set once on a decision and decided requests are never deleted, so it
+-- stays on the row.
+--
 -- Skipped where the audit log is not installed. Re-runnable: register_audit replaces its own registration and
 -- trigger.
 DO $$
 BEGIN
     IF to_regprocedure('register_audit(text, text, text[], text[], text[])') IS NOT NULL THEN
         PERFORM register_audit(current_schema(), 'wso2_cloud_request', NULL,
-            ARRAY['apply_claimed_by', 'apply_claimed_until'], '{}');
+            ARRAY['apply_claimed_by', 'apply_claimed_until'], ARRAY['reason', 'remark']);
     END IF;
 END $$;
