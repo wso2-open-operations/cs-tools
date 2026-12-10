@@ -26,6 +26,7 @@ import type {
   IncidentCreatePayloadDto,
   IncidentCreateResponseDto,
   IncidentDetailDto,
+  IncidentPatchPayloadDto,
   IncidentSearchPayloadDto,
   IncidentSearchResponseDto,
 } from "@src/types";
@@ -77,6 +78,17 @@ const createIncident = async (payload: IncidentCreatePayloadDto): Promise<Incide
   return data;
 };
 
+const patchIncident = async (id: string, payload: IncidentPatchPayloadDto): Promise<void> => {
+  await apiClient.patch(INCIDENT_ENDPOINT(id), payload);
+};
+
+// Resolves an incident number (e.g. INC0012345, as a notification may name it) to the UUID the
+// detail route needs. The search's `number` filter is an exact match.
+const findIncidentIdByNumber = async (number: string): Promise<string | null> => {
+  const { items } = await searchIncidents({ filters: { number }, pagination: { limit: 1 } });
+  return items[0]?.id ?? null;
+};
+
 const INCIDENT_PAGE_LIMIT = 20;
 
 export const incidents = {
@@ -108,4 +120,8 @@ export const incidents = {
     }),
 
   create: createIncident,
+
+  patch: patchIncident,
+
+  findIdByNumber: findIncidentIdByNumber,
 };

@@ -240,6 +240,18 @@ func (c *Client) UpdateIncident(ctx context.Context, id string, body []byte) ([]
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/incidents/%s", url.PathEscape(id)), body)
 }
 
+// GetIncident calls GET /incidents/{id} on the entity service, id being the incident UUID.
+// Response is returned as raw JSON.
+func (c *Client) GetIncident(ctx context.Context, id string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/incidents/%s", url.PathEscape(id)), nil)
+}
+
+// SearchUsers calls POST /users/search on the entity service, e.g. to resolve emails or user
+// UUIDs to platform users. Response is returned as raw JSON.
+func (c *Client) SearchUsers(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/users/search", body)
+}
+
 // SearchITServices calls POST /services/search on the entity service. This
 // targets a ServiceNow-backed operation with the same M2M-fallback
 // mechanism as CreateIncident/SearchIncidents above: when no end-user

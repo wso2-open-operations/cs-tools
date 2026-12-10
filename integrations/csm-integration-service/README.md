@@ -280,6 +280,7 @@ The authoritative contract is `openapi.yaml`; the CSM Cloud Status API's,
 | Projects | `GET /projects/{id}`, `POST /projects/search`, `POST /projects/{id}/contacts/search`, `PATCH /projects/{id}` (always 401, see above) |
 | Cases | `POST /cases/search`, `PATCH /cases/{id}`, `POST /cases/{id}/comments`, `POST /cases/{id}/tags` |
 | Incidents | `POST /incidents`, `PATCH /incidents/{id}`, `POST /incidents/search`, `POST /services/search` (IT service search) |
+| Super App incident acknowledgement | `GET /superapp/incidents/{id}`, `POST /superapp/incidents/{id}/acknowledge` (the Super App backend's `sre-acknowledge` action; `{id}` is an incident UUID or number) |
 | Alert mappings | `POST /alert-incident-mappings`, `POST /alert-incident-mappings/lookup` |
 | Commercial | `GET /opportunities/{id}`, `POST /opportunities/search`, `GET /invoices/{id}`, `POST /invoices/search`, `POST /project-opportunity-links/search` (no by-id fetch upstream) |
 | Vulnerabilities | `POST /vulnerabilities/sync` (full replace: submit the complete current set every call, not a delta) |

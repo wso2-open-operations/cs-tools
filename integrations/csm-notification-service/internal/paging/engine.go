@@ -190,6 +190,9 @@ type Engine struct {
 	// emails sends the rung email (rung_email.go); nil leaves cre.email off.
 	emails       emailSender
 	emailSending RungEmailSending
+	// pushes sends the SRE rung push (rung_push.go); nil leaves it off.
+	pushes      pushSender
+	pushSending RungPushSending
 	// clock is time.Now unless a test substitutes one; the staleness check
 	// in start is the only thing that reads it, and it has to be testable
 	// against a trigger that is genuinely old.
@@ -1046,9 +1049,9 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 
 	resolver := e.resolver
 	var recorded *recordingResolver
-	if e.rungEmailsOn(t) {
-		// The rung emails reach the people the calls' rungs resolve to, so
-		// keep them as BuildPlan asks rather than asking twice.
+	if e.rungEmailsOn(t) || e.rungPushesOn(t) {
+		// The rung emails and pushes reach the people the calls' rungs
+		// resolve to, so keep them as BuildPlan asks rather than asking twice.
 		recorded = &recordingResolver{Resolver: e.resolver, got: map[Level][]Recipient{}}
 		resolver = recorded
 	}
@@ -1063,8 +1066,14 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 	// recipients actually came from.
 	t = plan.Trigger
 	if recorded != nil {
-		// Before applySafety: holding the calls must not hold the emails.
-		e.planEmails(ctx, &plan, recorded.got)
+		// Before applySafety: holding the calls must not hold the emails or
+		// the pushes.
+		if e.rungEmailsOn(t) {
+			e.planEmails(ctx, &plan, recorded.got)
+		}
+		if e.rungPushesOn(t) {
+			e.planPushes(ctx, &plan, recorded.got)
+		}
 	}
 	e.applySafety(ctx, &plan)
 	for _, issue := range plan.Issues {
@@ -1076,9 +1085,9 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 			"incidentId", t.IncidentID, "rule", t.Routing.Rule(),
 			"level", issue.Level.String(), "reason", issue.Reason)
 	}
-	// A plan with rung emails still has something to deliver when it has no
-	// calls; only a plan with neither ends here.
-	if len(plan.Calls) == 0 && len(plan.Emails) == 0 {
+	// A plan with rung emails or pushes still has something to deliver when
+	// it has no calls; only a plan with none of them ends here.
+	if len(plan.Calls) == 0 && len(plan.Emails) == 0 && len(plan.Pushes) == 0 {
 		// Nothing to deliver, and nobody was told: this ends the incident's
 		// paging, so it is announced, never swallowed. A held plan (the lead
 		// pool is not verified, see Safety.CallWithoutVerifiedLeads) is
@@ -1129,6 +1138,9 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 	st := LadderState{Plan: plan, Placed: make([]bool, len(plan.Calls))}
 	if len(plan.Emails) > 0 {
 		st.EmailSent = make([]bool, len(plan.Emails))
+	}
+	if len(plan.Pushes) > 0 {
+		st.PushSent = make([]bool, len(plan.Pushes))
 	}
 	if replace {
 		// A replay of the elevation this ladder was built from -- a redelivery, or
@@ -1202,12 +1214,13 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 	if err != nil {
 		return err
 	}
-	if seeded != len(plan.Calls)+len(plan.Emails) {
+	if seeded != len(plan.Calls)+len(plan.Emails)+len(plan.Pushes) {
 		// A ladder written moments ago has nothing placed and nothing failed,
 		// so this cannot happen. If it ever does, the ladder is short of calls
 		// and somebody needs to know which incident.
 		slog.WarnContext(ctx, "escalation: ladder scheduled with fewer wakes than calls",
-			"incidentId", t.IncidentID, "seeded", seeded, "calls", len(plan.Calls), "emails", len(plan.Emails))
+			"incidentId", t.IncidentID, "seeded", seeded, "calls", len(plan.Calls), "emails", len(plan.Emails),
+			"pushes", len(plan.Pushes))
 	}
 	// One line that answers "which ladder, and by which path" without anyone
 	// re-deriving section 5.0's table from four fields by hand. levels is the
@@ -1221,6 +1234,7 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 		"abtEligible", t.Routing.ABTEligibility(),
 		"ladder", ladderName(t.Routing.Ladder),
 		"levels", plan.LevelsClimbed(), "calls", len(plan.Calls), "emails", len(plan.Emails),
+		"pushes", len(plan.Pushes),
 		"lastCallAt", plan.lastScheduled().Format(time.RFC3339))
 	return nil
 }
@@ -1378,6 +1392,15 @@ func (e *Engine) seedPendingWakes(ctx context.Context, incidentID string, st Lad
 		}
 		if err := e.store.AddWake(ctx, emailWakeMember(incidentID, i), email.At); err != nil {
 			return seeded, fmt.Errorf("escalation: schedule email %d for %s: %w", i, incidentID, err)
+		}
+		seeded++
+	}
+	for i, push := range st.Plan.Pushes {
+		if st.pushDone(i) {
+			continue
+		}
+		if err := e.store.AddWake(ctx, pushWakeMember(incidentID, i), push.At); err != nil {
+			return seeded, fmt.Errorf("escalation: schedule push %d for %s: %w", i, incidentID, err)
 		}
 		seeded++
 	}
@@ -1570,6 +1593,9 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 	}
 	if ladderKey, isEmail := strings.CutSuffix(incidentID, emailWakeTag); isEmail {
 		return e.processDueEmail(ctx, ladderKey, index, member)
+	}
+	if ladderKey, isPush := strings.CutSuffix(incidentID, pushWakeTag); isPush {
+		return e.processDuePush(ctx, ladderKey, index, member)
 	}
 
 	st, found, err := e.store.Get(ctx, incidentID)
@@ -1907,7 +1933,7 @@ func (e *Engine) RunTicker(ctx context.Context, interval time.Duration) {
 }
 
 // pendingMembers lists the wake members for calls that have not been placed,
-// or still owe their card, and rung emails that have not been sent.
+// or still owe their card, and rung emails and pushes that have not been sent.
 func pendingMembers(incidentID string, st LadderState) []string {
 	var out []string
 	for i := range st.Placed {
@@ -1918,6 +1944,11 @@ func pendingMembers(incidentID string, st LadderState) []string {
 	for i := range st.Plan.Emails {
 		if !st.emailDone(i) {
 			out = append(out, emailWakeMember(incidentID, i))
+		}
+	}
+	for i := range st.Plan.Pushes {
+		if !st.pushDone(i) {
+			out = append(out, pushWakeMember(incidentID, i))
 		}
 	}
 	return out
