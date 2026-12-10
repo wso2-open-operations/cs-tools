@@ -379,6 +379,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var mttrReportHandler *handler.MTTRReportHandler
 	var runbookHandler *handler.RunbookHandler
 	var portalBannerHandler *handler.PortalBannerHandler
+	var approvalRequestHandler *handler.ApprovalRequestHandler
 	var productCatalogHandler *handler.ProductCatalogHandler
 	var productRegressionReportHandler *handler.ProductRegressionReportHandler
 	var eolProductUsageReportHandler *handler.EolProductUsageReportHandler
@@ -985,8 +986,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 	caseHandler := handler.NewCaseHandler(activeCaseSvc, cfg.M2MClientIDs)
 	if db != nil {
+		approvalRequestRepo := repository.NewApprovalRequestRepository(db)
 		announcementRequestHandler = handler.NewAnnouncementRequestHandler(
-			service.NewAnnouncementRequestService(repository.NewAnnouncementRequestRepository(db), activeCaseSvc, accessSvc),
+			service.WithAnnouncementApprovals(
+				service.NewAnnouncementRequestService(repository.NewAnnouncementRequestRepository(db), activeCaseSvc, accessSvc),
+				approvalRequestRepo, eventPublisher),
+		)
+		// Approval requests for banners and announcements. Who may approve is
+		// csm-portal-backend's check; the second-person rule is enforced here.
+		approvalRequestHandler = handler.NewApprovalRequestHandler(
+			service.NewApprovalRequestService(approvalRequestRepo, accessSvc, cfg.CSMPortalBackendClientID, eventPublisher),
 		)
 		scheduleSvc := service.WithScheduleAdminRoles(service.NewScheduleService(repository.NewScheduleRepository(db), accessSvc), cfg.AuthAdminRoles)
 		scheduleHandler = handler.NewScheduleHandler(scheduleSvc)
@@ -1320,7 +1329,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		runbookRepo = repository.NewRunbookRepository(db)
 		runbookHandler = handler.NewRunbookHandler(service.NewRunbookService(runbookRepo))
 		portalBannerHandler = handler.NewPortalBannerHandler(
-			service.NewPortalBannerService(repository.NewPortalBannerRepository(db), accessSvc, cfg.CSMPortalBackendClientID),
+			service.WithBannerApprovals(
+				service.NewPortalBannerService(repository.NewPortalBannerRepository(db), accessSvc, cfg.CSMPortalBackendClientID),
+				repository.NewApprovalRequestRepository(db)),
 		)
 		// Product catalogue routes of the products API. Writes are accepted
 		// only from csm-portal-backend (CSM_PORTAL_BACKEND_CLIENT_ID), whose
@@ -1789,6 +1800,17 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("GET /portal-banners/manage", portalBannerHandler.ListAdminBanners)
 		mux.HandleFunc("POST /portal-banners", portalBannerHandler.CreateBanner)
 		mux.HandleFunc("PUT /portal-banners/{id}", portalBannerHandler.UpdateBanner)
+	}
+	if approvalRequestHandler != nil {
+		// Requests to approve a banner or an announcement before it goes out.
+		// Only the CSM portal backend acting for a signed-in person is accepted;
+		// the approver-or-admin check is that backend's route gate.
+		mux.HandleFunc("POST /approval-requests", approvalRequestHandler.CreateApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/search", approvalRequestHandler.SearchApprovalRequests)
+		mux.HandleFunc("GET /approval-requests/{id}", approvalRequestHandler.GetApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/approve", approvalRequestHandler.ApproveApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/reject", approvalRequestHandler.RejectApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/cancel", approvalRequestHandler.CancelApprovalRequest)
 	}
 	if caseAlertSettingsHandler != nil {
 		// Case Alerts settings: chat rooms, group routes and the other ladder

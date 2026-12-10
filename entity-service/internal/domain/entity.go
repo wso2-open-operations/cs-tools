@@ -9564,6 +9564,9 @@ type RecordAnnouncementDryRunRequest struct {
 type SubmitAnnouncementRequestRequest struct {
 	ResolvedProjectIDs []string `json:"resolvedProjectIds"`
 	ActorID            string   `json:"actorId"`
+	// NotifyEmails are the approvers to email about the new approval request,
+	// resolved by csm-portal-backend. Optional: with none, nobody is emailed.
+	NotifyEmails []string `json:"notifyEmails,omitempty"`
 	// ActorEmail is optional — see AnnouncementRequest.CreatedByEmail's own
 	// doc comment for what it's for.
 	ActorEmail string `json:"actorEmail,omitempty"`

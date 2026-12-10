@@ -2054,10 +2054,11 @@ paths:
   /announcement-requests/{id}/approve:
     post:
       summary: >-
-        Move a request pending approval to approved. There is no
-        approver-role check here — the real approval decision already
-        happened over email, outside this service; this call only records
-        that whoever is working the request says it's been approved.
+        Move a request pending approval to approved, and approve its approval
+        request in the same transaction. There is no approver-role check here
+        (the CSM portal backend's route gate is that check); the second-person
+        rule is: the person who wrote or submitted the announcement is refused
+        with 403 errorCode approval_self_decision.
       operationId: approveAnnouncementRequest
       parameters:
         - name: id
@@ -2081,6 +2082,12 @@ paths:
                 $ref: '#/components/schemas/AnnouncementRequest'
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The approver is the announcement's author or submitter (approval_self_decision).
           content:
             application/json:
               schema:
@@ -15032,7 +15039,10 @@ paths:
       description: >
         A CSM admin (AUTH_ADMIN_ROLES). Status, both portal switches, the
         schedule, the HTML, and sortOrder can all change. An occupied
-        sortOrder shifts that banner and the ones below it down.
+        sortOrder shifts that banner and the ones below it down. Saving with
+        status published needs an approved approval request whose recorded
+        content still matches what is saved (409 approval_required otherwise);
+        a pending request for different content is cancelled by the save.
       operationId: updatePortalBanner
       parameters:
         - name: id
@@ -15074,6 +15084,334 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: No banner with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests:
+    post:
+      summary: Ask for a banner to be approved.
+      description: >
+        Opens a pending approval request for a draft or unpublished banner and tells the approvers by email (event approval.requested). entityType banner only; an announcement is sent for approval by submitting it. notifyEmails are the approvers to email, resolved by the CSM portal backend. 409 approval_already_pending when one is already pending, approval_not_applicable for a published banner. Only the CSM portal backend acting for a signed-in person is accepted.
+      operationId: createApprovalRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApprovalRequestRequest'
+      responses:
+        "201":
+          description: The pending request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such banner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Already pending, or not applicable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/search:
+    post:
+      summary: Search approval requests.
+      description: >
+        Newest first. Filters are exact. stale marks an approved banner request whose banner changed since. Responses are Cache-Control no-store.
+      operationId: searchApprovalRequests
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchApprovalRequestsRequest'
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchApprovalRequestsResponse'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/{id}:
+    get:
+      summary: Get one approval request with a preview of what is being approved.
+      description: >
+        The banner or announcement as the approver is shown it. The preview is absent when the entity no longer exists.
+      operationId: getApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestDetail'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/{id}/approve:
+    post:
+      summary: Approve a pending request.
+      description: >
+        The CSM portal backend checks the caller is an approver or admin. Here: the person who asked can never approve (403 approval_self_decision); only a pending request (409 approval_not_pending); a banner must still be what was asked for (409 approval_content_changed). Approving an announcement request also moves the announcement to approved. Publishes approval.decided to the requester.
+      operationId: approveApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        "200":
+          description: The approved request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending, or the banner changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/{id}/reject:
+    post:
+      summary: Reject a pending request.
+      description: >
+        A note is required. The person who asked can never reject (403 approval_self_decision). Rejecting an announcement request sends the announcement back to draft. Publishes approval.decided to the requester.
+      operationId: rejectApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        "200":
+          description: The rejected request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/{id}/cancel:
+    post:
+      summary: Withdraw a pending request.
+      description: >
+        Only the person who asked (403 approval_requester_only). Cancelling an announcement request sends the announcement back to draft.
+      operationId: cancelApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The cancelled request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending.
           content:
             application/json:
               schema:
@@ -35405,6 +35743,186 @@ components:
           format: date-time
         updatedBy:
           type: string
+        approval:
+          nullable: true
+          description: The banner's latest approval request; null when none was asked. Only the Settings list carries it.
+          allOf:
+            - $ref: '#/components/schemas/ApprovalBannerSummary'
+    ApprovalRequest:
+      type: object
+      required: [id, entityType, entityId, title, summary, status, requestedBy, requestedByName, requestedOn, approvedBy, approvedOn, rejectedBy, rejectedOn, decisionNote, cancelledOn, stale]
+      properties:
+        id:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+          enum: [banner, announcement]
+        entityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        summary:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, approved, rejected, cancelled]
+        requestedBy:
+          type: string
+          description: The requester's email.
+        requestedByName:
+          type: string
+          nullable: true
+        requestedOn:
+          type: string
+          format: date-time
+        approvedBy:
+          type: string
+          nullable: true
+        approvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        rejectedBy:
+          type: string
+          nullable: true
+        rejectedOn:
+          type: string
+          format: date-time
+          nullable: true
+        decisionNote:
+          type: string
+          nullable: true
+        cancelledOn:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+          description: An approved banner request whose banner changed since (or is gone); it no longer lets the banner publish.
+    ApprovalRequestDetail:
+      allOf:
+        - $ref: '#/components/schemas/ApprovalRequest'
+        - type: object
+          properties:
+            banner:
+              type: object
+              properties:
+                html:
+                  type: string
+                visibleInCustomerPortal:
+                  type: boolean
+                visibleInCsmPortal:
+                  type: boolean
+                startsAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+                expiresAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+            announcement:
+              type: object
+              properties:
+                subject:
+                  type: string
+                description:
+                  type: string
+                isSecurityAnnouncement:
+                  type: boolean
+    CreateApprovalRequestRequest:
+      type: object
+      required: [entityType, entityId]
+      additionalProperties: false
+      properties:
+        entityType:
+          type: string
+          enum: [banner]
+        entityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 200
+          description: Defaults to "Banner:" and the first words of the banner's text.
+        summary:
+          type: string
+          maxLength: 2000
+        notifyEmails:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: Approvers to email. Malformed entries are dropped, and the requester is removed.
+    ApprovalDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: string
+          maxLength: 2000
+          description: Required to reject.
+    SearchApprovalRequestsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        entityType:
+          type: string
+          enum: [banner, announcement]
+        entityId:
+          type: string
+          format: uuid
+        statuses:
+          type: array
+          items:
+            type: string
+            enum: [pending, approved, rejected, cancelled]
+        requestedBy:
+          type: string
+        limit:
+          type: integer
+          description: Default 20, at most 50.
+        offset:
+          type: integer
+    SearchApprovalRequestsResponse:
+      type: object
+      required: [requests, total, limit, offset]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalRequest'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    ApprovalBannerSummary:
+      type: object
+      required: [id, status, approvedBy, approvedOn, stale, decisionNote]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, approved, rejected, cancelled]
+        approvedBy:
+          type: string
+          nullable: true
+        approvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+        decisionNote:
+          type: string
+          nullable: true
     PortalBannerList:
       type: object
       required: [banners]
@@ -36606,7 +37124,15 @@ components:
             `change_request_approved_read_only` (400: a field of a change request that has
             been approved -- CAB approval received, or a Standard change once scheduled --
             would change; its fields are read-only, work notes can still be added; nothing
-            written). The list grows, so this is
+            written), and, on the approval flow (/approval-requests, PUT /portal-banners/{id},
+            POST /portal-banners, the announcement approve route): `approval_required` (409: a
+            banner published without an approved request for its current content),
+            `approval_not_applicable` (409: a request for a published banner),
+            `approval_already_pending` (409), `approval_not_pending` (409: already decided),
+            `approval_content_changed` (409: the banner changed after approval was asked),
+            `approval_self_decision` (403: the requester approving or rejecting their own
+            request, or an announcement's author or submitter approving it) and
+            `approval_requester_only` (403: someone else cancelling). The list grows, so this is
             deliberately not a closed enum: a value not listed here is a newer server's.
           example: change_request_on_hold
 
@@ -42357,6 +42883,14 @@ components:
         actorEmail:
           type: string
           description: Optional display-only companion to actorId — see AnnouncementRequest.createdByEmail.
+        notifyEmails:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: >-
+            Approvers to email about the approval request this submit opens (event
+            approval.requested), resolved by the CSM portal backend. Optional.
 
     AnnouncementRequestActorRequest:
       type: object
