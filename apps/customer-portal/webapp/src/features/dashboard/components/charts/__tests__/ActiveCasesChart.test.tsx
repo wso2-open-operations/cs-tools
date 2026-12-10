@@ -49,7 +49,9 @@ vi.mock("@wso2/oxygen-ui", () => ({
     orange: { 500: "#F97316" },
     purple: { 500: "#A855F7" },
     red: { 500: "#EF4444" },
-    yellow: { 600: "#EAB308" },
+    // pink and yellow[700] are read by the dashboard chart constants too.
+    pink: { 500: "#EC4899" },
+    yellow: { 600: "#EAB308", 700: "#CA8A04" },
   },
 }));
 

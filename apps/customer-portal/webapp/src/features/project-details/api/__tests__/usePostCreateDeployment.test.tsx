@@ -19,6 +19,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ReactNode } from "react";
 import { usePostCreateDeployment } from "@features/project-details/api/usePostCreateDeployment";
+// The globally mocked authenticated client (see vitest.setup.ts): the hook sends
+// its request through it, so responses are staged here rather than on fetch.
+import { mockAuthFetch } from "../../../../vitest.setup";
 
 const mockLogger = {
   debug: vi.fn(),
@@ -82,12 +85,11 @@ describe("usePostCreateDeployment", () => {
       id: "dep-123",
     };
 
-    const mockFetch = vi.fn().mockResolvedValue({
+    mockAuthFetch.mockResolvedValueOnce({
       ok: true,
       status: 201,
       json: () => Promise.resolve(mockResponse),
     } as Response);
-    vi.stubGlobal("fetch", mockFetch);
 
     const { result } = renderHook(() => usePostCreateDeployment(projectId), {
       wrapper,
@@ -96,7 +98,7 @@ describe("usePostCreateDeployment", () => {
     const data = await result.current.mutateAsync(requestBody);
 
     expect(data).toEqual(mockResponse);
-    expect(mockFetch).toHaveBeenCalledWith(
+    expect(mockAuthFetch).toHaveBeenCalledWith(
       "https://api.test/projects/proj-123/deployments",
       expect.objectContaining({
         method: "POST",
@@ -106,20 +108,21 @@ describe("usePostCreateDeployment", () => {
   });
 
   it("should handle error during deployment creation", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
+    mockAuthFetch.mockResolvedValueOnce({
       ok: false,
       status: 500,
       statusText: "Internal Server Error",
       text: () => Promise.resolve("Error message"),
     } as Response);
-    vi.stubGlobal("fetch", mockFetch);
 
     const { result } = renderHook(() => usePostCreateDeployment(projectId), {
       wrapper,
     });
 
+    // Since a4beecb69 the error comes from parseApiResponseMessage: a body that
+    // is not JSON with a message falls back to the status text.
     await expect(result.current.mutateAsync(requestBody)).rejects.toThrow(
-      "Error creating deployment: 500 Internal Server Error - Error message",
+      "Internal Server Error",
     );
   });
 

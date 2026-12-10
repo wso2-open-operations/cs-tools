@@ -80,7 +80,41 @@ describe("EditDeploymentModal", () => {
     );
   });
 
+  // The modal sends a PATCH with only the fields that changed (documented on
+  // the component; the type here is untouched, so no typeKey is sent).
   it("should call PATCH with correct body when Update is clicked", async () => {
+    const mutateAsync = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(usePatchDeployment).mockReturnValue({
+      mutateAsync,
+      isPending: false,
+    } as unknown as ReturnType<typeof usePatchDeployment>);
+
+    render(<EditDeploymentModal {...defaultProps} />);
+
+    fireEvent.change(screen.getByLabelText(/Deployment Name/), {
+      target: { value: "Production EU" },
+    });
+    fireEvent.change(screen.getByLabelText(/Description/), {
+      target: { value: "Updated description" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    });
+
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    expect(mutateAsync).toHaveBeenCalledWith({
+      projectId: "proj-1",
+      deploymentId: "dep-1",
+      body: {
+        name: "Production EU",
+        description: "Updated description",
+      },
+    });
+    expect(defaultProps.onSuccess).toHaveBeenCalled();
+  });
+
+  it("should close without a PATCH when nothing changed", async () => {
     const mutateAsync = vi.fn().mockResolvedValue(undefined);
     vi.mocked(usePatchDeployment).mockReturnValue({
       mutateAsync,
@@ -93,16 +127,8 @@ describe("EditDeploymentModal", () => {
       fireEvent.click(screen.getByRole("button", { name: "Update" }));
     });
 
-    expect(mutateAsync).toHaveBeenCalledWith({
-      projectId: "proj-1",
-      deploymentId: "dep-1",
-      body: {
-        name: "Production",
-        description: "Primary production env",
-        typeKey: 6,
-        active: true,
-      },
-    });
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(defaultProps.onClose).toHaveBeenCalled();
   });
 
   it("should disable submit when name is empty", () => {

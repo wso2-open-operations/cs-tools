@@ -15,7 +15,7 @@
 // under the License.
 
 import type { ReactElement } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import LoggerProvider from "@context/logger/LoggerProvider";
@@ -35,26 +35,27 @@ const mockDeployment: ProjectDeploymentItem = {
   type: { id: "3", label: "Staging" },
 };
 
+// Stable results: the product form reacts to changes in these hook results, so a
+// mock that returns a fresh object each render would re-render it forever once
+// the card is expanded.
+const emptyQueryResult = vi.hoisted(() => ({
+  data: [] as never[],
+  isLoading: false,
+  isError: false,
+}));
+
 vi.mock(
   "@features/project-details/api/usePostDeploymentProductsSearch",
   () => ({
-    usePostDeploymentProductsSearchAll: () => ({
-      data: [],
-      isLoading: false,
-      isError: false,
-    }),
+    usePostDeploymentProductsSearchAll: () => emptyQueryResult,
   }),
 );
 
 vi.mock("@features/project-details/api/useGetProducts", () => ({
-  useGetProducts: () => ({ data: [], isLoading: false, isError: false }),
+  useGetProducts: () => emptyQueryResult,
 }));
 vi.mock("@features/project-details/api/useSearchProductVersions", () => ({
-  useSearchProductVersions: () => ({
-    data: [],
-    isLoading: false,
-    isError: false,
-  }),
+  useSearchProductVersions: () => emptyQueryResult,
 }));
 vi.mock("@features/project-details/api/usePostDeploymentProduct", () => ({
   usePostDeploymentProduct: () => ({
@@ -79,6 +80,15 @@ vi.mock("@features/project-details/api/useInfiniteDeploymentDocuments", () => ({
     isFetchingNextPage: false,
   }),
   flattenDeploymentDocuments: () => [],
+}));
+
+// The product list asks what the caller may do with products.
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => true,
+    isLoading: false,
+    isError: false,
+  }),
 }));
 
 vi.mock("@case-details-attachments/UploadAttachmentModal", () => ({
@@ -125,7 +135,15 @@ const defaultProductSelection = {
   onToggleProductSelect: vi.fn(),
 };
 
+// The card is an accordion that starts collapsed and unmounts its details, so
+// the products and documents sections only exist once it is expanded.
+function expandCard() {
+  fireEvent.click(screen.getByRole("heading", { name: "Production" }));
+}
+
 describe("DeploymentCard", () => {
+  // The URL line was dropped from the card in 759c61d8d; the summary now shows
+  // the name, the type and the description.
   it("should render deployment name and url", () => {
     renderWithProviders(
       <DeploymentCard
@@ -137,7 +155,8 @@ describe("DeploymentCard", () => {
     expect(
       screen.getByRole("heading", { name: "Production" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("https://api.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("https://api.example.com")).not.toBeInTheDocument();
+    expect(screen.getByText("Staging")).toBeInTheDocument();
     expect(
       screen.getByText("Primary production environment"),
     ).toBeInTheDocument();
@@ -150,6 +169,8 @@ describe("DeploymentCard", () => {
         {...defaultProductSelection}
       />,
     );
+
+    expandCard();
 
     expect(screen.getByText("WSO2 Products")).toBeInTheDocument();
     expect(screen.getAllByText("(0)").length).toBeGreaterThanOrEqual(1);
@@ -164,6 +185,8 @@ describe("DeploymentCard", () => {
       />,
     );
 
+    expandCard();
+
     expect(screen.getByRole("button", { name: /Upload/ })).toBeInTheDocument();
   });
 
@@ -174,6 +197,8 @@ describe("DeploymentCard", () => {
         {...defaultProductSelection}
       />,
     );
+
+    expandCard();
 
     expect(screen.getByText("Documents")).toBeInTheDocument();
     expect(screen.getAllByText("(0)").length).toBeGreaterThanOrEqual(1);
