@@ -839,10 +839,20 @@ func acpParseInvoice(inv salesentity.Invoice, eula float64) (acpInvoice, bool) {
 	return out, true
 }
 
+// acpStripSuspendedMarker removes the "[S]" suspension marker, leading or
+// trailing, with its adjacent spaces and hyphens ("[S] Name", "Name -[S]").
+func acpStripSuspendedMarker(name string) string {
+	n := strings.TrimSpace(name)
+	n = strings.TrimSpace(strings.Trim(strings.TrimPrefix(strings.TrimSuffix(n, "[S]"), "[S]"), " \t-"))
+	if n == "" {
+		return name
+	}
+	return n
+}
+
 // buildProjectReactivatedPayload assembles the notice from the Salesforce
 // project and account as they were read before the reopen; the name falls
-// back to CSM's. The name is kept as it is, "[S]" included, as the legacy
-// email showed it: Salesforce removes the marker after the reopen. Only
+// back to CSM's. The "[S]" suspension marker is stripped from the name. Only
 // well-formed addresses in one of internalDomains are kept as recipients: it is an
 // internal notice, and the notification service rejects the whole event for
 // one bad address.
@@ -851,6 +861,7 @@ func buildProjectReactivatedPayload(p domain.ACPReopenProject, sp salesentity.Pr
 	if name == "" {
 		name = p.Name
 	}
+	name = acpStripSuspendedMarker(name)
 	key := strings.TrimSpace(derefString(sp.Key))
 	if key == "" {
 		key = p.Key

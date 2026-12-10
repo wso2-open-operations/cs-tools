@@ -1566,8 +1566,7 @@ reopen logs a WARN at every start as the reminder.
   is still retrying
   (logged at ERROR, the row kept with its last error; re-drive with `UPDATE event_outbox SET
   published_on = NULL, attempts = 0 WHERE id = ...`). Delivery is at least once. Payload: project id
-  / Salesforce id / name (as Salesforce had it before the reopen, "[S]" included, as the legacy
-  email showed it) / key, start and end date, account owner name and email, `reasons` (`renewal`,
+  / Salesforce id / name (as Salesforce had it before the reopen, with the "[S]" marker stripped) / key, start and end date, account owner name and email, `reasons` (`renewal`,
   `invoice_paid`, none for a project opened by hand), `recipients` and `reactivatedOn`.
   **Recipients** are the account owner, renewal account manager and technical owner, each once,
   keeping only well-formed plain addresses in the internal domains (`acpInternalAddress`,
