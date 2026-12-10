@@ -47,6 +47,10 @@ const useTeamsMock = vi.fn(() => ({
 vi.mock("@api/useSearchItServices", () => ({
   useSearchItServices: () => ({ data: [], isFetching: false, isError: false }),
 }));
+const useServiceNamesMock = vi.fn(() => new Map<string, string>());
+vi.mock("@api/useServiceNames", () => ({
+  useServiceNames: () => useServiceNamesMock(),
+}));
 vi.mock("@features/csm-cases/api/useUserSearch", () => ({
   useInfiniteUserSearch: () => ({
     users: [],
@@ -352,5 +356,31 @@ describe("IncidentsFilterBar", () => {
     expect(screen.getByRole("group", { name: "OR group 1" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "OR group 2" })).toBeInTheDocument();
     expect(screen.getByText("OR")).toBeInTheDocument();
+  });
+
+  describe("a service restored from the URL or a saved view", () => {
+    const SERVICE_ID = "00000000-0000-0000-0000-00000000000a";
+    const restored = { ...DEFAULT_INCIDENT_FILTERS, serviceIds: [SERVICE_ID] };
+
+    it("shows its name, not its id, in the quick-bar Service field", () => {
+      useServiceNamesMock.mockImplementation(() => new Map([[SERVICE_ID, "Acme Service"]]));
+      renderFilterBar({ filters: restored });
+      expect(screen.getByText("Acme Service")).toBeInTheDocument();
+      expect(screen.queryByText(SERVICE_ID)).not.toBeInTheDocument();
+    });
+
+    it("shows its name in the Advanced Service row", () => {
+      useServiceNamesMock.mockImplementation(() => new Map([[SERVICE_ID, "Acme Service"]]));
+      renderFilterBar({ filters: restored });
+      fireEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
+      expect(screen.getAllByText("Acme Service").length).toBeGreaterThan(0);
+      expect(screen.queryByText(SERVICE_ID)).not.toBeInTheDocument();
+    });
+
+    it("falls back to the id while the name is unresolved", () => {
+      useServiceNamesMock.mockImplementation(() => new Map());
+      renderFilterBar({ filters: restored });
+      expect(screen.getAllByText(SERVICE_ID).length).toBeGreaterThan(0);
+    });
   });
 });
