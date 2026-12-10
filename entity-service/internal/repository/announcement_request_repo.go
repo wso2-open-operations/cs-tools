@@ -352,7 +352,17 @@ func (r *announcementRequestRepo) Submit(ctx context.Context, id string, req dom
 		WHERE id = $1 AND state = 'draft' AND dry_run_case_id IS NOT NULL
 		RETURNING ` + announcementRequestColumns
 
-	ar, err := scanAnnouncementRequest(r.db.QueryRow(ctx, query, id, projectIDs, len(req.ResolvedProjectIDs), req.ActorID, req.ActorEmail))
+	// The approval request is opened in the same transaction, so a request in
+	// pending approval always has one waiting for a decision.
+	var ar domain.AnnouncementRequest
+	err = withTx(ctx, r.db, "submit announcement_request", func(tx pgx.Tx) error {
+		var scanErr error
+		ar, scanErr = scanAnnouncementRequest(tx.QueryRow(ctx, query, id, projectIDs, len(req.ResolvedProjectIDs), req.ActorID, req.ActorEmail))
+		if scanErr != nil {
+			return scanErr
+		}
+		return openAnnouncementApproval(ctx, tx, ar.ID, ar.Subject, ar.Description, req.ActorID, req.ActorEmail)
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "submit for approval")
@@ -362,20 +372,62 @@ func (r *announcementRequestRepo) Submit(ctx context.Context, id string, req dom
 	return ar, nil
 }
 
-// Approve implements AnnouncementRequestRepository.
+// Approve implements AnnouncementRequestRepository. The announcement's own
+// approval request (opened at submit; created here for one submitted before
+// approval requests existed) is decided in the same transaction, by the same
+// rules as POST /approval-requests/{id}/approve: never by the person who wrote
+// or submitted it.
 func (r *announcementRequestRepo) Approve(ctx context.Context, id, actorID, actorEmail string) (domain.AnnouncementRequest, error) {
-	query := `
-		UPDATE announcement_requests SET
-			state = 'approved', approved_by = $2, approved_by_email = NULLIF($3, ''), approved_on = NOW(), updated_on = NOW()
-		WHERE id = $1 AND state = 'pending_approval'
-		RETURNING ` + announcementRequestColumns
-
-	ar, err := scanAnnouncementRequest(r.db.QueryRow(ctx, query, id, actorID, actorEmail))
-	if err != nil {
+	approver := actorEmail
+	if approver == "" {
+		approver = actorID
+	}
+	var ar domain.AnnouncementRequest
+	err := withTx(ctx, r.db, "approve announcement_request", func(tx pgx.Tx) error {
+		// The announcement row first, as its other writers take the locks.
+		var state, subject, description, submittedBy string
+		var submittedByEmail *string
+		err := tx.QueryRow(ctx, `SELECT state, subject, description, COALESCE(submitted_by, ''), submitted_by_email
+			FROM announcement_requests WHERE id = $1::uuid FOR UPDATE`, id).
+			Scan(&state, &subject, &description, &submittedBy, &submittedByEmail)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "approve")
+			return &apierror.NotFoundError{Msg: "announcement request not found: " + id}
 		}
-		return domain.AnnouncementRequest{}, fmt.Errorf("approve announcement_request: %w", err)
+		if err != nil {
+			return err
+		}
+		if state != string(domain.AnnouncementRequestStatePendingApproval) {
+			return &apierror.ConflictError{Msg: "only a request pending approval can be approved, not " + state}
+		}
+		var approvalID string
+		err = tx.QueryRow(ctx, `SELECT id::text FROM approval_request
+			WHERE entity_type = $2 AND entity_id = $1::uuid AND status = 'pending'`,
+			id, domain.ApprovalEntityAnnouncement).Scan(&approvalID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			email := ""
+			if submittedByEmail != nil {
+				email = *submittedByEmail
+			}
+			if err := openAnnouncementApproval(ctx, tx, id, subject, description, submittedBy, email); err != nil {
+				return err
+			}
+			err = tx.QueryRow(ctx, `SELECT id::text FROM approval_request
+				WHERE entity_type = $2 AND entity_id = $1::uuid AND status = 'pending'`,
+				id, domain.ApprovalEntityAnnouncement).Scan(&approvalID)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := decideApprovalTx(ctx, tx, approvalID, ApprovalDecision{
+			Action: ApprovalActionApprove, ActorEmail: approver, ActorID: actorID,
+		}); err != nil {
+			return err
+		}
+		ar, err = scanAnnouncementRequest(tx.QueryRow(ctx, `SELECT `+announcementRequestColumns+` FROM announcement_requests WHERE id = $1`, id))
+		return err
+	})
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
 	}
 	return ar, nil
 }
@@ -455,9 +507,19 @@ func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, 
 		audience = json.RawMessage(`null`)
 	}
 
-	ar, err := scanAnnouncementRequest(r.db.QueryRow(ctx, query,
-		id, req.Subject, req.Description, announcementTypeEnumValuePtr(req.IsSecurityAnnouncement), audienceSet, audience,
-	))
+	// An edit takes the announcement out of review, so the approval request
+	// waiting on it is closed in the same transaction.
+	var ar domain.AnnouncementRequest
+	err := withTx(ctx, r.db, "revert announcement_request to draft", func(tx pgx.Tx) error {
+		var scanErr error
+		ar, scanErr = scanAnnouncementRequest(tx.QueryRow(ctx, query,
+			id, req.Subject, req.Description, announcementTypeEnumValuePtr(req.IsSecurityAnnouncement), audienceSet, audience,
+		))
+		if scanErr != nil {
+			return scanErr
+		}
+		return cancelAnnouncementApproval(ctx, tx, id, req.ActorID)
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "revert to draft")

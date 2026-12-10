@@ -26,7 +26,7 @@ published announcement, scheduled publishing, and the registry staff use to look
 | Who | What they do |
 |---|---|
 | Announcement creator (a CS engineer with the announcement permission, or an admin) | Writes, tests, submits, schedules and publishes a request; posts follow-ups. |
-| Approver | Approves a submitted request (the decision itself is taken outside this system). |
+| Approver (the approver role, or an admin) | Approves or rejects a submitted request in the portal (see [approvals](approvals.md)). Never the person who wrote or submitted it. |
 | Customer user | Reads the announcements of their own project and may reply. |
 | Security contact | A customer contact who also receives security announcements (section 4). |
 | Scheduled job | Publishes approved requests when their scheduled time arrives. |
@@ -52,17 +52,23 @@ while the request is a draft.
 projects the audience resolved to (not empty) and the person submitting, and records both.
 A request that is not a draft, or has no dry run, shall be refused as a conflict. The
 service shall also set a **due date** one month after submission. The due date is shown
-only; nothing acts on it.
+only; nothing acts on it. Submitting also opens an **approval request** (see
+[approvals](approvals.md)) in the same transaction and emails the approvers the caller
+named (`notifyEmails`).
 
 **COL-204** If a request that is **pending approval** is edited, it shall go back to
 **draft**, and its resolved audience, dry run and submission details shall be cleared, so
-the whole check is done again.
+the whole check is done again. Its approval request is cancelled in the same transaction.
 *Check:* edit a pending request; it is a draft with no dry run.
 
 **COL-205** **Approving** shall move a pending request to approved and record who approved
-it and when. Only a request pending approval can be approved. The service does not check
-the approver's role, and does not require them to be a different person from the creator:
-the approval decision is taken outside the system. **Confirm** (9.1).
+it and when, and approve its approval request in the same transaction. Only a request
+pending approval can be approved. The person who **wrote or submitted** the request can never
+approve it (403, code `approval_self_decision`, checked on the row under its lock). Whether the
+caller may approve at all (the approver role or an admin) is decided by the CSM portal backend,
+as for banners; the service does not check roles. Rejecting or cancelling the approval request
+sends the announcement back to draft. A request submitted before approval requests existed
+has none; approving it creates one and approves it.
 
 **COL-206** An **approved** request may still have its subject, description or security
 flag edited, but its **audience cannot be changed**: the approved list of projects is
@@ -187,9 +193,9 @@ sent by the caller is replaced; "any of" filters are not supported.
 
 ## 9. Open questions for the product owner
 
-1. **No separation of duties.** The service accepts any approver, including the creator.
-   The decision is taken by email outside the system. Should the system record or enforce
-   it?
+1. **An approved request can still have its subject and description edited** (COL-206), and
+   publishing does not re-check them against what was approved. Should an edit after approval
+   need a new approval?
 2. **Old security announcements** (from the previous system) that carry neither the type nor
    the tag are treated as general announcements.
 3. **Announcement request routes are not limited to internal callers** in this service
@@ -205,7 +211,7 @@ sent by the caller is replaced; "any of" filters are not supported.
 
 | Area | Where (entity-service) |
 |---|---|
-| Request workflow, publishing, delivery | `internal/service/announcement_request_service.go`, `internal/repository/announcement_request_repo.go` |
+| Request workflow, publishing, delivery | `internal/service/announcement_request_service.go`, `internal/repository/announcement_request_repo.go` (submit, approve and edit also write `approval_request`, see `approval_request_repo.go`) |
 | Registry | `internal/service/announcement_registry_service.go`, `internal/repository/announcement_registry_repo.go` |
 | Routes | `POST /announcement-requests`, `GET /announcement-requests/{id}`, `…/search`, `PATCH …/{id}`, `…/{id}/dry-run`, `/submit`, `/approve`, `/schedule`, `/auto-publish`, `/publish`, `/updates`, `/deliveries`; `POST /announcements/registry/cases`, `…/registry/rows` |
 | Visibility | migrations `100001`, `100010`, `100016`, `100019` |

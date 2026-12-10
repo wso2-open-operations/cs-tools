@@ -57,6 +57,9 @@ type PortalBanner struct {
 	CreatedBy               string     `json:"createdBy"`
 	UpdatedOn               time.Time  `json:"updatedOn"`
 	UpdatedBy               string     `json:"updatedBy"`
+	// Approval is the banner's latest approval request, or null when none was
+	// asked. Only the admin list carries it.
+	Approval *ApprovalBannerSummary `json:"approval"`
 }
 
 // PortalBannerList is the body of GET /portal-banners/manage.
