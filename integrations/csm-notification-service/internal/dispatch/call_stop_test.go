@@ -29,11 +29,12 @@ import (
 
 type fakeGitIssueStopper struct {
 	ids, whys []string
+	ats       []time.Time
 	err       error
 }
 
-func (f *fakeGitIssueStopper) Stop(_ context.Context, id, why string) error {
-	f.ids, f.whys = append(f.ids, id), append(f.whys, why)
+func (f *fakeGitIssueStopper) Stop(_ context.Context, id, why string, at time.Time) error {
+	f.ids, f.whys, f.ats = append(f.ids, id), append(f.whys, why), append(f.ats, at)
 	return f.err
 }
 
@@ -67,14 +68,15 @@ func TestCallStop_GitIssueGoesToThePager(t *testing.T) {
 }
 
 // Scenario: an alert-email stop reaches the mail engine with the rule and
-// the request time, so only ladders started by then end.
+// the stop's cutoff (a whole-second time covers its second), so only ladders
+// started by then end.
 func TestCallStop_MailAlertGoesToTheMailEngine(t *testing.T) {
 	mail := &fakeMailRuleStopper{}
 	d := newTestDispatcher(nil, nil, nil).WithMailRuleStops(mail)
 	if err := d.Handle(context.Background(), stopRecord("mail_alert", "Disk full", "Jane Lead", "known noise")); err != nil {
 		t.Fatal(err)
 	}
-	want := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	want := time.Date(2026, 12, 8, 10, 0, 0, 999_999_999, time.UTC)
 	if len(mail.rules) != 1 || mail.rules[0] != "Disk full" || !mail.ats[0].Equal(want) {
 		t.Fatalf("mail engine got rules=%v ats=%v", mail.rules, mail.ats)
 	}
@@ -123,5 +125,22 @@ func TestCallStop_WhyIsBoundedAndNeverAnEmail(t *testing.T) {
 	why := git.whys[0]
 	if strings.Contains(why, "@") || strings.Contains(why, "someone") || !strings.HasPrefix(why, "xxx") || len([]rune(why)) > 303 {
 		t.Fatalf("why = %q", why)
+	}
+}
+
+// Both the Git issue and the mail stop get the stop's cutoff: a whole-second
+// stop time covers its second, one with a fraction is passed as sent.
+func TestCallStop_StoppersGetTheCutoff(t *testing.T) {
+	git, mail := &fakeGitIssueStopper{}, &fakeMailRuleStopper{}
+	d := newTestDispatcher(nil, nil, nil).WithGitIssueStops(git).WithMailRuleStops(mail)
+	if err := d.Handle(context.Background(), stopRecord("git_issue", "example-org/repo#1", "Ana", "wrong repo")); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Handle(context.Background(), stopRecord("mail_alert", "Prod DB down", "Ana", "noise")); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 12, 8, 10, 0, 0, 999_999_999, time.UTC)
+	if len(git.ats) != 1 || !git.ats[0].Equal(want) || len(mail.ats) != 1 || !mail.ats[0].Equal(want) {
+		t.Fatalf("cutoffs: git %v, mail %v; want %v", git.ats, mail.ats, want)
 	}
 }

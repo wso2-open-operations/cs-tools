@@ -185,10 +185,21 @@ redis.call('ZREM', KEYS[3], ARGV[1])
 return {link, mark}`)
 
 // stopScript marks a running schedule stopped, in one step: an issue with no
-// schedule is left unmarked, so a stop never holds back a later one. 1 marked,
-// 0 nothing running.
+// schedule is left unmarked, so a stop never holds back a later one, and a
+// schedule made after the stop's cutoff is left running (a stop asked before
+// it existed, delivered late: the stop and the issue events travel on
+// different topics). Times are 19-digit Unix nanosecond strings, compared as
+// strings: Lua numbers are doubles and would round them. A schedule with no
+// scheduledOn (stored by an earlier build) was running when the stop was
+// asked, so it is marked. 1 marked, 0 nothing running, 2 newer than the stop.
 var stopScript = redis.NewScript(`
-if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local ok, st = pcall(cjson.decode, raw)
+if ok and type(st) == 'table' and type(st.scheduledOn) == 'string'
+  and #st.scheduledOn == #ARGV[3] and st.scheduledOn > ARGV[3] then
+  return 2
+end
 redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
 return 1`)
 
@@ -196,24 +207,33 @@ return 1`)
 // carries only it, since the rest is free text.
 const manualStopPrefix = "stopped manually"
 
-// Stop ends an issue's running calls by hand (paging.stop_requested). The
-// schedule is marked and its next step ends it with why, through finish (the
-// case note and the ended card), before any further round is rung: within
-// observe.checkEvery when the stop check is on, else at the next round's
-// time. A round being rung at that moment finishes. id is owner/repo#n.
-func (p *Pager) Stop(ctx context.Context, id, why string) error {
+// Stop ends an issue's running calls by hand (paging.stop_requested), if they
+// were scheduled at or before at, the stop's cutoff. The schedule is marked
+// and its next step ends it with why, through finish (the case note and the
+// ended card), before any further round is rung: within observe.checkEvery
+// when the stop check is on, else at the next round's time. A round being
+// rung at that moment finishes. id is owner/repo#n.
+func (p *Pager) Stop(ctx context.Context, id, why string, at time.Time) error {
 	id = strings.ToLower(strings.TrimSpace(id))
 	n, err := stopScript.Run(ctx, p.rdb, []string{statePrefix + id, stopPrefix + id},
-		manualStopPrefix+": "+why, stateTTL.Milliseconds()).Int()
+		manualStopPrefix+": "+why, stateTTL.Milliseconds(), nanoString(at)).Int()
 	if err != nil {
 		return fmt.Errorf("sme git issue: mark %s stopped: %w", id, err)
 	}
-	if n == 0 {
+	switch n {
+	case 0:
 		slog.InfoContext(ctx, "sme git issue: manual stop; no calls running for this issue", "ladder", id)
-		return nil
+	case 2:
+		slog.InfoContext(ctx, "sme git issue: manual stop is older than the running calls; left running", "ladder", id)
+	default:
+		slog.InfoContext(ctx, "sme git issue: calls marked stopped by hand; ended at the next step", "ladder", id)
 	}
-	slog.InfoContext(ctx, "sme git issue: calls marked stopped by hand; ended at the next step", "ladder", id)
 	return nil
+}
+
+// nanoString is t in Unix nanoseconds, 19 digits, so two compare as strings.
+func nanoString(t time.Time) string {
+	return fmt.Sprintf("%019d", t.UnixNano())
 }
 
 // loggedWhy is an end reason as the log carries it.
@@ -287,13 +307,17 @@ type ladder struct {
 	TeamKey string `json:"teamKey,omitempty"`
 	// Leads are the team's leads for the issue's product: the fallback when
 	// nobody is rostered, or nobody holds L3.
-	Leads      []lead        `json:"leads"`
-	Channel    string        `json:"channel"`
-	OpenedOn   time.Time     `json:"openedOn"`
-	Times      []int64       `json:"times"` // seconds after OpenedOn
-	Round      int           `json:"round"` // the next round to call
-	Log        []string      `json:"log"`
-	CheckEvery time.Duration `json:"checkEvery"`
+	Leads    []lead    `json:"leads"`
+	Channel  string    `json:"channel"`
+	OpenedOn time.Time `json:"openedOn"`
+	// ScheduledOn is when this schedule was made, Unix nanoseconds as a
+	// 19-digit string (nanoString), which a manual stop's cutoff is compared
+	// with in Lua. Empty on a schedule stored by an earlier build.
+	ScheduledOn string        `json:"scheduledOn,omitempty"`
+	Times       []int64       `json:"times"` // seconds after OpenedOn
+	Round       int           `json:"round"` // the next round to call
+	Log         []string      `json:"log"`
+	CheckEvery  time.Duration `json:"checkEvery"`
 }
 
 // The saved Alert Settings, as entity-service returns them.
@@ -410,7 +434,7 @@ func (p *Pager) HandleOpened(ctx context.Context, ev events.CaseGitHubIssueOpene
 	id := ladderID(ev.Repository, ev.IssueNumber)
 	l := ladder{ID: id, CaseID: ev.CaseID, CaseNumber: ev.CaseNumber, Repository: ev.Repository,
 		IssueNumber: ev.IssueNumber, IssueURL: ev.IssueURL, Priority: issuePriority(ev.Priority), Channel: channel, OpenedOn: opened,
-		CheckEvery: p.flow.Observe.CheckEvery.D()}
+		ScheduledOn: nanoString(p.now()), CheckEvery: p.flow.Observe.CheckEvery.D()}
 	for _, t := range sched.CallTimes() {
 		l.Times = append(l.Times, int64(t/time.Second))
 	}

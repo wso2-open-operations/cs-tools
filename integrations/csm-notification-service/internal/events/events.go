@@ -34,7 +34,11 @@
 // here.
 package events
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+	"time"
+)
 
 // Type identifies which of the event types below Envelope.Payload holds.
 type Type string
@@ -758,8 +762,29 @@ type PagingStopRequestedPayload struct {
 	Reason string `json:"reason"`
 	// RequestedBy is who stopped it, a name, never an email.
 	RequestedBy string `json:"requestedBy"`
-	// RequestedAt is when, RFC3339.
+	// RequestedAt is when, RFC3339, with its fraction of a second from
+	// entity-service, in whole seconds from an older one. Read it through
+	// Cutoff.
 	RequestedAt string `json:"requestedAt"`
+}
+
+// Cutoff is the last instant the stop covers: what started at or before it
+// stops, what started after it keeps running. A RequestedAt with a fraction of
+// a second is the cutoff as sent. One in whole seconds (an older
+// entity-service, or a stop made exactly on the second, which RFC3339Nano
+// prints without a fraction) covers its whole second, so the cutoff is that
+// second's last nanosecond. The format is read from the text, never from the
+// parsed value: a fraction that rounds away elsewhere must not turn an exact
+// stop into a whole-second one. ok is false when RequestedAt does not parse.
+func (p PagingStopRequestedPayload) Cutoff() (time.Time, bool) {
+	at, err := time.Parse(time.RFC3339Nano, p.RequestedAt)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if !strings.Contains(p.RequestedAt, ".") {
+		at = at.Add(time.Second - time.Nanosecond)
+	}
+	return at, true
 }
 
 // MailAlertReceivedPayload is TypeMailAlertReceived's payload, mirroring

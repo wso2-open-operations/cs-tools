@@ -292,8 +292,9 @@ target: `{targetType: case|incident|git_issue|mail_alert, targetId, reason, requ
 an email), requestedAt}`. Decoded strictly (`events.Validate`: a known type, `entityId == targetId`,
 RFC 3339 `requestedAt`; entity-service sends it with its fraction of a second, an older one in whole
 seconds), so **deploy this service before the entity-service that publishes it**. A chain started after
-`requestedAt` is newer than the stop and keeps running; a whole-second `requestedAt` covers its whole
-second (`startedAfterStop` in `paging` and `mailpaging`).
+the stop's cutoff is newer than it and keeps running. Every target reads the cutoff through
+`events.PagingStopRequestedPayload.Cutoff`: the time as sent when it has a fraction, else the last
+nanosecond of its second (the format is read from the text), and compares with it exactly.
 Only what is running stops; nothing is remembered past it, so a later event starts a new chain.
 
 - **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
@@ -301,12 +302,23 @@ Only what is running stops; nothing is remembered past it, so a later event star
   reason `Stopped manually: <reason>` (reason one line; 300 runes are kept, longer adds `...`). It never names who stopped
   it: only an admin or a head may, so `requestedBy` is not used (the SME Git issue summary reads
   `stopped manually: <reason>` the same way). A chain of the other kind under that id is left running. An
-  incident stop also closes the incident's SME pages raised up to `requestedAt` (`closeSMEPages`, which
+  incident stop also closes the incident's SME pages raised up to the cutoff (`closeSMEPages`, which
   now takes the reason): it stops each listed page's ladder first (`Store.SMEPagesThrough`, read-only)
-  and only then closes the pages, so a ladder whose stop failed is still found by the retry. The stopped card says "Stopped manually" with the reason
+  and only then closes the pages, so a ladder whose stop failed is still found by the retry. Each
+  SME call also re-reads the incident's closed watermark first (`smeAlreadyClosed` in `processDue`;
+  an assignment writes it too): a ladder whose press is at or before it stops with `cancelSMEClosed`
+  ("SME page closed") instead of calling, which catches a ladder no stop pass could find (created
+  after both passes, its page lost by a failed pass, or its page expired after 24 hours). A watermark
+  that cannot be read holds the call to the next tick; a card still owed for a call already placed
+  posts regardless. The watermark only moves forward (`setClosedLaterScript`, one key, nine fraction
+  digits compared as strings; a value an earlier build wrote is padded first), so an assignment and a
+  stop closing pages at once cannot move it back. The stopped card says "Stopped manually" with the reason
   (`stoppedWording`), and the case or incident note carries it.
 - **git_issue** (`smegitissue.Pager.Stop`, through `dispatch.WithGitIssueStops`): sets
-  `{smegi}:stop:<id>` (only while the schedule exists, one-key Lua, `stateTTL`); `step` reads it after
+  `{smegi}:stop:<id>` (only while the schedule exists and was made at or before the cutoff: the
+  schedule's `scheduledOn`, 19-digit Unix nanoseconds compared as strings in the same Lua step, so a
+  stop delivered late never ends a schedule made after it; a schedule with none, from an earlier
+  build, is marked; one-key Lua, `stateTTL`); `step` reads it after
   adopting a case, and again just before a due round is placed (the GitHub and case checks take time),
   and ends the calls through `finish` (which reads and deletes the marker with the
   schedule in one step, so a stop made while the last round rang still gives its reason), so the case
@@ -314,11 +326,14 @@ Only what is running stops; nothing is remembered past it, so a later event star
   lapses, rather than ringing past an accepted stop. A stop takes effect at the next step: within
   `observe.checkEvery` when the stop check is on, else at the next round time; no round rings after it.
 - **mail_alert** (`mailpaging.Engine.StopRule`, through `dispatch.WithMailRuleStops`): marks the rule
-  stopped (`mailpage:stopped:<rule>` = `requestedAt` in Unix milliseconds, `stoppedTTL` 2 hours, past
-  the longest level wait plus the lease; a value in seconds from an older build still reads) and removes
-  every pending step of the rule whose ladder started at or before `requestedAt`. The start is kept
+  stopped (`mailpage:stopped:<rule>` = the cutoff in Unix nanoseconds, written by a one-key Lua step
+  only when newer than the stored mark, so a retried older stop never moves it back; `stoppedTTL` 2
+  hours, past the longest level wait plus the lease; a mark in seconds or milliseconds from an earlier
+  build still reads, seconds as the end of their second) and removes
+  every pending step of the rule whose ladder started at or before the cutoff. The start is kept
   beside the step, not in it: `HandleAlert` fixes it once per dedupe key before scheduling level 1
-  (`Store.FirstStart`, `mailpage:start:<key>`, SET NX, 7 days; `receivedAt`, else now), and the stop
+  (`Store.FirstStart`, `mailpage:start:<key>`, SET NX, 7 days, Unix nanoseconds; `receivedAt`, else
+  now), and the stop
   reads it (`Store.StartOf`). The step itself is exactly the member main's build writes, so an older and
   a newer replica sharing Redis during a rollout schedule one member per level, not two
   (`TestStep_MemberIsTheSameAsBeforeTheStop`). A step with no recorded start (scheduled by an older
@@ -340,6 +355,9 @@ Only what is running stops; nothing is remembered past it, so a later event star
   `mailpaging/manual_stop_test.go`, `dispatch/call_stop_test.go`, `events/paging_stop_test.go`,
   `notifications/stop_calls_link_test.go`; failures, retries, repeats and missing links in
   `paging/manual_stop_more_test.go`, `paging/manual_stop_links_test.go`,
+  `paging/sme_closed_watermark_test.go`, `paging/sme_closed_store_test.go`,
+  `mailpaging/manual_stop_cutoff_test.go`,
+  `smegitissue/pager_manual_stop_cutoff_test.go`, `events/paging_stop_cutoff_test.go`,
   `mailpaging/manual_stop_errors_test.go`, `smegitissue/pager_manual_stop_more_test.go`,
   `dispatch/call_stop_more_test.go`, `events/paging_stop_more_test.go`,
   `notifications/stop_calls_link_more_test.go`; the reason bounds in

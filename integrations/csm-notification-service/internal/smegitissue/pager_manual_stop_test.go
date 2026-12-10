@@ -41,7 +41,7 @@ func TestScenario_ManualStopEndsTheCalls(t *testing.T) {
 		t.Fatalf("calls before the stop = %d, want 1", call.calls)
 	}
 	id := strings.ToUpper(ladderID(ev.Repository, ev.IssueNumber))
-	if err := p.Stop(ctx, id, "wrong repository"); err != nil {
+	if err := p.Stop(ctx, id, "wrong repository", p.now()); err != nil {
 		t.Fatal(err)
 	}
 	advance(t, p, clk, 40*time.Minute)
@@ -69,7 +69,7 @@ func TestScenario_ManualStopWithNothingRunningHoldsNothingBack(t *testing.T) {
 	ctx := context.Background()
 	p, _, call, clk := setup(t, &countingChecker{})
 	ev := p0("Product B")
-	if err := p.Stop(ctx, ladderID(ev.Repository, ev.IssueNumber), "nothing yet"); err != nil {
+	if err := p.Stop(ctx, ladderID(ev.Repository, ev.IssueNumber), "nothing yet", p.now()); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := p.rdb.Exists(ctx, stopPrefix+ladderID(ev.Repository, ev.IssueNumber)).Result(); n != 0 {
@@ -111,7 +111,7 @@ type stoppingChecker struct {
 
 func (c *stoppingChecker) Check(ctx context.Context, _ string, _ int, _ time.Time) (IssueStatus, error) {
 	if c.p != nil && !c.clk.now().Before(c.after) {
-		_ = c.p.Stop(ctx, c.id, "stopped during the check")
+		_ = c.p.Stop(ctx, c.id, "stopped during the check", c.p.now())
 		c.p = nil
 	}
 	return IssueStatus{}, nil
@@ -149,7 +149,7 @@ type stopOnCall struct {
 func (c *stopOnCall) MakeCall(ctx context.Context, _ string, _ string) (notifications.Call, error) {
 	c.calls++
 	if c.calls == c.n {
-		_ = c.p.Stop(ctx, c.id, "stopped during the last round")
+		_ = c.p.Stop(ctx, c.id, "stopped during the last round", c.p.now())
 	}
 	return notifications.Call{SID: "CA1"}, nil
 }

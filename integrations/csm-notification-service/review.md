@@ -154,6 +154,9 @@ review catches it too.
       encoding between builds; extra data goes under its own key. Adding fields to the step made an
       older and a newer replica write two members for one level during a rollout, so ZADD NX let
       both schedule it and the rest of the ladder rang twice.
+- [ ] A stored cutoff or mark that a retried event can rewrite (a stop's time) is written only when
+      newer, compared atomically: the mail stop mark was a plain `SET`, so a dead-letter retry of an
+      older stop moved the cutoff back after a newer stop and the stopped ladder could ring again.
 - [ ] A switch that stops new work (a priority switched off, a flow disabled) returns only after the
       work already running has been handed what it needs: a case event for a running P2 schedule whose
       priority was switched off returned early and the case never got its notes. Everything it is handed

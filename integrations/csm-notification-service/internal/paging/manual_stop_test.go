@@ -274,3 +274,40 @@ func TestManualStop_SubSecondStopTime(t *testing.T) {
 		})
 	}
 }
+
+// An incident stop closes the SME pages raised up to the same cutoff as the
+// chain's: a whole-second stop covers a page raised later in its second, a
+// stop with a fraction compares exactly, and a page raised after the cutoff
+// keeps ringing.
+func TestManualStop_SMEPagesUseTheStopCutoff(t *testing.T) {
+	ctx := context.Background()
+	sec := testClock.Truncate(time.Second)
+	for _, tc := range []struct {
+		name    string
+		raised  time.Duration
+		stopAt  string
+		running bool
+	}{
+		{"whole-second stop, page later in that second", 500 * time.Millisecond, sec.Format(time.RFC3339), false},
+		{"whole-second stop, page in the next second", 1500 * time.Millisecond, sec.Format(time.RFC3339), true},
+		{"fractional stop, page after it in the same second", 500 * time.Millisecond, sec.Add(100 * time.Millisecond).Format(time.RFC3339Nano), true},
+		{"fractional stop, page before it", 50 * time.Millisecond, sec.Add(100 * time.Millisecond).Format(time.RFC3339Nano), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			smeChat, store, notes := &fakeChat{}, newMemStore(), &fakeNotes{}
+			e := smeEngine(smeTieredReader(), store, notes, &fakeChat{}, smeChat, smeOn)
+			p := handoff("Apollo", "asgardeo", "asgardeo", sec)
+			p.ChangedOn = sec.Add(tc.raised).Format(time.RFC3339Nano)
+			raise(t, e, p)
+			if _, found, _ := store.Get(ctx, smeLadderKey(testIncidentID, "asgardeo")); !found {
+				t.Fatal("no SME ladder for the page")
+			}
+			handle(t, e, record(t, events.TypePagingStopRequested, events.PagingStopRequestedPayload{
+				TargetType: events.StopTargetIncident, TargetID: testIncidentID, Reason: "SME not needed",
+				RequestedBy: "Ana Perera", RequestedAt: tc.stopAt}))
+			if _, found, _ := store.Get(ctx, smeLadderKey(testIncidentID, "asgardeo")); found != tc.running {
+				t.Fatalf("SME ladder running = %v, want %v", found, tc.running)
+			}
+		})
+	}
+}

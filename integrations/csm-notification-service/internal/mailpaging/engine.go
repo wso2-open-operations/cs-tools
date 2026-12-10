@@ -72,16 +72,6 @@ type step struct {
 	// which a manual stop needs, is kept per alert instead (Store.FirstStart).
 }
 
-// startedAfterStop reports whether a ladder started at started is newer than
-// a stop at at. A stop time in whole seconds (an older entity-service) covers
-// every ladder started within its second.
-func startedAfterStop(started, at time.Time) bool {
-	if at.Nanosecond() == 0 {
-		return started.Unix() > at.Unix()
-	}
-	return started.UnixMilli() > at.UnixMilli()
-}
-
 // Engine runs the ladders.
 type Engine struct {
 	cfg     Config
@@ -167,7 +157,7 @@ func (e *Engine) stoppedBefore(ctx context.Context, s step, at time.Time) (bool,
 	if err != nil {
 		return false, err
 	}
-	return !ok || !startedAfterStop(started, at), nil
+	return !ok || !started.After(at), nil
 }
 
 // RunTicker places due levels every interval until ctx ends.

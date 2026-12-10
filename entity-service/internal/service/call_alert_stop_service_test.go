@@ -283,3 +283,16 @@ func TestCallAlertStop_Refusals(t *testing.T) {
 		t.Errorf("publish failed: %v, rows %d, published %v", err, len(stops.rows), stops.published)
 	}
 }
+
+// A case or incident target that is not a UUID is refused with a fixed
+// message: the value can be anything typed (an email), and the message is
+// logged.
+func TestCallAlertStop_BadTargetIsNotEchoed(t *testing.T) {
+	pub := &mockEventPublisher{}
+	svc, _ := stopFixture(pub)
+	_, err := svc.Stop(pagingCaller("admin@wso2.com"), domain.CallAlertStopRequest{TargetType: "case", TargetID: "person@example.test", Reason: "wrong team paged"})
+	var bad *apierror.ValidationError
+	if !errors.As(err, &bad) || bad.Msg != "targetId must be a UUID" || strings.Contains(err.Error(), "person@") {
+		t.Fatalf("err = %v, want the fixed message without the value", err)
+	}
+}

@@ -610,7 +610,7 @@ func (s *Store) CloseSMEPages(ctx context.Context, incidentID string, answeredAt
 		answered = append(answered, team)
 	}
 	if !latest.IsZero() {
-		if err := s.rdb.Set(ctx, smeClosedPrefix+incidentID, latest.UTC().Format(time.RFC3339Nano), smeClosedTTL).Err(); err != nil {
+		if err := s.setClosedThrough(ctx, incidentID, latest); err != nil {
 			return nil, err
 		}
 	}
@@ -629,6 +629,37 @@ func (s *Store) CloseSMEPages(ctx context.Context, incidentID string, answeredAt
 		}
 	}
 	return answered, nil
+}
+
+// smeClosedLayout writes the watermark with all nine fraction digits, so two
+// values compare as strings in setClosedLaterScript. RFC3339Nano still reads it.
+const smeClosedLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
+// setClosedLaterScript writes the SME closed watermark only when it is later
+// than the stored one, in one step: an assignment (incident topic) and a
+// manual stop (main topic) can close pages at the same moment, and a plain
+// read-then-write could move it back, letting a ladder the later one answered
+// ring (smeAlreadyClosed reads it before each SME call). A value an earlier
+// build wrote in RFC3339Nano (trailing zeros dropped) is padded to nine
+// digits first; one that does not read is replaced, as SMEClosedThrough
+// treats it as absent. One key.
+var setClosedLaterScript = redis.NewScript(`
+local cur = redis.call('GET', KEYS[1])
+if cur then
+  local base, frac = string.match(cur, '^(%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d)%.?(%d*)Z$')
+  if base and (base .. '.' .. string.sub(frac .. '000000000', 1, 9) .. 'Z') >= ARGV[1] then
+    return 0
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return 1
+`)
+
+// setClosedThrough moves the incident's SME closed watermark forward to at,
+// never back.
+func (s *Store) setClosedThrough(ctx context.Context, incidentID string, at time.Time) error {
+	return setClosedLaterScript.Run(ctx, s.rdb, []string{smeClosedPrefix + incidentID},
+		at.UTC().Format(smeClosedLayout), smeClosedTTL.Milliseconds()).Err()
 }
 
 // SMEClosedThrough is the time through which the incident's SME alerts have

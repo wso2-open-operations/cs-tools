@@ -33,7 +33,7 @@ func TestScenario_StopReturnsTheRedisError(t *testing.T) {
 	dead := miniredis.RunT(t)
 	p.rdb = redis.NewClient(&redis.Options{Addr: dead.Addr()})
 	dead.Close()
-	if err := p.Stop(context.Background(), "example-org/integration-repo#42", "by Ana Perera: wrong repository"); err == nil {
+	if err := p.Stop(context.Background(), "example-org/integration-repo#42", "by Ana Perera: wrong repository", time.Now()); err == nil {
 		t.Fatal("Stop returned nil with Redis down; want the error so the event is retried")
 	}
 }
@@ -49,10 +49,10 @@ func TestScenario_SecondStopReplacesTheReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := ladderID(ev.Repository, ev.IssueNumber)
-	if err := p.Stop(ctx, id, "by Lead One: first-reason-text"); err != nil {
+	if err := p.Stop(ctx, id, "by Lead One: first-reason-text", p.now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Stop(ctx, id, "by Lead Two: second-reason-text"); err != nil {
+	if err := p.Stop(ctx, id, "by Lead Two: second-reason-text", p.now()); err != nil {
 		t.Fatal(err)
 	}
 	advance(t, p, clk, 40*time.Minute)
@@ -76,7 +76,7 @@ func TestScenario_StopLogsNeverCarryTheTypedReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	const typed = "typed-reason-marker-7f3a"
-	if err := p.Stop(ctx, ladderID(ev.Repository, ev.IssueNumber), "by Jane Lead: "+typed); err != nil {
+	if err := p.Stop(ctx, ladderID(ev.Repository, ev.IssueNumber), "by Jane Lead: "+typed, p.now()); err != nil {
 		t.Fatal(err)
 	}
 	advance(t, p, clk, 40*time.Minute)

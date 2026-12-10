@@ -35,6 +35,7 @@ import {
 import { BellOff, ChevronDown } from "@wso2/oxygen-ui-icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState, type JSX } from "react";
+import { useIsCaseTabVisible } from "@context/case-tabs/CaseTabVisibilityContext";
 import { BackendApiError } from "@api/backend/client";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import {
@@ -194,6 +195,16 @@ export default function CallAlertsTab({ targetType, targetId, noun }: CallAlerts
   const { data, isLoading, isError, error } = useCallAlertChains(targetType, targetId);
   const queryClient = useQueryClient();
   const [stopOpen, setStopOpen] = useState(false);
+  // The dialog portals outside the tab's panel: in a kept-alive case tab
+  // that goes into the background it would stay over the other record, so
+  // it closes then and stays closed on return (a routed page is always
+  // visible). Adjusted during render, not in an effect.
+  const visible = useIsCaseTabVisible();
+  const [lastVisible, setLastVisible] = useState(visible);
+  if (lastVisible !== visible) {
+    setLastVisible(visible);
+    if (!visible) setStopOpen(false);
+  }
 
   if (isLoading) {
     return (
@@ -273,7 +284,7 @@ export default function CallAlertsTab({ targetType, targetId, noun }: CallAlerts
         </Box>
       )}
 
-      {stopOpen && (
+      {stopOpen && visible && (
         <StopCallAlertsDialog
           targetType={targetType}
           targetId={targetId}

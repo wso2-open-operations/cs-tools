@@ -112,6 +112,9 @@ func (s *fakeStore) Pending(context.Context) ([]string, error) {
 func (s *fakeStore) MarkRuleStopped(_ context.Context, rule string, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if cur, ok := s.stopped[strings.ToLower(rule)]; ok && !at.After(cur) {
+		return nil // as the Redis store: an older stop never moves the mark back
+	}
 	s.stopped[strings.ToLower(rule)] = at
 	return nil
 }
@@ -131,7 +134,7 @@ func (s *fakeStore) FirstStart(_ context.Context, id string, at time.Time) (time
 	if got, ok := s.firstStart[id]; ok {
 		return got, nil
 	}
-	s.firstStart[id] = at.Truncate(time.Millisecond)
+	s.firstStart[id] = at
 	return s.firstStart[id], nil
 }
 
