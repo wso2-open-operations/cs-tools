@@ -88,7 +88,7 @@ func wso2CloudRequestTestPool(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply 0180 part %q: %v", part.from, err)
 		}
 	}
-	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql", "0313_wso2_cloud_request_ai_credit_limit.sql", "0314_wso2_cloud_request_drop_target_label.sql"} {
+	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql", "0313_wso2_cloud_request_ai_credit_limit.sql", "0314_wso2_cloud_request_drop_target_label.sql", "0325_wso2_cloud_request_audit.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
@@ -486,4 +486,93 @@ func TestWSO2CloudRequestIntegration_CreditLimit(t *testing.T) {
 	}
 	_, err = pool.Exec(ctx, `UPDATE wso2_cloud_request SET credit_limit = 10 WHERE id = $1::uuid`, lock.ID)
 	wantCheckViolation(t, "credit limit on a lock", err, "wso2_cloud_request_credit_limit_fields")
+}
+
+// Every write names the person it is made for (app.audit_actor), which the audit log reads (migration 0325). A
+// trigger in the test schema captures the setting on each update and delete, standing in for the audit log.
+func TestWSO2CloudRequestIntegration_WritesNameTheActor(t *testing.T) {
+	pool := wso2CloudRequestTestPool(t)
+	repo := repository.NewWSO2CloudRequestRepository(pool)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE seen_actor (op TEXT NOT NULL, actor TEXT);
+		CREATE FUNCTION note_actor() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			INSERT INTO seen_actor (op, actor) VALUES (TG_OP, NULLIF(current_setting('app.audit_actor', true), ''));
+			RETURN NULL;
+		END $$;
+		CREATE TRIGGER note_actor AFTER UPDATE OR DELETE ON wso2_cloud_request FOR EACH ROW EXECUTE FUNCTION note_actor();`); err != nil {
+		t.Fatalf("set up the actor trigger: %v", err)
+	}
+	seen := func() []string {
+		t.Helper()
+		rows, err := pool.Query(ctx, "SELECT op || ':' || COALESCE(actor, '-') FROM seen_actor")
+		if err != nil {
+			t.Fatalf("read seen actors: %v", err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			out = append(out, s)
+		}
+		_, _ = pool.Exec(ctx, "DELETE FROM seen_actor")
+		return out
+	}
+	want := func(what string, got []string, expected ...string) {
+		t.Helper()
+		if fmt.Sprint(got) != fmt.Sprint(expected) {
+			t.Fatalf("%s: seen %v, want %v", what, got, expected)
+		}
+	}
+
+	product, sub, plan := "identity", "sub-1", "identity-enterprise"
+	upgrade, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "org-1",
+		Product: &product, SubscriptionID: &sub, PlanCode: &plan,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	approver := repository.WithAuditActor(ctx, "approver@wso2.com")
+	if c, err := repo.Claim(approver, upgrade.ID, "approver@wso2.com", time.Minute); err != nil || c == nil {
+		t.Fatalf("claim: %+v / %v", c, err)
+	}
+	if b, err := repo.SetBillingAccount(approver, upgrade.ID, "ba-1"); err != nil || b == nil {
+		t.Fatalf("billing account: %+v / %v", b, err)
+	}
+	if ok, err := repo.ReleaseClaim(approver, upgrade.ID, "approver@wso2.com"); err != nil || !ok {
+		t.Fatalf("release: %v / %v", ok, err)
+	}
+	if r, err := repo.Resolve(approver, upgrade.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil); err != nil || r == nil {
+		t.Fatalf("resolve: %+v / %v", r, err)
+	}
+	want("an approval", seen(), "UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com")
+
+	// A write that changes nothing still commits cleanly, and a refused one (no row) is not an error.
+	if got, err := repo.Claim(approver, upgrade.ID, "approver@wso2.com", time.Minute); err != nil || got != nil {
+		t.Fatalf("claim an approved request: %+v / %v", got, err)
+	}
+
+	lock, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestUnlockUser, TargetID: "scim-1"})
+	if err != nil {
+		t.Fatalf("create unlock: %v", err)
+	}
+	if ok, err := repo.Delete(repository.WithAuditActor(ctx, "engineer@wso2.com"), lock.ID); err != nil || !ok {
+		t.Fatalf("cancel: %v / %v", ok, err)
+	}
+	want("a cancellation", seen(), "DELETE:engineer@wso2.com")
+
+	// With no actor the write runs as before and names nobody.
+	other, err := repo.Create(ctx, "engineer@wso2.com", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestEnableUser, TargetID: "scim-2"})
+	if err != nil {
+		t.Fatalf("create enable: %v", err)
+	}
+	if ok, err := repo.Delete(ctx, other.ID); err != nil || !ok {
+		t.Fatalf("cancel without an actor: %v / %v", ok, err)
+	}
+	want("no actor", seen(), "DELETE:-")
 }

@@ -29,6 +29,7 @@ import (
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/salesentity"
 )
 
@@ -304,9 +305,11 @@ func (s *wso2CloudRequestService) RequestSalesforceAccount(ctx context.Context, 
 // A link whose answer never came (Salesforce too slow, or the caller gave up) is stored as failed: the link is safe to
 // repeat, so a retry settles whether it reached Salesforce. A late failure never overwrites a recorded link.
 func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id, handle string) (domain.WSO2CloudRequest, error) {
-	if _, err := s.requireCSMPortalBackend(ctx); err != nil {
+	by, err := s.requireCSMPortalBackend(ctx)
+	if err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
+	ctx = repository.WithAuditActor(ctx, by)
 	if err := rejectNUL("handle", &handle); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}

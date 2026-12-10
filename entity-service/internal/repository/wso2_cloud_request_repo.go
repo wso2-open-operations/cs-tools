@@ -215,15 +215,48 @@ func (r *wso2CloudRequestRepo) Search(ctx context.Context, req domain.SearchWSO2
 	return out, total, nil
 }
 
+// writeAsActor runs one write in its own transaction that first names the person it is made for (app.audit_actor,
+// from WithAuditActor), so the audit log records them rather than the database role. With no actor on the context
+// the write runs as it did before.
+func (r *wso2CloudRequestRepo) writeAsActor(ctx context.Context, fn func(q querier) error) error {
+	actor := AuditActorFromContext(ctx)
+	if actor == "" {
+		return fn(r.db)
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin wso2 cloud request write: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.audit_actor', $1, true)", actor); err != nil {
+		return fmt.Errorf("set audit actor: %w", err)
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// writeRowAsActor is writeAsActor for a write that returns the request (UPDATE ... RETURNING).
+func (r *wso2CloudRequestRepo) writeRowAsActor(ctx context.Context, sql string, args ...any) (domain.WSO2CloudRequest, error) {
+	var out domain.WSO2CloudRequest
+	err := r.writeAsActor(ctx, func(q querier) error {
+		var scanErr error
+		out, scanErr = scanWSO2CloudRequest(q.QueryRow(ctx, sql, args...))
+		return scanErr
+	})
+	return out, err
+}
+
 func (r *wso2CloudRequestRepo) Resolve(ctx context.Context, id string, status domain.WSO2CloudRequestStatus, resolvedBy string, remark *string) (*domain.WSO2CloudRequest, error) {
-	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
+	out, err := r.writeRowAsActor(ctx,
 		`UPDATE wso2_cloud_request
 		    SET status = $2::text, resolved_by = $3, resolved_on = NOW(), remark = $4,
 		        apply_claimed_by = NULL, apply_claimed_until = NULL
 		  WHERE id = $1::uuid AND status = 'pending'
 		    AND (`+wso2CloudClaimFree+` OR ($2::text = 'approved' AND LOWER(apply_claimed_by) = LOWER($3)))
 		  RETURNING `+wso2CloudRequestColumns,
-		id, string(status), resolvedBy, remark))
+		id, string(status), resolvedBy, remark)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -234,12 +267,12 @@ func (r *wso2CloudRequestRepo) Resolve(ctx context.Context, id string, status do
 }
 
 func (r *wso2CloudRequestRepo) SetBillingAccount(ctx context.Context, id, billingAccountID string) (*domain.WSO2CloudRequest, error) {
-	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
+	out, err := r.writeRowAsActor(ctx,
 		`UPDATE wso2_cloud_request
 		    SET billing_account_id = $2
 		  WHERE id = $1::uuid AND status = 'pending' AND type = 'upgrade_organization' AND billing_account_id IS NULL
 		  RETURNING `+wso2CloudRequestColumns,
-		id, billingAccountID))
+		id, billingAccountID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -250,14 +283,14 @@ func (r *wso2CloudRequestRepo) SetBillingAccount(ctx context.Context, id, billin
 }
 
 func (r *wso2CloudRequestRepo) SetSalesforceLink(ctx context.Context, id string, status domain.WSO2CloudSalesforceLinkStatus, linkError *string) (*domain.WSO2CloudRequest, error) {
-	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
+	out, err := r.writeRowAsActor(ctx,
 		`UPDATE wso2_cloud_request
 		    SET sf_link_status = $2::text, sf_link_error = $3,
 		        sf_linked_on = CASE WHEN $2::text = 'linked' THEN NOW() ELSE sf_linked_on END
 		  WHERE id = $1::uuid AND status = 'approved' AND upgrade_kind = 'customer'
 		    AND sf_link_status IS DISTINCT FROM 'linked'
 		  RETURNING `+wso2CloudRequestColumns,
-		id, string(status), linkError))
+		id, string(status), linkError)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -268,20 +301,25 @@ func (r *wso2CloudRequestRepo) SetSalesforceLink(ctx context.Context, id string,
 }
 
 func (r *wso2CloudRequestRepo) Delete(ctx context.Context, id string) (bool, error) {
-	tag, err := r.db.Exec(ctx, `DELETE FROM wso2_cloud_request WHERE id = $1::uuid AND status = 'pending' AND `+wso2CloudClaimFree, id)
+	var deleted bool
+	err := r.writeAsActor(ctx, func(q querier) error {
+		tag, err := q.Exec(ctx, `DELETE FROM wso2_cloud_request WHERE id = $1::uuid AND status = 'pending' AND `+wso2CloudClaimFree, id)
+		deleted = err == nil && tag.RowsAffected() > 0
+		return err
+	})
 	if err != nil {
 		return false, fmt.Errorf("delete wso2 cloud request: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
+	return deleted, nil
 }
 
 func (r *wso2CloudRequestRepo) Claim(ctx context.Context, id, claimedBy string, ttl time.Duration) (*domain.WSO2CloudRequest, error) {
-	out, err := scanWSO2CloudRequest(r.db.QueryRow(ctx,
+	out, err := r.writeRowAsActor(ctx,
 		`UPDATE wso2_cloud_request
 		    SET apply_claimed_by = $2, apply_claimed_until = NOW() + make_interval(secs => $3)
 		  WHERE id = $1::uuid AND status = 'pending' AND `+wso2CloudClaimFree+`
 		  RETURNING `+wso2CloudRequestColumns,
-		id, claimedBy, ttl.Seconds()))
+		id, claimedBy, ttl.Seconds())
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -292,11 +330,16 @@ func (r *wso2CloudRequestRepo) Claim(ctx context.Context, id, claimedBy string, 
 }
 
 func (r *wso2CloudRequestRepo) ReleaseClaim(ctx context.Context, id, claimedBy string) (bool, error) {
-	tag, err := r.db.Exec(ctx,
-		`UPDATE wso2_cloud_request SET apply_claimed_by = NULL, apply_claimed_until = NULL
-		  WHERE id = $1::uuid AND LOWER(apply_claimed_by) = LOWER($2)`, id, claimedBy)
+	var released bool
+	err := r.writeAsActor(ctx, func(q querier) error {
+		tag, err := q.Exec(ctx,
+			`UPDATE wso2_cloud_request SET apply_claimed_by = NULL, apply_claimed_until = NULL
+			  WHERE id = $1::uuid AND LOWER(apply_claimed_by) = LOWER($2)`, id, claimedBy)
+		released = err == nil && tag.RowsAffected() > 0
+		return err
+	})
 	if err != nil {
 		return false, fmt.Errorf("release wso2 cloud request claim: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
+	return released, nil
 }

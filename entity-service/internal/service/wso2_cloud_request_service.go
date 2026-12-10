@@ -209,6 +209,7 @@ func (s *wso2CloudRequestService) Resolve(ctx context.Context, id string, req do
 	if err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
+	ctx = repository.WithAuditActor(ctx, resolvedBy)
 	if err := validateUUIDs("id", []string{id}); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
@@ -287,6 +288,7 @@ func (s *wso2CloudRequestService) Claim(ctx context.Context, id string) (domain.
 	if err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
+	ctx = repository.WithAuditActor(ctx, by)
 	if err := validateUUIDs("id", []string{id}); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
@@ -344,6 +346,7 @@ func (s *wso2CloudRequestService) ReleaseClaim(ctx context.Context, id string) e
 	if err != nil {
 		return err
 	}
+	ctx = repository.WithAuditActor(ctx, by)
 	if err := validateUUIDs("id", []string{id}); err != nil {
 		return err
 	}
@@ -356,9 +359,11 @@ func isCustomerUpgrade(r domain.WSO2CloudRequest) bool {
 }
 
 func (s *wso2CloudRequestService) Delete(ctx context.Context, id string) error {
-	if _, err := s.requireCSMPortalBackend(ctx); err != nil {
+	by, err := s.requireCSMPortalBackend(ctx)
+	if err != nil {
 		return err
 	}
+	ctx = repository.WithAuditActor(ctx, by)
 	if err := validateUUIDs("id", []string{id}); err != nil {
 		return err
 	}
@@ -383,9 +388,11 @@ func (s *wso2CloudRequestService) Delete(ctx context.Context, id string) error {
 // upgrade, so an approval that is retried reuses it. Only a pending upgrade takes one, and only once: the same id
 // again is accepted unchanged, a different one is a ConflictError.
 func (s *wso2CloudRequestService) SetBillingAccount(ctx context.Context, id string, req domain.SetWSO2CloudBillingAccountRequest) (domain.WSO2CloudRequest, error) {
-	if _, err := s.requireCSMPortalBackend(ctx); err != nil {
+	by, err := s.requireCSMPortalBackend(ctx)
+	if err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
+	ctx = repository.WithAuditActor(ctx, by)
 	if err := validateUUIDs("id", []string{id}); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
