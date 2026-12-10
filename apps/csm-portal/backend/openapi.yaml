@@ -31368,11 +31368,13 @@ components:
                 properties:
                   field:
                     type: string
-                    enum: [state, assignmentGroupId]
+                    enum: [state, assignmentGroupId, serviceId]
                     description: >-
                       `state` takes problem state values (NEW, ASSESS,
                       ROOT_CAUSE_ANALYSIS, FIX_IN_PROGRESS, RESOLVED, CLOSED);
-                      `assignmentGroupId` takes group UUIDs.
+                      `assignmentGroupId` takes group UUIDs; `serviceId` takes
+                      service UUIDs and matches the problem's own service,
+                      else its primary incident's.
                   op:
                     type: string
                     enum: [in]
@@ -31410,6 +31412,16 @@ components:
         assignedTo:
           $ref: '#/components/schemas/EntityRef'
           nullable: true
+        service:
+          type: object
+          nullable: true
+          description: The problem's own service, else its primary incident's.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
 
     CreateProblemPayload:
       type: object

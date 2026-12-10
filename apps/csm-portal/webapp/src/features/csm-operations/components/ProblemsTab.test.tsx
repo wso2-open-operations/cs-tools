@@ -54,6 +54,9 @@ vi.mock("@features/csm-operations/api/useSearchProblems", () => ({
 
 // The filter bar's SRE Team control goes through the shared team registry
 // query — stub it out, same as ChangeRequestsTab.test.tsx's own mock.
+vi.mock("@api/useSearchItServices", () => ({
+  useSearchItServices: () => ({ data: [], isFetching: false, isError: false }),
+}));
 vi.mock("@features/csm-dashboard/api/useTeams", () => ({
   useTeams: () => ({ data: [], isLoading: false }),
 }));

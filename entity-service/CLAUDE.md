@@ -543,6 +543,10 @@ since `project.name` is nullable, unlike `project.key`; `subscriptionType` is li
 incident to its project's `key`/`subscriptionType` without a second lookup — see
 `apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.
 
+## Problem service: the problem's own, else its incident's
+
+`problem.service_id` is set on only a small share of problems (the incident-report flow, and since the portal create copies it, new ones from an incident), but most problems have a primary incident that has a service. So the `serviceId` search filter and the `service` on a search row read `COALESCE(problem.service_id, primary incident.service_id)` (the `psv` join in `problemFromJoins`) rather than the column alone, which would match almost nothing; nothing is backfilled. A new reader that lists or counts problems per service must use the same expression.
+
 ## Event Hub publishing
 
 `internal/eventbus` (a minimal Kafka producer for Azure Event Hub's

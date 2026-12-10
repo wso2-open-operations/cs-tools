@@ -360,6 +360,10 @@ requests, problems, outages, service requests, runbooks) — mirrors the backend
   caller viewing an incident whose detail page surfaces its own tasks inline may see that one widget
   403 even though the rest of the page loads. Revisit if this role's audience turns out to need that too.
 
+## Problems list: Service filter and column
+
+The Problems tab filters by service (`ProblemFilters.serviceIds`, URL param `probServices`, sent as a `serviceId`/`in` generic filter) with the same `useSearchItServices` picker the incidents filter uses, and shows a Service column. The backend matches a problem's own service, else its primary incident's (see entity-service's `CLAUDE.md`), so the column shows that same service.
+
 ## Routing (`src/App.tsx`)
 
 - Route page components are statically imported (eager), not `React.lazy`-loaded — deliberate, to ship as one JS bundle instead of one chunk per route. Per-route `React.lazy()` caused a real UX bug: navigating to a route not yet visited that session fetched a fresh chunk on the critical path, freezing the UI mid-navigation. See `index.html`'s boot loader (shown until the single bundle finishes loading) for the tradeoff this enables. One dynamic `import()` remains outside routing — the click-triggered PDF export in the Updates feature — since it's not on any navigation path and inlining it would grow the main bundle for a rarely-used feature.
