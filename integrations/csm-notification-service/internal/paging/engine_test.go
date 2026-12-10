@@ -43,9 +43,11 @@ const testIncidentID = "11111111-1111-1111-1111-111111111111"
 // exercising that against a map keeps these tests about the ladder's behaviour
 // rather than about go-redis.
 type memStore struct {
-	states   map[string]LadderState
-	wakes    map[string]time.Time
-	failSave bool
+	// smeClosedErr makes SMEClosedThrough fail.
+	smeClosedErr error
+	states       map[string]LadderState
+	wakes        map[string]time.Time
+	failSave     bool
 	// failAddWakeAfter makes AddWake start failing once it has written this
 	// many entries, leaving a ladder part-seeded the way a Redis blip would.
 	// Zero never fails.
@@ -225,6 +227,9 @@ func (m *memStore) CloseSMEPages(_ context.Context, incidentID string, answeredA
 }
 
 func (m *memStore) SMEClosedThrough(_ context.Context, incidentID string) (time.Time, error) {
+	if m.smeClosedErr != nil {
+		return time.Time{}, m.smeClosedErr
+	}
 	return m.smeClosed[incidentID], nil
 }
 

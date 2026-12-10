@@ -31,7 +31,7 @@ import (
 // gitIssueStopper ends an SME Git issue's calls by hand; internal/smegitissue's
 // Pager implements it. id is owner/repo#n; why is "by <name>: <reason>".
 type gitIssueStopper interface {
-	Stop(ctx context.Context, id, why string) error
+	Stop(ctx context.Context, id, why string, at time.Time) error
 }
 
 // mailRuleStopper ends an alert-email rule's ladders started at or before at;
@@ -64,23 +64,25 @@ func (d *Dispatcher) handlePagingStop(ctx context.Context, raw json.RawMessage) 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode paging.stop_requested payload: %w", err)
 	}
+	// The stop covers what started at or before its cutoff; a stop time that
+	// cannot be read (validation refuses one) falls back to now.
+	at, ok := p.Cutoff()
+	if !ok {
+		at = time.Now()
+	}
 	switch p.TargetType {
 	case events.StopTargetGitIssue:
 		if d.gitIssueStops == nil {
 			slog.InfoContext(ctx, "dispatch: SME Git issue calls are not configured here; stop ignored", "ladder", p.TargetID)
 			return nil
 		}
-		return d.gitIssueStops.Stop(ctx, p.TargetID, stopWhy(p))
+		return d.gitIssueStops.Stop(ctx, p.TargetID, stopWhy(p), at)
 	case events.StopTargetMailAlert:
 		if d.mailStops == nil {
 			slog.InfoContext(ctx, "dispatch: alert-email calls are not configured here; stop ignored", "rule", p.TargetID)
 			return nil
 		}
-		at, err := time.Parse(time.RFC3339, p.RequestedAt)
-		if err != nil {
-			at = time.Now()
-		}
-		_, err = d.mailStops.StopRule(ctx, p.TargetID, at)
+		_, err := d.mailStops.StopRule(ctx, p.TargetID, at)
 		return err
 	}
 	return nil

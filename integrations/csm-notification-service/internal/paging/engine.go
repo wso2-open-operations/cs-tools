@@ -870,7 +870,31 @@ const (
 	// cancelEscalatedToSME stops the SaaS SRE chain when the incident is
 	// handed to a Special Ops team, whose SME is paged instead (sme.go).
 	cancelEscalatedToSME cancelReason = "Escalated to SME"
+	// cancelSMEClosed stops an SME ladder whose page an assignment or a
+	// manual stop has closed, found when its next call came due
+	// (smeAlreadyClosed): a ladder no stop pass reached.
+	cancelSMEClosed cancelReason = "SME page closed"
 )
+
+// smeAlreadyClosed reports whether st is an SME ladder whose alert an
+// assignment or a manual stop has already answered: its press is at or before
+// the incident's closed watermark (the rule the press itself applies). The
+// stop passes in closeSMEPages find a ladder through its open page, so one
+// created after them, one whose page a failed pass had already forgotten, or
+// one whose page expired is caught here, before its next call. A watermark
+// that cannot be read is an error, so the call waits for the next tick
+// rather than ringing past a close it could not see.
+func (e *Engine) smeAlreadyClosed(ctx context.Context, st LadderState) (bool, error) {
+	t := st.Plan.Trigger
+	if t.Routing.SMETeam == "" {
+		return false, nil
+	}
+	closed, err := e.store.SMEClosedThrough(ctx, t.IncidentID)
+	if err != nil {
+		return false, fmt.Errorf("escalation: read closed SME pages for %s: %w", t.IncidentID, err)
+	}
+	return !closed.IsZero() && !t.At.After(closed), nil
+}
 
 // start expands a trigger into a ladder and schedules it.
 //
@@ -1592,6 +1616,15 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 	}
 	// The call has its outcome and only its card is owed: post that alone.
 	cardOnly := st.cardPending(index)
+	// A call still to place first checks that no close or stop has answered
+	// its SME alert; a card owed for a call already placed still posts.
+	if !cardOnly {
+		if closed, err := e.smeAlreadyClosed(ctx, st); err != nil {
+			return err
+		} else if closed {
+			return e.stopLadder(ctx, incidentID, st, cancelSMEClosed)
+		}
+	}
 
 	// Two replicas tick independently (a rolling restart always has two for
 	// a moment), and both see the same due call. Only the one that claims it

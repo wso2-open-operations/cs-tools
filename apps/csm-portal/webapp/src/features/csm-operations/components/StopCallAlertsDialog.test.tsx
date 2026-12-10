@@ -31,6 +31,7 @@ vi.mock("@context/success-banner/SuccessBannerContext", () => ({ useSuccessBanne
 import { BackendApiError } from "@api/backend/client";
 import StopCallAlertsDialog from "./StopCallAlertsDialog";
 import StopCallAlertsButton from "./StopCallAlertsButton";
+import { CaseTabVisibilityProvider } from "@context/case-tabs/CaseTabVisibilityContext";
 
 function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
@@ -161,5 +162,29 @@ describe("StopCallAlertsButton", () => {
     wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
     fireEvent.click(await screen.findByRole("button", { name: /stop call alerts/i }));
     expect(screen.getByRole("heading", { name: "Stop call alerts" })).toBeInTheDocument();
+  });
+});
+
+describe("StopCallAlertsButton in a kept-alive case tab", () => {
+  // The dialog portals outside the tab's panel: with case tabs, moving to
+  // another tab only hides this one, so an open dialog would stay over the
+  // other record and still stop this one.
+  it("closes its dialog when the tab goes into the background, and stays closed on return", async () => {
+    api.get.mockResolvedValue({ canStop: true });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = (visible: boolean) => (
+      <QueryClientProvider client={qc}>
+        <CaseTabVisibilityProvider isVisible={visible}>
+          <StopCallAlertsButton targetType="case" targetId={ID} noun="case" />
+        </CaseTabVisibilityProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop call alerts" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    rerender(ui(false));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    rerender(ui(true));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

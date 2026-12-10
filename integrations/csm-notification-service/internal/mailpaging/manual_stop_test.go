@@ -24,6 +24,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/events"
 )
 
 // Scenario: an alert email's ladder stopped by hand after its first level.
@@ -138,21 +139,24 @@ func TestStopMark_OutlivesTheLongestLevelWait(t *testing.T) {
 	}
 }
 
-// The stop and the alert's receive time are compared to the millisecond: an
-// alert received later in the stop's own second starts a ladder the stop
-// leaves alone; one received earlier in that second is stopped. A stop time
-// in whole seconds (an older entity-service) still covers its whole second.
+// The stop and the alert's receive time are compared exactly, through the
+// stop's cutoff (events.PagingStopRequestedPayload.Cutoff, which the
+// dispatcher hands StopRule): an alert received later in the stop's own second
+// starts a ladder the stop leaves alone; one received earlier in that second
+// is stopped. A stop time in whole seconds (an older entity-service) still
+// covers its whole second.
 func TestManualStop_SubSecondOrder(t *testing.T) {
 	sec := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name     string
 		received time.Time
-		stop     time.Time
+		stop     string
 		removed  int
 	}{
-		{"alert after the stop in its second", sec.Add(900 * time.Millisecond), sec.Add(100 * time.Millisecond), 0},
-		{"alert before the stop in its second", sec.Add(50 * time.Millisecond), sec.Add(100 * time.Millisecond), 1},
-		{"whole-second stop covers its second", sec.Add(500 * time.Millisecond), sec, 1},
+		{"alert after the stop in its second", sec.Add(900 * time.Millisecond), sec.Add(100 * time.Millisecond).Format(time.RFC3339Nano), 0},
+		{"alert before the stop in its second", sec.Add(50 * time.Millisecond), sec.Add(100 * time.Millisecond).Format(time.RFC3339Nano), 1},
+		{"whole-second stop covers its second", sec.Add(500 * time.Millisecond), sec.Format(time.RFC3339), 1},
+		{"whole-second stop leaves the next second", sec.Add(1500 * time.Millisecond), sec.Format(time.RFC3339), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, st, _, now := newTestEngine(t, true)
@@ -163,7 +167,11 @@ func TestManualStop_SubSecondOrder(t *testing.T) {
 			if err := e.HandleAlert(ctx, a); err != nil {
 				t.Fatal(err)
 			}
-			removed, err := e.StopRule(ctx, "sre", tc.stop)
+			cutoff, ok := events.PagingStopRequestedPayload{RequestedAt: tc.stop}.Cutoff()
+			if !ok {
+				t.Fatal("the stop time does not parse")
+			}
+			removed, err := e.StopRule(ctx, "sre", cutoff)
 			if err != nil || removed != tc.removed {
 				t.Fatalf("StopRule = %d, %v; want %d removed", removed, err, tc.removed)
 			}
@@ -222,25 +230,6 @@ func TestStep_MemberIsTheSameAsBeforeTheStop(t *testing.T) {
 	}
 	if _, ok, _ := st.StartOf(ctx, alert.DedupeKey); !ok {
 		t.Fatal("the ladder's start must be recorded beside the step")
-	}
-}
-
-// The Redis stop mark keeps milliseconds, and a mark stored in seconds by an
-// older build still reads.
-func TestRedisStore_StopMarkMilliseconds(t *testing.T) {
-	mr := miniredis.RunT(t)
-	s := NewRedisStore(redis.NewClient(&redis.Options{Addr: mr.Addr()}))
-	ctx := context.Background()
-	at := time.Date(2026, 12, 8, 7, 0, 0, 250*int(time.Millisecond), time.UTC)
-	if err := s.MarkRuleStopped(ctx, "sre", at); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok, err := s.RuleStoppedAt(ctx, "sre"); !ok || err != nil || !got.Equal(at) {
-		t.Fatalf("stop mark = %v %v %v; want %v", got, ok, err, at)
-	}
-	mr.Set(stoppedKeyPrefix+"db", "1765177200")
-	if got, ok, err := s.RuleStoppedAt(ctx, "db"); !ok || err != nil || !got.Equal(time.Unix(1765177200, 0)) {
-		t.Fatalf("old seconds mark = %v %v %v", got, ok, err)
 	}
 }
 

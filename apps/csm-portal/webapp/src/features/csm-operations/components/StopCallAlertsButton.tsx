@@ -16,7 +16,8 @@
 
 import { Button } from "@wso2/oxygen-ui";
 import { BellOff } from "@wso2/oxygen-ui-icons-react";
-import { useState, type JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
+import { useIsCaseTabVisible } from "@context/case-tabs/CaseTabVisibilityContext";
 import { useCallAlertStopPermission, type CallAlertTargetType } from "@features/csm-operations/api/useCallAlertStops";
 import CallAlertsPermissionError from "@features/csm-operations/components/CallAlertsPermissionError";
 import StopCallAlertsDialog from "@features/csm-operations/components/StopCallAlertsDialog";
@@ -30,10 +31,17 @@ interface StopCallAlertsButtonProps {
 /**
  * "Stop call alerts" for a record's header; renders nothing unless the caller may stop calls.
  * A failed permission check (not a refusal) keeps the button unavailable and shows a retry.
+ * The dialog portals outside the page, so a kept-alive case tab that goes into the
+ * background would leave it over the tab now in front, still aimed at this record:
+ * it closes when this tab stops being the visible one (a routed page always is).
  */
 export default function StopCallAlertsButton({ targetType, targetId, noun }: StopCallAlertsButtonProps): JSX.Element | null {
   const { data: canStop, isError, refetch } = useCallAlertStopPermission();
   const [open, setOpen] = useState(false);
+  const visible = useIsCaseTabVisible();
+  useEffect(() => {
+    if (!visible) setOpen(false);
+  }, [visible]);
   if (isError) {
     return (
       <CallAlertsPermissionError
@@ -54,7 +62,7 @@ export default function StopCallAlertsButton({ targetType, targetId, noun }: Sto
       >
         Stop call alerts
       </Button>
-      {open && (
+      {open && visible && (
         <StopCallAlertsDialog targetType={targetType} targetId={targetId} noun={noun} onClose={() => setOpen(false)} />
       )}
     </>
