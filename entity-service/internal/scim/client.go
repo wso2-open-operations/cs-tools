@@ -16,7 +16,7 @@
 
 // Package scim is an HTTP client for the WSO2 internal-org SCIM search API
 // (POST /organizations/internal/users/search), the same operations service
-// apps/csm-portal/backend and apps/customer-portal/backend-v2 already call
+// apps/csm-portal/backend and apps/customer-portal/backend already call
 // from their own internal/scim packages. This client only asks for the one
 // thing neither of those two existing clients requests: a user's given/family
 // name, needed to auto-provision a CSM "user" row for a Salesforce account

@@ -4,7 +4,7 @@ The small slice of Azure Blob Storage the portal backends use for attachments.
 Files are written as numbered blocks and become visible in one commit, and are
 read back whole or by byte range.
 
-Used by `apps/customer-portal/backend-v2` and `apps/csm-portal/backend`.
+Used by `apps/customer-portal/backend` and `apps/csm-portal/backend`.
 Entity-service does not use it: it decides who may touch which key, and never
 talks to Azure.
 
@@ -104,7 +104,7 @@ backend and this module. Never commit `go.work`.
 
 A backend gets the library from a version tag, not from the folder, so a change
 here reaches the backends only after the steps below. Both backends
-(`apps/csm-portal/backend` and `apps/customer-portal/backend-v2`) use this
+(`apps/csm-portal/backend` and `apps/customer-portal/backend`) use this
 module and must be moved to the same version.
 
 1. **Change and test the library** under `libs/azblobstore` (`go test ./...`;

@@ -2176,12 +2176,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	// CreateComment/SearchComments stay open to any validated caller --
-	// customer-portal-backend-v2 calls both so customers can post and read
+	// customer-portal-backend calls both so customers can post and read
 	// comments on their own cases (SearchComments' own row-level security,
 	// migrations 0147/0175/0191, is what scopes a customer to comments they
 	// may see). GetComment/UpdateComment/DeleteComment/GetCommentEditHistory
 	// are internalOnly: unlike create/search, no customer-facing caller uses
-	// any of the four (confirmed: customer-portal-backend-v2's own entity
+	// any of the four (confirmed: customer-portal-backend's own entity
 	// client only ever calls CreateComment/SearchComments), and -- now that
 	// none of the four performs its own author/role check any more, that
 	// decision having moved entirely to csm-portal-backend (see

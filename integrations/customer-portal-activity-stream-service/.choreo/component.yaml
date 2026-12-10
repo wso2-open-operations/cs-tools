@@ -4,7 +4,7 @@ endpoints:
   # The SSE endpoint — a long-lived Server-Sent Events connection on a
   # dedicated port with WriteTimeout/IdleTimeout disabled. Not on 8080
   # alongside a REST API because the REST listener's timeouts would kill
-  # the connection. Mirrors apps/customer-portal/backend-v2's websocket
+  # the connection. Mirrors apps/customer-portal/backend's websocket
   # endpoint (WS_PORT, its own Choreo entry) for the same reason, though
   # this one is still a REST-style HTTP GET (Server-Sent Events), not a
   # protocol upgrade.
