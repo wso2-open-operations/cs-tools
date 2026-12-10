@@ -143,6 +143,8 @@ type linkResolver interface {
 	OutageLink(outageID string) string
 	// ProjectLink is a project's page in the CSM portal.
 	ProjectLink(projectID string) string
+	// ApprovalLink is an approval request's page in the CSM portal.
+	ApprovalLink(approvalID string) string
 	ServiceRequestLink(caseID string) string
 	IncidentLink(incidentID string) string
 	// IsCustomer classifies a single email as external (customer) vs
@@ -1273,6 +1275,10 @@ func (d *Dispatcher) dispatchByType(ctx context.Context, record eventbus.Record,
 		return d.handleProjectContactRegistered(ctx, record, env.Payload)
 	case events.TypeProjectReactivated:
 		return d.handleProjectReactivated(ctx, record, env.Payload)
+	case events.TypeApprovalRequested:
+		return d.handleApprovalRequested(ctx, env.Payload)
+	case events.TypeApprovalDecided:
+		return d.handleApprovalDecided(ctx, env.Payload)
 	case events.TypeSRCreated:
 		return d.handleSRCreated(ctx, record, env.Payload)
 	case events.TypeSRAcknowledged:

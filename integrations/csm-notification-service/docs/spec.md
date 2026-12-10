@@ -752,6 +752,13 @@ don't reach chat (see section 2.1.6).
 | Outage follow-up | A later communication point is reached | Email | The outage's recipient list |
 | Status page update | A status change is due to be reflected publicly | A public status page post | The general public, not a specific recipient |
 
+### 3.6a Approval requests
+
+| Notification | What triggers it | Channel | Who receives it |
+|---|---|---|---|
+| Approval requested | A banner or announcement is put up for approval | Email, with a link to the portal's Approvals page | The approvers named in the event, internal addresses only |
+| Approval decided | An approver approves or rejects it | Email, with the approver's note | The person who asked |
+
 ### 3.7 Project contact onboarding
 
 | Notification | What triggers it | Channel | Who receives it |

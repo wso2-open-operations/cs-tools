@@ -259,6 +259,12 @@ func (r *Resolver) ProjectLink(projectID string) string {
 	return fmt.Sprintf("%s/customers/projects/%s", r.csmBase, url.PathEscape(projectID))
 }
 
+// ApprovalLink is an approval request's page in the CSM portal, where an
+// approver decides it.
+func (r *Resolver) ApprovalLink(approvalID string) string {
+	return fmt.Sprintf("%s/approvals/%s", r.csmBase, url.PathEscape(approvalID))
+}
+
 // OutageLink is an outage's page in the CSM portal, the route the portal's own
 // outage list navigates to.
 func (r *Resolver) OutageLink(outageID string) string {
