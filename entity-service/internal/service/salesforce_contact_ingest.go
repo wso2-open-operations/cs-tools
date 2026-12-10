@@ -105,35 +105,41 @@ func (s *salesforceEventService) ingestContact(ctx context.Context, contactSfID,
 			}
 		}
 	}
-	if firstErr != nil || written.emailChange == nil {
+	if firstErr != nil {
 		return firstErr
 	}
-	// The fan-out is done and reported no error: the old address must be gone.
-	left, err := s.membership.Contacts.CountLiveMembershipsWithEmail(ctx, written.emailChange.userID, contactSfID, written.emailChange.previousEmail)
+	// The fan-out is done and reported no error: every live membership of the
+	// contact must carry the contact's current address. This runs on every
+	// delivery, not only the one that changed the address, so a redelivery after
+	// a failed check is checked again.
+	current, err := normalizeContactEmail(derefString(contact.Email))
+	if err != nil || current == "" {
+		return nil
+	}
+	left, err := s.membership.Contacts.CountLiveMembershipsNotAtEmail(ctx, contactSfID, current)
 	if err != nil {
 		return err
 	}
 	if left > 0 {
-		err := fmt.Errorf("salesforce: contact %s changed its email but %d live membership(s) still carry the previous address", contactSfID, left)
-		s.recordContactIngestFailed(ctx, written.ledger, err)
+		err := fmt.Errorf("salesforce: contact %s has %d live membership(s) that do not carry its current address", contactSfID, left)
+		ledger := written.ledger
+		if ledger.SfID == "" {
+			modifiedOn, ok := parseSalesforceLastModified(contact.LastModifiedDate)
+			if !ok {
+				modifiedOn = time.Now().UTC()
+			}
+			ledger = domain.UpsertSalesforceIngestStateRequest{Entity: domain.SalesforceIngestEntityContact, SfID: contactSfID, EventModifiedOn: modifiedOn, EventType: eventType}
+		}
+		s.recordContactIngestFailed(ctx, ledger, err)
 		return err
 	}
 	return nil
 }
 
-// contactEmailChange is an applied change of a contact's address: whose it is
-// and what it replaced. previousEmail is personal data and is never logged.
-type contactEmailChange struct {
-	userID        string
-	previousEmail string
-}
-
 // contactWrite is what writeContact did: the ledger row it wrote (so a later
-// failure can overwrite it as FAILED) and the email change it applied, nil when
-// the address did not change or the write was skipped.
+// failure can overwrite it as FAILED); empty when the write was skipped.
 type contactWrite struct {
-	ledger      domain.UpsertSalesforceIngestStateRequest
-	emailChange *contactEmailChange
+	ledger domain.UpsertSalesforceIngestStateRequest
 }
 
 // writeContact is the contact half of ingestContact. A contact version the
@@ -184,9 +190,6 @@ func (s *salesforceEventService) writeContact(ctx context.Context, contactSfID, 
 		return out, err
 	}
 	s.afterUserWrite(ctx, res.UserID, in.Email, res.EmailChanged, res.PreviousEmail, contactSfID, in.FirstName, in.LastName, in.IsCsIntegrationUser)
-	if res.EmailChanged {
-		out.emailChange = &contactEmailChange{userID: res.UserID, previousEmail: res.PreviousEmail}
-	}
 	slog.InfoContext(ctx, "salesforce: contact ingested",
 		"contactSfId", contactSfID, "accountSfId", accountSfID, "userId", res.UserID, "accountContactId", res.AccountContactID,
 		"createdUser", res.CreatedUser, "createdAccountContact", res.CreatedAccountContact,
@@ -215,8 +218,8 @@ func (s *salesforceEventService) afterUserWrite(ctx context.Context, userID, ema
 
 // publishEmailChangeInvite tells csm-notification-service about a contact's new
 // address by publishing the existing project_contact.invited event for ONE of
-// the contact's live memberships (the most recently changed one that has a
-// Salesforce id), with the new address, a fresh eventModifiedOn and no resend
+// the changed contact's live memberships (the most recently changed one that
+// has a Salesforce id; never another contact's that shares the user), with the new address, a fresh eventModifiedOn and no resend
 // flag. The consumer creates the identity-provider user for the new address if
 // it is absent and sends the invitation; the identity for the old address is
 // left as it is. No new event type: one event per change, not one per
@@ -233,7 +236,7 @@ func (s *salesforceEventService) publishEmailChangeInvite(ctx context.Context, u
 		slog.InfoContext(ctx, "salesforce: contact email changed for an integration user, no invitation published", "userId", userID, "contactSfId", contactSfID)
 		return
 	}
-	row, err := s.membership.Memberships.LatestLiveMembershipOfUser(ctx, userID)
+	row, err := s.membership.Memberships.LatestLiveMembershipOfUser(ctx, userID, contactSfID)
 	if err != nil {
 		slog.ErrorContext(ctx, "salesforce: find a membership to announce a contact email change", "userId", userID, "contactSfId", contactSfID, "err", err)
 		return
@@ -278,6 +281,11 @@ func normalizeContactEmail(raw string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] >= 0x80 {
+			return "", errNonASCIIContactEmail
+		}
+	}
 	addr, err := mail.ParseAddress(trimmed)
 	if err != nil || addr.Name != "" || addr.Address != trimmed {
 		return "", errInvalidContactEmail
@@ -288,6 +296,11 @@ func normalizeContactEmail(raw string) (string, error) {
 // errInvalidContactEmail is normalizeContactEmail's refusal; callers wrap it with
 // the record it belongs to.
 var errInvalidContactEmail = errors.New("is not a valid email address")
+
+// errNonASCIIContactEmail refuses any address with a non-ASCII byte, so a
+// lookalike character (a Kelvin sign for "k", an accented letter) can never be
+// lower-cased or compared into another person's address.
+var errNonASCIIContactEmail = errors.New("contains a non-ASCII character and is not accepted")
 
 // deactivateContact is the Contact writer's DELETED branch: no fetch
 // (Salesforce hides a deleted record from reads), soft delete by sf_id, and a

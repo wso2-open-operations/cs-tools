@@ -54,11 +54,10 @@ type SalesforceContactRepository interface {
 	// carried the id; the ledger is written either way. affected lists the
 	// "user" rows that were deactivated (sf_id is not unique there).
 	DeactivateBySfID(ctx context.Context, contactSfID string, state domain.UpsertSalesforceIngestStateRequest) (found bool, affected []domain.AffectedUser, err error)
-	// CountLiveMembershipsWithEmail counts the memberships of the contact (the
-	// user's own account_contact rows, or any carrying contactSfID) that are not
-	// DEACTIVATED and still carry email, case-insensitively. After a contact's
-	// address change it must be zero once the memberships have been re-run.
-	CountLiveMembershipsWithEmail(ctx context.Context, userID, contactSfID, email string) (int64, error)
+	// CountLiveMembershipsNotAtEmail counts the memberships of the Salesforce
+	// contact that are not DEACTIVATED and carry an address other than email
+	// (case-insensitive). After the memberships have been re-run it must be zero.
+	CountLiveMembershipsNotAtEmail(ctx context.Context, contactSfID, email string) (int64, error)
 }
 
 type salesforceContactRepo struct {
@@ -220,18 +219,18 @@ func deactivateMovedAccountContacts(ctx context.Context, tx querier, contactSfID
 	return tag.RowsAffected(), nil
 }
 
-func (r *salesforceContactRepo) CountLiveMembershipsWithEmail(ctx context.Context, userID, contactSfID, email string) (int64, error) {
+func (r *salesforceContactRepo) CountLiveMembershipsNotAtEmail(ctx context.Context, contactSfID, email string) (int64, error) {
 	var n int64
 	err := r.db.QueryRow(ctx, `
 		SELECT count(*)
 		FROM project_contact pc
 		JOIN account_contact ac ON ac.id = pc.account_contact_id
-		WHERE (ac.user_id = NULLIF($1, '')::uuid OR (NULLIF($2, '') IS NOT NULL AND ac.sf_id = $2))
-		  AND LOWER(pc.email) = LOWER($3)
+		WHERE ac.sf_id = $1
+		  AND LOWER(pc.email) <> LOWER($2)
 		  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)`,
-		userID, contactSfID, email).Scan(&n)
+		contactSfID, email).Scan(&n)
 	if err != nil {
-		return 0, fmt.Errorf("count memberships carrying an address: %w", err)
+		return 0, fmt.Errorf("count memberships at another address: %w", err)
 	}
 	return n, nil
 }

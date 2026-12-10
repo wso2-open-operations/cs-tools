@@ -444,3 +444,57 @@ func TestNonExternalUserAddressIsNeverRewritten(t *testing.T) {
 		t.Errorf("email rewritten: %q", got)
 	}
 }
+
+// One user behind two Salesforce contacts (two accounts): an address change on
+// one contact must not rename the user and cascade the other contact's rows.
+func TestEmailChangeOnASharedUserIsRefused(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-q@sce.example.com", "q@sce.example.com", sceContact1)
+	e.membership(uid, "sce-q@sce.example.com", sceContact1, "", "q@sce.example.com", "REGISTERED")
+	e.exec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
+	        VALUES ('5ce00000-0000-4000-8000-000000000003', now(), now(), 'sce', 'sce', 'SCE Account 2', 'SCE-ACC2', '001SCEACCOUNT0002')`)
+	t.Cleanup(func() {
+		_, _ = e.pool.Exec(context.Background(), `DELETE FROM account WHERE id = '5ce00000-0000-4000-8000-000000000003'`)
+	})
+	e.exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, user_id, account_id, sf_id)
+	        VALUES (gen_random_uuid(), now(), now(), 'sce', 'sce', 'sce-q@sce.example.com', $1, '5ce00000-0000-4000-8000-000000000003', $2)`, uid, sceContact2)
+
+	_, err := e.contactUpsert(sceContactIn(sceContact1, "q.new@sce.example.com"))
+	var ce *apierror.ConflictError
+	if !errors.As(err, &ce) || !strings.Contains(ce.Msg, uid) || !strings.Contains(ce.Msg, sceContact2) || strings.Contains(ce.Msg, "@") {
+		t.Fatalf("err = %v, want ConflictError naming the user and contact ids", err)
+	}
+	if got := e.str(`SELECT email FROM "user" WHERE id = $1`, uid); got != "q@sce.example.com" {
+		t.Errorf("email rewritten: %q", got)
+	}
+	if n := e.count(`SELECT count(*) FROM account_contact WHERE user_id = $1 AND user_name = 'sce-q@sce.example.com'`, uid); n != 2 {
+		t.Errorf("account_contact user_names were cascaded: %d unchanged, want 2", n)
+	}
+}
+
+// The user's own sf_id is not overwritten while another live contact links to it.
+func TestUserSfIDKeptWhileAnotherContactLinks(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-r@sce.example.com", "r@sce.example.com", sceContact1)
+	e.membership(uid, "sce-r@sce.example.com", sceContact1, "", "r@sce.example.com", "REGISTERED")
+	if _, err := e.contactUpsert(sceContactIn(sceContact2, "r@sce.example.com")); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.str(`SELECT sf_id FROM "user" WHERE id = $1`, uid); got != sceContact1 {
+		t.Errorf("user sf_id = %q, want it kept while the first contact still links", got)
+	}
+}
+
+// The completeness check counts a contact's live memberships at another address.
+func TestCountLiveMembershipsNotAtEmail(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-s@sce.example.com", "s@sce.example.com", sceContact1)
+	e.membership(uid, "sce-s@sce.example.com", sceContact1, "", "S.Old@sce.example.com", "REGISTERED")
+	e.membership(uid, "sce-s@sce.example.com", sceContact1, "", "s@sce.example.com", "REGISTERED")
+	e.membership(uid, "sce-s@sce.example.com", sceContact1, "", "gone@sce.example.com", "DEACTIVATED")
+	repo := &salesforceContactRepo{db: e.pool}
+	n, err := repo.CountLiveMembershipsNotAtEmail(context.Background(), sceContact1, "S@sce.example.com")
+	if err != nil || n != 1 {
+		t.Errorf("n = %d err = %v, want 1 (only the live one at another address)", n, err)
+	}
+}

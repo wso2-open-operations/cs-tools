@@ -99,8 +99,8 @@ type fakeMembershipRepo struct {
 	latestCalls []string
 }
 
-func (f *fakeMembershipRepo) LatestLiveMembershipOfUser(_ context.Context, userID string) (*domain.ProjectMembershipRow, error) {
-	f.latestCalls = append(f.latestCalls, userID)
+func (f *fakeMembershipRepo) LatestLiveMembershipOfUser(_ context.Context, userID, contactSfID string) (*domain.ProjectMembershipRow, error) {
+	f.latestCalls = append(f.latestCalls, userID+"|"+contactSfID)
 	return f.latest, f.latestErr
 }
 

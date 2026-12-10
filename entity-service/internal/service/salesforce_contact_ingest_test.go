@@ -52,7 +52,7 @@ type fakeContactRepo struct {
 	countCalls    []string
 }
 
-func (f *fakeContactRepo) CountLiveMembershipsWithEmail(_ context.Context, _, _, email string) (int64, error) {
+func (f *fakeContactRepo) CountLiveMembershipsNotAtEmail(_ context.Context, _, email string) (int64, error) {
 	f.countCalls = append(f.countCalls, email)
 	return f.leftWithEmail, f.countErr
 }

@@ -52,16 +52,30 @@ SET lock_timeout = '3s';
 
 ALTER TABLE account_contact ADD COLUMN IF NOT EXISTS user_id uuid;
 
-CREATE OR REPLACE FUNCTION account_contact_fill_user_id() RETURNS trigger
-LANGUAGE plpgsql AS $$
+-- The function pins its search_path to the schema this file runs in (plus
+-- pg_temp last, so a caller's temporary table cannot stand in for "user") and
+-- names "user" through that schema, the same way the audit functions fill the
+-- schema in (see 0295): the file works in public or in a DB_SCHEMA, and no
+-- caller's search_path can redirect the lookup.
+DO $do$
 BEGIN
-    SELECT u.id INTO NEW.user_id
-      FROM "user" u
-     WHERE LOWER(u.user_name) = LOWER(NEW.user_name)
-     ORDER BY (u.user_name = NEW.user_name) DESC, (u.is_active IS TRUE) DESC, u.created_on, u.id
-     LIMIT 1;
-    RETURN NEW;
-END $$;
+    EXECUTE format($fn$
+        CREATE OR REPLACE FUNCTION account_contact_fill_user_id() RETURNS trigger
+        LANGUAGE plpgsql
+        SET search_path = %1$I, pg_temp
+        AS $body$
+        BEGIN
+            SELECT u.id INTO NEW.user_id
+              FROM %1$I."user" u
+             WHERE LOWER(u.user_name) = LOWER(NEW.user_name)
+             ORDER BY (u.user_name = NEW.user_name) DESC, (u.is_active IS TRUE) DESC, u.created_on, u.id
+             LIMIT 1;
+            RETURN NEW;
+        END
+        $body$
+    $fn$, current_schema());
+END
+$do$;
 
 DROP TRIGGER IF EXISTS account_contact_fill_user_id ON account_contact;
 CREATE TRIGGER account_contact_fill_user_id

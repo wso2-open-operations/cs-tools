@@ -118,8 +118,8 @@ func TestEmailChange_NoEventWhenTheAddressDidNotChange(t *testing.T) {
 	if err := h.svc.HandleEvent(context.Background(), contactEvent("UPDATED")); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.pub.published) != 0 || len(h.contacts.countCalls) != 0 {
-		t.Errorf("published = %d, leftover checks = %d", len(h.pub.published), len(h.contacts.countCalls))
+	if len(h.pub.published) != 0 {
+		t.Errorf("published = %d", len(h.pub.published))
 	}
 }
 
@@ -135,11 +135,42 @@ func TestEmailChange_LeftoverOldAddressFailsTheEvent(t *testing.T) {
 	if strings.Contains(err.Error(), "@") {
 		t.Errorf("the error must not carry an address: %v", err)
 	}
-	if len(h.contacts.countCalls) != 1 || h.contacts.countCalls[0] != previousTestEmail {
-		t.Errorf("leftover check asked about %v", h.contacts.countCalls)
+	if len(h.contacts.countCalls) != 1 || h.contacts.countCalls[0] != "jane@acme.com" {
+		t.Errorf("the check must compare against the contact's current address, asked %v", h.contacts.countCalls)
 	}
 	if n := len(h.states.upserts); n == 0 || h.states.upserts[n-1].Status != domain.SalesforceIngestFailed {
 		t.Errorf("ledger = %+v, want a FAILED row", h.states.upserts)
+	}
+}
+
+// The check runs on a redelivery too, when the contact write is skipped as already
+// ingested and no address change is reported any more.
+func TestLeftoverAddressIsCheckedOnRedelivery(t *testing.T) {
+	h := emailChangeHarness(false)
+	h.contacts.emailChanged = false
+	h.contacts.leftWithEmail = 1
+	recorded := ingestStateRow(domain.SalesforceIngestSucceeded, "UPDATED", testLastModified)
+	recorded.Entity, recorded.SfID = domain.SalesforceIngestEntityContact, testContactID
+	h.states.rows = map[string]domain.SalesforceIngestState{domain.SalesforceIngestEntityContact + "/" + testContactID: recorded}
+	if err := h.svc.HandleEvent(context.Background(), contactEvent("UPDATED")); err == nil {
+		t.Fatal("want the leftover address to fail the redelivery")
+	}
+	if len(h.contacts.upserts) != 0 {
+		t.Error("the duplicate contact version must not be written again")
+	}
+	if n := len(h.states.upserts); n == 0 || h.states.upserts[n-1].Status != domain.SalesforceIngestFailed || h.states.upserts[n-1].SfID != testContactID {
+		t.Errorf("ledger = %+v, want a FAILED row for the contact", h.states.upserts)
+	}
+}
+
+// The invitation is built from the changed contact's own membership.
+func TestEmailChange_InviteUsesTheChangedContactOnly(t *testing.T) {
+	h := emailChangeHarness(true)
+	if err := h.svc.HandleEvent(context.Background(), contactEvent("UPDATED")); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.repo.latestCalls) != 1 || h.repo.latestCalls[0] != "user-1|"+testContactID {
+		t.Errorf("membership lookup = %v, want the user and the changed contact", h.repo.latestCalls)
 	}
 }
 
@@ -147,6 +178,14 @@ func TestNormalizeContactEmail(t *testing.T) {
 	for in, want := range map[string]string{" Jane@Acme.com ": "jane@acme.com", "": ""} {
 		if got, err := normalizeContactEmail(in); err != nil || got != want {
 			t.Errorf("%q -> %q, %v", in, got, err)
+		}
+	}
+	// A Kelvin sign (U+212A) lower-cases to ASCII "k"; an accented local part is
+	// plain non-ASCII. Neither is accepted, and the error carries no address.
+	for _, bad := range []string{"jane.doe\u212a@acme.com", "ren\u00e9e@acme.com", "jane@acme\u00e9.com"} {
+		_, err := normalizeContactEmail(bad)
+		if err == nil || strings.Contains(err.Error(), "acme") || !strings.Contains(err.Error(), "non-ASCII") {
+			t.Errorf("%q: err = %v, want a non-ASCII refusal with no address", bad, err)
 		}
 	}
 	for _, bad := range []string{"not-an-address", "Jane <jane@acme.com>", "a@b.com, c@d.com", "jane@"} {

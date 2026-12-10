@@ -252,7 +252,7 @@ func (f *fakeWriteMembershipRepo) ResolveWriteContext(context.Context, string, s
 	return repository.MembershipWriteContext{Target: f.target, Existing: f.existing}, nil
 }
 
-func (f *fakeWriteMembershipRepo) LatestLiveMembershipOfUser(context.Context, string) (*domain.ProjectMembershipRow, error) {
+func (f *fakeWriteMembershipRepo) LatestLiveMembershipOfUser(context.Context, string, string) (*domain.ProjectMembershipRow, error) {
 	return nil, errors.New("not used by the portal writes")
 }
 

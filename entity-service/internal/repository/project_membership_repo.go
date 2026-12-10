@@ -54,7 +54,7 @@ type ProjectMembershipRepository interface {
 	// LatestLiveMembershipOfUser returns the membership, not DEACTIVATED and with
 	// a Salesforce id of its own, that was changed most recently among those of
 	// the contacts linked to userID, or nil when there is none.
-	LatestLiveMembershipOfUser(ctx context.Context, userID string) (*domain.ProjectMembershipRow, error)
+	LatestLiveMembershipOfUser(ctx context.Context, userID, contactSfID string) (*domain.ProjectMembershipRow, error)
 	// GetMembershipByEmail returns the membership of projectID held by
 	// email, outside any transaction. A NotFoundError when there is none.
 	GetMembershipByEmail(ctx context.Context, projectID, email string) (domain.ProjectMembershipRow, error)
@@ -427,8 +427,8 @@ func (r *projectMembershipRepo) GetMembershipByEmail(ctx context.Context, projec
 }
 
 // LatestLiveMembershipOfUser implements ProjectMembershipRepository.
-func (r *projectMembershipRepo) LatestLiveMembershipOfUser(ctx context.Context, userID string) (*domain.ProjectMembershipRow, error) {
-	return latestLiveMembershipOfUser(ctx, r.db, userID)
+func (r *projectMembershipRepo) LatestLiveMembershipOfUser(ctx context.Context, userID, contactSfID string) (*domain.ProjectMembershipRow, error) {
+	return latestLiveMembershipOfUser(ctx, r.db, userID, contactSfID)
 }
 
 // ResolveWriteContext implements ProjectMembershipRepository.
@@ -495,14 +495,15 @@ func membershipByEmail(ctx context.Context, q querier, projectID, email string) 
 
 // latestLiveMembershipOfUser reads the live membership (not DEACTIVATED, with a
 // Salesforce id of its own) that was changed most recently among those of the
-// contacts linked to userID. nil with no error when there is none.
-func latestLiveMembershipOfUser(ctx context.Context, q querier, userID string) (*domain.ProjectMembershipRow, error) {
+// of that Salesforce contact (and no other contact of the user). nil with no
+// error when there is none.
+func latestLiveMembershipOfUser(ctx context.Context, q querier, userID, contactSfID string) (*domain.ProjectMembershipRow, error) {
 	return queryMembershipRow(ctx, q,
-		`WHERE ac.user_id = $3::uuid
+		`WHERE ac.user_id = $3::uuid AND ac.sf_id = $4
 		  AND NULLIF(TRIM(pc.sf_id), '') IS NOT NULL
 		  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)
 		ORDER BY pc.updated_on DESC, pc.created_on DESC, pc.id`,
-		userID)
+		userID, contactSfID)
 }
 
 // queryMembershipRow reads one membership with the shape ProjectMembershipRow
@@ -960,11 +961,26 @@ func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceM
 		if userType != "EXTERNAL" || (found.sfID != "" && found.sfID != contactSfID) {
 			return membershipUser{}, &apierror.ConflictError{Msg: fmt.Sprintf("user %s is not this contact's customer user and its address is not rewritten; contact %s needs manual review", found.id, contactSfID)}
 		}
+		// A user shared by several Salesforce contacts (two accounts) is not
+		// renamed from one of them: it would move the other contact's rows with it.
+		var err error
+		var sharedAC, sharedSf string
+		err = tx.QueryRow(ctx, `
+			SELECT ac.id::text, COALESCE(ac.sf_id, '') FROM account_contact ac
+			WHERE ac.user_id = $1 AND ac.is_active IS DISTINCT FROM FALSE
+			  AND ac.sf_id IS DISTINCT FROM NULLIF($2::text, '')
+			ORDER BY ac.id LIMIT 1`, found.id, contactSfID).Scan(&sharedAC, &sharedSf)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return membershipUser{}, fmt.Errorf("upsert membership: check shared user: %w", err)
+		}
+		if err == nil {
+			return membershipUser{}, &apierror.ConflictError{Msg: fmt.Sprintf("user %s is also linked to contact %s (account contact %s), so its address is not changed from contact %s; needs manual review", found.id, sharedSf, sharedAC, contactSfID)}
+		}
 		// Another row at the new address, whoever it is and whatever its state,
 		// makes the address ambiguous: refuse rather than create a second user
 		// who shares it. The message carries ids only.
 		var other string
-		err := tx.QueryRow(ctx, `SELECT id::text FROM "user" WHERE (LOWER(email) = $1 OR LOWER(user_name) = $1) AND id <> $2 ORDER BY id LIMIT 1`, email, found.id).Scan(&other)
+		err = tx.QueryRow(ctx, `SELECT id::text FROM "user" WHERE (LOWER(email) = $1 OR LOWER(user_name) = $1) AND id <> $2 ORDER BY id LIMIT 1`, email, found.id).Scan(&other)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return membershipUser{}, fmt.Errorf("upsert membership: check new address: %w", err)
 		}
@@ -983,7 +999,10 @@ func upsertMembershipUser(ctx context.Context, tx querier, in domain.SalesforceM
 	if _, err := tx.Exec(ctx, `
 		UPDATE "user"
 		SET name = COALESCE($2, name), first_name = COALESCE($3, first_name), last_name = COALESCE($4, last_name),
-		    email = $5, user_name = CASE WHEN $10::boolean THEN $5 ELSE user_name END, is_system_user = $6, sf_id = COALESCE($7, sf_id), updated_on = NOW(), updated_by = $8,
+		    email = $5, user_name = CASE WHEN $10::boolean THEN $5 ELSE user_name END, is_system_user = $6, sf_id = CASE WHEN $7::text IS NOT NULL AND NOT EXISTS (
+		        SELECT 1 FROM account_contact o WHERE o.user_id = $1 AND o.is_active IS DISTINCT FROM FALSE
+		          AND o.sf_id IS NOT NULL AND o.sf_id <> $7::text) THEN $7::text ELSE sf_id END,
+		    updated_on = NOW(), updated_by = $8,
 		    is_active = CASE WHEN $9 THEN TRUE ELSE is_active END
 		WHERE id = $1`,
 		found.id, nullIfBlank(in.ContactName), nullIfBlank(in.ContactFirstName), nullIfBlank(in.ContactLastName),
