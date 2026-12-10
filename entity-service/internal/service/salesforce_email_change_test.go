@@ -36,7 +36,7 @@ func emailChangeHarness(withPublisher bool) *ingestHarness {
 	h := newIngestHarness(sampleProjectContact("REGISTERED", "Portal user"), c, withPublisher)
 	h.contacts.emailChanged = true
 	h.contacts.previousEmail = previousTestEmail
-	h.repo.latest = &domain.ProjectMembershipRow{
+	h.contacts.invite = &domain.ProjectMembershipRow{
 		MembershipSfID: testMembershipID, ProjectKey: "ACMEPROD", ProjectName: "Acme Prod",
 		ProjectGroups: []string{projectGroupGeneralAccess}, Type: domain.MembershipTypeOwnContact,
 	}
@@ -103,7 +103,7 @@ func TestEmailChange_NoInvitedForIntegrationUserOrWithoutMembership(t *testing.T
 	}
 
 	h = emailChangeHarness(true)
-	h.repo.latest = nil
+	h.contacts.invite = nil
 	if err := h.svc.HandleEvent(context.Background(), contactEvent("UPDATED")); err != nil {
 		t.Fatal(err)
 	}
@@ -160,17 +160,6 @@ func TestLeftoverAddressIsCheckedOnRedelivery(t *testing.T) {
 	}
 	if n := len(h.states.upserts); n == 0 || h.states.upserts[n-1].Status != domain.SalesforceIngestFailed || h.states.upserts[n-1].SfID != testContactID {
 		t.Errorf("ledger = %+v, want a FAILED row for the contact", h.states.upserts)
-	}
-}
-
-// The invitation is built from the changed contact's own membership.
-func TestEmailChange_InviteUsesTheChangedContactOnly(t *testing.T) {
-	h := emailChangeHarness(true)
-	if err := h.svc.HandleEvent(context.Background(), contactEvent("UPDATED")); err != nil {
-		t.Fatal(err)
-	}
-	if len(h.repo.latestCalls) != 1 || h.repo.latestCalls[0] != "user-1|"+testContactID {
-		t.Errorf("membership lookup = %v, want the user and the changed contact", h.repo.latestCalls)
 	}
 }
 

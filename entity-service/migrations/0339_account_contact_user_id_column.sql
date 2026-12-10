@@ -38,7 +38,7 @@
 -- The fill trigger exists so that anything still inserting an account_contact
 -- without user_id (an older build during a rolling deploy, a seed, a test
 -- fixture) keeps getting a linked row: it resolves the user from user_name the
--- way the old join did, preferring an exact match, then an active user, then the
+-- way the old join did, preferring an active user, then an exact match, then the
 -- oldest. It only fires when user_id is NULL, so a writer that sets user_id
 -- itself is never second-guessed, and it runs on UPDATE OF user_name too so a
 -- user_name change on a row that has no link yet gets one. It leaves user_id
@@ -68,7 +68,7 @@ BEGIN
             SELECT u.id INTO NEW.user_id
               FROM %1$I."user" u
              WHERE LOWER(u.user_name) = LOWER(NEW.user_name)
-             ORDER BY (u.user_name = NEW.user_name) DESC, (u.is_active IS TRUE) DESC, u.created_on, u.id
+             ORDER BY (u.is_active IS TRUE) DESC, (u.user_name = NEW.user_name) DESC, u.created_on, u.id
              LIMIT 1;
             RETURN NEW;
         END

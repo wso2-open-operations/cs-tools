@@ -189,7 +189,7 @@ func (s *salesforceEventService) writeContact(ctx context.Context, contactSfID, 
 		s.recordContactIngestFailed(ctx, state, err)
 		return out, err
 	}
-	s.afterUserWrite(ctx, res.UserID, in.Email, res.EmailChanged, res.PreviousEmail, contactSfID, in.FirstName, in.LastName, in.IsCsIntegrationUser)
+	s.afterUserWrite(ctx, res.UserID, in.Email, res.EmailChanged, res.PreviousEmail, res.InviteMembership, contactSfID, in.FirstName, in.LastName, in.IsCsIntegrationUser)
 	slog.InfoContext(ctx, "salesforce: contact ingested",
 		"contactSfId", contactSfID, "accountSfId", accountSfID, "userId", res.UserID, "accountContactId", res.AccountContactID,
 		"createdUser", res.CreatedUser, "createdAccountContact", res.CreatedAccountContact,
@@ -204,7 +204,7 @@ func (s *salesforceEventService) writeContact(ctx context.Context, contactSfID, 
 // write replaced an address it drops the old address too, so the old one stops
 // resolving at once instead of when the cache entry expires, and it announces
 // the new address to the identity provider (publishEmailChangeInvite).
-func (s *salesforceEventService) afterUserWrite(ctx context.Context, userID, email string, emailChanged bool, previousEmail, contactSfID, givenName, familyName string, isIntegrationUser bool) {
+func (s *salesforceEventService) afterUserWrite(ctx context.Context, userID, email string, emailChanged bool, previousEmail string, invite *domain.ProjectMembershipRow, contactSfID, givenName, familyName string, isIntegrationUser bool) {
 	invalidateUser(ctx, s.membership.UserCache, userID, email)
 	if !emailChanged {
 		return
@@ -213,7 +213,7 @@ func (s *salesforceEventService) afterUserWrite(ctx context.Context, userID, ema
 	// Ids only: the addresses are personal data.
 	slog.InfoContext(ctx, "salesforce: contact email changed",
 		"userId", userID, "contactSfId", contactSfID, "actor", domain.SalesforceSyncActor)
-	s.publishEmailChangeInvite(ctx, userID, email, contactSfID, givenName, familyName, isIntegrationUser)
+	s.publishEmailChangeInvite(ctx, userID, email, invite, contactSfID, givenName, familyName, isIntegrationUser)
 }
 
 // publishEmailChangeInvite tells csm-notification-service about a contact's new
@@ -228,17 +228,12 @@ func (s *salesforceEventService) afterUserWrite(ctx context.Context, userID, ema
 // Skipped, with a log line, for an integration user (they never sign in and get
 // no email), without a publisher, and for a contact with no such membership.
 // Failures are logged, never returned: the database write has committed.
-func (s *salesforceEventService) publishEmailChangeInvite(ctx context.Context, userID, email, contactSfID, givenName, familyName string, isIntegrationUser bool) {
+func (s *salesforceEventService) publishEmailChangeInvite(ctx context.Context, userID, email string, row *domain.ProjectMembershipRow, contactSfID, givenName, familyName string, isIntegrationUser bool) {
 	if s.membership.Publisher == nil {
 		return
 	}
 	if isIntegrationUser {
 		slog.InfoContext(ctx, "salesforce: contact email changed for an integration user, no invitation published", "userId", userID, "contactSfId", contactSfID)
-		return
-	}
-	row, err := s.membership.Memberships.LatestLiveMembershipOfUser(ctx, userID, contactSfID)
-	if err != nil {
-		slog.ErrorContext(ctx, "salesforce: find a membership to announce a contact email change", "userId", userID, "contactSfId", contactSfID, "err", err)
 		return
 	}
 	if row == nil {

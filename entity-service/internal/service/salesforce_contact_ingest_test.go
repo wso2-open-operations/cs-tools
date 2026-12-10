@@ -47,6 +47,7 @@ type fakeContactRepo struct {
 	previousEmail string
 	// leftWithEmail is what CountLiveMembershipsWithEmail answers; countCalls
 	// records the address it was asked about.
+	invite        *domain.ProjectMembershipRow
 	leftWithEmail int64
 	countErr      error
 	countCalls    []string
@@ -65,7 +66,7 @@ func (f *fakeContactRepo) Upsert(_ context.Context, in domain.SalesforceContactU
 	}
 	return domain.SalesforceContactUpsertResult{
 		UserID: "user-1", AccountContactID: "ac-1", CreatedUser: true, CreatedAccountContact: true,
-		EmailChanged: f.emailChanged, PreviousEmail: f.previousEmail,
+		EmailChanged: f.emailChanged, PreviousEmail: f.previousEmail, InviteMembership: f.invite,
 	}, nil
 }
 

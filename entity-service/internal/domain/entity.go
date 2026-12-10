@@ -1005,6 +1005,9 @@ type SalesforceMembershipUpsertResult struct {
 	// transaction has committed. Never logged: they are personal data.
 	EmailChanged  bool
 	PreviousEmail string
+	// InviteMembership is the membership an address change is announced through
+	// (see SalesforceContactUpsertResult.InviteMembership).
+	InviteMembership *ProjectMembershipRow
 	// SalesforceWriteRequestID is the id of the salesforce_write_request row
 	// written for DeferredSalesforceWrite, "" when the write was not deferred.
 	SalesforceWriteRequestID string
@@ -1058,6 +1061,13 @@ type SalesforceContactUpsertResult struct {
 	// EmailChanged and PreviousEmail, as on SalesforceMembershipUpsertResult.
 	EmailChanged  bool
 	PreviousEmail string
+	// InviteMembership is the changed contact's most recently changed live
+	// membership that has a Salesforce id, read inside the transaction that
+	// applied the address change (so a failed read rolls the change back and the
+	// event is retried with the change still pending). nil when the address did
+	// not change, the user is an integration user, or the contact has no such
+	// membership.
+	InviteMembership *ProjectMembershipRow
 }
 
 // AffectedUser names a user a write changed, so the caller can drop that

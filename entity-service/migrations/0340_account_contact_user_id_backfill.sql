@@ -16,8 +16,8 @@
 
 -- Backfills account_contact.user_id (added by 0339) from lower(user_name), the
 -- match every reader used before the column existed. A row whose user_name
--- matches several users takes the same pick as the fill trigger: the exact
--- user_name, then an active user, then the oldest.
+-- matches several users takes the same pick as the fill trigger: an active
+-- user first, then the exact user_name, then the oldest.
 --
 -- RUN AS A PLAIN AUTOCOMMIT FILE: there is no BEGIN here on purpose. The DO block
 -- commits after every 1,000 rows, which PostgreSQL allows only when the DO is not
@@ -49,7 +49,7 @@ BEGIN
                   SELECT u.id AS uid
                     FROM "user" u
                    WHERE LOWER(u.user_name) = LOWER(ac.user_name)
-                   ORDER BY (u.user_name = ac.user_name) DESC, (u.is_active IS TRUE) DESC, u.created_on, u.id
+                   ORDER BY (u.is_active IS TRUE) DESC, (u.user_name = ac.user_name) DESC, u.created_on, u.id
                    LIMIT 1
               ) m
              WHERE ac.user_id IS NULL

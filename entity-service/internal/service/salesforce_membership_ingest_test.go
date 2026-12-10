@@ -92,16 +92,6 @@ type fakeMembershipRepo struct {
 	// user's address.
 	emailChanged  bool
 	previousEmail string
-	// latest is the membership LatestLiveMembershipOfUser answers with; nil is
-	// "the contact has none". latestCalls records the user ids asked about.
-	latest      *domain.ProjectMembershipRow
-	latestErr   error
-	latestCalls []string
-}
-
-func (f *fakeMembershipRepo) LatestLiveMembershipOfUser(_ context.Context, userID, contactSfID string) (*domain.ProjectMembershipRow, error) {
-	f.latestCalls = append(f.latestCalls, userID+"|"+contactSfID)
-	return f.latest, f.latestErr
 }
 
 func (f *fakeMembershipRepo) Upsert(_ context.Context, in domain.SalesforceMembershipUpsert, step domain.UpsertOnboardingStepRequest) (domain.SalesforceMembershipUpsertResult, error) {

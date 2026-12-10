@@ -170,6 +170,15 @@ func upsertContactTx(ctx context.Context, tx querier, in domain.SalesforceContac
 	if err != nil {
 		return res, err
 	}
+	// Read the membership the address change is announced through inside this
+	// transaction: if the read fails the whole change rolls back and the event is
+	// retried with the change still pending.
+	if res.EmailChanged && !in.IsCsIntegrationUser {
+		res.InviteMembership, err = latestLiveMembershipOfUser(ctx, tx, res.UserID, in.ContactSfID)
+		if err != nil {
+			return res, err
+		}
+	}
 	return res, nil
 }
 

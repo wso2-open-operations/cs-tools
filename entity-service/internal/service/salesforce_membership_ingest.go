@@ -218,7 +218,7 @@ func (s *salesforceEventService) ingestMembership(ctx context.Context, membershi
 		s.recordDatabaseStepFailed(ctx, step, err)
 		return err
 	}
-	s.afterUserWrite(ctx, res.UserID, in.ContactEmail, res.EmailChanged, res.PreviousEmail, in.ContactSfID, in.ContactFirstName, in.ContactLastName, in.IsCsIntegrationUser)
+	s.afterUserWrite(ctx, res.UserID, in.ContactEmail, res.EmailChanged, res.PreviousEmail, res.InviteMembership, in.ContactSfID, in.ContactFirstName, in.ContactLastName, in.IsCsIntegrationUser)
 	if in.Email != in.ContactEmail {
 		invalidateUser(ctx, s.membership.UserCache, res.UserID, in.Email)
 	}

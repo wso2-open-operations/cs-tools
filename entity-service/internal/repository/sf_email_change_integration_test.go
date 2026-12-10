@@ -498,3 +498,86 @@ func TestCountLiveMembershipsNotAtEmail(t *testing.T) {
 		t.Errorf("n = %d err = %v, want 1 (only the live one at another address)", n, err)
 	}
 }
+
+// A deactivation applied without a resolvable user still re-derives the admin
+// role: a user who was admin only through the deactivated membership loses it.
+func TestDeactivationWithoutUserRevokesAdminOnlyHeldThroughIt(t *testing.T) {
+	e := newSceEnv(t)
+	ctx := context.Background()
+	var roleID string
+	e.exec(`INSERT INTO role (id, created_on, updated_on, created_by, updated_by, name)
+	        SELECT gen_random_uuid(), now(), now(), 'sce', 'sce', 'customer_admin' WHERE NOT EXISTS (SELECT 1 FROM role WHERE name = 'customer_admin')`)
+	roleID = e.str(`SELECT id::text FROM role WHERE name = 'customer_admin'`)
+	t.Cleanup(func() { _, _ = e.pool.Exec(ctx, `DELETE FROM user_role WHERE created_by = 'sce'`) })
+
+	u1 := e.user("sce-t1@sce.example.com", "t@sce.example.com", "")
+	e.user("sce-t2@sce.example.com", "t@sce.example.com", "")
+	e.exec(`INSERT INTO user_role (id, created_on, updated_on, created_by, updated_by, user_id, role_id)
+	        VALUES (gen_random_uuid(), now(), now(), 'sce', 'sce', $1, $2)`, u1, roleID)
+	_, pcP := e.membership(u1, "sce-t1@sce.example.com", "", sceMember1, "t@sce.example.com", "REGISTERED")
+	e.exec(`INSERT INTO project_contact_group (id, created_on, updated_on, created_by, updated_by, project_contact_id, project_group_id)
+	        SELECT gen_random_uuid(), now(), now(), 'sce', 'sce', $1, id FROM project_group WHERE "group" = 'Admin'`, pcP)
+	e.membership(u1, "sce-t1@sce.example.com", "", "", "t@sce.example.com", "REGISTERED") // Q: registered, not admin
+
+	in := domain.SalesforceMembershipUpsert{
+		MembershipSfID: sceMember1, ContactSfID: sceContact1, State: domain.MembershipStateDeactivated,
+		Email: "t@sce.example.com", ContactEmail: "t@sce.example.com", ProjectKey: "SCEPROJ", ContactAccountSfID: sceAcctSf,
+		AdminRoleName: "customer_admin", ManagedAdminRoles: []string{"customer_admin", "partner_admin"},
+	}
+	err := sceTx(e.pool, func(tx pgx.Tx) error {
+		res, err := upsertMembershipTx(ctx, tx, in)
+		if err == nil && res.IsAccountAdmin {
+			t.Error("IsAccountAdmin must be false after the only admin membership is deactivated")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("deactivation: %v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM user_role WHERE user_id = $1 AND role_id = $2`, u1, roleID); n != 0 {
+		t.Errorf("customer_admin still held: %d", n)
+	}
+}
+
+// failingLookup makes the invitation-membership read fail.
+type failingLookup struct{ pgx.Tx }
+
+func (f failingLookup) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "NULLIF(TRIM(pc.sf_id), '') IS NOT NULL") {
+		return lookupErrRow{errors.New("simulated read failure")}
+	}
+	return f.Tx.QueryRow(ctx, sql, args...)
+}
+
+type lookupErrRow struct{ err error }
+
+func (r lookupErrRow) Scan(...any) error { return r.err }
+
+// The membership the change is announced through is read in the transaction
+// that applies it: a failed read rolls the change back and leaves it pending, so
+// the retry still sees an address change and carries the membership.
+func TestFailedInviteLookupRollsTheAddressChangeBack(t *testing.T) {
+	e := newSceEnv(t)
+	uid := e.user("sce-u@sce.example.com", "u@sce.example.com", sceContact1)
+	e.membership(uid, "sce-u@sce.example.com", sceContact1, sceMember1, "u@sce.example.com", "REGISTERED")
+	ctx := context.Background()
+
+	err := sceTx(e.pool, func(tx pgx.Tx) error {
+		_, err := upsertContactTx(ctx, failingLookup{tx}, sceContactIn(sceContact1, "u.new@sce.example.com"))
+		return err
+	})
+	if err == nil {
+		t.Fatal("want the failed lookup to fail the write")
+	}
+	if got := e.str(`SELECT email FROM "user" WHERE id = $1`, uid); got != "u@sce.example.com" {
+		t.Fatalf("email = %q, the change must have rolled back", got)
+	}
+
+	res, err := e.contactUpsert(sceContactIn(sceContact1, "u.new@sce.example.com"))
+	if err != nil || !res.EmailChanged {
+		t.Fatalf("retry: res = %+v err = %v, want the change applied", res, err)
+	}
+	if res.InviteMembership == nil || res.InviteMembership.MembershipSfID != sceMember1 {
+		t.Errorf("invite membership = %+v, want the changed contact's own", res.InviteMembership)
+	}
+}

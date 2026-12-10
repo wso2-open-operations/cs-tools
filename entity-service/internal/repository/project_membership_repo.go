@@ -51,10 +51,6 @@ type ProjectMembershipRepository interface {
 	// caller-supplied step — the portal writes' Salesforce half. See
 	// MembershipWritePlan for the ordering and why it is safe.
 	UpsertWithin(ctx context.Context, projectID, email string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error)
-	// LatestLiveMembershipOfUser returns the membership, not DEACTIVATED and with
-	// a Salesforce id of its own, that was changed most recently among those of
-	// the contacts linked to userID, or nil when there is none.
-	LatestLiveMembershipOfUser(ctx context.Context, userID, contactSfID string) (*domain.ProjectMembershipRow, error)
 	// GetMembershipByEmail returns the membership of projectID held by
 	// email, outside any transaction. A NotFoundError when there is none.
 	GetMembershipByEmail(ctx context.Context, projectID, email string) (domain.ProjectMembershipRow, error)
@@ -426,11 +422,6 @@ func (r *projectMembershipRepo) GetMembershipByEmail(ctx context.Context, projec
 	return *row, nil
 }
 
-// LatestLiveMembershipOfUser implements ProjectMembershipRepository.
-func (r *projectMembershipRepo) LatestLiveMembershipOfUser(ctx context.Context, userID, contactSfID string) (*domain.ProjectMembershipRow, error) {
-	return latestLiveMembershipOfUser(ctx, r.db, userID, contactSfID)
-}
-
 // ResolveWriteContext implements ProjectMembershipRepository.
 func (r *projectMembershipRepo) ResolveWriteContext(ctx context.Context, projectID, email string) (MembershipWriteContext, error) {
 	target, err := resolveWriteTarget(ctx, r.db, projectID)
@@ -700,6 +691,13 @@ func upsertMembershipTx(ctx context.Context, tx pgx.Tx, in domain.SalesforceMemb
 	if err != nil {
 		return res, err
 	}
+	// See SalesforceContactUpsertResult.InviteMembership: read in this transaction.
+	if res.EmailChanged && !in.IsCsIntegrationUser {
+		res.InviteMembership, err = latestLiveMembershipOfUser(ctx, tx, res.UserID, in.ContactSfID)
+		if err != nil {
+			return res, err
+		}
+	}
 	return res, nil
 }
 
@@ -757,6 +755,15 @@ func deactivateMembershipWithoutUser(ctx context.Context, tx querier, in domain.
 	first := memberships[0]
 	res.ProjectContactID, res.ProjectID, res.AccountContactID, res.UserID = first.id, first.projectID, first.accountContactID, first.userID
 	res.PreviousState = first.state
+	// The deactivated membership no longer counts toward the account admin role:
+	// re-derive it for the linked user, when there is one.
+	if first.userID != "" {
+		isAdmin, err := syncDerivedAdminRole(ctx, tx, first.userID, in.AdminRoleName, in.ManagedAdminRoles, in.IsCsAdmin, actor)
+		if err != nil {
+			return res, false, err
+		}
+		res.IsAccountAdmin = isAdmin
+	}
 	slog.WarnContext(ctx, "salesforce: membership deactivated without resolving its user",
 		"membershipSfId", membershipSfID, "contactSfId", strings.TrimSpace(in.ContactSfID), "projectContactId", first.id)
 	return res, true, nil
