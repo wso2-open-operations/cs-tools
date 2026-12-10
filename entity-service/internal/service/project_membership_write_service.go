@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -103,6 +104,9 @@ type MembershipWriteDeps struct {
 	// deferral time so the command can carry the accounts an existing
 	// contact may be adopted from. Required when the two above are set.
 	Partners repository.AccountPartnerRepository
+	// InternalMembers adds people to projects with no Salesforce record. Nil
+	// refuses every invitation to such a project.
+	InternalMembers repository.InternalMembershipRepository
 }
 
 type projectMembershipWriteService struct {
@@ -258,6 +262,15 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	roles, err := canonicalSalesforceRoles(req.Roles)
 	if err != nil {
 		return domain.ProjectMembership{}, err
+	}
+	if s.deps.InternalMembers != nil {
+		internal, err := s.deps.InternalMembers.IsInternalProject(ctx, projectID)
+		if err != nil {
+			return domain.ProjectMembership{}, err
+		}
+		if internal {
+			return s.inviteInternalUser(ctx, projectID, email, roles)
+		}
 	}
 	if len(roles) == 0 && !req.IsCsIntegrationUser {
 		// Cheap early reject, before any Salesforce call: a roleless invite
@@ -417,6 +430,33 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	// what keeps one invitation to one email.
 	s.publishInvited(ctx, membership, written, false)
 	return membership, nil
+}
+
+// inviteInternalUser adds an internal user to a project with no Salesforce
+// record. They already have a portal identity, so nothing is sent to
+// Salesforce and no invitation email is published.
+func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, projectID, email string, roles []string) (domain.ProjectMembership, error) {
+	if len(roles) == 0 {
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "roles must contain at least one role"}
+	}
+	groups, _ := mapProjectGroups(roles)
+	actor := domain.PortalMembershipWriteActor
+	if id := auth.IdentityFromContext(ctx); id.UserEmail != "" {
+		actor = id.UserEmail
+	}
+	added, err := s.deps.InternalMembers.AddInternalMember(ctx, projectID, email, groups, actor)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	invalidateUser(ctx, s.deps.UserCache, added.UserID, email)
+	return domain.ProjectMembership{
+		ProjectID:        added.ProjectID,
+		ProjectContactID: added.ProjectContactID,
+		UserID:           added.UserID,
+		Email:            email,
+		State:            domain.MembershipStateRegistered,
+		Roles:            roles,
+	}, nil
 }
 
 // msgAlreadyProjectContact is the refusal for inviting somebody who is

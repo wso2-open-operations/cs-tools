@@ -113,3 +113,82 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 		t.Errorf("account with a Salesforce record: err = %v, want NotFoundError", err)
 	}
 }
+
+func TestAddInternalMemberIntegration_OnlyInternalUsers(t *testing.T) {
+	pool := caseStatsPool(t)
+	ctx := repository.WithSystemIdentity(context.Background())
+	const creator = "internal-member-test@example.com"
+	const typeID = "a7000000-0000-0000-0000-0000000000b1"
+	const internalEmail = "internal-member-staff@example.com"
+	const externalEmail = "internal-member-customer@example.com"
+	cleanup := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE created_by = $1`, creator)
+		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE created_by = $1`, creator)
+		_, _ = pool.Exec(ctx, `DELETE FROM user_role WHERE user_id IN (SELECT id FROM "user" WHERE created_by = $1)`, creator)
+		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE created_by = $1`, creator)
+		_, _ = pool.Exec(ctx, `DELETE FROM project_type WHERE id = $1`, typeID)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	if _, err := pool.Exec(ctx, `INSERT INTO project_type (id, created_on, updated_on, created_by, updated_by, name)
+		SELECT $1::uuid, now(), now(), $2::varchar, $2::varchar, $3::varchar
+		WHERE NOT EXISTS (SELECT 1 FROM project_type WHERE name = $3::varchar)`,
+		typeID, creator, domain.InternalProjectTypeName); err != nil {
+		t.Fatalf("seed project type: %v", err)
+	}
+	// user_type is derived from roles, so each user gets the role that makes it so.
+	for email, roleName := range map[string]string{internalEmail: "internal", externalEmail: "external"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO role (id, created_on, updated_on, name)
+			SELECT gen_random_uuid(), now(), now(), $1::varchar WHERE NOT EXISTS (SELECT 1 FROM role WHERE name = $1::varchar)`, roleName); err != nil {
+			t.Fatalf("seed role: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			WITH u AS (
+				INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active)
+				VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE) RETURNING id)
+			INSERT INTO user_role (id, created_on, updated_on, user_id, role_id)
+			SELECT gen_random_uuid(), now(), now(), u.id, r.id FROM u, role r WHERE r.name = $3`, creator, email, roleName); err != nil {
+			t.Fatalf("seed user: %v", err)
+		}
+	}
+	accounts := repository.NewAccountRepository(repository.NewScoped(pool))
+	account, err := accounts.CreateAccount(ctx, "Internal", creator)
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	project, err := accounts.CreateProject(ctx, account.ID, "Platform", "TST-MEM", creator)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	members := repository.NewInternalMembershipRepository(repository.NewScoped(pool))
+
+	if internal, err := members.IsInternalProject(ctx, project.ID); err != nil || !internal {
+		t.Fatalf("IsInternalProject = %v, %v, want true", internal, err)
+	}
+
+	added, err := members.AddInternalMember(ctx, project.ID, internalEmail, []string{"General Access"}, creator)
+	if err != nil {
+		t.Fatalf("AddInternalMember: %v", err)
+	}
+	var state string
+	var contactSfID *string
+	if err := pool.QueryRow(ctx, `SELECT pc.state::text, ac.sf_id FROM project_contact pc JOIN account_contact ac ON ac.id = pc.account_contact_id WHERE pc.id = $1`,
+		added.ProjectContactID).Scan(&state, &contactSfID); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if state != domain.MembershipStateRegistered || contactSfID != nil {
+		t.Errorf("state %q contact sf_id %v, want REGISTERED and no Salesforce id", state, contactSfID)
+	}
+
+	var validation *apierror.ValidationError
+	if _, err := members.AddInternalMember(ctx, project.ID, externalEmail, []string{"General Access"}, creator); !errors.As(err, &validation) {
+		t.Errorf("external user: err = %v, want ValidationError", err)
+	}
+	if _, err := members.AddInternalMember(ctx, project.ID, "nobody@example.com", []string{"General Access"}, creator); !errors.As(err, &validation) {
+		t.Errorf("unknown address: err = %v, want ValidationError", err)
+	}
+	var conflict *apierror.ConflictError
+	if _, err := members.AddInternalMember(ctx, project.ID, internalEmail, []string{"General Access"}, creator); !errors.As(err, &conflict) {
+		t.Errorf("second add: err = %v, want ConflictError", err)
+	}
+}

@@ -1101,6 +1101,14 @@ type MembershipWriteTarget struct {
 	AccountSfID string
 }
 
+// InternalMember is the result of adding an internal user to a project that
+// has no Salesforce record.
+type InternalMember struct {
+	ProjectID        string
+	ProjectContactID string
+	UserID           string
+}
+
 // ProjectMembership is one customer's membership of one project, as returned
 // by the portal write endpoints. It is deliberately a different shape from
 // ProjectContact (the read model the contacts search returns): this one is

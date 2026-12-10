@@ -744,6 +744,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			Admins:      repository.NewAccountAdminRepository(db),
 			UserCache:   userCacheInvalidator,
 			Partners:    repository.NewAccountPartnerRepository(db),
+
+			InternalMembers: repository.NewInternalMembershipRepository(repository.NewScoped(db)),
 		}
 		switch {
 		case cfg.HasSalesforceDeferredWrites():
