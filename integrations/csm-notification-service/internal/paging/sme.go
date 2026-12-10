@@ -399,8 +399,15 @@ func (e *Engine) startSMELadder(ctx context.Context, t Trigger, p specialOpsPres
 // replaceAnsweredSMELadder retires the SME ladder stored under key when the
 // closed watermark covers it or it is cancelled, then stores st in its place.
 // It reports whether st was stored; false keeps the stored ladder (the same
-// live press, or another replica stored one first).
+// live press, or another replica stored one first). It holds the ladder's
+// lock throughout, so a stop of the old ladder already under way finishes
+// before st is stored (sme_ladder_lock.go).
 func (e *Engine) replaceAnsweredSMELadder(ctx context.Context, key string, st LadderState) (bool, error) {
+	unlock, err := e.lockSMELadder(ctx, key, smeLadderLockWait)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	old, found, err := e.store.Get(ctx, key)
 	if err != nil {
 		return false, fmt.Errorf("escalation: load the SME ladder %s: %w", key, err)
@@ -419,7 +426,7 @@ func (e *Engine) replaceAnsweredSMELadder(ctx context.Context, key string, st La
 		if old.Cancelled != nil {
 			reason = cancelReason(old.CancelReason)
 		}
-		if err := e.stopLadder(ctx, key, old, reason); err != nil {
+		if err := e.stopLadderUnlocked(ctx, key, old, reason); err != nil {
 			return false, err
 		}
 	}

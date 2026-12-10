@@ -169,3 +169,6 @@ review catches it too.
 - [ ] A start that finds state already stored under its key (`Create` false) reuses it only when it is
       the same live run: an SME press reused a ladder a stop had already covered, whose next call then
       deleted it, leaving the new page open with nobody called.
+- [ ] Work that retires state under a key a newer run reuses (same key, same wake members) is
+      serialised with that newer run, or checks it still holds the run it read before each write: an
+      SME stop already under way deleted the replacement ladder and its calls.

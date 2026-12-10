@@ -82,6 +82,13 @@ type ladderStore interface {
 	SMEPagesThrough(ctx context.Context, incidentID string, at time.Time) ([]string, error)
 	CloseSMEPages(ctx context.Context, incidentID string, answeredAt time.Time) ([]string, error)
 	SMEClosedThrough(ctx context.Context, incidentID string) (time.Time, error)
+	// LockLadder and UnlockLadder serialise the writes that retire an SME
+	// ladder with the newer press that stores its own under the same key
+	// (sme_ladder_lock.go). DeleteIfUnchanged deletes a ladder only while
+	// it is still the state given, so a replacement stored since survives.
+	LockLadder(ctx context.Context, key, token string, ttl time.Duration) (bool, error)
+	UnlockLadder(ctx context.Context, key, token string) error
+	DeleteIfUnchanged(ctx context.Context, key string, st LadderState) (bool, error)
 }
 
 // callClaimTTL bounds a claim on one due call. Long enough to cover placing
@@ -1540,8 +1547,18 @@ func (e *Engine) cancelBy(ctx context.Context, incidentID string, reason cancelR
 
 // stopLadder ends a running ladder for reason: marks it cancelled, drops its
 // pending calls, writes the summary and deletes the state. Order matters; see
-// cancelBy.
+// cancelBy. An SME ladder is stopped under its lock, and only while it is
+// still st's chain (stopSMELadder).
 func (e *Engine) stopLadder(ctx context.Context, incidentID string, st LadderState, reason cancelReason) error {
+	if isSMELadderKey(incidentID) {
+		return e.stopSMELadder(ctx, incidentID, st, reason, smeLadderLockWait)
+	}
+	return e.stopLadderUnlocked(ctx, incidentID, st, reason)
+}
+
+// stopLadderUnlocked is stopLadder's work; an SME ladder's caller holds its
+// lock.
+func (e *Engine) stopLadderUnlocked(ctx context.Context, incidentID string, st LadderState, reason cancelReason) error {
 	if st.Cancelled == nil {
 		now := time.Now()
 		st.Cancelled = &now
@@ -1622,7 +1639,9 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 		if closed, err := e.smeAlreadyClosed(ctx, st); err != nil {
 			return err
 		} else if closed {
-			return e.stopLadder(ctx, incidentID, st, cancelSMEClosed)
+			// No wait: a held lock means another worker is changing this
+			// ladder, and the wake entry brings the call back next tick.
+			return e.stopSMELadder(ctx, incidentID, st, cancelSMEClosed, 0)
 		}
 	}
 
@@ -1768,7 +1787,7 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 			"incidentId", incidentID, "priority", st.Plan.Trigger.Priority,
 			"rule", st.Plan.Trigger.Routing.Rule(), "reachedLevel", st.ReachedLevel(),
 			"placedCalls", st.PlacedCount())
-		return e.store.Delete(ctx, incidentID)
+		return e.deleteFinishedLadder(ctx, incidentID, st)
 	}
 	return nil
 }

@@ -69,6 +69,56 @@ type memStore struct {
 	// time; smeClosed is the latest press an assignment closed, per incident.
 	smePages  map[string]time.Time
 	smeClosed map[string]time.Time
+	// ladderLocks holds each locked ladder's token and when it lapses,
+	// under lockMu.
+	ladderLocks map[string]heldLadderLock
+}
+
+type heldLadderLock struct {
+	token string
+	until time.Time
+}
+
+func (m *memStore) LockLadder(_ context.Context, key, token string, ttl time.Duration) (bool, error) {
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	if m.ladderLocks == nil {
+		m.ladderLocks = map[string]heldLadderLock{}
+	}
+	if held, ok := m.ladderLocks[key]; ok && time.Now().Before(held.until) {
+		return false, nil
+	}
+	m.ladderLocks[key] = heldLadderLock{token: token, until: time.Now().Add(ttl)}
+	return true, nil
+}
+
+func (m *memStore) UnlockLadder(_ context.Context, key, token string) error {
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	if m.ladderLocks[key].token == token {
+		delete(m.ladderLocks, key)
+	}
+	return nil
+}
+
+func (m *memStore) DeleteIfUnchanged(_ context.Context, key string, st LadderState) (bool, error) {
+	cur, ok := m.states[key]
+	if !ok {
+		return false, nil
+	}
+	a, err := json.Marshal(cur)
+	if err != nil {
+		return false, err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return false, err
+	}
+	if string(a) != string(b) {
+		return false, nil
+	}
+	delete(m.states, key)
+	return true, nil
 }
 
 func (m *memStore) ClaimCall(_ context.Context, member string, _ time.Duration) (bool, error) {

@@ -392,6 +392,45 @@ func (s *Store) Delete(ctx context.Context, incidentID string) error {
 	return s.rdb.Del(ctx, s.stateKey(incidentID)).Err()
 }
 
+// ladderLockKey is the SME ladder lock of key: a key of its own (one key per
+// call, as a sharded Redis needs), never one a ladder's state could take.
+func (s *Store) ladderLockKey(key string) string {
+	return strings.TrimSuffix(s.state, "state:") + "ladder-lock:" + key
+}
+
+// LockLadder takes key's ladder lock for ttl under token, and reports
+// whether it got it.
+func (s *Store) LockLadder(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+	return s.rdb.SetNX(ctx, s.ladderLockKey(key), token, ttl).Result()
+}
+
+// UnlockLadder releases the lock taken with token; one that lapsed and was
+// taken by another holder is left alone (unlockScript).
+func (s *Store) UnlockLadder(ctx context.Context, key, token string) error {
+	return unlockScript.Run(ctx, s.rdb, []string{s.ladderLockKey(key)}, token).Err()
+}
+
+// deleteIfScript deletes the key only while it holds exactly ARGV[1].
+var deleteIfScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+
+// DeleteIfUnchanged deletes the ladder only while its stored state is
+// exactly st, encoded as Save encodes it, and reports whether it did. Meant
+// for a state this process has just saved: a replacement saved since (or a
+// stop that marked it cancelled) differs, and is kept.
+func (s *Store) DeleteIfUnchanged(ctx context.Context, key string, st LadderState) (bool, error) {
+	body, err := json.Marshal(st)
+	if err != nil {
+		return false, fmt.Errorf("escalation: encode ladder state: %w", err)
+	}
+	n, err := deleteIfScript.Run(ctx, s.rdb, []string{s.stateKey(key)}, string(body)).Int()
+	return n == 1, err
+}
+
 // AddWake schedules call index at the given time.
 func (s *Store) AddWake(ctx context.Context, member string, at time.Time) error {
 	return s.rdb.ZAdd(ctx, s.wake, redis.Z{Score: float64(at.Unix()), Member: member}).Err()
