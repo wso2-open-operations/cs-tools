@@ -38,11 +38,13 @@
 -- The fill trigger exists so that anything still inserting an account_contact
 -- without user_id (an older build during a rolling deploy, a seed, a test
 -- fixture) keeps getting a linked row: it resolves the user from user_name the
--- way the old join did, preferring an active user, then an exact match, then the
--- oldest. It only fires when user_id is NULL, so a writer that sets user_id
--- itself is never second-guessed, and it runs on UPDATE OF user_name too so a
--- user_name change on a row that has no link yet gets one. It leaves user_id
--- NULL when no user matches.
+-- way the old join did, but only when EXACTLY ONE user matches
+-- lower(user_name). With several matches it does not pick (any rule can bind
+-- the contact to the wrong person) and leaves user_id NULL, which every reader
+-- treats as "no link" and fails closed on. It leaves user_id NULL when no user
+-- matches either. It only fires when user_id is NULL, so a writer that sets
+-- user_id itself is never second-guessed, and it runs on UPDATE OF user_name too
+-- so a user_name change on a row that has no link yet gets one.
 --
 -- The lock_timeout makes the file give up (rerun it) instead of queueing writers
 -- behind its brief ACCESS EXCLUSIVE lock when account_contact is busy. Safe to
@@ -65,11 +67,10 @@ BEGIN
         SET search_path = %1$I, pg_temp
         AS $body$
         BEGIN
-            SELECT u.id INTO NEW.user_id
+            SELECT (array_agg(u.id))[1] INTO NEW.user_id
               FROM %1$I."user" u
              WHERE LOWER(u.user_name) = LOWER(NEW.user_name)
-             ORDER BY (u.is_active IS TRUE) DESC, (u.user_name = NEW.user_name) DESC, u.created_on, u.id
-             LIMIT 1;
+            HAVING count(*) = 1;
             RETURN NEW;
         END
         $body$

@@ -15,9 +15,9 @@
 -- under the License.
 
 -- Backfills account_contact.user_id (added by 0339) from lower(user_name), the
--- match every reader used before the column existed. A row whose user_name
--- matches several users takes the same pick as the fill trigger: an active
--- user first, then the exact user_name, then the oldest.
+-- match every reader used before the column existed, but only where EXACTLY ONE
+-- user matches. A row whose user_name matches several users is left NULL rather
+-- than bound to a guessed one (the same rule as the fill trigger).
 --
 -- RUN AS A PLAIN AUTOCOMMIT FILE: there is no BEGIN here on purpose. The DO block
 -- commits after every 1,000 rows, which PostgreSQL allows only when the DO is not
@@ -28,8 +28,9 @@
 -- every changed row is logged, under the actor set below.
 --
 -- At the end the file asserts that no row is left without a user_id and fails,
--- naming how many, if any is. Such a row has a user_name no user matches; repair
--- it (or the user) and run the file again. A row is only ever updated while its
+-- giving counts only, if any is: how many rows match no user and how many match
+-- more than one. A human fixes that data (repair the row or the users) and the
+-- file is run again. A row is only ever updated while its
 -- user_id is NULL, so re-running is safe and a run after a complete one does
 -- nothing. ANALYZE closes it so the index and foreign key that follow plan well.
 
@@ -40,17 +41,17 @@ DECLARE
     batch_rows bigint;
     total_rows bigint := 0;
     unmatched  bigint;
+    ambiguous  bigint;
 BEGIN
     LOOP
         WITH picked AS (
             SELECT ac.id, m.uid
               FROM account_contact ac
               CROSS JOIN LATERAL (
-                  SELECT u.id AS uid
+                  SELECT (array_agg(u.id))[1] AS uid
                     FROM "user" u
                    WHERE LOWER(u.user_name) = LOWER(ac.user_name)
-                   ORDER BY (u.is_active IS TRUE) DESC, (u.user_name = ac.user_name) DESC, u.created_on, u.id
-                   LIMIT 1
+                  HAVING count(*) = 1
               ) m
              WHERE ac.user_id IS NULL
              LIMIT 1000
@@ -67,10 +68,12 @@ BEGIN
         COMMIT;
     END LOOP;
 
-    SELECT count(*) INTO unmatched FROM account_contact WHERE user_id IS NULL;
-    RAISE NOTICE 'account_contact.user_id backfill: % row(s) linked in this run, % without a user', total_rows, unmatched;
-    IF unmatched > 0 THEN
-        RAISE EXCEPTION 'account_contact.user_id backfill: % row(s) have a user_name that no user matches; fix them and run this file again', unmatched;
+    SELECT count(*) FILTER (WHERE n = 0), count(*) FILTER (WHERE n > 1) INTO unmatched, ambiguous
+      FROM (SELECT (SELECT count(*) FROM "user" u WHERE LOWER(u.user_name) = LOWER(ac.user_name)) AS n
+              FROM account_contact ac WHERE ac.user_id IS NULL) x;
+    RAISE NOTICE 'account_contact.user_id backfill: % row(s) linked in this run, % match no user, % match more than one', total_rows, unmatched, ambiguous;
+    IF unmatched + ambiguous > 0 THEN
+        RAISE EXCEPTION 'account_contact.user_id backfill: % row(s) match no user and % match more than one; fix that data and run this file again', unmatched, ambiguous;
     END IF;
 END $$;
 
