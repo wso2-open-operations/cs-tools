@@ -21,11 +21,15 @@ import type {
   BeSearchOutagesResponse,
 } from "@api/backend/types";
 
-/** Most open outages one incident is expected to have; the search is paged at the backend's cap. */
+/** Outages read per request, and the most pages read: far more than an incident has open. */
 const OPEN_OUTAGES_PAGE_LIMIT = 50;
+const OPEN_OUTAGES_MAX_PAGES = 20;
 
 /**
- * The incident's outages that are still open (no end time), read fresh.
+ * The incident's outages that are still open (no end time), read fresh and in
+ * full: the backend refuses the move unless every one is named, so a list cut
+ * at the first page would fail the same way on every retry. A result that
+ * cannot be read in full throws rather than passing as complete.
  *
  * `beginFrom` is set far back on purpose: the search otherwise looks back six
  * months only, and an outage left open for longer than that is exactly the one
@@ -35,10 +39,16 @@ export async function fetchOpenIncidentOutages(
   api: Pick<BackendApi, "post">,
   incidentId: string,
 ): Promise<BeOutage[]> {
-  const response = await api.post<BeSearchOutagesPayload, BeSearchOutagesResponse>("/outages/search", {
-    filters: { incidentIds: [incidentId], statuses: ["in_progress"], beginFrom: "2000-01-01 00:00:00" },
-    sortBy: { field: "begin", order: "asc" },
-    pagination: { offset: 0, limit: OPEN_OUTAGES_PAGE_LIMIT },
-  });
-  return response.outages ?? [];
+  const outages: BeOutage[] = [];
+  for (let page = 0; page < OPEN_OUTAGES_MAX_PAGES; page += 1) {
+    const response = await api.post<BeSearchOutagesPayload, BeSearchOutagesResponse>("/outages/search", {
+      filters: { incidentIds: [incidentId], statuses: ["in_progress"], beginFrom: "2000-01-01 00:00:00" },
+      sortBy: { field: "begin", order: "asc" },
+      pagination: { offset: outages.length, limit: OPEN_OUTAGES_PAGE_LIMIT },
+    });
+    const rows = response.outages ?? [];
+    outages.push(...rows);
+    if (rows.length === 0 || outages.length >= response.total) return outages;
+  }
+  throw new Error("Too many open outages to list.");
 }

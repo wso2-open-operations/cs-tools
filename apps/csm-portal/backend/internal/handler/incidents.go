@@ -234,7 +234,8 @@ type updateIncidentRequest struct {
 	// resolve, close or cancel; the entity service refuses the change when one
 	// is left out, so this only checks the shape.
 	CloseOutages []struct {
-		OutageID string `json:"outageId"`
+		OutageID string  `json:"outageId"`
+		End      *string `json:"end"`
 	} `json:"closeOutages"`
 }
 

@@ -86,8 +86,9 @@ is CHG-229.
 
 **CUS-612** An outage whose incident is Resolved, Closed or Cancelled shall not be reopened
 (its end removed), nor an open outage moved to such an incident: both are refused as a conflict.
-For a Resolved incident the message says to reopen the incident first, for Closed or Cancelled
-that it cannot be reopened and a new incident should be raised. The check holds the incident's
+For a reopen, a Resolved incident's message says to reopen the incident first, and a Closed or
+Cancelled one's that it cannot be reopened and a new incident should be raised. A move says only
+that the outage must have an end time. The check holds the incident's
 row while it reads its state, so it cannot race the incident being resolved.
 
 **CUS-613** Rules CUS-611 and CUS-612 leave alone an outage's other edits, correcting the start

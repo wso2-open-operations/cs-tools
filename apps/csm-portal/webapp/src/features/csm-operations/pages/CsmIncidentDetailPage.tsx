@@ -363,6 +363,10 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     options?: PatchOptions;
   } | null>(null);
   const activeOutagePrompt = outagePrompt && outagePrompt.incidentId === id ? outagePrompt : null;
+  // True while the open outages are being read for an ending move. The move is
+  // in flight from then on: the dialogs behind it stay locked, so one dismissed
+  // meanwhile can't still send its patch when the read comes back.
+  const [checkingOutages, setCheckingOutages] = useState(false);
   const engineerName = useEngineerDisplayName();
   // Signed-in engineer's platform UUID (self-subscribe writes) and email
   // (matching a watch-list entry to "me"), same pair the case detail page
@@ -562,6 +566,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     async (patch: BeUpdateIncidentPayload, options?: PatchOptions) => {
       if (!id) return;
       if (isIncidentOver(patch.state)) {
+        setCheckingOutages(true);
         try {
           const outages = await fetchOpenIncidentOutages(api, id);
           if (outages.length > 0) {
@@ -570,6 +575,8 @@ export default function CsmIncidentDetailPage(): JSX.Element {
           }
         } catch {
           // fall through: the backend is the authority
+        } finally {
+          setCheckingOutages(false);
         }
       }
       patchIncident.mutate({ id, patch }, options);
@@ -872,7 +879,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
                 (!incident.assignedTo || incident.assignedTo.id === currentUser?.id) && (
                   <IncidentActionBar
                     incident={incident}
-                    isPending={patchIncident.isPending}
+                    isPending={patchIncident.isPending || checkingOutages}
                     onAction={onIncidentAction}
                   />
                 )}
@@ -880,7 +887,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
                 <>
               <IncidentActionBar
                 incident={incident}
-                isPending={patchIncident.isPending}
+                isPending={patchIncident.isPending || checkingOutages}
                 onAction={onIncidentAction}
               />
               {/* Shown when the incident can be handed off now, as
@@ -1353,9 +1360,9 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       {canWrite && editOpen && (
         <EditIncidentDialog
           incident={incident}
-          isSaving={patchIncident.isPending}
+          isSaving={patchIncident.isPending || checkingOutages}
           onClose={() => {
-            if (!patchIncident.isPending) setEditOpen(false);
+            if (!patchIncident.isPending && !checkingOutages) setEditOpen(false);
           }}
           onSave={onEditSave}
         />
@@ -1364,9 +1371,9 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       {resolutionTarget && (
         <IncidentResolutionDialog
           target={resolutionTarget}
-          isSubmitting={patchIncident.isPending}
+          isSubmitting={patchIncident.isPending || checkingOutages}
           onClose={() => {
-            if (!patchIncident.isPending) setResolutionTarget(null);
+            if (!patchIncident.isPending && !checkingOutages) setResolutionTarget(null);
           }}
           onSubmit={onResolutionSubmit}
         />
@@ -1376,9 +1383,9 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       {activeCancelRequest && (
         <CancelIncidentDialog
           incidentNumber={data?.number}
-          isSubmitting={patchIncident.isPending}
+          isSubmitting={patchIncident.isPending || checkingOutages}
           onClose={() => {
-            if (!patchIncident.isPending) setCancelRequest(null);
+            if (!patchIncident.isPending && !checkingOutages) setCancelRequest(null);
           }}
           onConfirm={onCancelConfirm}
         />

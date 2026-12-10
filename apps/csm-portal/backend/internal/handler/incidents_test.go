@@ -417,6 +417,11 @@ func TestPatchIncidentCloseOutages(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects an end that is not a string", func(t *testing.T) {
+		w := patch(`{"state":"RESOLVED","closeOutages":[{"outageId":"`+outageID+`","end":17}]}`, &mockEntityIncidentClient{getIncidentFn: inProgress})
+		assertStatus(t, w, http.StatusBadRequest)
+	})
+
 	t.Run("rejects a non-UUID outage id", func(t *testing.T) {
 		w := patch(`{"state":"RESOLVED","closeOutages":[{"outageId":"OUT0010001"}]}`, &mockEntityIncidentClient{getIncidentFn: inProgress})
 		assertStatus(t, w, http.StatusBadRequest)
