@@ -162,6 +162,43 @@ describe("AsyncProjectMultiSelect", () => {
     const options = screen.getAllByRole("option");
     expect(options[0]).toHaveTextContent(P1.name);
   });
+
+  describe("a restored project whose name is still loading (nameSeed)", () => {
+    const RESTORED_ID = "00000000-0000-0000-0000-000000000000";
+
+    function SeededHarness({ seed }: { seed: Map<string, string> }): JSX.Element {
+      const [values, setValues] = useState<string[]>([RESTORED_ID]);
+      return <AsyncProjectMultiSelect values={values} onChange={setValues} nameSeed={seed} />;
+    }
+
+    it("shows the restored project's real name once it resolves, even after another project was picked meanwhile", () => {
+      mockResults([P1, P2]);
+      const { rerender } = render(<SeededHarness seed={new Map()} />);
+
+      const input = screen.getByRole("combobox");
+      fireEvent.focus(input);
+      fireEvent.mouseDown(input);
+      fireEvent.click(screen.getByText(P2.name));
+
+      rerender(<SeededHarness seed={new Map([[RESTORED_ID, "Acme Corp"]])} />);
+
+      expect(screen.getByText(`Acme Corp, ${P2.name}`)).toBeInTheDocument();
+    });
+
+    it("keeps the text being typed when a selected project's name resolves", () => {
+      mockResults([P1, P2]);
+      const { rerender } = render(<SeededHarness seed={new Map()} />);
+
+      const input = screen.getByRole("combobox") as HTMLInputElement;
+      fireEvent.focus(input);
+      fireEvent.mouseDown(input);
+      fireEvent.change(input, { target: { value: "ph2" } });
+
+      rerender(<SeededHarness seed={new Map([[RESTORED_ID, "Acme Corp"]])} />);
+
+      expect(input.value).toBe("ph2");
+    });
+  });
 });
 
 describe("AsyncProjectMultiSelect — required marker", () => {
