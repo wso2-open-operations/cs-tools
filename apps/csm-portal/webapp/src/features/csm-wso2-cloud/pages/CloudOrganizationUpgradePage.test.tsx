@@ -236,6 +236,22 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     });
   });
 
+  it("warns, without blocking, when the region is changed away from the Salesforce record's", async () => {
+    fakeCloudBackend.regions = ["us", "eu"];
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "eu" };
+    renderPage({ upgradeKind: "customer" });
+    await screen.findByText(/In Salesforce under Acme Corp/);
+    expect(screen.queryByText(/Salesforce record says/)).not.toBeInTheDocument();
+
+    await choose("Region", "United States (us)");
+    expect(await screen.findByText(/Salesforce record says Europe \(eu\)/)).toBeInTheDocument();
+    expect(screen.getByText(/only goes ahead if the organization is really\s+there/)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Region" })).toHaveTextContent("United States (us)");
+
+    await choose("Region", "Europe (eu)");
+    await waitFor(() => expect(screen.queryByText(/Salesforce record says/)).not.toBeInTheDocument());
+  });
+
   it("offers no choice of kind", async () => {
     fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "us" };
     renderPage({ upgradeKind: "customer" });

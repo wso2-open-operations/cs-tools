@@ -1108,6 +1108,11 @@ sharing by link"); the webapp only shows them.
   `GET /wso2-cloud/users/{id}`, not retried or refetched on focus), showing the id with "not available" when WSO2
   Cloud cannot say. The fake backend keeps its directory in `directory` (ids to a handle or email) and its
   organisations in `organizations` (`ORGS`, with `directoryDown`, `ambiguousHandles` and `handleLookups`).
+- **The upgrade's region is prefilled, not locked.** It comes first on the upgrade page, from the org's Salesforce
+  record when that has one in this environment. It stays changeable on purpose: WSO2 Cloud has no region API, so
+  Salesforce's region was picked by hand once and can be wrong; a wrong region cannot do harm (the org is not found
+  there, so no subscriptions load and nothing can be raised); and only a successful upgrade updates Salesforce. Changed
+  away from Salesforce's value, a warning under the field says what Salesforce had and what happens.
 - **The org page's Upgrade button checks the subscription** (mentor, 2026-12-01: no separate check step).
   `useCheckUpgradeKind` reads the org's Salesforce record afresh: under an account with an active subscription it is a
   customer upgrade, anything else (no record, no account, lapsed, Salesforce down) an internal one. The kind rides to

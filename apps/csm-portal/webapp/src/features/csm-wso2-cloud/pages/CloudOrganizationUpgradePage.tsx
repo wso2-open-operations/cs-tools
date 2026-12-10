@@ -296,6 +296,15 @@ function UpgradeForm({
               </MenuItem>
             ))}
           </TextField>
+          {/* Not locked: Salesforce's region was picked by hand once and can be wrong. A wrong choice cannot do
+              harm (the org is not found there, so nothing loads), and only a successful upgrade updates Salesforce. */}
+          {recordRegionHere && region && region !== recordRegionHere && (
+            <Alert severity="warning" sx={{ mt: 1.5, maxWidth: 640 }}>
+              The organization&apos;s Salesforce record says {CLOUD_REGION_LABELS[recordRegionHere]} ({recordRegionHere}).
+              With {CLOUD_REGION_LABELS[region]} ({region}), the upgrade only goes ahead if the organization is really
+              there, and a customer upgrade then updates its Salesforce record to {region}.
+            </Alert>
+          )}
         </SectionCard>
       ) : null}
 
