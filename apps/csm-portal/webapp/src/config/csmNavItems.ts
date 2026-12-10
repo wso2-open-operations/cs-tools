@@ -261,6 +261,12 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     icon: Megaphone,
   },
   {
+    id: "approvals",
+    label: "Approvals",
+    href: "/approvals",
+    icon: ClipboardList,
+  },
+  {
     id: "security-center",
     label: "Security Center",
     href: "/security-center",

@@ -15,8 +15,9 @@
 // under the License.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { EMPTY_BANNER_CONTENT, buildBannerHtml } from "@features/csm-admin/banners/bannerHtml";
 import CsmBannersPage from "@features/csm-admin/banners/CsmBannersPage";
@@ -128,9 +129,16 @@ function renderPage(): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <CsmBannersPage />
+      <MemoryRouter>
+        <CsmBannersPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+function renderPageWithCleanup(): () => void {
+  renderPage();
+  return cleanup;
 }
 
 describe("CsmBannersPage", () => {
@@ -274,5 +282,74 @@ describe("CsmBannersPage", () => {
     );
     expect(screen.getByRole("textbox", { name: "Link URL" })).toHaveValue("https://example.com");
     expect(screen.getByRole("checkbox", { name: "Closeable" })).toBeInTheDocument();
+  });
+});
+
+describe("CsmBannersPage approval", () => {
+  const DRAFT_ID = "22222222-2222-4222-8222-222222222222";
+  const original = api.banners;
+  const withApproval = (approval: Record<string, unknown> | null): void => {
+    api.banners = original.map((row) => (row.id === DRAFT_ID ? { ...row, approval } : row));
+  };
+
+  beforeEach(() => {
+    api.post.mockClear();
+    api.put.mockClear();
+  });
+
+  afterEach(() => {
+    api.banners = original;
+  });
+
+  it("shows a draft with no request as not requested and lets the admin request approval", async () => {
+    withApproval(null);
+    renderPage();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "Draft (1)" }));
+    expect(screen.getByText("Approval not requested")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Request approval" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Request approval" }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/approval-requests", { entityType: "banner", entityId: DRAFT_ID }),
+    );
+    expect(await screen.findByText(/approvers have been notified/i)).toBeInTheDocument();
+  });
+
+  it("shows a pending request with a link to it and no second request button", async () => {
+    withApproval({ id: "req-9", status: "pending", approvedBy: null, approvedOn: null, stale: false, decisionNote: null });
+    renderPage();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "Draft (1)" }));
+    expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View approval" })).toHaveAttribute("href", "/approvals/req-9");
+    expect(screen.queryByRole("button", { name: "Request approval" })).not.toBeInTheDocument();
+  });
+
+  it("offers Published in the edit form only once the banner is approved", async () => {
+    withApproval(null);
+    const first = renderPageWithCleanup();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "Draft (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Status" }));
+    expect(screen.getByRole("option", { name: /^Published/ })).toHaveAttribute("aria-disabled", "true");
+    first();
+
+    withApproval({
+      id: "req-9",
+      status: "approved",
+      approvedBy: "boss@example.com",
+      approvedOn: "2026-07-02T10:00:00Z",
+      stale: false,
+      decisionNote: null,
+    });
+    renderPage();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "Draft (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Status" }));
+    expect(screen.getByRole("option", { name: /^Published/ })).not.toHaveAttribute("aria-disabled", "true");
   });
 });

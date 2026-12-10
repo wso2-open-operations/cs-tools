@@ -30,6 +30,10 @@ export const PORTAL_ROLE = {
   csEngineer: "cs_engineer",
   usageMetricsViewer: "usage_metrics_viewer",
   timecardApprover: "timecard_approver",
+  // Grants PermApproveRequest on the backend (internal/handler/access.go) --
+  // approving or rejecting a banner or announcement approval request, ON TOP
+  // OF the access another role gives. See canApproveRequests below.
+  approver: "approver",
   dashboardDesigner: "dashboard_designer",
   admin: "admin",
   // Grants PermCreateWorkNote on the backend (internal/handler/access.go) --
@@ -90,6 +94,7 @@ export const PORTAL_ROLE = {
 // it's on -- a comment_updater-only caller has no view access of any kind.
 const ROLES_THAT_GRANT_ACCESS: readonly string[] = Object.values(PORTAL_ROLE).filter(
   (role) => role !== PORTAL_ROLE.announcementCreator &&
+    role !== PORTAL_ROLE.approver &&
     role !== PORTAL_ROLE.commentUpdater &&
     role !== PORTAL_ROLE.onboardingLead &&
     role !== PORTAL_ROLE.projectStateManager &&
@@ -276,10 +281,17 @@ export interface PortalAccess {
    * backend's `PermCreateAnnouncement`, which is checked on top of `PermWrite`
    * rather than instead of it. A `cs_engineer` without the role does not get
    * it (that is the point of the role), and the role on its own does not make
-   * anyone a writer. Marking a request as approved is not gated by this: it
-   * stays under {@link canWrite}.
+   * anyone a writer. Approving a request is not gated by this: it is
+   * {@link canApproveRequests}.
    */
   canCreateAnnouncement: boolean;
+  /**
+   * Approving or rejecting a banner or announcement approval request, and
+   * opening the Approvals page: `admin` or the `approver` role, mirroring the
+   * backend's `PermApproveRequest`. A requester can never decide their own
+   * request (the backend refuses it, and the page hides the buttons).
+   */
+  canApproveRequests: boolean;
   /**
    * Editing or deleting a comment the caller did NOT author. `admin`, or the
    * `comment_updater` role — mirrors the backend's `PermUpdateDeleteAnyComment`
@@ -453,6 +465,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canViewPlgOverview: true,
       canManagePlaybooks: true,
       canCreateAnnouncement: true,
+      canApproveRequests: true,
       canUpdateDeleteAnyComment: true,
       isSplAudience: true,
       canViewCustomerHealth: true,
@@ -511,6 +524,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       has(PORTAL_ROLE.securityTeam),
     canManagePlaybooks: isAdmin,
     canCreateAnnouncement: full && (isAdmin || has(PORTAL_ROLE.announcementCreator)),
+    canApproveRequests: isAdmin || has(PORTAL_ROLE.approver),
     canUpdateDeleteAnyComment: isAdmin || has(PORTAL_ROLE.commentUpdater),
     isSplAudience: has(PORTAL_ROLE.viewer),
     canViewCustomerHealth: full || has(PORTAL_ROLE.viewer),

@@ -80,6 +80,7 @@ describe("top-level nav order", () => {
       "engagements",
       "allocations",
       "announcements",
+      "approvals",
       "security-center",
       "customers",
       "kb-articles",
