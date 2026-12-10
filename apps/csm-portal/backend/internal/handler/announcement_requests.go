@@ -58,6 +58,16 @@ type entityAnnouncementRequestClient interface {
 type AnnouncementRequestHandler struct {
 	entity              entityAnnouncementRequestClient
 	excludedProjectKeys []string
+	// approvers resolves who is emailed when a request is submitted for
+	// approval. Nil means nobody is: the submit still goes through.
+	approvers *ApproverEmailResolver
+}
+
+// WithApproverEmails sets who SubmitAnnouncementRequest asks entity-service to
+// email. Returns h for chaining at the construction site.
+func (h *AnnouncementRequestHandler) WithApproverEmails(r *ApproverEmailResolver) *AnnouncementRequestHandler {
+	h.approvers = r
+	return h
 }
 
 // NewAnnouncementRequestHandler creates an AnnouncementRequestHandler backed
@@ -328,10 +338,9 @@ func (h *AnnouncementRequestHandler) RecordAnnouncementRequestDryRun(w http.Resp
 // POST /announcement-requests/{id}/approve. Takes no request body — the
 // only input this transition needs is who's performing it, and that's
 // always the authenticated caller, never anything read from the request.
-// There is deliberately no approver-role check here (see
-// entity-service's own AnnouncementRequestService.Approve doc comment):
-// the real approval decision already happened over email, outside this
-// platform entirely.
+// The route requires PermApproveRequest (approver or admin); that the
+// creator cannot approve their own request is entity-service's rule, and its
+// refusal reason (a 403 or 409 the approver can act on) is echoed.
 func (h *AnnouncementRequestHandler) ApproveAnnouncementRequest(w http.ResponseWriter, r *http.Request) {
 	h.actorOnlyTransition(w, r, "approve", h.entity.ApproveAnnouncementRequest, "Failed to approve the announcement request.")
 }
@@ -652,7 +661,7 @@ func (h *AnnouncementRequestHandler) actorOnlyTransition(
 	result, err := call(r.Context(), id, body)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity announcement request "+action+" failed", "userID", user.UserID, "id", id, "err", err)
-		mapUpstreamErrorGeneric(w, err, fallbackMsg)
+		mapUpstreamError(w, err, fallbackMsg)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -889,7 +898,11 @@ func (h *AnnouncementRequestHandler) SubmitAnnouncementRequest(w http.ResponseWr
 		ResolvedProjectIDs []string `json:"resolvedProjectIds"`
 		ActorID            string   `json:"actorId"`
 		ActorEmail         string   `json:"actorEmail,omitempty"`
-	}{ResolvedProjectIDs: projectIDs, ActorID: user.UserID, ActorEmail: user.Email})
+		NotifyEmails       []string `json:"notifyEmails"`
+	}{
+		ResolvedProjectIDs: projectIDs, ActorID: user.UserID, ActorEmail: user.Email,
+		NotifyEmails: notifyEmailsOrEmpty(h.approvers.Resolve(r.Context(), user.Email)),
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return
