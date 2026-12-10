@@ -34,6 +34,8 @@ interface Row {
   op: string;
   values: string[];
   draft: boolean;
+  /** Set on a draft row: its id in `drafts`. */
+  draftId?: number;
 }
 
 interface OperationsAdvancedFiltersProps<F> {
@@ -66,13 +68,20 @@ export default function OperationsAdvancedFilters<F>({
       .filter((r) => r.values.length > 0)
       .map((r) => ({ key: `${f.key}:${r.op}`, field: f.key, op: r.op, values: r.values, draft: false })),
   );
-  const rows: Row[] = [
-    ...committed,
-    ...drafts.map((d) => ({ key: `draft:${d.id}`, field: d.field, op: d.op, values: [], draft: true })),
-  ];
+  // A draft is keyed like the committed row it becomes (field + op), so the
+  // value picker is not remounted when its first value is picked: a remount
+  // would drop the name the picker cached for that value and show the raw id.
+  // Only a draft whose field + op is already taken falls back to its own id.
+  const taken = new Set(committed.map((r) => r.key));
+  const draftRows: Row[] = drafts.map((d) => {
+    const natural = `${d.field}:${d.op}`;
+    const key = taken.has(natural) ? `draft:${d.id}` : natural;
+    taken.add(key);
+    return { key, field: d.field, op: d.op, values: [], draft: true, draftId: d.id };
+  });
+  const rows: Row[] = [...committed, ...draftRows];
 
-  const dropDraft = (row: Row): void =>
-    setDrafts((ds) => ds.filter((d) => `draft:${d.id}` !== row.key));
+  const dropDraft = (row: Row): void => setDrafts((ds) => ds.filter((d) => d.id !== row.draftId));
 
   const clear = (row: Row, f: F): F => (row.draft ? f : byKey.get(row.field)!.write(f, row.op, []));
 
@@ -86,7 +95,7 @@ export default function OperationsAdvancedFilters<F>({
 
   const changeOp = (row: Row, op: string): void => {
     if (row.draft) {
-      setDrafts((ds) => ds.map((d) => (`draft:${d.id}` === row.key ? { ...d, op } : d)));
+      setDrafts((ds) => ds.map((d) => (d.id === row.draftId ? { ...d, op } : d)));
       return;
     }
     const field = byKey.get(row.field)!;
