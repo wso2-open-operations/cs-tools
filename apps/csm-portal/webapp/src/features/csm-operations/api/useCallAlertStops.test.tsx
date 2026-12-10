@@ -58,6 +58,27 @@ describe("useCallAlertStopPermission network failure", () => {
   });
 });
 
+describe("useCallAlertStopPermission when the endpoint is missing", () => {
+  // The webapp can reach users before the backend or entity-service that
+  // serves the permission (a deploy in progress, or a rollback of one of
+  // them): a 404 is a "no", so the Call alerts tab stays hidden instead of
+  // showing an error on every case and incident.
+  it("is canStop=false, not an error, and is not retried, on a 404", async () => {
+    api.get.mockRejectedValue(new BackendApiError(404, "404 page not found"));
+    const { result } = renderHook(() => useCallAlertStopPermission("case"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBe(false);
+    expect(api.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("still throws on a 500, so an outage is not cached as a no", async () => {
+    api.get.mockRejectedValue(new BackendApiError(500, "boom"));
+    const { result } = renderHook(() => useCallAlertStopPermission("incident"), { wrapper });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data).toBeUndefined();
+  });
+});
+
 describe("useStopCallAlerts failures", () => {
   it("gives the 503 message when the stop request is answered with a 503", async () => {
     api.post.mockRejectedValue(new BackendApiError(503, "upstream unavailable", undefined));

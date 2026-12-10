@@ -48,9 +48,13 @@ export const callAlertStopPermissionKey = ["call-alert-stops", "permission"] as 
  * left out). The backend decides per kind: a case's calls are CRE's (a CRE rota
  * admin), an incident's SRE's (an SRE rota admin), and the portal admin and the
  * CRE and CS heads may stop any. A 2xx answer gives its `canStop`; a 401/403 is
- * a definite `false`. Any other failure (500, network) throws, so the query
- * retries once and an outage is never cached as a "no"; callers show a
- * retryable error for `isError`.
+ * a definite `false`, and so is a 404: the backend or entity-service has no
+ * stop endpoint yet (this webapp reached users first in a deploy, or one of
+ * them was rolled back), so nobody can stop calls and the Call alerts tab
+ * stays hidden rather than showing an error on every case and incident. Any
+ * other failure (500, network) throws, so the query retries once and an
+ * outage is never cached as a "no"; callers show a retryable error for
+ * `isError`.
  */
 export function useCallAlertStopPermission(targetType?: CallAlertTargetType): UseQueryResult<boolean, Error> {
   const api = useBackendApi();
@@ -64,7 +68,7 @@ export function useCallAlertStopPermission(targetType?: CallAlertTargetType): Us
         const res = await api.get<{ canStop: boolean }>(path);
         return res?.canStop === true;
       } catch (err) {
-        if (err instanceof BackendApiError && (err.status === 401 || err.status === 403)) return false;
+        if (err instanceof BackendApiError && (err.status === 401 || err.status === 403 || err.status === 404)) return false;
         throw err;
       }
     },
