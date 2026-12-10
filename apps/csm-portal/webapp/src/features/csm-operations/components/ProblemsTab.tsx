@@ -102,9 +102,11 @@ export default function ProblemsTab(): JSX.Element {
   const serviceLabels = useMemo(
     () =>
       Object.fromEntries(
-        problems.flatMap((p) => (p.service?.id && p.service.name ? [[p.service.id, p.service.name]] : [])),
+        (data?.problems ?? []).flatMap((p) =>
+          p.service?.id && p.service.name ? [[p.service.id, p.service.name]] : [],
+        ),
       ),
-    [problems],
+    [data?.problems],
   );
   const total = data?.total ?? 0;
 
