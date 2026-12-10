@@ -10577,6 +10577,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The incident cannot be ended while an outage is still open; the message names it. List it in `closeOutages` to close it with the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: InternalServerError
           content:
@@ -31127,6 +31133,22 @@ components:
             type: string
             format: uuid
           description: Platform user ids to remove from the watch list (not watching is a no-op).
+        closeOutages:
+          type: array
+          description: |
+            Open outages of this incident to close together with a move to RESOLVED, CLOSED or
+            CANCELLED. Every open outage must be listed, or the update is refused with a 409 naming
+            the outage. Only valid with one of those states.
+          items:
+            type: object
+            required: [outageId]
+            properties:
+              outageId:
+                type: string
+                format: uuid
+              end:
+                type: string
+                description: When service recovered (`YYYY-MM-DD HH:mm:ss` or ISO-8601); defaults to now.
 
     UpdateIncidentResponse:
       type: object

@@ -3843,6 +3843,13 @@ export interface BeUpdateIncidentPayload {
   addWatchers?: string[];
   /** Users to remove from the watch list; the counterpart of `addWatchers`. */
   removeWatchers?: string[];
+  /**
+   * Open outages of the incident to close in the same request as a move to
+   * RESOLVED, CLOSED or CANCELLED. Every open outage must be listed or the
+   * backend refuses the move (409, naming the outage). `end` is a backend
+   * `YYYY-MM-DD HH:mm:ss` UTC string; omitted means now.
+   */
+  closeOutages?: { outageId: string; end?: string }[];
   workNotes?: string | null;
   additionalComments?: string | null;
   parentId?: string | null;

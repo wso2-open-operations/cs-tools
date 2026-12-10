@@ -386,6 +386,55 @@ func TestPatchIncidentWatchDelta(t *testing.T) {
 	}
 }
 
+func TestPatchIncidentCloseOutages(t *testing.T) {
+	const incidentID = "11111111-1111-1111-1111-111111111111"
+	const outageID = "55555555-5555-5555-5555-555555555555"
+	inProgress := func(_ context.Context, _ string) ([]byte, error) {
+		return []byte(`{"id":"` + incidentID + `","state":"IN_PROGRESS"}`), nil
+	}
+	patch := func(body string, client *mockEntityIncidentClient) *httptest.ResponseRecorder {
+		h := NewIncidentHandler(client).WithAccessGuard(viewerAccessGuard)
+		r := withCsEngineerUser(httptest.NewRequest(http.MethodPatch, "/incidents/"+incidentID, strings.NewReader(body)))
+		r.SetPathValue("id", incidentID)
+		w := httptest.NewRecorder()
+		h.PatchIncident(w, r)
+		return w
+	}
+
+	t.Run("forwards closeOutages verbatim", func(t *testing.T) {
+		const reqBody = `{"state":"RESOLVED","resolutionCode":"Solved (Permanently)","resolutionNotes":"done","closeOutages":[{"outageId":"` + outageID + `","end":"2026-12-01 10:30:00"}]}`
+		var captured []byte
+		w := patch(reqBody, &mockEntityIncidentClient{
+			getIncidentFn: inProgress,
+			patchIncidentFn: func(_ context.Context, _ string, body []byte) ([]byte, error) {
+				captured = body
+				return []byte(`{"message":"Incident updated successfully"}`), nil
+			},
+		})
+		assertStatus(t, w, http.StatusOK)
+		if string(captured) != reqBody {
+			t.Errorf("upstream received %s, want %s", captured, reqBody)
+		}
+	})
+
+	t.Run("rejects a non-UUID outage id", func(t *testing.T) {
+		w := patch(`{"state":"RESOLVED","closeOutages":[{"outageId":"OUT0010001"}]}`, &mockEntityIncidentClient{getIncidentFn: inProgress})
+		assertStatus(t, w, http.StatusBadRequest)
+	})
+
+	t.Run("relays the 409 that names the open outage", func(t *testing.T) {
+		const msg = "Close outage OUT0010001 before resolving this incident."
+		w := patch(`{"state":"RESOLVED","resolutionCode":"Solved (Permanently)","resolutionNotes":"done"}`, &mockEntityIncidentClient{
+			getIncidentFn: inProgress,
+			patchIncidentFn: func(context.Context, string, []byte) ([]byte, error) {
+				return nil, &apierror.Error{StatusCode: http.StatusConflict, Body: `{"message":"` + msg + `"}`}
+			},
+		})
+		assertStatus(t, w, http.StatusConflict)
+		assertErrorMessage(t, w, msg)
+	})
+}
+
 func TestPatchIncident(t *testing.T) {
 	const incidentID = "11111111-1111-1111-1111-111111111111"
 

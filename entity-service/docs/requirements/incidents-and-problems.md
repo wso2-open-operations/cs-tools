@@ -171,6 +171,18 @@ of existing records, or the update is refused naming the field.
 **CHG-228** The state change, the field changes, the notes and the watch-list replacement
 shall be saved together: a failure in any leaves nothing saved.
 
+**CHG-229** Moving an incident to **Resolved**, **Closed** or **Cancelled** shall be refused
+with a conflict while one of its outages is still open, naming the outage ("Close outage
+<number> before resolving this incident."; closing or cancelling for those states). The
+request may list those outages in `closeOutages` (outage id, and the end time, now when
+omitted): they are then closed in the same transaction as the state change, and a listed
+id that is not an outage of this incident is a 400. Every open outage has to be listed, and
+nothing is saved when one is not. The rule is in the one place an incident's state is
+written, so the portal, bulk edit and the API all meet it. An incident that is already in
+the state sent is not checked, and moves to In Progress, On Hold or New never are.
+Outages from before the rule that sit open under a Resolved incident are caught when it is
+moved to Closed. See CUS-611 to CUS-613.
+
 ## 6. SLA clocks and the activity feed
 
 **CHG-230** When the state changes, the service shall apply the matching effects to the

@@ -54,6 +54,11 @@ import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { useRecordRecentView } from "@features/csm-recent/hooks/useRecentViews";
 import { useGetIncident } from "@features/csm-operations/api/useGetIncident";
 import { usePatchIncident } from "@features/csm-operations/api/usePatchIncident";
+import { fetchOpenIncidentOutages } from "@features/csm-operations/api/fetchOpenIncidentOutages";
+import CloseIncidentOutagesDialog, {
+  type IncidentOutageClose,
+} from "@features/csm-operations/components/CloseIncidentOutagesDialog";
+import { useBackendApi } from "@api/backend/client";
 import {
   useGetCsmIncidentComments,
   usePostCsmIncidentComment,
@@ -82,6 +87,7 @@ import {
   incidentPriorityLabel,
   incidentStateColor,
   incidentStateLabel,
+  isIncidentOver,
   isIncidentTerminal,
 } from "@features/csm-operations/utils/incidents";
 import CaseActivitiesFeed from "@features/csm-cases/components/CaseActivitiesFeed";
@@ -108,6 +114,7 @@ import type {
   BeIncidentHandoffResult,
   BeIncidentResolutionCode,
   BeIncidentState,
+  BeOutage,
   BeUpdateIncidentPayload,
 } from "@api/backend/types";
 import { useNavTransition } from "@hooks/useNavTransition";
@@ -170,6 +177,8 @@ function IncidentDescription({ text }: { text: string }): JSX.Element {
     />
   );
 }
+
+type PatchOptions = Parameters<ReturnType<typeof usePatchIncident>["mutate"]>[1];
 
 /**
  * What to show when a write to this incident fails: the backend's own words for
@@ -343,6 +352,17 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     fromEdit: boolean;
   } | null>(null);
   const activeCancelRequest = cancelRequest && cancelRequest.incidentId === id ? cancelRequest : null;
+  // An ending move (Resolved, Closed, Cancelled) that found open outages waits
+  // here for the engineer to close them with it. Bound to the incident that
+  // raised it, like the cancel request above.
+  const api = useBackendApi();
+  const [outagePrompt, setOutagePrompt] = useState<{
+    incidentId: string;
+    patch: BeUpdateIncidentPayload;
+    outages: BeOutage[];
+    options?: PatchOptions;
+  } | null>(null);
+  const activeOutagePrompt = outagePrompt && outagePrompt.incidentId === id ? outagePrompt : null;
   const engineerName = useEngineerDisplayName();
   // Signed-in engineer's platform UUID (self-subscribe writes) and email
   // (matching a watch-list entry to "me"), same pair the case detail page
@@ -531,11 +551,61 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     [id, data?.assignedTo, currentUser?.id, patchIncident, showError],
   );
 
+  /**
+   * Send a patch, first asking for the outages to be closed when it ends the
+   * incident and one is still open: an open outage can't stay under an incident
+   * that is over. Every way of ending an incident on this page goes through it.
+   * The read is advisory (the backend refuses the move itself), so a failed read
+   * just sends the patch.
+   */
+  const sendPatch = useCallback(
+    async (patch: BeUpdateIncidentPayload, options?: PatchOptions) => {
+      if (!id) return;
+      if (isIncidentOver(patch.state)) {
+        try {
+          const outages = await fetchOpenIncidentOutages(api, id);
+          if (outages.length > 0) {
+            setOutagePrompt({ incidentId: id, patch, outages, options });
+            return;
+          }
+        } catch {
+          // fall through: the backend is the authority
+        }
+      }
+      patchIncident.mutate({ id, patch }, options);
+    },
+    [api, id, patchIncident],
+  );
+
+  const onOutagesConfirm = useCallback(
+    (closing: IncidentOutageClose[]) => {
+      if (!id || !activeOutagePrompt) return;
+      const { patch, options } = activeOutagePrompt;
+      patchIncident.mutate(
+        { id, patch: { ...patch, closeOutages: closing } },
+        {
+          ...options,
+          onSuccess: (...args) => {
+            setOutagePrompt(null);
+            options?.onSuccess?.(...args);
+          },
+          onError: (...args) => {
+            // The open outages may have changed behind the dialog: close it and
+            // let the next attempt read them again.
+            setOutagePrompt(null);
+            options?.onError?.(...args);
+          },
+        },
+      );
+    },
+    [id, activeOutagePrompt, patchIncident],
+  );
+
   const onResolutionSubmit = useCallback(
     (fields: { resolutionCode: BeIncidentResolutionCode; resolutionNotes: string }) => {
       if (!id || !resolutionTarget) return;
-      patchIncident.mutate(
-        { id, patch: { state: resolutionTarget, ...fields } },
+      void sendPatch(
+        { state: resolutionTarget, ...fields },
         {
           onSuccess: () => setResolutionTarget(null),
           onError: (err) => {
@@ -544,7 +614,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
         },
       );
     },
-    [id, patchIncident, resolutionTarget, showError],
+    [id, sendPatch, resolutionTarget, showError],
   );
 
   /**
@@ -555,8 +625,8 @@ export default function CsmIncidentDetailPage(): JSX.Element {
   const sendEdit = useCallback(
     (patch: BeUpdateIncidentPayload, onSaved?: () => void) => {
       if (!id) return;
-      patchIncident.mutate(
-        { id, patch },
+      void sendPatch(
+        patch,
         {
           onSuccess: (saved) => {
             onSaved?.();
@@ -578,7 +648,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
         },
       );
     },
-    [id, patchIncident, showError],
+    [id, sendPatch, showError],
   );
 
   /** An edit that moves the incident to Cancelled waits for the confirmation. */
@@ -599,16 +669,13 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       sendEdit(activeCancelRequest.patch, () => setCancelRequest(null));
       return;
     }
-    patchIncident.mutate(
-      { id, patch: activeCancelRequest.patch },
-      {
-        onSuccess: () => setCancelRequest(null),
-        onError: (err) => {
-          showError(patchErrorMessage(err, "Could not update the incident's state. Please try again."), err);
-        },
+    void sendPatch(activeCancelRequest.patch, {
+      onSuccess: () => setCancelRequest(null),
+      onError: (err) => {
+        showError(patchErrorMessage(err, "Could not update the incident's state. Please try again."), err);
       },
-    );
-  }, [id, activeCancelRequest, patchIncident, sendEdit, showError]);
+    });
+  }, [id, activeCancelRequest, sendPatch, sendEdit, showError]);
 
   /**
    * Submit the handoff. Deliberately not gated on the incident's service or
@@ -1314,6 +1381,19 @@ export default function CsmIncidentDetailPage(): JSX.Element {
             if (!patchIncident.isPending) setCancelRequest(null);
           }}
           onConfirm={onCancelConfirm}
+        />
+      )}
+
+      {activeOutagePrompt && activeOutagePrompt.patch.state && (
+        <CloseIncidentOutagesDialog
+          incidentNumber={data?.number}
+          target={activeOutagePrompt.patch.state}
+          outages={activeOutagePrompt.outages}
+          isSubmitting={patchIncident.isPending}
+          onClose={() => {
+            if (!patchIncident.isPending) setOutagePrompt(null);
+          }}
+          onConfirm={onOutagesConfirm}
         />
       )}
 

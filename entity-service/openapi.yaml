@@ -37846,6 +37846,24 @@ components:
             Platform user UUIDs to remove from the incident watch list, applied as `addWatchers`
             is. Not watching is a no-op, and the last watcher may be removed. A user named in both
             lists is a 400.
+        closeOutages:
+          type: array
+          description: |
+            Open outages of this incident to close in the same transaction as a move to RESOLVED,
+            CLOSED or CANCELLED. Every open outage of the incident must be listed, or the update is
+            refused with a 409 naming the outage ("Close outage <number> before resolving this
+            incident."). Only valid with one of those states (400 otherwise); an id that is not an
+            outage of this incident is a 400. Ignored when the incident is already in that state.
+          items:
+            type: object
+            required: [outageId]
+            properties:
+              outageId:
+                type: string
+                format: uuid
+              end:
+                type: string
+                description: When service recovered; `YYYY-MM-DD HH:mm:ss` or ISO-8601. Defaults to now.
         environment:
           type: string
           nullable: true

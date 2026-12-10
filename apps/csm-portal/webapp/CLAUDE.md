@@ -360,6 +360,10 @@ requests, problems, outages, service requests, runbooks) — mirrors the backend
   caller viewing an incident whose detail page surfaces its own tasks inline may see that one widget
   403 even though the rest of the page loads. Revisit if this role's audience turns out to need that too.
 
+## Ending an incident closes its open outages
+
+An open outage can't stay under an incident that is over, and entity-service refuses the move (409 naming the outage). On the incident detail page every way of ending one (the Resolved/Closed dialog, the Cancel confirmation, the Edit dialog's save) goes through `sendPatch`, which first reads the incident's open outages (`fetchOpenIncidentOutages`, with a `beginFrom` far back because the search otherwise looks back only six months) and, when there are any, opens `CloseIncidentOutagesDialog`: each outage with an unticked "Close this outage too" and an editable end time (default now); the move goes ahead only once all are ticked and sends them as `closeOutages` in the same PATCH. A failed lookup just sends the patch, since the backend is the authority. Bulk edit needs no dialog: it shows the 409's words per incident. The outage create form requires an end time when the linked incident is over (`isIncidentOver`), and the outage page shows the backend's refusal when reopening one.
+
 ## Routing (`src/App.tsx`)
 
 - Route page components are statically imported (eager), not `React.lazy`-loaded — deliberate, to ship as one JS bundle instead of one chunk per route. Per-route `React.lazy()` caused a real UX bug: navigating to a route not yet visited that session fetched a fresh chunk on the critical path, freezing the UI mid-navigation. See `index.html`'s boot loader (shown until the single bundle finishes loading) for the tradeoff this enables. One dynamic `import()` remains outside routing — the click-triggered PDF export in the Updates feature — since it's not on any navigation path and inlining it would grow the main bundle for a rarely-used feature.

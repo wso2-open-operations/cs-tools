@@ -35,12 +35,14 @@ import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useGetOutageMetadata, usePostOutage } from "@features/csm-operations/api/useOutages";
 import { useSearchConfigurationItems } from "@api/useSearchConfigurationItems";
 import { useSearchIncidentsForSelect } from "@features/csm-operations/api/useSearchIncidentsForSelect";
+import { useGetIncident } from "@features/csm-operations/api/useGetIncident";
 import AsyncEntitySelect from "@components/AsyncEntitySelect";
 import OutagePublicationNotice from "@features/csm-operations/components/OutagePublicationNotice";
 import OutageNotificationFields, {
   type OutageNotificationValues,
 } from "@features/csm-operations/components/OutageNotificationFields";
 import { outageTypeLabel } from "@features/csm-operations/utils/outages";
+import { incidentStateLabel, isIncidentOver } from "@features/csm-operations/utils/incidents";
 import { formatDateTimeLocal, parseDateTimeLocal, zonedInputToBackendUtc } from "@utils/dateTime";
 import type { BeConfigurationItem, BeCreateOutagePayload, BeIncident, BeOutageType } from "@api/backend/types";
 
@@ -118,6 +120,12 @@ export default function CreateOutagePage(): JSX.Element {
   const endBeforeBegin =
     !!effectiveBegin && !!endDate && endDate.getTime() < effectiveBegin.getTime();
 
+  // An outage created from an incident that is already over must carry an end
+  // time: backdating one for the record is fine, an open one is not (the
+  // backend refuses it too).
+  const linkedIncident = useGetIncident(incidentId || undefined).data;
+  const endRequired = !!incidentId && isIncidentOver(linkedIncident?.state) && !endDate;
+
   const isTypeValid = type !== UNSET;
   // The picker shows wall-clock in the user's timezone; the contract is UTC.
   const beginUtc = zonedInputToBackendUtc(begin);
@@ -137,6 +145,7 @@ export default function CreateOutagePage(): JSX.Element {
     isBeginValid &&
     isShortDescriptionValid &&
     !endBeforeBegin &&
+    !endRequired &&
     !needsAcknowledgement &&
     !postOutage.isPending;
 
@@ -313,7 +322,7 @@ export default function CreateOutagePage(): JSX.Element {
               </Box>
               <Box sx={{ flex: "1 1 220px" }}>
                 <DatePickers.DateTimePicker
-                  label="End (leave blank if ongoing)"
+                  label={endRequired ? "End" : "End (leave blank if ongoing)"}
                   value={endDate}
                   onChange={(next) =>
                     setEnd(
@@ -326,12 +335,15 @@ export default function CreateOutagePage(): JSX.Element {
                     textField: {
                       size: "small",
                       fullWidth: true,
+                      required: endRequired,
                       error: endBeforeBegin,
                       helperText: endBeforeBegin
                         ? begin.trim()
                           ? "End must be after begin."
                           : "End must be after now, since begin is blank."
-                        : undefined,
+                        : endRequired
+                          ? `${linkedIncident?.number ?? "The incident"} is ${incidentStateLabel(linkedIncident?.state ?? "RESOLVED")}, so this outage needs an end time.`
+                          : undefined,
                     },
                   }}
                 />

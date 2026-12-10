@@ -187,6 +187,7 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] Two write paths that lock the same rows (an advisory lock, then a row) take them in the same order: a
       rename wrote the board field's name before the issue lock, a Status edit took them the other way round,
       and the two could deadlock, failing the Status delivery.
+- [ ] A rule that spans two tables (an open outage only under an open incident) is enforced in the transaction of every writer of either side, taking the parent's row lock first in both: a check made outside the transaction, or locks taken in opposite orders, lets a resolve and an outage create each pass and leave an outage open (`closeOutagesBeforeEnding`, `guardOpenUnderEndedIncident`).
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.
 - [ ] A new invitation-validator rejection goes through `reject` so it logs a reason code: a refused invitation was untraceable until someone dug through several systems to find the inviter's account had no domain list.

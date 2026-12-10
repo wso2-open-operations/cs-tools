@@ -7018,6 +7018,12 @@ const (
 	IncidentStateCancelled  IncidentState = "CANCELLED"
 )
 
+// Ends reports whether an incident in this state is over (resolved, closed or
+// cancelled): no outage may stay open under it.
+func (s IncidentState) Ends() bool {
+	return s == IncidentStateResolved || s == IncidentStateClosed || s == IncidentStateCancelled
+}
+
 // ProblemState represents the workflow state of a problem.
 type ProblemState string
 
@@ -7241,12 +7247,27 @@ type UpdateIncidentRequest struct {
 	// and a user may not be in both. PostgreSQL data source only.
 	AddWatchers    []string `json:"addWatchers,omitempty"`
 	RemoveWatchers []string `json:"removeWatchers,omitempty"`
+	// CloseOutages names the open outages of this incident to close in the same
+	// transaction as the state change, each at its own end time. Only valid
+	// with a state of RESOLVED, CLOSED or CANCELLED. An incident cannot be
+	// ended while one of its outages is still open, so every open outage has
+	// to be listed here (or closed beforehand), or the update is refused with
+	// a 409 naming the outage.
+	CloseOutages []IncidentOutageClose `json:"closeOutages,omitempty"`
 	// Environment: see CreateIncidentRequest.Environment doc comment. Double
 	// pointer distinguishes "omitted" (nil) from an explicit `null` clear
 	// (non-nil outer, nil inner) from a new value (non-nil, non-nil) -- a
 	// single *string can't tell omitted apart from explicit null on decode,
 	// same convention as ChangeRequest's CustomerGroupID.
 	Environment **string `json:"environment"`
+}
+
+// IncidentOutageClose is one entry of UpdateIncidentRequest.CloseOutages.
+// End is when service recovered (RFC3339 or "YYYY-MM-DD HH:mm:ss", like an
+// outage's own begin and end); omitted means now.
+type IncidentOutageClose struct {
+	OutageID string  `json:"outageId"`
+	End      *string `json:"end,omitempty"`
 }
 
 // UpdateIncidentResponse is the output for PATCH /incidents/{id}.

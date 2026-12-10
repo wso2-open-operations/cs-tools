@@ -230,6 +230,12 @@ type updateIncidentRequest struct {
 	WatchList           []string `json:"watchList"`
 	AddWatchers         []string `json:"addWatchers"`
 	RemoveWatchers      []string `json:"removeWatchers"`
+	// CloseOutages are the incident's open outages closed together with a
+	// resolve, close or cancel; the entity service refuses the change when one
+	// is left out, so this only checks the shape.
+	CloseOutages []struct {
+		OutageID string `json:"outageId"`
+	} `json:"closeOutages"`
 }
 
 // validateUpdateIncidentBody rejects an empty JSON object (matching the documented
@@ -312,6 +318,11 @@ func validateUpdateIncidentBody(body []byte) bool {
 			if !uuidRe.MatchString(w) {
 				return false
 			}
+		}
+	}
+	for _, c := range req.CloseOutages {
+		if !uuidRe.MatchString(c.OutageID) {
+			return false
 		}
 	}
 	return true
