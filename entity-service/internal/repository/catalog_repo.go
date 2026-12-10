@@ -90,11 +90,37 @@ func NewCatalogRepository(db *Scoped) CatalogRepository {
 //
 // $2 is includeCSMOnly: an item marked catalog_item.csm_only (migration 0311)
 // is available only when it is true, i.e. to WSO2 staff in the CSM portal.
+//
+// Staff may raise a csm_only item on a product the project's own type doesn't
+// allow service requests on (CreateCase skips that check for it, and the CSM
+// portal backend opens such projects and products), so for staff every other
+// item is offered only where the project's own type allows a service request
+// on the product: srAccessForProject's rule plus project_type.sr_product_categories.
+// Customers ($2 false) get the routing rules alone, as before.
+//
+// A csm_only item matches a rule's product_unit only when the product's unit is
+// known and equal, not when it is unknown: it is raised on a customer's behalf
+// for given product lines (a Component Log Request is for CDP Choreo), and the
+// cloud products, which have no unit, would otherwise all match. Their unit is
+// taken from their product line: "WSO2 Developer Platform" (CDP Choreo) is
+// CHOREO; the other cloud products stay unknown. A recorded unit always wins.
 const availableCatalogItemsCTE = `
 	WITH dp AS (
-		SELECT p.unit::TEXT AS unit, d.product_category::TEXT AS classification
+		SELECT p.unit::TEXT AS unit,
+		       COALESCE(p.unit::TEXT, CASE WHEN p.category = 'SERVICE' THEN
+		                                   CASE p.name WHEN 'WSO2 Developer Platform' THEN 'CHOREO' END END) AS staff_only_unit,
+		       d.product_category::TEXT AS classification,
+		       COALESCE(
+		         CASE WHEN pt.name = '` + cloudSupportProjectTypeName + `' THEN pr.is_pdp_subscription
+		              ELSE pt.has_service_request_write_access END
+		         AND (COALESCE(cardinality(pt.sr_product_categories), 0) = 0
+		              OR d.product_category = ANY(pt.sr_product_categories)),
+		         FALSE) AS type_allows_sr
 		FROM deployed_product d
 		LEFT JOIN product p ON p.id = d.product_id
+		LEFT JOIN deployment dep ON dep.id = d.deployment_id
+		LEFT JOIN project pr ON pr.id = COALESCE(d.project_id, dep.project_id)
+		LEFT JOIN project_type pt ON pt.id = pr.project_type_id
 		WHERE d.id = $1
 	),
 	available AS (
@@ -102,9 +128,12 @@ const availableCatalogItemsCTE = `
 		FROM sr_category_routing_rule r
 		JOIN catalog_item ci ON ci.id = r.catalog_item_id
 		CROSS JOIN dp
-		WHERE (r.product_unit IS NULL OR dp.unit IS NULL OR r.product_unit::TEXT = dp.unit)
+		WHERE (r.product_unit IS NULL
+		       OR (ci.csm_only AND r.product_unit::TEXT = dp.staff_only_unit)
+		       OR (NOT ci.csm_only AND (dp.unit IS NULL OR r.product_unit::TEXT = dp.unit)))
 		  AND (r.classification IS NULL OR r.classification::TEXT = dp.classification)
 		  AND (NOT ci.csm_only OR $2::BOOLEAN)
+		  AND (ci.csm_only OR NOT $2::BOOLEAN OR dp.type_allows_sr)
 	)`
 
 // catalogsWithAvailableItems is the shared FROM/WHERE for the count and page

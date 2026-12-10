@@ -11413,6 +11413,22 @@ names; every other type is unaffected, and a project type with no entry for
 the request's own type ("N/A" in the matrix, an empty/nil slice) stays
 unrestricted exactly as before this check existed.
 
+**Staff-only items are exempt.** When CSM-portal staff raise a service
+request from a `csm_only` catalog item (migration 0311), this check is skipped
+(`isStaffOnlyItemRaisedByStaff`, `case_csm_only.go`): they raise it on a
+customer's behalf, so the categories a customer may raise against don't apply
+(the Component Log Request for a CDP customer's `cl` product, which no project
+type allows). Any other caller isn't looked up and gets this check exactly as
+before. For staff, the catalog then offers every other item only where the
+project's own type allows a service request on the product
+(`availableCatalogItemsCTE`, `catalog_repo.go`), so opening a project or
+product for a staff-only item never offers an item that would be refused;
+customers' catalog is unchanged. A `csm_only` item also matches a routing
+rule's `product_unit` only on a known, equal unit. The cloud products have no
+unit recorded, so it is taken from their product line ("WSO2 Developer
+Platform" is CHOREO; the others stay unknown): the Component Log Request's
+CL + CHOREO rule (0313) puts it on CDP Choreo, not the other cloud products.
+
 **Fail-closed on an uncategorized deployed product, by deliberate product
 decision — the opposite of `SearchDeployedProducts`' own read-side
 posture.** A deployed product with no `product_category` set (the majority
