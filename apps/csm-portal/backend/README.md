@@ -518,7 +518,7 @@ Notes:
   The entity service adds the case and the signed-in user as the requester, and sends the
   `request_logs` repository dispatch. A network error, timeout, `429` or `5xx` is retried, up to 3
   attempts about 2s and 8s apart; a `4xx` is not. A work note on the case says whether the
-  collection started. Shutdown waits for a start still retrying, within the shutdown window.
+  collection started; it is best effort, so a failed note write is only logged. Shutdown waits for a start still retrying, within the shutdown window.
 
 ### Feature flags
 
