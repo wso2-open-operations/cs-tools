@@ -181,7 +181,10 @@ allocations to Allo-EXT, keeping `allocated_to`.
 
 A weekday with nothing marked is a working day. The roster draws it as **LK**
 (the CRE regular-hours code) without storing anything, and it gives way as
-soon as leave, an allocation or a turn is marked. Weekends stay blank.
+soon as leave or an allocation is marked. A turn does not replace it: the
+person still works their standing hours, so the cell keeps that chip (IST,
+say) with the turn next to it, unless an allocation or a customer engagement
+already sits beside the turn. Weekends stay blank.
 
 Re-running 0154 never overwrites a row a lead has since edited
 (`ON CONFLICT DO NOTHING`).

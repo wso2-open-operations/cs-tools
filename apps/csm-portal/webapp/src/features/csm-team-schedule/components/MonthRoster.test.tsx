@@ -380,20 +380,37 @@ describe("MonthRoster: a turn on a zone's regular hours", () => {
 });
 
 describe("MonthRoster: an unmarked weekday is a working day", () => {
-  // September 2026 has 22 weekdays; the fixture engineer holds a turn on one.
+  // September 2026 has 22 weekdays; the fixture engineer holds a turn on one,
+  // which keeps its IST beside the turn.
   it("shows LK on every weekday nobody has marked, and nothing at the weekend", () => {
     const { container } = renderRoster();
-    expect(container.querySelectorAll(".chip.dflt")).toHaveLength(21);
+    expect(container.querySelectorAll(".chip.dflt")).toHaveLength(22);
     expect([...container.querySelectorAll(".chip.dflt")].every((c) => c.textContent === "IST")).toBe(true);
     // The turn on the 21st is still the turn, not LK.
     expect(within(container.querySelector("table") as HTMLElement).getByText("6-9p")).toBeInTheDocument();
+  });
+
+  it("keeps the standing hours on a turn's weekday, the turn next to them", () => {
+    const { container } = renderRoster();
+    const duo = container.querySelector("td .duo");
+    expect(duo).not.toBeNull();
+    const chips = [...duo!.querySelectorAll(".chip")].map((c) => c.textContent);
+    expect(chips).toEqual([REGULAR.shortCode, EVENING.shortCode]);
+    expect(duo!.firstElementChild).toHaveClass("dflt");
+  });
+
+  it("opens a turn's day as the turn, with the standing hours beside it", () => {
+    const onEditCell = vi.fn();
+    const { container } = renderRoster({ leadTeams: ["alpha"], editing: true, onEditCell });
+    fireEvent.click(container.querySelector("td .duo")!.closest("td")!);
+    expect(onEditCell).toHaveBeenCalledWith(expect.objectContaining({ shiftCode: EVENING.code }));
   });
 
   it("gives way to leave the moment it is marked", () => {
     const { container } = renderRoster({
       absences: [absence({ name: "Asela", startsOn: "2026-09-22", endsOn: "2026-09-23" })],
     });
-    expect(container.querySelectorAll(".chip.dflt")).toHaveLength(19);
+    expect(container.querySelectorAll(".chip.dflt")).toHaveLength(20);
     expect(within(container.querySelector("table") as HTMLElement).getAllByText("AL")).toHaveLength(2);
   });
 
@@ -609,7 +626,7 @@ describe("MonthRoster: somebody moved to another team", () => {
       ["Bruna", "Bravo"],
     ]);
     // Mon 21 Sep, before the move, is the evening turn held on their own team.
-    expect(rows[0].querySelectorAll("td")[20].textContent?.trim()).toBe(EVENING.shortCode);
+    expect(rows[0].querySelectorAll("td")[20].textContent?.trim()).toBe(REGULAR.shortCode + EVENING.shortCode);
   });
 
   it("lets their own team's lead change the moved row, where the span is", () => {
@@ -652,7 +669,7 @@ describe("MonthRoster: a stint drawn as the team's normal hours", () => {
     const row = container.querySelector("tbody tr")!;
     // The month opens on 1 September, so Mon 21 to Sun 27 are columns 20-26.
     const cells = [...row.querySelectorAll("td")].slice(20, 27).map((td) => td.textContent?.trim());
-    expect(cells[0]).toBe(EVENING.shortCode);
+    expect(cells[0]).toBe(REGULAR.shortCode + EVENING.shortCode);
     expect(cells.slice(1, 5)).toEqual(Array(4).fill(REGULAR.shortCode));
     expect(cells.slice(5, 7).some((c) => c === REGULAR.shortCode)).toBe(false);
   });
