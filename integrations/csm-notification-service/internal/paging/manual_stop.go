@@ -29,7 +29,8 @@ import (
 )
 
 // manualStopPrefix starts every cancel reason of a chain stopped by hand
-// (paging.stop_requested): "Stopped manually by <name>: <reason>". The card
+// (paging.stop_requested): "Stopped manually: <reason>". It never names who
+// stopped it: only an admin or a head may, so the name adds nothing. The card
 // and the summary note show the whole reason; logs show only the prefix,
 // since the reason is free text.
 const manualStopPrefix = "Stopped manually"
@@ -37,13 +38,10 @@ const manualStopPrefix = "Stopped manually"
 // manualStopReasonMax bounds the typed reason shown on the card and note.
 const manualStopReasonMax = 300
 
-// ManualStopReason is the cancel reason a manual stop records.
+// manualStopReason is the cancel reason a manual stop records. The event's
+// requestedBy is not used.
 func manualStopReason(p events.PagingStopRequestedPayload) cancelReason {
-	by := strings.TrimSpace(p.RequestedBy)
-	if by == "" || strings.Contains(by, "@") {
-		by = "someone"
-	}
-	return cancelReason(fmt.Sprintf("%s by %s: %s", manualStopPrefix, oneLine(by, 80), oneLine(p.Reason, manualStopReasonMax)))
+	return cancelReason(fmt.Sprintf("%s: %s", manualStopPrefix, oneLine(p.Reason, manualStopReasonMax)))
 }
 
 // oneLine drops control characters and cuts s at max runes.

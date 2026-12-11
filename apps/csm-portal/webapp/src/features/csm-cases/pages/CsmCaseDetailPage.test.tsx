@@ -16,7 +16,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEffect, type JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
 import {
   MemoryRouter,
   Route,
@@ -54,21 +54,38 @@ vi.mock("@api/backend/client", () => ({
   },
 }));
 
-// The header's "Stop call alerts" button reads the caller's permission over the
-// backend; it has its own tests (StopCallAlertsDialog.test.tsx).
-vi.mock("@features/csm-operations/components/StopCallAlertsButton", async () => {
-  const { useState } = await import("react");
-  // Holds "dialog open" state, so a test can see whether the page remounts it.
-  function StopCallAlertsButtonStub({ targetId }: { targetId: string }): JSX.Element {
-    const [open, setOpen] = useState(false);
-    return (
-      <button type="button" data-testid="stop-stub" onClick={() => setOpen(true)}>
-        {`${targetId}:${open ? "open" : "closed"}`}
-      </button>
-    );
-  }
-  return { default: StopCallAlertsButtonStub };
-});
+// Who may see the Call alerts tab: the same answer as "may stop this kind of
+// record's calls" (askedFor records the kind asked about). The tab itself has
+// its own tests (CallAlertsTab.test.tsx); here it is a probe.
+const { callAlertPermission, askedFor, probeMounts } = vi.hoisted(() => ({
+  probeMounts: { n: 0 },
+  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false, refetch: vi.fn() },
+  askedFor: [] as (string | undefined)[],
+}));
+vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertStops")>()),
+  useCallAlertStopPermission: (targetType?: string) => {
+    askedFor.push(targetType);
+    return callAlertPermission;
+  },
+}));
+// Every chains read goes through this hook, so a spy on it shows whether any
+// chains request was made for the case.
+const { chainsHookCalls } = vi.hoisted(() => ({ chainsHookCalls: vi.fn() }));
+vi.mock("@features/csm-operations/api/useCallAlertChains", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertChains")>()),
+  useCallAlertChains: (...args: unknown[]) => {
+    chainsHookCalls(...args);
+    return { data: undefined, isLoading: false, isError: false, error: null };
+  },
+}));
+vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
+  default: function Probe({ targetType, targetId }: { targetType: string; targetId: string }) {
+    // The mount number shows when the tab was remounted (its open dialog would close with it).
+    const [mount] = useState(() => ++probeMounts.n);
+    return <div data-testid="call-alerts-tab-probe" data-mount={mount}>{`${targetType}:${targetId}`}</div>;
+  },
+}));
 
 const navigateMock = vi.fn();
 vi.mock("@hooks/useNavTransition", () => ({
@@ -1079,6 +1096,100 @@ describe("CsmCaseDetailPage — tab lives in the URL", () => {
   );
 });
 
+describe("CsmCaseDetailPage — Call alerts tab", () => {
+  afterEach(() => {
+    callAlertPermission.data = false;
+    callAlertPermission.isSuccess = true;
+    callAlertPermission.isError = false;
+    callAlertPermission.refetch.mockReset();
+    chainsHookCalls.mockReset();
+    askedFor.length = 0;
+  });
+
+  it("asks only about a case's (CRE) calls, and the header has no Stop call alerts button", () => {
+    callAlertPermission.data = true;
+    renderPageAt("/cases/case-1");
+    expect(askedFor.length).toBeGreaterThan(0);
+    expect(new Set(askedFor)).toEqual(new Set(["case"]));
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
+  });
+
+  it("is shown to someone who may stop calls, and opens from ?tab=call-alerts", () => {
+    callAlertPermission.data = true;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("case:case-1");
+  });
+
+  it("is hidden from everyone else, and a ?tab=call-alerts link falls back to Activities", async () => {
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
+  });
+
+  it("keeps a ?tab=call-alerts link while the answer loads, selecting nothing yet", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { selected: true })).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+  });
+
+  it("when the permission check errors: shows the tab with a retryable error, keeps the ?tab link, fetches no chains", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    callAlertPermission.isError = true;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("We couldn't check whether you may see call alerts.")).toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    expect(chainsHookCalls).not.toHaveBeenCalled();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(callAlertPermission.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("remounts the Call alerts tab when the page moves to another case", async () => {
+    callAlertPermission.data = true;
+    renderPageAtCaseId("/cases/case-1?tab=call-alerts");
+    const first = screen.getByTestId("call-alerts-tab-probe");
+    expect(first).toHaveTextContent("case:case-1");
+    const mount = first.getAttribute("data-mount");
+    act(() => navigateMock("/cases/case-2?tab=call-alerts"));
+    await waitFor(() => expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("case:case-2"));
+    expect(screen.getByTestId("call-alerts-tab-probe").getAttribute("data-mount")).not.toBe(mount);
+  });
+
+  it("is not offered on an announcement", () => {
+    callAlertPermission.data = true;
+    const detail = (id: string | undefined) => ({
+      data: id ? { ...buildCase(id), caseType: "announcement" } : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      dataUpdatedAt: 0,
+    });
+    useGetCsmCaseDetailMock.mockImplementation(detail);
+    try {
+      renderPageAt("/announcements/case-1?tab=call-alerts", "/announcements/:caseId");
+      expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    } finally {
+      useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+        ...detail(id),
+        data: id ? buildCase(id) : undefined,
+      }));
+    }
+  });
+});
+
 describe("CsmCaseDetailPage — canonical-route redirect carries ?tab= and #hash forward", () => {
   it("carries the current ?tab= and hash onto the canonical route when a case is opened on a non-canonical one", async () => {
     useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
@@ -1147,17 +1258,6 @@ describe("CsmCaseDetailPage — permalink fragment forces the Activities tab", (
       "aria-selected",
       "true",
     );
-  });
-});
-
-describe("CsmCaseDetailPage — Stop call alerts button", () => {
-  it("remounts the button for another case, closing a dialog left open", () => {
-    renderPage();
-    fireEvent.click(screen.getByTestId("stop-stub"));
-    expect(screen.getByTestId("stop-stub")).toHaveTextContent("case-1:open");
-
-    fireEvent.click(screen.getByRole("button", { name: "Go to case 2" }));
-    expect(screen.getByTestId("stop-stub")).toHaveTextContent("case-2:closed");
   });
 });
 

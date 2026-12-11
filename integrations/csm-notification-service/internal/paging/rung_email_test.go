@@ -850,3 +850,27 @@ func TestRungEmail_SaysWhatIsStillNeeded(t *testing.T) {
 		t.Errorf("L1 body does not say the case's state:\n%s", body)
 	}
 }
+
+// The rung email was the last thing left: the chain ends there, and is
+// reported finished like a chain whose last call rang.
+func TestRungEmail_LastEmailReportsTheChainFinished(t *testing.T) {
+	ctx := context.Background()
+	rig := newEmailRig(dayResolver(), testClock)
+	reports := &fakeChainReports{}
+	rig.e.WithChainReporter(reports)
+	rig.handle(t, caseCreatedAt(t, "CRITICAL", testClock))
+	st, _, _ := rig.store.Get(ctx, testIncidentID)
+	for i := range st.Placed {
+		st.Placed[i] = true
+	}
+	if err := rig.store.Save(ctx, testIncidentID, st); err != nil {
+		t.Fatal(err)
+	}
+	rig.runUntil(t, st.Plan.Emails[len(st.Plan.Emails)-1].At.Add(time.Minute))
+	if _, found, _ := rig.store.Get(ctx, testIncidentID); found {
+		t.Fatal("the chain is still stored after its last email")
+	}
+	if got := reports.last(t); got.Status != "finished" {
+		t.Errorf("last snapshot = %q, want finished", got.Status)
+	}
+}

@@ -19,6 +19,7 @@ import { useState, type JSX } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router";
 import {
   CALL_ALERT_REASON_MAX,
+  DEFAULT_CALL_ALERT_STOP_REASON,
   callAlertReasonError,
   callAlertReasonLength,
   stopCallAlertsErrorMessage,
@@ -52,12 +53,13 @@ function recordPath(type: CallAlertTargetType, id: string): string | null {
  */
 export default function StopCallAlertsPage(): JSX.Element {
   const [params] = useSearchParams();
-  const permission = useCallAlertStopPermission();
   const stop = useStopCallAlerts();
   const [type, setType] = useState<CallAlertTargetType>(parseType(params.get("type")));
+  // Asked per kind: a CRE rota admin may stop a case's calls, not an incident's.
+  const permission = useCallAlertStopPermission(type);
   // useSearchParams already decodes %2F / %23 once.
   const [targetId, setTargetId] = useState(params.get("id") ?? "");
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(DEFAULT_CALL_ALERT_STOP_REASON);
   const [touched, setTouched] = useState(false);
 
   const option = TYPE_OPTIONS.find((o) => o.value === type) ?? TYPE_OPTIONS[0];
@@ -65,16 +67,12 @@ export default function StopCallAlertsPage(): JSX.Element {
   const id = targetId.trim();
   const open = recordPath(type, id);
 
+  const checking = permission.isLoading;
+  const checkFailed = permission.isError;
+  const denied = !checking && !checkFailed && !permission.data;
+
   let body: JSX.Element;
-  if (permission.isLoading) {
-    body = <Typography variant="body2">Checking your access...</Typography>;
-  } else if (!permission.isError && !permission.data) {
-    body = (
-      <Alert severity="info">
-        Only CRE, SRE and SME rota admins, the portal admin and the CRE and CS heads can stop call alerts.
-      </Alert>
-    );
-  } else if (stop.isSuccess) {
+  if (stop.isSuccess) {
     body = (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
         <Alert severity="success">Stop request sent.</Alert>
@@ -97,13 +95,19 @@ export default function StopCallAlertsPage(): JSX.Element {
           stop.mutate({ targetType: type, targetId: id, reason: reason.trim() });
         }}
       >
-        {permission.isError && (
+        {stop.isError && <Alert severity="error">{stopCallAlertsErrorMessage(stop.error)}</Alert>}
+        {checking && <Typography variant="body2">Checking your access...</Typography>}
+        {checkFailed && (
           <CallAlertsPermissionError
             message="We couldn't check whether you may stop call alerts."
             onRetry={() => void permission.refetch()}
           />
         )}
-        {stop.isError && <Alert severity="error">{stopCallAlertsErrorMessage(stop.error)}</Alert>}
+        {denied && (
+          <Alert severity="info">
+            Only CRE, SRE and SME rota admins, the portal admin and the CRE and CS heads can stop call alerts.
+          </Alert>
+        )}
         <Typography variant="body2">
           Stops the calls that are ringing now. Later events start new calls as usual.
         </Typography>

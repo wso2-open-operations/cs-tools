@@ -74,12 +74,24 @@ describe("StopCallAlertsPage", () => {
     expect(screen.getByRole("combobox", { name: /type/i })).toHaveTextContent("SME Git issue");
   });
 
-  it("hides the form and explains who may stop calls when canStop is false", async () => {
+  it("explains who may stop calls and keeps Stop calls disabled when canStop is false", async () => {
     api.get.mockResolvedValue({ canStop: false });
     renderAt("/operations/call-alerts/stop?id=x&type=case");
     expect(await screen.findByText(/only CRE, SRE and SME rota admins/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/reason/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Stop calls" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /type/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeDisabled();
+  });
+
+  it("keeps the type selector after a denial for the selected type, so the type can be switched back", async () => {
+    api.get.mockImplementation(async (path: string) => ({ canStop: path.includes("targetType=case") }));
+    renderAt("/operations/call-alerts/stop?id=x&type=incident");
+    expect(await screen.findByText(/only CRE, SRE and SME rota admins/i)).toBeInTheDocument();
+    const select = screen.getByRole("combobox", { name: /type/i });
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeDisabled();
+    fireEvent.mouseDown(select);
+    fireEvent.click(await screen.findByRole("option", { name: "Case" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled());
+    expect(screen.queryByText(/only CRE, SRE and SME rota admins/i)).not.toBeInTheDocument();
   });
 
   it("keeps Stop calls unavailable and shows a retryable error when the permission check fails, until Try again succeeds", async () => {

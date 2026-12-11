@@ -30,8 +30,7 @@ vi.mock("@context/success-banner/SuccessBannerContext", () => ({ useSuccessBanne
 
 import { BackendApiError } from "@api/backend/client";
 import StopCallAlertsDialog from "./StopCallAlertsDialog";
-import StopCallAlertsButton from "./StopCallAlertsButton";
-import { CaseTabVisibilityProvider } from "@context/case-tabs/CaseTabVisibilityContext";
+import { useCallAlertStopPermission, type CallAlertTargetType } from "@features/csm-operations/api/useCallAlertStops";
 
 function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
@@ -48,9 +47,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("StopCallAlertsDialog", () => {
+  it("starts with the reason False alarm, so Stop calls works at once", async () => {
+    api.post.mockResolvedValue({ id: "x", status: "sent" });
+    const onClose = vi.fn();
+    wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={onClose} />);
+    expect(reason()).toHaveValue("False alarm");
+    fireEvent.click(screen.getByRole("button", { name: "Stop calls" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.post).toHaveBeenCalledWith("/call-alert-stops", { targetType: "case", targetId: ID, reason: "False alarm" });
+  });
+
   it("blocks a reason shorter than 3 characters", () => {
     wrap(<StopCallAlertsDialog targetType="case" targetId={ID} noun="case" onClose={vi.fn()} />);
     const stop = screen.getByRole("button", { name: "Stop calls" });
+    fireEvent.change(reason(), { target: { value: "" } });
     expect(stop).toBeDisabled();
     fireEvent.change(reason(), { target: { value: " ab " } });
     expect(stop).toBeDisabled();
@@ -121,70 +131,72 @@ describe("StopCallAlertsDialog submission error", () => {
   });
 });
 
-describe("StopCallAlertsButton", () => {
-  it("is hidden when the caller cannot stop calls", async () => {
-    api.get.mockResolvedValue({ canStop: false });
-    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission"));
-    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
-  });
+describe("useCallAlertStopPermission", () => {
+  function Probe({ targetType }: { targetType?: CallAlertTargetType }) {
+    const { data, isSuccess } = useCallAlertStopPermission(targetType);
+    return <div data-testid="answer">{isSuccess ? String(data) : "loading"}</div>;
+  }
 
-  it("is hidden, without an error, when the check answers 403", async () => {
-    api.get.mockRejectedValue(new BackendApiError(403, "no", undefined));
-    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
-    await new Promise((r) => setTimeout(r, 50));
-    expect(api.get).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
-  });
-
-  it("retries a failed check once, then shows an error with Try again instead of the button", async () => {
-    api.get.mockRejectedValue(new BackendApiError(500, "boom", undefined));
-    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    expect(await screen.findByText("We couldn't check whether you may stop call alerts.")).toBeInTheDocument();
-    expect(api.get).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
-  });
-
-  it("offers the button once Try again succeeds", async () => {
-    api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
-    api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
+  it("asks about the record's own kind: a case's calls are CRE's, an incident's SRE's", async () => {
     api.get.mockResolvedValue({ canStop: true });
-    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: /stop call alerts/i })).toBeInTheDocument();
-    expect(screen.queryByText("We couldn't check whether you may stop call alerts.")).not.toBeInTheDocument();
-  });
-
-  it("opens the dialog when the caller can stop calls", async () => {
-    api.get.mockResolvedValue({ canStop: true });
-    wrap(<StopCallAlertsButton targetType="case" targetId={ID} noun="case" />);
-    fireEvent.click(await screen.findByRole("button", { name: /stop call alerts/i }));
-    expect(screen.getByRole("heading", { name: "Stop call alerts" })).toBeInTheDocument();
-  });
-});
-
-describe("StopCallAlertsButton in a kept-alive case tab", () => {
-  // The dialog portals outside the tab's panel: with case tabs, moving to
-  // another tab only hides this one, so an open dialog would stay over the
-  // other record and still stop this one.
-  it("closes its dialog when the tab goes into the background, and stays closed on return", async () => {
-    api.get.mockResolvedValue({ canStop: true });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const ui = (visible: boolean) => (
-      <QueryClientProvider client={qc}>
-        <CaseTabVisibilityProvider isVisible={visible}>
-          <StopCallAlertsButton targetType="case" targetId={ID} noun="case" />
-        </CaseTabVisibilityProvider>
-      </QueryClientProvider>
+    wrap(
+      <>
+        <Probe targetType="case" />
+        <Probe targetType="incident" />
+      </>,
     );
-    const { rerender } = render(ui(true));
-    fireEvent.click(await screen.findByRole("button", { name: "Stop call alerts" }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    rerender(ui(false));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    rerender(ui(true));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission?targetType=case");
+    expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission?targetType=incident");
+  });
+
+  it("asks about any target when no kind is given", async () => {
+    api.get.mockResolvedValue({ canStop: true });
+    wrap(<Probe />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/call-alert-stops/permission"));
+  });
+
+  it("reads a 403 as a definite no", async () => {
+    api.get.mockRejectedValue(new BackendApiError(403, "nope", undefined));
+    wrap(<Probe targetType="case" />);
+    expect(await screen.findByText("false")).toBeInTheDocument();
+  });
+
+  it("reads a 401 as a definite no", async () => {
+    api.get.mockRejectedValue(new BackendApiError(401, "nope", undefined));
+    wrap(<Probe targetType="case" />);
+    expect(await screen.findByText("false")).toBeInTheDocument();
+  });
+
+  it("does not turn an outage into a cached no: it errors, so the query's retry runs", async () => {
+    api.get.mockRejectedValueOnce(new BackendApiError(500, "boom", undefined));
+    api.get.mockResolvedValue({ canStop: true });
+    const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+    function ErrProbe() {
+      const { data, isError, isSuccess } = useCallAlertStopPermission("case");
+      return <div data-testid="answer">{isError ? "error" : isSuccess ? String(data) : "loading"}</div>;
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <ErrProbe />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("true")).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("is an error (not false) once the retries are used up", async () => {
+    api.get.mockRejectedValue(new BackendApiError(500, "boom", undefined));
+    const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+    function ErrProbe() {
+      const { data, isError } = useCallAlertStopPermission("case");
+      return <div data-testid="answer">{isError ? "error" : String(data)}</div>;
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <ErrProbe />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("error")).toBeInTheDocument();
   });
 });

@@ -285,8 +285,9 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 
 ### Stopping calls by hand (`paging.stop_requested`)
 
-entity-service's `POST /call-alert-stops` (the portal admin, the CRE/SRE/SME rota admins and the CRE
-and CS heads; see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
+entity-service's `POST /call-alert-stops` (the portal admin and the CRE and CS heads; a CRE rota
+admin for a case, an SRE rota admin for an incident, any rota admin for a Git issue or alert email;
+see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
 target: `{targetType: case|incident|git_issue|mail_alert, targetId, reason, requestedBy (a name, never
 an email), requestedAt}`. Decoded strictly (`events.Validate`: a known type, `entityId == targetId`,
 RFC 3339 `requestedAt`; entity-service sends it with its fraction of a second, an older one in whole
@@ -298,8 +299,9 @@ Only what is running stops; nothing is remembered past it, so a later event star
 
 - **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
   SRE) reads the main topic in its own group, finds its chain under the id and stops it with the cancel
-  reason `Stopped manually by <name>: <reason>` (reason one line, cut at 300 runes; a name that is
-  empty or holds `@` becomes "someone"). A chain of the other kind under that id is left running. An
+  reason `Stopped manually: <reason>` (reason one line; 300 runes are kept, longer adds `...`). It never names who stopped
+  it: only an admin or a head may, so `requestedBy` is not used (the SME Git issue summary reads
+  `stopped manually: <reason>` the same way). A chain of the other kind under that id is left running. An
   incident stop also closes the incident's SME pages raised up to the cutoff (`closeSMEPages`, which
   now takes the reason): it stops each listed page's ladder first (`Store.SMEPagesThrough`, read-only)
   and only then closes the pages, so a ladder whose stop failed is still found by the retry. Each
@@ -327,7 +329,8 @@ Only what is running stops; nothing is remembered past it, so a later event star
   schedule's `scheduledOn`, 19-digit Unix nanoseconds compared as strings in the same Lua step, so a
   stop delivered late never ends a schedule made after it; a schedule with none, from an earlier
   build, is marked; one-key Lua, `stateTTL`); `step` reads it after
-  adopting a case and ends the calls through `finish` (which reads and deletes the marker with the
+  adopting a case, and again just before a due round is placed (the GitHub and case checks take time),
+  and ends the calls through `finish` (which reads and deletes the marker with the
   schedule in one step, so a stop made while the last round rang still gives its reason), so the case
   gets its summary with the reason. A mark that cannot be read holds the step back until the lease
   lapses, rather than ringing past an accepted stop. A stop takes effect at the next step: within
@@ -368,10 +371,57 @@ Only what is running stops; nothing is remembered past it, so a later event star
   `smegitissue/pager_manual_stop_cutoff_test.go`, `events/paging_stop_cutoff_test.go`,
   `mailpaging/manual_stop_errors_test.go`, `smegitissue/pager_manual_stop_more_test.go`,
   `dispatch/call_stop_more_test.go`, `events/paging_stop_more_test.go`,
-  `notifications/stop_calls_link_more_test.go`.
+  `notifications/stop_calls_link_more_test.go`; the reason bounds in
+  `paging/manual_stop_reason_test.go` and `dispatch/call_stop_reason_test.go`.
 - **Known gap**: if `RemoveWakes` fails after the chain was marked cancelled, the retry finds
   `Cancelled` set and skips the stopped reply, so the room never sees it (the stop itself still
   completes). `TestManualStop_RemoveWakesAndDeleteErrorsAreReturned` leaves that reply count unpinned.
+
+### Reporting call chains to entity-service (the portal's Call alerts tab)
+
+The live state of a case or incident chain is only in Redis, and this service has no inbound API, so it
+**pushes** each chain's snapshot: `PUT /call-alert-chains/{chainId}` on entity-service
+(`paging/chain_report.go`, `EntityClient.PutCallAlertChain`). The portal reads them back from there.
+
+- **When**: on every save of a running CRE or SRE chain (start, replace, a level placed, a partial
+  acknowledgement), as `finished` before the exhausted chain is deleted, and on a stop (`reportEnded`:
+  `stopped` for a manual reason, `acknowledged` for the acknowledgement reasons, `ended` otherwise).
+  A chain whose last rung email ends it (`rung_email.go`) is reported `finished` too.
+  A partial acknowledgement is reported for incidents only (a case's half-acknowledgement is not).
+  Only case and incident chains: SME pages (`Routing.SMETeam`) and the other flows are not reported.
+- **Id**: `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>`; entity-service checks it against the
+  body. Milliseconds, so two chains for one record started within one second keep their own rows.
+- **Snapshot**: the levels and their roles as the ladder names them (`Level.LabelIn`, `Level.RoleIn`:
+  "L1 Support" on the SRE ladder, "First responders" on the CRE one), each planned call's outcome
+  (`scheduled`, `called`, `posted` for a chat-only plan, `failed`, `cancelled` once the chain ended
+  before it rang; a held call (number not verified) is a `scheduled` call with `held: true`), the next call time, and per level the
+  issue codes only (`NO_NUMBER`, ...), each code once and at most 50 (entity-service's bound). A level
+  over 200 calls (entity-service's bound) is cut there and carries `MORE_CALLS_NOT_SHOWN`, which is
+  listed first so the issue bound never pushes it out. With `CALL_SENDING_ENABLED=false` the snapshot's channel is `log`,
+  so the tab reads its steps as logged, not called. Calls are listed in the plan's order, which never
+  changes within a chain: entity-service tells two people with one name apart by that order when it
+  merges outcomes. **Names only**: an empty name or one holding `@` is "Unnamed";
+  never an email or a phone number.
+- **Best effort, in order**: `ChainReporter` queues 256 reports and drops (WARN with the chain id) when
+  full, so a slow entity-service never delays a call; one goroutine sends them in order, 3 attempts
+  (5 s each), a 4xx other than 429 is not retried. Wired only when the entity client is configured.
+  entity-service keeps the newest report and ignores any for a chain that already ended, so a
+  dropped or late report never rewinds the tab; call outcomes only move forward there.
+- **A call that went out while the chain was being stopped** (`processDue` placed it, then found
+  the chain cancelled, replaced or gone: the end report froze it as `cancelled`) is reported again
+  as `called` (or `failed`) by `reportLateOutcome`, a `running` report stamped when the chain was
+  read (before the stop), so it is never newer than the end and only corrects that one outcome.
+- **The `finished` report is sent before the wakes are cleared**, right after the last save, so a
+  failed `RemoveWakes` never leaves the tab showing a finished chain as running.
+- **Names**: control characters are collapsed to one space before the "Unnamed" check, so a name
+  of only control characters is "Unnamed" (entity-service refuses an empty one).
+- **Deploy order: this service first, then entity-service (migration 0326).** Until entity-service has
+  the endpoint every PUT is refused and logged and the calls are unaffected, while the other order breaks
+  the manual stop (above: entity-service would publish `paging.stop_requested` that this service refuses).
+- Tests: `paging/chain_report_test.go`; late outcomes, the finished report and names in
+  `paging/chain_report_late_test.go`; every way a chain ends, never-reported chains and the SRE flow in
+  `paging/chain_report_ends_test.go`; the entity-service wire, retries and snapshot details in
+  `paging/chain_report_reporter_test.go`.
 
 ### Adding a new event type
 
@@ -601,8 +651,10 @@ ticker, with Redis as its only durable state — the same `REDIS_URL`/
   deliberately absent, section 7.0 has no row below P4). `BuildPlan` expands a
   `Trigger` into every `PlannedCall`, resolving recipients **once per rung**
   (a live roster could otherwise answer two attempts of one rung
-  differently). `ExecutionSummary`/`WorkNote` render section 11.0's work note
-  from the engine's *placed flags*, not from scheduled times — a cancellation
+  differently). `ExecutionSummary`/`WorkNote` render section 11.0's work note,
+  titled "Call alert summary", each level opening with "Start : Call level" (they
+  were "Execution Summary Of the Escalation Flow" and "Start : Escalation Step";
+  a call alert is not an escalation, EL1-EL4), from the engine's *placed flags*, not from scheduled times — a cancellation
   and a call due at the same instant race, the cancellation wins, and
   reporting by time alone claimed calls that never happened.
 - **`resolver.go` — the seam.** `RoutingContext.HasNotificationLevel` decides

@@ -193,7 +193,10 @@ type Engine struct {
 	links         PortalLinks
 	store         ladderStore
 	notes         incidentNotes
-	cfg           EngineConfig
+	// chainSink receives a snapshot of every case and incident chain
+	// change, for the portal's Call alerts tab (chain_report.go); nil = off.
+	chainSink ChainSink
+	cfg       EngineConfig
 	// outcomes logs how each placed call ended (ALERTING_CALL_OUTCOME_CHECK);
 	// nil, the default, leaves it off. See call_outcome.go.
 	outcomes *CallOutcomeWatcher
@@ -1212,6 +1215,7 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 		if err := e.store.Save(ctx, t.IncidentID, st); err != nil {
 			return fmt.Errorf("escalation: replace ladder for %s: %w", t.IncidentID, err)
 		}
+		e.reportChain(st, chainRunning, "", nil)
 		// Posted only once the new chain is saved: a replay of this change
 		// finds it running at this severity and returns above, so the room is
 		// told once.
@@ -1229,6 +1233,7 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 		if !created {
 			return e.resumeRunning(ctx, t.IncidentID)
 		}
+		e.reportChain(st, chainRunning, "", nil)
 	}
 
 	// Seed a wake for every call. If this fails part-way the ladder is left
@@ -1535,6 +1540,7 @@ func (e *Engine) cancelBy(ctx context.Context, incidentID string, reason cancelR
 			if err := e.store.Save(ctx, incidentID, st); err != nil {
 				return fmt.Errorf("escalation: record acknowledgement for %s: %w", incidentID, err)
 			}
+			e.reportChain(st, chainRunning, "", nil)
 			slog.InfoContext(ctx, "escalation: half acknowledged; the ladder keeps climbing",
 				"incidentId", incidentID, "saw", string(reason), "stillNeeds", missing,
 				"reachedLevel", st.ReachedLevel())
@@ -1581,6 +1587,9 @@ func (e *Engine) stopLadderUnlocked(ctx context.Context, incidentID string, st L
 	}
 
 	e.writeNote(ctx, st.Plan, st.Placed, st.Failed, st.Cancelled, st.CancelReason)
+	// Reported on every pass, a retried stop included: the tab keeps the
+	// first end it is told of.
+	e.reportEnded(st)
 	return e.store.Delete(ctx, incidentID)
 }
 
@@ -1619,6 +1628,9 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 		return e.processDueEmail(ctx, ladderKey, index, member)
 	}
 
+	// Before the read: anything that ends the chain from here on reports
+	// its end at or after this instant (see reportLateOutcome).
+	readAt := e.now()
 	st, found, err := e.store.Get(ctx, incidentID)
 	if err != nil {
 		return fmt.Errorf("escalation: load ladder for %s: %w", incidentID, err)
@@ -1735,7 +1747,11 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 	}
 	if !stillRunning {
 		// Acknowledged or completed while the call was in flight. The call
-		// did go out, but there is nothing left to record it on.
+		// did go out, but there is nothing left to record it on: the tab
+		// gets its outcome.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return e.store.RemoveWakes(ctx, member)
 	}
 	if !sameChain(fresh.Plan.Trigger, st.Plan.Trigger) {
@@ -1743,11 +1759,18 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 		// elevation). The replacement reuses this rung's slot and wake entry,
 		// so recording this result on it would mark its call placed or owe it
 		// a card, and retiring the wake would drop its call. Leave both to the
-		// replacement; this send has already happened.
+		// replacement; this send has already happened, and the replaced
+		// chain's tab entry gets its outcome.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return nil
 	}
 	if fresh.Cancelled != nil || index >= len(fresh.Placed) {
 		// Cancelled while the call was in flight.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return e.store.RemoveWakes(ctx, member)
 	}
 	switch {
@@ -1764,6 +1787,14 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 
 	if err := e.store.Save(ctx, incidentID, st); err != nil {
 		return fmt.Errorf("escalation: record placed call for %s: %w", incidentID, err)
+	}
+	// Reported before the wake clean-up below, which can fail: the tick that
+	// retries it only drops the wake entry, so a finished report left for
+	// after it would never be sent.
+	if st.AllSettled() {
+		e.reportChain(st, chainFinished, "", nil)
+	} else {
+		e.reportChain(st, chainRunning, "", nil)
 	}
 	if retryCard {
 		// The card is still owed: keep the wake entry and give the claim

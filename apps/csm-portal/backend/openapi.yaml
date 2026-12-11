@@ -17674,9 +17674,18 @@ paths:
       summary: Whether the caller may stop a running call chain by hand.
       operationId: getCallAlertStopPermission
       description: >
-        True for a CRE, SRE or SME rota admin, the portal admin, the CRE head and the CS head (no
-        team lead). The portal shows "Stop call alerts"
-        only when it is true.
+        Decided by entity-service per target type: the portal admin and the CRE and CS heads for
+        any; a CRE rota admin for a case, an SRE rota admin for an incident; any rota admin for a
+        Git issue, an alert email, or when targetType is left out. No team lead. The portal shows
+        the Call alerts tab only when it is true for that case or incident.
+      parameters:
+        - name: targetType
+          in: query
+          required: false
+          description: The kind of target asked about. Left out, the answer is whether the caller may stop any call alert.
+          schema:
+            type: string
+            enum: [case, incident, git_issue, mail_alert]
       responses:
         "200":
           description: The caller's permission.
@@ -17688,6 +17697,12 @@ paths:
                 properties:
                   canStop:
                     type: boolean
+        "400":
+          description: "Unknown targetType."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "401":
           description: Unauthorized.
           content:
@@ -17782,6 +17797,129 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /call-alert-chains:
+    get:
+      summary: A case's or an incident's call chains, newest first (the Call alerts tab).
+      operationId: listCallAlertChains
+      description: >
+        Each chain is csm-notification-service's last snapshot: its level, who
+        each level calls and how each call went, by name only. At most 10.
+        Only the people who may stop that target's calls may read them (the
+        portal admin and the CRE or CS head; a CRE rota admin for a case, an
+        SRE rota admin for an incident); the portal shows the tab only to them.
+      parameters:
+        - name: targetType
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [case, incident]
+        - name: targetId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The chains.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chains]
+                properties:
+                  chains:
+                    type: array
+                    items:
+                      type: object
+                      required: [chainId, targetType, targetId, ladder, status, startedAt, reportedAt, levels]
+                      properties:
+                        chainId:
+                          type: string
+                        targetType:
+                          type: string
+                          enum: [case, incident]
+                        targetId:
+                          type: string
+                          format: uuid
+                        ladder:
+                          type: string
+                          enum: [CRE, SRE]
+                        reference:
+                          type: string
+                        priority:
+                          type: string
+                        channel:
+                          type: string
+                        status:
+                          type: string
+                          enum: [running, acknowledged, stopped, ended, finished, replaced]
+                        endReason:
+                          type: string
+                        startedAt:
+                          type: string
+                          format: date-time
+                        endedAt:
+                          type: string
+                          format: date-time
+                        nextAt:
+                          type: string
+                          format: date-time
+                        reportedAt:
+                          type: string
+                          format: date-time
+                        levels:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              level:
+                                type: string
+                              role:
+                                type: string
+                              at:
+                                type: string
+                                format: date-time
+                              calls:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    name:
+                                      type: string
+                                    attempt:
+                                      type: integer
+                                    at:
+                                      type: string
+                                      format: date-time
+                                    outcome:
+                                      type: string
+                                      enum: [scheduled, called, posted, failed, cancelled]
+                                    held:
+                                      type: boolean
+                              issues:
+                                type: array
+                                items:
+                                  type: string
+        "400":
+          description: An unknown target type or a target that is not a UUID.
+        "401":
+          description: Not signed in.
+        "403":
+          description: The caller may not see call alerts.
+        "500":
+          description: The call alerts could not be loaded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "503":
+          description: The entity service is unavailable; try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
   /team-schedule/paging-contacts/{userId}/test:
     post:
       summary: Place a test call to the number Case Alerts dials for a person.

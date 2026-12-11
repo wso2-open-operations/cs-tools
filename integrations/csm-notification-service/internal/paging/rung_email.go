@@ -590,6 +590,7 @@ func (e *Engine) processDueEmail(ctx context.Context, incidentID string, index i
 			"incidentId", incidentID, "priority", fresh.Plan.Trigger.Priority,
 			"rule", fresh.Plan.Trigger.Routing.Rule(), "reachedLevel", fresh.ReachedLevel(),
 			"placedCalls", fresh.PlacedCount())
+		e.reportChain(fresh, chainFinished, "", nil)
 		return e.store.Delete(ctx, incidentID)
 	}
 	return nil

@@ -34,10 +34,11 @@ func NewCallAlertStopHandler(svc service.CallAlertStopService) *CallAlertStopHan
 	return &CallAlertStopHandler{svc: svc}
 }
 
-// GetPermission handles GET /call-alert-stops/permission: whether the caller
-// may stop call alerts, so the portal shows the button only to them.
+// GetPermission handles GET /call-alert-stops/permission[?targetType=]: whether
+// the caller may stop that kind of target's call alerts (any, when the type is
+// left out), so the portal shows the Call alerts tab only to them.
 func (h *CallAlertStopHandler) GetPermission(w http.ResponseWriter, r *http.Request) {
-	resp, err := h.svc.Permission(r.Context())
+	resp, err := h.svc.Permission(r.Context(), r.URL.Query().Get("targetType"))
 	if err != nil {
 		writeServiceError(w, r, err)
 		return

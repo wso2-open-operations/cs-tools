@@ -585,8 +585,13 @@ func TestEngine_AcknowledgementCancelsAndWritesTheSummary(t *testing.T) {
 	if len(notes.notes) != 1 {
 		t.Fatalf("wrote %d work notes, want 1", len(notes.notes))
 	}
-	if !containsAll(notes.notes[0], "Execution Summary Of the Escalation Flow", "call(s) cancelled") {
+	if !strings.HasPrefix(notes.notes[0], "Call alert summary\n") || !containsAll(notes.notes[0], "call(s) cancelled") {
 		t.Errorf("the work note does not read like section 11.0's:\n%s", notes.notes[0])
+	}
+	// A call alert is not an escalation (EL1-EL4 on the Escalation tab), so its
+	// note must not be titled as one.
+	if strings.Contains(notes.notes[0], "Escalation Flow") {
+		t.Errorf("the call alert summary is still titled as an escalation:\n%s", notes.notes[0])
 	}
 
 	// No further calls go out afterwards.

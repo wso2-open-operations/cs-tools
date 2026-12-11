@@ -281,9 +281,11 @@ A few more routing details specific to the escalation chains:
 
 #### 2.1.7.1 Stopping calls by hand
 
-A CRE, SRE or SME rota admin, the portal admin, the CRE head or the CS head
-can stop a running call chain from the portal (a button
-on the case and incident pages, or the stop page a Chat card links to),
+The portal admin, the CRE head or the CS head can stop any running call chain
+from the portal; a rota admin only their own family's: a CRE rota admin a case's
+chain, an SRE rota admin an incident's, and any CRE, SRE or SME rota admin a Git
+issue's or an alert email's. The stop is made in the portal (Stop calls in a
+case's or incident's Call alerts tab, or the stop page a Chat card links to),
 giving a reason. The entity service records the stop and publishes
 `paging.stop_requested`; this service ends what is running now:
 
@@ -297,8 +299,28 @@ giving a reason. The entity service records the stop and publishes
 
 Only the running chain stops. A later event (a new comment, a new alert, an
 issue raised again) starts a new chain as usual. The stopped card and the
-case or incident note say "Stopped manually by <name>: <reason>"; logs only
-say "Stopped manually", never the reason, name or email.
+case or incident note say "Stopped manually: <reason>", without the name of
+whoever stopped it (only an admin or a head can); logs only say "Stopped
+manually", never the reason, name or email.
+
+#### 2.1.7.2 The Call alerts tab
+
+The case and incident pages have a **Call alerts** tab, shown to the same
+people who may stop that record's calls: the portal admin and the CRE and CS
+heads on both, a CRE rota admin on a case, an SRE rota admin on an incident. It shows where the chain is (the level being
+called now, or how it ended), who each level calls, when, and how each call
+went, with **Stop calls** while it rings, and the earlier chains below.
+When no listed chain is running (or none is listed), a quieter **Stop calls
+anyway** stays: a chain can ring with no state shown here, since a report
+can be dropped, and a stop acts on the record, not on a listed chain.
+Each level carries its role as its own ladder names it ("L1 Support" on the
+SRE ladder, "First responders" on the CRE one). On a chain whose channel is
+log only, a step that was only logged reads "Logged only (nobody
+contacted)", never as a call or a card. This service sends each chain's state to the entity service whenever it
+changes (best effort: a report that cannot be sent is dropped, never
+delaying a call). A call that went out while the chain was being stopped is
+still shown as called, even though the stop arrived first. Names only, never an email or a phone number. Specialist
+(SME) pages are not shown yet.
 
 #### 2.1.8 Where this configuration actually lives, and what happens if it's wrong
 

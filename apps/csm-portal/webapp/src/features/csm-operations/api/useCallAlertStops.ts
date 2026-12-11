@@ -37,27 +37,38 @@ export interface StopCallAlertsResponse {
 export const CALL_ALERT_REASON_MIN = 3;
 export const CALL_ALERT_REASON_MAX = 500;
 
+/** The reason a stop starts with: most stops are for calls that were not needed. It can be edited. */
+export const DEFAULT_CALL_ALERT_STOP_REASON = "False alarm";
+
 /** The query key of the "may this caller stop call alerts" answer. */
 export const callAlertStopPermissionKey = ["call-alert-stops", "permission"] as const;
 
 /**
- * Whether the caller may stop call alerts. A 2xx answer gives its `canStop`; a
- * 401/403 is a definite `false`. Any other failure (500, network) throws, so the
- * query retries once and an outage is never cached as a "no"; callers show a
- * retryable error for `isError`.
+ * Whether the caller may stop the call alerts of `targetType` (any target when
+ * left out). The backend decides per kind: a case's calls are CRE's (a CRE rota
+ * admin), an incident's SRE's (an SRE rota admin), and the portal admin and the
+ * CRE and CS heads may stop any. A 2xx answer gives its `canStop`; a 401/403 is
+ * a definite `false`, and so is a 404: the backend or entity-service has no
+ * stop endpoint yet (this webapp reached users first in a deploy, or one of
+ * them was rolled back), so nobody can stop calls and the Call alerts tab
+ * stays hidden rather than showing an error on every case and incident. Any
+ * other failure (500, network) throws, so the query retries once and an
+ * outage is never cached as a "no"; callers show a retryable error for
+ * `isError`.
  */
-export function useCallAlertStopPermission(): UseQueryResult<boolean, Error> {
+export function useCallAlertStopPermission(targetType?: CallAlertTargetType): UseQueryResult<boolean, Error> {
   const api = useBackendApi();
   return useQuery<boolean, Error>({
-    queryKey: callAlertStopPermissionKey,
+    queryKey: [...callAlertStopPermissionKey, targetType ?? "any"],
     queryFn: async () => {
       try {
-        const res = await api.get<{ canStop: boolean }>("/call-alert-stops/permission");
+        const path = targetType
+          ? `/call-alert-stops/permission?targetType=${encodeURIComponent(targetType)}`
+          : "/call-alert-stops/permission";
+        const res = await api.get<{ canStop: boolean }>(path);
         return res?.canStop === true;
       } catch (err) {
-        if (err instanceof BackendApiError && (err.status === 401 || err.status === 403)) {
-          return false;
-        }
+        if (err instanceof BackendApiError && (err.status === 401 || err.status === 403 || err.status === 404)) return false;
         throw err;
       }
     },

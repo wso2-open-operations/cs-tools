@@ -55,14 +55,14 @@ func stopRecord(targetType, targetID, by, reason string) eventbus.Record {
 	return eventbus.Record{Topic: "case-events", Value: []byte(v)}
 }
 
-// Scenario: a Git issue stop reaches the SME pager with who and why.
+// Scenario: a Git issue stop reaches the SME pager with the reason only, never who.
 func TestCallStop_GitIssueGoesToThePager(t *testing.T) {
 	git := &fakeGitIssueStopper{}
 	d := newTestDispatcher(nil, nil, nil).WithGitIssueStops(git)
 	if err := d.Handle(context.Background(), stopRecord("git_issue", "example-org/repo#42", "Jane Lead", "wrong issue")); err != nil {
 		t.Fatal(err)
 	}
-	if len(git.ids) != 1 || git.ids[0] != "example-org/repo#42" || git.whys[0] != "by Jane Lead: wrong issue" {
+	if len(git.ids) != 1 || git.ids[0] != "example-org/repo#42" || git.whys[0] != "wrong issue" {
 		t.Fatalf("stopper got ids=%v whys=%v", git.ids, git.whys)
 	}
 }
@@ -123,7 +123,7 @@ func TestCallStop_WhyIsBoundedAndNeverAnEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	why := git.whys[0]
-	if strings.Contains(why, "@") || !strings.HasPrefix(why, "by someone: ") || len([]rune(why)) > len("by someone: ")+303 {
+	if strings.Contains(why, "@") || strings.Contains(why, "someone") || !strings.HasPrefix(why, "xxx") || len([]rune(why)) > 303 {
 		t.Fatalf("why = %q", why)
 	}
 }

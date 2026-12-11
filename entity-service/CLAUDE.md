@@ -597,16 +597,21 @@ it during shutdown, after `srv.Shutdown`.
 
 `CallAlertStopService` (`internal/service/call_alert_stop_service.go`) lets an allowed person stop a
 call chain that is ringing now. Routes (registered with the paging chain routes in `routes.go`):
-`GET /call-alert-stops/permission` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
+`GET /call-alert-stops/permission[?targetType=]` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
 reason}` → 202 with the saved stop). The CSM portal backend proxies both behind `PermView` (a rota
 admin may hold only the view role), so this check is the only one.
 
-- **Who**: `canStopCalls` over the paging caller authority (`pagingAuthority`): portal admin, CRE/SRE/SME
-  rota admin, or a head (CRE or CS), or a holder of an `AUTH_ADMIN_ROLES` token role (`holdsAnyRole`, as
-  `rota_access_service` checks admins). No team lead of any family: a stop silences the calls for
-  everyone. The caller must be internal with an email (403 otherwise).
+- **Who**: `canStopCalls(targetType)` over the paging caller authority (`pagingAuthority`). The portal
+  admin and a head (CRE or CS) may stop anything; so may a holder of an `AUTH_ADMIN_ROLES` token role
+  (`holdsAnyRole`, read as portal admin, as `rota_access_service` checks admins). Otherwise the rota
+  admin of the family whose calls they are: a CRE rota admin a `case`'s, an SRE rota admin an
+  `incident`'s; a `git_issue`'s or `mail_alert`'s, or no `targetType` on the permission read ("may stop
+  anything?"), any CRE/SRE/SME rota admin. So an SRE rota admin is refused on a case and a CRE rota
+  admin on an incident (403 naming who may). No team lead of any family: a stop silences the calls for
+  everyone. The caller must be internal with an email (403 otherwise). An unknown `targetType` on the
+  permission read is a 400. The Call alerts tab (`GET /call-alert-chains`) uses the same check.
 - **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
-  `owner/repo#n` (lower-cased, the SME pager's schedule id), `mail_alert` a rule name (trimmed, at most
+  `owner/repo#n` (lower-cased, the SME pager's schedule id, at most 300 characters: the column), `mail_alert` a rule name (trimmed, at most
   200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
   is a 400 before anything is saved.
 - **Order**: the row is saved in `call_alert_stop` (migration 0325: target, reason, requester email,
@@ -615,13 +620,52 @@ admin may hold only the view role), so this check is the only one.
   notification service can tell a chain started later in the stop's own second. A publish failure is a 503 and leaves the row without
   `published_on`; no publisher configured is a 503 before saving. A failed `published_on` write only logs.
 - **The event names the person by name** (`requestedBy`, the `"user"` row's name; empty, or one holding
-  `@`, becomes "someone"), never by email: the notification service puts it on a Chat card and a case note.
+  `@`, becomes "someone"), never by email. The notification service no longer shows it: its card, case
+  note and the Call alerts tab say only "Stopped manually: <reason>". The person stays in `call_alert_stop`.
 - What stops, and that only the running chain stops, is the notification service's
   (`integrations/csm-notification-service/CLAUDE.md`, "Stopping calls by hand"). It decodes the event
   strictly: **deploy it first**.
 - Logs carry the stop id and target type, never the target id, reason or email.
 - Tests: `call_alert_stop_service_test.go` (who may, targets, refusals, the published payload, never an
   email as the name).
+
+## Call alert chains (`/call-alert-chains`, migration 0326)
+
+`CallAlertChainService` (`internal/service/call_alert_chain_service.go`) keeps the latest snapshot of each
+case and incident call chain for the portal's Call alerts tab. csm-notification-service pushes it (its
+`CLAUDE.md`, "Reporting call chains to entity-service"); the live state stays in its Redis.
+
+- `PUT /call-alert-chains/{chainId}` (`serviceOnly`, and an internal caller with no user token): 204. The id
+  is `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>` and must match the body (Unix seconds
+  still accepted from an older sender; milliseconds keep two chains started within one second apart). `validateChainReport`
+  bounds everything (levels `L0`-`L9`, issue codes `^[A-Z_]{1,40}$`, known outcomes and statuses, names
+  required and never holding `@`, at most 200 calls a level), so a bad report is a 400 and nothing is stored.
+- **Upsert** (`call_alert_chain_repo.go`, one transaction, under an advisory lock on target and ladder so two
+  processes reporting at once cannot both leave a chain running): only a `running` row takes an update, and only from
+  a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain.
+  **Call outcomes only move forward** (`writeChainRow`, `mergeChainOutcomes`; the stored row is read
+  `FOR UPDATE` and merged in Go): a call `called`, `posted` or `failed` in either report wins over
+  `scheduled` or `cancelled` in the other (matched by level, attempt, time and name, and among calls
+  alike in all four, two people with one display name, by their order in the level), in both
+  directions, so a running report never undoes one and an ended or newer row still takes one. That
+  is how a call that went out while the chain was being stopped (its end froze it as cancelled) is
+  shown called, whichever report arrives first. Nothing else about an ended row changes. Then
+  any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start). A
+  report under the seconds id (an older sender) is stored under the millisecond id
+  (`millisecondChainID`, from `started_on`), and a row stored under the seconds id before (same prefix,
+  same second, same `started_on`), running or ended, is renamed to the millisecond id, so the chain has
+  one row whichever form arrives first. When both ids are already stored (reported before that), the
+  seconds row is folded in before it is deleted (`foldLegacyChainRow`): it replaces a running
+  millisecond row when it ended or was reported later, an ended millisecond row keeps its end, and no
+  call outcome is lost either way.
+- `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
+  `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
+  CRE rota admin, an incident's for an SRE rota admin, both for the portal admin and the heads; anyone
+  else 403.
+- Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
+- Tests: `call_alert_chain_service_test.go`; the merge in `call_alert_chain_outcome_test.go`; the lock in
+  `call_alert_chain_repo_integration_test.go`, late outcomes and the fold in
+  `call_alert_chain_outcome_integration_test.go` (real Postgres).
 
 ## Service request events (`sr.*`)
 

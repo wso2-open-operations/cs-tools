@@ -41,14 +41,14 @@ func TestScenario_ManualStopEndsTheCalls(t *testing.T) {
 		t.Fatalf("calls before the stop = %d, want 1", call.calls)
 	}
 	id := strings.ToUpper(ladderID(ev.Repository, ev.IssueNumber))
-	if err := p.Stop(ctx, id, "by Ana Perera: wrong repository", p.now()); err != nil {
+	if err := p.Stop(ctx, id, "wrong repository", p.now()); err != nil {
 		t.Fatal(err)
 	}
 	advance(t, p, clk, 40*time.Minute)
 	if call.calls != 1 {
 		t.Fatalf("calls = %d, want 1 (none after the stop)", call.calls)
 	}
-	if got := lastNote(t, ent); !strings.Contains(got, "stopped manually by Ana Perera: wrong repository") {
+	if got := lastNote(t, ent); !strings.Contains(got, "stopped manually: wrong repository") {
 		t.Fatalf("summary = %q", got)
 	}
 	if n, _ := p.rdb.Exists(ctx, statePrefix+ladderID(ev.Repository, ev.IssueNumber), stopPrefix+ladderID(ev.Repository, ev.IssueNumber)).Result(); n != 0 {
@@ -69,7 +69,7 @@ func TestScenario_ManualStopWithNothingRunningHoldsNothingBack(t *testing.T) {
 	ctx := context.Background()
 	p, _, call, clk := setup(t, &countingChecker{})
 	ev := p0("Product B")
-	if err := p.Stop(ctx, ladderID(ev.Repository, ev.IssueNumber), "by Ana: nothing yet", p.now()); err != nil {
+	if err := p.Stop(ctx, ladderID(ev.Repository, ev.IssueNumber), "nothing yet", p.now()); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := p.rdb.Exists(ctx, stopPrefix+ladderID(ev.Repository, ev.IssueNumber)).Result(); n != 0 {
@@ -149,7 +149,7 @@ type stopOnCall struct {
 func (c *stopOnCall) MakeCall(ctx context.Context, _ string, _ string) (notifications.Call, error) {
 	c.calls++
 	if c.calls == c.n {
-		_ = c.p.Stop(ctx, c.id, "by Ana Perera: stopped during the last round", c.p.now())
+		_ = c.p.Stop(ctx, c.id, "stopped during the last round", c.p.now())
 	}
 	return notifications.Call{SID: "CA1"}, nil
 }
@@ -172,7 +172,7 @@ func TestScenario_StopDuringTheLastRoundKeepsItsReason(t *testing.T) {
 		t.Fatalf("calls = %d, want 3 (one per round)", caller.calls)
 	}
 	got := lastNote(t, ent)
-	if !strings.Contains(got, "stopped manually by Ana Perera: stopped during the last round") {
+	if !strings.Contains(got, "stopped manually: stopped during the last round") {
 		t.Fatalf("summary = %q, want the stop's reason", got)
 	}
 }

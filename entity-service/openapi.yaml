@@ -14033,9 +14033,21 @@ paths:
     get:
       summary: Whether the caller may stop a running call chain by hand.
       description: >
-        True for a CRE, SRE or SME rota admin, the portal admin, the CRE head
-        and the CS head. No team lead may stop calls.
+        The portal admin, the CRE head and the CS head may stop any target's
+        calls. A case's (CRE) calls also a CRE rota admin; an incident's (SRE)
+        calls also an SRE rota admin; a Git issue's or an alert email's calls,
+        or any target when targetType is left out, a CRE, SRE or SME rota
+        admin. No team lead may stop calls. The same answer decides who may
+        read GET /call-alert-chains for a case or an incident.
       operationId: getCallAlertStopPermission
+      parameters:
+        - name: targetType
+          in: query
+          required: false
+          description: The kind of target asked about. Left out, the answer is whether the caller may stop any call alert.
+          schema:
+            type: string
+            enum: [case, incident, git_issue, mail_alert]
       responses:
         "200":
           description: The caller's permission.
@@ -14161,6 +14173,131 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
           description: No event publisher, or the stop could not be sent (it stays saved).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /call-alert-chains:
+    get:
+      summary: A case's or an incident's call chains, newest first.
+      description: >
+        For the portal's Call alerts tab. Each chain is the last snapshot
+        csm-notification-service reported: its level, who each level calls
+        and how each call went, by name only. At most 10. Only the people
+        who may stop that target's calls may read them: the portal admin and
+        the CRE or CS head, plus a CRE rota admin for a case and an SRE rota
+        admin for an incident.
+      operationId: listCallAlertChains
+      parameters:
+        - name: targetType
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [case, incident]
+        - name: targetId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The chains.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chains]
+                properties:
+                  chains:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CallAlertChain'
+        "400":
+          description: An unknown target type or a target that is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller may not see call alerts, or is a service credential.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not served by this deployment (no database configured).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: The chains could not be read or stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /call-alert-chains/{chainId}:
+    put:
+      summary: Store a call chain's snapshot (csm-notification-service only).
+      description: >
+        Sent on every change to a case or incident chain. Only a running
+        chain takes a snapshot, and only one at least as new as the stored
+        one, so the first end reported is kept. A newer chain for the same
+        record and ladder marks an older running one replaced. A service
+        credential only.
+      operationId: putCallAlertChain
+      parameters:
+        - name: chainId
+          in: path
+          required: true
+          description: >-
+            <ladder>:<targetType>:<targetId>:<startedAt as Unix milliseconds> (whole seconds
+            are still accepted from an older sender).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallAlertChainReport'
+      responses:
+        "204":
+          description: Stored, or older than what is stored.
+        "400":
+          description: The snapshot or its id is not valid (an email as a name, an unknown status, ...).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: A user token, or a client that is not internal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not served by this deployment (no database configured).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: The chains could not be read or stored.
           content:
             application/json:
               schema:
@@ -36555,6 +36692,108 @@ components:
           items:
             type: string
 
+    CallAlertChainFields:
+      type: object
+      required: [targetType, targetId, ladder, startedAt, reportedAt, levels]
+      properties:
+        targetType:
+          type: string
+          enum: [case, incident]
+        targetId:
+          type: string
+          format: uuid
+        ladder:
+          type: string
+          enum: [CRE, SRE]
+        reference:
+          type: string
+          description: The case or incident number.
+        priority:
+          type: string
+        channel:
+          type: string
+          enum: [call, chat, both, log]
+        endReason:
+          type: string
+          maxLength: 600
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+        nextAt:
+          type: string
+          format: date-time
+          description: When the next call is due; running chains only.
+        reportedAt:
+          type: string
+          format: date-time
+        levels:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [level, role, at, calls]
+            properties:
+              level:
+                type: string
+                description: L0 to L9, as the ladder names its rungs (the CRE ladder from L0, the SRE one from L1).
+              role:
+                type: string
+              at:
+                type: string
+                format: date-time
+              calls:
+                type: array
+                maxItems: 200
+                items:
+                  type: object
+                  required: [name, attempt, at, outcome]
+                  properties:
+                    name:
+                      type: string
+                      description: The person's name, never an email.
+                    attempt:
+                      type: integer
+                    at:
+                      type: string
+                      format: date-time
+                    outcome:
+                      type: string
+                      enum: [scheduled, called, posted, failed, cancelled]
+                    held:
+                      type: boolean
+              issues:
+                type: array
+                maxItems: 50
+                description: "Why someone on this level cannot be called (e.g. NO_NUMBER), each code once; MORE_CALLS_NOT_SHOWN when the level had more than 200 calls."
+                items:
+                  type: string
+    CallAlertChainReport:
+      description: A chain snapshot as the notification service reports it.
+      allOf:
+        - $ref: '#/components/schemas/CallAlertChainFields'
+        - type: object
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [running, acknowledged, stopped, ended, finished]
+    CallAlertChain:
+      description: >-
+        A stored chain. Its status can also be replaced (a newer chain for the same
+        record and ladder took over), which a report never sends.
+      allOf:
+        - $ref: '#/components/schemas/CallAlertChainFields'
+        - type: object
+          required: [chainId, status]
+          properties:
+            chainId:
+              type: string
+            status:
+              type: string
+              enum: [running, acknowledged, stopped, ended, finished, replaced]
     ErrorResponse:
       type: object
       description: >-

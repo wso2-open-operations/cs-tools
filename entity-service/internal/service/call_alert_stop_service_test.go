@@ -76,19 +76,60 @@ func stopFixture(pub EventPublisherService) (*callAlertStopService, *stubStopRep
 	return svc, stops
 }
 
-// Who may stop call alerts: the portal admin, CRE/SRE/SME rota admins and
-// the CRE head and CS head. No team lead, of any family, and no engineer.
+// Who may stop call alerts, per target. A case's (CRE) calls: the portal
+// admin, a CRE rota admin, the CRE head and the CS head. An incident's (SRE)
+// calls: the portal admin, an SRE rota admin and the two heads. A Git issue's
+// or an alert email's calls, and no target at all: any rota admin or head. No
+// team lead, of any family, and no engineer, ever.
 func TestCallAlertStop_PermissionTable(t *testing.T) {
-	for caller, want := range map[string]bool{
-		"admin@wso2.com": true, "rota@wso2.com": true, "sreadmin@wso2.com": true, "smeadmin@wso2.com": true,
-		"crehead@wso2.com": true, "cshead@wso2.com": true,
-		"vegalead@wso2.com": false, "vegasub@wso2.com": false, "amhead@wso2.com": false,
-		"vegaeng@wso2.com": false, "apollolead@wso2.com": false, "nobody@wso2.com": false,
+	never := []string{"vegalead@wso2.com", "vegasub@wso2.com", "amhead@wso2.com",
+		"vegaeng@wso2.com", "apollolead@wso2.com", "nobody@wso2.com"}
+	for target, allowed := range map[string][]string{
+		"case":       {"admin@wso2.com", "rota@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
+		"incident":   {"admin@wso2.com", "sreadmin@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
+		"git_issue":  {"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
+		"mail_alert": {"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
+		"":           {"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
 	} {
+		want := map[string]bool{}
+		for _, c := range allowed {
+			want[c] = true
+		}
+		for _, c := range append([]string{"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com",
+			"crehead@wso2.com", "cshead@wso2.com"}, never...) {
+			svc, _ := stopFixture(&mockEventPublisher{})
+			got, err := svc.Permission(pagingCaller(c), target)
+			if err != nil || got.CanStop != want[c] {
+				t.Errorf("%q / %s: canStop=%v err=%v, want %v", target, c, got.CanStop, err, want[c])
+			}
+		}
+	}
+	svc, _ := stopFixture(&mockEventPublisher{})
+	var bad *apierror.ValidationError
+	if _, err := svc.Permission(pagingCaller("admin@wso2.com"), "problem"); !errors.As(err, &bad) {
+		t.Errorf("unknown target type: %v, want 400", err)
+	}
+}
+
+// A rota admin of the other family is refused before anything is recorded:
+// an SRE rota admin cannot stop a case's calls, a CRE rota admin an incident's.
+func TestCallAlertStop_OtherFamilyIsRefused(t *testing.T) {
+	var forbidden *apierror.ForbiddenError
+	for _, c := range []struct{ caller, target string }{
+		{"sreadmin@wso2.com", "case"}, {"smeadmin@wso2.com", "case"},
+		{"rota@wso2.com", "incident"}, {"smeadmin@wso2.com", "incident"},
+	} {
+		pub := &mockEventPublisher{}
+		svc, stops := stopFixture(pub)
+		_, err := svc.Stop(pagingCaller(c.caller), domain.CallAlertStopRequest{TargetType: c.target, TargetID: stopCaseID, Reason: "False alarm"})
+		if !errors.As(err, &forbidden) || len(stops.rows) != 0 || len(pub.calls) != 0 {
+			t.Errorf("%s on a %s: %v, want 403 with nothing recorded", c.caller, c.target, err)
+		}
+	}
+	for _, c := range []struct{ caller, target string }{{"rota@wso2.com", "case"}, {"sreadmin@wso2.com", "incident"}, {"cshead@wso2.com", "incident"}} {
 		svc, _ := stopFixture(&mockEventPublisher{})
-		got, err := svc.Permission(pagingCaller(caller))
-		if err != nil || got.CanStop != want {
-			t.Errorf("%s: canStop=%v err=%v, want %v", caller, got.CanStop, err, want)
+		if _, err := svc.Stop(pagingCaller(c.caller), domain.CallAlertStopRequest{TargetType: c.target, TargetID: stopCaseID, Reason: "False alarm"}); err != nil {
+			t.Errorf("%s on a %s: %v, want allowed", c.caller, c.target, err)
 		}
 	}
 }
@@ -101,13 +142,13 @@ func TestCallAlertStop_TokenOnlyAdmin(t *testing.T) {
 		return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "tokenadmin@wso2.com", Roles: roles})
 	}
 	svc, _ := stopFixture(&mockEventPublisher{})
-	if got, err := svc.Permission(tokenCaller("cs_admin")); err != nil || !got.CanStop {
+	if got, err := svc.Permission(tokenCaller("cs_admin"), ""); err != nil || !got.CanStop {
 		t.Fatalf("token admin: canStop=%v err=%v, want true", got.CanStop, err)
 	}
 	if _, err := svc.Stop(tokenCaller("cs_admin"), domain.CallAlertStopRequest{TargetType: "case", TargetID: stopCaseID, Reason: "paged by mistake"}); err != nil {
 		t.Fatalf("token admin stop: %v", err)
 	}
-	if got, err := svc.Permission(tokenCaller("CS_ADMIN")); err != nil || got.CanStop {
+	if got, err := svc.Permission(tokenCaller("CS_ADMIN"), ""); err != nil || got.CanStop {
 		t.Fatalf("other casing: canStop=%v err=%v, want false", got.CanStop, err)
 	}
 }
@@ -166,7 +207,7 @@ func TestCallAlertStop_NeverPublishesAnEmailAsTheName(t *testing.T) {
 		pub := &mockEventPublisher{}
 		svc, stops := stopFixture(pub)
 		stops.name = name
-		if _, err := svc.Stop(pagingCaller("rota@wso2.com"), domain.CallAlertStopRequest{TargetType: "incident", TargetID: stopCaseID, Reason: "test incident"}); err != nil {
+		if _, err := svc.Stop(pagingCaller("sreadmin@wso2.com"), domain.CallAlertStopRequest{TargetType: "incident", TargetID: stopCaseID, Reason: "test incident"}); err != nil {
 			t.Fatal(err)
 		}
 		var p events.PagingStopRequestedPayload
