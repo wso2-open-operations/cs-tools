@@ -19,9 +19,10 @@
 // GetCatalogItemVariables, only when includeCSMOnly is true (WSO2 staff in
 // the CSM portal). A category whose only item is csm_only disappears too.
 // IsCatalogItemCSMOnly reads the flag. For staff, an ordinary item is offered
-// only where the project's own type allows a service request on the product.
-// Same DSN and skip-when-unset pattern
-// as the other repository integration tests:
+// only where the project's own type allows a service request on the product,
+// and a staff-only item matches a rule's product_unit only on a known, equal
+// unit (a cloud product's unit is taken from its name). Same DSN and
+// skip-when-unset pattern as the other repository integration tests:
 //
 //	CASE_STATS_TEST_DSN=postgres://... go test ./internal/repository/ -run TestCatalogRepository_CSMOnly
 
@@ -30,6 +31,8 @@ package repository_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -52,7 +55,31 @@ const (
 	csmOnlyStaffCatID   = "39555555-0000-0000-0000-000000000002"
 	csmOnlyPublicItemID = "39666666-0000-0000-0000-000000000001"
 	csmOnlyStaffItemID  = "39666666-0000-0000-0000-000000000002"
+	// csmOnlyUnitItemID is a staff-only item routed, like the Component Log
+	// Request, to CL deployments of CHOREO, BIJIRA and DEVANT.
+	csmOnlyUnitItemID = "39666666-0000-0000-0000-000000000003"
 )
+
+// csmOnlyUnitProduct is a product deployed (as CL) in the fixture's
+// deployment, to check whether csmOnlyUnitItemID is offered on it.
+type csmOnlyUnitProduct struct {
+	productID, deployedID, category, name string
+	unit                                  *string
+	wantOffered                           bool
+}
+
+func unitOf(u string) *string { return &u }
+
+var csmOnlyUnitProducts = []csmOnlyUnitProduct{
+	{"39333333-0000-0000-0000-000000000011", "39444444-0000-0000-0000-000000000011", "SERVICE", "WSO2 Developer Platform", nil, true},
+	{"39333333-0000-0000-0000-000000000012", "39444444-0000-0000-0000-000000000012", "SERVICE", "Bijira", nil, true},
+	{"39333333-0000-0000-0000-000000000013", "39444444-0000-0000-0000-000000000013", "SERVICE", "Devant", nil, true},
+	{"39333333-0000-0000-0000-000000000014", "39444444-0000-0000-0000-000000000014", "SERVICE", "Asgardeo", nil, false},
+	// A recorded unit wins over the one taken from the name.
+	{"39333333-0000-0000-0000-000000000015", "39444444-0000-0000-0000-000000000015", "SERVICE", "Devant", unitOf("INTEGRATION"), false},
+	{"39333333-0000-0000-0000-000000000016", "39444444-0000-0000-0000-000000000016", "SOFTWARE", "CSM Only Test APIM", unitOf("APIM"), false},
+	{"39333333-0000-0000-0000-000000000017", "39444444-0000-0000-0000-000000000017", "SOFTWARE", "CSM Only Test Choreo", unitOf("CHOREO"), true},
+}
 
 func seedCSMOnlyCatalogFixture(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
@@ -114,6 +141,53 @@ func seedCSMOnlyCatalogFixture(t *testing.T, pool *pgxpool.Pool) {
 	          (uuidv7(), now(), now(), 'csm-only-test', 'csm-only-test', 1, 'CL', $1),
 	          (uuidv7(), now(), now(), 'csm-only-test', 'csm-only-test', 1, 'CL', $2)`,
 		csmOnlyPublicItemID, csmOnlyStaffItemID)
+}
+
+// seedCSMOnlyUnitFixture adds csmOnlyUnitItemID and csmOnlyUnitProducts to
+// seedCSMOnlyCatalogFixture's project and deployment.
+func seedCSMOnlyUnitFixture(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := repository.WithSystemIdentity(context.Background())
+	scoped := repository.NewScoped(pool)
+
+	cleanup := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM sr_category_routing_rule WHERE catalog_item_id = $1`, csmOnlyUnitItemID)
+		_, _ = pool.Exec(ctx, `DELETE FROM catalog_item_category WHERE catalog_item_id = $1`, csmOnlyUnitItemID)
+		_, _ = pool.Exec(ctx, `DELETE FROM catalog_item WHERE id = $1`, csmOnlyUnitItemID)
+		for _, p := range csmOnlyUnitProducts {
+			_, _ = scoped.Exec(ctx, `DELETE FROM deployed_product WHERE id = $1`, p.deployedID)
+			_, _ = pool.Exec(ctx, `DELETE FROM product WHERE id = $1`, p.productID)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := scoped.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("seed (%.60s): %v", sql, err)
+		}
+	}
+
+	for i, p := range csmOnlyUnitProducts {
+		mustExec(`INSERT INTO product (id, created_on, updated_on, created_by, updated_by, manufacturer, category, name, unit)
+		          VALUES ($1, now(), now(), 'csm-only-test', 'csm-only-test', 'WSO2', $2, $3, $4)`,
+			p.productID, p.category, p.name, p.unit)
+		mustExec(`INSERT INTO deployed_product (id, created_on, updated_on, created_by, updated_by, number, active, project_id, deployment_id, product_id, product_category)
+		          VALUES ($1, now(), now(), 'csm-only-test', 'csm-only-test', $2, true, $3, $4, $5, 'CL')`,
+			p.deployedID, fmt.Sprintf("CSMONLYDP1%d", i), csmOnlyProjectID, csmOnlyDeploymentID, p.productID)
+	}
+	mustExec(`INSERT INTO catalog_item (id, created_on, updated_on, created_by, updated_by, name, csm_only)
+	          VALUES ($1, now(), now(), 'csm-only-test', 'csm-only-test', 'CSM Only Test Unit Item', true)`,
+		csmOnlyUnitItemID)
+	mustExec(`INSERT INTO catalog_item_category (id, created_on, updated_on, created_by, updated_by, catalog_item_id, sr_category_id)
+	          VALUES (uuidv7(), now(), now(), 'csm-only-test', 'csm-only-test', $1, $2)`,
+		csmOnlyUnitItemID, csmOnlyStaffCatID)
+	mustExec(`INSERT INTO sr_category_routing_rule (id, created_on, updated_on, created_by, updated_by, "order", classification, product_unit, catalog_item_id) VALUES
+	          (uuidv7(), now(), now(), 'csm-only-test', 'csm-only-test', 1, 'CL', 'CHOREO', $1),
+	          (uuidv7(), now(), now(), 'csm-only-test', 'csm-only-test', 1, 'CL', 'BIJIRA', $1),
+	          (uuidv7(), now(), now(), 'csm-only-test', 'csm-only-test', 1, 'CL', 'DEVANT', $1)`,
+		csmOnlyUnitItemID)
 }
 
 // catalogItemsByCategory flattens SearchCatalogs' result to category id ->
@@ -228,4 +302,31 @@ func TestCatalogRepository_CSMOnly(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCatalogRepository_CSMOnlyProductUnit(t *testing.T) {
+	pool := caseStatsPool(t)
+	seedCSMOnlyCatalogFixture(t, pool)
+	seedCSMOnlyUnitFixture(t, pool)
+
+	ctx := repository.WithSystemIdentity(context.Background())
+	repo := repository.NewCatalogRepository(repository.NewScoped(pool))
+	page := domain.Pagination{Limit: 100, Offset: 0}
+
+	for _, p := range csmOnlyUnitProducts {
+		unit := "no unit"
+		if p.unit != nil {
+			unit = "unit " + *p.unit
+		}
+		t.Run(fmt.Sprintf("%s %s, %s", p.category, p.name, unit), func(t *testing.T) {
+			catalogs, _, err := repo.SearchCatalogs(ctx, p.deployedID, true, page)
+			if err != nil {
+				t.Fatalf("SearchCatalogs: %v", err)
+			}
+			offered := slices.Contains(catalogItemsByCategory(catalogs)[csmOnlyStaffCatID], csmOnlyUnitItemID)
+			if offered != p.wantOffered {
+				t.Fatalf("unit item offered = %v, want %v", offered, p.wantOffered)
+			}
+		})
+	}
 }
