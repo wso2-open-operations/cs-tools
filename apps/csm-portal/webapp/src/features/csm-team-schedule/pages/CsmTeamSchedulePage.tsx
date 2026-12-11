@@ -957,16 +957,21 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     const runs = rotaRevertRuns(rows, shifts, userId, from, to, appliedCode);
     if (!runs) return undefined;
     return () =>
-      applyRevertRuns(runs, (r) =>
-        applyRange.mutateAsync({
+      applyRevertRuns(runs, async (r) => {
+        const res = await applyRange.mutateAsync({
           userId,
           teamKey,
           shiftCode: r.code,
           from: r.from,
           to: r.to,
           note: "undone from the roster",
-        }),
-      );
+        });
+        // A day the window is not worked on (a weekday window on a weekend)
+        // is skipped by the server, not written: that day was not put back.
+        if (res.skipped > 0) {
+          throw new Error(`${r.code} could not be put back on ${res.skippedDates.join(", ")}.`);
+        }
+      });
   };
 
   /** Leave or an allocation marked over days that had none: taking it off
