@@ -1082,6 +1082,9 @@ sharing by link"); the webapp only shows them.
 
 ## WSO2 Cloud tab: what is real and what is sample data
 
+What to do when something here goes wrong (each error, what it means, who to ask) is in
+`apps/csm-portal/docs/wso2-cloud-runbook.md`; add a row there when a new refusal or failure reaches the page.
+
 `features/csm-wso2-cloud`. The backend half is in `apps/csm-portal/backend/CLAUDE.md`, "WSO2 Cloud requests".
 
 - **Organizations are real, users are sample data.** The Organizations page finds one org by its exact handle
