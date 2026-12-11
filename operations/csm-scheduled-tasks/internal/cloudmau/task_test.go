@@ -122,6 +122,11 @@ func TestRunRecordsAMonthWithNoActivity(t *testing.T) {
 	if len(dst.batches) != 2 || len(dst.batches[0].Items) != 0 {
 		t.Fatalf("batches = %+v, want one empty batch per month", dst.batches)
 	}
+	// entity-service refuses a missing or null items, so an empty month must go out as `"items":[]`.
+	body, err := json.Marshal(dst.batches[0])
+	if err != nil || !strings.Contains(string(body), `"items":[]`) {
+		t.Fatalf("an empty month is sent as %s (%v), want an empty items list", body, err)
+	}
 }
 
 func TestRunSplitsIntoBatches(t *testing.T) {
