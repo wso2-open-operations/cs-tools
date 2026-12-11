@@ -346,6 +346,27 @@ func TestCreateCase_LogCollection(t *testing.T) {
 			t.Errorf("tags = %q; a request that never started has no logs to delete", lt.tags)
 		}
 	})
+	t.Run("matches the catalog item id in any case", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		lt.create(t, logRequestBody(strings.ToUpper(testLogItemID), completeLogRequestAnswers()))
+
+		if len(lt.disp.calls) != 1 {
+			t.Errorf("dispatch calls = %d, want 1", len(lt.disp.calls))
+		}
+	})
+
+	t.Run("notes the failure even after the start deadline has passed", func(t *testing.T) {
+		prev := logCollectionStartTimeout
+		logCollectionStartTimeout = time.Nanosecond
+		t.Cleanup(func() { logCollectionStartTimeout = prev })
+		unavailable := &apierror.Error{StatusCode: http.StatusServiceUnavailable}
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{errs: []error{unavailable, unavailable, unavailable}}, nil)
+		lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
+
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "could not be started") {
+			t.Errorf("work notes = %q, want the failure note", lt.notes)
+		}
+	})
 }
 
 const (
@@ -507,27 +528,6 @@ func TestPatchCase_LogPurge(t *testing.T) {
 		assertStatus(t, w, http.StatusOK)
 	})
 
-	t.Run("matches the catalog item id in any case", func(t *testing.T) {
-		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
-		lt.create(t, logRequestBody(strings.ToUpper(testLogItemID), completeLogRequestAnswers()))
-
-		if len(lt.disp.calls) != 1 {
-			t.Errorf("dispatch calls = %d, want 1", len(lt.disp.calls))
-		}
-	})
-
-	t.Run("notes the failure even after the start deadline has passed", func(t *testing.T) {
-		prev := logCollectionStartTimeout
-		logCollectionStartTimeout = time.Nanosecond
-		t.Cleanup(func() { logCollectionStartTimeout = prev })
-		unavailable := &apierror.Error{StatusCode: http.StatusServiceUnavailable}
-		lt := newLogCollectionTest(t, &mockPipelineDispatcher{errs: []error{unavailable, unavailable, unavailable}}, nil)
-		lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
-
-		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "could not be started") {
-			t.Errorf("work notes = %q, want the failure note", lt.notes)
-		}
-	})
 }
 
 func TestDispatchWithRetry(t *testing.T) {

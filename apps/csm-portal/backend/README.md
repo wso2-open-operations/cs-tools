@@ -528,7 +528,9 @@ Notes:
   entity service sends the `purge_case` repository dispatch. The pipeline deletes the logs after its
   grace period (48 hours). A work note is added only if the call fails. Reopening does not cancel it,
   and a case closed some other way (e.g. auto-closure) is not covered: its logs go when the
-  pipeline's retention period ends. Shutdown waits for a call still retrying, within the shutdown
+  pipeline's retention period ends. Nor is a case whose `component-log-request` tag was removed
+  before it was closed: the tag is an ordinary case tag, so its logs also stay until the retention
+  period ends. Shutdown waits for a call still retrying, within the shutdown
   window. Deploy the pipeline's grace period (wso2-enterprise/cloud-sre-common#687) before this:
   an older pipeline deletes the logs as soon as the case closes.
 

@@ -65,7 +65,8 @@ var requiredLogRequestQuestions = []struct{ id, text string }{
 	{namedEmailsQuestionID, "People Who Need Access"},
 }
 
-// Variables so tests can shorten them.
+// Variables so tests can shorten them. logCollectionStartTimeout bounds every
+// dispatch to the entity service, the purge on close as well as the start.
 var (
 	dispatchRetryDelays       = []time.Duration{2 * time.Second, 8 * time.Second}
 	logCollectionStartTimeout = 2 * time.Minute
@@ -98,8 +99,8 @@ func (h *CaseHandler) WithLogCollection(pipeline pipelineDispatcher, cfg LogColl
 	return h
 }
 
-// WaitForLogCollection lets dispatches still retrying finish before shutdown,
-// up to ctx's deadline. It reports whether they all finished.
+// WaitForLogCollection lets dispatches still retrying (starts and purges) finish
+// before shutdown, up to ctx's deadline. It reports whether they all finished.
 func (h *CaseHandler) WaitForLogCollection(ctx context.Context) bool {
 	if h.logCollection == nil {
 		return true
