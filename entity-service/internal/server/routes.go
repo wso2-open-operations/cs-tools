@@ -392,6 +392,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var longOpenCaseReportHandler *handler.LongOpenCaseReportHandler
 	var mttrReportHandler *handler.MTTRReportHandler
 	var runbookHandler *handler.RunbookHandler
+	var wso2CloudRequestHandler *handler.WSO2CloudRequestHandler
+	var wso2CloudMAUHandler *handler.WSO2CloudMAUHandler
 	// standardChangeHandler serves the standard change catalogue and its proposals
 	// (migration 0252); Postgres only. standardChangeRepo is also what the change
 	// request create and PATCH use to apply a template.
@@ -1832,6 +1834,19 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// Runbooks: the alert-name to runbook catalog, matched against every new incident's subject.
 		runbookRepo = repository.NewRunbookRepository(db)
 		runbookHandler = handler.NewRunbookHandler(service.NewRunbookService(runbookRepo))
+		// WSO2 Cloud tab requests: internal callers only (migration 0311).
+		// A customer upgrade is checked and linked in Salesforce through Sales Entity; without it only internal
+		// upgrades can be raised.
+		var wso2CloudSalesforce service.WSO2CloudSalesforce
+		if salesEntityClient != nil {
+			wso2CloudSalesforce = salesEntityClient
+		}
+		wso2CloudRequestHandler = handler.NewWSO2CloudRequestHandler(
+			service.NewWSO2CloudRequestService(repository.NewWSO2CloudRequestRepository(db), accessSvc, wso2CloudSalesforce, cfg.CSMPortalBackendClientID))
+		// WSO2 Cloud orgs' monthly active users (migration 0323): written by csm-scheduled-tasks' wso2_cloud_mau job,
+		// read by the CSM portal.
+		wso2CloudMAUHandler = handler.NewWSO2CloudMAUHandler(
+			service.NewWSO2CloudMAUService(repository.NewWSO2CloudMAURepository(db)))
 		// Standard change templates and the proposals that create, modify or
 		// retire them: internal callers only.
 		standardChangeRepo = repository.NewStandardChangeRepository(repository.NewScoped(db))
@@ -2486,6 +2501,26 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// internalOnly: the report names customers' cases and deployments; a
 		// customer token must never reach it.
 		mux.HandleFunc("GET /reports/product-regressions", internalOnly(accessSvc, productRegressionReportHandler.GetProductRegressionReport))
+	}
+	if wso2CloudRequestHandler != nil {
+		// WSO2 Cloud tab requests (CSM portal): internal callers only.
+		mux.HandleFunc("POST /wso2-cloud-requests", internalOnly(accessSvc, wso2CloudRequestHandler.CreateWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/search", internalOnly(accessSvc, wso2CloudRequestHandler.SearchWSO2CloudRequests))
+		mux.HandleFunc("GET /wso2-cloud-requests/{id}", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/{id}/resolve", internalOnly(accessSvc, wso2CloudRequestHandler.ResolveWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/{id}/billing-account", internalOnly(accessSvc, wso2CloudRequestHandler.SetWSO2CloudRequestBillingAccount))
+		mux.HandleFunc("DELETE /wso2-cloud-requests/{id}", internalOnly(accessSvc, wso2CloudRequestHandler.DeleteWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/{id}/claim", internalOnly(accessSvc, wso2CloudRequestHandler.ClaimWSO2CloudRequest))
+		mux.HandleFunc("DELETE /wso2-cloud-requests/{id}/claim", internalOnly(accessSvc, wso2CloudRequestHandler.ReleaseWSO2CloudRequestClaim))
+		mux.HandleFunc("GET /wso2-cloud-requests/{id}/salesforce-account", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudRequestSalesforceAccount))
+		mux.HandleFunc("PUT /wso2-cloud-requests/{id}/salesforce-link", internalOnly(accessSvc, wso2CloudRequestHandler.PutWSO2CloudRequestSalesforceLink))
+		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/salesforce", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudOrganizationSalesforce))
+		mux.HandleFunc("GET /wso2-cloud/salesforce-accounts/{accountId}", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudSalesforceAccount))
+	}
+	if wso2CloudMAUHandler != nil {
+		// Counts only, no personal data. Written by a service credential (the scheduled tasks), read by internal callers.
+		mux.HandleFunc("POST /wso2-cloud/monthly-active-users", serviceOnly(accessSvc, wso2CloudMAUHandler.RecordWSO2CloudMAU))
+		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/monthly-active-users", internalOnly(accessSvc, wso2CloudMAUHandler.GetWSO2CloudOrgMAU))
 	}
 	if eolProductUsageReportHandler != nil {
 		// internalOnly: the report names customers and their deployments.

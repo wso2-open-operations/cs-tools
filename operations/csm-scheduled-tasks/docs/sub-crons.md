@@ -73,6 +73,7 @@ Colombo is UTC+5:30 with no daylight saving.
 | `audit_log_maintenance` | `0 1 * * 1` | `AUDIT_LOG_MAINTENANCE_ENABLED=true` | Trigger the audit log upkeep: coming partitions, health, missing triggers |
 | `usage_rollup_daily` | `30 0 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild recent daily usage rows |
 | `usage_rollup_monthly` | `30 1 * * *` | `USAGE_ROLLUP_ENABLED=true` | Rebuild last and current month usage rows |
+| `wso2_cloud_mau` | `0 2 * * *` | `WSO2_CLOUD_MAU_ENABLED=true` (dry run until `WSO2_CLOUD_MAU_DRY_RUN=false`) | Count WSO2 Cloud orgs' monthly active users from Moesif |
 | `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Access switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
 | `rota_weekend_notice` | `30 3 * * 1-4` | Same | Announce the coming weekend once it is fully marked |
 | `rota_weekend_reminder` | `30 3 * * 5` | Same | Friday re-send of the weekend summary, with updates and cancellations |

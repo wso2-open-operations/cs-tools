@@ -2,6 +2,7 @@ package cloudclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -66,5 +67,43 @@ func TestErrorsNeverCarryTheReplyBody(t *testing.T) {
 	_, err := c.GetUserEmail(context.Background(), "x")
 	if err == nil || strings.Contains(err.Error(), "secret@acme.io") {
 		t.Fatalf("error leaked the body or was nil: %v", err)
+	}
+}
+
+func TestLookupOrg_PostsTheHandleInTheBody(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/orgs/lookup" || r.URL.RawQuery != "" {
+			t.Errorf("unexpected request %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
+		}
+		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
+			t.Errorf("content type %q", ct)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 || body["handle"] != "acme-corp" {
+			t.Errorf("body %v, %v", body, err)
+		}
+		_, _ = w.Write([]byte(`{"uuid":"org-1","friendlyName":"Acme","handle":"Acme-Corp"}`))
+	})
+	org, err := c.LookupOrg(context.Background(), "acme-corp")
+	if err != nil || org.UUID != "org-1" || org.Handle != "Acme-Corp" {
+		t.Fatalf("got %+v, %v", org, err)
+	}
+}
+
+func TestLookupOrg_StatusesMapToSentinels(t *testing.T) {
+	for status, want := range map[int]error{
+		http.StatusNotFound:        ErrNotFound,
+		http.StatusTooManyRequests: ErrRateLimited,
+		http.StatusConflict:        ErrAmbiguous,
+	} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		if _, err := c.LookupOrg(context.Background(), "acme"); !errors.Is(err, want) {
+			t.Errorf("status %d: want %v, got %v", status, want, err)
+		}
+	}
+	// A 409 on a GET is not a lookup's ambiguity.
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusConflict) })
+	if _, err := c.GetOrg(context.Background(), "x"); err == nil || errors.Is(err, ErrAmbiguous) {
+		t.Fatalf("GET 409: %v", err)
 	}
 }
