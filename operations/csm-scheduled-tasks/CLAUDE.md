@@ -1264,6 +1264,28 @@ populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Man
   on; the run then fails naming at most 10 pairing ids. A product without an active registration
   playbook is skipped with a warning.
 
+## WSO2 Cloud monthly active users
+
+**`wso2_cloud_mau`** (default `0 2 * * *`, `internal/cloudmau`) counts each WSO2 Cloud org's monthly active users
+for the CSM portal's org page: the different Moesif user ids with at least one console action (an event with a
+`company_id`, a `user_id` and an `action_name`) in the calendar month (UTC), leaving out the platform's automatic
+actions (`WSO2_CLOUD_MAU_EXCLUDED_ACTIONS`, default `registered-gateway,rotated-gateway-token`, as
+`internal/plgactivity`). MAU means the org's console users, not end users of their apps. **Off unless
+`WSO2_CLOUD_MAU_ENABLED=true`**, and a dry run (count and log totals, store nothing) until
+`WSO2_CLOUD_MAU_DRY_RUN=false`.
+
+- **Counts only.** One Moesif aggregation per month (`moesif.Client.AggregateEvents`, `size: 0`): a `filter`
+  aggregation (Elasticsearch ignores `post_filter` for aggregations) over `terms` on `company_id.raw` with a
+  `cardinality` of `user_id.raw` (`precision_threshold` 40000, near exact below it). No event and no user id comes
+  back; logs carry totals only, not org ids.
+- **Each run** counts the previous month (late events) and the current month so far, and posts them to
+  entity-service's `POST /wso2-cloud/monthly-active-users` in batches of 500 (one empty batch for a month with no
+  activity, so the month reads 0 rather than unknown). Org ids are lower-cased; a key that is not an org id is
+  skipped and counted in the log.
+- **Too many orgs.** If Moesif reports orgs left out (`sum_other_doc_count`), the run fails before storing that
+  month: raise `WSO2_CLOUD_MAU_PARTITIONS` (the terms `include` partitions) or `WSO2_CLOUD_MAU_MAX_ORGS`.
+- **Not yet checked against real Moesif** (needs the Dev key): that it accepts these aggregations and field names.
+
 ## Unresolved products digest
 
 `internal/unresolvedproducts.SendDigest`, registered as **`unresolved_products_digest`** (default
@@ -1429,6 +1451,7 @@ the existing logo URLs) exactly as it was before this config existed.
 | `USAGE_ROLLUP_DAILY_LOOKBACK_DAYS` | No (default `2`) | Plain integer number of days before today the daily rollup rebuilds each run |
 | `PLG_MOESIF_SYNC_ENABLED` / `MOESIF_API_KEY` / `MOESIF_BASE_URL` / `MOESIF_TIMEOUT` / `PLG_MOESIF_SYNC_*` | No (default `false`; the key is required, and a secret, once enabled) | Registers and tunes `plg_moesif_sync` — see "PLG signups from Moesif" above |
 | `PLG_REGISTRATION_VALIDATION_ENABLED` / `_DRY_RUN` / `_PRODUCTS` / `_WINDOW_HOURS` / `_GRACE_HOURS` / `_ELIGIBLE_ACTIONS` / `_MODERATE_ACTIONS` / `_MAX_PAGES` | No (defaults `false` / `true` / `WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM` / `12` / `24` / `10` / `5` / `100`) | Registers and tunes `plg_registration_validation` — see "PLG registration validation" above |
+| `WSO2_CLOUD_MAU_ENABLED` / `_DRY_RUN` / `_EXCLUDED_ACTIONS` / `_MAX_ORGS` / `_PARTITIONS` | No (defaults `false` / `true` / `registered-gateway,rotated-gateway-token` / `10000` / `1`) | Registers and tunes `wso2_cloud_mau` — see "WSO2 Cloud monthly active users" above |
 | `CSM_AI_SERVICE_BASE_URL` / `CSM_AI_SERVICE_SCOPES` | No | The CSM AI service, called with the shared `OAUTH2_*` credentials, for the registration validation's email classification |
 | `CLOUD_API_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` / `_USER_EMAIL_PATH` | With `CLOUD_API_BASE_URL` (path default `/users/{userId}/email`) | The Cloud Directory API (the CSM portal's Directory client) for the owner's email. The secret is a Choreo secret: never commit it |
 | `MIGRATION_CASE_REPORT_OLDER_THAN_DAYS` | No (default `180`) | Plain integer number of days a migration must have been open before the `migration_case_report` sub-cron lists it — see "Per-task report emails" below |
