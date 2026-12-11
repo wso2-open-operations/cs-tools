@@ -27,6 +27,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type {
+  ABTAlertRules,
   CaseAlertSettings,
   PagingChainResponse,
   PagingReadinessResponse,
@@ -76,6 +77,7 @@ vi.mock("../api/useCaseAlertSettings", () => ({
     data: alertSettings.data,
     isLoading: false,
     isError: false,
+    isSuccess: alertSettings.data !== undefined,
   }),
   canViewCaseAlertSettings: (s?: CaseAlertSettings) =>
     Boolean(s?.canManage.view),
@@ -108,6 +110,20 @@ function settingsFor(view: boolean): CaseAlertSettings {
 
 const VIEW_KEY = "csm-ts.alert-settings.view";
 
+// The ABT case alert spaces list: null (hidden) unless a test sets it.
+const abtSpaces: { data?: ABTAlertRules | null } = {};
+vi.mock("../api/useABTAlertRules", () => ({
+  useABTAlertRules: () => ({
+    data: abtSpaces.data,
+    isLoading: abtSpaces.data === undefined,
+    isError: false,
+  }),
+  useCreateABTAlertRule: () => noopMutation,
+  useUpdateABTAlertRule: () => noopMutation,
+  useDeleteABTAlertRule: () => noopMutation,
+  useTestABTAlertRule: () => noopMutation,
+}));
+
 vi.mock("../api/usePagingChain", () => ({
   useGetPagingChain: () => ({
     data: chain.data,
@@ -130,6 +146,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   window.localStorage.clear();
   alertSettings.data = undefined;
+  abtSpaces.data = null;
   mutateAsync.mockReset();
   putMutate.mockReset();
   delMutate.mockReset();
@@ -251,6 +268,29 @@ describe("CasePagingTab", () => {
     expect(screen.getByRole("heading", { name: /^Alert chain/ })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "SaaS SRE alert chain" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "CRE settings" })).not.toBeInTheDocument();
+  });
+
+  it("shows an ABT's Team lead the ABT case alert spaces on CRE's tab, only once the settings have loaded", () => {
+    abtSpaces.data = { canView: true, rules: [], abtTeams: [], canManageEveryAbt: true };
+    // Settings not loaded yet: no CRE settings view is known, so nothing shows.
+    const { unmount } = render(<CasePagingTab onOpenRota={vi.fn()} initialChain="CRE" visibleChains={["CRE"]} />);
+    expect(screen.queryByText("ABT case alerts")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Submit ABT changes" })).not.toBeInTheDocument();
+    unmount();
+
+    // Loaded, with no CRE settings view: the section.
+    alertSettings.data = settingsFor(false);
+    render(<CasePagingTab onOpenRota={vi.fn()} initialChain="CRE" visibleChains={["CRE"]} />);
+    expect(screen.getByText(/No spaces yet\. Add one/)).toBeInTheDocument();
+  });
+
+  it("shows a chain-only CRE reader no ABT case alerts while the list loads", () => {
+    alertSettings.data = settingsFor(false);
+    abtSpaces.data = undefined;
+    render(<CasePagingTab onOpenRota={vi.fn()} initialChain="CRE" visibleChains={["CRE"]} />);
+    expect(screen.queryByText("Loading the ABT case alert spaces…")).not.toBeInTheDocument();
+    expect(screen.queryByText("ABT case alerts")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Submit ABT changes" })).not.toBeInTheDocument();
   });
 
   it("offers CRE to a reader given its chain or its settings, and not to an SRE rota admin with neither", () => {

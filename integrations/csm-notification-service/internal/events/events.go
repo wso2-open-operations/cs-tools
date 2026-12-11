@@ -267,6 +267,14 @@ type CaseCreatedPayload struct {
 	// displayed in Chat cards; purely a display value, no routing role
 	// (unlike Product).
 	Team string `json:"team,omitempty"`
+	// ABTTeam and NoABT are read only by ABT case alert rules (sent with the
+	// other ABT fields): ABTTeam is the case's CRE team name, which
+	// entity-service fills from its database when its case view left Team
+	// out; NoABT is true only when it confirmed the account has no CRE team.
+	// Strict decode: deploy this service before an entity-service that sends
+	// them.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 	// SRETeamID/SRETeamName are the account's SRE team; an S0 case's SRE ladder pages it, and none means every team on the default rota.
 	SRETeamID   string `json:"sreTeamId,omitempty"`
 	SRETeamName string `json:"sreTeamName,omitempty"`
@@ -409,6 +417,21 @@ type StatusChangedPayload struct {
 	// dispatch.handleStatusChanged.
 	PreviousStatus string   `json:"previousStatus,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// Team through ProjectName are optional, read only by ABT case alert
+	// rules. Team and Product are as on CaseCreatedPayload; Severity ("HIGH")
+	// and CaseType ("CASE") are raw uppercase. Strict decode: deploy this
+	// service before an entity-service that sends them.
+	Team        string `json:"team,omitempty"`
+	Severity    string `json:"severity,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	Product     string `json:"product,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
+	// ABTTeam and NoABT are read only by ABT case alert rules (sent with the
+	// other ABT fields): ABTTeam is the case's CRE team name, which
+	// entity-service fills from its database when its case view left Team
+	// out; NoABT is true only when it confirmed the account has no CRE team.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // CaseAssignedPayload is TypeCaseAssigned's payload. See CaseCreatedPayload's
@@ -515,6 +538,19 @@ type SeverityChangedPayload struct {
 	// decode-compatibility pair exists.
 	ProjectOnboardingStatus string `json:"projectOnboardingStatus,omitempty"`
 	IsEvaluationAccount     bool   `json:"isEvaluationAccount,omitempty"`
+	// ProjectName and CaseType ("ENGAGEMENT") are optional, read only by ABT
+	// case alert rules. Strict decode: deploy this service before an
+	// entity-service that sends them.
+	ProjectName string `json:"projectName,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	// ABTTeam and NoABT are read only by ABT case alert rules (sent with the
+	// other ABT fields): ABTTeam is the case's CRE team name, which
+	// entity-service fills from its database when its case view left Team
+	// out; NoABT is true only when it confirmed the account has no CRE team.
+	// Strict decode: deploy this service before an entity-service that sends
+	// them.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // CaseTypeChangedPayload is TypeCaseTypeChanged's payload -- see that

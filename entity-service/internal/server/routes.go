@@ -387,6 +387,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var skillHandler *handler.SkillHandler
 	var pagingChainHandler *handler.PagingChainHandler
 	var caseAlertSettingsHandler *handler.CaseAlertSettingsHandler
+	var abtAlertRuleHandler *handler.ABTAlertRuleHandler
 	var migrationCaseReportHandler *handler.MigrationCaseReportHandler
 	var deprecatedProductUsageReportHandler *handler.DeprecatedProductUsageReportHandler
 	var longOpenCaseReportHandler *handler.LongOpenCaseReportHandler
@@ -1886,6 +1887,14 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 					Environment:      cfg.CaseAlertsEnvironment,
 				}),
 		)
+		abtAlertRuleHandler = handler.NewABTAlertRuleHandler(
+			service.NewABTAlertRuleService(
+				repository.NewABTAlertRuleRepository(db), repository.NewPagingChainRepository(db), accessSvc,
+				service.ABTAlertRuleConfig{
+					AdminRoles:       cfg.AuthAdminRoles,
+					RuntimeClientIDs: cfg.CaseAlertsRuntimeClientIDs,
+				}),
+		)
 	}
 	// One GitHub client per credential the products name, independent of the
 	// change-request sync. A credential with no token is logged, not fatal:
@@ -2583,6 +2592,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("DELETE /team-schedule/case-alerts/settings/values/{valueId}", caseAlertSettingsHandler.DeleteValue)
 		mux.HandleFunc("GET /team-schedule/case-alerts/settings/runtime", caseAlertSettingsHandler.GetRuntime)
 		mux.HandleFunc("PUT /team-schedule/case-alerts/settings/applied", caseAlertSettingsHandler.RecordApplied)
+	}
+	if abtAlertRuleHandler != nil {
+		// ABT case alert spaces. The service checks the caller on every route;
+		// only the runtime read returns webhook URLs, to a service client.
+		mux.HandleFunc("GET /team-schedule/abt-alerts/rules", abtAlertRuleHandler.ListRules)
+		mux.HandleFunc("POST /team-schedule/abt-alerts/rules", abtAlertRuleHandler.CreateRule)
+		mux.HandleFunc("PATCH /team-schedule/abt-alerts/rules/{ruleId}", abtAlertRuleHandler.UpdateRule)
+		mux.HandleFunc("DELETE /team-schedule/abt-alerts/rules/{ruleId}", abtAlertRuleHandler.DeleteRule)
+		mux.HandleFunc("POST /team-schedule/abt-alerts/rules/{ruleId}/test", abtAlertRuleHandler.SendTestCard)
+		mux.HandleFunc("GET /team-schedule/abt-alerts/runtime", abtAlertRuleHandler.GetRuntime)
 	}
 	if scheduleHandler != nil {
 

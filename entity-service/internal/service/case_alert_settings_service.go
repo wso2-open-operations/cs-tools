@@ -186,12 +186,20 @@ func (s *caseAlertSettingsService) whoIsAsking(ctx context.Context) (caseAlertCa
 	case a.portalAdmin:
 		c.ladder[familyCRE], c.ladder[familySRE], c.ladder[familySME] = true, true, true
 	default:
-		c.ladder[familyCRE] = a.creRotaAdmin || a.head
+		c.ladder[familyCRE] = a.managesCREAlerts()
 		c.ladder[familySRE] = a.sreRotaAdmin || a.csHead
 		c.ladder[familySME] = a.smeRotaAdmin || a.csHead
 	}
 	c.view = len(c.roomLadders()) > 0
 	return c, nil
+}
+
+// managesCREAlerts is whether the caller may see and change CRE's alert
+// settings, both Case Alerts' CRE family and the ABT case alert spaces: a
+// portal admin, or whoever runs the CRE chain. Callers check the admin roles
+// first.
+func (a pagingAuthority) managesCREAlerts() bool {
+	return a.portalAdmin || a.runsCRE()
 }
 
 // mayChange refuses a change to ladder's settings the caller may not make.

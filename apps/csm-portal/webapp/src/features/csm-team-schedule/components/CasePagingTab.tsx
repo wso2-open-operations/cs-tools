@@ -33,6 +33,7 @@ import type {
 import { mayManageChain, mayManageFamily } from "../utils/caseAlertChainSettings";
 import type { SettingsFamily } from "../utils/caseAlertDrafts";
 import type { CaseAlertChain } from "../utils/pagingChains";
+import ABTCaseAlertSpaces from "./ABTCaseAlertSpaces";
 import CaseAlertDraftsProvider from "./CaseAlertDraftsProvider";
 import CaseAlertSettings from "./CaseAlertSettings";
 import CasePagingPanel from "./CasePagingPanel";
@@ -361,6 +362,10 @@ function AlertTabs({
           );
         })
       )}
+      {/* An ABT's Team lead has no CRE Settings view: they manage the ABTs'
+          case alert spaces here, with their own Submit. Only once the settings
+          have loaded: until then hasSettings is false for everyone. */}
+      {family === "CRE" && alertSettings.isSuccess && !hasSettings ? <ABTCaseAlertSpaces standalone /> : null}
       {dialog}
     </>
   );

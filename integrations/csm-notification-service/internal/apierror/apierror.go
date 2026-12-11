@@ -19,12 +19,19 @@
 // codes to appropriate HTTP responses — mirroring the Ballerina getStatusCode pattern.
 package apierror
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // Error is returned when an upstream service responds with a non-2xx status.
 type Error struct {
 	StatusCode int
 	Body       string
+	// RetryAfter is a 429's Retry-After, when the caller parsed one (the
+	// Google Chat client does); zero otherwise. Only the ABT card path reads
+	// it.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {

@@ -421,9 +421,9 @@ func newPublishingEscalationService(repo *fakeEscalationRepoForService, pub Even
 				ID: escalationTestCaseID, Number: "CS0012345", InternalID: "WSO2-1000", Subject: "Gateway down",
 				Severity:               &sev,
 				ProjectDetails:         &domain.EntityRef{ID: "proj-1", Name: "Acme Prod"},
-				AccountDetails:         &domain.AccountRef{ID: "acc-1", Name: "Acme"},
+				AccountDetails:         &domain.AccountRef{ID: "acc-1", Name: "Acme", CreTeam: &domain.EntityRef{ID: "team-1", Name: "Draco"}},
 				DeploymentDetails:      &domain.EntityRef{ID: "dep-1", Name: "Production"},
-				DeployedProductDetails: &domain.DeployedProductRef{DisplayName: &dpName},
+				DeployedProductDetails: &domain.DeployedProductRef{DisplayName: &dpName, Product: &domain.EntityRef{ID: "prod-1", Name: "Identity Server"}},
 				AssignedEngineer:       &domain.UserReference{Email: "eng@wso2.com", Name: "Eng"},
 			}, nil
 		},
@@ -436,6 +436,7 @@ func newPublishingEscalationService(repo *fakeEscalationRepoForService, pub Even
 }
 
 func TestEscalationService_CreateEscalation_PublishesCaseEscalated(t *testing.T) {
+	withABTFields(t)
 	pub := &mockEventPublisher{}
 	svc := newPublishingEscalationService(escalationWithRecipients(), pub)
 	reason := "production down for a day"
@@ -457,6 +458,7 @@ func TestEscalationService_CreateEscalation_PublishesCaseEscalated(t *testing.T)
 	want := events.CaseEscalatedPayload{
 		CaseID: escalationTestCaseID, CaseNumber: "CS0012345", CaseTitle: "Gateway down", Severity: "CRITICAL",
 		AccountName: "Acme", Product: "WSO2 Identity Server 7.1.0", Environment: "Production", AssignedEngineerEmail: "eng@wso2.com",
+		Team: "Draco", ProjectName: "Acme Prod", WSO2CaseID: "WSO2-1000", ProductName: "Identity Server", ABTTeam: "Draco",
 		EscalationID: "22222222-2222-2222-2222-222222222222", PreviousLevel: 1, CurrentLevel: 2,
 		Reason: "production down for a day", ActorEmail: "engineer@example.com", EscalatedOn: "2026-10-08T09:03:17Z",
 		Recipients: []string{"lead@wso2.com", "tu@wso2.com"},

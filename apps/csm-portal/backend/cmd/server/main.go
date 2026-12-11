@@ -970,6 +970,15 @@ func main() {
 	route("DELETE /team-schedule/case-alerts/settings/routes/{routeId}", handler.PermWrite, caseAlertSettingsHandler.DeleteCaseAlertRoute)
 	route("PUT /team-schedule/case-alerts/settings/values", handler.PermWrite, caseAlertSettingsHandler.PutCaseAlertValues)
 	route("DELETE /team-schedule/case-alerts/settings/values/{valueId}", handler.PermWrite, caseAlertSettingsHandler.DeleteCaseAlertValue)
+	// ABT case alert spaces: Chat spaces for one CRE ABT's cases or every ABT's.
+	// entity-service decides who may; its runtime read with the webhook URLs is
+	// csm-notification-service's and is not proxied.
+	abtAlertRulesHandler := handler.NewABTAlertRulesHandler(customerEntityClient)
+	route("GET /team-schedule/abt-alerts/rules", handler.PermView, abtAlertRulesHandler.ListABTAlertRules)
+	route("POST /team-schedule/abt-alerts/rules", handler.PermWrite, abtAlertRulesHandler.CreateABTAlertRule)
+	route("PATCH /team-schedule/abt-alerts/rules/{ruleId}", handler.PermWrite, abtAlertRulesHandler.UpdateABTAlertRule)
+	route("DELETE /team-schedule/abt-alerts/rules/{ruleId}", handler.PermWrite, abtAlertRulesHandler.DeleteABTAlertRule)
+	route("POST /team-schedule/abt-alerts/rules/{ruleId}/test", handler.PermWrite, abtAlertRulesHandler.TestABTAlertRule)
 	// Operations > Change requests > Standard changes: the CAB-approved standard change templates and the
 	// proposals that create, revise or retire them. Reading is for whoever sees
 	// Operations; every write is checked again by entity-service (the proposer edits

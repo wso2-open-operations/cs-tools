@@ -17,6 +17,8 @@
  */
 
 import { useCallback, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
+import { BackendApiError } from "@api/backend/client";
+import { useCreateABTAlertRule, useDeleteABTAlertRule, useUpdateABTAlertRule } from "../api/useABTAlertRules";
 import {
   useDeleteCaseAlertRoom,
   useDeleteCaseAlertRoute,
@@ -29,6 +31,7 @@ import {
 import {
   DraftsContext,
   sameTarget,
+  submitOrder,
   type DraftChange,
   type NewChange,
   type SettingsFamily,
@@ -52,6 +55,9 @@ export default function CaseAlertDraftsProvider({ children }: { children: ReactN
   const deleteRoute = useDeleteCaseAlertRoute();
   const saveValues = useSaveCaseAlertValues();
   const deleteValue = useDeleteCaseAlertValue();
+  const createABTSpace = useCreateABTAlertRule();
+  const updateABTSpace = useUpdateABTAlertRule();
+  const deleteABTSpace = useDeleteABTAlertRule();
 
   const add = useCallback((change: NewChange) => {
     setChanges((prev) => {
@@ -66,7 +72,20 @@ export default function CaseAlertDraftsProvider({ children }: { children: ReactN
     });
   }, []);
 
-  const drop = useCallback((id: number) => setChanges((prev) => prev.filter((c) => c.id !== id)), []);
+  // Undoing an ABT space's removal, from any list, brings back the edit the
+  // removal set aside.
+  const drop = useCallback(
+    (id: number) =>
+      setChanges((prev) => {
+        const gone = prev.find((c) => c.id === id);
+        const rest = prev.filter((c) => c.id !== id);
+        if (gone?.kind === "deleteABTSpace" && gone.restores) {
+          return [...rest, { ...gone.restores, id: nextId.current++ } as DraftChange];
+        }
+        return rest;
+      }),
+    [],
+  );
   const discard = useCallback(
     (family: SettingsFamily) => setChanges((prev) => prev.filter((c) => c.family !== family)),
     [],
@@ -74,7 +93,9 @@ export default function CaseAlertDraftsProvider({ children }: { children: ReactN
 
   const submit = useCallback(
     async (family: SettingsFamily): Promise<SubmitResult> => {
-      const mine = changes.filter((c) => c.family === family);
+      // ABT space changes go last (submitOrder), so a refused one never keeps
+      // the room, redirect and value changes from saving.
+      const mine = submitOrder(changes.filter((c) => c.family === family));
       setSubmitting(family);
       let saved = 0;
       try {
@@ -101,6 +122,19 @@ export default function CaseAlertDraftsProvider({ children }: { children: ReactN
             case "deleteValue":
               await deleteValue.mutateAsync(c.valueId);
               break;
+            case "abtSpace":
+              if (c.ruleId) await updateABTSpace.mutateAsync({ id: c.ruleId, input: c.input });
+              else await createABTSpace.mutateAsync(c.input);
+              break;
+            case "deleteABTSpace":
+              try {
+                await deleteABTSpace.mutateAsync(c.ruleId);
+              } catch (err) {
+                // Already removed (by someone else): what was asked for is
+                // done, so it does not stop the changes after it.
+                if (!(err instanceof BackendApiError && err.status === 404)) throw err;
+              }
+              break;
           }
           saved++;
           setChanges((prev) => prev.filter((p) => p.id !== c.id));
@@ -112,7 +146,19 @@ export default function CaseAlertDraftsProvider({ children }: { children: ReactN
         setSubmitting(null);
       }
     },
-    [changes, saveRoom, setWebhook, deleteRoom, saveRoute, deleteRoute, saveValues, deleteValue],
+    [
+      changes,
+      saveRoom,
+      setWebhook,
+      deleteRoom,
+      saveRoute,
+      deleteRoute,
+      saveValues,
+      deleteValue,
+      createABTSpace,
+      updateABTSpace,
+      deleteABTSpace,
+    ],
   );
 
   const value = useMemo(

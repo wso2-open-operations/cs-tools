@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
@@ -340,4 +341,12 @@ func auditNonNil(s []string) []string {
 func IsAuditLockTimeout(err error) bool {
 	var pgErr interface{ SQLState() string }
 	return errors.As(err, &pgErr) && pgErr.SQLState() == "55P03"
+}
+
+// IsABTWebhookAuditGuard reports whether err is the audit_config guard (0347)
+// refusing abt_alert_rule_webhook settings that would let webhook_url reach the
+// audit log.
+func IsABTWebhookAuditGuard(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == "abt_alert_rule_webhook_audit_guard"
 }

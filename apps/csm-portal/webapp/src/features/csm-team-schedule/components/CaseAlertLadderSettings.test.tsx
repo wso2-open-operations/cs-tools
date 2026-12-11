@@ -19,7 +19,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import type { CaseAlertSettings as Settings } from "../types";
+import { BackendApiError } from "@api/backend/client";
+import type { ABTAlertRule, CaseAlertSettings as Settings } from "../types";
 // vi.mock below is hoisted above this import, so the section gets the mocks.
 import CaseAlertSettings from "./CaseAlertSettings";
 import CaseAlertDraftsProvider from "./CaseAlertDraftsProvider";
@@ -29,6 +30,22 @@ const settings: { data?: Settings } = {};
 const noop = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 const saveValues = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 const deleteValue = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
+
+// The ABT case alert spaces have their own tests; here only where they show.
+const abtSpaces = vi.hoisted(() => ({
+  data: null as { rules: ABTAlertRule[]; abtTeams: { key: string; name: string }[]; canManageEveryAbt?: boolean } | null,
+  update: { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false },
+}));
+vi.mock("../api/useABTAlertRules", () => {
+  const m = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
+  return {
+    useABTAlertRules: () => ({ data: abtSpaces.data, isLoading: false, isError: false }),
+    useCreateABTAlertRule: m,
+    useUpdateABTAlertRule: () => abtSpaces.update,
+    useDeleteABTAlertRule: m,
+    useTestABTAlertRule: m,
+  };
+});
 
 vi.mock("../api/useCaseAlertSettings", () => ({
   useCaseAlertSettings: () => ({ data: settings.data, isLoading: false, isError: false }),
@@ -228,6 +245,8 @@ beforeEach(() => {
   window.localStorage.clear();
   openEverything();
   settings.data = make();
+  abtSpaces.data = null;
+  abtSpaces.update.mutateAsync.mockReset();
 });
 
 describe("CaseAlertLadderSettings: CRE", () => {
@@ -860,6 +879,137 @@ describe("CaseAlertLadderSettings: SRE, the full layout kept in the code", () =>
     ]);
     // The copy-from-the-file step sits with its ladder, above the groups.
     expect(within(ladder).getByRole("button", { name: "Copy them here" })).toBeInTheDocument();
+  });
+});
+
+describe("CaseAlertLadderSettings: ABT case alerts", () => {
+  it("shows the ABT case alert spaces in CRE's settings, after when each step is called", () => {
+    abtSpaces.data = { rules: [], abtTeams: [{ key: "draco", name: "Draco" }] };
+    render(<CaseAlertSettings chain="CRE" />);
+    const sections = [...document.querySelectorAll("section.cas-sec")].map((x) => x.getAttribute("aria-label"));
+    expect(sections.indexOf("ABT case alerts")).toBe(sections.indexOf("When each step is called") + 1);
+    expect(screen.getByRole("button", { name: "Add chat space for an ABT" })).toBeInTheDocument();
+  });
+
+  it("says an ABT space applies within five minutes when it is saved, not after a restart", async () => {
+    abtSpaces.data = { rules: [], abtTeams: [{ key: "draco", name: "Draco" }] };
+    render(<CaseAlertSettings chain="CRE" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add chat space for an ABT" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("combobox", { name: /ABT/ }), { target: { value: "draco" } });
+    fireEvent.change(within(dialog).getByPlaceholderText(/v1\/spaces/), {
+      target: { value: "https://chat.googleapis.com/v1/spaces/AAAA/messages?key=k&token=t" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add to changes" }));
+    await submit("CRE");
+    expect(screen.getByText(/^✓ Saved/)).toHaveTextContent(
+      "✓ Saved 1 change. ABT spaces apply at the alert service's next refresh (every five minutes by default).",
+    );
+    expect(screen.getByText(/^✓ Saved/)).not.toHaveTextContent("restart");
+  });
+
+  it("gives both notes when a Submit saves ABT spaces and other settings together", async () => {
+    settings.data = withCreSwitches(make());
+    abtSpaces.data = { rules: [], abtTeams: [{ key: "draco", name: "Draco" }] };
+    render(<CaseAlertSettings chain="CRE" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add chat space for an ABT" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("combobox", { name: /ABT/ }), { target: { value: "draco" } });
+    fireEvent.change(within(dialog).getByPlaceholderText(/v1\/spaces/), {
+      target: { value: "https://chat.googleapis.com/v1/spaces/AAAA/messages?key=k&token=t" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add to changes" }));
+    fireEvent.change(within(row("Channel")).getByRole("combobox", { name: "Channel" }), { target: { value: "chat" } });
+    await submit("CRE");
+    expect(screen.getByText(/^✓ Saved/)).toHaveTextContent(
+      "✓ Saved 2 changes. The alert service uses it after its next restart. " +
+        "ABT spaces apply at the alert service's next refresh (every five minutes by default).",
+    );
+  });
+
+  it("saves the other changes when an ABT space edit queued before them gets a 409, and keeps the edit", async () => {
+    settings.data = withCreSwitches(make());
+    const draco: ABTAlertRule = {
+      id: "r1",
+      team: { key: "draco", name: "Draco" },
+      options: [{ kind: "case_new", severities: [], slaLevels: [] }],
+      hasWebhook: true,
+      webhookHint: "spaces/AAAA · …abcd",
+      updatedBy: "rota.admin@example.test",
+      updatedOn: AT,
+      canEdit: true,
+    };
+    abtSpaces.data = { rules: [draco], abtTeams: [{ key: "draco", name: "Draco" }], canManageEveryAbt: true };
+    const msg = "This space was changed by someone else after you opened it; reopen it to see the latest and make your change again.";
+    abtSpaces.update.mutateAsync.mockRejectedValue(new BackendApiError(409, msg));
+    render(<CaseAlertSettings chain="CRE" />);
+    // The ABT edit first, then a setting.
+    fireEvent.click(screen.getByRole("button", { name: "Edit the Draco space" }));
+    fireEvent.change(within(screen.getByRole("dialog")).getByPlaceholderText(/v1\/spaces/), {
+      target: { value: "https://chat.googleapis.com/v1/spaces/BBBB/messages?key=k&token=t" },
+    });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add to changes" }));
+    fireEvent.change(within(row("Channel")).getByRole("combobox", { name: "Channel" }), { target: { value: "chat" } });
+    const bar = screen.getByRole("region", { name: "CRE changes to submit" });
+    expect(within(bar).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      expect.stringContaining("ABT space for Draco changed"),
+      expect.stringContaining("Channel"),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Submit CRE changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `${msg} It and every change not saved are still in the list.`,
+    );
+    expect(saveValues.mutateAsync).toHaveBeenCalledWith({ ladder: "CRE", values: { channel: "chat" } });
+    expect(saveValues.mutateAsync.mock.invocationCallOrder[0]).toBeLessThan(
+      abtSpaces.update.mutateAsync.mock.invocationCallOrder[0],
+    );
+    expect(screen.getByText(/^✓ Saved/)).toHaveTextContent(
+      "✓ Saved 1 change. The alert service uses it after its next restart.",
+    );
+    // Only the ABT edit is left, and every later Submit leaves the setting alone.
+    expect(within(bar).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      expect.stringContaining("ABT space for Draco changed"),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Submit CRE changes" }));
+    await waitFor(() => expect(abtSpaces.update.mutateAsync).toHaveBeenCalledTimes(2));
+    expect(saveValues.mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not list or count a removal of an ABT space already removed elsewhere", () => {
+    const draco: ABTAlertRule = {
+      id: "r1",
+      team: { key: "draco", name: "Draco" },
+      options: [{ kind: "case_new", severities: [], slaLevels: [] }],
+      hasWebhook: true,
+      webhookHint: "spaces/AAAA · …abcd",
+      updatedBy: "rota.admin@example.test",
+      updatedOn: AT,
+      canEdit: true,
+    };
+    abtSpaces.data = { rules: [draco], abtTeams: [{ key: "draco", name: "Draco" }], canManageEveryAbt: true };
+    const tree = () => <CaseAlertSettings chain="CRE" />;
+    const { rerender } = render(tree());
+    fireEvent.click(screen.getByRole("button", { name: "Remove the Draco space" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const bar = screen.getByRole("region", { name: "CRE changes to submit" });
+    expect(bar).toHaveTextContent("1 change not saved yet:");
+    expect(summaryWith(/^ABT case alerts/)).toHaveTextContent("1 not submitted");
+    // Someone else removes it, and the list is read again.
+    abtSpaces.data = { ...abtSpaces.data, rules: [] };
+    rerender(tree());
+    expect(bar).toHaveTextContent("No changes to submit.");
+    expect(summaryWith(/^ABT case alerts/)).not.toHaveTextContent("not submitted");
+  });
+
+  it("shows no ABT section to somebody the server refuses, nor in SRE's settings", () => {
+    render(<CaseAlertSettings chain="CRE" />);
+    expect(screen.queryByRole("region", { name: "ABT case alerts" })).not.toBeInTheDocument();
+
+    abtSpaces.data = { rules: [], abtTeams: [{ key: "draco", name: "Draco" }] };
+    settings.data = make({ canManage: { view: true, roomLadders: ["SRE", "SME"], routeLadders: ["SRE"] } });
+    render(<CaseAlertSettings chain="SRE_IAAS" />);
+    expect(screen.queryByRole("region", { name: "ABT case alerts" })).not.toBeInTheDocument();
   });
 });
 

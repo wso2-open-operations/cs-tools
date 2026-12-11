@@ -22,8 +22,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/eventbus"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/notifications"
 )
 
 const escalationTestCase = "11111111-1111-1111-1111-111111111111"
@@ -130,5 +132,65 @@ func TestDispatcher_Handle_CaseEscalated_DisabledSendsNothing(t *testing.T) {
 	}
 	if len(mock.calls) != 0 {
 		t.Errorf("sent %d emails with sending disabled", len(mock.calls))
+	}
+}
+
+// startedEmail signals started as each send begins, then sends through the
+// mock (which holds it open while block is).
+type startedEmail struct {
+	*mockEmailSender
+	started chan struct{}
+}
+
+func (s startedEmail) SendEmail(ctx context.Context, to, cc, bcc, replyTo []string, subject, htmlBody string, attachments []notifications.EmailAttachment) error {
+	s.started <- struct{}{}
+	return s.mockEmailSender.SendEmail(ctx, to, cc, bcc, replyTo, subject, htmlBody, attachments)
+}
+
+// A redelivery while the first attempt's email is still being sent sends it
+// again, as before ABT cards existed: it never returns nil without the email
+// going out, so a commit after it cannot lose the email. The ABT card is still
+// posted once, and its claim is released when both attempts end.
+func TestDispatcher_Handle_CaseEscalated_RedeliveryDuringSendStillSends(t *testing.T) {
+	mock := &mockEmailSender{block: make(chan struct{})}
+	email := startedEmail{mock, make(chan struct{}, 2)}
+	chat := &mockGoogleChatSender{}
+	d := withABT(t, newTestDispatcher(email, chat, &mockCallSender{}))
+	record := abtEscalatedRecord(1, 2, "Draco")
+
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- d.Handle(context.Background(), record) }()
+		select {
+		case <-email.started:
+		case err := <-results:
+			close(mock.block)
+			t.Fatalf("an attempt returned %v without sending the email while another was sending it", err)
+		case <-time.After(5 * time.Second):
+			close(mock.block)
+			t.Fatal("an attempt never sent the email")
+		}
+	}
+	close(mock.block)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Errorf("Handle: %v", err)
+		}
+	}
+	d.waitABTPosts()
+	if n := len(mock.calls); n != 2 {
+		t.Errorf("escalation emails = %d, want 2 (one per attempt)", n)
+	}
+	if got, want := abtAudiences(chat), []string{abtAmerica}; !sameAudiences(got, want) {
+		t.Errorf("ABT posts = %v, want one %v", got, want)
+	}
+	d.doneMu.Lock()
+	left := len(d.done)
+	d.doneMu.Unlock()
+	d.abtMu.Lock()
+	kept := len(d.abtRecordKeys)
+	d.abtMu.Unlock()
+	if left != 0 || kept != 0 {
+		t.Errorf("claimed keys = %d, kept records = %d after both attempts, want 0 and 0", left, kept)
 	}
 }

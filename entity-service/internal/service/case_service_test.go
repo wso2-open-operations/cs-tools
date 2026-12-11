@@ -89,6 +89,7 @@ type stubCaseRepo struct {
 	setCaseWatchList              func(ctx context.Context, caseID string, userIDs []string, actorEmail string) ([]domain.WatchListUser, time.Time, error)
 	accountDefaultWatcherEmails   func(ctx context.Context, projectID string) ([]string, error)
 	accountSRETeam                func(ctx context.Context, projectID string) (string, string, error)
+	accountCRETeam                func(ctx context.Context, projectID string) (string, bool, error)
 	projectOnboardingInfo         func(ctx context.Context, projectID string) (string, bool, error)
 	getCaseEtaSharedOn            func(ctx context.Context, caseID string) (*time.Time, error)
 	getCaseWorkaroundProvidedOn   func(ctx context.Context, caseID string) (*time.Time, error)
@@ -307,6 +308,13 @@ func (s *stubCaseRepo) AccountSRETeam(ctx context.Context, projectID string) (st
 		return s.accountSRETeam(ctx, projectID)
 	}
 	return "", "", nil
+}
+
+func (s *stubCaseRepo) AccountCRETeam(ctx context.Context, projectID string) (string, bool, error) {
+	if s.accountCRETeam != nil {
+		return s.accountCRETeam(ctx, projectID)
+	}
+	return "", false, nil
 }
 
 func (s *stubCaseRepo) ProjectOnboardingInfo(ctx context.Context, projectID string) (string, bool, error) {
@@ -1999,6 +2007,7 @@ type stubMirrorCaseService struct {
 	projectContactEmailsByRoleFn  func(ctx context.Context, projectID, role string) ([]string, error)
 	accountDefaultWatcherEmailsFn func(ctx context.Context, projectID string) ([]string, error)
 	accountSRETeamFn              func(ctx context.Context, projectID string) (string, string, error)
+	accountCRETeamFn              func(ctx context.Context, projectID string) (string, bool, error)
 	getCaseEtaSharedOnFn          func(ctx context.Context, caseID string) (*time.Time, error)
 	// searchCaseCommentsFn backs mirrorInitialSNComments' call right after
 	// createCaseSNFirst's own Postgres insert succeeds (case_service.go) --
@@ -2028,6 +2037,13 @@ func (s *stubMirrorCaseService) AccountSRETeam(ctx context.Context, projectID st
 		return s.accountSRETeamFn(ctx, projectID)
 	}
 	return "", "", nil
+}
+
+func (s *stubMirrorCaseService) AccountCRETeam(ctx context.Context, projectID string) (string, bool, error) {
+	if s.accountCRETeamFn != nil {
+		return s.accountCRETeamFn(ctx, projectID)
+	}
+	return "", false, nil
 }
 
 func (s *stubMirrorCaseService) GetCaseEtaSharedOn(ctx context.Context, caseID string) (*time.Time, error) {

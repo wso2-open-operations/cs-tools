@@ -275,6 +275,13 @@ services:
       EVENT_HUB_CONNECTION_STRING: local-dev-shared-secret
       EVENT_HUB_TOPIC: case-events
       EVENT_PUBLISHING_ENABLED: "true"
+      # The service client allowed to read alert settings with their webhook URLs
+      # (csm-notification-service). Unset, Case Alerts' runtime read allows any
+      # internal client and the ABT case alert spaces' allows none.
+      CASE_ALERTS_RUNTIME_CLIENT_IDS: ${CASE_ALERTS_RUNTIME_CLIENT_IDS:-csm-notification-service-dev-client}
+      # ABT case alert fields on case events (off unless "true"); this stack's
+      # csm-notification-service decodes them.
+      CASE_EVENTS_ABT_FIELDS_ENABLED: ${CASE_EVENTS_ABT_FIELDS_ENABLED:-true}
       # The operations topic, as on DEV: incident.special_ops_alert (the SME
       # page), service request, change request and outage events go here, and
       # csm-notification-service reads it with the same name.
@@ -428,6 +435,20 @@ services:
       UPSTREAM_URL: http://csm-portal-backend:8080
     ports:
       - "127.0.0.1:8082:8080"
+
+  # LOCAL DEV ONLY. Like csm-portal-gateway-shim, for csm-notification-service's
+  # calls to entity-service: copies `Authorization: Bearer` into `x-jwt-assertion`,
+  # which entity-service needs to treat a caller as internal (Choreo's gateway adds
+  # it in production). No host port: only other containers call it.
+  entity-service-gateway-shim:
+    build:
+      context: ./scripts/csm-compose/gateway-shim
+      dockerfile: ../../../docker/local/gateway-shim.Dockerfile
+    depends_on:
+      - entity-service
+    environment:
+      PORT: "8080"
+      UPSTREAM_URL: http://entity-service:8080
 
   csm-portal-webapp:
     build:
@@ -592,7 +613,7 @@ services:
         condition: service_healthy
       kafka-topics-init:
         condition: service_completed_successfully
-      entity-service:
+      entity-service-gateway-shim:
         condition: service_started
     environment:
       EVENT_HUB_BROKER: kafka:9094
@@ -603,7 +624,17 @@ services:
       # incident.special_ops_alert among others).
       SRE_EVENT_HUB_TOPIC: sre-events
       SSL_CERT_FILE: /certs/ca.crt
-      CUSTOMER_ENTITY_BASE_URL: http://entity-service:8080
+      # Via the shim: called directly, every internal-only read is a 401.
+      CUSTOMER_ENTITY_BASE_URL: http://entity-service-gateway-shim:8080
+      # Unset, case links are relative and cards show the case reference unlinked.
+      CSM_PORTAL_WEB_BASE_URL: http://localhost:3001
+      # Through the shim, the Case Alerts settings saved in the local database
+      # would now load over paging-alert.yaml and could page a real room saved
+      # there; "off" keeps the file's settings, as before the shim. Set "db" to
+      # test Case Alerts settings locally. Team Chat spaces saved in the local
+      # database (team.chat_webhook_url) now load too, so local events post to
+      # them: clear those URLs if you restored a production dump.
+      PAGING_CONFIG_SOURCE: ${PAGING_CONFIG_SOURCE:-off}
       OAUTH2_CLIENT_ID: csm-notification-service-dev-client
       OAUTH2_CLIENT_SECRET: dev-secret
       OAUTH2_TOKEN_URL: http://mock-oidc:9100/oauth2/token

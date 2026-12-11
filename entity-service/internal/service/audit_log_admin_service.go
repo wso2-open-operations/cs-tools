@@ -20,6 +20,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -250,7 +251,30 @@ func auditChangeError(err error) error {
 	if repository.IsAuditLockTimeout(err) {
 		return &apierror.ServiceUnavailableError{Msg: "the table is busy; try again in a moment"}
 	}
+	if repository.IsABTWebhookAuditGuard(err) {
+		return &apierror.ConflictError{Msg: abtWebhookAuditMsg}
+	}
 	return err
+}
+
+// abtWebhookAuditTable holds Google Chat webhook URLs (credentials). The database
+// (0347) refuses any audit settings for it that do not leave webhook_url out;
+// checkABTWebhookAudit refuses them before a request is filed or approved.
+const (
+	abtWebhookAuditTable  = "abt_alert_rule_webhook"
+	abtWebhookAuditColumn = "webhook_url"
+	abtWebhookAuditMsg    = "webhook_url must stay excluded from auditing for abt_alert_rule_webhook"
+)
+
+func checkABTWebhookAudit(table string, keys, excluded, masked []string) error {
+	if table != abtWebhookAuditTable {
+		return nil
+	}
+	if !slices.Contains(excluded, abtWebhookAuditColumn) || slices.Contains(keys, abtWebhookAuditColumn) ||
+		slices.Contains(masked, abtWebhookAuditColumn) {
+		return &apierror.ValidationError{Msg: abtWebhookAuditMsg}
+	}
+	return nil
 }
 
 // checkAuditColumns validates the three lists against the table's real columns and
@@ -396,6 +420,9 @@ func (s *auditLogAdminService) planChange(ctx context.Context, action, table str
 	}
 	keys, excluded, masked, err := checkAuditColumns(columns, req)
 	if err != nil {
+		return nil, changeRefused(stale, err)
+	}
+	if err := checkABTWebhookAudit(table, keys, excluded, masked); err != nil {
 		return nil, changeRefused(stale, err)
 	}
 	return &repository.AuditApply{Table: table, Keys: keys, Excluded: excluded, Masked: masked}, nil

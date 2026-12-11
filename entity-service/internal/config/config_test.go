@@ -594,6 +594,17 @@ func TestLoad_CSMPortalUserDomain(t *testing.T) {
 	}
 }
 
+// The ABT case alert fields on case events are off unless exactly "true",
+// so entity-service can deploy before csm-notification-service.
+func TestLoad_CaseEventsABTFields(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "false": false, "1": false, "true": true, " TRUE ": true} {
+		t.Setenv("CASE_EVENTS_ABT_FIELDS_ENABLED", v)
+		if got := Load().CaseEventsABTFields; got != want {
+			t.Errorf("CASE_EVENTS_ABT_FIELDS_ENABLED=%q: CaseEventsABTFields = %v, want %v", v, got, want)
+		}
+	}
+}
+
 // TestLoad_M2MClientIDsFieldName guards against M2M_CLIENT_IDS silently
 // going unread after the AUTH_INTERNAL_CLIENT_IDS rename -- a stale env var
 // name here would leave every M2M caller unexpectedly unauthorized.

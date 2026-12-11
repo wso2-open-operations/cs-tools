@@ -17,7 +17,9 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,5 +163,62 @@ func TestDispatcher_Handle_StatusChanged_OneEmailPerAudience(t *testing.T) {
 	}
 	if len(mock.calls) != 2 {
 		t.Fatalf("got %d emails, want 2 (one customer, one staff)", len(mock.calls))
+	}
+}
+
+// A retry that is not the last (NoMoreRetries false): the staff group's email
+// goes on attempt 1 and the customer's fails, so attempt 2 sends only the
+// customer's, to the customer only, and, having no error, releases every
+// email claim (d.done is empty), not just the one it sent.
+func TestDispatcher_Handle_StatusChanged_NonFinalRetrySendsOnlyTheFailedGroupThenReleases(t *testing.T) {
+	failCustomer := true
+	mock := &mockEmailSender{errFor: func(to []string) error {
+		if failCustomer && slices.Contains(to, customerEmail) {
+			return errors.New("smtp 451")
+		}
+		return nil
+	}}
+	d := newSplitAudienceDispatcher(mock)
+	record := statusChangedRecord("Awaiting Info", "Waiting on WSO2")
+
+	if err := d.Handle(context.Background(), record); err == nil {
+		t.Fatal("attempt 1: want the customer email's error")
+	}
+	if n := len(d.done); n != 1 {
+		t.Errorf("after attempt 1: %d keys claimed, want 1 (the staff email's)", n)
+	}
+
+	mock.mu.Lock()
+	failCustomer = false
+	mock.mu.Unlock()
+	if record.NoMoreRetries {
+		t.Fatal("the retry must not be the final one")
+	}
+	if err := d.Handle(context.Background(), record); err != nil {
+		t.Fatalf("attempt 2: %v", err)
+	}
+
+	var staff, customer int
+	for _, c := range mock.calls {
+		switch {
+		case slices.Equal(c.to, []string{staffEmail}):
+			staff++
+		case slices.Equal(c.to, []string{customerEmail}):
+			customer++
+		default:
+			t.Errorf("email to %v, want the staff or the customer group alone", c.to)
+		}
+	}
+	if staff != 1 {
+		t.Errorf("staff emails = %d, want 1 (not re-sent on the retry)", staff)
+	}
+	if customer != 2 {
+		t.Errorf("customer emails = %d, want 2 (failed, then retried)", customer)
+	}
+	if n := len(d.done); n != 0 {
+		t.Errorf("after the successful attempt: %d keys still claimed (%v), want 0", n, d.done)
+	}
+	if n := len(d.records); n != 0 {
+		t.Errorf("%d records still tracked, want 0", n)
 	}
 }

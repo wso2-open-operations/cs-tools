@@ -41,6 +41,13 @@ func TestValidate_Valid(t *testing.T) {
 		"case.acknowledged":                    {"CASE-1", TypeCaseAcknowledged, `{"caseId":"CASE-1","acknowledgerName":"n"}`},
 		"case.severity_changed":                {"CASE-1", TypeSeverityChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"LOW","recipients":["r@x.com"]}`},
 		"case.severity_changed with changedAt": {"CASE-1", TypeSeverityChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"LOW","recipients":["r@x.com"],"changedAt":"2026-11-03T08:17:55.1Z"}`},
+		// Optional fields ABT case alert rules read must pass strict decode.
+		"case.status_changed with the ABT alert fields": {"CASE-1", TypeStatusChanged,
+			`{"projectId":"PROJ-1","caseId":"CASE-1","newStatus":"Waiting on WSO2","recipients":["r@x.com"],` +
+				`"team":"Draco","severity":"HIGH","caseType":"CASE","projectName":"p"}`},
+		"case.severity_changed with the ABT alert fields": {"CASE-1", TypeSeverityChanged,
+			`{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"LOW","recipients":["r@x.com"],` +
+				`"projectName":"p","caseType":"CASE"}`},
 		"case.comment_added with createdOn and an unchecked role": {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"supportEngineerUnknown":true,"createdOn":"2026-11-03T08:20:15.6Z"}`},
 		"case.workaround_provided":                                {"CASE-1", TypeWorkaroundProvided, `{"caseId":"CASE-1"}`},
 		"incident.created":                                        {"INC-1", TypeIncidentCreated, `{"product":"api-manager","title":"P1 outage","shortDescription":"Everything is down","callTo":"+15551234567"}`},
@@ -396,5 +403,21 @@ func TestValidate_OutageStatusPageDue_CloudSlug(t *testing.T) {
 		if (err != nil) != c.wantErr {
 			t.Errorf("%s: err = %v, wantErr %v", c.name, err, c.wantErr)
 		}
+	}
+}
+
+// The optional case.escalated fields ABT case alert rules read must pass
+// strict decode, or an entity-service that sends them dead-letters the event.
+func TestValidate_CaseEscalatedWithABTAlertFields(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	raw, _ := json.Marshal(map[string]any{
+		"caseId": id, "caseNumber": "CS0012345", "caseTitle": "Gateway down",
+		"escalationId": "e1", "previousLevel": 1, "currentLevel": 2,
+		"actorEmail": "a@x.com", "escalatedOn": "2026-10-08T09:03:17Z", "recipients": []string{"r@x.com"},
+		"team": "Draco", "projectName": "p", "wso2CaseId": "WSO2-1",
+		"productName": "API Manager", "caseType": "CASE",
+	})
+	if err := Validate(id, TypeCaseEscalated, raw); err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
 	}
 }

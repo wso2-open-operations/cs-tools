@@ -637,6 +637,105 @@ such as `staging`), `CASE_ALERTS_RUNTIME_CLIENT_IDS` (narrows who may read the
 URLs), and `CASE_ALERTS_SECRET_KEY` / `_KEY_ID` (only to open a URL sealed
 before 0237).
 
+## ABT case alert spaces (0343)
+
+Part of CRE's alert settings (Alert Settings, CRE, "ABT case alerts"). A
+space is a Google Chat webhook that gets one CRE ABT's cases, every ABT's,
+or the cases whose account has no ABT ("No ABT assigned", `noAbt`, 0346;
+every-ABT spaces do not get those), for the alerts it ticks. An ABT may have
+any number of spaces.
+
+- **Cases:** `case_new`, `case_wow`, `case_severity_changed`, `case_sla`, each
+  with its own S0–S4 filter (none means every severity). A severity change
+  matches when its old or its new severity is in the filter. A case with no
+  (or an unknown) severity passes any filter, as does a severity change
+  with neither severity known, so no card is dropped for a missing value.
+- **Security reports:** `security_report_new`, `security_report_wow`,
+  `security_report_sla`. They carry no severity, so no filter.
+- **Escalations:** `escalation`, every level and severity.
+
+An SLA alert (`*_sla`) names one to three checkpoints, multiples of 5 from 10
+to 100% (0344). csm-notification-service's SLA engine posts 50, 75 and 100%;
+it posts any other level from the clock's live elapsed percentage. WoW is a
+case entering Waiting on WSO2 or Reopened (neither portal sets Reopened
+today). csm-notification-service posts one card per matching space, on top
+of Incident Monitor and the team spaces (its spec, §2.1.9).
+
+- **Who** (`whoIsAsking`). Whoever manages CRE's alert settings (the rule
+  `case_alert_settings_service.go` shares: an admin, `AUTH_ADMIN_ROLES` or the
+  portal admin role, a CRE rota admin, the CRE and CS heads), the Team lead of
+  any CRE ABT (role `lead` in `team_member`), the America lead
+  (`americas_team_lead` on the Americas team; Case Paging can give that role
+  on any CRE team, where it grants nothing here) and the Americas team's Team
+  leads (team found by name or key, `AmericasTeamKeys`, ignoring case). Each manages every space, every-ABT ones
+  included, so `canEdit` and `canManageEveryAbt` are always true. Anyone else
+  may not change a space (403); their list is empty with `canView` false (200,
+  as Case Alerts answers), so the CRE tab logs no refusal.
+- **Routes.** `GET`/`POST /team-schedule/abt-alerts/rules`,
+  `PATCH`/`DELETE .../rules/{ruleId}`, `POST .../rules/{ruleId}/test` (one per
+  space every two minutes, as for rooms; the claim clears the last result and
+  needs the URL it read still saved, else 409 with nothing sent and no wait;
+  when a new URL is saved while the card is sending, 409: the result is not
+  saved, but `last_test_at` is, so the two-minute wait applies, and the card
+  may have reached the old space), and `GET
+  /team-schedule/abt-alerts/runtime` for csm-notification-service only: its
+  client must be in `CASE_ALERTS_RUNTIME_CLIENT_IDS`; unset, no client may
+  read the URLs (unlike Case Alerts' read). The runtime read expands an
+  every-ABT space when read, so a new ABT is included.
+- **Storage.** `abt_alert_rule` and `abt_alert_rule_option` (one row per
+  ticked alert) are in the field-level audit log (0295); `team_key` NULL is
+  every ABT, or no ABT when `no_abt` is set (a CHECK keeps a no-ABT space
+  teamless). The URL is in `abt_alert_rule_webhook`, excluded from the log
+  and never returned by the management API (a hint instead); only the
+  restricted runtime read returns it, to the client named in
+  `CASE_ALERTS_RUNTIME_CLIENT_IDS`. The ABT is referenced by key, so an
+  ABT the ServiceNow sync removes takes its spaces with it.
+- **Matching** is by the case's CRE team name (`account.cre_team_id` → the
+  group's name, the same as `team.name` for an ABT). `case.status_changed`
+  carries `team`, `severity` (none for a service request), `caseType`,
+  `product` and `projectName`; `case.severity_changed` carries `projectName`
+  and `caseType`; `case.escalated` carries `team`, `projectName`,
+  `wso2CaseId`, `productName` and `caseType` (its `product` is the deployed
+  product's display name, for the email). These events are still published
+  only when the case has email recipients (`case.escalated`: a WSO2
+  recipient on the notification list), so without them there is no ABT card.
+  Those three and `case.created` also carry `abtTeam` and `noAbt` for
+  routing: `abtTeam` is the case view's CRE team, else the account's from
+  Postgres (`AccountCRETeam`, via the project; ServiceNow's case view may omit
+  it), and `noAbt` is true only when that lookup worked and the account has no
+  CRE team. A failed lookup is unknown (`abtTeam` "", no `noAbt`, one warning),
+  so the case reaches neither an ABT's nor a no-ABT space; `team` is
+  unchanged. The lookup runs only for an event that is sent.
+  `GET /sla-status/clock-state` returns the same two for SLA cards.
+- **Turning it on.** csm-notification-service decodes these events
+  strictly, and an older build dead-letters them with their emails. So the
+  fields are off until `CASE_EVENTS_ABT_FIELDS_ENABLED=true`
+  (`events.ABTGated`): deploy in any order, then turn them on once
+  csm-notification-service is live. To roll that service back, turn them off,
+  let the new build drain the main topic and DLQ, then roll it back
+  (`docs/specs/abt-case-alerts.md`).
+- **Editing.** A change with none of `teamKey`, `noAbt`, `options` or a
+  non-empty `webhookUrl` is refused (400), as are `noAbt` true with a
+  non-empty `teamKey` and `noAbt` false with no `teamKey`; CSM Portal sends no change when the dialog
+  matches the saved space. A space whose ABT the sync reclassifies keeps its
+  team and can still be edited, but cannot be moved to another non-ABT team;
+  a new team is checked against the ABTs read after the space's row lock.
+  A create, or a change of team, then holds that team's row (`FOR SHARE`)
+  and checks it is still `cre-abt` in the write's transaction, so a sync
+  reclassifying it meanwhile gives 400, not a space on a non-ABT team.
+  A change and a new webhook URL are saved in one transaction. A PATCH with
+  `expectedUpdatedOn` (the `updatedOn` the editor opened) that no longer
+  matches the space under its row lock is refused (409) with nothing written.
+  A DELETE takes no `expectedUpdatedOn`; a space already gone is a 404.
+- **Audit guard (0347).** A trigger on `audit_config` keeps `webhook_url`
+  excluded for `abt_alert_rule_webhook`: it refuses it as a key or masked
+  column, refuses turning auditing on without it excluded (`register_audit`
+  builds the table's trigger from its arguments, so adding it to the row then
+  would not stop the logging), and adds it back to a row that is off. Its
+  refusals name the constraint `abt_alert_rule_webhook_audit_guard`; the audit
+  admin screen refuses such a request when it is filed (400) and answers the
+  guard's refusal at approval with a plain 409.
+
 ## Rota import (SRE and SME)
 
 A whole SRE or SME rota for a period, written from one JSON file:

@@ -1615,6 +1615,33 @@ func (c *CustomerEntityClient) PutCaseAlertValues(ctx context.Context, body []by
 	return c.do(ctx, http.MethodPut, "/team-schedule/case-alerts/settings/values", body)
 }
 
+// ListABTAlertRules calls GET /team-schedule/abt-alerts/rules: every ABT case
+// alert space and the CRE ABTs a space may be for.
+func (c *CustomerEntityClient) ListABTAlertRules(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/team-schedule/abt-alerts/rules", nil)
+}
+
+// CreateABTAlertRule calls POST /team-schedule/abt-alerts/rules. body carries
+// the webhook URL; entity-service stores it and never returns it.
+func (c *CustomerEntityClient) CreateABTAlertRule(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/abt-alerts/rules", body)
+}
+
+// UpdateABTAlertRule calls PATCH /team-schedule/abt-alerts/rules/{ruleId}.
+func (c *CustomerEntityClient) UpdateABTAlertRule(ctx context.Context, ruleID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPatch, "/team-schedule/abt-alerts/rules/"+url.PathEscape(ruleID), body)
+}
+
+// DeleteABTAlertRule calls DELETE /team-schedule/abt-alerts/rules/{ruleId}.
+func (c *CustomerEntityClient) DeleteABTAlertRule(ctx context.Context, ruleID string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, "/team-schedule/abt-alerts/rules/"+url.PathEscape(ruleID), nil)
+}
+
+// TestABTAlertRule calls POST /team-schedule/abt-alerts/rules/{ruleId}/test.
+func (c *CustomerEntityClient) TestABTAlertRule(ctx context.Context, ruleID string) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/abt-alerts/rules/"+url.PathEscape(ruleID)+"/test", nil)
+}
+
 // DeleteCaseAlertValue calls DELETE /team-schedule/case-alerts/settings/values/{valueId}.
 func (c *CustomerEntityClient) DeleteCaseAlertValue(ctx context.Context, valueID string) ([]byte, error) {
 	return c.do(ctx, http.MethodDelete, "/team-schedule/case-alerts/settings/values/"+url.PathEscape(valueID), nil)

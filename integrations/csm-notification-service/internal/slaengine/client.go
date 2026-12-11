@@ -376,6 +376,12 @@ type clockState struct {
 	// handoff (its group shares the team's id). Empty for any other group, a
 	// case, or an entity-service that predates it.
 	AssignmentGroupTeamKey string `json:"assignmentGroupTeamKey,omitempty"`
+	// ABTTeam and NoABT are the case's ABT for ABT case alert rules
+	// (abtSLATeam): ABTTeam its CRE team name ("" when none or unknown),
+	// NoABT true only when entity-service confirmed the account has no CRE
+	// team. Both absent from an entity-service that predates them.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 	// incidentTeamEmails is set by sendIncidentBreachAlert, never decoded:
 	// an incident's SRE team group emails, which sendBreachEmails uses as its
 	// team recipients in place of TeamEmail/OnboardingTeamEmail.
