@@ -17,7 +17,7 @@
 import { Autocomplete, Box, TextField, Typography } from "@wso2/oxygen-ui";
 import { useMemo, useState, type JSX, type ReactNode } from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
-import { listboxLoadMoreProps, type LoadMoreState } from "@components/listboxLoadMore";
+import { useListboxLoadMore, type LoadMoreState } from "@components/listboxLoadMore";
 
 interface AsyncEntitySelectOption {
   id: string;
@@ -179,6 +179,8 @@ export default function AsyncEntitySelect<T>({
     return pinned ? [{ ...pinned }, ...results] : results;
   }, [items, selectedOption, getId, getLabel, pinnedOption, query]);
 
+  const listboxProps = useListboxLoadMore({ hasNextPage, isFetchingNextPage, fetchNextPage }, options.length, query);
+
   return (
     <Autocomplete<AsyncEntitySelectOption>
       fullWidth
@@ -218,7 +220,7 @@ export default function AsyncEntitySelect<T>({
       }
       isOptionEqualToValue={(opt, val) => opt.id === val.id}
       slotProps={{
-        listbox: listboxLoadMoreProps({ hasNextPage, isFetchingNextPage, fetchNextPage }),
+        listbox: listboxProps,
         ...(hideClearButton ? { clearIndicator: { sx: { display: "none" } } } : {}),
       }}
       onChange={(_event, next, reason) => {

@@ -300,3 +300,78 @@ describe("AsyncEntityMultiSelect — paged search", () => {
     expect(fetchNextPage).not.toHaveBeenCalled();
   });
 });
+
+// Autocomplete scrolls its list back to the top when the number of options
+// changes and nothing is highlighted, which is how a list scrolled by its
+// scrollbar looks. Each appended page would otherwise send the user back to the
+// first option.
+describe("AsyncEntityMultiSelect — scroll position across pages", () => {
+  const first: Item[] = Array.from({ length: 20 }, (_, i) => ({ id: `s${i}`, name: `Service ${i}` }));
+  const more: Item[] = [...first, ...Array.from({ length: 20 }, (_, i) => ({ id: `s${20 + i}`, name: `Service ${20 + i}` }))];
+
+  const make = (rows: Item[]) => {
+    const useSearchRows = () => ({
+      data: rows,
+      isFetching: false,
+      isError: false,
+      hasNextPage: true,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
+    });
+    return (
+      <AsyncEntityMultiSelect<Item>
+        id="test-multi"
+        label="Service"
+        values={[]}
+        onChange={() => {}}
+        useSearch={useSearchRows}
+        getId={(i) => i.id}
+        getLabel={(i) => i.name}
+      />
+    );
+  };
+
+  function scrollTo(listbox: HTMLElement, scrollTop: number) {
+    Object.defineProperty(listbox, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(listbox, "clientHeight", { configurable: true, value: 280 });
+    listbox.scrollTop = scrollTop;
+    fireEvent.scroll(listbox);
+  }
+
+  it("keeps the list where it was when the next page is appended", () => {
+    const { rerender } = render(make(first));
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.mouseDown(input);
+    const listbox = screen.getByRole("listbox");
+
+    scrollTo(listbox, 720);
+    rerender(make(more));
+
+    expect(screen.getAllByRole("option")).toHaveLength(40);
+    expect(listbox.scrollTop).toBe(720);
+  });
+
+  it("goes back to the top when the search term changes, as a new list should", () => {
+    const { rerender } = render(make(first));
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.mouseDown(input);
+    const listbox = screen.getByRole("listbox");
+
+    scrollTo(listbox, 720);
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(input, { target: { value: "choreo" } });
+      // The picker searches 300ms after the last keystroke.
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      rerender(make(more.slice(0, 5)));
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(listbox.scrollTop).toBe(0);
+  });
+});

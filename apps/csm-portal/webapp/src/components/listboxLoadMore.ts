@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import type { CSSProperties, UIEvent } from "react";
+import { useEffect, useRef, type CSSProperties, type UIEvent } from "react";
 
 /** Paging state a search hook can return so its picker loads the next page on scroll. */
 export interface LoadMoreState {
@@ -35,20 +35,47 @@ const NEAR_END_PX = 80;
  */
 const LISTBOX_MAX_HEIGHT = 280;
 
+interface KeptScroll {
+  el: HTMLElement;
+  top: number;
+  query: string;
+}
+
 /**
  * The Autocomplete `slotProps.listbox` that loads the next page when the user
- * scrolls near the bottom. `undefined` for a hook that does not page, so those
- * pickers keep their default listbox.
+ * scrolls near the bottom, and keeps the list where it was when that page
+ * arrives. `undefined` for a hook that does not page, so those pickers keep
+ * their default listbox.
+ *
+ * Autocomplete scrolls the list back to the top whenever the number of options
+ * changes and nothing is highlighted (a list scrolled by its scrollbar has no
+ * highlight), which would throw the user back to the first option on every
+ * page. The position seen on the last scroll is put back after the options
+ * change, except when the search term changed: that is a new list, and the top
+ * is right for it.
+ *
+ * `optionCount` is the number of options the list shows; `query` is the search
+ * term the options belong to.
  */
-export function listboxLoadMoreProps({
-  hasNextPage,
-  isFetchingNextPage,
-  fetchNextPage,
-}: LoadMoreState): { onScroll: (event: UIEvent<HTMLElement>) => void; style: CSSProperties } | undefined {
+export function useListboxLoadMore(
+  { hasNextPage, isFetchingNextPage, fetchNextPage }: LoadMoreState,
+  optionCount: number,
+  query: string,
+): { onScroll: (event: UIEvent<HTMLElement>) => void; style: CSSProperties } | undefined {
+  const kept = useRef<KeptScroll | null>(null);
+
+  // Autocomplete resets the scroll in an effect of its own, which runs before
+  // this one (children's effects run first), so this has the last word.
+  useEffect(() => {
+    const k = kept.current;
+    if (k && k.query === query && k.el.isConnected && k.el.scrollTop !== k.top) k.el.scrollTop = k.top;
+  }, [optionCount, query]);
+
   if (!fetchNextPage) return undefined;
   return {
     onScroll: (event) => {
       const el = event.currentTarget;
+      kept.current = { el, top: el.scrollTop, query };
       if (hasNextPage && !isFetchingNextPage && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END_PX) {
         fetchNextPage();
       }

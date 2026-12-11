@@ -24,7 +24,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { useMemo, useState, type HTMLAttributes, type JSX } from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
-import { listboxLoadMoreProps, type LoadMoreState } from "@components/listboxLoadMore";
+import { useListboxLoadMore, type LoadMoreState } from "@components/listboxLoadMore";
 
 interface AsyncEntityMultiSelectOption {
   id: string;
@@ -125,6 +125,8 @@ export default function AsyncEntityMultiSelect<T>({
     return [...missing, ...results];
   }, [items, selectedOptions, getId, getLabel]);
 
+  const listboxProps = useListboxLoadMore({ hasNextPage, isFetchingNextPage, fetchNextPage }, options.length, query);
+
   return (
     <Autocomplete<AsyncEntityMultiSelectOption, true>
       multiple
@@ -144,7 +146,7 @@ export default function AsyncEntityMultiSelect<T>({
       filterOptions={(opts) => opts}
       getOptionLabel={(opt) => opt.label}
       isOptionEqualToValue={(opt, val) => opt.id === val.id}
-      slotProps={{ listbox: listboxLoadMoreProps({ hasNextPage, isFetchingNextPage, fetchNextPage }) }}
+      slotProps={{ listbox: listboxProps }}
       renderOption={(props, option, { selected }) => {
         const { key, ...liProps } = props as HTMLAttributes<HTMLLIElement> & { key: string };
         return (

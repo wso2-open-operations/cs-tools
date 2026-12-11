@@ -14,38 +14,41 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { UIEvent } from "react";
-import { listboxLoadMoreProps } from "@components/listboxLoadMore";
+import { useListboxLoadMore, type LoadMoreState } from "@components/listboxLoadMore";
 
 function scrollEvent(scrollTop: number, scrollHeight = 1000, clientHeight = 280): UIEvent<HTMLElement> {
   return { currentTarget: { scrollTop, scrollHeight, clientHeight } } as unknown as UIEvent<HTMLElement>;
 }
 
-describe("listboxLoadMoreProps", () => {
+const props = (state: LoadMoreState) => renderHook(() => useListboxLoadMore(state, 20, "")).result.current;
+
+describe("useListboxLoadMore", () => {
   it("is undefined for a search hook that does not page, so its listbox is unchanged", () => {
-    expect(listboxLoadMoreProps({})).toBeUndefined();
+    expect(props({})).toBeUndefined();
   });
 
   it("fetches the next page once the list is scrolled to its end", () => {
     const fetchNextPage = vi.fn();
-    const props = listboxLoadMoreProps({ hasNextPage: true, isFetchingNextPage: false, fetchNextPage });
+    const listbox = props({ hasNextPage: true, isFetchingNextPage: false, fetchNextPage });
 
-    props?.onScroll(scrollEvent(0)); // far from the end
+    listbox?.onScroll(scrollEvent(0)); // far from the end
     expect(fetchNextPage).not.toHaveBeenCalled();
 
-    props?.onScroll(scrollEvent(700)); // 1000 - 700 - 280 = 20px left
+    listbox?.onScroll(scrollEvent(700)); // 1000 - 700 - 280 = 20px left
     expect(fetchNextPage).toHaveBeenCalledTimes(1);
   });
 
   it("does not fetch when there is no next page, or one is already loading", () => {
     const fetchNextPage = vi.fn();
-    listboxLoadMoreProps({ hasNextPage: false, isFetchingNextPage: false, fetchNextPage })?.onScroll(scrollEvent(720));
-    listboxLoadMoreProps({ hasNextPage: true, isFetchingNextPage: true, fetchNextPage })?.onScroll(scrollEvent(720));
+    props({ hasNextPage: false, isFetchingNextPage: false, fetchNextPage })?.onScroll(scrollEvent(720));
+    props({ hasNextPage: true, isFetchingNextPage: true, fetchNextPage })?.onScroll(scrollEvent(720));
     expect(fetchNextPage).not.toHaveBeenCalled();
   });
 
   it("gives the listbox a fixed height so the first page always overflows and can be scrolled", () => {
-    expect(listboxLoadMoreProps({ fetchNextPage: vi.fn() })?.style).toEqual({ maxHeight: 280 });
+    expect(props({ fetchNextPage: vi.fn() })?.style).toEqual({ maxHeight: 280 });
   });
 });
