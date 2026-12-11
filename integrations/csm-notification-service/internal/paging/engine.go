@@ -63,6 +63,12 @@ type ladderStore interface {
 	// replay of it is recognised. Zero when none is recorded.
 	SeverityChangedAt(ctx context.Context, caseID string) (time.Time, error)
 	SetSeverityChangedAt(ctx context.Context, caseID string, at time.Time) error
+	// CaseAcknowledgedAt and SetCaseAcknowledged hold when this ladder first
+	// saw the case acknowledged, kept after its chain stops so a later
+	// case.created for it (a type change, a replay) starts no chain. Zero
+	// when none is recorded.
+	CaseAcknowledgedAt(ctx context.Context, caseID string) (time.Time, error)
+	SetCaseAcknowledged(ctx context.Context, caseID string, at time.Time) error
 	// LockCaseSeverity, RenewCaseSeverity and UnlockCaseSeverity hold one
 	// case's severity handling for this ladder, shared by its live and
 	// dead-letter consumers.
