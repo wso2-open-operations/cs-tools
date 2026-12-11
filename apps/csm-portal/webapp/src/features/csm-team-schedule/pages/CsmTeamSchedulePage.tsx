@@ -1297,7 +1297,15 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     const reverts = runs.map((r) => rotaRevert(target.userId, target.teamKey, r.from, r.to, r.code));
     const undo = reverts.every((u) => u !== undefined)
       ? async () => {
-          for (const u of reverts) await u!();
+          for (const [i, u] of reverts.entries()) {
+            try {
+              await u!();
+            } catch (err) {
+              // Runs before this one are back; say so, so only the rest stay marked.
+              if (i === 0 || err instanceof UndoIncomplete) throw err;
+              throw new UndoIncomplete(runs[i].from, err);
+            }
+          }
         }
       : undefined;
     try {
