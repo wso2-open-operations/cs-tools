@@ -156,13 +156,54 @@ func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any)
 	if after != nil {
 		body["search_after"] = after
 	}
+	raw, err := c.postSearch(ctx, q.From, q.To, body)
+	if err != nil {
+		return nil, err
+	}
+
+	var parsed struct {
+		Hits struct {
+			Hits []rawHit `json:"hits"`
+		} `json:"hits"`
+	}
+	// UseNumber keeps sort keys exact when echoed as search_after.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil {
+		return nil, errors.New("moesif: event search response is unreadable")
+	}
+	return parsed.Hits.Hits, nil
+}
+
+// AggregateEvents runs an aggregation over the events in [from, to) and returns Moesif's "aggregations" object
+// (numbers decoded as json.Number). No event is returned (size 0), so only what the aggregations compute leaves
+// Moesif. aggs is the Elasticsearch-style "aggs" body.
+func (c *Client) AggregateEvents(ctx context.Context, from, to time.Time, aggs map[string]any) (map[string]any, error) {
+	raw, err := c.postSearch(ctx, from, to, map[string]any{"size": 0, "aggs": aggs})
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Aggregations map[string]any `json:"aggregations"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil || parsed.Aggregations == nil {
+		return nil, errors.New("moesif: event aggregation response is unreadable")
+	}
+	return parsed.Aggregations, nil
+}
+
+// postSearch POSTs body to the event search and returns the response body of a 200. The body is never logged or
+// put in an error: it can carry personal data.
+func (c *Client) postSearch(ctx context.Context, from, to time.Time, body map[string]any) ([]byte, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("moesif: encode query: %w", err)
 	}
 	endpoint := c.baseURL + "/v1/search/~/search/events?" + url.Values{
-		"from": {q.From.UTC().Format(timeLayout)},
-		"to":   {q.To.UTC().Format(timeLayout)},
+		"from": {from.UTC().Format(timeLayout)},
+		"to":   {to.UTC().Format(timeLayout)},
 	}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
 	if err != nil {
@@ -187,19 +228,7 @@ func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("moesif: event search returned %d", resp.StatusCode)
 	}
-
-	var parsed struct {
-		Hits struct {
-			Hits []rawHit `json:"hits"`
-		} `json:"hits"`
-	}
-	// UseNumber keeps sort keys exact when echoed as search_after.
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&parsed); err != nil {
-		return nil, errors.New("moesif: event search response is unreadable")
-	}
-	return parsed.Hits.Hits, nil
+	return raw, nil
 }
 
 // Text reads a dotted path from an event, as a literal key first, then nested.

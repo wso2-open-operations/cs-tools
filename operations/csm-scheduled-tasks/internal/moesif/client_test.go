@@ -177,3 +177,54 @@ func TestTextAndParseTime(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateEventsSendsSizeZeroAndReturnsTheAggregations(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/search/~/search/events" || r.URL.Query().Get("to") != "2026-11-09T00:00:00.000Z" {
+			t.Errorf("url = %s", r.URL)
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &got)
+		_, _ = io.WriteString(w, `{"hits":{"total":5,"hits":[]},"aggregations":{"orgs":{"buckets":[{"key":"c1","users":{"value":3}}]}}}`)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewClient(Config{BaseURL: srv.URL, APIKey: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aggs := map[string]any{"orgs": map[string]any{"terms": map[string]any{"field": "company_id.raw"}}}
+	out, err := c.AggregateEvents(context.Background(), from, to, aggs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["size"] != float64(0) || got["aggs"] == nil || got["_source"] != nil || got["post_filter"] != nil {
+		t.Errorf("body = %v, want size 0 and the aggs only", got)
+	}
+	buckets := out["orgs"].(map[string]any)["buckets"].([]any)
+	value := buckets[0].(map[string]any)["users"].(map[string]any)["value"]
+	if value != json.Number("3") {
+		t.Errorf("value = %#v, want json.Number 3", value)
+	}
+}
+
+func TestAggregateEventsRefusalsKeepTheBodyOut(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+	}{{503, "secret-body"}, {400, "secret-body"}, {200, `{"hits":{"hits":[]}}`}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		c, _ := NewClient(Config{BaseURL: srv.URL, APIKey: "k"})
+		_, err := c.AggregateEvents(context.Background(), from, to, map[string]any{})
+		srv.Close()
+		if err == nil || strings.Contains(err.Error(), "secret-body") {
+			t.Errorf("status %d: err = %v, want an error without the body", tc.status, err)
+		}
+		if tc.status == 503 && !errors.Is(err, ErrUnavailable) {
+			t.Errorf("503: err = %v, want ErrUnavailable", err)
+		}
+	}
+}
