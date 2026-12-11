@@ -78,20 +78,26 @@ var gitIssueTarget = regexp.MustCompile(`^[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]{0
 // canStopCalls is who may stop a call alert by hand, per target. The portal
 // admin and the CRE head and CS head may stop any. Otherwise only the rota
 // admin of the family whose calls they are: CRE for a case, SRE for an
-// incident. A Git issue's or an alert email's calls, or no target named (the
-// question "may this person stop anything?"), take a rota admin of any family
-// (CRE, SRE, SME). A team lead may not: a stop silences the calls for everyone.
+// incident. A case's calls may also be stopped by the Americas Team Lead, who
+// covers CRE through the night with nobody else there to do it. A Git issue's
+// or an alert email's calls take a rota admin of any family (CRE, SRE, SME),
+// and no target named (the question "may this person stop anything?") any of
+// the people above. No other team lead may: a stop silences the calls for
+// everyone.
 func (a pagingAuthority) canStopCalls(targetType string) bool {
 	if a.portalAdmin || a.head {
 		return true
 	}
+	anyRotaAdmin := a.creRotaAdmin || a.sreRotaAdmin || a.smeRotaAdmin
 	switch targetType {
 	case events.StopTargetCase:
-		return a.creRotaAdmin
+		return a.creRotaAdmin || a.americasLead
 	case events.StopTargetIncident:
 		return a.sreRotaAdmin
+	case "":
+		return anyRotaAdmin || a.americasLead
 	default:
-		return a.creRotaAdmin || a.sreRotaAdmin || a.smeRotaAdmin
+		return anyRotaAdmin
 	}
 }
 
@@ -99,7 +105,7 @@ func (a pagingAuthority) canStopCalls(targetType string) bool {
 func stopRefusal(targetType, verb string) error {
 	switch targetType {
 	case events.StopTargetCase:
-		return &apierror.ForbiddenError{Msg: "only a portal admin, a CRE rota admin, or the CRE or CS head can " + verb + " a case's call alerts"}
+		return &apierror.ForbiddenError{Msg: "only a portal admin, a CRE rota admin, the Americas Team Lead, or the CRE or CS head can " + verb + " a case's call alerts"}
 	case events.StopTargetIncident:
 		return &apierror.ForbiddenError{Msg: "only a portal admin, an SRE rota admin, or the CRE or CS head can " + verb + " an incident's call alerts"}
 	default:

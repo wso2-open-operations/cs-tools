@@ -856,7 +856,8 @@ func main() {
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)
 	// "Stop call alerts": stop a running call chain by hand. entity-service
-	// decides who may (rota admins, the portal admin, the CRE and CS heads).
+	// decides who may (rota admins, the portal admin, the CRE and CS heads,
+	// and the Americas Team Lead for a case).
 	// PermView, not PermWrite: a rota admin may be a Viewer, and the stop is
 	// entity-service's check alone, as the permission read is.
 	callAlertStopHandler := handler.NewCallAlertStopHandler(customerEntityClient)

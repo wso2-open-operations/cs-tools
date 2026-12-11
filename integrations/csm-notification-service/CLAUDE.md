@@ -286,7 +286,8 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 ### Stopping calls by hand (`paging.stop_requested`)
 
 entity-service's `POST /call-alert-stops` (the portal admin and the CRE and CS heads; a CRE rota
-admin for a case, an SRE rota admin for an incident, any rota admin for a Git issue or alert email;
+admin or the Americas Team Lead for a case, an SRE rota admin for an incident, any rota admin for a
+Git issue or alert email;
 see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
 target: `{targetType: case|incident|git_issue|mail_alert, targetId, reason, requestedBy (a name, never
 an email), requestedAt}`. Decoded strictly (`events.Validate`: a known type, `entityId == targetId`,

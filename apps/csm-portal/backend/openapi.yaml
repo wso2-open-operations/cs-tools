@@ -17675,9 +17675,10 @@ paths:
       operationId: getCallAlertStopPermission
       description: >
         Decided by entity-service per target type: the portal admin and the CRE and CS heads for
-        any; a CRE rota admin for a case, an SRE rota admin for an incident; any rota admin for a
-        Git issue, an alert email, or when targetType is left out. No team lead. The portal shows
-        the Call alerts tab only when it is true for that case or incident.
+        any; a CRE rota admin or the Americas Team Lead for a case, an SRE rota admin for an
+        incident; any rota admin for a Git issue or an alert email; any of these people when
+        targetType is left out. No other team lead. The portal shows the Call alerts tab only when
+        it is true for that case or incident.
       parameters:
         - name: targetType
           in: query
@@ -17805,8 +17806,9 @@ paths:
         Each chain is csm-notification-service's last snapshot: its level, who
         each level calls and how each call went, by name only. At most 10.
         Only the people who may stop that target's calls may read them (the
-        portal admin and the CRE or CS head; a CRE rota admin for a case, an
-        SRE rota admin for an incident); the portal shows the tab only to them.
+        portal admin and the CRE or CS head; a CRE rota admin or the Americas
+        Team Lead for a case, an SRE rota admin for an incident); the portal
+        shows the tab only to them.
       parameters:
         - name: targetType
           in: query

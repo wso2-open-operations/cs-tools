@@ -125,9 +125,10 @@ refused.
 **CUS-443** The service shall let an allowed person stop a call chain that is ringing now: a
 case's, an incident's (with its specialist pages), an SME Git issue's or an alert email rule's.
 The portal admin, the CRE head and the CS head may stop any of them. A case's calls (CRE) may
-also be stopped by a CRE rota admin, an incident's (SRE) by an SRE rota admin, and a Git issue's
-or an alert email's by any CRE, SRE or SME rota admin. Anyone else is refused, team leads
-included, and so is a rota admin of the other family.
+also be stopped by a CRE rota admin or the Americas Team Lead (who covers CRE at night), an
+incident's (SRE) by an SRE rota admin, and a Git issue's or an alert email's by any CRE, SRE or
+SME rota admin. Anyone else is refused, other team leads included, and so is a rota admin of the
+other family.
 
 **CUS-444** A stop shall carry a reason of 3 to 500 characters. The target is checked first (a
 case or incident id, `owner/repository#number` for a Git issue, a rule name for an alert email),

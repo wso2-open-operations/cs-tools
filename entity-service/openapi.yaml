@@ -14148,11 +14148,12 @@ paths:
       summary: Whether the caller may stop a running call chain by hand.
       description: >
         The portal admin, the CRE head and the CS head may stop any target's
-        calls. A case's (CRE) calls also a CRE rota admin; an incident's (SRE)
-        calls also an SRE rota admin; a Git issue's or an alert email's calls,
-        or any target when targetType is left out, a CRE, SRE or SME rota
-        admin. No team lead may stop calls. The same answer decides who may
-        read GET /call-alert-chains for a case or an incident.
+        calls. A case's (CRE) calls also a CRE rota admin and the Americas
+        Team Lead; an incident's (SRE) calls also an SRE rota admin; a Git
+        issue's or an alert email's calls a CRE, SRE or SME rota admin; any
+        target, when targetType is left out, any of these people. No other
+        team lead may stop calls. The same answer decides who may read
+        GET /call-alert-chains for a case or an incident.
       operationId: getCallAlertStopPermission
       parameters:
         - name: targetType
@@ -14299,8 +14300,8 @@ paths:
         csm-notification-service reported: its level, who each level calls
         and how each call went, by name only. At most 10. Only the people
         who may stop that target's calls may read them: the portal admin and
-        the CRE or CS head, plus a CRE rota admin for a case and an SRE rota
-        admin for an incident.
+        the CRE or CS head, plus a CRE rota admin and the Americas Team Lead
+        for a case and an SRE rota admin for an incident.
       operationId: listCallAlertChains
       parameters:
         - name: targetType
