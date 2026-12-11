@@ -9221,6 +9221,8 @@ list, so its `"state"` filter takes the `incident_task_state_enum` label strings
 
 **Incident `productName` is applied, by the incident's service name.** An incident has no product of its own, so the filter matches `inc.service_id` against the `service` rows whose name (trimmed, case-insensitive) is one of the values, as a union; an incident with no service never matches. It was once accepted and ignored, which made the Product filter on the incidents list return every incident. Incident `assignmentGroupId` is applied too (`wi.assignment_group_id`).
 
+**The incident search result carries `service`** (`SearchIncidentView.Service`, from `LEFT JOIN service ssv ON ssv.id = inc.service_id` in `incidentSearchGroupJoin`, selected last in `incidentSelectColumns`). It was only on the detail view, so the CSM list had no Service column and nothing to export. An incident with no service reads `null`; the count query does not join `service`, so it is unaffected.
+
 **Filters with no backing column are accepted, validated, and silently not
 applied** (never rejected outright) -- matching `changeRequestWhereClause`'s
 own established precedent for the identical class of gap (e.g.

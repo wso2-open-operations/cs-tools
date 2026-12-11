@@ -154,6 +154,8 @@ function renderCell(id: IncidentColumnId, incident: BeIncident): JSX.Element {
       ) : (
         <>—</>
       );
+    case "service":
+      return <>{incident.service?.name || "—"}</>;
     case "category":
       return <>{incident.category || "—"}</>;
     case "assignmentGroup":
@@ -188,6 +190,8 @@ function cellText(id: IncidentColumnId, incident: BeIncident): string {
       return incidentStateLabel(incident.state);
     case "priority":
       return incidentPriorityLabel(incident.priority);
+    case "service":
+      return incident.service?.name ?? "";
     case "category":
       return incident.category ?? "";
     case "assignmentGroup":

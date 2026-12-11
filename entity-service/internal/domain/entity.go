@@ -6999,10 +6999,12 @@ type SearchIncidentView struct {
 	ParentIncident  *EntityRef `json:"parentIncident"`
 	AssignmentGroup *EntityRef `json:"assignmentGroup"`
 	AssignedTo      *EntityRef `json:"assignedTo"`
-	CreatedOn       string     `json:"createdOn"`
-	CreatedBy       string     `json:"createdBy"`
-	UpdatedOn       string     `json:"updatedOn"`
-	UpdatedBy       string     `json:"updatedBy"`
+	// Service is the incident's service (incident.service_id), null when it has none.
+	Service   *EntityRef `json:"service"`
+	CreatedOn string     `json:"createdOn"`
+	CreatedBy string     `json:"createdBy"`
+	UpdatedOn string     `json:"updatedOn"`
+	UpdatedBy string     `json:"updatedBy"`
 }
 
 // SearchIncidentsResponse is the paginated result of an incident search.
