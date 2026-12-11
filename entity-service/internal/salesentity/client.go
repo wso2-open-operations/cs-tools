@@ -515,17 +515,59 @@ func matchingCustomer(customers []Customer, id string) (Customer, bool) {
 	return Customer{}, false
 }
 
-// salesforceIDEqual treats 15-char and 18-char Ids for the same record as equal.
+// salesforceIDEqual says whether two Salesforce Ids name the same record. A 15-character Id is case-sensitive; an
+// 18-character Id is the same 15 characters plus 3 that record which of their letters are upper case, so it still
+// names its record when its case has been changed (that is what the 18-character form is for). Both are reduced to the
+// record's 15 characters in their real case (canonicalSalesforceID) and compared exactly. A value that is not a
+// well-formed Id is compared exactly as it is.
 func salesforceIDEqual(got, want string) bool {
 	if got == "" || want == "" {
 		return false
 	}
-	if strings.EqualFold(got, want) {
-		return true
+	g, gok := canonicalSalesforceID(got)
+	w, wok := canonicalSalesforceID(want)
+	if gok && wok {
+		return g == w
 	}
-	shorter, longer := got, want
-	if len(got) > len(want) {
-		shorter, longer = want, got
+	return got == want
+}
+
+// salesforceIDSuffixAlphabet is the alphabet of an 18-character Id's last 3 characters: each encodes, in 5 bits, which
+// letters of one 5-character chunk of the first 15 are upper case.
+const salesforceIDSuffixAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+
+// canonicalSalesforceID returns a Salesforce Id's 15 characters in the case its record has: a 15-character Id as it
+// is, an 18-character Id with the case of its letters restored from its last 3 characters. ok is false for anything
+// else (another length, or a last 3 characters outside the suffix alphabet).
+func canonicalSalesforceID(id string) (string, bool) {
+	switch len(id) {
+	case 15:
+		return id, true
+	case 18:
+	default:
+		return "", false
 	}
-	return len(shorter) == 15 && len(longer) == 18 && strings.EqualFold(longer[:15], shorter)
+	out := []byte(id[:15])
+	for chunk := 0; chunk < 3; chunk++ {
+		bits := strings.IndexByte(salesforceIDSuffixAlphabet, upperASCII(id[15+chunk]))
+		if bits < 0 {
+			return "", false
+		}
+		for i := 0; i < 5; i++ {
+			c := out[chunk*5+i]
+			if bits&(1<<i) != 0 {
+				out[chunk*5+i] = upperASCII(c)
+			} else if c >= 'A' && c <= 'Z' {
+				out[chunk*5+i] = c + ('a' - 'A')
+			}
+		}
+	}
+	return string(out), true
+}
+
+func upperASCII(c byte) byte {
+	if c >= 'a' && c <= 'z' {
+		return c - ('a' - 'A')
+	}
+	return c
 }
