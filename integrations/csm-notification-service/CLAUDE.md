@@ -1162,12 +1162,17 @@ is keyed by the case id, and `Trigger.Record` is `case`.
   is found by team type when `teams.abts` is empty; entity-service compares
   `team.type` lower-cased, so a synced `CRE-ABT` matches `cre-abt`. When that
   read finds no lead (an entity-service from before the lower-cased match, or a
-  type stored with spaces around it, which `lower()` does not trim; prod on 17
+  type stored with a trailing space, which `lower()` does not trim; prod on 17
   Nov and 11 Dec: every "Team leads" rung -- R2's LEVEL_2, U1's LEVEL_1 -- went
   to the heads while `isABT` still routed the case as on an ABT),
   `abtLeadsByKey` reads the catalogue's teams by key and keeps the leads whose
   type matches as `isABT` compares it (trimmed, any case), logged as "found the
-  leads by team key" (`TestABTLeadPool_*`).
+  leads by team key" (`TestABTLeadPool_*`). It reaches only the teams the
+  catalogue lists: a type with a leading space does not start with `cre`, so
+  entity-service leaves that team out of the catalogue (and the Team Schedule)
+  and its lead out of the pool. Each lead is taken once (`eachLeadOnce`, named
+  teams or by type): the members read returns a row per membership, and a lead
+  of two ABT teams took two of the rung's slots.
   `TestNoCRECaseCallsTheHeadsFirst` pins, for every shift, ABT and no ABT, both
   modes, that a head is never a chain's first call; with nobody below at all the
   heads' calls stay held (`Safety.CallHeadsWithoutLowerTiers`, off).

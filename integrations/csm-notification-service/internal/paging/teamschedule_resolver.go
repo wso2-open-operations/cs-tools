@@ -1144,6 +1144,7 @@ func (r TeamScheduleResolver) teamLeadPool(ctx context.Context) ([]Recipient, er
 	} else {
 		pool, err = r.leadsOfABT(ctx)
 	}
+	pool = eachLeadOnce(pool)
 	if err == nil && len(pool) == 0 {
 		// Named, because an empty pool is silent everywhere else: the "Team
 		// leads" rung reads as unstaffed and the lead check holds every call.
@@ -1183,6 +1184,26 @@ func (r TeamScheduleResolver) leadsOfABT(ctx context.Context) ([]Recipient, erro
 	out := recipientsOf(members)
 	sortRecipients(out)
 	return out, nil
+}
+
+// eachLeadOnce keeps one entry per lead. The members read returns a row per
+// membership, so somebody who leads two ABT teams came back twice and took
+// two of the "Team leads" rung's slots, leaving another lead uncalled. A lead
+// with no email is kept as it is: there is nothing to match it by.
+func eachLeadOnce(rs []Recipient) []Recipient {
+	seen := make(map[string]bool, len(rs))
+	out := make([]Recipient, 0, len(rs))
+	for _, r := range rs {
+		key := strings.ToLower(strings.TrimSpace(r.Email))
+		if key != "" {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // abtLeadsByKey finds the ABT's leads by team key when the by-type read found
@@ -1231,13 +1252,14 @@ func (r TeamScheduleResolver) abtLeadsByKey(ctx context.Context) []teamMember {
 }
 
 // entityErrForLog is an entity-service error fit for a log line: the status
-// alone for a refused request, whose error carries the response body.
+// alone for a refused request, whose error carries the response body, and the
+// type of any other, whose text can carry the token endpoint's answer.
 func entityErrForLog(err error) string {
 	var api *apierror.Error
 	if errors.As(err, &api) {
 		return fmt.Sprintf("upstream returned %d", api.StatusCode)
 	}
-	return err.Error()
+	return fmt.Sprintf("%T", err)
 }
 
 // oneNomineePerABTTeam takes a single nominee from every team in this ABT.

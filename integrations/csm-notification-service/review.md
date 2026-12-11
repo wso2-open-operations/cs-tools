@@ -178,3 +178,6 @@ review catches it too.
       asked for `cre-abt` by type, an entity-service that compared type case-sensitively missed
       the synced `CRE-ABT`, and every "Team leads" rung went straight to the heads while `isABT`
       (an `EqualFold` in Go) still routed the case as on an ABT.
+- [ ] A rung that calls N people out of a pool builds that pool one entry per person: the members
+      read returns a row per membership, so a lead of two ABT teams filled two of the "Team leads"
+      rung's three slots and another lead went uncalled.
