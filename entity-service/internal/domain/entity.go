@@ -3368,6 +3368,9 @@ type CaseView struct {
 	// it as a label is the caller's concern.
 	EscalationLevel *string `json:"escalationLevel"`
 	IsEscalated     *bool   `json:"isEscalated"`
+	// IsInternal is work_item.is_internal: customers and the customer portal
+	// never see this case, so its events email WSO2 staff only.
+	IsInternal bool `json:"isInternal"`
 }
 
 // Tag is a free-text label attached to a case via ServiceNow's generic
@@ -4231,6 +4234,10 @@ type CreateCaseRequest struct {
 	// service (never read from the request). The plain-Postgres create links the files in
 	// its own transaction as that uploader, atomically with the case.
 	ReportDraftOwnerEmail string `json:"-"`
+	// IsInternal creates the work item internal (work_item.is_internal): hidden
+	// from customers and the customer portal. Set by the service (never read from
+	// the request) for a service request raised from a staff-only catalog item.
+	IsInternal bool `json:"-"`
 	// Optional fields
 	RelatedCaseID string `json:"relatedCaseId"`
 	// ResolvedRelatedCaseID is the related-case id already checked against
