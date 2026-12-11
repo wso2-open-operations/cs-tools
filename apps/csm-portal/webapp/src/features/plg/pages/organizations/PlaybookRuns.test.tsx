@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PlaybookRun, ProductDetail } from "@features/plg/api/types";
@@ -81,7 +81,7 @@ describe("removing a playbook from a pairing", () => {
     expect(detachMutate.mock.calls[0][0]).toBe("run-1");
   });
 
-  it("removes nothing when cancelled, and forgets the last failure", () => {
+  it("removes nothing when cancelled, and forgets the last failure", async () => {
     renderRuns();
     fireEvent.click(removeButton());
     fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
@@ -90,7 +90,9 @@ describe("removing a playbook from a pairing", () => {
     // Otherwise a failed attempt is still on screen the next time it opens,
     // describing a removal nobody asked for.
     expect(detachReset).toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // Awaited, not asserted outright: the dialog stays mounted for the length
+    // of MUI's exit transition, so a synchronous check here still finds it.
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   // The removal was asked for in the dialog, so that is where it is answered:
