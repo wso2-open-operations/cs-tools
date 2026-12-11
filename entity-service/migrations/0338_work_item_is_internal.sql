@@ -20,8 +20,8 @@
 -- migration 0311) is created internal (caseService.CreateCase).
 --
 -- Only TRUE means internal. The column is nullable with no default: every
--- existing row, and any work item this flag does not decide (an internal-only
--- type such as a product discussion, hidden by its type in 100030), is NULL
+-- existing row, and any work item this flag does not decide (for example one
+-- whose type is internal-only and hidden by that type's own rule), is NULL
 -- rather than a FALSE that would contradict it. Read it with IS TRUE /
 -- IS NOT TRUE (or COALESCE), never NOT is_internal, which is NULL for those
 -- rows. Adding a nullable column is a catalog-only change, with no table rewrite.

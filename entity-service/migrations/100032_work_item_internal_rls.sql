@@ -17,13 +17,13 @@
 -- Hides an internal work item (work_item.is_internal, migration 0338) from
 -- customers and from the customer portal.
 --
--- 1. work_item_internal_hidden is RESTRICTIVE, like work_item_internal_only_types
---    (100030): it is ANDed with the permissive policies, for every command. An
---    internal row (is_internal IS TRUE; NULL is not internal) is visible only
---    to an internal session (app.is_internal) that did not come through the
---    customer portal's backend (app.via_customer_portal, set by the service
---    from SearchScope.ViaCustomerPortal). The portal shows
---    WSO2 staff the customer's view, so staff using it do not see the row either.
+-- 1. work_item_internal_hidden is RESTRICTIVE: it is ANDed with the permissive
+--    policies, for every command. An internal row (is_internal IS TRUE; NULL
+--    is not internal) is visible only to an internal session (app.is_internal)
+--    that did not come through the customer portal's backend
+--    (app.via_customer_portal, set by the service from
+--    SearchScope.ViaCustomerPortal). The portal shows WSO2 staff the
+--    customer's view, so staff using it do not see the row either.
 --    A session that never sets app.via_customer_portal (csm-sync-service, jobs,
 --    migrations) is not a customer-portal one.
 --
