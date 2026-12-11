@@ -279,6 +279,9 @@ describe("IncidentsTab — customise columns", () => {
       .findIndex((h) => h.textContent === "Service");
     expect(cells("INC0000001")[column]).toHaveTextContent("Choreo");
     expect(cells("INC0000002")[column]).toHaveTextContent("—");
+    // A long name is capped on the cell itself and readable in full on hover.
+    expect(cells("INC0000001")[column]).toHaveStyle({ maxWidth: "260px" });
+    expect(within(cells("INC0000001")[column]).getByText("Choreo")).toHaveAttribute("title", "Choreo");
   });
 
   it("never lets the last column be unchecked", () => {
