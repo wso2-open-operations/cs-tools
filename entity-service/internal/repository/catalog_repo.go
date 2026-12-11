@@ -96,7 +96,9 @@ func NewCatalogRepository(db *Scoped) CatalogRepository {
 // portal backend opens such projects and products), so for staff every other
 // item is offered only where the project's own type allows a service request
 // on the product: srAccessForProject's rule plus project_type.sr_product_categories.
-// Customers ($2 false) get the routing rules alone, as before.
+// A project with no type is not restricted, as at create
+// (validateDeployedProductCategoryForType). Customers ($2 false) get the
+// routing rules alone, as before.
 //
 // A csm_only item matches a rule's product_unit only when the product's unit is
 // known and equal, not when it is unknown: it is raised on a customer's behalf
@@ -110,12 +112,12 @@ const availableCatalogItemsCTE = `
 		       COALESCE(p.unit::TEXT, CASE WHEN p.category = 'SERVICE' THEN
 		                                   CASE p.name WHEN 'WSO2 Developer Platform' THEN 'CHOREO' END END) AS staff_only_unit,
 		       d.product_category::TEXT AS classification,
-		       COALESCE(
+		       (pt.id IS NULL OR COALESCE(
 		         CASE WHEN pt.name = '` + cloudSupportProjectTypeName + `' THEN pr.is_pdp_subscription
 		              ELSE pt.has_service_request_write_access END
 		         AND (COALESCE(cardinality(pt.sr_product_categories), 0) = 0
 		              OR d.product_category = ANY(pt.sr_product_categories)),
-		         FALSE) AS type_allows_sr
+		         FALSE)) AS type_allows_sr
 		FROM deployed_product d
 		LEFT JOIN product p ON p.id = d.product_id
 		LEFT JOIN deployment dep ON dep.id = d.deployment_id

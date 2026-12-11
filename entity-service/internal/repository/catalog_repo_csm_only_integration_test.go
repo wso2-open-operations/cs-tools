@@ -183,6 +183,22 @@ func TestCatalogRepository_CSMOnly(t *testing.T) {
 		}
 	})
 
+	t.Run("staff see both items when the project has no type, as at create", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `UPDATE project SET project_type_id = NULL WHERE id = $1`, csmOnlyProjectID); err != nil {
+			t.Fatalf("clear project type: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(ctx, `UPDATE project SET project_type_id = $2 WHERE id = $1`, csmOnlyProjectID, csmOnlyProjectTypeID)
+		})
+		catalogs, _, err := repo.SearchCatalogs(ctx, csmOnlyDeployedID, true, page)
+		if err != nil {
+			t.Fatalf("SearchCatalogs: %v", err)
+		}
+		if items := catalogItemsByCategory(catalogs)[csmOnlySharedCatID]; len(items) != 2 {
+			t.Fatalf("shared category items = %v, want both", items)
+		}
+	})
+
 	t.Run("questions of a staff-only item", func(t *testing.T) {
 		if _, err := repo.GetCatalogItemVariables(ctx, csmOnlySharedCatID, csmOnlyStaffItemID, true); err != nil {
 			t.Fatalf("staff: GetCatalogItemVariables: %v", err)
