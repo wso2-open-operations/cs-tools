@@ -116,6 +116,31 @@ func TestActiveOpportunities_AsksForActiveOnly(t *testing.T) {
 	}
 }
 
+func TestActiveOpportunities_RefusesAnAnswerThatIsNotAListOfRecords(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"null", `null`},
+		{"a null record", `[null]`},
+		{"a record with no id", `[{"customerId":"001A"}]`},
+		{"a record of another account", `[{"id":"006A","customerId":"001B"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := orgTestClient(t, "/opportunities/search", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			})
+			if got, err := c.ActiveOpportunities(context.Background(), "001A", 10); err == nil {
+				t.Fatalf("got %+v, want an error", got)
+			}
+		})
+	}
+	t.Run("an empty list is an answer", func(t *testing.T) {
+		c := orgTestClient(t, "/opportunities/search", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`[]`)) })
+		got, err := c.ActiveOpportunities(context.Background(), "001A", 10)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("got %+v, %v; want no records and no error", got, err)
+		}
+	})
+}
+
 func TestLinkOrganization(t *testing.T) {
 	in := LinkOrganizationInput{OrganizationID: "O1", Handle: "acme", Region: "eu", CustomerID: "001A"}
 	t.Run("sends the body and the correlation id", func(t *testing.T) {
@@ -148,6 +173,30 @@ func TestLinkOrganization(t *testing.T) {
 		got, err := c.LinkOrganization(context.Background(), in, "WCR0000007")
 		if err != nil || got.ID != "a0X1" {
 			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+	t.Run("a success with no record is an error, so the link stays retryable", func(t *testing.T) {
+		for _, body := range []string{`null`, `{}`} {
+			c := orgTestClient(t, "/organizations/o1/link", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+			if got, err := c.LinkOrganization(context.Background(), in, ""); err == nil {
+				t.Fatalf("body %s: got %+v, want an error", body, got)
+			}
+		}
+	})
+	t.Run("a 401 refreshes the token even when its body is cut short", func(t *testing.T) {
+		calls := 0
+		c := orgTestClient(t, "/organizations/o1/link", func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			if calls == 1 {
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte("short"))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "a0X1"})
+		})
+		if got, err := c.LinkOrganization(context.Background(), in, ""); err != nil || got.ID != "a0X1" || calls != 2 {
+			t.Fatalf("got %+v, %v after %d calls; want a retry that succeeds", got, err, calls)
 		}
 	})
 	t.Run("a refusal carries its code", func(t *testing.T) {

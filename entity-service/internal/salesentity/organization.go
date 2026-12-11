@@ -151,7 +151,22 @@ func (c *Client) FindCustomer(ctx context.Context, id string) (Customer, bool, e
 // with allocations ready).
 func (c *Client) ActiveOpportunities(ctx context.Context, accountID string, limit int) ([]Opportunity, error) {
 	active := true
-	return c.SearchOpportunities(ctx, SearchFilter{CustomerID: accountID, IsOnlyActiveOpportunities: &active, Limit: limit})
+	rows, err := c.SearchOpportunities(ctx, SearchFilter{CustomerID: accountID, IsOnlyActiveOpportunities: &active, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	// This answer is proof of a subscription (and of where an org may be moved from), so a body that is not an array
+	// (`null`), or holds a record with no id or one of another account (`[null]` decodes to a zero record), is an
+	// error, never "there are active opportunities"; `[]` is a valid answer.
+	if rows == nil {
+		return nil, &apierror.DownstreamError{Msg: "salesentity: the active opportunities answer is not a list"}
+	}
+	for _, o := range rows {
+		if o.ID == "" || (o.CustomerID != "" && !salesforceIDEqual(o.CustomerID, accountID)) {
+			return nil, &apierror.DownstreamError{Msg: "salesentity: the active opportunities answer holds an invalid record"}
+		}
+	}
+	return rows, nil
 }
 
 // LinkOrganization creates or updates the org's Organization__c record under
@@ -199,6 +214,10 @@ func (c *Client) linkOrganization(ctx context.Context, in LinkOrganizationInput,
 	}
 	defer resp.Body.Close()
 
+	// A 401 is decided before the body is read: a body cut short must not hide the token refresh.
+	if resp.StatusCode == http.StatusUnauthorized {
+		return Organization{}, errCustomerUnauthorized
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return Organization{}, fmt.Errorf("salesentity: read organization link response: %w", err)
@@ -209,9 +228,11 @@ func (c *Client) linkOrganization(ctx context.Context, in LinkOrganizationInput,
 		if err := json.Unmarshal(raw, &org); err != nil {
 			return Organization{}, fmt.Errorf("salesentity: parse organization link response: %w", err)
 		}
+		// `null` and `{}` decode without error; a link nobody confirmed with a record must stay retryable.
+		if org.ID == "" {
+			return Organization{}, &apierror.DownstreamError{Msg: "salesentity: the organization link answer holds no record"}
+		}
 		return org, nil
-	case resp.StatusCode == http.StatusUnauthorized:
-		return Organization{}, errCustomerUnauthorized
 	case resp.StatusCode >= 500:
 		return Organization{}, &apierror.ServiceUnavailableError{Msg: fmt.Sprintf("salesentity: organization link returned %d", resp.StatusCode)}
 	default:

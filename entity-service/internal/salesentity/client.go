@@ -538,7 +538,8 @@ const salesforceIDSuffixAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
 
 // canonicalSalesforceID returns a Salesforce Id's 15 characters in the case its record has: a 15-character Id as it
 // is, an 18-character Id with the case of its letters restored from its last 3 characters. ok is false for anything
-// else (another length, or a last 3 characters outside the suffix alphabet).
+// else (another length, a last 3 characters outside the suffix alphabet, or a suffix that marks a digit as upper
+// case, which no real Id has).
 func canonicalSalesforceID(id string) (string, bool) {
 	switch len(id) {
 	case 15:
@@ -556,6 +557,9 @@ func canonicalSalesforceID(id string) (string, bool) {
 		for i := 0; i < 5; i++ {
 			c := out[chunk*5+i]
 			if bits&(1<<i) != 0 {
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+					return "", false
+				}
 				out[chunk*5+i] = upperASCII(c)
 			} else if c >= 'A' && c <= 'Z' {
 				out[chunk*5+i] = c + ('a' - 'A')

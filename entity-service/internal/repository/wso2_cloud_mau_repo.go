@@ -18,6 +18,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -30,8 +31,9 @@ import (
 // WSO2CloudMAURepository stores WSO2 Cloud orgs' monthly active users (migration 0323).
 type WSO2CloudMAURepository interface {
 	// Record upserts the counts for month (the first day of the month, UTC) and records the month as computed at
-	// computedAt, in one transaction. Org ids must already be lower-cased.
-	Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) error
+	// computedAt, in one transaction, and returns how many counts it wrote. A batch computed before the month's latest
+	// computation writes nothing and returns 0. Org ids must already be lower-cased.
+	Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) (int, error)
 	// OrgMonths returns the org's count for each of the latest `months` computed months, newest first; 0 for a
 	// computed month with no row for the org.
 	OrgMonths(ctx context.Context, orgID string, months int) ([]domain.WSO2CloudOrgMAUMonth, error)
@@ -46,13 +48,31 @@ func NewWSO2CloudMAURepository(db *pgxpool.Pool) WSO2CloudMAURepository {
 	return &wso2CloudMAURepository{db: db}
 }
 
-func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) error {
+func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) (int, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("record wso2 cloud mau: begin: %w", err)
+		return 0, fmt.Errorf("record wso2 cloud mau: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Claim the month first. A batch older than the month's latest computation changes nothing: a newer computation
+	// may have left an org out (it had no activity), and an older batch that still lists it must not bring its count
+	// back. Batches of one computation share their computedAt, so they all pass. The conflicting row is locked until
+	// the commit, so concurrent batches of one month are serialized.
+	var claimed time.Time
+	err = tx.QueryRow(ctx, `
+		INSERT INTO wso2_cloud_mau_month (month, computed_at) VALUES ($1::date, $2::timestamptz)
+		ON CONFLICT (month) DO UPDATE SET computed_at = EXCLUDED.computed_at
+		 WHERE wso2_cloud_mau_month.computed_at <= EXCLUDED.computed_at
+		RETURNING computed_at`, month, computedAt).Scan(&claimed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("record wso2 cloud mau: record month: %w", err)
+	}
+
+	written := 0
 	if len(items) > 0 {
 		ids := make([]string, len(items))
 		counts := make([]int32, len(items))
@@ -60,29 +80,24 @@ func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, co
 			ids[i] = it.OrgID
 			counts[i] = int32(it.ActiveUsers) // #nosec G115 -- the service caps a count well below MaxInt32
 		}
-		// A later computation of the same month replaces the count; an older one (a slow run finishing after a newer
-		// one) never overwrites it.
-		if _, err := tx.Exec(ctx, `
+		// The same rule per org: a later computation of the month replaces the count, an older one never does.
+		tag, err := tx.Exec(ctx, `
 			INSERT INTO wso2_cloud_org_mau (org_id, month, active_users, computed_at)
 			SELECT u.org_id, $1::date, u.active_users, $2::timestamptz
 			FROM UNNEST($3::text[], $4::int[]) AS u(org_id, active_users)
 			ON CONFLICT (org_id, month) DO UPDATE
 			   SET active_users = EXCLUDED.active_users, computed_at = EXCLUDED.computed_at
 			 WHERE wso2_cloud_org_mau.computed_at <= EXCLUDED.computed_at`,
-			month, computedAt, ids, counts); err != nil {
-			return fmt.Errorf("record wso2 cloud mau: upsert counts: %w", err)
+			month, computedAt, ids, counts)
+		if err != nil {
+			return 0, fmt.Errorf("record wso2 cloud mau: upsert counts: %w", err)
 		}
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO wso2_cloud_mau_month (month, computed_at) VALUES ($1::date, $2::timestamptz)
-		ON CONFLICT (month) DO UPDATE SET computed_at = GREATEST(wso2_cloud_mau_month.computed_at, EXCLUDED.computed_at)`,
-		month, computedAt); err != nil {
-		return fmt.Errorf("record wso2 cloud mau: record month: %w", err)
+		written = int(tag.RowsAffected())
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("record wso2 cloud mau: commit: %w", err)
+		return 0, fmt.Errorf("record wso2 cloud mau: commit: %w", err)
 	}
-	return nil
+	return written, nil
 }
 
 func (r *wso2CloudMAURepository) OrgMonths(ctx context.Context, orgID string, months int) ([]domain.WSO2CloudOrgMAUMonth, error) {

@@ -54,7 +54,10 @@ func TestWSO2CloudRequestService_WritesOnlyThroughTheCSMBackend(t *testing.T) {
 			_, err := s.SetBillingAccount(other, testWCRID, domain.SetWSO2CloudBillingAccountRequest{BillingAccountID: "ba-1"})
 			return err
 		},
-		"salesforce link": func(s WSO2CloudRequestService) error { _, err := s.LinkSalesforce(other, testWCRID, "acme"); return err },
+		"salesforce link": func(s WSO2CloudRequestService) error {
+			_, err := s.LinkSalesforce(other, testWCRID, "acme")
+			return err
+		},
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) {
@@ -137,12 +140,17 @@ func TestWSO2CloudRequestService_Claim(t *testing.T) {
 		}
 	})
 	t.Run("an allowance ending today can still be claimed", func(t *testing.T) {
+		// A fixed clock, so the test cannot straddle UTC midnight.
+		now := time.Date(2026, 12, 3, 23, 59, 0, 0, time.UTC)
 		stored := pendingWCR()
 		stored.Type = domain.WSO2CloudRequestRaiseAICreditLimit
-		stored.CreditLimitExpiresOn = strp(time.Now().UTC().Format(time.DateOnly))
-		repo := &fakeWCRRepo{stored: stored}
-		if _, err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).Claim(wcrUserCtx("approver@wso2.com"), testWCRID); err != nil {
-			t.Fatal(err)
+		stored.CreditLimitExpiresOn = strp("2026-12-03")
+		if err := checkWSO2CloudDatesStillAhead(*stored, now); err != nil {
+			t.Fatalf("ending today: %v", err)
+		}
+		stored.CreditLimitExpiresOn = strp("2026-12-02")
+		if err := checkWSO2CloudDatesStillAhead(*stored, now); err == nil {
+			t.Fatal("an allowance that ended yesterday must be refused")
 		}
 	})
 	t.Run("release drops the caller's claim", func(t *testing.T) {
@@ -228,11 +236,37 @@ func TestWSO2CloudRequestService_LinkSalesforceEdges(t *testing.T) {
 	t.Run("the link call leaves time to record its outcome", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		if d := linkTimeout(ctx); d > 3*time.Second+100*time.Millisecond {
-			t.Fatalf("link timeout %v leaves too little of an 8s deadline", d)
+		if d, ok := linkTimeout(ctx); !ok || d > 3*time.Second+100*time.Millisecond {
+			t.Fatalf("link timeout %v (%v) leaves too little of an 8s deadline", d, ok)
 		}
-		if d := linkTimeout(context.Background()); d != wso2CloudLinkTimeout {
+		if d, ok := linkTimeout(context.Background()); !ok || d != wso2CloudLinkTimeout {
 			t.Fatalf("no deadline: %v", d)
+		}
+	})
+	t.Run("a short budget is not raised", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5500*time.Millisecond)
+		defer cancel()
+		if d, ok := linkTimeout(ctx); !ok || d > 600*time.Millisecond {
+			t.Fatalf("with 5.5s left the link may take about 0.5s, got %v (%v)", d, ok)
+		}
+	})
+	t.Run("with no budget left the link is skipped and recorded as failed", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(wcrUserCtx("approver@wso2.com"), 4*time.Second)
+		defer cancel()
+		if _, ok := linkTimeout(ctx); ok {
+			t.Fatal("4s left is less than the time reserved to record the outcome")
+		}
+		repo := &fakeWCRRepo{stored: storedCustomerUpgrade()}
+		sf := subscribedSF()
+		if _, err := NewWSO2CloudRequestService(repo, internalAccess{}, sf, testWCRCSMClient).LinkSalesforce(ctx, testWCRID, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(sf.links) != 0 {
+			t.Fatal("Salesforce must not be called with no time left")
+		}
+		if len(repo.linkArgs) != 1 || repo.linkArgs[0].status != domain.WSO2CloudSalesforceFailed ||
+			!strings.Contains(*repo.linkArgs[0].linkError, "no time left") {
+			t.Fatalf("recorded %+v", repo.linkArgs)
 		}
 	})
 }

@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -295,6 +296,15 @@ func TestWSO2CloudRequestService_SalesforceAccount(t *testing.T) {
 	if err != nil || got.Projects[0].Organization == nil || got.Projects[0].Organization.OrganizationID != "aaaaaaaa-2222-4333-8444-555555555555" ||
 		*got.Projects[0].Organization.Handle != "acme-prod" {
 		t.Fatalf("linked project: %+v, %v", got.Projects, err)
+	}
+	// A full page of org records may hide the org linked to a project, so no project is offered as free.
+	full := subscribedSF()
+	for i := 0; i < wso2CloudAccountProjectLimit; i++ {
+		full.accountOrgs = append(full.accountOrgs, salesentity.Organization{ID: fmt.Sprintf("a0X%d", i)})
+	}
+	var ce *apierror.ConflictError
+	if _, err := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, full, testWCRCSMClient).SalesforceAccount(wcrUserCtx("e@wso2.com"), testSFAccount18); !errors.As(err, &ce) {
+		t.Fatalf("a full page of org records: got %v, want a ConflictError", err)
 	}
 	none := NewWSO2CloudRequestService(&fakeWCRRepo{}, internalAccess{}, &fakeWCRSalesforce{}, testWCRCSMClient)
 	var nf *apierror.NotFoundError

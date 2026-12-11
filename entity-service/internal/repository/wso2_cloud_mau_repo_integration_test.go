@@ -81,6 +81,15 @@ func TestWSO2CloudMAURepository(t *testing.T) {
 	dec := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	at := func(m time.Time, day int) time.Time { return m.AddDate(0, 0, day-1).Add(2 * time.Hour) }
 
+	record := func(ctx context.Context, month, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) int {
+		t.Helper()
+		n, err := repo.Record(ctx, month, computedAt, items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
 	// October: acme active. November: only another org, so acme's November reads 0. December: acme again.
 	must := func(err error) {
 		t.Helper()
@@ -88,13 +97,23 @@ func TestWSO2CloudMAURepository(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(repo.Record(ctx, oct, at(oct, 31), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 7}}))
-	must(repo.Record(ctx, nov, at(nov, 30), []domain.WSO2CloudOrgMAUCount{{OrgID: "globex", ActiveUsers: 3}}))
-	must(repo.Record(ctx, dec, at(dec, 5), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 4}}))
+	record(ctx, oct, at(oct, 31), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 7}})
+	record(ctx, nov, at(nov, 30), []domain.WSO2CloudOrgMAUCount{{OrgID: "globex", ActiveUsers: 3}})
+	record(ctx, dec, at(dec, 5), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 4}})
 
 	// A later run of December grows the count; an older run finishing late never lowers it.
-	must(repo.Record(ctx, dec, at(dec, 8), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 9}}))
-	must(repo.Record(ctx, dec, at(dec, 6), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 5}}))
+	record(ctx, dec, at(dec, 8), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 9}})
+	record(ctx, dec, at(dec, 6), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 5}})
+
+	// A batch older than the month's latest computation writes nothing, even for an org the newer one left out:
+	// November was computed on the 30th with only globex, so acme's November must stay 0 when a batch from the 20th
+	// lists acme. A batch of the same computation (same computedAt) still writes.
+	if n := record(ctx, nov, at(nov, 20), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 5}}); n != 0 {
+		t.Fatalf("stale batch wrote %d counts, want 0", n)
+	}
+	if n := record(ctx, nov, at(nov, 30), []domain.WSO2CloudOrgMAUCount{{OrgID: "initech", ActiveUsers: 2}}); n != 1 {
+		t.Fatalf("second batch of the same computation wrote %d counts, want 1", n)
+	}
 
 	got, err := repo.OrgMonths(ctx, "acme", 12)
 	must(err)

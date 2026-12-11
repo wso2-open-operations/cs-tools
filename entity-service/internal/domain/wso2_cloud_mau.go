@@ -34,17 +34,27 @@ type RecordWSO2CloudMAURequest struct {
 	// Month is YYYY-MM.
 	Month string `json:"month"`
 	// ComputedAt is when the counts were read from Moesif.
-	ComputedAt time.Time               `json:"computedAt"`
-	Items      []WSO2CloudOrgMAUCount `json:"items"`
+	ComputedAt time.Time `json:"computedAt"`
+	// Items is required: an empty list is a computed month in which no org had activity, a missing or null one is
+	// refused.
+	Items []WSO2CloudOrgMAUItem `json:"items"`
 }
 
-// WSO2CloudOrgMAUCount is one org's count for the month.
-type WSO2CloudOrgMAUCount struct {
+// WSO2CloudOrgMAUItem is one org's count as the request carries it. ActiveUsers is a pointer so a missing or null
+// count is refused rather than read as 0 (an explicit 0 is valid).
+type WSO2CloudOrgMAUItem struct {
 	OrgID       string `json:"orgId"`
-	ActiveUsers int    `json:"activeUsers"`
+	ActiveUsers *int   `json:"activeUsers"`
 }
 
-// RecordWSO2CloudMAUResponse says how many rows a batch wrote.
+// WSO2CloudOrgMAUCount is one org's validated count, as the repository stores it.
+type WSO2CloudOrgMAUCount struct {
+	OrgID       string
+	ActiveUsers int
+}
+
+// RecordWSO2CloudMAUResponse says how many org counts a batch wrote: a batch older than the month's latest
+// computation writes none.
 type RecordWSO2CloudMAUResponse struct {
 	Month    string `json:"month"`
 	Recorded int    `json:"recorded"`

@@ -68,6 +68,10 @@ func (s *wso2CloudMAUService) Record(ctx context.Context, req domain.RecordWSO2C
 	if req.ComputedAt.Before(month) {
 		return domain.RecordWSO2CloudMAUResponse{}, &apierror.ValidationError{Msg: "computedAt must not be before the month starts"}
 	}
+	if req.Items == nil {
+		return domain.RecordWSO2CloudMAUResponse{}, &apierror.ValidationError{
+			Msg: "items is required (an empty list records a month with no activity)"}
+	}
 	if len(req.Items) > domain.WSO2CloudMAUMaxItems {
 		return domain.RecordWSO2CloudMAUResponse{}, &apierror.ValidationError{
 			Msg: fmt.Sprintf("items: at most %d per request", domain.WSO2CloudMAUMaxItems)}
@@ -85,16 +89,21 @@ func (s *wso2CloudMAUService) Record(ctx context.Context, req domain.RecordWSO2C
 				Msg: fmt.Sprintf("items[%d].orgId appears more than once", i)}
 		}
 		seen[id] = true
-		if it.ActiveUsers < 0 || it.ActiveUsers > maxWSO2CloudMAUCount {
+		if it.ActiveUsers == nil {
+			return domain.RecordWSO2CloudMAUResponse{}, &apierror.ValidationError{
+				Msg: fmt.Sprintf("items[%d].activeUsers is required", i)}
+		}
+		if *it.ActiveUsers < 0 || *it.ActiveUsers > maxWSO2CloudMAUCount {
 			return domain.RecordWSO2CloudMAUResponse{}, &apierror.ValidationError{
 				Msg: fmt.Sprintf("items[%d].activeUsers must be between 0 and %d", i, maxWSO2CloudMAUCount)}
 		}
-		items = append(items, domain.WSO2CloudOrgMAUCount{OrgID: id, ActiveUsers: it.ActiveUsers})
+		items = append(items, domain.WSO2CloudOrgMAUCount{OrgID: id, ActiveUsers: *it.ActiveUsers})
 	}
-	if err := s.repo.Record(ctx, month, req.ComputedAt.UTC(), items); err != nil {
+	written, err := s.repo.Record(ctx, month, req.ComputedAt.UTC(), items)
+	if err != nil {
 		return domain.RecordWSO2CloudMAUResponse{}, err
 	}
-	return domain.RecordWSO2CloudMAUResponse{Month: month.Format("2006-01"), Recorded: len(items)}, nil
+	return domain.RecordWSO2CloudMAUResponse{Month: month.Format("2006-01"), Recorded: written}, nil
 }
 
 func (s *wso2CloudMAUService) OrgMonths(ctx context.Context, orgID, monthsParam string) (domain.WSO2CloudOrgMAUResponse, error) {

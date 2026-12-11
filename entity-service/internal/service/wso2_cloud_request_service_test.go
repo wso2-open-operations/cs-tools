@@ -459,3 +459,52 @@ func TestWSO2CloudRequestService_CreateCreditLimit(t *testing.T) {
 		t.Fatalf("stored %+v", got)
 	}
 }
+
+func TestWSO2CloudRequestService_OrganizationTargetsAreStoredLowerCase(t *testing.T) {
+	upper := strings.ToUpper(testCloudOrgID)
+	repo := &fakeWCRRepo{}
+	svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
+	if _, err := svc.Create(wcrUserCtx("engineer@wso2.com"), withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.TargetID = " " + upper + " " })); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.created[0].TargetID; got != testCloudOrgID {
+		t.Fatalf("stored target %q, want the organization's UUID lower-cased", got)
+	}
+	for _, typ := range []domain.WSO2CloudRequestType{
+		domain.WSO2CloudRequestDeleteOrganization, domain.WSO2CloudRequestUpgradeOrganization, domain.WSO2CloudRequestRaiseAICreditLimit,
+	} {
+		if got := canonicalWSO2CloudTarget(typ, upper); got != testCloudOrgID {
+			t.Fatalf("%s: %q, want it lower-cased", typ, got)
+		}
+	}
+	if got := canonicalWSO2CloudTarget(domain.WSO2CloudRequestLockUser, "User-ABC"); got != "User-ABC" {
+		t.Fatalf("a user's id is opaque and keeps its case: %q", got)
+	}
+}
+
+func TestWSO2CloudRequestService_SearchLowerCasesAnOrganizationTargetFilter(t *testing.T) {
+	upper := strings.ToUpper(testCloudOrgID)
+	for _, tc := range []struct {
+		name  string
+		types []domain.WSO2CloudRequestType
+		want  string
+	}{
+		{"organization types", []domain.WSO2CloudRequestType{domain.WSO2CloudRequestUpgradeOrganization}, testCloudOrgID},
+		{"user types keep the case", []domain.WSO2CloudRequestType{domain.WSO2CloudRequestLockUser}, upper},
+		{"mixed types keep the case", []domain.WSO2CloudRequestType{domain.WSO2CloudRequestLockUser, domain.WSO2CloudRequestUpgradeOrganization}, upper},
+		{"no types keep the case", nil, upper},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeWCRRepo{}
+			svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
+			if _, err := svc.Search(wcrUserCtx("e@wso2.com"), domain.SearchWSO2CloudRequestsRequest{
+				Filters: domain.SearchWSO2CloudRequestsFilters{TargetID: strp(upper), Types: tc.types},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := *repo.searched.Filters.TargetID; got != tc.want {
+				t.Fatalf("filter = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

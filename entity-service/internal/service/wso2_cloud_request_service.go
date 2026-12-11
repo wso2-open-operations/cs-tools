@@ -182,6 +182,11 @@ func (s *wso2CloudRequestService) Search(ctx context.Context, req domain.SearchW
 		}
 	}
 	req.Filters.TargetID = trimmedOrNil(req.Filters.TargetID)
+	if req.Filters.TargetID != nil && len(req.Filters.Types) > 0 && slices.ContainsFunc(req.Filters.Types, isWSO2CloudOrgRequest) &&
+		!slices.ContainsFunc(req.Filters.Types, func(t domain.WSO2CloudRequestType) bool { return !isWSO2CloudOrgRequest(t) }) {
+		lower := strings.ToLower(*req.Filters.TargetID)
+		req.Filters.TargetID = &lower
+	}
 	req.Filters.RequestedBy = trimmedOrNil(req.Filters.RequestedBy)
 	if err := rejectNUL("targetId", req.Filters.TargetID); err != nil {
 		return domain.SearchWSO2CloudRequestsResponse{}, err
@@ -310,6 +315,25 @@ func (s *wso2CloudRequestService) Claim(ctx context.Context, id string) (domain.
 		return domain.WSO2CloudRequest{}, s.notActionableNow(ctx, id, "claimed")
 	}
 	return *claimed, nil
+}
+
+// isWSO2CloudOrgRequest says whether a request type targets an organization (a UUID), as opposed to a user.
+func isWSO2CloudOrgRequest(t domain.WSO2CloudRequestType) bool {
+	switch t {
+	case domain.WSO2CloudRequestUpgradeOrganization, domain.WSO2CloudRequestDeleteOrganization, domain.WSO2CloudRequestRaiseAICreditLimit:
+		return true
+	}
+	return false
+}
+
+// canonicalWSO2CloudTarget returns the target id as it is stored: an organization's UUID in lower case, so the
+// same organization in another case is the same target (one pending request per type and target, and the Salesforce
+// link, compare it case-insensitively). A user's id is opaque and kept as it came.
+func canonicalWSO2CloudTarget(t domain.WSO2CloudRequestType, target string) string {
+	if isWSO2CloudOrgRequest(t) {
+		return strings.ToLower(target)
+	}
+	return target
 }
 
 // checkWSO2CloudDatesStillAhead refuses to apply a request whose dates have passed since it was raised: an upgrade's
@@ -454,7 +478,7 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	}
 	out := domain.CreateWSO2CloudRequestRequest{
 		Type:            req.Type,
-		TargetID:        strings.TrimSpace(req.TargetID),
+		TargetID:        canonicalWSO2CloudTarget(req.Type, strings.TrimSpace(req.TargetID)),
 		Reason:          trimmedOrNil(req.Reason),
 		CustomerConsent: trimmedOrNil(req.CustomerConsent),
 	}

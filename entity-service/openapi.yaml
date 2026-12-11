@@ -17869,7 +17869,7 @@ paths:
       description: >
         Stores a pending request raised from the CSM portal's WSO2 Cloud tab. The requester
         is the caller, read from the x-user-id-token (required). A reason is required for
-        lock_user and disable_user. subscriptionId, planCode, upgradeKind and region (us, eu: the
+        lock_user, disable_user and raise_ai_credit_limit. subscriptionId, planCode, upgradeKind and region (us, eu: the
         WSO2 Cloud region the org is in, whose billing API applies it) are required for
         upgrade_organization, and the upgrade fields are refused for every other type. A customer
         upgrade also needs salesforceAccountId: the Account is read from Salesforce and
@@ -42496,7 +42496,7 @@ components:
         reason:
           type: string
           nullable: true
-          description: The requester's reason; always present for lock_user and disable_user.
+          description: The requester's reason; always present for lock_user, disable_user and raise_ai_credit_limit.
         customerConsent:
           type: string
           nullable: true
@@ -42751,6 +42751,7 @@ components:
                 description: When the count was last read from Moesif.
     WSO2CloudSalesforceAccount:
       type: object
+      nullable: true
       required: [id, name, hasActiveSubscription, activeOpportunities, projects]
       properties:
         id:
@@ -42797,6 +42798,7 @@ components:
               nullable: true
     WSO2CloudSalesforceRecord:
       type: object
+      nullable: true
       required: [id, handle, region, projectId]
       properties:
         id:

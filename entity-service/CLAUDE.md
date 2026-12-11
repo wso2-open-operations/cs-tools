@@ -13800,7 +13800,9 @@ how many different people used the WSO2 Cloud console; `wso2_cloud_mau_month` re
 with no row for a computed month reads 0, and a month never computed is not listed. csm-scheduled-tasks'
 `wso2_cloud_mau` job counts them from Moesif once a day and posts them in batches of at most 500 to
 `POST /wso2-cloud/monthly-active-users` (`serviceOnly`); a later computation replaces a count, an older one finishing
-late never does (`computed_at`). `GET /wso2-cloud/organizations/{orgId}/monthly-active-users?months=12` (`internalOnly`,
+late never does: a batch whose `computedAt` is before the month's latest one writes nothing (`recorded: 0`), and the
+batches of one computation share their `computedAt`, so all of them write. `items` and each `activeUsers` are required (an
+empty `items` is a computed month with no activity; a missing or null one is refused). `GET /wso2-cloud/organizations/{orgId}/monthly-active-users?months=12` (`internalOnly`,
 1 to 24) serves the CSM portal's org page. Counts only: no user id, name or email is stored. **Not audited:** both
 tables are excluded from the audit log (`exclude_from_audit`, called before the tables are created, so the new-table
 warning stays quiet): the rows are counts the job recomputes, not anyone's edits.

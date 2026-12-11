@@ -129,6 +129,8 @@ func TestSalesforceIDEqual(t *testing.T) {
 		{"empty", "", "a0P0000000000ab", false},
 		{"not an Id compares exactly", "short", "SHORT", false},
 		{"bad suffix compares exactly", "a0P0000000000ab!!!", "a0P0000000000ab!!!", true},
+		{"a suffix that marks a digit upper case is not an Id, so it compares exactly", "001000000000001BAA", "001000000000001AAA", false},
+		{"the same impossible suffix still equals itself", "001000000000001BAA", "001000000000001BAA", true},
 	}
 	for _, c := range cases {
 		if got := SalesforceIDEqual(c.a, c.b); got != c.want {

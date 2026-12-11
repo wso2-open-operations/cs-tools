@@ -49,7 +49,8 @@ type WSO2CloudSalesforce interface {
 const wso2CloudActiveOpportunityLimit = 10
 
 // wso2CloudAccountProjectLimit caps an account's projects (and the org records under it) read for a customer
-// upgrade. A customer has a handful; a project past the cap cannot be chosen.
+// upgrade. A customer has a handful; a project past the cap cannot be chosen, and an account whose org records fill
+// the cap is refused, because a project's org may be among those not read.
 const wso2CloudAccountProjectLimit = 100
 
 // wso2CloudRegions are the WSO2 Cloud regions an org can be in: the values of Organization__c's region picklist.
@@ -61,6 +62,9 @@ var salesforceAccountIDRe = regexp.MustCompile(`^001[A-Za-z0-9]{12}(?:[A-Za-z0-9
 // salesforceRecordIDRe is any Salesforce record Id, 15 or 18 characters. A Project__c's key prefix is set per org,
 // so a project Id is only checked for shape; whether it is the account's is asked of Salesforce.
 var salesforceRecordIDRe = regexp.MustCompile(`^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$`)
+
+// wso2CloudNoTimeReason is the failed link's reason when too little of the request's deadline was left to try the link.
+const wso2CloudNoTimeReason = "there was no time left to link the organization in Salesforce before the request's deadline; try the link again"
 
 // wso2CloudNoHandleReason is the failed link's reason when the caller could not read the org's handle from WSO2 Cloud.
 const wso2CloudNoHandleReason = "the organization's handle could not be read from WSO2 Cloud, so it was not linked in Salesforce; try the link again"
@@ -168,6 +172,12 @@ func (s *wso2CloudRequestService) accountProjects(ctx context.Context, sf WSO2Cl
 	orgs, err := sf.AccountOrganizations(ctx, accountID, wso2CloudAccountProjectLimit)
 	if err != nil {
 		return nil, err
+	}
+	// A full page means there may be more records than were read, so a project with no org in it is not proven free:
+	// the project's org could be one of the rows left out. Say so rather than offer a project that may be taken.
+	if len(orgs) >= wso2CloudAccountProjectLimit {
+		return nil, &apierror.ConflictError{
+			Msg: fmt.Sprintf("this Salesforce account has %d or more organization records, too many to tell which of its projects are free; check the project in Salesforce", wso2CloudAccountProjectLimit)}
 	}
 	out := make([]domain.WSO2CloudSalesforceProject, 0, len(projects))
 	for _, p := range projects {
@@ -336,8 +346,12 @@ func (s *wso2CloudRequestService) LinkSalesforce(ctx context.Context, id, handle
 		msg := wso2CloudNoHandleReason
 		status, reason = domain.WSO2CloudSalesforceFailed, &msg
 		slog.WarnContext(ctx, "wso2 cloud request: salesforce link skipped, no org handle", "requestId", r.ID)
+	} else if budget, ok := linkTimeout(ctx); !ok {
+		msg := wso2CloudNoTimeReason
+		status, reason = domain.WSO2CloudSalesforceFailed, &msg
+		slog.WarnContext(ctx, "wso2 cloud request: salesforce link skipped, no time left", "requestId", r.ID)
 	} else {
-		linkCtx, cancelLink := context.WithTimeout(ctx, linkTimeout(ctx))
+		linkCtx, cancelLink := context.WithTimeout(ctx, budget)
 		_, linkErr := sf.LinkOrganization(linkCtx, salesentity.LinkOrganizationInput{
 			OrganizationID: strings.ToLower(r.TargetID),
 			Handle:         handle,
@@ -399,18 +413,16 @@ func (s *wso2CloudRequestService) moveAllowed(ctx context.Context, sf WSO2CloudS
 }
 
 // linkTimeout is how long the link call may take: wso2CloudLinkTimeout, cut so wso2CloudLinkRecordTime of the
-// request's deadline is left to store the outcome.
-func linkTimeout(ctx context.Context) time.Duration {
+// request's deadline is left to store the outcome. false means no time is left for the call: it is skipped and the
+// outcome recorded as a failed link, which can be retried.
+func linkTimeout(ctx context.Context) (time.Duration, bool) {
 	d := wso2CloudLinkTimeout
 	if deadline, ok := ctx.Deadline(); ok {
 		if left := time.Until(deadline) - wso2CloudLinkRecordTime; left < d {
 			d = left
 		}
 	}
-	if d < time.Second {
-		d = time.Second
-	}
-	return d
+	return d, d > 0
 }
 
 // customerUpgrade reads a request that must be a customer upgrade.
@@ -440,7 +452,7 @@ func salesforceLinkFailure(err error) string {
 	case errors.As(err, &refused):
 		switch refused.Code {
 		case "ORG_OTHER_ACCOUNT":
-			return "The organization's Salesforce record is under another account that has an active subscription, so it was not moved. Check which account is right, move the record in Salesforce if needed, then retry."
+			return "The organization's Salesforce record is under another account and was not moved: a record is moved only from an account known to have no active subscription. Check which account is right, move the record in Salesforce if needed, then retry."
 		case "ACCOUNT_NOT_FOUND":
 			return "Salesforce has no account with this request's account id."
 		case "HANDLE_TAKEN":

@@ -36,13 +36,20 @@ type fakeWSO2CloudMAURepo struct {
 	askedOrg      string
 	askedMonths   int
 	months        []domain.WSO2CloudOrgMAUMonth
+	// stale makes Record behave as the repository does for a batch older than the month's latest computation.
+	stale bool
 }
 
-func (f *fakeWSO2CloudMAURepo) Record(_ context.Context, month, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) error {
+func (f *fakeWSO2CloudMAURepo) Record(_ context.Context, month, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) (int, error) {
 	f.recordCalls++
 	f.recordedMonth, f.recordedAt, f.recorded = month, computedAt, items
-	return nil
+	if f.stale {
+		return 0, nil
+	}
+	return len(items), nil
 }
+
+func mauCount(n int) *int { return &n }
 
 func (f *fakeWSO2CloudMAURepo) OrgMonths(_ context.Context, orgID string, months int) ([]domain.WSO2CloudOrgMAUMonth, error) {
 	f.askedOrg, f.askedMonths = orgID, months
@@ -60,9 +67,9 @@ func TestWSO2CloudMAURecord_StoresNormalizedCounts(t *testing.T) {
 	out, err := newMAUService(repo).Record(context.Background(), domain.RecordWSO2CloudMAURequest{
 		Month:      "2026-11",
 		ComputedAt: mauNow.Add(-time.Minute),
-		Items: []domain.WSO2CloudOrgMAUCount{
-			{OrgID: " 0F6C1A52-5B1E-4C39-9A51-2D7E1F3B8A01 ", ActiveUsers: 12},
-			{OrgID: "4b2d9e7c-0a3f-4e11-8c6d-7f5a2b9c1e02", ActiveUsers: 0},
+		Items: []domain.WSO2CloudOrgMAUItem{
+			{OrgID: " 0F6C1A52-5B1E-4C39-9A51-2D7E1F3B8A01 ", ActiveUsers: mauCount(12)},
+			{OrgID: "4b2d9e7c-0a3f-4e11-8c6d-7f5a2b9c1e02", ActiveUsers: mauCount(0)},
 		},
 	})
 	if err != nil {
@@ -82,7 +89,7 @@ func TestWSO2CloudMAURecord_StoresNormalizedCounts(t *testing.T) {
 func TestWSO2CloudMAURecord_EmptyBatchStillRecordsTheMonth(t *testing.T) {
 	repo := &fakeWSO2CloudMAURepo{}
 	if _, err := newMAUService(repo).Record(context.Background(), domain.RecordWSO2CloudMAURequest{
-		Month: "2026-12", ComputedAt: mauNow,
+		Month: "2026-12", ComputedAt: mauNow, Items: []domain.WSO2CloudOrgMAUItem{},
 	}); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
@@ -91,35 +98,50 @@ func TestWSO2CloudMAURecord_EmptyBatchStillRecordsTheMonth(t *testing.T) {
 	}
 }
 
-func TestWSO2CloudMAURecord_Refusals(t *testing.T) {
-	ok := domain.WSO2CloudOrgMAUCount{OrgID: "acme-org", ActiveUsers: 1}
-	tooMany := make([]domain.WSO2CloudOrgMAUCount, domain.WSO2CloudMAUMaxItems+1)
-	for i := range tooMany {
-		tooMany[i] = domain.WSO2CloudOrgMAUCount{OrgID: fmt.Sprintf("org-%d", i)}
+func TestWSO2CloudMAURecord_ReportsWhatTheRepositoryWrote(t *testing.T) {
+	repo := &fakeWSO2CloudMAURepo{stale: true}
+	out, err := newMAUService(repo).Record(context.Background(), domain.RecordWSO2CloudMAURequest{
+		Month: "2026-12", ComputedAt: mauNow,
+		Items: []domain.WSO2CloudOrgMAUItem{{OrgID: "acme", ActiveUsers: mauCount(3)}},
+	})
+	if err != nil || out.Recorded != 0 {
+		t.Fatalf("a batch older than the month's latest computation wrote %+v (err %v), want 0", out, err)
 	}
+}
+
+func TestWSO2CloudMAURecord_Refusals(t *testing.T) {
+	ok := domain.WSO2CloudOrgMAUItem{OrgID: "acme-org", ActiveUsers: mauCount(1)}
+	tooMany := make([]domain.WSO2CloudOrgMAUItem, domain.WSO2CloudMAUMaxItems+1)
+	for i := range tooMany {
+		tooMany[i] = domain.WSO2CloudOrgMAUItem{OrgID: fmt.Sprintf("org-%d", i), ActiveUsers: mauCount(0)}
+	}
+	none := []domain.WSO2CloudOrgMAUItem{}
 	cases := []struct {
 		name string
 		req  domain.RecordWSO2CloudMAURequest
 		want string
 	}{
-		{"bad month", domain.RecordWSO2CloudMAURequest{Month: "2026-13", ComputedAt: mauNow}, "month must be a month"},
-		{"day given", domain.RecordWSO2CloudMAURequest{Month: "2026-11-01", ComputedAt: mauNow}, "month must be a month"},
-		{"future month", domain.RecordWSO2CloudMAURequest{Month: "2027-01", ComputedAt: mauNow}, "after the current month"},
-		{"ancient month", domain.RecordWSO2CloudMAURequest{Month: "1999-12", ComputedAt: mauNow}, "from 2000 on"},
-		{"no computedAt", domain.RecordWSO2CloudMAURequest{Month: "2026-11"}, "computedAt is required"},
-		{"future computedAt", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow.Add(time.Hour)}, "in the future"},
-		{"computedAt before month", domain.RecordWSO2CloudMAURequest{Month: "2026-12", ComputedAt: mauNow.AddDate(0, -1, 0)}, "before the month starts"},
+		{"bad month", domain.RecordWSO2CloudMAURequest{Month: "2026-13", ComputedAt: mauNow, Items: none}, "month must be a month"},
+		{"day given", domain.RecordWSO2CloudMAURequest{Month: "2026-11-01", ComputedAt: mauNow, Items: none}, "month must be a month"},
+		{"future month", domain.RecordWSO2CloudMAURequest{Month: "2027-01", ComputedAt: mauNow, Items: none}, "after the current month"},
+		{"ancient month", domain.RecordWSO2CloudMAURequest{Month: "1999-12", ComputedAt: mauNow, Items: none}, "from 2000 on"},
+		{"no computedAt", domain.RecordWSO2CloudMAURequest{Month: "2026-11", Items: none}, "computedAt is required"},
+		{"future computedAt", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow.Add(time.Hour), Items: none}, "in the future"},
+		{"computedAt before month", domain.RecordWSO2CloudMAURequest{Month: "2026-12", ComputedAt: mauNow.AddDate(0, -1, 0), Items: none}, "before the month starts"},
+		{"missing items", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow}, "items is required"},
+		{"missing activeUsers", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow,
+			Items: []domain.WSO2CloudOrgMAUItem{{OrgID: "acme"}}}, "items[0].activeUsers is required"},
 		{"too many items", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow, Items: tooMany}, "at most 500"},
 		{"empty org id", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow,
-			Items: []domain.WSO2CloudOrgMAUCount{{OrgID: " "}}}, "items[0].orgId must be an organization id"},
+			Items: []domain.WSO2CloudOrgMAUItem{{OrgID: " ", ActiveUsers: mauCount(0)}}}, "items[0].orgId must be an organization id"},
 		{"odd org id", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow,
-			Items: []domain.WSO2CloudOrgMAUCount{ok, {OrgID: "acme/../x"}}}, "items[1].orgId must be an organization id"},
+			Items: []domain.WSO2CloudOrgMAUItem{ok, {OrgID: "acme/../x", ActiveUsers: mauCount(0)}}}, "items[1].orgId must be an organization id"},
 		{"duplicate org id", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow,
-			Items: []domain.WSO2CloudOrgMAUCount{ok, {OrgID: "ACME-ORG"}}}, "items[1].orgId appears more than once"},
+			Items: []domain.WSO2CloudOrgMAUItem{ok, {OrgID: "ACME-ORG", ActiveUsers: mauCount(0)}}}, "items[1].orgId appears more than once"},
 		{"negative count", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow,
-			Items: []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: -1}}}, "between 0 and"},
+			Items: []domain.WSO2CloudOrgMAUItem{{OrgID: "acme", ActiveUsers: mauCount(-1)}}}, "between 0 and"},
 		{"huge count", domain.RecordWSO2CloudMAURequest{Month: "2026-11", ComputedAt: mauNow,
-			Items: []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: maxWSO2CloudMAUCount + 1}}}, "between 0 and"},
+			Items: []domain.WSO2CloudOrgMAUItem{{OrgID: "acme", ActiveUsers: mauCount(maxWSO2CloudMAUCount + 1)}}}, "between 0 and"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
