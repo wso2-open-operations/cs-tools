@@ -55,8 +55,8 @@ interface ResolutionDialogProps {
     closeNotes?: string;
   };
   /**
-   * Set when closing a log request (a service request raised from one of
-   * `CSM_PORTAL_LOG_REQUEST_CATALOG_ITEM_IDS`): its logs are deleted from
+   * Set when closing a log request (a service request tagged
+   * `component-log-request`, see `isLogRequest`): its logs are deleted from
    * storage once it closes, so the close dialog warns about that and holds
    * the Close button back until the engineer confirms the logs were
    * retrieved. `purgeGraceHours` is how long after closing the deletion
