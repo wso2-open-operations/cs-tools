@@ -240,6 +240,7 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 | `0300` | `deployed_product`, `deployment`, `deployment_attachment`, `product`, `product_version`, `product_vulnerability`, `project_group`, `project_group_role`, `project_role`, `project_type` |
 | `0301`, `0302` | `case_escalation_notification_list`; `team`, `team_member` |
 | `0303` | `sf_invoice`, `sf_opportunity`, `sf_opportunity_link`, `sf_opportunity_product` (`sync_time_stamp` and `updated_on` left out), `sla_policy`, `plg_note_revision` |
+| `0325` | `wso2_cloud_request` (`apply_claimed_by` and `apply_claimed_until` left out: they only guard a double approval and are set and cleared on every attempt; `reason` and `remark` masked: free text that can hold personal data, which the log cannot erase). Its writes go through a plain pool, so the service names the person with `repository.WithAuditActor` and the repository sets `app.audit_actor` in each write's transaction (`writeAsActor`) |
 
 Other tables are added in their own migration when wanted. The Salesforce ingest writes the `sf_*` tables, so a bulk run pays the audit cost per row, and its rows name the ingest's database role. A column added to an audited table later is recorded with no change. Exclusions, masks and the binary-column rule are fixed by column name at registration: a `bytea` column added later is recorded, and renaming an excluded or masked column starts recording it, so call `register_audit` again after either.
 
@@ -960,6 +961,15 @@ LEFT JOIN salesforce_ingest_state s ON s.entity = 'account' AND s.sf_id = a.sf_i
 WHERE a.sf_id IS NOT NULL AND a.deleted_on IS NULL
   AND (s.updated_on IS NULL OR s.updated_on < '<start>' OR s.status <> 'SUCCEEDED');
 ```
+
+### Matching a Salesforce Id
+
+`salesforceIDEqual` (`internal/salesentity/client.go`, exported as `SalesforceIDEqual`) checks that a Sales Entity
+result is the record asked for. A 15-character Id is case-sensitive (`...ab` and `...AB` are different records); an
+18-character Id is those 15 characters plus 3 that record which of their letters are upper case, so it still names its
+record when its case has been changed. Both are reduced to the record's 15 characters in their real case
+(`canonicalSalesforceID`) and compared exactly; anything else is compared as it is. It used to ignore case throughout.
+A test Id needs a real suffix: `...001AAA` with a letter in its first 15 is not a valid 18-character Id.
 
 ### One row per sf_id
 
@@ -13782,6 +13792,92 @@ and the ServiceNow-backed `SearchCases` call. Default (field absent) is byte-for
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
 clause is untouched. The ServiceNow service cannot ask upstream to omit it, so it drops the value in Go.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
+
+## WSO2 Cloud orgs' monthly active users (migration 0323)
+
+`wso2_cloud_org_mau` holds, per WSO2 Cloud org (Moesif's company id, lower-cased) and month (its first day, UTC),
+how many different people used the WSO2 Cloud console; `wso2_cloud_mau_month` records each month computed, so an org
+with no row for a computed month reads 0, and a month never computed is not listed. csm-scheduled-tasks'
+`wso2_cloud_mau` job counts them from Moesif once a day and posts them in batches of at most 500 to
+`POST /wso2-cloud/monthly-active-users` (`serviceOnly`); a later computation replaces a count, an older one finishing
+late never does: a batch whose `computedAt` is before the month's latest one writes nothing (`recorded: 0`), and the
+batches of one computation share their `computedAt`, so all of them write. `items` and each `activeUsers` are required (an
+empty `items` is a computed month with no activity; a missing or null one is refused). `GET /wso2-cloud/organizations/{orgId}/monthly-active-users?months=12` (`internalOnly`,
+1 to 24) serves the CSM portal's org page. Counts only: no user id, name or email is stored. **Not audited:** both
+tables are excluded from the audit log (`exclude_from_audit`, called before the tables are created, so the new-table
+warning stays quiet): the rows are counts the job recomputes, not anyone's edits.
+
+## WSO2 Cloud requests: the Salesforce side of an upgrade (migration 0312)
+
+**Audited (migration 0325).** Every change to a request, and a cancellation (which deletes the row), is in the
+field-level audit log under the person who made it: each write method of the service passes the caller's email to
+`repository.WithAuditActor`, and the repository's `writeAsActor` sets `app.audit_actor` in the write's own transaction.
+The claim columns are left out, and the two free-text columns (`reason`, the note; `remark`, the approver's comment)
+are masked: logged as changed, by whom and when, with the value `[hidden]`, because free text can hold personal data
+and the audit log cannot be corrected or erased row by row. Both stay on the row (decided requests are never deleted),
+so only a cancelled request's note is lost. A new write must name the person too, or its change is logged under the
+database role.
+
+`wso2_cloud_request` (migration 0311) stores the CSM portal's WSO2 Cloud tab requests; the CSM backend applies an
+approved change in WSO2 Cloud. An `upgrade_organization` request now carries `upgradeKind` (required on create):
+
+- Both kinds name `region` (`us`/`eu`, the Organization__c picklist): WSO2 Cloud runs a billing API per region and
+  the CSM backend applies the upgrade through that one. The database check only forbids it outside upgrades.
+- **`internal`** never touches Salesforce: no account, no check, no link.
+- **`customer`** names `salesforceAccountId` and `salesforceProjectId` too. `Create` reads
+  the Account through Sales Entity and refuses one with no active opportunity (409 `wso2_cloud_no_subscription`;
+  "active" is Sales Entity's `isOnlyActiveOpportunities`); the project must be one of the account's (400) with no
+  other org linked to it (409 `wso2_cloud_project_taken`; read from the org records under the account). Both Ids are
+  stored as Salesforce spells them (18 characters, `sf_account_id`, `sf_project_id`). A customer upgrade raised before
+  projects were recorded has no project and its link names the account only.
+- Upgrades raised before 0312 have a NULL kind and are treated as internal.
+- **No names are stored** (migration 0314 drops `target_label`): WSO2 Cloud's Directory API terms say not to store
+  an org's handle or a user's email, so a request keeps only `targetId` and the CSM portal looks the rest up when it
+  shows the request.
+- An upgrade may name `contractEnd` (`contract_end DATE`, migration 0312, upgrades only): the last day of the
+  customer's contract, after today and at most ten years ahead. The CSM backend sends it to WSO2 Cloud as the
+  upgrade's `contract_end`.
+- **`raise_ai_credit_limit`** (migration 0313) raises an org's monthly allowance of console agent AI credits: it
+  names `region`, `creditLimit` (the full new allowance, 1 to 100,000,000), `creditLimitExpiresOn` (today to a year
+  ahead) and a `reason`, plus, for the approver, the `previousCreditLimit` and `creditPlanCode` the requester saw.
+  Someone else approves it (no customer path); the CSM backend then creates a "replace" entitlement override in
+  WSO2 Cloud's billing. One pending raise per org, like every other type.
+- A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
+  soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
+  stay refused.
+- **Only the CSM backend may decide, claim, apply or cancel** (`requireCSMPortalBackend`: `Resolve`, `Claim`,
+  `ReleaseClaim`, `SetBillingAccount`, `LinkSalesforce`, `Delete` need the caller's client id to be
+  `CSM_PORTAL_BACKEND_CLIENT_ID`, as banners and de-escalation do). The approver role (`wso2_cloud_approver` or
+  admin) and the cancel rule are checked there only; this service has no role list. Unset refuses them all, so set
+  it locally too.
+- **A claim holds a request while its approval is applied** (`apply_claimed_by` / `apply_claimed_until`, migration
+  0311): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
+  included, holds one that has not lapsed), `Resolve` drops it, and while it holds only the holder approving is
+  let through (a rejection is refused for everyone, the holder too),
+  `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied
+  in WSO2 Cloud cannot be rejected or cancelled half-way. A claim is also refused (409) when the request's dates
+  have passed since it was raised (`checkWSO2CloudDatesStillAhead`: contract end no longer after today, AI credit
+  allowance ending before today, UTC), so nothing already over is sent to WSO2 Cloud.
+- **The link call** gets at most 20s and always leaves 5s of the request's deadline; its outcome is stored on a
+  detached context, so a slow Salesforce or a caller that gave up is recorded as a failed link (safe to retry), and
+  a late failure never overwrites a recorded `linked`.
+
+`internal/service/wso2_cloud_request_salesforce.go` holds the rest, all `internalOnly`:
+`GET /wso2-cloud/organizations/{orgId}/salesforce` (the org's record and account), `GET
+/wso2-cloud/salesforce-accounts/{accountId}` (check an id before raising; the account comes with its `projects`, at most
+100, each with the org already linked to it), `GET
+/wso2-cloud-requests/{id}/salesforce-account` (the CSM backend re-checks the subscription before applying an approval)
+and `PUT /wso2-cloud-requests/{id}/salesforce-link` (after approval: Sales Entity's `PUT /organizations/{organizationId}/link` with the
+org's UUID, handle, region, the account and the project, so the org goes under the account and is linked to the project,
+diagram steps ② and ③). The handle comes in the PUT's body (`{"handle"}`), read by the CSM backend from WSO2 Cloud's
+Directory API just before; a blank one records a failed link without calling Salesforce. `allowMove` is sent only when the org's record sits under another account with no active
+subscription (`moveAllowed`: an org is created under a default account while the customer may pay through another);
+a record under an account that has one is left there and the link fails with `ORG_OTHER_ACCOUNT`, as a wrong account id
+is more likely than a default account, and a failed read moves nothing. The link's outcome is stored
+(`sf_link_status` linked/failed, `sf_link_error`), and a refusal or an unreachable Salesforce is a failed link with a
+reason, not an error, so the same PUT retries it. The Sales Entity client is optional (`SALES_ENTITY_*`): without it
+customer upgrades are a 503 and internal ones still work. The link path is built in one function
+(`salesentity.organizationLinkPath`).
 
 ## Product discussions (internal GitHub issues raised from a case)
 

@@ -107,3 +107,34 @@ func TestGetProjectAndLink_EmptyOrMismatchedIs503(t *testing.T) {
 		})
 	}
 }
+
+func TestSalesforceIDEqual(t *testing.T) {
+	// a0P0000000000abEAA is a0P0000000000ab's 18-character form, a0P0000000000AbEAI another record's.
+	cases := []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{"same 15", "a0P0000000000ab", "a0P0000000000ab", true},
+		{"15 vs its 18", "a0P0000000000ab", "a0P0000000000abEAA", true},
+		{"18 vs its 15", "a0P0000000000abEAA", "a0P0000000000ab", true},
+		{"same 18", "a0P0000000000abEAA", "a0P0000000000abEAA", true},
+		{"18 lower-cased is the same record", "a0P0000000000abEAA", "a0p0000000000abeaa", true},
+		{"18 upper-cased is the same record", "a0P0000000000abEAA", "A0P0000000000ABEAA", true},
+		{"15 vs its 18 lower-cased", "a0P0000000000ab", "a0p0000000000abeaa", true},
+		{"15 differing in case", "a0P0000000000ab", "a0P0000000000AB", false},
+		{"15 vs another record's 18", "a0P0000000000ab", "a0P0000000000AbEAI", false},
+		{"two records' 18", "a0P0000000000abEAA", "a0P0000000000AbEAI", false},
+		{"15 differing", "a0P0000000000ab", "a0P0000000000ac", false},
+		{"empty", "", "a0P0000000000ab", false},
+		{"not an Id compares exactly", "short", "SHORT", false},
+		{"bad suffix compares exactly", "a0P0000000000ab!!!", "a0P0000000000ab!!!", true},
+		{"a suffix that marks a digit upper case is not an Id, so it compares exactly", "001000000000001BAA", "001000000000001AAA", false},
+		{"the same impossible suffix still equals itself", "001000000000001BAA", "001000000000001BAA", true},
+	}
+	for _, c := range cases {
+		if got := SalesforceIDEqual(c.a, c.b); got != c.want {
+			t.Errorf("%s: SalesforceIDEqual(%q, %q) = %v, want %v", c.name, c.a, c.b, got, c.want)
+		}
+	}
+}
