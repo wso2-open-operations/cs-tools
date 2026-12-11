@@ -158,7 +158,8 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 	lc := h.logCollection
 	answerByQuestionID := make(map[string]string, len(form.Variables))
 	for _, v := range form.Variables {
-		answerByQuestionID[v.ID] = strings.TrimSpace(v.Value)
+		// The question ids are compared as the lower-case constants above.
+		answerByQuestionID[strings.ToLower(strings.TrimSpace(v.ID))] = strings.TrimSpace(v.Value)
 	}
 
 	var missingQuestions []string

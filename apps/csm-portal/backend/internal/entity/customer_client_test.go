@@ -143,14 +143,14 @@ func TestStartLogCollectionSendsPostWithBody(t *testing.T) {
 		ClientSecret: "test-secret",
 	})
 
-	if err := client.StartLogCollection(context.Background(), "case-1", []byte(reqBody)); err != nil {
+	if err := client.StartLogCollection(context.Background(), "4f0c1f5e-8a3b-4c1d-9e2f-1a2b3c4d5e6f", []byte(reqBody)); err != nil {
 		t.Fatalf("StartLogCollection: %v", err)
 	}
 	if gotMethod != http.MethodPost {
 		t.Errorf("method = %q, want POST", gotMethod)
 	}
-	if gotPath != "/cases/case-1/log-collection" {
-		t.Errorf("path = %q, want /cases/case-1/log-collection", gotPath)
+	if want := "/cases/4f0c1f5e-8a3b-4c1d-9e2f-1a2b3c4d5e6f/log-collection"; gotPath != want {
+		t.Errorf("path = %q, want %s", gotPath, want)
 	}
 	if string(gotBody) != reqBody {
 		t.Errorf("body = %s, want %s", gotBody, reqBody)
