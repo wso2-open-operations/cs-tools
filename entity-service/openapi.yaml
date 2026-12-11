@@ -24731,6 +24731,13 @@ components:
             caller's team registry is keyed by group name: group ids differ between
             environments while the names do not, and a configured team may carry no id at
             all. ServiceNow data source only.
+        userTypes:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            enum: [internal, customer, system]
+          description: Filter by one or more user types. PostgreSQL data source only; refused with a 400 on ServiceNow.
         active:
           type: boolean
           nullable: true

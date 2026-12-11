@@ -117,7 +117,10 @@ type SearchUsersFilters struct {
 	// differ between environments while the names do not, and not every configured team
 	// carries an id at all.
 	GroupNames []string `json:"groupNames"`
-	Active     *bool    `json:"active"`
+	// UserTypes restricts the search to users of these types. Postgres data
+	// source only: the ServiceNow user search refuses it.
+	UserTypes []UserType `json:"userTypes"`
+	Active    *bool      `json:"active"`
 }
 
 // UserSortBy specifies the sort field and direction for a user search.
