@@ -56,3 +56,30 @@ export function summarizeMau(months: CloudOrganizationMauMonth[], now: Date): Ma
     lastMonth: months.find((m) => m.month === previousMonthKey(current)),
   };
 }
+
+/**
+ * Counts last updated longer ago than this are flagged: the job runs nightly, so it has missed at least one run.
+ * Two days, not one, so a run that is only late does not raise a false alarm.
+ */
+export const MAU_STALE_AFTER_HOURS = 48;
+
+export interface MauFreshness {
+  /** The newest `computedAt` of the months: when the job last wrote this organization's counts. */
+  updatedAt: string;
+  /** Whole days since then. */
+  daysAgo: number;
+  /** Older than MAU_STALE_AFTER_HOURS. */
+  stale: boolean;
+}
+
+/** When the counts were last updated and whether that is too long ago; undefined with no valid `computedAt`. */
+export function mauFreshness(months: CloudOrganizationMauMonth[], now: Date): MauFreshness | undefined {
+  let newest: { at: string; ms: number } | undefined;
+  for (const m of months) {
+    const ms = Date.parse(m.computedAt);
+    if (!Number.isNaN(ms) && (!newest || ms > newest.ms)) newest = { at: m.computedAt, ms };
+  }
+  if (!newest) return undefined;
+  const hours = (now.getTime() - newest.ms) / 3_600_000;
+  return { updatedAt: newest.at, daysAgo: Math.max(0, Math.floor(hours / 24)), stale: hours > MAU_STALE_AFTER_HOURS };
+}

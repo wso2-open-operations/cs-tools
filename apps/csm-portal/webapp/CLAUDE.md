@@ -1095,7 +1095,9 @@ sharing by link"); the webapp only shows them.
   through `GET /wso2-cloud/organizations/{id}/monthly-active-users` (`useGetCloudOrganizationMau`). The org page shows
   this month so far and last month in the Subscription card and the last 12 computed months in a table; a computed
   month with no activity is 0, and no computed month reads "No MAU recorded yet." `utils/mau.ts` works in UTC months.
-  The fake backend's `mau` (org id to months, newest first) and `mauFailure` drive the tests.
+  Under the counts, "Updated <date>" is the newest `computedAt`; older than two days (`MAU_STALE_AFTER_HOURS`, the
+  nightly job has missed a run) it turns warning-coloured and says how many days ago (`mauFreshness`), so a stopped
+  job does not pass old numbers off as current. The fake backend's `mau` (org id to months, newest first) and `mauFailure` drive the tests.
 - **Requests are real** (`api/cloudRequestsApi.ts`, stored by entity-service), but only an Enterprise upgrade
   is carried out (through the billing API of the org's region). Lock, unlock, disable, enable and delete
   have nothing to carry them out yet: the backend refuses their approval (the request stays pending), and

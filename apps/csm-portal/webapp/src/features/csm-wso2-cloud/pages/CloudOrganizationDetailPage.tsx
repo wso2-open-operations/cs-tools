@@ -54,7 +54,7 @@ import {
   type NewCloudRequest,
 } from "@features/csm-wso2-cloud/types/wso2Cloud";
 import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
-import { monthLabel, monthName, summarizeMau, utcMonthKey } from "@features/csm-wso2-cloud/utils/mau";
+import { mauFreshness, monthLabel, monthName, summarizeMau, utcMonthKey } from "@features/csm-wso2-cloud/utils/mau";
 
 /** Shown where the Ops portal had a value that WSO2 Cloud's APIs do not give yet. */
 const NOT_AVAILABLE_YET = "Not available from WSO2 Cloud yet";
@@ -139,13 +139,21 @@ function MauSummaryCell({ orgId, now }: { orgId: string; now: Date }): JSX.Eleme
   if (lastMonth) parts.push(`${lastMonth.activeUsers.toLocaleString("en-US")} in ${monthName(lastMonth.month)}`);
   // Neither month counted (the job has not run lately): show the latest month there is.
   if (parts.length === 0) parts.push(`${months[0].activeUsers.toLocaleString("en-US")} in ${monthLabel(months[0].month)}`);
-  const updated = thisMonth ?? lastMonth ?? months[0];
+  const fresh = mauFreshness(months, now);
   return (
     <Box sx={{ display: "flex", flexDirection: "column" }}>
       <Typography variant="body2">{parts.join(", ")}</Typography>
-      <Typography variant="caption" color="text.secondary">
-        Updated {formatDateTime(updated.computedAt)}
-      </Typography>
+      {/* Counted nightly: older than two days means the job has stopped, so say how old they are, in warning colour. */}
+      {fresh &&
+        (fresh.stale ? (
+          <Typography variant="caption" color="warning.main" sx={{ fontWeight: 500 }}>
+            Updated {fresh.daysAgo} days ago ({formatDateTime(fresh.updatedAt)})
+          </Typography>
+        ) : (
+          <Typography variant="caption" color="text.secondary">
+            Updated {formatDateTime(fresh.updatedAt)}
+          </Typography>
+        ))}
     </Box>
   );
 }

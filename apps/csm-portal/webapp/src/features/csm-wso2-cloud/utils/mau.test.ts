@@ -19,6 +19,7 @@ import {
   monthLabel,
   monthName,
   previousMonthKey,
+  mauFreshness,
   summarizeMau,
   utcMonthKey,
 } from "@features/csm-wso2-cloud/utils/mau";
@@ -52,5 +53,23 @@ describe("MAU helpers", () => {
       thisMonth: undefined,
       lastMonth: months[0],
     });
+  });
+
+  it("says how long ago the counts were updated, and flags them after two days", () => {
+    const months = [
+      { month: "2026-12", activeUsers: 4, computedAt: "2026-12-09T02:00:00Z" },
+      { month: "2026-11", activeUsers: 9, computedAt: "2026-12-08T02:00:00Z" },
+    ];
+    expect(mauFreshness(months, new Date("2026-12-10T10:00:00Z"))).toEqual({
+      updatedAt: "2026-12-09T02:00:00Z",
+      daysAgo: 1,
+      stale: false,
+    });
+    // One missed run is still within two days; a second is not.
+    expect(mauFreshness(months, new Date("2026-12-11T02:00:00Z"))?.stale).toBe(false);
+    expect(mauFreshness(months, new Date("2026-12-12T09:00:00Z"))).toMatchObject({ daysAgo: 3, stale: true });
+    // A clock a little behind the job's never reads as negative.
+    expect(mauFreshness(months, new Date("2026-12-09T01:00:00Z"))).toMatchObject({ daysAgo: 0, stale: false });
+    expect(mauFreshness([{ month: "2026-12", activeUsers: 1, computedAt: "bad" }], new Date())).toBeUndefined();
   });
 });

@@ -158,10 +158,12 @@ describe("CloudOrganizationDetailPage: monthly active users", () => {
     fakeCloudBackend.reset();
   });
 
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+
   it("shows this month so far and last month, and the months before", async () => {
     fakeCloudBackend.mau[ORG_ID] = [
-      { month: thisMonth, activeUsers: 12, computedAt: "2026-12-09T02:00:00Z" },
-      { month: lastMonth, activeUsers: 1250, computedAt: "2026-12-09T02:00:00Z" },
+      { month: thisMonth, activeUsers: 12, computedAt: hoursAgo(8) },
+      { month: lastMonth, activeUsers: 1250, computedAt: hoursAgo(8) },
       { month: older, activeUsers: 0, computedAt: "2026-11-01T02:00:00Z" },
     ];
     renderPage();
@@ -174,6 +176,22 @@ describe("CloudOrganizationDetailPage: monthly active users", () => {
     expect(rows[2]).toHaveTextContent(`${monthLabel(lastMonth)}1,250`);
     // A computed month with no activity reads 0, not blank.
     expect(rows[3]).toHaveTextContent(`${monthLabel(older)}0`);
+  });
+
+  it("says how long ago the counts were updated when the nightly job has stopped", async () => {
+    fakeCloudBackend.mau[ORG_ID] = [
+      { month: thisMonth, activeUsers: 12, computedAt: hoursAgo(80) },
+      { month: lastMonth, activeUsers: 30, computedAt: hoursAgo(80) },
+    ];
+    renderPage();
+    expect(await screen.findByText(/^Updated 3 days ago \(/)).toBeInTheDocument();
+  });
+
+  it("gives only the date while the counts are current", async () => {
+    fakeCloudBackend.mau[ORG_ID] = [{ month: thisMonth, activeUsers: 12, computedAt: hoursAgo(8) }];
+    renderPage();
+    expect(await screen.findByText(/^Updated /)).toBeInTheDocument();
+    expect(screen.queryByText(/days ago/)).not.toBeInTheDocument();
   });
 
   it("says when no month has been counted yet", async () => {
