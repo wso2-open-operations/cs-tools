@@ -968,8 +968,13 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         });
         // A day the window is not worked on (a weekday window on a weekend)
         // is skipped by the server, not written: that day was not put back.
+        // The days before the first skipped one are back; say so.
         if (res.skipped > 0) {
-          throw new Error(`${r.code} could not be put back on ${res.skippedDates.join(", ")}.`);
+          const first = [...res.skippedDates].sort()[0] ?? r.from;
+          throw new UndoIncomplete(
+            first,
+            new Error(`${r.code} could not be put back on ${res.skippedDates.join(", ")}.`),
+          );
         }
       });
   };
@@ -992,7 +997,13 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     };
   };
 
-  const applyToCell = (shiftCode: string, from: string, to: string, tier?: ScheduleTier): void => {
+  const applyToCell = (
+    shiftCode: string,
+    from: string,
+    to: string,
+    tier?: ScheduleTier,
+    emptyOtherDays?: boolean,
+  ): void => {
     if (!picker) return;
     const label = shifts.get(shiftCode)?.label ?? shiftCode;
     // Americas cover for somebody not on the Americas team is the Brazil
@@ -1013,6 +1024,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         to,
         note: "set from the roster",
         ...(tier ? { tier } : {}),
+        ...(emptyOtherDays && shiftCode ? { emptyOtherDays: true } : {}),
       },
       {
         onSuccess: () => recordChange(picker, from, to, tier ? `${tier} · ${label}` : label, revert),
@@ -1283,7 +1295,10 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     // server writes the whole span in one transaction, all or nothing.
     const runs = clearRuns(shiftCode, shifts.get(shiftCode), from, to, specialDay);
     if (runs.length <= 1) {
-      applyToCell(runs[0]?.code ?? shiftCode, from, to);
+      // The standing code still goes with emptyOtherDays: the server reads
+      // the current special span, so a day that became special after this
+      // page loaded is emptied rather than skipped.
+      applyToCell(runs[0]?.code ?? shiftCode, from, to, undefined, true);
       return;
     }
     void clearSpan(picker, shiftCode, runs, from, to, shifts.get(shiftCode)?.label ?? shiftCode);
