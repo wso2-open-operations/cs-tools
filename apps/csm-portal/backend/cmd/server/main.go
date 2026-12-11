@@ -49,6 +49,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/risk"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/updates"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/wso2cloud"
 )
 
 // main loads the configuration, builds every upstream client and handler,
@@ -100,6 +101,30 @@ func main() {
 		os.Exit(1)
 	}
 
+	// How an approved WSO2 Cloud request is applied (WSO2_CLOUD_APPLY_MODE).
+	// Empty: not connected, every approval is refused and the request stays
+	// pending. dry_run: approvals are recorded without changing anything in
+	// WSO2 Cloud, with sample subscriptions (local and test stacks only).
+	// billing_api: upgrades go through the billing admin API of the request's
+	// region (WSO2_CLOUD_REGIONS, then WSO2_CLOUD_<REGION>_BILLING_BASE_URL,
+	// _TOKEN_URL, _CLIENT_ID and _CLIENT_SECRET per region; _SCOPES and
+	// _TOKEN_RESOURCE optional).
+	wso2Cloud, err := wso2cloud.FromEnv(os.Getenv)
+	if err != nil {
+		slog.Error("invalid WSO2 Cloud configuration", "err", err)
+		os.Exit(1)
+	}
+	if wso2Cloud.Mode == wso2cloud.ModeDryRun {
+		slog.Warn("WSO2_CLOUD_APPLY_MODE is dry_run: approved WSO2 Cloud requests are recorded without being applied")
+	}
+	// The Enterprise plans an upgrade may ask for, per product. WSO2 Cloud has
+	// no endpoint that lists them.
+	wso2CloudPlans, err := wso2cloud.ParsePlans(os.Getenv("WSO2_CLOUD_ENTERPRISE_PLANS"))
+	if err != nil {
+		slog.Error("invalid WSO2_CLOUD_ENTERPRISE_PLANS", "err", err)
+		os.Exit(1)
+	}
+
 	reqTimeouts, err := loadTimeouts(os.Getenv)
 	if err != nil {
 		slog.Error("invalid timeout configuration", "err", err)
@@ -117,6 +142,12 @@ func main() {
 	generateLimits, err := loadGenerateRateLimits(os.Getenv)
 	if err != nil {
 		slog.Error("invalid dashboard generate limit configuration", "err", err)
+		os.Exit(1)
+	}
+	// Per-user limits on WSO2 Cloud Directory API lookups: its limit is shared by every caller.
+	wso2CloudDirectoryLimits, err := loadWso2CloudDirectoryLimits(os.Getenv)
+	if err != nil {
+		slog.Error("invalid WSO2 Cloud directory limit configuration", "err", err)
 		os.Exit(1)
 	}
 	if aiCfg.Enabled() && aiCfg.Timeout >= reqTimeouts.RESTWrite {
@@ -989,6 +1020,39 @@ func main() {
 	route("POST /standard-change-proposals/{id}/withdraw", handler.PermWrite, standardChangeHandler.WithdrawProposal)
 	route("POST /standard-change-proposals/{id}/decision", handler.PermWrite, standardChangeHandler.DecideProposal)
 
+	// WSO2 Cloud > Requests: changes to a WSO2 Cloud organization or user,
+	// raised by one person and approved or rejected by another. Reading is for
+	// staff who see Operations; raising and cancelling (the requester or an
+	// admin, checked in the handler) are PermWrite; approving and rejecting are
+	// the wso2_cloud_approver role or admin. entity-service checks again that a
+	// request is pending and that nobody approves their own.
+	wso2CloudRequestHandler := handler.NewWso2CloudRequestHandler(customerEntityClient, wso2Cloud.Applier).
+		WithAccessGuard(accessGuard).WithSubscriptions(wso2Cloud.Subscriptions, wso2Cloud.Regions).WithPlans(wso2CloudPlans).
+		WithAICredits(wso2Cloud.AICredits).WithDirectory(wso2Cloud.Directory).
+		WithDirectoryRateLimit(handler.NewGenerateRateLimiter(wso2CloudDirectoryLimits.PerMinute, wso2CloudDirectoryLimits.PerDay))
+	route("POST /wso2-cloud-requests", handler.PermWrite, wso2CloudRequestHandler.CreateRequest)
+	route("POST /wso2-cloud-requests/search", handler.PermViewOperations, wso2CloudRequestHandler.SearchRequests)
+	route("GET /wso2-cloud-requests/{id}", handler.PermViewOperations, wso2CloudRequestHandler.GetRequest)
+	route("POST /wso2-cloud-requests/{id}/resolve", handler.PermApproveWso2CloudRequest, wso2CloudRequestHandler.ResolveRequest)
+	route("DELETE /wso2-cloud-requests/{id}", handler.PermWrite, wso2CloudRequestHandler.CancelRequest)
+	route("PUT /wso2-cloud-requests/{id}/salesforce-link", handler.PermApproveWso2CloudRequest, wso2CloudRequestHandler.LinkSalesforce)
+	// What an upgrade request can name: the organization's subscriptions (read
+	// from WSO2 Cloud) and the configured Enterprise plans.
+	route("GET /wso2-cloud/organizations/{orgId}/subscriptions", handler.PermViewOperations, wso2CloudRequestHandler.ListSubscriptions)
+	route("GET /wso2-cloud/plans", handler.PermViewOperations, wso2CloudRequestHandler.ListPlans)
+	// Who a request's org or user is: read from WSO2 Cloud's Directory API each
+	// time, because its terms say not to store names, handles or emails.
+	route("GET /wso2-cloud/organizations/{orgId}", handler.PermViewOperations, wso2CloudRequestHandler.GetOrganization)
+	route("POST /wso2-cloud/organizations/lookup", handler.PermViewOperations, wso2CloudRequestHandler.LookupOrganization)
+	route("GET /wso2-cloud/users/{userId}", handler.PermViewOperations, wso2CloudRequestHandler.GetUser)
+	route("GET /wso2-cloud/regions", handler.PermViewOperations, wso2CloudRequestHandler.ListRegions)
+	route("GET /wso2-cloud/ai-credits", handler.PermViewOperations, wso2CloudRequestHandler.ListAICredits)
+	route("GET /wso2-cloud/ai-credits/stats", handler.PermViewOperations, wso2CloudRequestHandler.GetAICreditStats)
+	route("GET /wso2-cloud/organizations/{orgId}/ai-credit-overrides", handler.PermViewOperations, wso2CloudRequestHandler.ListAICreditOverrides)
+	route("GET /wso2-cloud/organizations/{orgId}/salesforce", handler.PermViewOperations, wso2CloudRequestHandler.GetOrganizationSalesforce)
+	route("GET /wso2-cloud/organizations/{orgId}/monthly-active-users", handler.PermViewOperations, wso2CloudRequestHandler.GetOrganizationMAU)
+	route("GET /wso2-cloud/salesforce-accounts/{accountId}", handler.PermViewOperations, wso2CloudRequestHandler.GetSalesforceAccount)
+
 	// Operations > Runbooks: the alert-name to runbook catalog new incidents are matched against.
 	runbookHandler := handler.NewRunbookHandler(customerEntityClient)
 	route("GET /runbooks", handler.PermViewOperations, runbookHandler.ListRunbooks)
@@ -1383,8 +1447,9 @@ func loadDirectory() *directory.Directory {
 // nobody can use the portal.
 //
 // AUTH_SALES_SOLUTIONS_ROLES, AUTH_WORKNOTE_CREATOR_ROLES,
-// AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES and
-// AUTH_PRODUCT_CATALOG_MANAGER_ROLES and AUTH_CS_LEAD_ROLES are unlike the rest:
+// AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
+// AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_WSO2_CLOUD_APPROVER_ROLES and
+// AUTH_CS_LEAD_ROLES are unlike the rest:
 // leaving any of them unset
 // does not warn. sales_solutions is a normal, expected unconfigured state (CS
 // Portal alone still works fine) rather than a misconfiguration nobody can
@@ -1395,9 +1460,10 @@ func loadDirectory() *directory.Directory {
 // AccessConfig.WorknoteCreator's/CommentUpdater's own doc comments), so
 // leaving either empty is purely "this extra role isn't provisioned yet,"
 // never a state that locks anyone out. onboarding_lead is the same: admin
-// already holds PermManageOnboarding regardless; and product_catalog_manager:
-// admin already holds PermManageProductCatalog regardless; and cs_lead: admin
-// already holds PermViewProductDiscussionDashboard regardless.
+// already holds PermManageOnboarding regardless; product_catalog_manager:
+// admin already holds PermManageProductCatalog regardless; wso2_cloud_approver:
+// admin already holds PermApproveWso2CloudRequest; and cs_lead: admin already
+// holds PermViewProductDiscussionDashboard regardless.
 func loadAccessConfig() handler.AccessConfig {
 	var unset []string
 	roles := func(name string) []string {
@@ -1431,16 +1497,17 @@ func loadAccessConfig() handler.AccessConfig {
 		SecurityTeam: roles("AUTH_SECURITY_TEAM_ROLES"),
 		// Unlike the roles above, an unset AUTH_SALES_SOLUTIONS_ROLES,
 		// AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES,
-		// AUTH_ONBOARDING_LEAD_ROLES, AUTH_PRODUCT_CATALOG_MANAGER_ROLES or
-		// AUTH_CS_LEAD_ROLES is a
-		// normal, supported state (see this function's own doc comment for why
-		// each is), so all six deliberately bypass the roles() helper
+		// AUTH_ONBOARDING_LEAD_ROLES, AUTH_PRODUCT_CATALOG_MANAGER_ROLES,
+		// AUTH_WSO2_CLOUD_APPROVER_ROLES or AUTH_CS_LEAD_ROLES is a normal,
+		// supported state (see this function's own doc comment for why each is),
+		// so all seven deliberately bypass the roles() helper
 		// to avoid adding themselves to the unset-variable warning below.
 		SalesSolutions:        splitComma(os.Getenv("AUTH_SALES_SOLUTIONS_ROLES")),
 		WorknoteCreator:       splitComma(os.Getenv("AUTH_WORKNOTE_CREATOR_ROLES")),
 		CommentUpdater:        splitComma(os.Getenv("AUTH_COMMENT_UPDATER_ROLES")),
 		OnboardingLead:        splitComma(os.Getenv("AUTH_ONBOARDING_LEAD_ROLES")),
 		ProductCatalogManager: splitComma(os.Getenv("AUTH_PRODUCT_CATALOG_MANAGER_ROLES")),
+		Wso2CloudApprover:     splitComma(os.Getenv("AUTH_WSO2_CLOUD_APPROVER_ROLES")),
 		CsLead:                splitComma(os.Getenv("AUTH_CS_LEAD_ROLES")),
 	}
 	if len(unset) > 0 {

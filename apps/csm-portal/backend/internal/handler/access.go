@@ -324,6 +324,13 @@ const (
 	// viewing role separately to see the catalogue at all. entity-service
 	// re-checks the same role on every change.
 	PermManageProductCatalog
+	// PermApproveWso2CloudRequest is approving or rejecting a request raised
+	// from the WSO2 Cloud tab (upgrade or delete an organization; lock, unlock,
+	// disable, enable or delete a user): POST /wso2-cloud-requests/{id}/resolve.
+	// Held ONLY by the wso2_cloud_approver role and admin -- NOT the CS
+	// engineer, who raises requests (PermWrite) but must not approve them. It
+	// grants no read access: a holder needs a viewing role separately.
+	PermApproveWso2CloudRequest
 	// PermViewTimeCardTotals is POST /time-cards/aggregate: time card counts
 	// and logged hours per state, user, project or day. Held by the CS
 	// engineer and admin only -- narrower than PermTimeCardsAndUpdates (no
@@ -398,6 +405,10 @@ type AccessConfig struct {
 	// onboarding_lead, an unset variable is not a lockout: admin already holds
 	// PermManageProductCatalog regardless.
 	ProductCatalogManager []string
+	// Wso2CloudApprover grants PermApproveWso2CloudRequest (see that
+	// permission's own doc comment) and nothing else. Like onboarding_lead, an
+	// unset variable is not a lockout: admin already holds the permission.
+	Wso2CloudApprover []string
 	// CsLead grants PermViewProductDiscussionDashboard (see that permission's own
 	// doc comment) -- the product discussion dashboard -- and nothing else: no read
 	// access and no write. Like product_catalog_manager, an unset variable is
@@ -503,9 +514,10 @@ type portalRole struct {
 // PermManageOnboarding and the PermUpdateProject route floor -- no View, no
 // PermWrite -- and admin alone also holds PermManageOnboarding; cs_engineer
 // deliberately does not. product_catalog_manager is the same shape: it implies
-// only PermManageProductCatalog, which admin alone also holds. cs_lead is the
-// same shape: it implies only PermViewProductDiscussionDashboard (not PermView),
-// which admin alone also holds.
+// only PermManageProductCatalog, which admin alone also holds, and
+// wso2_cloud_approver only PermApproveWso2CloudRequest.
+// cs_lead is the same shape: it implies only PermViewProductDiscussionDashboard (not
+// PermView), which admin alone also holds.
 func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 	build := func(lists ...[]string) map[string]struct{} {
 		set := make(map[string]struct{})
@@ -532,6 +544,7 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			{key: "comment_updater", names: build(cfg.CommentUpdater)},
 			{key: "onboarding_lead", names: build(cfg.OnboardingLead)},
 			{key: "product_catalog_manager", names: build(cfg.ProductCatalogManager)},
+			{key: "wso2_cloud_approver", names: build(cfg.Wso2CloudApprover)},
 			{key: "cs_lead", names: build(cfg.CsLead)},
 			{key: "security_team", names: build(cfg.SecurityTeam)},
 		},
@@ -606,7 +619,11 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// deliberately does NOT hold it. See PermManageProductCatalog's
 			// own doc comment.
 			PermManageProductCatalog: build(cfg.ProductCatalogManager, cfg.Admin),
-			PermViewTimeCardTotals:   build(cfg.CsEngineer, cfg.Admin),
+			// wso2_cloud_approver and admin only -- cs_engineer deliberately
+			// does NOT hold it. See PermApproveWso2CloudRequest's own doc
+			// comment.
+			PermApproveWso2CloudRequest: build(cfg.Wso2CloudApprover, cfg.Admin),
+			PermViewTimeCardTotals:      build(cfg.CsEngineer, cfg.Admin),
 			// cs_lead and admin only. See PermViewProductDiscussionDashboard's own
 			// doc comment.
 			PermViewProductDiscussionDashboard: build(cfg.CsLead, cfg.Admin),
