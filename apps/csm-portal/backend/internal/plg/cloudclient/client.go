@@ -15,11 +15,13 @@
 // under the License.
 
 // Package cloudclient reads an organisation's name and owner email from the
-// WSO2 Cloud Directory API (v3.10.1) for the reveal. Responses are personal
+// WSO2 Cloud Directory API (v3.10.1) for the reveal, and finds an organisation
+// by its handle for the CSM portal's WSO2 Cloud tab. Responses are personal
 // data (Cache-Control: no-store): never cached, stored, logged or put in errors.
 package cloudclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +41,9 @@ var (
 	ErrNotFound = errors.New("cloud api: not found")
 	// ErrRateLimited is the gateway's 429 (600 calls a minute).
 	ErrRateLimited = errors.New("cloud api: rate limited")
+	// ErrAmbiguous: a handle lookup matched more than one organisation (409
+	// AMBIGUOUS_HANDLE).
+	ErrAmbiguous = errors.New("cloud api: the handle matches more than one organisation")
 )
 
 // Config holds what the client needs to reach the Cloud Directory API.
@@ -48,6 +53,8 @@ type Config struct {
 	OrgPath string
 	// UserEmailPath is the user-email path, with {userId} where the id goes.
 	UserEmailPath string
+	// OrgLookupPath is the find-by-handle path; empty means /orgs/lookup.
+	OrgLookupPath string
 	Timeout       time.Duration
 	// HTTPClient carries the OAuth2 credentials; nil builds a plain client.
 	HTTPClient *http.Client
@@ -59,6 +66,7 @@ type Client struct {
 	baseURL       string
 	orgPath       string
 	userEmailPath string
+	orgLookupPath string
 }
 
 // New builds a Client.
@@ -71,11 +79,16 @@ func New(cfg Config) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: timeout}
 	}
+	lookupPath := cfg.OrgLookupPath
+	if lookupPath == "" {
+		lookupPath = "/orgs/lookup"
+	}
 	return &Client{
 		http:          httpClient,
 		baseURL:       strings.TrimRight(cfg.BaseURL, "/"),
 		orgPath:       cfg.OrgPath,
 		userEmailPath: cfg.UserEmailPath,
+		orgLookupPath: lookupPath,
 	}
 }
 
@@ -113,34 +126,65 @@ func (c *Client) GetUserEmail(ctx context.Context, userID string) (*UserEmail, e
 	return &out, nil
 }
 
-// get issues one GET into out; errors carry the call and status, never the body.
+// LookupOrg finds the one organisation whose handle matches, ignoring case
+// (POST /orgs/lookup with {"handle": ...}; exact matches only, no partial
+// search). The handle goes in the body, never the URL, so it stays out of
+// access logs.
+func (c *Client) LookupOrg(ctx context.Context, handle string) (*Org, error) {
+	body, err := json.Marshal(map[string]string{"handle": handle})
+	if err != nil {
+		return nil, fmt.Errorf("cloud api: encode lookup: %w", err)
+	}
+	var out Org
+	if err := c.do(ctx, http.MethodPost, c.orgLookupPath, body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// get issues one GET into out.
 func (c *Client) get(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	return c.do(ctx, http.MethodGet, path, nil, out)
+}
+
+// do issues one call into out; errors carry the call and status, never the body.
+func (c *Client) do(ctx context.Context, method, path string, body []byte, out any) error {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
 	if err != nil {
 		return fmt.Errorf("cloud api: build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("cloud api GET: %w", err)
+		return fmt.Errorf("cloud api %s: %w", method, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return fmt.Errorf("cloud api GET: read reply: %w", err)
+		return fmt.Errorf("cloud api %s: read reply: %w", method, err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return ErrNotFound
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return ErrRateLimited
+	case resp.StatusCode == http.StatusConflict && method == http.MethodPost:
+		// Only the handle lookup answers 409.
+		return ErrAmbiguous
 	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		return fmt.Errorf("cloud api GET: status %d", resp.StatusCode)
+		return fmt.Errorf("cloud api %s: status %d", method, resp.StatusCode)
 	}
 	if err := json.Unmarshal(payload, out); err != nil {
-		return errors.New("cloud api GET: decode reply")
+		return fmt.Errorf("cloud api %s: decode reply", method)
 	}
 	return nil
 }
