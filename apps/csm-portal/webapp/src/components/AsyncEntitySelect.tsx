@@ -17,6 +17,7 @@
 import { Autocomplete, Box, TextField, Typography } from "@wso2/oxygen-ui";
 import { useMemo, useState, type JSX, type ReactNode } from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
+import { listboxLoadMoreProps, type LoadMoreState } from "@components/listboxLoadMore";
 
 interface AsyncEntitySelectOption {
   id: string;
@@ -64,12 +65,14 @@ export interface AsyncEntitySelectProps<T> {
    * inline arrow function — that would call a hook from inside a closure
    * and break the rules of hooks. `extra` threads one optional caller-scoped
    * value through to hooks that need it (e.g. narrowing service offerings to
-   * an already-picked service); hooks that don't need it just ignore it. */
+   * an already-picked service); hooks that don't need it just ignore it. A hook
+   * that also returns `fetchNextPage` has its next page loaded as the list is
+   * scrolled to its end. */
   useSearch: (query: string, enabled: boolean, extra?: string) => {
     data: T[] | undefined;
     isFetching: boolean;
     isError: boolean;
-  };
+  } & LoadMoreState;
   getId: (item: T) => string;
   getLabel: (item: T) => string;
   /** Label for `value` when it didn't come from a search this component ran
@@ -98,8 +101,10 @@ export interface AsyncEntitySelectProps<T> {
  * ServiceNow reference fields (Requested by / Assigned to / Assignment group
  * / Service / Service offering / Configuration item), each of which reuses
  * this with its own search hook and id/label accessors rather than five
- * near-identical components. Mirrors AsyncProjectSelect's shape, minus
- * pagination — a single page of matches is enough for a type-ahead field.
+ * near-identical components. Mirrors AsyncProjectSelect's shape. A search hook
+ * that returns `fetchNextPage` is paged: the next page loads as the list is
+ * scrolled to its end (see `listboxLoadMore`); one that does not shows a single
+ * page of matches.
  */
 export default function AsyncEntitySelect<T>({
   id,
@@ -126,7 +131,11 @@ export default function AsyncEntitySelect<T>({
   const debounced = useDebouncedValue(searchTerm, 300);
   const query = debounced.trim();
 
-  const { data, isFetching, isError } = useSearch(query, open, searchExtra);
+  const { data, isFetching, isError, hasNextPage, isFetchingNextPage, fetchNextPage } = useSearch(
+    query,
+    open,
+    searchExtra,
+  );
   const items = useMemo(() => {
     const all = data ?? [];
     if (!excludeIds?.length) return all;
@@ -208,9 +217,10 @@ export default function AsyncEntitySelect<T>({
           : undefined
       }
       isOptionEqualToValue={(opt, val) => opt.id === val.id}
-      slotProps={
-        hideClearButton ? { clearIndicator: { sx: { display: "none" } } } : undefined
-      }
+      slotProps={{
+        listbox: listboxLoadMoreProps({ hasNextPage, isFetchingNextPage, fetchNextPage }),
+        ...(hideClearButton ? { clearIndicator: { sx: { display: "none" } } } : {}),
+      }}
       onChange={(_event, next, reason) => {
         // Emptying the text box also reports "clear"; with hideClearButton the
         // value is never emptied, so ignore it (the controlled value stays).

@@ -236,3 +236,67 @@ describe("AsyncEntityMultiSelect — label precedence", () => {
     expect(screen.queryByText("Platform Ops")).not.toBeInTheDocument();
   });
 });
+
+describe("AsyncEntityMultiSelect — paged search", () => {
+  const items: Item[] = [
+    { id: "a", name: "Alpha" },
+    { id: "b", name: "Beta" },
+  ];
+
+  function pagedPicker(paging: { hasNextPage: boolean; isFetchingNextPage?: boolean }, fetchNextPage = vi.fn()) {
+    const useSearchPaged = () => ({
+      data: items,
+      isFetching: false,
+      isError: false,
+      isFetchingNextPage: false,
+      ...paging,
+      fetchNextPage,
+    });
+    render(
+      <AsyncEntityMultiSelect<Item>
+        id="test-multi"
+        label="Service"
+        values={[]}
+        onChange={() => {}}
+        useSearch={useSearchPaged}
+        getId={(i) => i.id}
+        getLabel={(i) => i.name}
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.mouseDown(input);
+    return screen.getByRole("listbox");
+  }
+
+  // jsdom has no layout, so the listbox's scroll geometry is set by hand.
+  function scrollTo(listbox: HTMLElement, scrollTop: number) {
+    Object.defineProperty(listbox, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(listbox, "clientHeight", { configurable: true, value: 280 });
+    listbox.scrollTop = scrollTop;
+    fireEvent.scroll(listbox);
+  }
+
+  it("loads the next page when the list is scrolled to its last option", () => {
+    const fetchNextPage = vi.fn();
+    const listbox = pagedPicker({ hasNextPage: true }, fetchNextPage);
+
+    scrollTo(listbox, 0);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+
+    scrollTo(listbox, 720);
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not load another page when there is none, or one is already on its way", () => {
+    const fetchNextPage = vi.fn();
+    scrollTo(pagedPicker({ hasNextPage: false }, fetchNextPage), 720);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+  });
+
+  it("does not ask again while the next page is still loading", () => {
+    const fetchNextPage = vi.fn();
+    scrollTo(pagedPicker({ hasNextPage: true, isFetchingNextPage: true }, fetchNextPage), 720);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+  });
+});
