@@ -37567,6 +37567,11 @@ components:
         assignedTo:
           $ref: '#/components/schemas/EntityRef'
           nullable: true
+        service:
+          nullable: true
+          description: The incident's service; null when it has none.
+          allOf:
+            - $ref: '#/components/schemas/EntityRef'
         createdOn:
           type: string
         createdBy:

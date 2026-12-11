@@ -264,6 +264,9 @@ state or priority.
 **CHG-262** Counts grouped by state, assignment group or business service shall use the
 same filters.
 
+**CHG-263** Each incident in a search result shall carry its service (id and name), or none
+when it has no service, so a list can show and export which service each incident is for.
+
 ---
 
 ## 10. Problems

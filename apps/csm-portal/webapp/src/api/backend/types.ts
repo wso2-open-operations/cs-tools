@@ -3673,6 +3673,8 @@ export interface BeIncident {
   parent?: BeEntityRef | null;
   assignmentGroup?: BeEntityRef | null;
   assignedTo?: BeEntityRef | null;
+  /** The incident's service; absent or null when it has none (the list endpoint returns it). */
+  service?: BeEntityRef | null;
   createdOn?: string;
   createdBy?: string;
   updatedOn?: string;

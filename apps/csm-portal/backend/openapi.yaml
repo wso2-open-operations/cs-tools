@@ -30974,6 +30974,11 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/EntityRef'
+        service:
+          nullable: true
+          description: The incident's service; null when it has none.
+          allOf:
+            - $ref: '#/components/schemas/EntityRef'
         createdOn:
           type: string
           format: date-time
