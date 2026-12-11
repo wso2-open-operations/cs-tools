@@ -114,6 +114,49 @@ func TestSearchTagsSendsPostWithBody(t *testing.T) {
 	}
 }
 
+func TestStartLogCollectionSendsPostWithBody(t *testing.T) {
+	t.Parallel()
+
+	const reqBody = `{"cluster":"dv-us-east","podName":"api-"}`
+
+	var gotMethod, gotPath string
+	var gotBody []byte
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"test-token","token_type":"Bearer","expires_in":3600}`))
+	})
+	mux.HandleFunc("/cases/", func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusAccepted)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client := NewCustomerEntityClient(CustomerEntityConfig{
+		BaseURL:      srv.URL,
+		TokenURL:     srv.URL + "/token",
+		ClientID:     "test-client",
+		ClientSecret: "test-secret",
+	})
+
+	if err := client.StartLogCollection(context.Background(), "4f0c1f5e-8a3b-4c1d-9e2f-1a2b3c4d5e6f", []byte(reqBody)); err != nil {
+		t.Fatalf("StartLogCollection: %v", err)
+	}
+	if gotMethod != http.MethodPost {
+		t.Errorf("method = %q, want POST", gotMethod)
+	}
+	if want := "/cases/4f0c1f5e-8a3b-4c1d-9e2f-1a2b3c4d5e6f/log-collection"; gotPath != want {
+		t.Errorf("path = %q, want %s", gotPath, want)
+	}
+	if string(gotBody) != reqBody {
+		t.Errorf("body = %s, want %s", gotBody, reqBody)
+	}
+}
+
 // TestAggregateTimeCardsSendsPostWithBody pins the entity-service call shape
 // for the time card aggregate: a POST to /time-cards/aggregate carrying the
 // caller's body byte-for-byte.
