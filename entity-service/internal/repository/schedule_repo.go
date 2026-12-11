@@ -2034,10 +2034,12 @@ func applyRangeTx(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeR
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
 		weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday || special.covers(d)
 		// A day the window is not worked on is skipped -- or, for the
-		// roster's Clear (EmptyOtherDays), emptied like a clear of the day.
+		// roster's Clear (EmptyOtherDays), emptied like a clear of the day
+		// when it is a special rotation day. A plain weekend is still
+		// skipped, so a Clear never takes a weekend turn off.
 		dayDisplace, dayClearing := displace, clearing
 		if (scope == "WEEKDAY" && weekend) || (scope == "WEEKEND" && !weekend) {
-			if !req.EmptyOtherDays {
+			if !req.EmptyOtherDays || !special.covers(d) {
 				out.Skipped++
 				out.SkippedDates = append(out.SkippedDates, d.Format("2006-01-02"))
 				continue

@@ -274,11 +274,11 @@ type ApplyScheduleRangeRequest struct {
 	// ZoneCode narrows a clear (ShiftCode empty) to that zone's turn, leaving
 	// the rest of the person's day. Only meaningful when clearing.
 	ZoneCode *string `json:"zoneCode,omitempty"`
-	// EmptyOtherDays, with a ShiftCode, empties each day of the span the
-	// window is not worked on (a weekend, a special rotation day) instead of
-	// skipping it, in the same transaction. It is the roster's Clear: the
-	// days the person's standing window is worked go back to it, the rest are
-	// emptied, all or nothing.
+	// EmptyOtherDays, with a ShiftCode, empties each special rotation day of
+	// the span the window is not worked on instead of skipping it, in the
+	// same transaction. A plain weekend is still skipped. It is the roster's
+	// Clear: the days the person's standing window is worked go back to it,
+	// the special days are emptied, all or nothing.
 	EmptyOtherDays bool `json:"emptyOtherDays,omitempty"`
 	// MayReplaceOn says whether the caller may take somebody's regular hours
 	// off another team's rota, so that the regular hours being set replace

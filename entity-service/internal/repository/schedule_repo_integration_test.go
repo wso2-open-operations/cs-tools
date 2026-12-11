@@ -892,10 +892,11 @@ func TestScheduleIntegration_ApplyRangeSkipsDaysTheWindowIsNotWorkedOn(t *testin
 	}
 }
 
-// The roster's Clear over a span: the weekdays go back to the weekday window
-// and the weekend days, which it is not worked on, are emptied, in the same
-// transaction (EmptyOtherDays), rather than skipped and left as they were.
-func TestScheduleIntegration_ApplyRangeEmptiesTheDaysTheWindowIsNotWorkedOn(t *testing.T) {
+// The roster's Clear over a span (EmptyOtherDays) with no special rotation:
+// the weekdays go back to the weekday window and the plain weekend is still
+// skipped, so its turns stay, as before the special rotation. Only a special
+// rotation day is emptied.
+func TestScheduleIntegration_ApplyRangeEmptyOtherDaysLeavesAPlainWeekend(t *testing.T) {
 	repo, pool := newScheduleIntegrationRepo(t)
 	ctx := context.Background()
 	weekday := shiftWithScope(t, pool, "CRE", "WEEKDAY")
@@ -913,13 +914,14 @@ func TestScheduleIntegration_ApplyRangeEmptiesTheDaysTheWindowIsNotWorkedOn(t *t
 	if err != nil {
 		t.Fatalf("ApplyRange: %v", err)
 	}
-	if res.Skipped != 0 || res.Applied != 7 {
-		t.Fatalf("applied %d, skipped %d; want 5 weekdays set and 2 weekend days emptied, none skipped", res.Applied, res.Skipped)
+	if res.Skipped != 2 || res.Applied != 5 {
+		t.Fatalf("applied %d, skipped %d; want 5 weekdays set and the 2 weekend days skipped", res.Applied, res.Skipped)
 	}
 	if n := countRows(t, pool,
-		`SELECT count(*) FROM team_schedule_assignment WHERE user_id = $1::uuid AND rota_date BETWEEN '2026-09-26' AND '2026-09-27'`,
-		schedMemberID); n != 0 {
-		t.Fatalf("%d rows left on the weekend, want it emptied", n)
+		`SELECT count(*) FROM team_schedule_assignment a JOIN team_schedule_shift s ON s.id = a.shift_id
+		  WHERE a.user_id = $1::uuid AND a.rota_date BETWEEN '2026-09-26' AND '2026-09-27' AND s.code = $2`,
+		schedMemberID, weekend); n != 2 {
+		t.Fatalf("%d weekend turns left, want both kept", n)
 	}
 	if n := countRows(t, pool,
 		`SELECT count(*) FROM team_schedule_assignment a JOIN team_schedule_shift s ON s.id = a.shift_id

@@ -488,9 +488,9 @@ export default function CellPicker({
   }, [target.anchor]);
 
   /** What clearing means here, day by day: a day the standing window is
-   *  worked on goes back to it, and any other day -- a weekend, or a special
-   *  rotation day for a zoned window such as SRE regular hours -- is emptied
-   *  (`clearRuns`; the page writes one run at a time). `backTo` is the
+   *  worked on goes back to it, a special rotation day for a zoned window
+   *  such as SRE regular hours is emptied, and a plain weekend is left alone
+   *  (`clearRuns`; a span starting on a weekend is emptied, as before). `backTo` is the
    *  standing window when at least one day of the span goes back to it. */
   const clearPlan = useMemo(() => {
     const baseShift = target.baseShiftCode ? shifts.find((s) => s.code === target.baseShiftCode) : undefined;

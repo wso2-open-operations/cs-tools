@@ -582,12 +582,13 @@ catalogue.
   off. Taking someone off sends `emptyOtherDays`, as the roster's Clear does,
   so a special day is emptied instead of skipped.
 - **Clear in the roster is decided per day**: over a span, a day its standing
-  window is worked on goes back to it and any other day (a weekend, a special
-  day for a zoned window) is emptied. It is one `ApplyRange` with the standing
-  window and `emptyOtherDays`, which empties the days the window is not worked
+  window is worked on goes back to it and a special day for a zoned window is
+  emptied. It is one `ApplyRange` with the standing window and
+  `emptyOtherDays`, which empties the special days the window is not worked
   instead of skipping them, so the server writes the whole span in one
-  transaction, all or nothing. This holds on every rota: a span over a weekend
-  now empties the weekend days too, where before their turns were left in place.
+  transaction, all or nothing. A plain weekend is still skipped, so a Clear
+  over Mon-Sun leaves the weekend turns as `main` did, and a span that starts
+  on a weekend is still emptied with `""`.
 - **The daily worklog report is not changed**: it narrows to the weekend crew
   on Saturday and Sunday only, not on a special weekday. The special rotation
   is one rota's shape (`SRE_SAAS`), while the daily covers every team, and on a

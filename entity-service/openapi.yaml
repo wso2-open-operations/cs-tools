@@ -32699,11 +32699,11 @@ components:
         emptyOtherDays:
           type: boolean
           description: >-
-            With a shiftCode, empties each day of the span the window is not
-            worked on (a weekend, a special rotation day) instead of skipping
-            it, in the same transaction. The roster's Clear: the days the
-            standing window is worked go back to it and the rest are emptied,
-            all or nothing.
+            With a shiftCode, empties each special rotation day of the span
+            the window is not worked on instead of skipping it, in the same
+            transaction. A plain weekend is still skipped. The roster's Clear:
+            the days the standing window is worked go back to it and the
+            special days are emptied, all or nothing.
 
     ApplyScheduleRangeResponse:
       type: object

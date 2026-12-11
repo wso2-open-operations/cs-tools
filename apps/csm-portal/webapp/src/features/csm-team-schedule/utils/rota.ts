@@ -214,13 +214,13 @@ export interface ClearRun {
 }
 
 /**
- * What Clear writes over a span, a run of days at a time. A day the standing
- * window is worked on goes back to it; any other day (a weekend, a special
- * rotation day for a zoned window) is emptied. One code for the whole span
- * cannot say this: the server skips a day the window is not worked on, so the
- * turn there would stay, and "" over every day would take the standing window
- * off the ordinary days too. Consecutive days with the same answer share one
- * run; a span that needs only one answer is one run.
+ * What Clear writes over a span, a run of days at a time. A span that starts
+ * on a weekend is emptied ("" over it, as before the special rotation).
+ * Otherwise a day the standing window is worked on goes back to it, a special
+ * rotation day the window is not worked on (a zoned window such as SRE regular
+ * hours) is emptied, and a plain weekend keeps the standing code, which the
+ * server skips, so its turns are left alone. Consecutive days with the same
+ * answer share one run; a span that needs only one answer is one run.
  */
 export function clearRuns(
   baseCode: string,
@@ -230,10 +230,12 @@ export function clearRuns(
   specialDay: (iso: string, zoneCode?: string) => boolean,
 ): ClearRun[] {
   if (!baseCode || !base) return [{ code: baseCode, from, to }];
+  if (isWeekend(new Date(`${from}T00:00:00`))) return [{ code: "", from, to }];
   const runs: ClearRun[] = [];
   for (let d = new Date(`${from}T00:00:00`); toIsoDate(d) <= to; d = addDays(d, 1)) {
     const iso = toIsoDate(d);
-    const code = windowWorkedOn(base, iso, (zone) => specialDay(iso, zone)) ? baseCode : "";
+    const emptied = !windowWorkedOn(base, iso, (zone) => specialDay(iso, zone)) && specialAt((zone) => specialDay(iso, zone), base.zoneCode);
+    const code = emptied ? "" : baseCode;
     const last = runs[runs.length - 1];
     if (last && last.code === code) last.to = iso;
     else runs.push({ code, from: iso, to: iso });

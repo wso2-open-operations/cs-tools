@@ -638,11 +638,15 @@ describe("clearRuns: what Clear writes over a span", () => {
     ]);
   });
 
-  it("empties the weekend inside a span", () => {
+  it("leaves the weekend inside a span to the server, which skips it", () => {
     expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-25", "2026-09-28", () => false)).toEqual([
-      { code: CRE_REG.code, from: "2026-09-25", to: "2026-09-25" },
-      { code: "", from: "2026-09-26", to: "2026-09-27" },
-      { code: CRE_REG.code, from: "2026-09-28", to: "2026-09-28" },
+      { code: CRE_REG.code, from: "2026-09-25", to: "2026-09-28" },
+    ]);
+  });
+
+  it("empties a span that starts on a weekend", () => {
+    expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-26", "2026-09-28", () => false)).toEqual([
+      { code: "", from: "2026-09-26", to: "2026-09-28" },
     ]);
   });
 

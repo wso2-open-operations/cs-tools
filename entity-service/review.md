@@ -45,6 +45,9 @@ failure class turns up during review that isn't on this list, add it here in the
       import's overlap check (`worksOn`) and leave cut (`cutLeaveUnderAssignment`), move rows (`team_schedule_shift_works_on`), readiness
       and every portal grid that edits a day (the roster and This Week); the import once cut leave from special days that `applyRangeTx`
       then skipped, so the leave was lost, and This Week kept offering weekday zones on a special day after the roster was fixed.
+- [ ] A write option added for the special rotation (`emptyOtherDays`) acts only on special days: it first emptied
+      every day a window is not worked, plain weekends included, so a CRE or SRE Clear over Mon-Sun deleted weekend
+      on-call turns on every rota with no span set.
 - [ ] A write checked against a stored value read before its transaction (the special rotation span) carries what it read and is
       refused under the lock if the stored value changed; a concurrent switch could restore a span the check no longer allowed.
 

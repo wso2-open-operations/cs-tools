@@ -1288,11 +1288,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
       );
       return;
     }
-    // A day the standing window is worked on goes back to it; any other day
-    // (a weekend, a special rotation day for a zoned window) is emptied. One
-    // code cannot say both, so a span that needs both goes as one request
-    // that empties the days the window is not worked (emptyOtherDays): the
-    // server writes the whole span in one transaction, all or nothing.
+    // A day the standing window is worked on goes back to it, a special
+    // rotation day for a zoned window is emptied, and a plain weekend is left
+    // alone. One code cannot say both, so a span that needs both goes as one
+    // request that empties the special days (emptyOtherDays): the server
+    // writes the whole span in one transaction, all or nothing.
     const runs = clearRuns(shiftCode, shifts.get(shiftCode), from, to, specialDay);
     if (runs.length <= 1) {
       // The standing code still goes with emptyOtherDays: the server reads
