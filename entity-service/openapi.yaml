@@ -29276,6 +29276,12 @@ components:
             Tags currently attached to the case, fetched via a best-effort lookup against the
             backing data source. null if that lookup failed; the rest of the case detail is
             still valid in that case, not an indication the case has no tags.
+        isInternal:
+          type: boolean
+          description: >-
+            True for an internal case (a service request raised from a staff-only catalog
+            item). Customers and the customer portal never see internal cases, so it is
+            always false for them; its events email WSO2 staff only.
 
     CaseSearchView:
       type: object

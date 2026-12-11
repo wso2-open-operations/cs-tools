@@ -1358,6 +1358,7 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isAdminReopen := false
+	var closingLogRequest bool
 	if patch.State != nil || patch.WorkState != nil {
 		current, err := h.entity.GetCase(r.Context(), caseID)
 		if err != nil {
@@ -1367,12 +1368,14 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 		}
 		var currentCase struct {
 			State string `json:"state"`
+			caseTags
 		}
 		if err := json.Unmarshal(current, &currentCase); err != nil {
 			slog.ErrorContext(r.Context(), "failed to parse current case state", "userID", user.UserID, "caseID", caseID, "err", err)
 			writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 			return
 		}
+		closingLogRequest = patch.State != nil && *patch.State == caseStateClosed && currentCase.has(logRequestTag)
 		// Closed is terminal for the normal state machine (nextStates(closed)
 		// is empty) -- the one exception is a portal admin, who may move a
 		// closed case to any other state. Checked here, not left to
@@ -1465,6 +1468,10 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 			defer cancel()
 			h.recordFixEtaWorkNote(ctx, user, caseID, result, fieldsPatched)
 		}()
+	}
+
+	if closingLogRequest {
+		h.startLogPurge(r.Context(), user, caseID)
 	}
 
 	writeJSON(w, http.StatusOK, result)

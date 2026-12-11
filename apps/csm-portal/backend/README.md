@@ -518,7 +518,28 @@ Notes:
   The entity service adds the case and the signed-in user as the requester, and sends the
   `request_logs` repository dispatch. A network error, timeout, `429` or `5xx` is retried, up to 3
   attempts about 2s and 8s apart; a `4xx` is not. A work note on the case says whether the
-  collection started; it is best effort, so a failed note write is only logged. Shutdown waits for a start still retrying, within the shutdown window.
+  collection started; it is best effort, so a failed note write is only logged. Once started, the
+  case is tagged `component-log-request`: a Postgres service request does not keep its catalog
+  item, so the tag is what marks it as a log request later.
+  Tagging is best-effort: if it fails, closing the request does not delete the logs, and they go
+  when the pipeline's retention period ends.
+- Closing a case tagged `component-log-request` (`PATCH /cases/{id}` to `closed`) calls the entity
+  service's `DELETE /cases/{id}/log-collection`, in the background and with the same retry, and the
+  entity service sends the `purge_case` repository dispatch. The pipeline deletes the logs after its
+  grace period (48 hours). A work note is added only if the call fails. Reopening does not cancel it,
+  and a case closed some other way (e.g. auto-closure) is not covered: its logs go when the
+  pipeline's retention period ends. Nor is a case whose `component-log-request` tag was removed
+  before it was closed: the tag is an ordinary case tag, so its logs also stay until the retention
+  period ends. Shutdown waits for a call still retrying, within the shutdown
+  window. Deploy the pipeline's grace period (wso2-enterprise/cloud-sre-common#687) before this:
+  an older pipeline deletes the logs as soon as the case closes.
+- Staff raise service requests, such as a Component Log Request, for CDP customers too, whose
+  products are categorised `cl`. For Cloud Support, Cloud Evaluation Support, Managed Cloud
+  Subscription and Subscription projects, `GET /projects/{id}` reports `hasSr: true`, and `GET /projects/{id}/metadata` turns on
+  service request access and adds `cl` to a non-empty `srProductCategories`
+  (`project_staff_service_requests.go`). On a project or product its own type doesn't allow service
+  requests on, the entity service offers staff only staff-only (`csm_only`) items and skips the
+  category check only for them, so no other item becomes raisable. The customer portal is unchanged.
 
 ### Feature flags
 

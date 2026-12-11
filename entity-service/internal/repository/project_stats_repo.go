@@ -75,7 +75,8 @@ type ProjectStatsRepository interface {
 	// falls within [from, to] (inclusive, yyyy-MM-dd), aggregated per case and
 	// ordered by case number. Every figure, including billable, non-billable and
 	// patching, is scoped to the project. Totals are the sum of the case rows.
-	// It returns (nil, nil) when the project does not exist.
+	// Internal work items are left out: the report is emailed to the project's
+	// contacts. It returns (nil, nil) when the project does not exist.
 	TimeCardReport(ctx context.Context, projectID, from, to string) (*domain.ProjectTimeCardReportResponse, error)
 
 	// DeploymentCount returns the project's active deployments.
@@ -217,6 +218,7 @@ func (r *projectStatsRepo) TimeCardReport(ctx context.Context, projectID, from, 
 			  LEFT JOIN change_request cr ON cr.id = wi.id
 			  LEFT JOIN announcement ann ON ann.id = wi.id
 			 WHERE wi.project_id = $1::uuid
+			   AND wi.is_internal IS NOT TRUE
 			   AND tc.state = 'APPROVED'
 			   AND tc.work_date >= $2::date
 			   AND tc.work_date <= $3::date
