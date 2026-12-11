@@ -276,3 +276,23 @@ func TestLogCollectionPurgeRefusesAnotherClient(t *testing.T) {
 		t.Fatal("dispatched anyway")
 	}
 }
+
+// A malformed case id is refused as such, before the configuration is checked,
+// so it reads as the caller's mistake rather than an unavailable service.
+func TestLogCollectionRefusesAMalformedCaseID(t *testing.T) {
+	gh := &recordingDispatcher{}
+	svc := newTestLogCollectionService(&logCollectionCases{view: openServiceRequest()}, gh, "")
+
+	for name, call := range map[string]func() error{
+		"start": func() error { return svc.Start(csmPortalUserCtx(), "case-1", validLogCollectionRequest()) },
+		"purge": func() error { return svc.Purge(csmPortalUserCtx(), "case-1") },
+	} {
+		var invalid *apierror.ValidationError
+		if err := call(); !errors.As(err, &invalid) {
+			t.Errorf("%s: err = %T %v, want a ValidationError", name, err, err)
+		}
+	}
+	if len(gh.calls) != 0 {
+		t.Fatal("dispatched anyway")
+	}
+}

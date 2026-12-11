@@ -110,6 +110,9 @@ func (s *logCollectionService) Start(ctx context.Context, caseID string, req dom
 	if err != nil {
 		return err
 	}
+	if err := validateUUIDs("id", []string{caseID}); err != nil {
+		return err
+	}
 	if err := s.requireConfigured(); err != nil {
 		return err
 	}
@@ -136,6 +139,9 @@ func (s *logCollectionService) Start(ctx context.Context, caseID string, req dom
 // grace period before deleting them.
 func (s *logCollectionService) Purge(ctx context.Context, caseID string) error {
 	if _, err := s.requireCSMPortalUser(ctx); err != nil {
+		return err
+	}
+	if err := validateUUIDs("id", []string{caseID}); err != nil {
 		return err
 	}
 	if err := s.requireConfigured(); err != nil {
