@@ -858,7 +858,7 @@ Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE
 
 ## Internal accounts and projects (no Salesforce record)
 
-`POST /accounts` and `POST /accounts/{id}/projects` (CSM portal backend acting for a person only, `requireCSMPortalAdminCaller`) create an account and an `Internal` project that exist only here. Their `sf_id` starts with `domain.InternalSfIDPrefix` (`CSM_INTERNAL-`), which is the one marker for "no Salesforce record"; the account number starts with `ACCT`; `created_by` is the caller's email. A project can only be added under an account with that prefix.
+`POST /accounts` and `POST /accounts/{id}/projects` (CSM portal backend acting for a person only, `requireCSMPortalAdminCaller`) create an account and an `Internal App Support` project that exist only here. Their `sf_id` starts with `domain.InternalSfIDPrefix` (`CSM_INTERNAL-`), which is the one marker for "no Salesforce record"; the account number starts with `ACCT`; `created_by` is the caller's email. A project can only be added under an account with that prefix.
 
 - **Who can be added:** `Invite` on such a project (`inviteInternalUser`, `InternalMembershipRepository`) accepts only an existing, active user whose `user_type` is `INTERNAL`; anyone else is a 400. The person already has a portal identity, so the contact is stored `REGISTERED`, nothing goes to Salesforce and no `project_contact.invited` is published. Only `account_contact` (no `sf_id`, the table needs one) and `project_contact` (+ groups) are written; the user and its roles are never touched.
 - **Not covered yet:** update roles, deactivate, resend and the invitation dry run still expect Salesforce ids, so on these projects they answer the usual "can't be updated right now" 409.

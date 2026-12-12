@@ -737,7 +737,7 @@ type CreatedProject struct {
 
 // InternalProjectTypeName is the project_type every project created in the CSM
 // portal gets.
-const InternalProjectTypeName = "Internal"
+const InternalProjectTypeName = "Internal App Support"
 
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
 // data source only). At least one of CreTeamID, SreTeamID or AiUseEnabled

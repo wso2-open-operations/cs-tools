@@ -112,7 +112,7 @@ type AccountRepository interface {
 	// CreateAccount inserts an account that has no Salesforce record: a
 	// generated number and sf_id, createdBy as the creator. Returns the stored row.
 	CreateAccount(ctx context.Context, name, createdBy string) (AccountRow, error)
-	// CreateProject inserts an Internal-type project, with a generated sf_id,
+	// CreateProject inserts an Internal App Support project, with a generated sf_id,
 	// under an account made by CreateAccount. A NotFoundError is returned when
 	// the account does not exist or has a Salesforce record, a ConflictError
 	// when the key is taken.

@@ -101,7 +101,7 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 		t.Fatalf("read back: %v", err)
 	}
 	if !strings.HasPrefix(sfID, domain.InternalSfIDPrefix) || accountID != account.ID || typeName != domain.InternalProjectTypeName {
-		t.Errorf("sf_id %q account %q type %q, want the internal prefix, the account and the Internal type", sfID, accountID, typeName)
+		t.Errorf("sf_id %q account %q type %q, want the internal prefix, the account and the Internal App Support type", sfID, accountID, typeName)
 	}
 
 	var conflict *apierror.ConflictError
