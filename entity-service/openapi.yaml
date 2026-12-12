@@ -26463,7 +26463,7 @@ components:
           description: Case-insensitive match against product name.
         class:
           type: string
-          enum: [software, service, product_model, software_model, service_model]
+          enum: [software, service, internal_app, product_model, software_model, service_model]
           description: >
             Optional filter restricting results to a single product class.
             Accepted values and default behavior depend on the active data
@@ -26488,7 +26488,7 @@ components:
           type: string
         class:
           type: string
-          enum: [software, service]
+          enum: [software, service, internal_app]
         createdOn:
           type: string
           format: date-time
@@ -34974,7 +34974,7 @@ components:
       description: name and class are required on create.
       properties:
         name: {type: string, maxLength: 100}
-        class: {type: string, enum: [software, service]}
+        class: {type: string, enum: [software, service, internal_app]}
         code: {type: string, maxLength: 64, nullable: true}
         unit: {type: string, enum: [integration, iot, iam, choreo, asgardeo, apim, analytics, devant, bijira, null], nullable: true}
         businessUnit: {type: string, enum: [integration_software, integration_cloud, iam, corporate, null], nullable: true}

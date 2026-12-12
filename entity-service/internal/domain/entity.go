@@ -2359,7 +2359,7 @@ type ProjectChangeRequestStatsResponse struct {
 	ResolvedCount       ResolvedCountBreakdown `json:"resolvedCount"`
 }
 
-// ProductClass classifies a product as either a standalone software or a managed service.
+// ProductClass classifies a product as standalone software, a managed service or an internal application.
 type ProductClass string
 
 const (
@@ -2367,6 +2367,9 @@ const (
 	ProductClassSoftware ProductClass = "software"
 	// ProductClassService identifies managed-service or SaaS products.
 	ProductClassService ProductClass = "service"
+	// ProductClassInternalApp identifies products that are internal applications.
+	// They have no product versions.
+	ProductClassInternalApp ProductClass = "internal_app"
 )
 
 // Product represents a WSO2 product entry as stored in the database.
