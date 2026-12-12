@@ -847,12 +847,13 @@ func main() {
 				}
 			}
 
-			// The startup retry loop below only cares about the webhook
-			// fetch's own success (same contract as before this change) --
-			// team-routed Chat is the one dependency that gates it; a
-			// group-email hiccup is logged above and simply retried on the
-			// next ordinary ticker interval, same as any other refresh here.
-			return webhooksErr
+			// The startup retry loop below gates on the two Chat-space
+			// fetches (by name, and by key for the Americas space): either
+			// failing leaves some team-routed card with no space, which is
+			// dropped and never retried. A group-email hiccup is logged above
+			// and simply retried on the next ordinary ticker interval, same
+			// as any other refresh here.
+			return errors.Join(webhooksErr, byKeyErr)
 		}
 		// Retry the initial fetch, with backoff, before consumers start --
 		// not just one attempt. googlechat.go's own sendCardToAudience
