@@ -33,11 +33,13 @@ type InternalMembershipRepository interface {
 	// IsInternalProject reports whether the project has no Salesforce record.
 	// A NotFoundError when the project does not exist.
 	IsInternalProject(ctx context.Context, projectID string) (bool, error)
-	// AddInternalMember makes an existing, active internal user a REGISTERED
-	// contact of the project, with the given project groups. Only a user whose
-	// user_type is INTERNAL qualifies; anyone else is a ValidationError. It
-	// writes no Salesforce data and changes nothing on the user itself.
-	AddInternalMember(ctx context.Context, projectID, email string, groups []string, createdBy string) (domain.InternalMember, error)
+	// AllowedInvitationDomains returns the email domains that may be invited
+	// to such a project, lower case, from csm_metadata.
+	AllowedInvitationDomains(ctx context.Context) ([]string, error)
+	// InviteInternalMember stores the person as an INVITED contact of the
+	// project (RE-INVITED after a deactivation) with the given project groups,
+	// and marks their user internal. It writes no Salesforce data.
+	InviteInternalMember(ctx context.Context, in domain.InternalInvite) (domain.InternalMember, error)
 }
 
 type internalMembershipRepo struct {
@@ -63,13 +65,32 @@ func (r *internalMembershipRepo) IsInternalProject(ctx context.Context, projectI
 	return internal, nil
 }
 
-func (r *internalMembershipRepo) AddInternalMember(ctx context.Context, projectID, email string, groups []string, createdBy string) (domain.InternalMember, error) {
+func (r *internalMembershipRepo) AllowedInvitationDomains(ctx context.Context) ([]string, error) {
+	var value string
+	err := r.db.QueryRow(WithSystemIdentity(ctx),
+		`SELECT value FROM csm_metadata WHERE key = $1`, domain.MetadataInternalInvitationDomains).Scan(&value)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("internal membership: read allowed domains: %w", err)
+	}
+	var out []string
+	for _, d := range strings.Split(value, ",") {
+		if d = strings.ToLower(strings.TrimSpace(d)); d != "" {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in domain.InternalInvite) (domain.InternalMember, error) {
 	var out domain.InternalMember
 	err := r.db.InTx(WithSystemIdentity(ctx), func(tx pgx.Tx) error {
-		if err := lockMembershipWriteKey(ctx, tx, projectID, email); err != nil {
+		if err := lockMembershipWriteKey(ctx, tx, in.ProjectID, in.Email); err != nil {
 			return err
 		}
-		target, err := resolveWriteTarget(ctx, tx, projectID)
+		target, err := resolveWriteTarget(ctx, tx, in.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -77,42 +98,44 @@ func (r *internalMembershipRepo) AddInternalMember(ctx context.Context, projectI
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
 
-		// user_type is derived from roles by the database (migration 0011).
-		var userID, userName string
-		err = tx.QueryRow(ctx, `
-			SELECT id, user_name FROM "user"
-			WHERE LOWER(email) = $1 AND user_type = 'INTERNAL' AND is_active IS NOT FALSE
-			ORDER BY created_on LIMIT 1`, strings.ToLower(email)).Scan(&userID, &userName)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return &apierror.ValidationError{Msg: "only internal users can be added to an internal project"}
-		}
-		if err != nil {
-			return fmt.Errorf("internal membership: resolve user: %w", err)
-		}
-
-		existing, err := membershipByEmail(ctx, tx, projectID, email)
+		state := domain.MembershipStateInvited
+		existing, err := membershipByEmail(ctx, tx, in.ProjectID, in.Email)
 		if err != nil {
 			return err
 		}
-		if existing != nil && !strings.EqualFold(existing.State, domain.MembershipStateDeactivated) {
-			return &apierror.ConflictError{Msg: "this address is already a contact on the project; change their roles instead"}
+		if existing != nil {
+			if !strings.EqualFold(existing.State, domain.MembershipStateDeactivated) {
+				return &apierror.ConflictError{Msg: "this address is already a contact on the project; change their roles instead"}
+			}
+			state = domain.MembershipStateReInvited
+		}
+
+		userID, userName, _, err := upsertMembershipUser(ctx, tx, domain.SalesforceMembershipUpsert{
+			ContactEmail: in.Email, ContactFirstName: in.FirstName, ContactLastName: in.LastName, State: state,
+		}, in.Actor)
+		if err != nil {
+			return err
+		}
+		if err := syncGlobalRoles(ctx, tx, userID, []string{domain.InternalRoleName}, nil, in.Actor); err != nil {
+			return err
 		}
 
 		// project_contact needs an account_contact row, so one is made without a Salesforce id.
-		accountContactID, _, err := upsertAccountContact(ctx, tx, "", target.AccountID, userName, nil, createdBy, "")
+		accountContactID, _, err := upsertAccountContact(ctx, tx, "", target.AccountID, userName, nil, in.Actor, "")
 		if err != nil {
 			return err
 		}
-		in := domain.SalesforceMembershipUpsert{Email: email, State: domain.MembershipStateRegistered}
-		projectContactID, _, _, err := upsertProjectContact(ctx, tx, in, projectID, accountContactID, createdBy)
+		projectContactID, _, _, err := upsertProjectContact(ctx, tx,
+			domain.SalesforceMembershipUpsert{Email: in.Email, State: state}, in.ProjectID, accountContactID, in.Actor)
 		if err != nil {
 			return err
 		}
-		if err := syncProjectGroups(ctx, tx, projectContactID, groups, createdBy); err != nil {
+		if err := syncProjectGroups(ctx, tx, projectContactID, in.Groups, in.Actor); err != nil {
 			return err
 		}
-		out = domain.InternalMember{ProjectID: projectID, ProjectContactID: projectContactID, UserID: userID}
-		return nil
+		out = domain.InternalMember{ProjectID: in.ProjectID, ProjectContactID: projectContactID, UserID: userID, State: state}
+		return tx.QueryRow(ctx, `SELECT COALESCE(name, ''), COALESCE(key, '') FROM project WHERE id = $1::uuid`,
+			in.ProjectID).Scan(&out.ProjectName, &out.ProjectKey)
 	})
 	return out, err
 }

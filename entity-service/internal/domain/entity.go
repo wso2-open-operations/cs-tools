@@ -789,6 +789,13 @@ const (
 	// the CSM portal. They have no Salesforce record, so nothing may send them
 	// to Salesforce; this prefix is how the code tells them apart.
 	InternalSfIDPrefix = "CSM_INTERNAL-"
+
+	// MetadataInternalInvitationDomains is the csm_metadata key holding the
+	// comma-separated email domains that may be invited to such a project.
+	MetadataInternalInvitationDomains = "internal_invitation_allowed_domains"
+
+	// InternalRoleName is the role that makes a user internal.
+	InternalRoleName = "internal"
 	// SystemActor is created_by/updated_by for a "user" row created on a
 	// caller's own behalf by the system rather than by a deliberate actor --
 	// see CreateUserRequest.SystemProvisioned.
@@ -1105,12 +1112,29 @@ type MembershipWriteTarget struct {
 	AccountSfID string
 }
 
-// InternalMember is the result of adding an internal user to a project that
-// has no Salesforce record.
+// InternalInvite is an invitation to a project that has no Salesforce record.
+type InternalInvite struct {
+	ProjectID, Email, FirstName, LastName string
+	// Groups are the project groups the roles map to.
+	Groups []string
+	Actor  string
+}
+
+// InternalMember is the result of inviting someone to a project that has no
+// Salesforce record.
 type InternalMember struct {
 	ProjectID        string
 	ProjectContactID string
 	UserID           string
+	State            string
+	ProjectName      string
+	ProjectKey       string
+}
+
+// InternalMembershipKey is the id the onboarding events and steps use for a
+// membership that has no Salesforce id.
+func InternalMembershipKey(projectContactID string) string {
+	return InternalSfIDPrefix + projectContactID
 }
 
 // ProjectMembership is one customer's membership of one project, as returned

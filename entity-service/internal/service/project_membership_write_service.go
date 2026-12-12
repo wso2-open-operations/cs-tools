@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -272,7 +273,7 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 			if req.IsCsIntegrationUser {
 				return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
 			}
-			return s.inviteInternalUser(ctx, projectID, email, roles)
+			return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
 		}
 	}
 	if len(roles) == 0 && !req.IsCsIntegrationUser {
@@ -435,31 +436,57 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	return membership, nil
 }
 
-// inviteInternalUser adds an internal user to a project with no Salesforce
-// record. They already have a portal identity, so nothing is sent to
-// Salesforce and no invitation email is published.
-func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, projectID, email string, roles []string) (domain.ProjectMembership, error) {
+// inviteInternalUser invites someone to a project with no Salesforce record.
+// Only an address in an allowed domain is accepted. The invitation is stored
+// in this database alone and mailed through the usual project_contact.invited
+// event, keyed by the membership's own id since there is no Salesforce one.
+func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, projectID, email, firstName, lastName string, roles []string) (domain.ProjectMembership, error) {
 	if len(roles) == 0 {
 		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "roles must contain at least one role"}
+	}
+	allowed, err := s.deps.InternalMembers.AllowedInvitationDomains(ctx)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if !emailInDomains(email, allowed) {
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "this email domain cannot be invited to an internal project"}
 	}
 	groups, _ := mapProjectGroups(roles)
 	actor := domain.PortalMembershipWriteActor
 	if id := auth.IdentityFromContext(ctx); id.UserEmail != "" {
 		actor = id.UserEmail
 	}
-	added, err := s.deps.InternalMembers.AddInternalMember(ctx, projectID, email, groups, actor)
+	added, err := s.deps.InternalMembers.InviteInternalMember(ctx, domain.InternalInvite{
+		ProjectID: projectID, Email: email, FirstName: strings.TrimSpace(firstName), LastName: strings.TrimSpace(lastName),
+		Groups: groups, Actor: actor,
+	})
 	if err != nil {
 		return domain.ProjectMembership{}, err
 	}
 	invalidateUser(ctx, s.deps.UserCache, added.UserID, email)
-	return domain.ProjectMembership{
+	membership := domain.ProjectMembership{
 		ProjectID:        added.ProjectID,
 		ProjectContactID: added.ProjectContactID,
+		MembershipSfID:   domain.InternalMembershipKey(added.ProjectContactID),
 		UserID:           added.UserID,
 		Email:            email,
-		State:            domain.MembershipStateRegistered,
+		State:            added.State,
 		Roles:            roles,
-	}, nil
+	}
+	s.publishInvited(ctx, membership, salesforceWriteRecord{
+		GivenName: strings.TrimSpace(firstName), FamilyName: strings.TrimSpace(lastName),
+		ProjectName: added.ProjectName, ProjectKey: added.ProjectKey, LastModifiedOn: time.Now(),
+	}, false)
+	return membership, nil
+}
+
+// emailInDomains reports whether the address belongs to one of the domains.
+func emailInDomains(email string, domains []string) bool {
+	at := strings.LastIndex(email, "@")
+	if at < 0 {
+		return false
+	}
+	return slices.Contains(domains, strings.ToLower(email[at+1:]))
 }
 
 // msgAlreadyProjectContact is the refusal for inviting somebody who is
