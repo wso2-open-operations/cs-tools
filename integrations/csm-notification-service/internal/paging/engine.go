@@ -199,6 +199,9 @@ type Engine struct {
 	links         PortalLinks
 	store         ladderStore
 	notes         incidentNotes
+	// responses reads whether a case's response SLA is met (case.created
+	// starts no chain then). Nil without an entity-service client.
+	responses caseResponseReader
 	// chainSink receives a snapshot of every case and incident chain
 	// change, for the portal's Call alerts tab (chain_report.go); nil = off.
 	chainSink ChainSink
@@ -246,6 +249,7 @@ func NewEngine(policies map[string]PriorityPolicy, resolver Resolver, calls *not
 	}
 	if notes != nil {
 		e.notes = notes
+		e.responses = notes
 	}
 	e.notifiers, e.missingChannels = buildNotifiers(cfg.Channel, cfg.Ladder.Chat, cfg.UseSSML, calls, chat, links, defaultChatProduct)
 	// Logged here rather than per attempt: this is a deployment mistake, it

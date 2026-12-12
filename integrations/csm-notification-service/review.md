@@ -176,4 +176,6 @@ review catches it too.
 - [ ] A case event that can arrive again for a case already answered (a type change re-sends
       `case.created`, a redelivery repeats it) checks what this ladder already knows about the case
       before starting a chain: an acknowledged case converted to a security report got a new chain
-      timed from its creation and rang every level up to the heads.
+      timed from its creation and rang every level up to the heads. What this ladder knows is not
+      enough on its own: a case answered while no chain ran (stopped by hand, ran out) has no record,
+      so the case's response SLA is checked too.

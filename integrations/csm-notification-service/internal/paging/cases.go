@@ -153,6 +153,16 @@ func (e *Engine) handleCase(ctx context.Context, env events.Envelope, record []b
 				"incidentId", caseID, "ladder", ladderName(e.cfg.Kind), "caseType", strings.TrimSpace(p.CaseType))
 			return nil
 		}
+		// The record above is written only when an acknowledgement stops a
+		// running chain, so a case answered while no chain ran (its calls
+		// stopped by hand, or its ladder already run out) has none. Its
+		// response SLA says it was answered: a met response starts no chain.
+		// A chain already running is left as it is.
+		if e.caseResponseMet(ctx, caseID) {
+			slog.InfoContext(ctx, "escalation: case response SLA already met; case.created starts no chain",
+				"incidentId", caseID, "ladder", ladderName(e.cfg.Kind), "caseType", strings.TrimSpace(p.CaseType))
+			return nil
+		}
 		t := triggerFromCaseCreated(caseID, p)
 		t.CardThread = notifications.CaseS0ThreadKey(caseID, record)
 		return e.start(ctx, t, false)
