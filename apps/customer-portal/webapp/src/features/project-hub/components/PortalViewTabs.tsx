@@ -28,12 +28,12 @@ import {
 const VIEW_LABELS: Record<PortalView, string> = {
   my: "My projects",
   all: "All projects",
-  owned: "Owned accounts",
+  owned: "All projects",
 };
 
 /**
  * Lets an internal user switch between the projects they are a contact of and
- * every project (staff), or the accounts they own (an account owner). Renders nothing for anyone who has a single view.
+ * every project (staff), or, read only, the projects of the accounts they own (an account owner, whose tab is also labelled All projects). Renders nothing for anyone who has a single view.
  *
  * @returns {JSX.Element | null} The tab bar, or null when there is nothing to pick.
  */

@@ -70,19 +70,23 @@ export function subscribeToPortalView(listener: () => void): () => void {
 }
 
 /**
- * Drops a stored view the user is no longer entitled to, so it is not sent
- * (the backend refuses "all" for someone without it).
+ * Keeps the stored view to one the user is entitled to (the backend refuses
+ * "all" for someone without it). When "My projects" is not offered, because
+ * the user is no contact on any project, the first offered view is used.
  *
  * @param {string[] | undefined} allowedViews - The views from /users/me.
  */
 export function discardDisallowedPortalView(allowedViews?: string[]): void {
   const stored = getStoredPortalView();
-  if (stored && !allowedViews?.includes(stored)) {
-    try {
-      sessionStorage.removeItem(PORTAL_VIEW_KEY);
-    } catch {
-      return;
-    }
-    listeners.forEach((listener) => listener());
+  if (stored && allowedViews?.includes(stored)) return;
+  const first = allowedViews?.[0];
+  const fallback = first && !allowedViews.includes("my") ? first : null;
+  try {
+    if (fallback) sessionStorage.setItem(PORTAL_VIEW_KEY, fallback);
+    else if (stored) sessionStorage.removeItem(PORTAL_VIEW_KEY);
+    else return;
+  } catch {
+    return;
   }
+  listeners.forEach((listener) => listener());
 }

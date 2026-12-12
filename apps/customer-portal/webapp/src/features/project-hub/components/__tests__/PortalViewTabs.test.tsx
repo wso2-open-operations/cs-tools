@@ -57,12 +57,12 @@ describe("PortalViewTabs", () => {
     expect(screen.getByRole("tab", { name: "All projects" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("offers Owned accounts to an account owner", () => {
+  it("offers All projects to an account owner", () => {
     withViews(["my", "owned"]);
     renderTabs();
-    fireEvent.click(screen.getByRole("tab", { name: "Owned accounts" }));
+    fireEvent.click(screen.getByRole("tab", { name: "All projects" }));
     expect(getStoredPortalView()).toBe("owned");
-    expect(screen.getByRole("tab", { name: "Owned accounts" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "All projects" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("stores the new view and refetches everything except the user", () => {

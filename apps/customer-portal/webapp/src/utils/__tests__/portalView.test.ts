@@ -48,4 +48,13 @@ describe("portalView storage", () => {
     discardDisallowedPortalView(undefined);
     expect(getStoredPortalView()).toBeNull();
   });
+
+  it("starts on the first offered view when My projects is not one of them", () => {
+    discardDisallowedPortalView(["all"]);
+    expect(getStoredPortalView()).toBe("all");
+
+    setStoredPortalView("my");
+    discardDisallowedPortalView(["owned"]);
+    expect(getStoredPortalView()).toBe("owned");
+  });
 });
