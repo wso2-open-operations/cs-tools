@@ -1,0 +1,99 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package handler
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
+)
+
+// entityInternalAccountClient abstracts the entity service calls that set up
+// accounts and projects with no Salesforce record.
+type entityInternalAccountClient interface {
+	CreateAccount(ctx context.Context, body []byte) ([]byte, error)
+	CreateAccountProject(ctx context.Context, accountID string, body []byte) ([]byte, error)
+	InviteProjectContact(ctx context.Context, projectID string, body []byte) ([]byte, error)
+}
+
+// InternalAccountHandler handles the admin routes for internal accounts: the
+// entity service does the work and checks the inputs, so bodies pass through.
+type InternalAccountHandler struct {
+	entity entityInternalAccountClient
+}
+
+// NewInternalAccountHandler creates an InternalAccountHandler backed by the given entity client.
+func NewInternalAccountHandler(entity entityInternalAccountClient) *InternalAccountHandler {
+	return &InternalAccountHandler{entity: entity}
+}
+
+// CreateAccount handles POST /accounts.
+func (h *InternalAccountHandler) CreateAccount(w http.ResponseWriter, r *http.Request) {
+	h.forward(w, r, "", "Failed to create account.", func(ctx context.Context, _ string, body []byte) ([]byte, error) {
+		return h.entity.CreateAccount(ctx, body)
+	})
+}
+
+// CreateAccountProject handles POST /accounts/{id}/projects.
+func (h *InternalAccountHandler) CreateAccountProject(w http.ResponseWriter, r *http.Request) {
+	h.forward(w, r, "id", "Failed to create project.", h.entity.CreateAccountProject)
+}
+
+// InviteProjectContact handles POST /projects/{id}/contacts.
+func (h *InternalAccountHandler) InviteProjectContact(w http.ResponseWriter, r *http.Request) {
+	h.forward(w, r, "id", "Failed to invite contact.", h.entity.InviteProjectContact)
+}
+
+// forward reads the JSON body, checks the optional path id and relays the
+// entity service's answer as a 201.
+func (h *InternalAccountHandler) forward(
+	w http.ResponseWriter,
+	r *http.Request,
+	pathParam, failMsg string,
+	call func(ctx context.Context, id string, body []byte) ([]byte, error),
+) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+
+	id := ""
+	if pathParam != "" {
+		id = r.PathValue(pathParam)
+		if !uuidRe.MatchString(id) {
+			writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+			return
+		}
+	}
+
+	body, ok := readJSONBody(w, r)
+	if !ok {
+		return
+	}
+
+	result, err := call(r.Context(), id, body)
+	if err != nil {
+		slog.ErrorContext(r.Context(), failMsg, "userID", user.UserID, "id", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, failMsg)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, result)
+}

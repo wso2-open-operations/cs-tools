@@ -54,6 +54,10 @@ one clears it. The identity provider is neither read nor
 written for the phone. A user whose record has no phone shows none until they set one.
 Tests: `TestGetMe`, `TestPatchMe`.
 
+## Internal accounts (POST /accounts, POST /accounts/{id}/projects, POST /projects/{id}/contacts)
+
+Admin-only (`PermAdmin`) pass-throughs to entity-service, which validates and owns the rules (generated `CSM_INTERNAL-` ids, the Internal App Support type, allowed invitation domains). The body goes through unchanged, so nothing here duplicates those checks. The contacts route exists upstream only when `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is `"true"`; otherwise it is a 404.
+
 ## Creating a user (POST /users)
 
 Admin-only (`PermAdmin`, see "Access control" above) — the CSM portal's Add User UI is the one
