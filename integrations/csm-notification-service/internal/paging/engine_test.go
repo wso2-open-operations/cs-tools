@@ -59,6 +59,11 @@ type memStore struct {
 	assignees map[string]string
 	// severityChanged is each case's latest handled severity change.
 	severityChanged map[string]time.Time
+	// acknowledged is each case this ladder saw acknowledged, and when;
+	// acknowledgedErr makes reading it fail.
+	acknowledged       map[string]time.Time
+	acknowledgedErr    error
+	setAcknowledgedErr error
 	// severityLocks holds each locked case's lock token, under lockMu: the
 	// engine renews a held lock from its own goroutine.
 	severityLocks map[string]string
@@ -194,6 +199,26 @@ func (m *memStore) stealSeverityLock(caseID string) {
 		m.severityLocks = map[string]string{}
 	}
 	m.severityLocks[caseID] = "someone-else"
+}
+
+func (m *memStore) CaseAcknowledgedAt(_ context.Context, caseID string) (time.Time, error) {
+	if m.acknowledgedErr != nil {
+		return time.Time{}, m.acknowledgedErr
+	}
+	return m.acknowledged[caseID], nil
+}
+
+func (m *memStore) SetCaseAcknowledged(_ context.Context, caseID string, at time.Time) error {
+	if m.setAcknowledgedErr != nil {
+		return m.setAcknowledgedErr
+	}
+	if m.acknowledged == nil {
+		m.acknowledged = map[string]time.Time{}
+	}
+	if _, ok := m.acknowledged[caseID]; !ok {
+		m.acknowledged[caseID] = at
+	}
+	return nil
 }
 
 func (m *memStore) SeverityChangedAt(_ context.Context, caseID string) (time.Time, error) {

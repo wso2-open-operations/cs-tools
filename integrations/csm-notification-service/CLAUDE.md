@@ -1130,6 +1130,20 @@ is keyed by the case id, and `Trigger.Record` is `case`.
   announcement are never paged (`pagedCaseType`). S0 pages CRE and SRE, S1-S4
   CRE only; which severities CRE pages is `cre.trigger.priorities` (the local
   file leaves S4 out: paging S4 is optional).
+- **Once acknowledged, `case.created` starts no chain.** A ladder that stops a
+  case chain by acknowledgement (`stopAcknowledged`: CRE's assigned + assignee
+  comment, an engineer's comment on a severity chain, SRE's assignment or
+  assignee comment) records it per ladder (`incident:escalation:[sre:]case:acknowledged:<id>`,
+  SET NX, 180 days, one key), and a later `case.created` for that case is
+  skipped. entity-service sends one when a case is converted into a security
+  report analysis (for its Chat card) and a redelivery repeats the original:
+  on prod (8 Dec) a case answered at 12:05 and converted at 12:30 got a new
+  chain timed from its 11:59 creation, which rang every level already due up
+  to the heads. A severity raise still pages; a closed, exhausted or manually
+  stopped chain records nothing. The record is written before the stop, so a
+  failed write fails the event with the chain still running; a record that
+  cannot be read pages the case (WARN). Tests: `paging/case_acknowledged_test.go`,
+  `paging/case_acknowledged_store_test.go`.
 - **A security report** (decided 2026-12-04, workbook row T17) has no severity
   and a 1h response SLA, S1's. `triggerFromCaseCreated` gives it
   `securityReportPriority` (CRITICAL) and `Trigger.CaseType`, so it runs the S1

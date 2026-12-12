@@ -173,3 +173,7 @@ review catches it too.
 - [ ] Work that retires state under a key a newer run reuses (same key, same wake members) is
       serialised with that newer run, or checks it still holds the run it read before each write: an
       SME stop already under way deleted the replacement ladder and its calls.
+- [ ] A case event that can arrive again for a case already answered (a type change re-sends
+      `case.created`, a redelivery repeats it) checks what this ladder already knows about the case
+      before starting a chain: an acknowledged case converted to a security report got a new chain
+      timed from its creation and rang every level up to the heads.

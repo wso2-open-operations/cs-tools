@@ -36,6 +36,9 @@ import (
 //   - A case S0 pages CRE and SRE; S1-S4 page CRE only (which severities is
 //     cre.trigger.priorities -- S4 is off unless listed). Routing decides
 //     which ladders, as it does for incidents (DefaultRouting).
+//   - A case.created for a case this ladder already saw acknowledged starts
+//     no chain: entity-service sends one again when a case becomes a
+//     security report analysis, and a redelivery repeats the original.
 //   - A severity change stops the running chain and starts a new one for the
 //     new severity, from the first tier, even on a case already acknowledged.
 //     A severity a ladder does not page (S4 when it is off; anything below S0
@@ -138,6 +141,16 @@ func (e *Engine) handleCase(ctx context.Context, env events.Envelope, record []b
 		if _, paged := pagedCaseType(p.CaseType); !paged {
 			slog.DebugContext(ctx, "escalation: case type is not paged; skipping",
 				"incidentId", caseID, "caseType", strings.TrimSpace(p.CaseType))
+			return nil
+		}
+		// entity-service sends case.created again when a case is converted
+		// into a security report analysis (for that type's Chat card), and a
+		// redelivery sends the original again. A case this ladder already saw
+		// answered is not paged again for either: the new chain would run from
+		// the case's creation time and ring every level already due.
+		if e.caseAcknowledged(ctx, caseID) {
+			slog.InfoContext(ctx, "escalation: case already acknowledged; case.created starts no chain",
+				"incidentId", caseID, "ladder", ladderName(e.cfg.Kind), "caseType", strings.TrimSpace(p.CaseType))
 			return nil
 		}
 		t := triggerFromCaseCreated(caseID, p)
@@ -285,7 +298,7 @@ func (e *Engine) caseGesture(ctx context.Context, caseID string, g caseGesture, 
 				"commentAt", at.Format(time.RFC3339Nano), "changedAt", changed.Format(time.RFC3339Nano))
 			return nil
 		}
-		return e.stopLadder(ctx, caseID, st, cancelEngineerComment)
+		return e.stopAcknowledged(ctx, caseID, st, cancelEngineerComment)
 	}
 
 	switch g {
@@ -296,7 +309,7 @@ func (e *Engine) caseGesture(ctx context.Context, caseID string, g caseGesture, 
 		}
 		if e.cfg.Kind == LadderSRE {
 			// Any engineer assigned after the case became S0.
-			return e.stopLadder(ctx, caseID, st, cancelAssigned)
+			return e.stopAcknowledged(ctx, caseID, st, cancelAssigned)
 		}
 	case gestureAssigneeComment:
 		st.SawAssigneeComment = true
@@ -314,13 +327,13 @@ func (e *Engine) caseGesture(ctx context.Context, caseID string, g caseGesture, 
 		if st.SawAssigneeComment {
 			// The case was already assigned when it became S0; the assignee
 			// answering stops SRE as well as CRE.
-			return e.stopLadder(ctx, caseID, st, cancelAssigneeComment)
+			return e.stopAcknowledged(ctx, caseID, st, cancelAssigneeComment)
 		}
 	} else {
 		both := st.SawAssigned && st.SawAssigneeComment
 		either := st.SawAssigned || st.SawAssigneeComment
 		if both || (!e.cfg.Ladder.RequireBothGestures() && either) {
-			return e.stopLadder(ctx, caseID, st, cancelCaseAcknowledged)
+			return e.stopAcknowledged(ctx, caseID, st, cancelCaseAcknowledged)
 		}
 	}
 
@@ -335,6 +348,30 @@ func (e *Engine) caseGesture(ctx context.Context, caseID string, g caseGesture, 
 		"incidentId", caseID, "ladder", ladderName(e.cfg.Kind), "stillNeeds", missing,
 		"reachedLevel", st.ReachedLevel())
 	return nil
+}
+
+// stopAcknowledged records the case as acknowledged on this ladder, then stops
+// its chain. The record comes first: if it cannot be written the event fails
+// and is retried with the chain still running, so a stopped chain always has
+// its record.
+func (e *Engine) stopAcknowledged(ctx context.Context, caseID string, st LadderState, reason cancelReason) error {
+	if err := e.store.SetCaseAcknowledged(ctx, caseID, e.now()); err != nil {
+		return fmt.Errorf("escalation: record acknowledgement of case %s: %w", caseID, err)
+	}
+	return e.stopLadder(ctx, caseID, st, reason)
+}
+
+// caseAcknowledged reports whether this ladder already saw the case
+// acknowledged. A record that cannot be read counts as not acknowledged
+// (logged): a second chain costs calls, a silenced case costs the customer.
+func (e *Engine) caseAcknowledged(ctx context.Context, caseID string) bool {
+	at, err := e.store.CaseAcknowledgedAt(ctx, caseID)
+	if err != nil {
+		slog.WarnContext(ctx, "escalation: could not read whether the case was acknowledged; paging it",
+			"incidentId", caseID, "ladder", ladderName(e.cfg.Kind), "errKind", fmt.Sprintf("%T", err))
+		return false
+	}
+	return !at.IsZero()
 }
 
 // pagesSeverity reports whether this ladder pages t's severity at all: routing
