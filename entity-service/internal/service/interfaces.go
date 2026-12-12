@@ -197,6 +197,27 @@ type PortalBannerService interface {
 	Update(ctx context.Context, id string, req domain.SavePortalBannerRequest) (domain.PortalBanner, error)
 }
 
+// ApprovalRequestService records requests to approve content (a banner, an
+// announcement) before it goes out, and the decisions on them. Every method
+// accepts only the CSM portal backend acting for a signed-in person; whether
+// that person may approve (approver role or admin) is the backend's check. The
+// person who asked can never approve or reject their own request.
+type ApprovalRequestService interface {
+	// Create opens a pending request for a banner. A ConflictError with code
+	// approval_already_pending when one is already pending, approval_not_applicable
+	// for a published banner.
+	Create(ctx context.Context, req domain.CreateApprovalRequestRequest) (domain.ApprovalRequest, error)
+	Get(ctx context.Context, id string) (domain.ApprovalRequestDetail, error)
+	Search(ctx context.Context, req domain.SearchApprovalRequestsRequest) (domain.SearchApprovalRequestsResponse, error)
+	// Approve and Reject answer a pending request; a ForbiddenError with code
+	// approval_self_decision for the requester, a ConflictError when it is not
+	// pending, or (banner approve) when the banner changed since it was asked.
+	Approve(ctx context.Context, id, note string) (domain.ApprovalRequest, error)
+	Reject(ctx context.Context, id, note string) (domain.ApprovalRequest, error)
+	// Cancel withdraws a pending request; only the requester may.
+	Cancel(ctx context.Context, id string) (domain.ApprovalRequest, error)
+}
+
 // ProductCatalogService reads the product catalogue (products, versions with
 // their EOL and public-feed fields, release lines, Carbon reference data) and
 // applies a catalogue manager's edits.

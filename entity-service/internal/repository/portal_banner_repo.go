@@ -22,6 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
@@ -125,6 +126,25 @@ func (r *portalBannerRepo) Update(ctx context.Context, actor, id string, req dom
 		}
 		order, err := placePortalBanner(ctx, tx, id, req.SortOrder, req.Status)
 		if err != nil {
+			return err
+		}
+		// Rows are locked now. A banner goes live only on content an approver saw;
+		// a pending request for content that is no longer this is closed.
+		hash := domain.BannerContentHash(domain.StampBannerID(req.HTML, id), req.VisibleInCustomerPortal, req.VisibleInCsmPortal, req.StartsAt, req.ExpiresAt)
+		if req.Status == domain.PortalBannerPublished {
+			var approved bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM approval_request
+				WHERE entity_type = $1 AND entity_id = $2::uuid AND status = 'approved' AND content_hash = $3)`,
+				domain.ApprovalEntityBanner, id, hash).Scan(&approved); err != nil {
+				return err
+			}
+			if !approved {
+				return &apierror.ConflictError{Msg: "this banner needs an approval for its current content before it can be published", Code: domain.ApprovalCodeRequired}
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE approval_request SET status = 'cancelled', cancelled_on = NOW(), updated_on = NOW(), updated_by = $3
+			WHERE entity_type = $1 AND entity_id = $2::uuid AND status = 'pending' AND content_hash IS DISTINCT FROM $4`,
+			domain.ApprovalEntityBanner, id, actor, hash); err != nil {
 			return err
 		}
 		row := tx.QueryRow(ctx, `UPDATE portal_banner SET

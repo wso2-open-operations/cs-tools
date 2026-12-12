@@ -138,12 +138,12 @@ func TestPortalBannerCreateStoresTheAdmin(t *testing.T) {
 	svc := newTestPortalBannerService(repo)
 	start := time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC)
 	_, err := svc.Create(bannerCSMPortalCtx(), domain.SavePortalBannerRequest{
-		Status: " published ", HTML: "  <p>hi</p>  ", SortOrder: 1, StartsAt: &start,
+		Status: " draft ", HTML: "  <p>hi</p>  ", SortOrder: 1, StartsAt: &start,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repo.actor != "admin@wso2.com" || repo.saved.Status != "published" || repo.saved.HTML != "<p>hi</p>" || repo.saved.SortOrder != 1 {
+	if repo.actor != "admin@wso2.com" || repo.saved.Status != "draft" || repo.saved.HTML != "<p>hi</p>" || repo.saved.SortOrder != 1 {
 		t.Fatalf("saved %+v by %s", repo.saved, repo.actor)
 	}
 }

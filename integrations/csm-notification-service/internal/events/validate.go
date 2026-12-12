@@ -543,6 +543,39 @@ func Validate(entityID string, t Type, raw json.RawMessage) error {
 		if _, err := time.Parse(time.RFC3339Nano, p.ReactivatedOn); err != nil {
 			return fmt.Errorf("events: reactivatedOn %q is not RFC 3339: %w", p.ReactivatedOn, err)
 		}
+	case TypeApprovalRequested:
+		var p ApprovalRequestedPayload
+		if err := decodeStrict(raw, &p); err != nil {
+			return err
+		}
+		if p.ApprovalID == "" || p.EntityType == "" || strings.TrimSpace(p.Title) == "" {
+			return fmt.Errorf("events: missing or invalid required field for %s", t)
+		}
+		if p.ApprovalID != entityID {
+			return fmt.Errorf("events: payload approvalId %q does not match entityId %q", p.ApprovalID, entityID)
+		}
+		// Recipients are not checked here: one malformed approver address must
+		// not dead-letter the notice for the others. The handler drops it.
+		if _, err := time.Parse(time.RFC3339Nano, p.RequestedOn); err != nil {
+			return fmt.Errorf("events: requestedOn %q is not RFC 3339: %w", p.RequestedOn, err)
+		}
+	case TypeApprovalDecided:
+		var p ApprovalDecidedPayload
+		if err := decodeStrict(raw, &p); err != nil {
+			return err
+		}
+		if p.ApprovalID == "" || p.EntityType == "" || strings.TrimSpace(p.Title) == "" {
+			return fmt.Errorf("events: missing or invalid required field for %s", t)
+		}
+		if p.Decision != ApprovalDecisionApproved && p.Decision != ApprovalDecisionRejected {
+			return fmt.Errorf("events: unknown decision %q for %s", p.Decision, t)
+		}
+		if p.ApprovalID != entityID {
+			return fmt.Errorf("events: payload approvalId %q does not match entityId %q", p.ApprovalID, entityID)
+		}
+		if _, err := time.Parse(time.RFC3339Nano, p.DecidedOn); err != nil {
+			return fmt.Errorf("events: decidedOn %q is not RFC 3339: %w", p.DecidedOn, err)
+		}
 	case TypeSRCreated:
 		var p SRCreatedPayload
 		if err := decodeStrict(raw, &p); err != nil {

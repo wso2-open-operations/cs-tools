@@ -42,6 +42,7 @@ import {
 import { ChevronDown, Pencil, Plus } from "@wso2/oxygen-ui-icons-react";
 import { darken, lighten, useTheme, type Theme } from "@mui/material/styles";
 import { useEffect, useMemo, useState, type ChangeEvent, type JSX, type KeyboardEvent } from "react";
+import { Link as RouterLink, useLocation } from "react-router";
 import {
   BANNER_TYPE_LABEL,
   EMPTY_BANNER_CONTENT,
@@ -64,6 +65,14 @@ import { useCreatePortalBanner, usePortalBanners, useUpdatePortalBanner, type Po
 import Editor from "@components/rich-text-editor/Editor";
 import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
 import { isBlankHtml, sanitizeBannerHtml } from "@utils/sanitizeHtml";
+import SemanticChip from "@components/SemanticChip";
+import { useRequestBannerApproval } from "@features/csm-approvals/api/useApprovalMutations";
+import type { BannerApproval } from "@features/csm-approvals/types/approvalRequests";
+import {
+  bannerApprovalChip,
+  canRequestBannerApproval,
+  isBannerPublishable,
+} from "@features/csm-approvals/utils/approvalStatus";
 
 type BannerStatus = "draft" | "published" | "unpublished";
 
@@ -76,6 +85,7 @@ interface Banner {
   html: string;
   startsOn: string;
   expiresOn: string;
+  approval: BannerApproval | null;
 }
 
 interface BannerDraft extends BannerContent {
@@ -123,6 +133,7 @@ function toPageBanner(row: PortalBanner): Banner {
     html: row.html,
     startsOn: fromApiTimestamp(row.startsAt),
     expiresOn: fromApiTimestamp(row.expiresAt),
+    approval: row.approval ?? null,
   };
 }
 
@@ -359,6 +370,11 @@ export default function CsmBannersPage(): JSX.Element {
   const bannersQuery = usePortalBanners();
   const createBanner = useCreatePortalBanner();
   const updateBanner = useUpdatePortalBanner();
+  const location = useLocation();
+  const requestApproval = useRequestBannerApproval();
+  const [approvalFor, setApprovalFor] = useState<Banner | null>(null);
+  const [approvalError, setApprovalError] = useState("");
+  const [approvalNotice, setApprovalNotice] = useState("");
   const banners = useMemo(() => (bannersQuery.data ?? []).map(toPageBanner), [bannersQuery.data]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -395,6 +411,17 @@ export default function CsmBannersPage(): JSX.Element {
   }, [page, rowsPerPage, visible.length]);
   const previewHtml = buildBannerHtml(contentOf(draft), editingId ?? "");
   const orderLocked = draft.status === "unpublished";
+  // Publishing needs an approved request for this exact content; the backend
+  // refuses (409) otherwise, so the option is only offered once one exists.
+  const editingApproval = creating ? null : (banners.find((banner) => banner.id === editingId)?.approval ?? null);
+  const publishAllowed = isBannerPublishable(editingApproval);
+  const publishHelp = creating
+    ? "Save it as a draft, then request approval to publish."
+    : editingApproval?.status === "pending"
+      ? "Waiting for approval."
+      : editingApproval?.status === "approved" && editingApproval.stale
+        ? "The banner changed after it was approved. Request approval again to publish."
+        : "Request approval from the banner list to publish.";
   const lockedStatus = scheduleLocksStatus(draft.startsOn, draft.expiresOn, now);
   const imageMissing = showErrors && draft.type === "image" && !draft.imageUrl.trim();
   const messageMissing = showErrors && draft.type !== "image" && isBlankBannerMessage(draft);
@@ -604,7 +631,35 @@ export default function CsmBannersPage(): JSX.Element {
                   {banner.status !== "unpublished" && banner.visibleInCsmPortal && (
                     <Chip size="small" variant="outlined" label="CSM portal" sx={outlinedTag(CSM_TAG)} />
                   )}
+                  <SemanticChip
+                    role={bannerApprovalChip(banner.approval).role}
+                    label={bannerApprovalChip(banner.approval).label}
+                    variant="outlined"
+                  />
               </Stack>
+              {banner.approval && banner.approval.status !== "cancelled" && (
+                <Button
+                  size="small"
+                  variant="text"
+                  component={RouterLink}
+                  to={`/approvals/${banner.approval.id}`}
+                  state={{ from: `${location.pathname}${location.search}` }}
+                >
+                  View approval
+                </Button>
+              )}
+              {banner.status !== "published" && canRequestBannerApproval(banner.approval) && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => {
+                    setApprovalError("");
+                    setApprovalFor(banner);
+                  }}
+                >
+                  Request approval
+                </Button>
+              )}
             </Box>
           </Paper>
           );
@@ -626,6 +681,49 @@ export default function CsmBannersPage(): JSX.Element {
           showLastButton
         />
       )}
+
+      {approvalNotice && (
+        <Alert severity="success" onClose={() => setApprovalNotice("")}>
+          {approvalNotice}
+        </Alert>
+      )}
+      <Dialog open={approvalFor !== null} onClose={() => setApprovalFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Request approval</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            Approvers are emailed and can approve it from the portal. The banner can be published once it is approved,
+            and needs approval again if you change it afterwards.
+          </Typography>
+          {approvalError && (
+            <Alert severity="error" sx={{ mt: 2 }}>
+              {approvalError}
+            </Alert>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setApprovalFor(null)}>Cancel</Button>
+          <Button
+            variant="contained"
+            disabled={requestApproval.isPending}
+            onClick={() => {
+              if (!approvalFor) return;
+              requestApproval.mutate(
+                { bannerId: approvalFor.id },
+                {
+                  onSuccess: () => {
+                    setApprovalFor(null);
+                    setApprovalNotice("Approval requested. Approvers have been notified.");
+                  },
+                  onError: (err) =>
+                    setApprovalError(err instanceof Error && err.message ? err.message : "Could not request approval."),
+                },
+              );
+            }}
+          >
+            {requestApproval.isPending ? "Requesting…" : "Request approval"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog
         open={editingId !== null}
@@ -849,12 +947,16 @@ export default function CsmBannersPage(): JSX.Element {
                     ? "This stays a draft until the start date."
                     : lockedStatus === "unpublished"
                       ? "The end date has passed, so this is unpublished."
-                      : undefined
+                      : !publishAllowed
+                        ? publishHelp
+                        : undefined
                 }
                 onChange={(event) => setStatus(event.target.value as BannerStatus)}
               >
                 <MenuItem value="draft">Draft — saved, not shown</MenuItem>
-                <MenuItem value="published">Published — shown where the switches are on</MenuItem>
+                <MenuItem value="published" disabled={!publishAllowed && draft.status !== "published"}>
+                  Published — shown where the switches are on
+                </MenuItem>
                 <MenuItem value="unpublished">Unpublished — hidden on both portals</MenuItem>
               </TextField>
               <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>

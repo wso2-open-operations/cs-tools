@@ -126,6 +126,8 @@ import CsmAllocationDetailPage from "@features/csm-allocations/pages/CsmAllocati
 import CsmTimeCardsPage from "@features/csm-timecards/pages/CsmTimeCardsPage";
 import CsmAnnouncementsPage from "@features/csm-announcements/pages/CsmAnnouncementsPage";
 import CsmAnnouncementCreatePage from "@features/csm-announcements/pages/CsmAnnouncementCreatePage";
+import CsmApprovalsPage from "@features/csm-approvals/pages/CsmApprovalsPage";
+import CsmApprovalDetailPage from "@features/csm-approvals/pages/CsmApprovalDetailPage";
 import HelpPage from "@features/help/pages/HelpPage";
 import CsmKBArticlesLayout from "@features/csm-kb-articles/pages/CsmKBArticlesLayout";
 import ProductsLayout from "@features/csm-products/pages/ProductsLayout";
@@ -707,6 +709,8 @@ export default function App(): JSX.Element {
                     path="announcements/:caseId"
                     element={<CaseDetailRouteSync kind="announcement" />}
                   />
+                  <Route path="approvals" element={<CsmApprovalsPage />} />
+                  <Route path="approvals/:approvalId" element={<CsmApprovalDetailPage />} />
 
                   {/* Help — static, bundled Markdown docs, all rendered on
                       one scrollable page with a table of contents at the top

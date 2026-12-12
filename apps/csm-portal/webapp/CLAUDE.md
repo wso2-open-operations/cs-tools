@@ -636,6 +636,34 @@ The previous system's own mechanism, which the schema already carries: a custome
 - **Not mirrored.** Proposals and WSO2's answers are PostgreSQL-only until the sync stops (the previous system's PATCH API has no field for them); Accept's mirror to the previous system is best effort (a failure is recorded in entity-service's table of failed write-backs) and while the sync runs it can rewrite `customer_updated_on`, the confirmation, `state`, `start_on` and `end_on`.
 - **Tests.** vitest: `ChangeRequestProposedTimeBanner.test.tsx`, `ChangeRequestAcceptProposedTimeDialog.test.tsx`, `ChangeRequestRescheduleDialog.test.tsx` (counter, stored-time and plain modes), `ChangeRequestActionBar.test.tsx` (the label), `CsmChangeRequestDetailPage.test.tsx` ("lifecycle: Re-schedule" holds the stateful fake of the contract: pending allowlist, Accept, counter, decline, the nobody-to-ask refusal, version checks, `lcCustomerProposes`). e2e, fake API (`utils/fakeChangeRequestApi.ts`; `customerProposes`, `seedProposal`, `setOnHold`, `addInternalRequestedRow`; the refusal texts are exported and the real-stack describe asserts the same strings): describes "change request approval flow — Re-schedule" and "— a customer's proposed time (mocked backend)". e2e, real stack ("a customer's proposed time (real stack)"): a native proposal accepted from the page, a counter and a decline, and the rows the sync writes (a migrated change in Customer Approval with a customer date and no answer -- a stored time nobody is recorded as having proposed: Accept refused, a plain Re-schedule that writes no answer --, one in Authorize with an unlabeled approval, a date equal to the plan, a standing answer, a date left far ahead). The customer proposes there the way the customer portal does (`proposeAsCustomer`, `utils/customerPortalDecision.ts`).
 
+## Approval requests for banners and announcements (`features/csm-approvals`, `/approvals`)
+
+A banner or an announcement is published only after a second person approves it; the decision used to be taken offline by email.
+The backend owns the rules (entity-service's `approval_request` table, `apps/csm-portal/backend`'s `PermApproveRequest`); the
+webapp shows the state and offers only what would not be refused.
+
+- **Who may decide.** `usePortalAccess().canApproveRequests` is `admin` or the `approver` role (`PORTAL_ROLE.approver`, the key
+  `GET /users/me` returns). `approver` is an add-on role like `announcement_creator`: it is left out of `ROLES_THAT_GRANT_ACCESS`,
+  so it grants no entry on its own. The requester never decides their own request: `ApprovalDecisionPanel` compares the token's
+  email to `requestedBy` ignoring case (`sameEmail`) and shows Cancel request instead of Approve/Reject; entity-service refuses it
+  too (403 `approval_self_decision`). Reject needs a note.
+- **Pages.** `/approvals` (tabs Pending | All, a type filter; `GET /approval-requests?status=&entityType=&limit=&offset=`) and
+  `/approvals/:id` (`GET /approval-requests/{id}`, which also returns an `entity` preview: the banner HTML, sanitised and drawn
+  like the Banners preview, or the announcement subject and description). The nav entry has no `requires` (the list is a plain
+  read), and the e-mail links open `/approvals/:id` for any signed-in staff user.
+- **Banners** (`CsmBannersPage`). Each card carries an approval chip from `GET /portal-banners/manage`'s per-banner `approval`
+  (`bannerApprovalChip`), a View approval link, and **Request approval** (`POST /approval-requests` `{entityType:"banner",
+  entityId}`; the BFF works out who to e-mail) while none is pending or a still-valid approval exists (`canRequestBannerApproval`).
+  In the edit form the **Published** status is disabled until the latest request is approved and not `stale`
+  (`isBannerPublishable`): `stale` is the backend's verdict that the content changed after approval. A new banner is saved as a
+  draft first. The backend still answers 409 `approval_required` for a publish without a matching approval, and its message
+  shows in the dialog.
+- **Announcements.** `AnnouncementRequestDialog`'s Approve (was "Mark as approved", gated by `canWrite`) needs
+  `canApproveRequests` and a different person from the creator; the dialog says "Waiting for an approver" / "Someone else has to
+  approve a request you created" instead of a dead button. Submit and the rest of the flow are unchanged.
+- **Cache.** Every decision, cancel and banner request invalidates the approvals list and detail, the banners list and the
+  announcement request queries (`refreshApprovals`).
+
 ## List bulk actions and export (Change requests, Incidents)
 
 Both lists have a checkbox column (for `canWrite` only), a selection bar (`BulkSelectionBar`: "N selected", **Edit (n)**,

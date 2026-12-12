@@ -129,6 +129,8 @@ export const ApiQueryKeys = {
   ANNOUNCEMENT_REQUESTS_SEARCH: "announcement-requests-search",
   ANNOUNCEMENT_REQUEST_UPDATES: "announcement-request-updates",
   ANNOUNCEMENT_REQUEST_DELIVERIES: "announcement-request-deliveries",
+  APPROVAL_REQUESTS_SEARCH: "approval-requests-search",
+  APPROVAL_REQUEST_DETAIL: "approval-request-detail",
   CSM_CASE_COUNTS: "csm-case-counts",
   CSM_DASHBOARD_WIDGET_DATA: "csm-dashboard-widget-data",
   CSM_DASHBOARD_LIST: "csm-dashboard-list",

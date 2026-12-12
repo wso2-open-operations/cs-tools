@@ -61,12 +61,12 @@ type bannerSave struct {
 
 // ListCSMBanners handles GET /portal-banners.
 func (h *BannerHandler) ListCSMBanners(w http.ResponseWriter, r *http.Request) {
-	h.forward(w, r, "ListCSMBanners", "Failed to load banners.", http.StatusOK, h.entity.ListCSMBanners)
+	h.forward(w, r, "ListCSMBanners", "Failed to load banners.", http.StatusOK, mapUpstreamErrorGeneric, h.entity.ListCSMBanners)
 }
 
 // ListManagedBanners handles GET /portal-banners/manage.
 func (h *BannerHandler) ListManagedBanners(w http.ResponseWriter, r *http.Request) {
-	h.forward(w, r, "ListManagedBanners", "Failed to load banners.", http.StatusOK, h.entity.ListManagedBanners)
+	h.forward(w, r, "ListManagedBanners", "Failed to load banners.", http.StatusOK, mapUpstreamErrorGeneric, h.entity.ListManagedBanners)
 }
 
 // CreateBanner handles POST /portal-banners.
@@ -75,7 +75,7 @@ func (h *BannerHandler) CreateBanner(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.forward(w, r, "CreateBanner", "Failed to save the banner.", http.StatusCreated,
+	h.forward(w, r, "CreateBanner", "Failed to save the banner.", http.StatusCreated, mapUpstreamError,
 		func(ctx context.Context) ([]byte, error) { return h.entity.CreatePortalBanner(ctx, body) })
 }
 
@@ -94,7 +94,7 @@ func (h *BannerHandler) UpdateBanner(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.forward(w, r, "UpdateBanner", "Failed to save the banner.", http.StatusOK,
+	h.forward(w, r, "UpdateBanner", "Failed to save the banner.", http.StatusOK, mapUpstreamError,
 		func(ctx context.Context) ([]byte, error) { return h.entity.UpdatePortalBanner(ctx, id, body) })
 }
 
@@ -146,7 +146,11 @@ func readBannerSave(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return mustJSON(req), true
 }
 
-func (h *BannerHandler) forward(w http.ResponseWriter, r *http.Request, op, fallback string, okStatus int, call func(context.Context) ([]byte, error)) {
+// forward calls entity-service and relays its answer. A save uses mapUpstreamError
+// so a refusal the admin can act on (a banner that still needs approval, an
+// order clash) reaches the Settings page with its reason; the reads keep the
+// generic mapping.
+func (h *BannerHandler) forward(w http.ResponseWriter, r *http.Request, op, fallback string, okStatus int, mapErr func(http.ResponseWriter, error, string), call func(context.Context) ([]byte, error)) {
 	w.Header().Set("Cache-Control", "no-store")
 	if middleware.UserInfoFromContext(r.Context()) == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
@@ -155,7 +159,7 @@ func (h *BannerHandler) forward(w http.ResponseWriter, r *http.Request, op, fall
 	result, err := call(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity "+op+" failed", "err", err)
-		mapUpstreamErrorGeneric(w, err, fallback)
+		mapErr(w, err, fallback)
 		return
 	}
 	writeJSON(w, okStatus, result)

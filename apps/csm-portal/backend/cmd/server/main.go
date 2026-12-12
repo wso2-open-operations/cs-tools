@@ -402,6 +402,16 @@ func main() {
 	// grantableRoles (the same resolution CreateUser's own grant uses) rather
 	// than a second, parallel lookup.
 	timecardApproverRoleIDs := handler.RoleIDsForKey(grantableRoles, "timecard_approver")
+	// Approvers are emailed when a banner or announcement is sent for approval:
+	// the members of the approver role(s), read from SCIM like the time card
+	// approvers. With no role ID configured nobody is emailed, and approving
+	// still works from the role/admin check.
+	approverRoleIDs := handler.RoleIDsForKey(grantableRoles, "approver")
+	if len(approverRoleIDs) == 0 {
+		slog.Warn("no approver role ID is configured (AUTH_APPROVER_ROLES with an ASGARDEO_ROLE_IDS entry): approval requests will be created but nobody will be emailed")
+	}
+	approverEmails := handler.NewApproverEmailResolver(scimClient, approverRoleIDs)
+	announcementRequestHandler.WithApproverEmails(approverEmails)
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
 		WithGrantableRoles(grantableRoles)
@@ -692,11 +702,11 @@ func main() {
 	routeAll("PATCH /announcement-requests/{id}", announcementRequestHandler.UpdateAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/dry-run", announcementRequestHandler.RecordAnnouncementRequestDryRun, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/submit", announcementRequestHandler.SubmitAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
-	// Approve stays PermWrite alone: it only records a decision taken over email,
-	// and may be recorded by someone other than the creator -- see
-	// PermCreateAnnouncement. Every other write on this workflow needs BOTH
-	// PermWrite and PermCreateAnnouncement (announcement_creator or admin).
-	route("POST /announcement-requests/{id}/approve", handler.PermWrite, announcementRequestHandler.ApproveAnnouncementRequest)
+	// Approve is the approval decision itself: approver or admin (PermApproveRequest),
+	// and entity-service refuses the creator approving their own request. Every
+	// other write on this workflow needs BOTH PermWrite and PermCreateAnnouncement
+	// (announcement_creator or admin).
+	route("POST /announcement-requests/{id}/approve", handler.PermApproveRequest, announcementRequestHandler.ApproveAnnouncementRequest)
 	routeAll("POST /announcement-requests/{id}/schedule", announcementRequestHandler.ScheduleAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/publish", announcementRequestHandler.PublishAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/updates", announcementRequestHandler.CreateAnnouncementRequestUpdate, handler.PermWrite, handler.PermCreateAnnouncement)
@@ -952,6 +962,20 @@ func main() {
 	route("GET /portal-banners/manage", handler.PermAdmin, bannerHandler.ListManagedBanners)
 	route("POST /portal-banners", handler.PermAdmin, bannerHandler.CreateBanner)
 	route("PUT /portal-banners/{id}", handler.PermAdmin, bannerHandler.UpdateBanner)
+
+	// Approval requests: a banner or announcement needs an approver's sign-off
+	// before it can go out. Reading is PermViewApprovals (every PermView holder
+	// plus the approver role); deciding is PermApproveRequest (approver or admin;
+	// entity-service refuses the requester deciding their own); asking for a
+	// banner is admin-only, like every banner write; cancelling is any writer,
+	// and entity-service holds it to the requester.
+	approvalHandler := handler.NewApprovalRequestHandler(customerEntityClient, approverEmails)
+	route("GET /approval-requests", handler.PermViewApprovals, approvalHandler.ListApprovalRequests)
+	route("POST /approval-requests", handler.PermAdmin, approvalHandler.CreateApprovalRequest)
+	route("GET /approval-requests/{id}", handler.PermViewApprovals, approvalHandler.GetApprovalRequest)
+	route("POST /approval-requests/{id}/approve", handler.PermApproveRequest, approvalHandler.ApproveApprovalRequest)
+	route("POST /approval-requests/{id}/reject", handler.PermApproveRequest, approvalHandler.RejectApprovalRequest)
+	route("POST /approval-requests/{id}/cancel", handler.PermWrite, approvalHandler.CancelApprovalRequest)
 
 	slaEngineHandler := handler.NewSLAEngineHandler(customerEntityClient)
 	route("GET /sla-status/manage", handler.PermAdmin, slaEngineHandler.SearchActiveSLAStatusesManage)
@@ -1309,7 +1333,7 @@ func loadDirectory() *directory.Directory {
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
 //	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_SECURITY_TEAM_ROLES, AUTH_PRODUCT_TEAM_ROLES,
-//	AUTH_PROJECT_STATE_MANAGER_ROLES
+//	AUTH_PROJECT_STATE_MANAGER_ROLES, AUTH_APPROVER_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1383,6 +1407,9 @@ func loadAccessConfig() handler.AccessConfig {
 		ProductTeam:           splitComma(os.Getenv("AUTH_PRODUCT_TEAM_ROLES")),
 		// Unset is normal for this one too: admin already holds the permission.
 		ProjectStateManager: splitComma(os.Getenv("AUTH_PROJECT_STATE_MANAGER_ROLES")),
+		// Unset is supported too (admin can still approve), so it bypasses roles()
+		// and adds no startup warning.
+		Approver: splitComma(os.Getenv("AUTH_APPROVER_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)
