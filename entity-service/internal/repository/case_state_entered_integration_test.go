@@ -251,18 +251,22 @@ func stateEnteredRLSPool(t *testing.T) *pgxpool.Pool {
 		_, _ = scoped.Exec(sys, `DELETE FROM project WHERE id IN ($1, $2)`, serProjectID, serOtherProj)
 		_, _ = scoped.Exec(sys, `DELETE FROM account_contact WHERE id = $1`, serContactID)
 		_, _ = scoped.Exec(sys, `DELETE FROM account WHERE id = $1`, serAccountID)
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := scoped.Exec(sys, q, a...); return err }, serContactID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
 
 	created := time.Date(2019, time.March, 10, 12, 0, 0, 0, time.UTC)
+	acc := `INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number) VALUES ($1, $2, $2, 't', 't', 'SER Account', 'SER-ACC')`
+	if _, err := scoped.Exec(sys, acc, serAccountID, created); err != nil {
+		t.Fatalf("seed account: %v", err)
+	}
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := scoped.Exec(sys, q, a...); return err }, serContactID, serAccountID, serCustomer, created)
 	for _, st := range []struct {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number) VALUES ($1, $2, $2, 't', 't', 'SER Account', 'SER-ACC')`, []any{serAccountID, created}},
 		{`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, account_id) VALUES ($1, $2, $2, 't', 't', 'SERPROJ', 'SER', $3), ($4, $2, $2, 't', 't', 'SEROTHER', 'SER other', $3)`, []any{serProjectID, created, serAccountID, serOtherProj}},
-		{`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id) VALUES ($1, $2, $2, 't', 't', 'SER Customer', $3)`, []any{serContactID, created, serAccountID}},
 		{`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state) VALUES (gen_random_uuid(), $1, $1, 't', 't', $2, $3, $4, 'REGISTERED')`, []any{created, serCustomer, serContactID, serProjectID}},
 		{`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type, project_id) VALUES ($1, $3, $3, 'test', 'test', 'SER-1', 'SER-WSO2-1', 'state-entered RLS fixture', 'CASE', $4), ($2, $3, $3, 'test', 'test', 'SER-2', 'SER-WSO2-2', 'state-entered RLS fixture', 'CASE', $5)`, []any{serOwnCase, serOtherCase, created, serProjectID, serOtherProj}},
 		{`INSERT INTO "case" (id, state) VALUES ($1, 'WAITING_ON_WSO2'), ($2, 'WAITING_ON_WSO2')`, []any{serOwnCase, serOtherCase}},

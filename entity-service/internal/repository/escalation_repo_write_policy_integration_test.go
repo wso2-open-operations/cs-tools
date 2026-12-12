@@ -43,6 +43,7 @@ import (
 const (
 	escWritePolicyAccountID = "50000000-0000-0000-0000-000000000001"
 	escWritePolicyContactID = "50000000-0000-0000-0000-000000000002"
+	escWritePolicyUserID    = "50000000-0000-0000-0000-000000000003"
 	escWritePolicyProjectID = "51111111-0000-0000-0000-000000000001"
 	escWritePolicyCaseID    = "52222222-0000-0000-0000-000000000001"
 	escWritePolicyMember    = "esc-write-policy-member@test.local"
@@ -68,6 +69,7 @@ func seedEscalationWritePolicyFixture(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM project_contact WHERE project_id = $1`, escWritePolicyProjectID)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, escWritePolicyProjectID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account_contact WHERE id = $1`, escWritePolicyContactID)
+		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, escWritePolicyUserID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, escWritePolicyAccountID)
 	}
 	cleanup()
@@ -89,8 +91,14 @@ func seedEscalationWritePolicyFixture(t *testing.T, pool *pgxpool.Pool) {
 
 	mustExec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'ESC Write Policy Account', 'ESCWP-ACC-1', 'ESCWP-SF-ACC-1')`, escWritePolicyAccountID, now)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'ESC Write Policy Contact', $3)`, escWritePolicyContactID, now, escWritePolicyAccountID)
+	// A membership grants access only through an account_contact linked to an
+	// active EXTERNAL user holding the member's email (user_type is recomputed
+	// by the AFTER INSERT trigger, hence the UPDATE).
+	mustExec(`INSERT INTO "user" (id, created_on, updated_on, user_name, email, is_active)
+		VALUES ($1, $2, $2, 'esc-write-policy-member', $3, true)`, escWritePolicyUserID, now, escWritePolicyMember)
+	mustExec(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, escWritePolicyUserID)
+	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+		VALUES ($1, $2, $2, 'test', 'test', 'ESC Write Policy Contact', $3, $4)`, escWritePolicyContactID, now, escWritePolicyAccountID, escWritePolicyUserID)
 	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'ESCWRITEPOL', 'sf-escwritepol', $3)`, escWritePolicyProjectID, now, escWritePolicyAccountID)
 	// state = 'REGISTERED': is_project_member requires it, same reasoning as

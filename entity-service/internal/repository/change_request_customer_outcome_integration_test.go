@@ -394,7 +394,7 @@ func TestChangeRequestCustomerOutcomeIntegration_PatchWhoMayAnswer(t *testing.T)
 		{"a contact who was only invited", crScopeUserInvited, true, ""},
 		{"an internal user who is not a contact", crFlowPeerAID, true, ""},
 		{"a contact holding no PORTAL_USER role", crScopeUserSecurity, false, "only a registered PORTAL_USER contact on this change request's own project"},
-		{"a registered contact whose user is inactive (never asked)", crScopeUserInactive, false, "only members of the customer group"},
+		{"a registered contact whose user is inactive (never asked; no grant at all, so a stranger)", crScopeUserInactive, true, ""},
 		{"the creator, although a registered contact", crFlowCreatorID, false, "creator of a change request cannot approve it"},
 	} {
 		for _, approved := range []bool{true, false} {

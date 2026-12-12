@@ -444,9 +444,9 @@ func TestChangeRequestVisibilityIntegration_NeverRequiredTheCustomer(t *testing.
 		// Every registered contact of the project -- asked or not, PORTAL_USER or
 		// not, active user or not -- as every project member saw it before. Ivy is
 		// only invited, Carol is on another project: neither is a member.
-		f.phase(r, id, crScopeProjectA, "in Scheduled (legacy)", "alice", "bob", "sam", "ian")
+		f.phase(r, id, crScopeProjectA, "in Scheduled (legacy)", "alice", "bob", "sam")
 		f.step(id, domain.ChangeRequestStateImplement, "IMPLEMENT", "review", "canceled")
-		f.phase(r, id, crScopeProjectA, "in Implement (legacy)", "alice", "bob", "sam", "ian")
+		f.phase(r, id, crScopeProjectA, "in Implement (legacy)", "alice", "bob", "sam")
 	})
 }
 
@@ -492,7 +492,7 @@ func TestChangeRequestVisibilityIntegration_LegacyRule(t *testing.T) {
 			f.setStoredState(id, st.state)
 			var visibleTo []string
 			if tc.legacy && st.legacyV {
-				visibleTo = []string{"alice", "bob", "sam", "ian"}
+				visibleTo = []string{"alice", "bob", "sam"}
 			}
 			f.phase(r, id, crScopeProjectA, fmt.Sprintf("%s, state %s", tc.name, st.state), visibleTo...)
 		}
@@ -514,7 +514,7 @@ func TestChangeRequestVisibilityIntegration_CreatedAfterTheCutoverIsNeverLegacy(
 	f.phase(r, id, crScopeProjectA, "created after the cutover, Scheduled, nobody asked")
 	// ...and the same row, were it older than the cutover, is the legacy one.
 	f.execSQL(`UPDATE work_item SET created_on = now() - interval '2 hours' WHERE id = $1`, id)
-	f.phase(r, id, crScopeProjectA, "the same row made older than the cutover", "alice", "bob", "sam", "ian")
+	f.phase(r, id, crScopeProjectA, "the same row made older than the cutover", "alice", "bob", "sam")
 }
 
 // A legacy change request a customer ACTED on stays visible afterwards: the act
@@ -536,7 +536,7 @@ func TestChangeRequestVisibilityIntegration_LegacyChangeRequestActedOnStaysVisib
 		if n := len(f.customerStages(id)); n != 0 {
 			t.Fatalf("setup: %d customer stages", n)
 		}
-		f.phase(r, id, crScopeProjectA, "legacy, in Customer Approval, nobody asked", "alice", "bob", "sam", "ian")
+		f.phase(r, id, crScopeProjectA, "legacy, in Customer Approval, nobody asked", "alice", "bob", "sam")
 
 		if _, err := f.patchAsContact(id, crScopeUserA1, domain.PatchChangeRequestRequest{PlannedStartOn: sp(rsStart2), PlannedEndOn: sp(rsEnd2)}); err != nil {
 			t.Fatalf("proposal on a legacy change request with no stage: %v", err)
@@ -551,12 +551,12 @@ func TestChangeRequestVisibilityIntegration_LegacyChangeRequestActedOnStaysVisib
 		// The stage the proposal needed asks every registered portal contact, and the
 		// proposal leaves it live.
 		assertApprovers(t, "the provisioned stage after the proposal", st[0].approvers, map[string]string{crScopeUserA1: "REQUESTED", crScopeUserA2: "REQUESTED"})
-		f.phase(r, id, crScopeProjectA, "legacy, in Customer Approval after a proposed time", "alice", "bob", "sam", "ian")
+		f.phase(r, id, crScopeProjectA, "legacy, in Customer Approval after a proposed time", "alice", "bob", "sam")
 
 		// WSO2 accepts: the change request is Scheduled, still visible to the project's contacts.
 		f.mustAccept(id)
 		f.expect(id, "after Accept", "SCHEDULED", "implement", "canceled")
-		f.phase(r, id, crScopeProjectA, "legacy, in Scheduled after the proposed time was accepted", "alice", "bob", "sam", "ian")
+		f.phase(r, id, crScopeProjectA, "legacy, in Scheduled after the proposed time was accepted", "alice", "bob", "sam")
 	})
 	t.Run("a customer's answer", func(t *testing.T) {
 		f := newCustomerGroupFlow(t)
@@ -567,7 +567,7 @@ func TestChangeRequestVisibilityIntegration_LegacyChangeRequestActedOnStaysVisib
 			t.Fatalf("a rejected review on a legacy change request with no stage: %v", err)
 		}
 		f.expect(id, "in Rollback", "ROLLBACK")
-		f.phase(r, id, crScopeProjectA, "legacy, in Rollback", "alice", "bob", "sam", "ian")
+		f.phase(r, id, crScopeProjectA, "legacy, in Rollback", "alice", "bob", "sam")
 	})
 }
 
@@ -590,7 +590,11 @@ func TestChangeRequestVisibilityIntegration_LegacyInFlightGetsItsStage(t *testin
 		f, id := newStageless(t, "CUSTOMER_APPROVAL")
 		for i := 0; i < 3; i++ {
 			f.wantCanAnswer(id, "legacy, no stage", true, crScopeUserA1, crScopeUserA2)
-			f.wantCanAnswer(id, "legacy, no stage", false, crScopeUserSecurity, crScopeUserInactive)
+			f.wantCanAnswer(id, "legacy, no stage", false, crScopeUserSecurity)
+			// a deactivated user holds no grant, so the change request is hidden from them
+			if f.strangerCanAnswer(asContact(crScopeUserInactive), "legacy, no stage, inactive user", id) {
+				t.Fatal("a registered contact whose user is inactive is told customerCanAnswer = true")
+			}
 		}
 		if n := len(f.customerStages(id)); n != 0 {
 			t.Fatalf("reads provisioned %d customer stage(s)", n)

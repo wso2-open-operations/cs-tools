@@ -90,7 +90,8 @@ func seedCaseCreateMemberFixture(t *testing.T) *pgxpool.Pool {
 		{`INSERT INTO deployment (id, created_on, updated_on, created_by, updated_by, number, name, is_active, project_id) VALUES ($1, $2, $2, 't', 't', 'CCM-DEP', 'CCM prod', true, $3)`, []any{ccmDeployment, now, ccmProjectID}},
 		{`INSERT INTO deployed_product (id, created_on, updated_on, created_by, updated_by, number, deployment_id) VALUES ($1, $2, $2, 't', 't', 'CCM-DP', $3)`, []any{ccmDeployed, now, ccmDeployment}},
 		{`INSERT INTO "user" (id, created_on, updated_on, user_name, email, user_type) VALUES ($1, $2, $2, 'ccm', $3, 'EXTERNAL')`, []any{ccmUserID, now, ccmCustomer}},
-		{`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id) VALUES ($1, $2, $2, 't', 't', 'CCM Customer', $3)`, []any{ccmContactID, now, ccmAccountID}},
+		{`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, []any{ccmUserID}},
+		{`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id) VALUES ($1, $2, $2, 't', 't', 'CCM Customer', $3, $4)`, []any{ccmContactID, now, ccmAccountID, ccmUserID}},
 		{`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state) VALUES (gen_random_uuid(), $1, $1, 't', 't', $2, $3, $4, 'REGISTERED')`, []any{now, ccmCustomer, ccmContactID, ccmProjectID}},
 	} {
 		// Through Scoped as the system: deployment and friends carry RLS too.

@@ -30,11 +30,16 @@ import (
 // array falls back to '{}' (fail closed), the same guard is_project_member
 // applies when it reads app.viewer_email. Shared by setCallerIdentity and
 // queueIdentity so the two paths cannot drift.
-const setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALESCE((
+//
+// A membership counts only when it names the caller (linkedMemberUserExists):
+// its address matches AND its account_contact is linked to an active user with
+// that same address.
+var setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALESCE((
 	SELECT array_agg(pc.project_id)::text FROM project_contact pc
 	JOIN project p ON p.id = pc.project_id AND p.is_active IS DISTINCT FROM FALSE
 	LEFT JOIN account a ON a.id = p.account_id
 	WHERE LOWER(pc.email) = LOWER(NULLIF($1, '')) AND pc.state = 'REGISTERED' AND a.deleted_on IS NULL
+	  AND ` + linkedMemberUserExists(`NULLIF($1, '')`) + `
 ), '{}'), true)`
 
 // setCallerIdentity sets the two session-local GUCs a caller-scoped

@@ -91,6 +91,7 @@ func seedRLSScopedRemaining(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM project_contact WHERE project_id IN ($1, $2)`, rsProjectA, rsProjectB)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id IN ($1, $2, $3, $4)`, rsProjectA, rsProjectB, rsDupProjectOld, rsDupProjectNew)
 		_, _ = pool.Exec(ctx, `DELETE FROM account_contact WHERE id IN ($1, $2)`, rsContactAID, rsContactBID)
+		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE user_name IN ($1, $2)`, "rs-user-"+rsMemberA, "rs-user-"+rsMemberB)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id IN ($1, $2, $3)`, rsAccountID, rsDupAccountOld, rsDupAccountNew)
 		_, _ = pool.Exec(ctx, `DELETE FROM salesforce_ingest_state WHERE sf_id LIKE '%RSCOPED%'`)
 	}
@@ -115,9 +116,19 @@ func seedRLSScopedRemaining(t *testing.T, pool *pgxpool.Pool) {
 		($2, now() - interval '1 day', now(), 't', 't', 'RS Dup Old', 'RS-ACC-2', $4),
 		($3, now(), now(), 't', 't', 'RS Dup New', 'RS-ACC-3', $4)`,
 		rsAccountID, rsDupAccountOld, rsDupAccountNew, rsDupAccountSf)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id) VALUES
-		($1, now(), now(), 't', 't', 'RS Contact A', $3), ($2, now(), now(), 't', 't', 'RS Contact B', $3)`,
-		rsContactAID, rsContactBID, rsAccountID)
+	// Each member is an active EXTERNAL user with the member's email, linked from its
+	// own account_contact (user_type is recomputed on insert, hence the UPDATE).
+	var rsUserAID, rsUserBID string
+	for email, dst := range map[string]*string{rsMemberA: &rsUserAID, rsMemberB: &rsUserBID} {
+		if err := pool.QueryRow(ctx, `INSERT INTO "user" (id, created_on, updated_on, user_name, email, is_active)
+			VALUES (gen_random_uuid(), now(), now(), $1, $2, true) RETURNING id::text`, "rs-user-"+email, email).Scan(dst); err != nil {
+			t.Fatalf("seed user %s: %v", email, err)
+		}
+		mustExec(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1::uuid`, *dst)
+	}
+	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id) VALUES
+		($1, now(), now(), 't', 't', 'RS Contact A', $3, $4::uuid), ($2, now(), now(), 't', 't', 'RS Contact B', $3, $5::uuid)`,
+		rsContactAID, rsContactBID, rsAccountID, rsUserAID, rsUserBID)
 	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, sf_id, account_id) VALUES
 		($1, now(), now(), 't', 't', 'RSSCOPED-A', 'RS Project A', 'sf-rs-a', $3),
 		($2, now(), now(), 't', 't', 'RSSCOPED-B', 'RS Project B', 'sf-rs-b', $3)`,

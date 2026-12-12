@@ -88,6 +88,10 @@ type fakeMembershipRepo struct {
 	// deactivateBasis is the admin-role basis the DELETED path handed over,
 	// so a test can run it the way the repository would.
 	deactivateBasis repository.AdminRoleBasisFunc
+	// emailChanged / previousEmail make the upsert report that it replaced the
+	// user's address.
+	emailChanged  bool
+	previousEmail string
 }
 
 func (f *fakeMembershipRepo) Upsert(_ context.Context, in domain.SalesforceMembershipUpsert, step domain.UpsertOnboardingStepRequest) (domain.SalesforceMembershipUpsertResult, error) {
@@ -103,6 +107,8 @@ func (f *fakeMembershipRepo) Upsert(_ context.Context, in domain.SalesforceMembe
 		CreatedUser:           true,
 		CreatedProjectContact: !f.rowAlreadyExisted,
 		PreviousState:         f.previousState,
+		EmailChanged:          f.emailChanged,
+		PreviousEmail:         f.previousEmail,
 	}, nil
 }
 

@@ -114,6 +114,7 @@ func seedConversationSearchFixture(t *testing.T, pool *pgxpool.Pool, withDupUser
 		_, _ = pool.Exec(sys, `DELETE FROM project WHERE id IN ($1, $2)`, csProjectA, csProjectB)
 		_, _ = pool.Exec(sys, `DELETE FROM account_contact WHERE id = $1`, csContactID)
 		_, _ = pool.Exec(sys, `DELETE FROM account WHERE id = $1`, csAccountID)
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(sys, q, a...); return err }, csContactID)
 		_, _ = pool.Exec(sys, `DELETE FROM "user" WHERE id IN ($1, $2, $3)`, csUserCreator, csUserDupLow, csUserDupHigh)
 	}
 	cleanup()
@@ -129,8 +130,7 @@ func seedConversationSearchFixture(t *testing.T, pool *pgxpool.Pool, withDupUser
 
 	mustExec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'CS Search Account', 'CS-ACC-1', 'sf-cs-acc-1')`, csAccountID, now)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'CS Member', $3)`, csContactID, now, csAccountID)
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := pool.Exec(sys, q, a...); return err }, csContactID, csAccountID, csMember, now)
 	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
 		VALUES ($1, $3, $3, 'test', 'test', 'CSSA', 'sf-cssa', $2), ($4, $3, $3, 'test', 'test', 'CSSB', 'sf-cssb', $2)`,
 		csProjectA, csAccountID, now, csProjectB)

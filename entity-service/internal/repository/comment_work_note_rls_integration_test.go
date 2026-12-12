@@ -69,6 +69,7 @@ func seedWorkNoteFixture(t *testing.T, pool *pgxpool.Pool) *repository.Scoped {
 		_, _ = pool.Exec(internal, `DELETE FROM project WHERE id = $1`, wnProjectID)
 		_, _ = pool.Exec(internal, `DELETE FROM account_contact WHERE id = $1`, wnContactID)
 		_, _ = pool.Exec(internal, `DELETE FROM account WHERE id = $1`, wnAccountID)
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(internal, q, a...); return err }, wnContactID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -89,8 +90,7 @@ func seedWorkNoteFixture(t *testing.T, pool *pgxpool.Pool) *repository.Scoped {
 
 	mustPool(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'WN Test Account', 'WN-ACC-1', 'sf-wn-acc-1')`, wnAccountID, now)
-	mustPool(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'WN Test Contact', $3)`, wnContactID, now, wnAccountID)
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := pool.Exec(internal, q, a...); return err }, wnContactID, wnAccountID, wnMember, now)
 	mustPool(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'WNTEST', 'sf-wntest', $3)`, wnProjectID, now, wnAccountID)
 	mustPool(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
