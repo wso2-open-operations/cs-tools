@@ -294,8 +294,9 @@ describe("CsmProjectDetailPage — tab state", () => {
   it.each([
     ["managed_cloud_subscription", true],
     ["cloud_support", true],
-    ["subscription", false],
-    ["cloud_evaluation_support", false],
+    ["subscription", true],
+    ["cloud_evaluation_support", true],
+    ["platformer_subscription", false],
   ] as const)(
     "Create menu for a %s project shows 'Create service request': %s",
     (subscriptionType, shown) => {

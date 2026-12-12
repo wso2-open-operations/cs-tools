@@ -120,6 +120,44 @@ database; the revision; and a summary of at most 32 KB), and the settings page s
 as "running" next to what is "saved". A report with an unknown mode or a negative revision is
 refused.
 
+### Stopping calls by hand
+
+**CUS-443** The service shall let an allowed person stop a call chain that is ringing now: a
+case's, an incident's (with its specialist pages), an SME Git issue's or an alert email rule's.
+The portal admin, the CRE head and the CS head may stop any of them. A case's calls (CRE) may
+also be stopped by a CRE rota admin, an incident's (SRE) by an SRE rota admin, and a Git issue's
+or an alert email's by any CRE, SRE or SME rota admin. Anyone else is refused, team leads
+included, and so is a rota admin of the other family.
+
+**CUS-444** A stop shall carry a reason of 3 to 500 characters. The target is checked first (a
+case or incident id, `owner/repository#number` for a Git issue, a rule name for an alert email),
+so a wrong one is refused before anything is saved.
+
+**CUS-445** Every stop shall be saved (what, why, who, when) before it is sent to the
+notification service. A stop that could not be sent stays saved without a sent time, and the
+person is told it failed.
+
+**CUS-446** Only the chain running at the time stops. A later event starts a new chain as usual.
+The event names the person by name only, never by email.
+
+**CUS-447** The portal shall be able to ask whether the person may stop calls of a given kind
+(case, incident, Git issue, alert email, or any), so it shows the Call alerts tab only to them.
+A stop starts with the reason "False alarm", which the person may change.
+
+### Seeing the call chain
+
+**CUS-448** The service shall keep the latest state of each case and incident call chain, as the
+notification service reports it: the level being called, who each level calls, when, how each
+call went, and how the chain ended. Only an internal service may report it; names only, never an
+email. A report older than the stored one, or for a chain that already ended, does not change
+its status, its end or its snapshot, with one exception: how a call went only moves forward. A
+call shown called, posted or failed is never shown scheduled or cancelled again, and a late report
+that a call went out is kept even on an ended chain. A new chain for the same record and ladder
+marks the running one replaced.
+
+**CUS-449** The portal shall show a record's chains (newest first, at most 10) only to the people
+who may stop that record's calls (CUS-443); anyone else is refused.
+
 ## 4. Public holidays
 
 **CUS-450** The service shall keep a local copy of public holidays by country and date, and the
@@ -197,4 +235,6 @@ not part of what the service does today.
 | Holiday routes | `POST /team-schedule/public-holidays/search`, `POST /team-schedule/public-holidays/refresh` |
 | Holiday settings | `HOLIDAY_CALENDAR_*`, `HR_ENTITY_*` (set together or not at all) |
 | Existing spec | [../specs/team-schedule.md](../specs/team-schedule.md) |
-| Tests | `case_alert_*_test.go`, `public_holiday_service_test.go` |
+| Stopping calls by hand | `internal/service/call_alert_stop_service.go`, `internal/repository/call_alert_stop_repo.go`, `GET /call-alert-stops/permission`, `POST /call-alert-stops`, migration `0325` |
+| Seeing the call chain | `internal/service/call_alert_chain_service.go`, `internal/repository/call_alert_chain_repo.go`, `PUT /call-alert-chains/{chainId}`, `GET /call-alert-chains`, migration `0326` |
+| Tests | `case_alert_*_test.go`, `public_holiday_service_test.go`, `call_alert_stop_service_test.go`, `call_alert_chain_service_test.go` |

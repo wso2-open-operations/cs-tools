@@ -1145,12 +1145,15 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// sr_category_routing_rule (migrations 000067-000071) back the service
 	// request catalog.
 	catalogRepo := repository.NewCatalogRepository(repository.NewScoped(db))
-	activeCatalogSvc := service.NewCatalogService(catalogRepo)
+	activeCatalogSvc := service.NewCatalogService(catalogRepo, accessSvc)
 	catalogHandler := handler.NewCatalogHandler(activeCatalogSvc)
 	// After the switch above: a service request raised from the catalog form
 	// takes its subject and description from its answers. activeCaseSvc is the
 	// same *caseService the case handler already holds, so this reaches it.
 	activeCaseSvc = service.WithServiceRequestCatalog(activeCaseSvc, activeCatalogSvc)
+	// A service request raised from a catalog item marked csm_only (migration
+	// 0311) is refused for anyone but WSO2 staff in the CSM portal.
+	activeCaseSvc = service.WithCSMOnlyCatalogItemCheck(activeCaseSvc, catalogRepo)
 
 	// Case auto-closure (reminders and automatic closure of Awaiting Info /
 	// Solution Proposed tickets). Needs the Postgres case tables. It acts as the
@@ -1168,6 +1171,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// has that turned on.
 	service.WithPendingVerificationQueue(autoclosureSvc, repository.NewPendingVerificationRepository(repository.NewScoped(db)))
 	autoclosureHandler := handler.NewAutoclosureHandler(autoclosureSvc)
+
+	// Log collection for a Component Log Request. The router has no fallback
+	// token: only a token GITHUB_REPO_TOKENS lists for LOG_COLLECTION_REPO may
+	// send its dispatches (Config.Validate checks there is one).
+	logCollectionTokens, tokErr := github.ParseRepoTokens(cfg.GithubRepoTokens)
+	if tokErr != nil {
+		log.Fatalf("invalid GitHub tokens: %v", tokErr)
+	}
+	logCollectionHandler := handler.NewLogCollectionHandler(service.NewLogCollectionService(
+		activeCaseSvc, accessSvc,
+		github.NewRouter(github.Config{BaseURL: cfg.GithubBaseURL}, "", logCollectionTokens),
+		cfg.LogCollectionRepo, cfg.CSMPortalBackendClientID))
 
 	// Case feedback (CSAT submissions) is read from work_item_feedback
 	// (migration 0102).
@@ -1692,6 +1707,22 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("DELETE /team-schedule/paging-contacts/{userId}", pagingChainHandler.DeletePagingPhone)
 		mux.HandleFunc("POST /team-schedule/paging-contacts/{userId}/test", pagingChainHandler.RequestTestCall)
 		mux.HandleFunc("PUT /team-schedule/paging-contacts/{userId}/test-result", pagingChainHandler.RecordTestResult)
+		// Stopping a running call alert by hand (migration 0325). The stop
+		// goes out on the main shared topic, which every paging engine of
+		// csm-notification-service reads.
+		callAlertStops := handler.NewCallAlertStopHandler(service.NewCallAlertStopService(
+			repository.NewPagingChainRepository(db), repository.NewCallAlertStopRepository(db), accessSvc, eventPublisher,
+			cfg.AuthAdminRoles))
+		mux.HandleFunc("GET /call-alert-stops/permission", callAlertStops.GetPermission)
+		mux.HandleFunc("POST /call-alert-stops", callAlertStops.Stop)
+		// The Call alerts tab (migration 0326): csm-notification-service
+		// reports every case and incident chain change; the people who may
+		// stop calls read them.
+		callAlertChains := handler.NewCallAlertChainHandler(service.NewCallAlertChainService(
+			repository.NewPagingChainRepository(db), repository.NewCallAlertChainRepository(db), accessSvc,
+			cfg.AuthAdminRoles))
+		mux.HandleFunc("PUT /call-alert-chains/{chainId}", serviceOnly(accessSvc, callAlertChains.Put))
+		mux.HandleFunc("GET /call-alert-chains", callAlertChains.List)
 	}
 	if smeGitIssueAlertHandler != nil {
 		// The Alert Settings SME tab. Internal staff read it; an SME rota
@@ -2068,6 +2099,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /cases/{id}/feedback", caseHandler.SubmitCaseFeedback)
 	mux.HandleFunc("POST /cases/{id}/tags", caseHandler.AddCaseTag)
 	mux.HandleFunc("DELETE /cases/{id}/tags/{tagId}", caseHandler.RemoveCaseTag)
+	// Internal callers through the CSM portal backend only: checked by
+	// LogCollectionService, as CaseSLARecalcService does for its route.
+	mux.HandleFunc("POST /cases/{id}/log-collection", logCollectionHandler.Start)
+	mux.HandleFunc("DELETE /cases/{id}/log-collection", logCollectionHandler.Purge)
 	mux.HandleFunc("POST /tags/search", caseHandler.SearchTags)
 	// Deprecated: the query-parameter form of tag search, kept for one release
 	// so callers can be rolled out independently of this service. Remove it

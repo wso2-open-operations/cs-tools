@@ -551,6 +551,10 @@ Enforced where the rows are written, so the portal, bulk edit and the API all me
 - **Outage writes** (`insertOutage`, `guardOpenUnderEndedIncident`): create under a Resolved/Closed/Canceled incident needs an end (400); reopening a closed outage (end set to null), or moving an open outage to such an incident, is a 409 worded per state. An outage already open under an ended incident (data from before the rule) stays editable and can be closed.
 - **Lock order is the contract.** Both sides take the incident row first (`FOR UPDATE` in the incident update, `FOR SHARE` in `lockIncidentState`) and the outage rows after, so a resolve racing an outage create or reopen serializes instead of leaving one open (and never deadlocks). A new writer that opens an outage or changes an incident's state must keep that order.
 
+## Problem service: the problem's own, else its incident's
+
+`problem.service_id` is set on only a small share of problems (the incident-report flow, and since the portal create copies it, new ones from an incident), but most problems have a primary incident that has a service. So the `serviceId` search filter and the `service` on a search row read `COALESCE(problem.service_id, primary incident.service_id)` (the `psv` join in `problemFromJoins`) rather than the column alone, which would match almost nothing; nothing is backfilled. A new reader that lists or counts problems per service must use the same expression.
+
 ## Event Hub publishing
 
 `internal/eventbus` (a minimal Kafka producer for Azure Event Hub's
@@ -596,6 +600,80 @@ just a bool, either `"true"` or not. `NewRouter` returns the constructed
 `EventPublisherService` (nil if unconfigured) alongside the `http.Handler`,
 threaded through `server.New` to `cmd/api/main.go`, which calls `Close()` on
 it during shutdown, after `srv.Shutdown`.
+
+## Stopping call alerts by hand (`POST /call-alert-stops`, migration 0325)
+
+`CallAlertStopService` (`internal/service/call_alert_stop_service.go`) lets an allowed person stop a
+call chain that is ringing now. Routes (registered with the paging chain routes in `routes.go`):
+`GET /call-alert-stops/permission[?targetType=]` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
+reason}` → 202 with the saved stop). The CSM portal backend proxies both behind `PermView` (a rota
+admin may hold only the view role), so this check is the only one.
+
+- **Who**: `canStopCalls(targetType)` over the paging caller authority (`pagingAuthority`). The portal
+  admin and a head (CRE or CS) may stop anything; so may a holder of an `AUTH_ADMIN_ROLES` token role
+  (`holdsAnyRole`, read as portal admin, as `rota_access_service` checks admins). Otherwise the rota
+  admin of the family whose calls they are: a CRE rota admin a `case`'s, an SRE rota admin an
+  `incident`'s; a `git_issue`'s or `mail_alert`'s, or no `targetType` on the permission read ("may stop
+  anything?"), any CRE/SRE/SME rota admin. So an SRE rota admin is refused on a case and a CRE rota
+  admin on an incident (403 naming who may). No team lead of any family: a stop silences the calls for
+  everyone. The caller must be internal with an email (403 otherwise). An unknown `targetType` on the
+  permission read is a 400. The Call alerts tab (`GET /call-alert-chains`) uses the same check.
+- **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
+  `owner/repo#n` (lower-cased, the SME pager's schedule id, at most 300 characters: the column), `mail_alert` a rule name (trimmed, at most
+  200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
+  is a 400 before anything is saved.
+- **Order**: the row is saved in `call_alert_stop` (migration 0325: target, reason, requester email,
+  `requested_on`, `published_on`), then `paging.stop_requested` is published on the main topic keyed by
+  the target, then `published_on` is set. `requestedAt` is RFC 3339 with its fraction of a second, so the
+  notification service can tell a chain started later in the stop's own second. A publish failure is a 503 and leaves the row without
+  `published_on`; no publisher configured is a 503 before saving. A failed `published_on` write only logs.
+- **The event names the person by name** (`requestedBy`, the `"user"` row's name; empty, or one holding
+  `@`, becomes "someone"), never by email. The notification service no longer shows it: its card, case
+  note and the Call alerts tab say only "Stopped manually: <reason>". The person stays in `call_alert_stop`.
+- What stops, and that only the running chain stops, is the notification service's
+  (`integrations/csm-notification-service/CLAUDE.md`, "Stopping calls by hand"). It decodes the event
+  strictly: **deploy it first**.
+- Logs carry the stop id and target type, never the target id, reason or email.
+- Tests: `call_alert_stop_service_test.go` (who may, targets, refusals, the published payload, never an
+  email as the name).
+
+## Call alert chains (`/call-alert-chains`, migration 0326)
+
+`CallAlertChainService` (`internal/service/call_alert_chain_service.go`) keeps the latest snapshot of each
+case and incident call chain for the portal's Call alerts tab. csm-notification-service pushes it (its
+`CLAUDE.md`, "Reporting call chains to entity-service"); the live state stays in its Redis.
+
+- `PUT /call-alert-chains/{chainId}` (`serviceOnly`, and an internal caller with no user token): 204. The id
+  is `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>` and must match the body (Unix seconds
+  still accepted from an older sender; milliseconds keep two chains started within one second apart). `validateChainReport`
+  bounds everything (levels `L0`-`L9`, issue codes `^[A-Z_]{1,40}$`, known outcomes and statuses, names
+  required and never holding `@`, at most 200 calls a level), so a bad report is a 400 and nothing is stored.
+- **Upsert** (`call_alert_chain_repo.go`, one transaction, under an advisory lock on target and ladder so two
+  processes reporting at once cannot both leave a chain running): only a `running` row takes an update, and only from
+  a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain.
+  **Call outcomes only move forward** (`writeChainRow`, `mergeChainOutcomes`; the stored row is read
+  `FOR UPDATE` and merged in Go): a call `called`, `posted` or `failed` in either report wins over
+  `scheduled` or `cancelled` in the other (matched by level, attempt, time and name, and among calls
+  alike in all four, two people with one display name, by their order in the level), in both
+  directions, so a running report never undoes one and an ended or newer row still takes one. That
+  is how a call that went out while the chain was being stopped (its end froze it as cancelled) is
+  shown called, whichever report arrives first. Nothing else about an ended row changes. Then
+  any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start). A
+  report under the seconds id (an older sender) is stored under the millisecond id
+  (`millisecondChainID`, from `started_on`), and a row stored under the seconds id before (same prefix,
+  same second, same `started_on`), running or ended, is renamed to the millisecond id, so the chain has
+  one row whichever form arrives first. When both ids are already stored (reported before that), the
+  seconds row is folded in before it is deleted (`foldLegacyChainRow`): it replaces a running
+  millisecond row when it ended or was reported later, an ended millisecond row keeps its end, and no
+  call outcome is lost either way.
+- `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
+  `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
+  CRE rota admin, an incident's for an SRE rota admin, both for the portal admin and the heads; anyone
+  else 403.
+- Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
+- Tests: `call_alert_chain_service_test.go`; the merge in `call_alert_chain_outcome_test.go`; the lock in
+  `call_alert_chain_repo_integration_test.go`, late outcomes and the fold in
+  `call_alert_chain_outcome_integration_test.go` (real Postgres).
 
 ## Service request events (`sr.*`)
 
@@ -8967,6 +9045,13 @@ is an empty one and lists everything.
 - A `CASE` (`it_service_repo.go`) expression ahead of `created_on DESC`.
   Its four bound parameters (the query, then the prefix, word-prefix and hyphen-prefix patterns) go after the filter's and only into the data query; the
   count query binds none of them (Postgres rejects an unreferenced parameter).
+**`filters.ids` (resolve ids to names).** `POST /services/search` also accepts
+`filters.ids`, an array of service UUIDs (max 200, `validateUUIDs` + a
+`ValidationError` over the cap), so the CSM portal can turn a service id restored from a
+URL back into a name. It is ANDed with `searchQuery`; absent or `[]` means no id filter
+(same convention as `SearchDeploymentsRequest.IDs`); unknown ids are ignored. SQL is
+`s.id = ANY($n::uuid[])`.
+
 Tests: `it_service_repo_integration_test.go` (real Postgres in a
 private schema; `IT_SERVICE_TEST_DSN`, skipped without it).
 
@@ -9143,6 +9228,8 @@ list, so its `"state"` filter takes the `incident_task_state_enum` label strings
 (case-insensitive) directly.
 
 **Incident `productName` is applied, by the incident's service name.** An incident has no product of its own, so the filter matches `inc.service_id` against the `service` rows whose name (trimmed, case-insensitive) is one of the values, as a union; an incident with no service never matches. It was once accepted and ignored, which made the Product filter on the incidents list return every incident. Incident `assignmentGroupId` is applied too (`wi.assignment_group_id`).
+
+**The incident search result carries `service`** (`SearchIncidentView.Service`, from `LEFT JOIN service ssv ON ssv.id = inc.service_id` in `incidentSearchGroupJoin`, selected last in `incidentSelectColumns`). It was only on the detail view, so the CSM list had no Service column and nothing to export. An incident with no service reads `null`; the count query does not join `service`, so it is unaffected.
 
 **Filters with no backing column are accepted, validated, and silently not
 applied** (never rejected outright) -- matching `changeRequestWhereClause`'s
@@ -11334,6 +11421,24 @@ names; every other type is unaffected, and a project type with no entry for
 the request's own type ("N/A" in the matrix, an empty/nil slice) stays
 unrestricted exactly as before this check existed.
 
+**Staff-only items are exempt.** When CSM-portal staff raise a service
+request from a `csm_only` catalog item (migration 0311), this check is skipped
+(`isStaffOnlyItemRaisedByStaff`, `case_csm_only.go`): they raise it on a
+customer's behalf, so the categories a customer may raise against don't apply
+(the Component Log Request for a CDP customer's `cl` product, which no project
+type allows). Any other caller isn't looked up and gets this check exactly as
+before. For staff, the catalog then offers every other item only where the
+project's own type allows a service request on the product
+(`availableCatalogItemsCTE`, `catalog_repo.go`), so opening a project or
+product for a staff-only item never offers an item that would be refused;
+customers' catalog is unchanged. A `csm_only` item also matches a routing
+rule's `product_unit` only on a known, equal unit. The cloud products have no
+unit recorded, so it is taken from their product line ("WSO2 Developer
+Platform" is CHOREO, Bijira and Devant are BIJIRA and DEVANT; Asgardeo stays
+unknown): the Component Log Request's CL + CHOREO/BIJIRA/DEVANT rules (0313 for CHOREO;
+CL + BIJIRA and CL + DEVANT are rows inserted directly in each environment's database, not
+by a migration) put it on CDP Choreo, Bijira and Devant, not Asgardeo.
+
 **Fail-closed on an uncategorized deployed product, by deliberate product
 decision — the opposite of `SearchDeployedProducts`' own read-side
 posture.** A deployed product with no `product_category` set (the majority
@@ -11865,3 +11970,31 @@ of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, 
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
 clause is untouched.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
+
+## Component Log Request log collection (`POST` / `DELETE /cases/{id}/log-collection`)
+
+The CSM portal backend calls `POST` right after a Component Log Request (a service request
+from that catalog item) is created, and `DELETE` when one it started is closed.
+`LogCollectionService` (`internal/service/log_collection_service.go`) sends a GitHub
+repository dispatch to `LOG_COLLECTION_REPO`: `request_logs` with the form answers, or
+`purge_case` with the case id. The workflows there collect the logs, post the result on the
+case as a work note, and delete the logs a grace period after the close.
+
+The caller chooses nothing but the case and the answers:
+
+- **Repository and event type** come from config and the route. The router has no fallback
+  token: only a `GITHUB_REPO_TOKENS` entry for `LOG_COLLECTION_REPO` (or its owner) may send
+  them, and `Config.Validate` refuses to start without one.
+- **Requester** (`requested_by`, shown on the SRE team's Chat alert) is the signed-in user
+  from the token, never the body. The body refuses unknown fields.
+- **Caller**: internal, the CSM portal backend's client id, and a signed-in person, as
+  `PortalBannerService` checks. The catalog item is not stored on a service request, so the
+  backend's check at creation is the only one; other callers would bypass it.
+- **Case**: `POST` needs an open service request created in the last 10 minutes (the backend
+  retries for up to 2); `DELETE` needs the `component-log-request` tag the backend adds once
+  collection starts. Otherwise 409. A tag lookup that fails reads as no tag (see
+  `CaseView.Tags`), so that close's logs go at the end of the pipeline's retention instead.
+
+A failed dispatch is a 503, which the backend retries. Tests:
+`log_collection_service_test.go`, `log_collection_handler_test.go`, and
+`TestConfig_Validate_LogCollectionRepo`.

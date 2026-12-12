@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/notifications"
 )
 
@@ -300,7 +301,7 @@ func TestExecutionSummary_MatchesDocumentedFormat(t *testing.T) {
 	}
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{
-		"[LEVEL_0][OK][Start : Escalation Step]",
+		"[LEVEL_0][OK][Start : Call level]",
 		"[LEVEL_1][OK][Call][sub.lead@wso2.com][+94770000001]",
 		"[OK][Acknowledged : 10 call(s) cancelled]",
 	} {
@@ -310,6 +311,44 @@ func TestExecutionSummary_MatchesDocumentedFormat(t *testing.T) {
 	}
 	if strings.Contains(joined, "LEVEL_2") {
 		t.Errorf("summary must stop at acknowledgement, but reached LEVEL_2:\n%s", joined)
+	}
+}
+
+// A call alert stopped by hand partway: the note keeps the levels and calls
+// that happened, ends on the stop's reason with the count of calls that never
+// rang, and never words a call alert as an escalation (EL1-EL4 is a separate,
+// manual flow). Run with -v to see the whole note.
+func TestWorkNote_ManualStopPartway(t *testing.T) {
+	trig := testTrigger("P1", ShiftLKMorning)
+	trig.Record = RecordCase
+	plan, err := BuildPlan(context.Background(), trig, DefaultPolicy, fullResolver(), ChannelCall)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	stop := triggerAt.Add(12 * time.Minute)
+	reason := manualStopReason(events.PagingStopRequestedPayload{Reason: "Customer confirmed by phone that the issue is resolved"})
+	note := plan.WorkNote(nil, nil, &stop, string(reason))
+	t.Logf("work note:\n%s", note)
+
+	if !strings.HasPrefix(note, "Call alert summary\n") {
+		t.Errorf("note is not titled \"Call alert summary\":\n%s", note)
+	}
+	for _, want := range []string{
+		"Case Created/Severity Updated time: 2026-09-06 11:00:00",
+		"[LEVEL_0][OK][Start : Call level]",
+		"[LEVEL_1][OK][Start : Call level]",
+		"[2026-09-06 11:12:00][OK][Stopped manually: Customer confirmed by phone that the issue is resolved : ",
+		"call(s) cancelled]",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note is missing %q:\n%s", want, note)
+		}
+	}
+	if strings.Contains(note, "Escalation") {
+		t.Errorf("a call alert note still says \"Escalation\":\n%s", note)
+	}
+	if strings.Contains(note, "LEVEL_2") {
+		t.Errorf("a level that opens after the stop is listed:\n%s", note)
 	}
 }
 
@@ -394,7 +433,7 @@ func TestExecutionSummary_ReportsLevelWithNoCalls(t *testing.T) {
 
 	summary := strings.Join(plan.ExecutionSummary(nil, nil, nil, ""), "\n")
 	for _, want := range []string{
-		"[LEVEL_1][OK][Start : Escalation Step]",
+		"[LEVEL_1][OK][Start : Call level]",
 		"[LEVEL_1][ERROR][NO_NUMBER][no.number@wso2.com]",
 		"[LEVEL_1][ERROR][NO_NUMBER][also.none@wso2.com]",
 	} {

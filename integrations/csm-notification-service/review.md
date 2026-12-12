@@ -150,6 +150,13 @@ review catches it too.
       shared `{hash tag}`, as `{smegi}:…`) — prod Redis is sharded behind one endpoint and refuses a
       call across slots (CROSSSLOT); the SME pager's untagged keys failed every P0 on prod while
       miniredis and the local stack accepted them.
+- [ ] A value stored as a Redis set or sorted-set member (the mail ladder's step) keeps its exact
+      encoding between builds; extra data goes under its own key. Adding fields to the step made an
+      older and a newer replica write two members for one level during a rollout, so ZADD NX let
+      both schedule it and the rest of the ladder rang twice.
+- [ ] A stored cutoff or mark that a retried event can rewrite (a stop's time) is written only when
+      newer, compared atomically: the mail stop mark was a plain `SET`, so a dead-letter retry of an
+      older stop moved the cutoff back after a newer stop and the stopped ladder could ring again.
 - [ ] A switch that stops new work (a priority switched off, a flow disabled) returns only after the
       work already running has been handed what it needs: a case event for a running P2 schedule whose
       priority was switched off returned early and the case never got its notes. Everything it is handed
@@ -157,3 +164,12 @@ review catches it too.
       all-products lead.
 - [ ] Spoken or written text that names a value of the event (a priority, a level) is built from it, not
       fixed: every P1-P3 call said "A P zero GitHub issue".
+- [ ] A manual stop (`paging.stop_requested`) ends only what is running and leaves nothing behind that
+      blocks a later chain, and its log lines carry no reason, name or email (only "Stopped manually").
+- [ ] A correction sent after a chain ended is stamped no later than the end (the time the running state was read), and the receiver merges it rather than taking it whole: a correction stamped after the stop made the ended chain look running again (found in review on the call alert chains).
+- [ ] A start that finds state already stored under its key (`Create` false) reuses it only when it is
+      the same live run: an SME press reused a ladder a stop had already covered, whose next call then
+      deleted it, leaving the new page open with nobody called.
+- [ ] Work that retires state under a key a newer run reuses (same key, same wake members) is
+      serialised with that newer run, or checks it still holds the run it read before each write: an
+      SME stop already under way deleted the replacement ladder and its calls.

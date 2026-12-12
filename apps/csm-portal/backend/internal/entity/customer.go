@@ -956,6 +956,23 @@ func (c *CustomerEntityClient) RemoveCaseTag(ctx context.Context, caseID, tagID 
 	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/cases/%s/tags/%s", url.PathEscape(caseID), url.PathEscape(tagID)), nil)
 }
 
+// StartLogCollection calls POST /cases/{id}/log-collection on the entity
+// service, which starts the log collection pipeline for a Component Log
+// Request. It does not retry: after a timeout the pipeline may already have
+// started, so retrying is the caller's decision.
+func (c *CustomerEntityClient) StartLogCollection(ctx context.Context, caseID string, body []byte) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/log-collection", url.PathEscape(caseID)), body)
+	return err
+}
+
+// PurgeLogCollection calls DELETE /cases/{id}/log-collection on the entity
+// service, which asks the log collection pipeline to delete a closed
+// Component Log Request's logs after its grace period.
+func (c *CustomerEntityClient) PurgeLogCollection(ctx context.Context, caseID string) error {
+	_, err := c.do(ctx, http.MethodDelete, fmt.Sprintf("/cases/%s/log-collection", url.PathEscape(caseID)), nil)
+	return err
+}
+
 // SearchTags calls POST /tags/search on the entity service.
 // The request body is forwarded verbatim; the response is returned as raw JSON.
 func (c *CustomerEntityClient) SearchTags(ctx context.Context, body []byte) ([]byte, error) {
@@ -1301,6 +1318,31 @@ func (c *CustomerEntityClient) DeletePagingContact(ctx context.Context, userID s
 // a test call to the person's paging number.
 func (c *CustomerEntityClient) TestPagingContact(ctx context.Context, userID string) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/team-schedule/paging-contacts/"+url.PathEscape(userID)+"/test", nil)
+}
+
+// GetCallAlertStopPermission calls GET /call-alert-stops/permission: whether
+// the caller may stop a running call chain of targetType by hand (any, when
+// empty).
+func (c *CustomerEntityClient) GetCallAlertStopPermission(ctx context.Context, targetType string) ([]byte, error) {
+	path := "/call-alert-stops/permission"
+	if targetType != "" {
+		path += "?targetType=" + url.QueryEscape(targetType)
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// StopCallAlerts calls POST /call-alert-stops: stop one running call chain.
+func (c *CustomerEntityClient) StopCallAlerts(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/call-alert-stops", body)
+}
+
+// ListCallAlertChains calls GET /call-alert-chains: a case's or an
+// incident's call chains, newest first.
+func (c *CustomerEntityClient) ListCallAlertChains(ctx context.Context, targetType, targetID string) ([]byte, error) {
+	q := url.Values{}
+	q.Set("targetType", targetType)
+	q.Set("targetId", targetID)
+	return c.do(ctx, http.MethodGet, "/call-alert-chains?"+q.Encode(), nil)
 }
 
 // GetPagingReadiness calls GET /team-schedule/paging-readiness: whether each

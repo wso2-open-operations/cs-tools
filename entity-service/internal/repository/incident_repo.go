@@ -509,12 +509,15 @@ const incidentSelectColumns = `
 	parent_inc.id, parent_inc_wi.number,
 	ae.id, COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')),
 	wi.created_on, wi.created_by, wi.updated_on, wi.updated_by,
-	sag.id, sag.name`
+	sag.id, sag.name,
+	ssv.id, ssv.name`
 
 // incidentSearchGroupJoin resolves the assignment group the search list shows
-// (its own alias: GetIncidentByID joins "group" as ag after incidentFromJoins).
+// (its own alias: GetIncidentByID joins "group" as ag after incidentFromJoins),
+// and the service beside it. Both are LEFT JOINs: an incident can have neither.
 const incidentSearchGroupJoin = `
-	LEFT JOIN "group" sag ON sag.id = wi.assignment_group_id`
+	LEFT JOIN "group" sag ON sag.id = wi.assignment_group_id
+	LEFT JOIN service ssv ON ssv.id = inc.service_id`
 
 func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchIncidentView, error) {
 	var (
@@ -528,6 +531,7 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 		createdOn, updatedOn         time.Time
 		createdBy, updatedBy         string
 		agID, agName                 *string
+		svcID, svcName               *string
 	)
 	if err := row.Scan(
 		&id, &number, &subject, &openedOn,
@@ -538,6 +542,7 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 		&aeID, &aeName,
 		&createdOn, &createdBy, &updatedOn, &updatedBy,
 		&agID, &agName,
+		&svcID, &svcName,
 	); err != nil {
 		return domain.SearchIncidentView{}, err
 	}
@@ -565,6 +570,9 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 	}
 	if agID != nil {
 		v.AssignmentGroup = &domain.EntityRef{ID: *agID, Name: stringOrEmpty(agName)}
+	}
+	if svcID != nil {
+		v.Service = &domain.EntityRef{ID: *svcID, Name: stringOrEmpty(svcName)}
 	}
 	return v, nil
 }

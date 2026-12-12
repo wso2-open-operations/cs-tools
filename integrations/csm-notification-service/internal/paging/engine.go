@@ -77,8 +77,18 @@ type ladderStore interface {
 	// SME team, closed by an assignment.
 	OpenSMEPage(ctx context.Context, incidentID, team string, changedOn time.Time, ttl time.Duration) (bool, error)
 	CloseSMEPage(ctx context.Context, incidentID, team string) error
+	// SMEPagesThrough lists the SME teams whose pages on the incident are
+	// open and were raised at or before at, changing nothing.
+	SMEPagesThrough(ctx context.Context, incidentID string, at time.Time) ([]string, error)
 	CloseSMEPages(ctx context.Context, incidentID string, answeredAt time.Time) ([]string, error)
 	SMEClosedThrough(ctx context.Context, incidentID string) (time.Time, error)
+	// LockLadder and UnlockLadder serialise the writes that retire an SME
+	// ladder with the newer press that stores its own under the same key
+	// (sme_ladder_lock.go). DeleteIfUnchanged deletes a ladder only while
+	// it is still the state given, so a replacement stored since survives.
+	LockLadder(ctx context.Context, key, token string, ttl time.Duration) (bool, error)
+	UnlockLadder(ctx context.Context, key, token string) error
+	DeleteIfUnchanged(ctx context.Context, key string, st LadderState) (bool, error)
 }
 
 // callClaimTTL bounds a claim on one due call. Long enough to cover placing
@@ -183,7 +193,10 @@ type Engine struct {
 	links         PortalLinks
 	store         ladderStore
 	notes         incidentNotes
-	cfg           EngineConfig
+	// chainSink receives a snapshot of every case and incident chain
+	// change, for the portal's Call alerts tab (chain_report.go); nil = off.
+	chainSink ChainSink
+	cfg       EngineConfig
 	// outcomes logs how each placed call ended (ALERTING_CALL_OUTCOME_CHECK);
 	// nil, the default, leaves it off. See call_outcome.go.
 	outcomes *CallOutcomeWatcher
@@ -770,7 +783,8 @@ func (e *Engine) Handle(ctx context.Context, record eventbus.Record) error {
 		events.TypeIncidentAcknowledged, events.TypeIncidentCommentAdded,
 		events.TypeIncidentAssigned,
 		events.TypeCaseCreated, events.TypeSeverityChanged, events.TypeCaseAssigned,
-		events.TypeCommentAdded, events.TypeStatusChanged:
+		events.TypeCommentAdded, events.TypeStatusChanged,
+		events.TypePagingStopRequested:
 	default:
 		return nil
 	}
@@ -779,6 +793,13 @@ func (e *Engine) Handle(ctx context.Context, record eventbus.Record) error {
 	}
 
 	switch env.Type {
+	case events.TypePagingStopRequested:
+		// Stopped by hand: see manual_stop.go.
+		var p events.PagingStopRequestedPayload
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			return fmt.Errorf("escalation: decode paging.stop_requested payload: %w", err)
+		}
+		return e.handleStopRequest(ctx, p)
 	case events.TypeCaseCreated, events.TypeSeverityChanged, events.TypeCaseAssigned,
 		events.TypeCommentAdded, events.TypeStatusChanged:
 		// Customer cases: see cases.go.
@@ -832,7 +853,7 @@ func (e *Engine) Handle(ctx context.Context, record eventbus.Record) error {
 		// An engineer taking the incident also answers any Special Ops page
 		// raised before the assignment -- open now or still on its way -- so
 		// only a later press pages again.
-		return errors.Join(err, e.closeSMEPages(ctx, env.EntityID, reportedAt(p.AssignedOn)))
+		return errors.Join(err, e.closeSMEPages(ctx, env.EntityID, reportedAt(p.AssignedOn), cancelAssigned))
 	default:
 		return e.cancelBy(ctx, env.EntityID, cancelStateChange, "")
 	}
@@ -859,7 +880,31 @@ const (
 	// cancelEscalatedToSME stops the SaaS SRE chain when the incident is
 	// handed to a Special Ops team, whose SME is paged instead (sme.go).
 	cancelEscalatedToSME cancelReason = "Escalated to SME"
+	// cancelSMEClosed stops an SME ladder whose page an assignment or a
+	// manual stop has closed, found when its next call came due
+	// (smeAlreadyClosed): a ladder no stop pass reached.
+	cancelSMEClosed cancelReason = "SME page closed"
 )
+
+// smeAlreadyClosed reports whether st is an SME ladder whose alert an
+// assignment or a manual stop has already answered: its press is at or before
+// the incident's closed watermark (the rule the press itself applies). The
+// stop passes in closeSMEPages find a ladder through its open page, so one
+// created after them, one whose page a failed pass had already forgotten, or
+// one whose page expired is caught here, before its next call. A watermark
+// that cannot be read is an error, so the call waits for the next tick
+// rather than ringing past a close it could not see.
+func (e *Engine) smeAlreadyClosed(ctx context.Context, st LadderState) (bool, error) {
+	t := st.Plan.Trigger
+	if t.Routing.SMETeam == "" {
+		return false, nil
+	}
+	closed, err := e.store.SMEClosedThrough(ctx, t.IncidentID)
+	if err != nil {
+		return false, fmt.Errorf("escalation: read closed SME pages for %s: %w", t.IncidentID, err)
+	}
+	return !closed.IsZero() && !t.At.After(closed), nil
+}
 
 // start expands a trigger into a ladder and schedules it.
 //
@@ -1170,6 +1215,7 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 		if err := e.store.Save(ctx, t.IncidentID, st); err != nil {
 			return fmt.Errorf("escalation: replace ladder for %s: %w", t.IncidentID, err)
 		}
+		e.reportChain(st, chainRunning, "", nil)
 		// Posted only once the new chain is saved: a replay of this change
 		// finds it running at this severity and returns above, so the room is
 		// told once.
@@ -1187,6 +1233,7 @@ func (e *Engine) schedule(ctx context.Context, t Trigger, replace bool) error {
 		if !created {
 			return e.resumeRunning(ctx, t.IncidentID)
 		}
+		e.reportChain(st, chainRunning, "", nil)
 	}
 
 	// Seed a wake for every call. If this fails part-way the ladder is left
@@ -1493,6 +1540,7 @@ func (e *Engine) cancelBy(ctx context.Context, incidentID string, reason cancelR
 			if err := e.store.Save(ctx, incidentID, st); err != nil {
 				return fmt.Errorf("escalation: record acknowledgement for %s: %w", incidentID, err)
 			}
+			e.reportChain(st, chainRunning, "", nil)
 			slog.InfoContext(ctx, "escalation: half acknowledged; the ladder keeps climbing",
 				"incidentId", incidentID, "saw", string(reason), "stillNeeds", missing,
 				"reachedLevel", st.ReachedLevel())
@@ -1505,8 +1553,18 @@ func (e *Engine) cancelBy(ctx context.Context, incidentID string, reason cancelR
 
 // stopLadder ends a running ladder for reason: marks it cancelled, drops its
 // pending calls, writes the summary and deletes the state. Order matters; see
-// cancelBy.
+// cancelBy. An SME ladder is stopped under its lock, and only while it is
+// still st's chain (stopSMELadder).
 func (e *Engine) stopLadder(ctx context.Context, incidentID string, st LadderState, reason cancelReason) error {
+	if isSMELadderKey(incidentID) {
+		return e.stopSMELadder(ctx, incidentID, st, reason, smeLadderLockWait)
+	}
+	return e.stopLadderUnlocked(ctx, incidentID, st, reason)
+}
+
+// stopLadderUnlocked is stopLadder's work; an SME ladder's caller holds its
+// lock.
+func (e *Engine) stopLadderUnlocked(ctx context.Context, incidentID string, st LadderState, reason cancelReason) error {
 	if st.Cancelled == nil {
 		now := time.Now()
 		st.Cancelled = &now
@@ -1519,7 +1577,7 @@ func (e *Engine) stopLadder(ctx context.Context, incidentID string, st LadderSta
 			return fmt.Errorf("escalation: stop ladder for %s: %w", incidentID, err)
 		}
 		slog.InfoContext(ctx, "escalation: ladder cancelled",
-			"incidentId", incidentID, "reason", string(reason),
+			"incidentId", incidentID, "reason", loggedReason(reason),
 			"rule", st.Plan.Trigger.Routing.Rule(), "priority", st.Plan.Trigger.Priority,
 			"reachedLevel", st.ReachedLevel(), "placedCalls", st.PlacedCount(),
 			"cancelledCalls", len(pending))
@@ -1529,6 +1587,9 @@ func (e *Engine) stopLadder(ctx context.Context, incidentID string, st LadderSta
 	}
 
 	e.writeNote(ctx, st.Plan, st.Placed, st.Failed, st.Cancelled, st.CancelReason)
+	// Reported on every pass, a retried stop included: the tab keeps the
+	// first end it is told of.
+	e.reportEnded(st)
 	return e.store.Delete(ctx, incidentID)
 }
 
@@ -1567,6 +1628,9 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 		return e.processDueEmail(ctx, ladderKey, index, member)
 	}
 
+	// Before the read: anything that ends the chain from here on reports
+	// its end at or after this instant (see reportLateOutcome).
+	readAt := e.now()
 	st, found, err := e.store.Get(ctx, incidentID)
 	if err != nil {
 		return fmt.Errorf("escalation: load ladder for %s: %w", incidentID, err)
@@ -1581,6 +1645,17 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 	}
 	// The call has its outcome and only its card is owed: post that alone.
 	cardOnly := st.cardPending(index)
+	// A call still to place first checks that no close or stop has answered
+	// its SME alert; a card owed for a call already placed still posts.
+	if !cardOnly {
+		if closed, err := e.smeAlreadyClosed(ctx, st); err != nil {
+			return err
+		} else if closed {
+			// No wait: a held lock means another worker is changing this
+			// ladder, and the wake entry brings the call back next tick.
+			return e.stopSMELadder(ctx, incidentID, st, cancelSMEClosed, 0)
+		}
+	}
 
 	// Two replicas tick independently (a rolling restart always has two for
 	// a moment), and both see the same due call. Only the one that claims it
@@ -1672,7 +1747,11 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 	}
 	if !stillRunning {
 		// Acknowledged or completed while the call was in flight. The call
-		// did go out, but there is nothing left to record it on.
+		// did go out, but there is nothing left to record it on: the tab
+		// gets its outcome.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return e.store.RemoveWakes(ctx, member)
 	}
 	if !sameChain(fresh.Plan.Trigger, st.Plan.Trigger) {
@@ -1680,11 +1759,18 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 		// elevation). The replacement reuses this rung's slot and wake entry,
 		// so recording this result on it would mark its call placed or owe it
 		// a card, and retiring the wake would drop its call. Leave both to the
-		// replacement; this send has already happened.
+		// replacement; this send has already happened, and the replaced
+		// chain's tab entry gets its outcome.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return nil
 	}
 	if fresh.Cancelled != nil || index >= len(fresh.Placed) {
 		// Cancelled while the call was in flight.
+		if !cardOnly {
+			e.reportLateOutcome(st, index, failure, readAt)
+		}
 		return e.store.RemoveWakes(ctx, member)
 	}
 	switch {
@@ -1701,6 +1787,14 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 
 	if err := e.store.Save(ctx, incidentID, st); err != nil {
 		return fmt.Errorf("escalation: record placed call for %s: %w", incidentID, err)
+	}
+	// Reported before the wake clean-up below, which can fail: the tick that
+	// retries it only drops the wake entry, so a finished report left for
+	// after it would never be sent.
+	if st.AllSettled() {
+		e.reportChain(st, chainFinished, "", nil)
+	} else {
+		e.reportChain(st, chainRunning, "", nil)
 	}
 	if retryCard {
 		// The card is still owed: keep the wake entry and give the claim
@@ -1724,7 +1818,7 @@ func (e *Engine) processDue(ctx context.Context, member string) error {
 			"incidentId", incidentID, "priority", st.Plan.Trigger.Priority,
 			"rule", st.Plan.Trigger.Routing.Rule(), "reachedLevel", st.ReachedLevel(),
 			"placedCalls", st.PlacedCount())
-		return e.store.Delete(ctx, incidentID)
+		return e.deleteFinishedLadder(ctx, incidentID, st)
 	}
 	return nil
 }

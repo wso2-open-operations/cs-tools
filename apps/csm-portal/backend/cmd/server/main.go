@@ -164,6 +164,16 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
+	// Optional: a Component Log Request starts the log collection pipeline.
+	logCollectionCfg, logCollectionEnabled, err := loadLogCollectionConfig(os.Getenv)
+	if err != nil {
+		slog.Error("invalid log collection configuration", "err", err)
+		os.Exit(1)
+	}
+	if logCollectionEnabled {
+		caseHandler.WithLogCollection(customerEntityClient, logCollectionCfg)
+		slog.Info("Component Log Requests start the log collection pipeline")
+	}
 	// Optional: base URL of the Salesforce org the webapp links account and
 	// project ids to. Unset keeps salesforceUrl out of the responses; a
 	// malformed value refuses to start.
@@ -845,6 +855,14 @@ func main() {
 	route("PUT /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.PutPagingContact)
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)
+	// "Stop call alerts": stop a running call chain by hand. entity-service
+	// decides who may (rota admins, the portal admin, the CRE and CS heads).
+	// PermView, not PermWrite: a rota admin may be a Viewer, and the stop is
+	// entity-service's check alone, as the permission read is.
+	callAlertStopHandler := handler.NewCallAlertStopHandler(customerEntityClient)
+	route("GET /call-alert-stops/permission", handler.PermView, callAlertStopHandler.GetPermission)
+	route("POST /call-alert-stops", handler.PermView, callAlertStopHandler.Stop)
+	route("GET /call-alert-chains", handler.PermView, callAlertStopHandler.ListChains)
 	route("POST /team-schedule/assignments/apply", handler.PermWrite, scheduleHandler.ApplyScheduleRange)
 	route("POST /team-schedule/absences/apply", handler.PermWrite, scheduleHandler.ApplyScheduleAbsence)
 	route("POST /team-schedule/engagement-allocations/dismiss", handler.PermWrite, scheduleHandler.DismissScheduleEngagementAllocation)
@@ -1145,6 +1163,8 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		srvErr = err
 	}
+	// Let log collection starts still retrying finish within the shutdown window.
+	caseHandler.WaitForLogCollection(shutdownCtx)
 	if srvErr != nil {
 		slog.Error("graceful shutdown failed", "err", srvErr)
 		os.Exit(1)

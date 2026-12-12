@@ -94,6 +94,7 @@ export const ApiQueryKeys = {
   GROUP_DETAILS: "group-details",
   IT_SERVICES_SEARCH: "it-services-search",
   IT_SERVICE_NAMES: "it-service-names",
+  IT_SERVICES_BY_IDS: "it-services-by-ids",
   SERVICE_OFFERINGS_SEARCH: "service-offerings-search",
   CONFIGURATION_ITEMS_SEARCH: "configuration-items-search",
   USERS_SEARCH_BY_NAME: "users-search-by-name",

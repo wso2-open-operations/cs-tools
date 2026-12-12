@@ -21,6 +21,31 @@ import { ApiQueryKeys } from "@constants/apiConstants";
 import { ApiError, parseApiResponseMessage } from "@utils/ApiError";
 import type { ProjectDetails } from "@features/csm-projects/types/csmProjects";
 
+type AuthFetch = ReturnType<typeof useAuthApiClient>;
+
+/** `GET /projects/{id}`; `null` on 404 or without an id. Shared with
+ * {@link useProjectNames} so both read the same query cache entry. */
+export async function fetchProject(
+  authFetch: AuthFetch,
+  id: string | undefined,
+): Promise<ProjectDetails | null> {
+  if (!id) return null;
+
+  const res = await authFetch(
+    `${apiConfig.backendUrl}/projects/${encodeURIComponent(id)}`,
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const body = await res.text();
+    throw new ApiError(
+      res.status,
+      res.statusText,
+      parseApiResponseMessage(body, res.status, res.statusText),
+    );
+  }
+  return (await res.json()) as ProjectDetails;
+}
+
 /**
  * Look up a single project by id via `GET /projects/{id}` (BFF passthrough to
  * the entity service). The response is the enriched {@link ProjectDetails} shape
@@ -35,23 +60,7 @@ export function useGetProject(
 
   return useQuery<ProjectDetails | null, Error>({
     queryKey: [ApiQueryKeys.CSM_PROJECT_DETAIL, id ?? ""],
-    queryFn: async (): Promise<ProjectDetails | null> => {
-      if (!id) return null;
-
-      const res = await authFetch(
-        `${apiConfig.backendUrl}/projects/${encodeURIComponent(id)}`,
-      );
-      if (res.status === 404) return null;
-      if (!res.ok) {
-        const body = await res.text();
-        throw new ApiError(
-          res.status,
-          res.statusText,
-          parseApiResponseMessage(body, res.status, res.statusText),
-        );
-      }
-      return (await res.json()) as ProjectDetails;
-    },
+    queryFn: () => fetchProject(authFetch, id),
     enabled: !!id,
     staleTime: 30_000,
   });

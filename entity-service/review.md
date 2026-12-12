@@ -190,4 +190,10 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A rule that spans two tables (an open outage only under an open incident) is enforced in the transaction of every writer of either side, taking the parent's row lock first in both: a check made outside the transaction, or locks taken in opposite orders, lets a resolve and an outage create each pass and leave an outage open (`closeOutagesBeforeEnding`, `guardOpenUnderEndedIncident`).
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.
+- [ ] A store that keeps the first end it is told of, or the newest report, still takes a fact that only moves forward (a call's outcome) from a late or older report, merged per item: ignoring the whole report left a call that rang during a stop shown as cancelled (found in review on the call alert chains).
+- [ ] Items merged across two reports are matched by a key that stays unique when display fields repeat (two people with one name, attempt and time), not by those fields alone: one person's outcome was copied onto the other (found in review on the call alert chains).
+- [ ] A record that two id forms can name (an older and a newer sender) is resolved to one id before it is written, in both arrival orders and whatever the stored row's status: a millisecond-first chain got a second row from a later seconds report (found in review on the call alert chains).
+- [ ] An OpenAPI value that contains `: ` (most often a `description`) is quoted: an unquoted
+      `description: Bad request: an unknown target type...` made the whole spec unparseable, and the
+      OpenAPI spec check failed on two PRs although the precommit check's Redocly step passed.
 - [ ] A new invitation-validator rejection goes through `reject` so it logs a reason code: a refused invitation was untraceable until someone dug through several systems to find the inviter's account had no domain list.

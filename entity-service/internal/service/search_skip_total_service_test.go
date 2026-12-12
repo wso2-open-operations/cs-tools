@@ -64,7 +64,7 @@ type skipTotalProblemRepo struct {
 	seen *domain.SearchProblemsRequest
 }
 
-func (r skipTotalProblemRepo) SearchProblems(_ context.Context, req domain.SearchProblemsRequest, _, _, _ []string) ([]domain.SearchProblemView, int, error) {
+func (r skipTotalProblemRepo) SearchProblems(_ context.Context, req domain.SearchProblemsRequest, _, _, _, _ []string) ([]domain.SearchProblemView, int, error) {
 	*r.seen = req
 	return nil, fakeTotal(req.SkipTotal), nil
 }

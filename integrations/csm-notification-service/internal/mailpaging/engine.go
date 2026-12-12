@@ -66,6 +66,10 @@ type step struct {
 	Rule    string `json:"r"`
 	Subject string `json:"s"`
 	Level   int    `json:"l"`
+	// No other field: the step is the sorted-set member, so a builds' worth
+	// of difference in it would let an older and a newer replica schedule
+	// the same level twice (ZADD NX sees two members). The ladder's start,
+	// which a manual stop needs, is kept per alert instead (Store.FirstStart).
 }
 
 // Engine runs the ladders.
@@ -103,6 +107,11 @@ func (e *Engine) HandleAlert(ctx context.Context, p events.MailAlertReceivedPayl
 		slog.InfoContext(ctx, "mailpaging: ladder already started for this alert", "rule", p.RuleName)
 		return nil
 	}
+	// The start is fixed before the first level exists, so a manual stop
+	// never finds a step without one.
+	if err := e.fixStart(ctx, p); err != nil {
+		return err
+	}
 	// Scheduled before it is marked: a failure in between makes a retry
 	// schedule the same step again (a no-op while it is pending) rather than
 	// leaving an alert marked started with nothing scheduled.
@@ -125,6 +134,30 @@ func (e *Engine) schedule(ctx context.Context, s step, at time.Time) error {
 		return fmt.Errorf("mailpaging: schedule level %d: %w", s.Level, err)
 	}
 	return nil
+}
+
+// fixStart records the ladder's start once per alert (Store.FirstStart): the
+// alert's receive time, else now. A retry keeps the first one.
+func (e *Engine) fixStart(ctx context.Context, p events.MailAlertReceivedPayload) error {
+	at, err := time.Parse(time.RFC3339Nano, p.ReceivedAt)
+	if err != nil {
+		at = e.now()
+	}
+	if _, err := e.store.FirstStart(ctx, p.DedupeKey, at); err != nil {
+		return fmt.Errorf("mailpaging: fix the ladder's start: %w", err)
+	}
+	return nil
+}
+
+// stoppedBefore reports whether s's ladder started at or before a stop at
+// at. A ladder with no recorded start (scheduled by a build before starts were
+// kept) counts as started before it: it was running when the stop was asked.
+func (e *Engine) stoppedBefore(ctx context.Context, s step, at time.Time) (bool, error) {
+	started, ok, err := e.store.StartOf(ctx, s.AlertID)
+	if err != nil {
+		return false, err
+	}
+	return !ok || !started.After(at), nil
 }
 
 // RunTicker places due levels every interval until ctx ends.
@@ -190,6 +223,9 @@ func (e *Engine) run(ctx context.Context, member string) bool {
 	rule, ok := e.cfg.Rules[s.Rule]
 	if !ok || s.Level < 0 || s.Level >= len(rule.Levels) {
 		slog.WarnContext(ctx, "mailpaging: step no longer matches the config; dropping it", "rule", s.Rule, "level", s.Level)
+		return true
+	}
+	if e.stoppedByHand(ctx, s) {
 		return true
 	}
 	if s.Level+1 < len(rule.Levels) {
@@ -282,4 +318,63 @@ func spokenMessage(rule, level, subject string) string {
 		return fmt.Sprintf("Alert email received for %s. Escalation level %s.", rule, level)
 	}
 	return fmt.Sprintf("Alert email received for %s. Escalation level %s. Subject: %s.", rule, level, clean)
+}
+
+// StopRule ends, by hand (paging.stop_requested), every ladder of the rule
+// started at or before at: its pending levels are removed now, and a level
+// being called at that moment schedules no next one (stoppedByHand). A later
+// alert of the rule starts its own ladder as usual. Returns how many pending
+// levels were removed. The rule is matched ignoring case.
+func (e *Engine) StopRule(ctx context.Context, rule string, at time.Time) (int, error) {
+	rule = strings.TrimSpace(rule)
+	if err := e.store.MarkRuleStopped(ctx, rule, at); err != nil {
+		return 0, fmt.Errorf("mailpaging: mark the rule stopped: %w", err)
+	}
+	pending, err := e.store.Pending(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("mailpaging: list pending levels: %w", err)
+	}
+	removed := 0
+	for _, member := range pending {
+		var s step
+		if json.Unmarshal([]byte(member), &s) != nil || !strings.EqualFold(s.Rule, rule) {
+			continue
+		}
+		stop, err := e.stoppedBefore(ctx, s, at)
+		if err != nil {
+			return removed, fmt.Errorf("mailpaging: read a ladder's start: %w", err)
+		}
+		if !stop {
+			continue
+		}
+		if err := e.store.Ack(ctx, member); err != nil {
+			return removed, fmt.Errorf("mailpaging: remove a stopped level: %w", err)
+		}
+		removed++
+	}
+	slog.InfoContext(ctx, "mailpaging: ladders stopped by hand", "rule", rule, "removedLevels", removed)
+	return removed, nil
+}
+
+// stoppedByHand reports whether s's ladder was stopped by hand after it
+// started. A failed read carries on: a call too many beats a call missed.
+func (e *Engine) stoppedByHand(ctx context.Context, s step) bool {
+	at, ok, err := e.store.RuleStoppedAt(ctx, s.Rule)
+	if err != nil {
+		slog.WarnContext(ctx, "mailpaging: could not read the rule's stop mark; carrying on", "rule", s.Rule, "err", err)
+		return false
+	}
+	if !ok {
+		return false
+	}
+	stop, err := e.stoppedBefore(ctx, s, at)
+	if err != nil {
+		slog.WarnContext(ctx, "mailpaging: could not read the ladder's start; carrying on", "rule", s.Rule, "err", err)
+		return false
+	}
+	if !stop {
+		return false
+	}
+	slog.InfoContext(ctx, "mailpaging: level dropped; the ladder was stopped by hand", "rule", s.Rule, "level", s.Level)
+	return true
 }

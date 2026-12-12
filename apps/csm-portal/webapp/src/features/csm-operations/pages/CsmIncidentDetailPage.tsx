@@ -15,6 +15,9 @@
 // under the License.
 
 import { sendCommentWithAttachments } from "@features/csm-cases/utils/sendCommentWithAttachments";
+import CallAlertsTab from "@features/csm-operations/components/CallAlertsTab";
+import CallAlertsPermissionError from "@features/csm-operations/components/CallAlertsPermissionError";
+import { useCallAlertStopPermission } from "@features/csm-operations/api/useCallAlertStops";
 import { Box, Button, Card, Chip, Skeleton, Tab, Tabs, Tooltip, Typography } from "@wso2/oxygen-ui";
 import {
   Activity,
@@ -27,6 +30,7 @@ import {
   Link as LinkIcon,
   Megaphone,
   MessageSquarePlus,
+  BellRing,
   Paperclip,
   Pencil,
   UserCog,
@@ -252,7 +256,8 @@ type IncidentTabId =
   | "related"
   | "sla"
   | "watchers"
-  | "attachments";
+  | "attachments"
+  | "call-alerts";
 
 const TAB_DEFS: Array<{ id: IncidentTabId; label: string; icon: JSX.Element }> = [
   { id: "activities", label: "Activities", icon: <Activity size={16} /> },
@@ -261,6 +266,9 @@ const TAB_DEFS: Array<{ id: IncidentTabId; label: string; icon: JSX.Element }> =
   { id: "sla", label: "SLA", icon: <Clock size={16} /> },
   { id: "watchers", label: "Watchers", icon: <Eye size={16} /> },
   { id: "attachments", label: "Attachments", icon: <Paperclip size={16} /> },
+  // Shown only to the people who may stop calls (`canStop`), the same people
+  // the backend lets read the call chains.
+  { id: "call-alerts", label: "Call alerts", icon: <BellRing size={16} /> },
 ];
 const INCIDENT_TAB_IDS: readonly IncidentTabId[] = TAB_DEFS.map((t) => t.id);
 
@@ -337,6 +345,17 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     INCIDENT_TAB_IDS,
     "activities",
   );
+  // The Call alerts tab is for the people who may stop calls. While the answer
+  // loads a `?tab=call-alerts` link selects nothing; once it is "no"
+  // the page falls back to Activities.
+  const callAlertPermission = useCallAlertStopPermission("incident");
+  const canSeeCallAlerts = callAlertPermission.data === true;
+  // A failed check (after its retries) is not a "no": the tab stays, with a retry.
+  const callAlertsCheckFailed = callAlertPermission.isError;
+  const callAlertsRefused = !callAlertsCheckFailed && callAlertPermission.isSuccess && !canSeeCallAlerts;
+  useEffect(() => {
+    if (activeTab === "call-alerts" && callAlertsRefused) setActiveTab("activities");
+  }, [activeTab, callAlertsRefused, setActiveTab]);
   const [resolutionTarget, setResolutionTarget] = useState<
     Extract<BeIncidentState, "RESOLVED" | "CLOSED"> | null
   >(null);
@@ -1073,12 +1092,12 @@ export default function CsmIncidentDetailPage(): JSX.Element {
 
       <Box className="csm-print-hide" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tabs
-          value={activeTab}
+          value={activeTab === "call-alerts" && !canSeeCallAlerts && !callAlertsCheckFailed ? false : activeTab}
           onChange={(_, v) => setActiveTab(v as IncidentTabId)}
           variant="scrollable"
           scrollButtons="auto"
         >
-          {TAB_DEFS.map((t) => {
+          {TAB_DEFS.filter((t) => t.id !== "call-alerts" || canSeeCallAlerts || callAlertsCheckFailed).map((t) => {
             const count =
               t.id === "watchers"
                 ? watchList.length
@@ -1306,6 +1325,13 @@ export default function CsmIncidentDetailPage(): JSX.Element {
         // Not gated by role: the backend decides, and a refusal shows in the
         // table's own error state.
         <WorkItemSlaTable workItemId={incident.id as string} workItemLabel="incident" />
+      )}
+
+      {activeTab === "call-alerts" && canSeeCallAlerts && incident.id && (
+        <CallAlertsTab key={incident.id} targetType="incident" targetId={incident.id} noun="incident" />
+      )}
+      {activeTab === "call-alerts" && callAlertsCheckFailed && !canSeeCallAlerts && (
+        <CallAlertsPermissionError onRetry={() => void callAlertPermission.refetch()} />
       )}
 
       {activeTab === "watchers" && (

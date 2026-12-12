@@ -3298,7 +3298,9 @@ export interface BeItService {
 }
 
 export interface BeItServiceSearchPayload {
-  filters?: { searchQuery?: string };
+  /** `ids` narrows to those services. Absent or empty means no id filter (the
+   * whole catalogue), so callers must not send an empty list. Max 200. */
+  filters?: { searchQuery?: string; ids?: string[] };
   pagination: BePagination;
 }
 
@@ -3671,6 +3673,8 @@ export interface BeIncident {
   parent?: BeEntityRef | null;
   assignmentGroup?: BeEntityRef | null;
   assignedTo?: BeEntityRef | null;
+  /** The incident's service; absent or null when it has none (the list endpoint returns it). */
+  service?: BeEntityRef | null;
   createdOn?: string;
   createdBy?: string;
   updatedOn?: string;
@@ -3989,6 +3993,8 @@ export interface BeProblemSearchView {
   subject?: string;
   state?: BeProblemState;
   assignmentGroup?: BeEntityRef | null;
+  /** The problem's own service, else its primary incident's. */
+  service?: BeEntityRef | null;
   assignedTo?: BeEntityRef | null;
 }
 
@@ -3998,7 +4004,7 @@ export interface BeProblemSearchView {
  * `problem_filters.go`) exactly. Notably smaller than incidents'/change
  * requests' own field sets — don't assume parity across resources.
  */
-export type BeProblemFieldFilterField = "state" | "assignmentGroupId";
+export type BeProblemFieldFilterField = "state" | "assignmentGroupId" | "serviceId";
 
 /** `op` enum accepted by a problem search's generic `filters` array —
  * mirrors `problemFilterOpSet` in `problem_filters.go`; today every

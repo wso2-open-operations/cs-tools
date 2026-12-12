@@ -162,3 +162,56 @@ describe("AsyncEntitySelect — hideClearButton", () => {
     expect(onChange).toHaveBeenCalledWith("", undefined);
   });
 });
+
+// Autocomplete scrolls its list back to the top when the number of options
+// changes and nothing is highlighted; a paged picker must stay where the user
+// scrolled to when the next page arrives.
+describe("AsyncEntitySelect — paged search", () => {
+  const rows = (n: number): Item[] => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, name: `Service ${i}` }));
+
+  const make = (n: number, fetchNextPage = vi.fn()) => {
+    const useSearchRows = () => ({
+      data: rows(n),
+      isFetching: false,
+      isError: false,
+      hasNextPage: true,
+      isFetchingNextPage: false,
+      fetchNextPage,
+    });
+    return (
+      <AsyncEntitySelect<Item>
+        id="test-select"
+        label="Service"
+        value=""
+        onChange={() => {}}
+        useSearch={useSearchRows}
+        getId={(i) => i.id}
+        getLabel={(i) => i.name}
+      />
+    );
+  };
+
+  function scrollTo(listbox: HTMLElement, scrollTop: number) {
+    Object.defineProperty(listbox, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(listbox, "clientHeight", { configurable: true, value: 280 });
+    listbox.scrollTop = scrollTop;
+    fireEvent.scroll(listbox);
+  }
+
+  it("loads the next page at the end of the list and keeps the list where it was when it arrives", () => {
+    const fetchNextPage = vi.fn();
+    const { rerender } = render(make(20, fetchNextPage));
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.mouseDown(input);
+    const listbox = screen.getByRole("listbox");
+
+    scrollTo(listbox, 720);
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
+
+    rerender(make(40, fetchNextPage));
+
+    expect(screen.getAllByRole("option")).toHaveLength(40);
+    expect(listbox.scrollTop).toBe(720);
+  });
+});

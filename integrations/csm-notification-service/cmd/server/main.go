@@ -960,7 +960,7 @@ func main() {
 				Scopes:       splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
 			})
 			mailPaging = mailpaging.NewEngine(mailCfg, mailpaging.NewRedisStore(redisClient), phones, twilioClient, callSendingEnabled)
-			dispatcher = dispatcher.WithMailAlertPaging(mailPaging)
+			dispatcher = dispatcher.WithMailAlertPaging(mailPaging).WithMailRuleStops(mailPaging)
 			go mailPaging.RunTicker(ctx, envDuration("MAIL_ESCALATION_TICK_INTERVAL", 5*time.Second))
 			slog.Info("mail alert paging is enabled", "rules", len(mailCfg.Rules), "sending", callSendingEnabled)
 		}
@@ -997,8 +997,11 @@ func main() {
 			// spaces); the case check stops the calls on a closed or solved case.
 			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled).
 				WithChat(googleChatClient, linkResolver.CSMLink).
-				WithCaseState(smeEntity)
-			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager)
+				WithCaseState(smeEntity).
+				WithStopLink(func(id string) string {
+					return paging.PortalLinks{CSMBaseURL: csmPortalBaseURL}.StopLink(events.StopTargetGitIssue, id)
+				})
+			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager).WithGitIssueStops(gitIssuePager)
 			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
 			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",
 				"sending", callSendingEnabled)
@@ -1320,6 +1323,14 @@ func main() {
 				{paging.LadderSRE, "escalation-sre", sreCfg, sreRunning,
 					envOrDefault("INCIDENT_ESCALATION_SRE_CONSUMER_GROUP", "csm-notification-service-escalation-sre")},
 			}
+			// The portal's Call alerts tab: every case and incident chain change
+			// is reported to entity-service, from one goroutine shared by both
+			// ladders. Needs the entity-service client the notes use.
+			var chainReporter *paging.ChainReporter
+			if escalationNotes != nil {
+				chainReporter = paging.NewChainReporter(escalationNotes)
+				go chainReporter.Run(ctx)
+			}
 			for _, l := range ladders {
 				if !l.running {
 					slog.Warn("incident call escalation ladder is disabled by configuration", "ladder", l.name)
@@ -1375,6 +1386,9 @@ func main() {
 					},
 				)
 				escalationEngine.WithCallOutcomeWatcher(callOutcomes)
+				if chainReporter != nil {
+					escalationEngine.WithChainReporter(chainReporter)
+				}
 
 				if l.kind == paging.LadderSRE && escalationCfg.SME.Enabled {
 					// The SME page runs on the dispatcher's sre-events

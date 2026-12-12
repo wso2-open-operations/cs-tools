@@ -327,6 +327,7 @@ func (n chatNotifier) Deliver(ctx context.Context, plan Plan, call PlannedCall) 
 		Rule:        t.Routing.Rule(),
 		PortalURL:   portal,
 		PortalLabel: portalLabel,
+		StopURL:     stopLinkFor(n.links, t),
 		Elapsed:     elapsedSince(t.At, call.At),
 		NextRung:    nextRung,
 		NextIn:      nextIn,
@@ -347,7 +348,7 @@ func (n chatNotifier) Deliver(ctx context.Context, plan Plan, call PlannedCall) 
 	if parent {
 		var err error
 		if t.smeIncident() {
-			err = n.chat.SendSMEIncidentEscalatedAlert(ctx, room, smeIncidentCard(plan, portal))
+			err = n.chat.SendSMEIncidentEscalatedAlert(ctx, room, smeIncidentCard(plan, portal, stopLinkFor(n.links, t)))
 		} else {
 			err = n.chat.SendIncidentCreatedAlert(ctx, room, incidentCard(t, portal))
 		}
@@ -420,7 +421,7 @@ func incidentCard(t Trigger, link string) notifications.IncidentCreatedAlert {
 }
 
 // smeIncidentCard is the "Incident Escalated" card the SME space's rung replies sit under.
-func smeIncidentCard(plan Plan, link string) notifications.SMEIncidentEscalatedAlert {
+func smeIncidentCard(plan Plan, link, stop string) notifications.SMEIncidentEscalatedAlert {
 	t := plan.Trigger
 	onCall, onCallRung, onCallAt := "", "", ""
 	if len(plan.Calls) > 0 {
@@ -448,6 +449,7 @@ func smeIncidentCard(plan Plan, link string) notifications.SMEIncidentEscalatedA
 		OnCallAt:         onCallAt,
 		EscalatedAt:      istStamp(t.At),
 		IncidentLink:     link,
+		StopLink:         stop,
 	}
 }
 

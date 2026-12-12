@@ -17,7 +17,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import type { JSX } from "react";
+import { useState, type JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type InitialEntry } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -50,6 +50,29 @@ vi.mock("@api/backend/client", () => ({
     }
   },
   useBackendApi: () => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn() }),
+}));
+
+// Who may see the Call alerts tab: the same answer as "may stop this kind of
+// record's calls" (askedFor records the kind asked about). The tab itself has
+// its own tests (CallAlertsTab.test.tsx); here it is a probe.
+const { callAlertPermission, askedFor, probeMounts } = vi.hoisted(() => ({
+  probeMounts: { n: 0 },
+  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false, refetch: vi.fn() },
+  askedFor: [] as (string | undefined)[],
+}));
+vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertStops")>()),
+  useCallAlertStopPermission: (targetType?: string) => {
+    askedFor.push(targetType);
+    return callAlertPermission;
+  },
+}));
+vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
+  default: function Probe({ targetType, targetId }: { targetType: string; targetId: string }) {
+    // The mount number shows when the tab was remounted (its open dialog would close with it).
+    const [mount] = useState(() => ++probeMounts.n);
+    return <div data-testid="call-alerts-tab-probe" data-mount={mount}>{`${targetType}:${targetId}`}</div>;
+  },
 }));
 
 vi.mock("@hooks/useNavTransition", () => ({
@@ -511,6 +534,78 @@ describe("CsmIncidentDetailPage — tabs", () => {
     expect(screen.queryByText("Comments & notes")).not.toBeInTheDocument();
     expect(screen.queryByText("Customer says the issue recurred.")).not.toBeInTheDocument();
     expect(screen.queryByText("Checked the gateway logs.")).not.toBeInTheDocument();
+  });
+});
+
+describe("CsmIncidentDetailPage — Call alerts tab", () => {
+  afterEach(() => {
+    callAlertPermission.data = false;
+    callAlertPermission.isSuccess = true;
+    callAlertPermission.isError = false;
+    callAlertPermission.refetch.mockReset();
+    askedFor.length = 0;
+  });
+
+  it("asks only about an incident's (SRE) calls, and the header has no Stop call alerts button", () => {
+    callAlertPermission.data = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1");
+    expect(askedFor.length).toBeGreaterThan(0);
+    expect(new Set(askedFor)).toEqual(new Set(["incident"]));
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
+  });
+
+  it("is shown to someone who may stop calls, and opens from ?tab=call-alerts", () => {
+    callAlertPermission.data = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("incident:inc-1");
+  });
+
+  it("is hidden from everyone else, and a ?tab=call-alerts link falls back to Activities", async () => {
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
+  });
+
+  it("when the permission check errors: shows the tab with a retryable error, keeps the ?tab link", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    callAlertPermission.isError = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("We couldn't check whether you may see call alerts.")).toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(callAlertPermission.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("remounts the Call alerts tab when the page shows another incident", () => {
+    callAlertPermission.data = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/operations/incidents/inc-1?tab=call-alerts"]}>
+          <Routes>
+            <Route path="/operations/incidents/:id" element={<CsmIncidentDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    const mount = screen.getByTestId("call-alerts-tab-probe").getAttribute("data-mount");
+    mockQueryResult({ data: { ...BASE_INCIDENT, id: "inc-2" } });
+    view.rerender(tree());
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("incident:inc-2");
+    expect(screen.getByTestId("call-alerts-tab-probe").getAttribute("data-mount")).not.toBe(mount);
   });
 });
 

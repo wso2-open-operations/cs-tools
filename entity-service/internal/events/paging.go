@@ -43,3 +43,32 @@ type PagingTestCallRequestedPayload struct {
 	// RequestedAt is when, RFC3339.
 	RequestedAt string `json:"requestedAt"`
 }
+
+// TypePagingStopRequested: an admin or lead stopped a call alert by hand
+// (POST /call-alert-stops). csm-notification-service stops the chain running
+// for the target; nothing else changes, and a later event starts a new one.
+const TypePagingStopRequested Type = "paging.stop_requested"
+
+// Stop targets, PagingStopRequestedPayload.TargetType.
+const (
+	StopTargetCase      = "case"
+	StopTargetIncident  = "incident"
+	StopTargetGitIssue  = "git_issue"
+	StopTargetMailAlert = "mail_alert"
+)
+
+// PagingStopRequestedPayload is TypePagingStopRequested's payload. The
+// envelope's EntityID is TargetID.
+type PagingStopRequestedPayload struct {
+	// TargetType is one of the StopTarget* values.
+	TargetType string `json:"targetType"`
+	// TargetID is the case or incident id, the Git issue as owner/repo#n
+	// (lower case), or the alert-email rule name.
+	TargetID string `json:"targetId"`
+	// Reason is why, as typed; it goes on the Chat card and the case note.
+	Reason string `json:"reason"`
+	// RequestedBy is the name of who stopped it, never an email.
+	RequestedBy string `json:"requestedBy"`
+	// RequestedAt is when, RFC3339.
+	RequestedAt string `json:"requestedAt"`
+}
