@@ -2536,7 +2536,7 @@ already there (role change, deactivate, re-invite, resend) also needs that
 membership's `project_contact.sf_id` and its contact's Salesforce id. If any
 is NULL or blank, `requireSalesforceLinks` (resend: an inline check) refuses
 the call with a **409** carrying a generic, per-operation message ("This
-contact can't be updated right now. Please contact WSO2 support.") **before any
+contact can't be updated right now. Please contact Choreo Labs support.") **before any
 Salesforce call**, and logs the operation, the project and membership ids and
 which ids were missing. The alternative was worse on every path: a NULL
 `project.sf_id` failed the target read with a raw driver error (bare 500); a
@@ -5673,12 +5673,12 @@ GitHub sync's `SetState` (refuses to leave a customer state).
   the `Devops Approval` fallback), the CAB group and the Review pool. The
   same test is applied again at decision time (`approverDecisionBlock`, also what
   drives `canDecide`): a non-internal user holding an internal-stage row is
-  refused with a 403 (`only active internal (WSO2) users can approve or reject
+  refused with a 403 (`only active internal (Choreo Labs) users can approve or reject
   the <stage> stage ...`) and gets `canDecide=false`. The customer stages
   (below) are the exception: their approvers are the project's registered
   customer contacts, external by nature. An internal stage whose group has
   members but no eligible internal one is a 400 that says so (`... has no active
-  internal (WSO2) members to provision as <stage> approvers: external/customer
+  internal (Choreo Labs) members to provision as <stage> approvers: external/customer
   users and inactive users cannot approve an internal stage`).
 * **Approver pools.**
   * *Peer Approval* — Normal only. **Every active internal member of the change's
@@ -6017,7 +6017,7 @@ assigned team of the Review stage yields nobody, it now ends with counts of that
 members and why none counted -- by `user_type` (`NOT_AVAILABLE`, `EXTERNAL`, `SYSTEM`, none),
 inactive, no user record, the creator -- never names
 (`describeExcludedMembers`/`noInternalMembersError`), e.g. `the "CAB Approval" group has no
-active internal (WSO2) members to provision as CAB Approval approvers: external/customer users
+active internal (Choreo Labs) members to provision as CAB Approval approvers: external/customer users
 and inactive users cannot approve an internal stage (the "CAB Approval" group: 14 members, none
 eligible: 9 user_type NOT_AVAILABLE, 3 inactive, 1 external, 1 creator)`. The peer pool lists
 each group it tried (the assigned group, then `Devops Approval`).
@@ -7033,7 +7033,7 @@ The stored time stays as it was: the Re-schedule changes the planned window only
   change request`; 409 `the customer's proposed time changed after you opened this change request (it is now <RFC 3339>);
   read it again before responding`; 409 `the planned implementation time of this change request changed after you opened
   it (it is now <start> to <end>); read it again before responding`; 409 `nobody is recorded as having proposed this time
-  (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose
+  (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose
   a different time" to ask the customer to approve a time` (**`errorCode: change_request_proposer_not_recorded`**: no
   staff action stands in for the customer's consent, so a time that no registered contact of the project is recorded as
   having proposed is never accepted; see **Who proposed it**); 400 `change request is on hold; take it off hold
@@ -7321,8 +7321,8 @@ decision route on their own `REQUESTED` row, like anyone.
   plannedEndOn must be <RFC 3339>, or be left out`: the portal's dialog sends the derived end so a
   server that still takes a whole window keeps working); the start is not the planned start (400
   `plannedStartOn is the planned start already: propose a different start`), nor the standing
-  proposal (400 `that time is already proposed and is waiting for WSO2's response`) nor one WSO2
-  already declined (400 `WSO2 asked for a different time than that one: propose another start`).
+  proposal (400 `that time is already proposed and is waiting for Choreo Labs' response`) nor one WSO2
+  already declined (400 `Choreo Labs asked for a different time than that one: propose another start`).
   Then ONE write: `customer_updated_on = start`, the answer cleared. The change stays in
   Customer Approval; the planned window, every stage and approver row and the state are untouched.
 * **The planned window is parsed here, not by Postgres** (`change_request_window.go`,

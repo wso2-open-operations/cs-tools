@@ -273,7 +273,7 @@ func TestChangeRequestService_DecideChangeRequestApproval_NonMemberRefusalPropag
 // caller.
 func TestChangeRequestService_DecideChangeRequestApproval_ExternalUserRefusalPropagates(t *testing.T) {
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "dave.mendis@example.com"))
-	const msg = "only active internal (WSO2) users can approve or reject the Peer Approval stage of a change request; external/customer users cannot"
+	const msg = "only active internal (Choreo Labs) users can approve or reject the Peer Approval stage of a change request; external/customer users cannot"
 	repo := &stubChangeRequestRepo{
 		decideChangeRequestApproval: func(_ context.Context, _, approverUserID, _, actorEmail string) (string, error) {
 			if approverUserID != testUUID || actorEmail != "dave.mendis@example.com" {

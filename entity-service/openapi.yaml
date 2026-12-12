@@ -5587,7 +5587,7 @@ paths:
           description: >
             The address is already an active contact on this project, or the project,
             its account or the membership being re-invited has no Salesforce id yet (a
-            generic "please contact WSO2 support" message; the missing id is logged, not returned).
+            generic "please contact Choreo Labs support" message; the missing id is logged, not returned).
           content:
             application/json:
               schema:
@@ -5736,7 +5736,7 @@ paths:
           description: >
             The membership is neither INVITED nor RE-INVITED, so there is no outstanding
             invitation to re-send; or the membership or its contact has no Salesforce id yet
-            (a generic "please contact WSO2 support" message; the missing id is logged, not returned).
+            (a generic "please contact Choreo Labs support" message; the missing id is logged, not returned).
             With deferred Salesforce writes, errorCode salesforce_sync_pending means the
             invitation's Salesforce write is still in progress (try again later) and
             salesforce_sync_failed means it failed or was never handed over (remove the
@@ -5883,7 +5883,7 @@ paths:
         '409':
           description: >
             The project, its account, the membership or its contact has no Salesforce id
-            yet (a generic "please contact WSO2 support" message; the missing id is logged,
+            yet (a generic "please contact Choreo Labs support" message; the missing id is logged,
             not returned). Nothing is written to either system. With deferred Salesforce
             writes, errorCode salesforce_sync_pending means the invitation's Salesforce write
             is still in progress (try again later) and, for a role change, salesforce_sync_failed
@@ -5960,7 +5960,7 @@ paths:
         '409':
           description: >
             The project, its account, the membership or its contact has no Salesforce id
-            yet (a generic "please contact WSO2 support" message; the missing id is logged,
+            yet (a generic "please contact Choreo Labs support" message; the missing id is logged,
             not returned). Nothing is written to either system. With deferred Salesforce
             writes, errorCode salesforce_sync_pending means the invitation's Salesforce write
             is still in progress (try again later). A contact whose deferred write failed or

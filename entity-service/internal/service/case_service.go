@@ -1733,7 +1733,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 		// Checked before the transition table so the answer is 403, not 400.
 		if staffNotContactViaPortal {
-			return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "WSO2 staff close cases from the CSM portal unless they are a contact of the case's project"}
+			return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "Choreo Labs staff close cases from the CSM portal unless they are a contact of the case's project"}
 		}
 		// The auto-closure workflow (see withAutoclosureActor) closes a ticket
 		// that has sat in Awaiting Info after its reminders; no staff table

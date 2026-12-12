@@ -74,5 +74,5 @@ func (s *caseService) validateCSMOnlyCatalogItem(ctx context.Context, req domain
 	if !csmOnly || isCSMPortalStaff(ctx, s.access) {
 		return nil
 	}
-	return &apierror.ForbiddenError{Msg: "this service request can only be raised by WSO2 staff from the CSM portal"}
+	return &apierror.ForbiddenError{Msg: "this service request can only be raised by Choreo Labs staff from the CSM portal"}
 }
