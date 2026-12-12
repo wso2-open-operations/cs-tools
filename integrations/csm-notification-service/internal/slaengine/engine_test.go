@@ -651,28 +651,83 @@ func TestReconcileClock_BusinessDayClockPausedAcrossAWeekend_75TierIsOnTheBusine
 	}
 }
 
-// TestReconcileClock_BusinessDayClockWithoutBusinessPause_IsRebuiltUnpaused
-// covers an entity-service that predates the field: the pause is unknown, so
-// the clock is rebuilt as if never paused (an alert may come early, none is
-// lost) rather than with the flat total, which is the weekend double count.
-func TestReconcileClock_BusinessDayClockWithoutBusinessPause_IsRebuiltUnpaused(t *testing.T) {
+// TestReconcileClock_BusinessDayClockWithoutBusinessPause_AsksTheSingleClock
+// covers a bulk row from an entity-service that predates the field while the
+// clock has a completed pause: rebuilding with zero would put every tier too
+// early and a tier already past is pre-completed without being sent, losing a
+// real upcoming alert. The single-clock state supplies the figure instead.
+func TestReconcileClock_BusinessDayClockWithoutBusinessPause_AsksTheSingleClock(t *testing.T) {
 	st := newFakeStore()
 	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
-
 	startedAt := time.Date(2026, 12, 3, 8, 33, 57, 0, time.UTC)
-	e.reconcileClock(context.Background(), activeSLAClock{
+	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
+		"case-1|" + ClockResolution: {Found: true, BusinessPauseDurationSeconds: 203255},
+	}}
+
+	ok := e.reconcileClock(context.Background(), activeSLAClock{
 		CaseID: "case-1", ClockType: ClockResolution, Priority: "MEDIUM",
 		StartedOn: timePtr(startedAt), DurationSeconds: int64((120 * time.Hour).Seconds()),
 		Schedule: "WSO2 Business days", PauseDurationSeconds: 376055,
-	}, time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
-
-	got, ok := st.wake[wakeMember("case-1", ClockResolution, 75)]
+	}, time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC))
 	if !ok {
-		t.Fatal("no wake entry for the resolution 75% tier")
+		t.Fatal("reconcileClock reported the clock not rebuilt")
 	}
-	want := businessdays.AddBusinessDuration(startedAt, 90*time.Hour)
+	got := st.wake[wakeMember("case-1", ClockResolution, 75)]
+	want := businessdays.AddBusinessDuration(startedAt, 90*time.Hour+203255*time.Second)
 	if !got.Equal(want) {
-		t.Errorf("75%% tier due at %v, want the unpaused business instant %v", got, want)
+		t.Errorf("75%% tier due at %v, want %v", got, want)
+	}
+}
+
+// TestReconcileClock_BusinessDayClockWithUnknownBusinessPause_IsLeftUnchanged:
+// when the figure cannot be had either, the clock is neither rebuilt nor
+// pre-completed, and is reported not rebuilt so the repair pass retries it.
+func TestReconcileClock_BusinessDayClockWithUnknownBusinessPause_IsLeftUnchanged(t *testing.T) {
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+	startedAt := time.Date(2026, 12, 3, 8, 33, 57, 0, time.UTC)
+
+	ok := e.reconcileClock(context.Background(), activeSLAClock{
+		CaseID: "case-1", ClockType: ClockResolution, Priority: "MEDIUM",
+		StartedOn: timePtr(startedAt), DurationSeconds: int64((120 * time.Hour).Seconds()),
+		Schedule: "WSO2 Business days", PauseDurationSeconds: 376055,
+	}, time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC))
+	if ok {
+		t.Error("reconcileClock reported success for a clock it could not rebuild")
+	}
+	if _, found, _ := st.GetClock(context.Background(), "case-1", ClockResolution); found {
+		t.Error("clock metadata was written")
+	}
+	if len(st.wake) != 0 {
+		t.Errorf("wake entries were written: %v", st.wake)
+	}
+}
+
+// TestRefreshAndReconcileClock_CopiesTheBusinessPause: the repair adapter
+// rebuilds from a fresh clock state, so it must carry that state's business
+// pause (a genuine zero included) rather than the stale bulk value.
+func TestRefreshAndReconcileClock_CopiesTheBusinessPause(t *testing.T) {
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+	startedAt := time.Date(2026, 12, 3, 8, 33, 57, 0, time.UTC)
+	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
+		"case-1|" + ClockResolution: {
+			Found: true, ID: "sla-1", Stage: "IN_PROGRESS", StartedOn: timePtr(startedAt),
+			DurationSeconds: int64((120 * time.Hour).Seconds()), Schedule: "WSO2 Business days",
+			PauseDurationSeconds: 376055, BusinessPauseDurationSeconds: 203255,
+		},
+	}}
+	stale := int64(0)
+	found, ok := e.refreshAndReconcileClock(context.Background(), activeSLAClock{
+		CaseID: "case-1", ClockType: ClockResolution, Priority: "MEDIUM", BusinessPauseDurationSeconds: &stale,
+	}, time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC))
+	if !found || !ok {
+		t.Fatalf("found=%v ok=%v", found, ok)
+	}
+	got := st.wake[wakeMember("case-1", ClockResolution, 75)]
+	want := businessdays.AddBusinessDuration(startedAt, 90*time.Hour+203255*time.Second)
+	if !got.Equal(want) {
+		t.Errorf("75%% tier due at %v, want %v (built from the fresh business pause, not the stale 0)", got, want)
 	}
 }
 

@@ -965,6 +965,20 @@ func (e *Engine) resumeShift(ctx context.Context, caseID, clockType string) {
 	}
 }
 
+// businessPauseFromEntity reads a clock's completed business pause from
+// entity-service's single-clock state, for a bulk row that did not carry it.
+// ok is false when it cannot be had (no client, a failed call, no such row).
+func (e *Engine) businessPauseFromEntity(ctx context.Context, c activeSLAClock) (time.Duration, bool) {
+	if e.entity == nil {
+		return 0, false
+	}
+	state, err := e.entity.GetClockState(ctx, c.CaseID, c.ClockType, c.ID)
+	if err != nil || !state.Found {
+		return 0, false
+	}
+	return time.Duration(state.BusinessPauseDurationSeconds) * time.Second, true
+}
+
 // resumeShiftBusinessDays is resumeShift's 'WSO2 Business days' branch. A
 // flat ZINCRBY shift (the 24x7 path above) is wrong for a business-day
 // clock: entity-service computes a business-day clock's real due instant as
@@ -2373,6 +2387,8 @@ func (e *Engine) refreshAndReconcileClock(ctx context.Context, display activeSLA
 	c.StartedOn = state.StartedOn
 	c.PausedOn = state.PausedOn
 	c.PauseDurationSeconds = state.PauseDurationSeconds
+	businessPause := state.BusinessPauseDurationSeconds
+	c.BusinessPauseDurationSeconds = &businessPause
 	c.DurationSeconds = state.DurationSeconds
 	c.Schedule = state.Schedule
 	return true, e.reconcileClock(ctx, c, now)
@@ -2563,10 +2579,23 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	pauseOffset := time.Duration(c.PauseDurationSeconds) * time.Second
 	if businessSchedule {
 		pauseOffset = 0
-		if c.BusinessPauseDurationSeconds != nil {
+		switch {
+		case c.BusinessPauseDurationSeconds != nil:
 			pauseOffset = time.Duration(*c.BusinessPauseDurationSeconds) * time.Second
-		} else if c.PauseDurationSeconds > 0 {
-			slog.WarnContext(ctx, "slaengine: reconcile: entity-service sent no business pause for a business-day clock that has been paused, rebuilding it without the pause", "caseId", c.CaseID, "clockType", c.ClockType)
+		case c.PauseDurationSeconds > 0:
+			// A completed pause exists but its business part was not sent (an
+			// entity-service that predates the field). Rebuilding with zero would
+			// place every tier too early, and reconcileClock pre-completes a tier
+			// whose time has passed without sending it, so a real, still-upcoming
+			// alert would be lost for good. Ask for the single clock instead; if
+			// that cannot be had, leave the clock exactly as it is and report it
+			// not rebuilt so the repair pass tries again.
+			bp, ok := e.businessPauseFromEntity(ctx, c)
+			if !ok {
+				slog.WarnContext(ctx, "slaengine: reconcile: business pause of a paused business-day clock is unknown, leaving it unchanged", "caseId", c.CaseID, "clockType", c.ClockType)
+				return false
+			}
+			pauseOffset = bp
 		}
 	}
 	if c.IsPaused && c.PausedOn != nil {
