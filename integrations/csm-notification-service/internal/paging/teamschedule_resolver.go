@@ -18,6 +18,7 @@ package paging
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -25,6 +26,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 )
 
 // TeamScheduleResolver answers each rung from the Team Schedule, replacing the
@@ -1141,6 +1144,7 @@ func (r TeamScheduleResolver) teamLeadPool(ctx context.Context) ([]Recipient, er
 	} else {
 		pool, err = r.leadsOfABT(ctx)
 	}
+	pool = eachLeadOnce(pool)
 	if err == nil && len(pool) == 0 {
 		// Named, because an empty pool is silent everywhere else: the "Team
 		// leads" rung reads as unstaffed and the lead check holds every call.
@@ -1174,9 +1178,88 @@ func (r TeamScheduleResolver) leadsOfABT(ctx context.Context) ([]Recipient, erro
 	if err != nil {
 		return nil, err
 	}
+	if len(members) == 0 {
+		members = r.abtLeadsByKey(ctx)
+	}
 	out := recipientsOf(members)
 	sortRecipients(out)
 	return out, nil
+}
+
+// eachLeadOnce keeps one entry per lead. The members read returns a row per
+// membership, so somebody who leads two ABT teams came back twice and took
+// two of the "Team leads" rung's slots, leaving another lead uncalled. A lead
+// with no email is kept as it is: there is nothing to match it by.
+func eachLeadOnce(rs []Recipient) []Recipient {
+	seen := make(map[string]bool, len(rs))
+	out := make([]Recipient, 0, len(rs))
+	for _, r := range rs {
+		key := strings.ToLower(strings.TrimSpace(r.Email))
+		if key != "" {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// abtLeadsByKey finds the ABT's leads by team key when the by-type read found
+// none, and is the only thing that fills the pool then.
+//
+// The by-type read leaves the type match to entity-service's query, which
+// before it compared lower-cased missed a team synced as "CRE-ABT": the pool
+// was empty, so every "Team leads" rung (LEVEL_2 of an ABT case, LEVEL_1 of a
+// case on no ABT) reached nobody and the ladder went to the heads. This asks
+// for the rota's teams by key, the lookup a case's own team lead already
+// resolves by, and keeps the leads whose team type is this ABT, compared as
+// isABT compares it. A failure here keeps the empty pool it was asked to fill.
+func (r TeamScheduleResolver) abtLeadsByKey(ctx context.Context) []teamMember {
+	cat, err := r.entity.ScheduleCatalogue(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "escalation: could not read the rota's teams to find the ABT leads by key", "err", entityErrForLog(err))
+		return nil
+	}
+	keys := make([]string, 0, len(cat.Teams))
+	for _, t := range cat.Teams {
+		if k := teamKeyFor(t.Key); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	members, err := r.entity.TeamMembers(ctx, keys, []string{roleLead}, nil, nil)
+	if err != nil {
+		slog.WarnContext(ctx, "escalation: could not read the rota teams' leads to find the ABT leads by key", "err", entityErrForLog(err))
+		return nil
+	}
+	var out []teamMember
+	for _, m := range members {
+		if strings.EqualFold(strings.TrimSpace(m.TeamType), r.abtType) {
+			out = append(out, m)
+		}
+	}
+	if len(out) > 0 {
+		// Named, so the deployment whose type read comes back short is
+		// visible: the pool is right, but read the long way on every ladder.
+		slog.WarnContext(ctx, "escalation: the ABT lead pool read by team type found nobody; found the leads by team key instead",
+			"abtType", r.abtType, "leads", len(out))
+	}
+	return out
+}
+
+// entityErrForLog is an entity-service error fit for a log line: the status
+// alone for a refused request, whose error carries the response body, and the
+// type of any other, whose text can carry the token endpoint's answer.
+func entityErrForLog(err error) string {
+	var api *apierror.Error
+	if errors.As(err, &api) {
+		return fmt.Sprintf("upstream returned %d", api.StatusCode)
+	}
+	return fmt.Sprintf("%T", err)
 }
 
 // oneNomineePerABTTeam takes a single nominee from every team in this ABT.
