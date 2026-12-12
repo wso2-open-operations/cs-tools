@@ -106,3 +106,32 @@ func isBusinessDay(t time.Time) bool {
 		return true
 	}
 }
+
+// Elapsed returns how much of [start, end) counts as "WSO2 Business days"
+// time: every second of a Monday-Friday day in America/New_York, none of a
+// weekend. The same function entity-service's own businessdays.Elapsed
+// computes (that package is this one's source of truth), ported so
+// reconcileClock can measure an open pause segment in business time rather
+// than wall-clock time. end not after start returns 0.
+func Elapsed(start, end time.Time) time.Duration {
+	if !end.After(start) {
+		return 0
+	}
+	cur := start.In(location)
+	end = end.In(location)
+
+	var total time.Duration
+	for cur.Before(end) {
+		segmentEnd := startOfNextDay(cur)
+		if end.Before(segmentEnd) {
+			segmentEnd = end
+		}
+		if isBusinessDay(cur) {
+			if d := segmentEnd.Sub(cur); d > 0 {
+				total += d
+			}
+		}
+		cur = segmentEnd
+	}
+	return total
+}

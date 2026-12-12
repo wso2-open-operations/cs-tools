@@ -610,6 +610,92 @@ func TestReconcileClock_BusinessDaySchedule_WakesAtTheBusinessDayAdjustedInstant
 	}
 }
 
+// TestReconcileClock_BusinessDayClockPausedAcrossAWeekend_75TierIsOnTheBusinessInstant
+// is the regression for a live case: a 120h business-day resolution clock
+// paused twice (Solution Proposed), once across a weekend, then rebuilt by a
+// startup reconcile. The flat pause total (104:27:35) counts the weekend the
+// business arithmetic already skips, which pushed the 75% wake to the Sunday
+// after the clock had been achieved, so the alert never fired. The business
+// pause (56:27:35) puts it where entity-service's own verdict does, Friday
+// about 11:02 UTC.
+func TestReconcileClock_BusinessDayClockPausedAcrossAWeekend_75TierIsOnTheBusinessInstant(t *testing.T) {
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+
+	startedAt := time.Date(2026, 12, 3, 8, 33, 57, 916978000, time.UTC) // a Thursday
+	now := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)               // after the 50% point
+	flatPause := int64(376055)                                          // 104:27:35, weekend included
+	businessPause := int64(203255)                                      // 56:27:35
+
+	e.reconcileClock(context.Background(), activeSLAClock{
+		CaseID: "case-1", ClockType: ClockResolution, Priority: "MEDIUM",
+		StartedOn: timePtr(startedAt), DurationSeconds: int64((120 * time.Hour).Seconds()),
+		Schedule:                     "WSO2 Business days",
+		PauseDurationSeconds:         flatPause,
+		BusinessPauseDurationSeconds: &businessPause,
+	}, now)
+
+	got, ok := st.wake[wakeMember("case-1", ClockResolution, 75)]
+	if !ok {
+		t.Fatal("no wake entry for the resolution 75% tier")
+	}
+	want := time.Date(2026, 12, 11, 11, 2, 0, 0, time.UTC)
+	if got.Before(want.Add(-2*time.Minute)) || got.After(want.Add(2*time.Minute)) {
+		t.Errorf("75%% tier due at %v, want about %v (the flat pause pushed it to the Sunday)", got, want)
+	}
+	if got.Weekday() == time.Saturday || got.Weekday() == time.Sunday {
+		t.Errorf("75%% tier due at %v, a weekend", got)
+	}
+	if base := st.clocks["case-1|"+ClockResolution].ShiftedPauseSeconds; base != businessPause {
+		t.Errorf("shifted-pause baseline = %d, want the business pause %d", base, businessPause)
+	}
+}
+
+// TestReconcileClock_BusinessDayClockWithoutBusinessPause_IsRebuiltUnpaused
+// covers an entity-service that predates the field: the pause is unknown, so
+// the clock is rebuilt as if never paused (an alert may come early, none is
+// lost) rather than with the flat total, which is the weekend double count.
+func TestReconcileClock_BusinessDayClockWithoutBusinessPause_IsRebuiltUnpaused(t *testing.T) {
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+
+	startedAt := time.Date(2026, 12, 3, 8, 33, 57, 0, time.UTC)
+	e.reconcileClock(context.Background(), activeSLAClock{
+		CaseID: "case-1", ClockType: ClockResolution, Priority: "MEDIUM",
+		StartedOn: timePtr(startedAt), DurationSeconds: int64((120 * time.Hour).Seconds()),
+		Schedule: "WSO2 Business days", PauseDurationSeconds: 376055,
+	}, time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
+
+	got, ok := st.wake[wakeMember("case-1", ClockResolution, 75)]
+	if !ok {
+		t.Fatal("no wake entry for the resolution 75% tier")
+	}
+	want := businessdays.AddBusinessDuration(startedAt, 90*time.Hour)
+	if !got.Equal(want) {
+		t.Errorf("75%% tier due at %v, want the unpaused business instant %v", got, want)
+	}
+}
+
+// TestReconcileClock_FlatScheduleKeepsTheFlatPause pins that only the business
+// schedule changed: a 24x7 clock still adds the whole wall-clock pause.
+func TestReconcileClock_FlatScheduleKeepsTheFlatPause(t *testing.T) {
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+
+	startedAt := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+	e.reconcileClock(context.Background(), activeSLAClock{
+		CaseID: "case-1", ClockType: ClockResolution, Priority: "LOW",
+		StartedOn: timePtr(startedAt), DurationSeconds: int64((48 * time.Hour).Seconds()),
+		Schedule: "24 x 7", PauseDurationSeconds: int64((10 * time.Hour).Seconds()),
+	}, startedAt)
+
+	got := st.wake[wakeMember("case-1", ClockResolution, 100)]
+	want := startedAt.Add(58 * time.Hour)
+	if !got.Equal(want) {
+		t.Errorf("100%% tier due at %v, want %v", got, want)
+	}
+}
+
 // --- ApplyStateEffects ---
 
 // TestApplyStateEffects_AwaitingInfo_PausesWorkaroundAndResolution confirms

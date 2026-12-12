@@ -42098,6 +42098,15 @@ components:
             Total accumulated time (whole seconds) this clock has spent
             paused across every completed pause/resume cycle so far — NOT
             including any currently-open pause (see pausedOn for that).
+        businessPauseDurationSeconds:
+          type: integer
+          format: int64
+          description: >-
+            The part of pauseDurationSeconds that falls on business days
+            (sla.business_pause_duration). A consumer scheduling a 'WSO2
+            Business days' clock adds this, not pauseDurationSeconds (which
+            also counts the weekends the business arithmetic already skips),
+            to the policy duration. 0 for any other schedule.
         durationSeconds:
           type: integer
           format: int64

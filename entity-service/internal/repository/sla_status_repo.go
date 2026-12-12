@@ -258,6 +258,7 @@ func scanSLAStatus(row interface{ Scan(...any) error }) (domain.SLAStatus, error
 	}
 	s.DurationSeconds = durationSeconds
 	s.Schedule = schedule
+	s.BusinessPauseDurationSeconds = int64(businessPauseSeconds)
 	if _, breached, pct, ok := businessDayCorrectedLiveState(schedule, stage, s.StartedOn, businessPauseSeconds, float64(durationSeconds)); ok {
 		// Both BusinessElapsedPercent AND HasBreached are corrected together
 		// here -- an earlier version of this method corrected only the
