@@ -29,10 +29,12 @@ import (
 )
 
 type fakeInternalMembers struct {
-	internal bool
-	domains  []string
-	addErr   error
-	invites  []domain.InternalInvite
+	internal               bool
+	domains                []string
+	addErr                 error
+	invites                []domain.InternalInvite
+	regrouped, deactivated []string
+	changeErr              error
 }
 
 func (f *fakeInternalMembers) IsInternalProject(context.Context, string) (bool, error) {
@@ -50,6 +52,22 @@ func (f *fakeInternalMembers) InviteInternalMember(_ context.Context, in domain.
 	f.invites = append(f.invites, in)
 	return domain.InternalMember{ProjectID: in.ProjectID, ProjectContactID: "pc-1", UserID: "u-1",
 		State: domain.MembershipStateInvited, ProjectName: "Platform", ProjectKey: "TST"}, nil
+}
+
+func (f *fakeInternalMembers) SetInternalMemberGroups(_ context.Context, _, email string, _ []string, _ string) (domain.InternalMember, error) {
+	if f.changeErr != nil {
+		return domain.InternalMember{}, f.changeErr
+	}
+	f.regrouped = append(f.regrouped, email)
+	return domain.InternalMember{ProjectID: writeProjectID, ProjectContactID: "pc-1", UserID: "u-1", State: domain.MembershipStateRegistered}, nil
+}
+
+func (f *fakeInternalMembers) DeactivateInternalMember(_ context.Context, _, email, _ string) (domain.InternalMember, error) {
+	if f.changeErr != nil {
+		return domain.InternalMember{}, f.changeErr
+	}
+	f.deactivated = append(f.deactivated, email)
+	return domain.InternalMember{ProjectID: writeProjectID, ProjectContactID: "pc-1", UserID: "u-1", State: domain.MembershipStateDeactivated}, nil
 }
 
 func TestEmailInDomains(t *testing.T) {
@@ -192,5 +210,80 @@ func TestMembershipWrite_ResendToAnInternalProject(t *testing.T) {
 	}
 	if !payload.Resend || payload.MembershipSfID != want {
 		t.Errorf("payload = %+v", payload)
+	}
+}
+
+func TestMembershipWrite_ChangeAnInternalProjectContact(t *testing.T) {
+	newSvc := func(members *fakeInternalMembers) (*writeHarness, ProjectMembershipWriteService) {
+		h := newInternalWriteHarness(t)
+		return h, NewProjectMembershipWriteService(MembershipWriteDeps{
+			Memberships: h.repo, SalesEntity: h.se, Publisher: h.pub, Access: alwaysUnrestrictedAccess{},
+			UserCache: h.cache, InternalMembers: members,
+		})
+	}
+
+	t.Run("update roles stays in this database", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true}
+		h, svc := newSvc(members)
+		got, err := svc.UpdateRoles(context.Background(), writeProjectID, writeEmail,
+			domain.UpdateProjectMembershipRolesRequest{Roles: []string{"portal user", "admin"}})
+		if err != nil {
+			t.Fatalf("UpdateRoles: %v", err)
+		}
+		if got.State != domain.MembershipStateRegistered || !reflect.DeepEqual(members.regrouped, []string{writeEmail}) {
+			t.Errorf("membership = %+v, regrouped %v", got, members.regrouped)
+		}
+		if len(h.se.updates) != 0 || len(h.repo.upserts) != 0 {
+			t.Errorf("Salesforce or the shared upsert was used")
+		}
+	})
+
+	t.Run("deactivate stays in this database", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true}
+		h, svc := newSvc(members)
+		if err := svc.Deactivate(context.Background(), writeProjectID, writeEmail); err != nil {
+			t.Fatalf("Deactivate: %v", err)
+		}
+		if !reflect.DeepEqual(members.deactivated, []string{writeEmail}) || len(h.se.updates) != 0 || len(h.repo.upserts) != 0 {
+			t.Errorf("deactivated %v; Salesforce or the shared upsert used", members.deactivated)
+		}
+	})
+
+	t.Run("an unknown contact is a 404", func(t *testing.T) {
+		_, svc := newSvc(&fakeInternalMembers{internal: true, changeErr: &apierror.NotFoundError{Msg: "contact not found on this project"}})
+		var nf *apierror.NotFoundError
+		if err := svc.Deactivate(context.Background(), writeProjectID, writeEmail); !errors.As(err, &nf) {
+			t.Errorf("err = %v, want NotFoundError", err)
+		}
+	})
+}
+
+func TestMembershipWrite_ValidateAnInternalInvitation(t *testing.T) {
+	h := newInternalWriteHarness(t)
+	svc := NewProjectMembershipWriteService(MembershipWriteDeps{
+		Memberships: h.repo, SalesEntity: h.se, Publisher: h.pub, Access: alwaysUnrestrictedAccess{},
+		UserCache: h.cache, InternalMembers: &fakeInternalMembers{internal: true, domains: []string{"example.org"}},
+	})
+	validate := func(email string) domain.ProjectMembershipValidation {
+		t.Helper()
+		got, err := svc.ValidateInvitation(context.Background(), writeProjectID, domain.ValidateProjectMembershipRequest{Email: email})
+		if err != nil {
+			t.Fatalf("ValidateInvitation: %v", err)
+		}
+		return got
+	}
+
+	if got := validate("new@example.org"); !got.Valid {
+		t.Errorf("an allowed address = %+v, want valid", got)
+	}
+	if got := validate("new@example.com"); got.Valid || got.Reason != domain.MembershipValidationInvalid {
+		t.Errorf("a domain that is not allowed = %+v, want INVALID", got)
+	}
+	h.repo.existing = invitedMembershipRow()
+	if got := validate("new@example.org"); got.Valid || got.Reason != domain.MembershipValidationConflict {
+		t.Errorf("an existing contact = %+v, want CONFLICT", got)
+	}
+	if len(h.se.createdContact) != 0 {
+		t.Error("a dry run must write nothing")
 	}
 }

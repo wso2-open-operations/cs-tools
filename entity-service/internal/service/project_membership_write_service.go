@@ -264,17 +264,15 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	if err != nil {
 		return domain.ProjectMembership{}, err
 	}
-	if s.deps.InternalMembers != nil {
-		internal, err := s.deps.InternalMembers.IsInternalProject(ctx, projectID)
-		if err != nil {
-			return domain.ProjectMembership{}, err
+	internal, err := s.isInternalProject(ctx, projectID)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if internal {
+		if req.IsCsIntegrationUser {
+			return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
 		}
-		if internal {
-			if req.IsCsIntegrationUser {
-				return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
-			}
-			return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
-		}
+		return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
 	}
 	if len(roles) == 0 && !req.IsCsIntegrationUser {
 		// Cheap early reject, before any Salesforce call: a roleless invite
@@ -436,6 +434,22 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	return membership, nil
 }
 
+// isInternalProject reports whether the project has no Salesforce record.
+func (s *projectMembershipWriteService) isInternalProject(ctx context.Context, projectID string) (bool, error) {
+	if s.deps.InternalMembers == nil {
+		return false, nil
+	}
+	return s.deps.InternalMembers.IsInternalProject(ctx, projectID)
+}
+
+// internalActor is who an internal-project write is recorded as.
+func internalActor(ctx context.Context) string {
+	if id := auth.IdentityFromContext(ctx); id.UserEmail != "" {
+		return id.UserEmail
+	}
+	return domain.PortalMembershipWriteActor
+}
+
 // inviteInternalUser invites someone to a project with no Salesforce record.
 // Only an address in an allowed domain is accepted. The invitation is stored
 // in this database alone and mailed through the usual project_contact.invited
@@ -449,16 +463,12 @@ func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, 
 		return domain.ProjectMembership{}, err
 	}
 	if !emailInDomains(email, allowed) {
-		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "this email domain cannot be invited to an internal project"}
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: msgInternalDomainNotAllowed}
 	}
 	groups, _ := mapProjectGroups(roles)
-	actor := domain.PortalMembershipWriteActor
-	if id := auth.IdentityFromContext(ctx); id.UserEmail != "" {
-		actor = id.UserEmail
-	}
 	added, err := s.deps.InternalMembers.InviteInternalMember(ctx, domain.InternalInvite{
 		ProjectID: projectID, Email: email, FirstName: strings.TrimSpace(firstName), LastName: strings.TrimSpace(lastName),
-		Groups: groups, Actor: actor,
+		Groups: groups, Actor: internalActor(ctx),
 	})
 	if err != nil {
 		return domain.ProjectMembership{}, err
@@ -480,6 +490,52 @@ func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, 
 	return membership, nil
 }
 
+// updateInternalRoles changes the roles of a contact of a project with no
+// Salesforce record, in this database alone.
+func (s *projectMembershipWriteService) updateInternalRoles(ctx context.Context, projectID, email string, roles []string) (domain.ProjectMembership, error) {
+	groups, _ := mapProjectGroups(roles)
+	changed, err := s.deps.InternalMembers.SetInternalMemberGroups(ctx, projectID, email, groups, internalActor(ctx))
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	invalidateUser(ctx, s.deps.UserCache, changed.UserID, email)
+	return domain.ProjectMembership{
+		ProjectID:        changed.ProjectID,
+		ProjectContactID: changed.ProjectContactID,
+		MembershipSfID:   domain.InternalMembershipKey(changed.ProjectContactID),
+		UserID:           changed.UserID,
+		Email:            email,
+		State:            changed.State,
+		Roles:            roles,
+	}, nil
+}
+
+// validateInternalInvitation is the dry run of inviteInternalUser: the same
+// domain and existing-contact rules, with nothing written.
+func (s *projectMembershipWriteService) validateInternalInvitation(ctx context.Context, projectID, email string) (domain.ProjectMembershipValidation, error) {
+	allowed, err := s.deps.InternalMembers.AllowedInvitationDomains(ctx)
+	if err != nil {
+		return domain.ProjectMembershipValidation{}, err
+	}
+	if !emailInDomains(email, allowed) {
+		return refusedInvitation(&apierror.ValidationError{Msg: msgInternalDomainNotAllowed})
+	}
+	var result domain.ProjectMembershipValidation
+	existing, err := s.deps.Memberships.GetMembershipByEmail(ctx, projectID, email)
+	var notFound *apierror.NotFoundError
+	switch {
+	case errors.As(err, &notFound):
+	case err != nil:
+		return domain.ProjectMembershipValidation{}, err
+	case !strings.EqualFold(existing.State, domain.MembershipStateDeactivated):
+		return refusedInvitation(&apierror.ConflictError{Msg: msgAlreadyProjectContact})
+	default:
+		result.ExistingMembershipState = existing.State
+	}
+	result.Valid = true
+	return result, nil
+}
+
 // emailInDomains reports whether the address belongs to one of the domains.
 func emailInDomains(email string, domains []string) bool {
 	at := strings.LastIndex(email, "@")
@@ -488,6 +544,10 @@ func emailInDomains(email string, domains []string) bool {
 	}
 	return slices.Contains(domains, strings.ToLower(email[at+1:]))
 }
+
+// msgInternalDomainNotAllowed is the refusal for an address outside the
+// domains an internal project may invite.
+const msgInternalDomainNotAllowed = "this email domain cannot be invited to an internal project"
 
 // msgAlreadyProjectContact is the refusal for inviting somebody who is
 // already an active contact on the project.
@@ -519,17 +579,10 @@ func (s *projectMembershipWriteService) ValidateInvitation(ctx context.Context, 
 		return domain.ProjectMembershipValidation{}, err
 	}
 
-	// An internal project has no Salesforce record to check against; refuse
-	// here rather than let the checks below call Salesforce with its synthetic ids.
-	if s.deps.InternalMembers != nil {
-		internal, err := s.deps.InternalMembers.IsInternalProject(ctx, projectID)
-		if err != nil {
-			return domain.ProjectMembershipValidation{}, err
-		}
-		if internal {
-			return domain.ProjectMembershipValidation{Reason: domain.MembershipValidationInvalid,
-				Message: "invitations to an internal project are not validated ahead of time"}, nil
-		}
+	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
+		return domain.ProjectMembershipValidation{}, err
+	} else if internal {
+		return s.validateInternalInvitation(ctx, projectID, email)
 	}
 
 	wc, err := s.deps.Memberships.ResolveWriteContext(ctx, projectID, email)
@@ -639,6 +692,11 @@ func (s *projectMembershipWriteService) UpdateRoles(ctx context.Context, project
 	if err != nil {
 		return domain.ProjectMembership{}, err
 	}
+	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	} else if internal {
+		return s.updateInternalRoles(ctx, projectID, normalized, roles)
+	}
 
 	var written salesforceWriteRecord
 	res, err := s.deps.Memberships.UpsertWithin(ctx, projectID, normalized, func(ctx context.Context, wc repository.MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
@@ -692,6 +750,16 @@ func (s *projectMembershipWriteService) Deactivate(ctx context.Context, projectI
 	normalized, err := normalizeMembershipEmail(email)
 	if err != nil {
 		return err
+	}
+	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
+		return err
+	} else if internal {
+		changed, err := s.deps.InternalMembers.DeactivateInternalMember(ctx, projectID, normalized, internalActor(ctx))
+		if err != nil {
+			return err
+		}
+		invalidateUser(ctx, s.deps.UserCache, changed.UserID, normalized)
+		return nil
 	}
 
 	var written salesforceWriteRecord
@@ -783,11 +851,9 @@ func (s *projectMembershipWriteService) ResendInvitation(ctx context.Context, pr
 	// A project with no Salesforce record has no Salesforce ids; its
 	// membership is keyed by its own id, as at invitation.
 	membershipID := row.MembershipSfID
-	internal := false
-	if s.deps.InternalMembers != nil {
-		if internal, err = s.deps.InternalMembers.IsInternalProject(ctx, projectID); err != nil {
-			return err
-		}
+	internal, err := s.isInternalProject(ctx, projectID)
+	if err != nil {
+		return err
 	}
 	if internal {
 		membershipID = domain.InternalMembershipKey(row.ProjectContactID)

@@ -5730,7 +5730,8 @@ paths:
         published. A refused invitation is answered 200 with valid=false, a reason and a
         message safe to show the person inviting; error statuses mean the check itself
         could not be made. The answer is advice, not a reservation: the invitation
-        checks everything again.
+        checks everything again. On a project with no Salesforce record the checks are
+        the allowed-domain list in `csm_metadata` and the existing-contact rule.
 
 
         Registered and gated exactly like the invitation: Postgres data source,
@@ -5936,7 +5937,8 @@ paths:
         call fails with 503 instead of overwriting them. The membership's state is
         untouched. An empty roles list is accepted and removes every portal-managed role
         and its project group; labels set only in Salesforce stay. The database transaction and the Salesforce write succeed together or
-        neither is applied; the database commits last.
+        neither is applied; the database commits last. On a project with no Salesforce
+        record only the CSM database changes, and the groups are replaced.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id —
@@ -6025,7 +6027,7 @@ paths:
         portal does today. The contact's roles are left as they are — the derived
         account-level admin role ignores deactivated memberships, so an admin losing
         their last active project loses the account-level role without anything being
-        erased.
+        erased. On a project with no Salesforce record only the CSM database changes.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id.
