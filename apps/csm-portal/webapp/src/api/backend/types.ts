@@ -5604,3 +5604,32 @@ export interface BeAuditChangeRequestsResponse {
 export interface BeDecideAuditChangeRequestPayload {
   note?: string;
 }
+
+/** `POST /accounts`: an account with no Salesforce record. */
+export interface BeCreateInternalAccountPayload {
+  name: string;
+}
+
+export interface BeInternalAccount {
+  id: string;
+  name: string;
+}
+
+/** `POST /accounts/{id}/projects`: an Internal App Support project. */
+export interface BeCreateInternalProjectPayload {
+  name: string;
+  key: string;
+}
+
+export interface BeCreatedInternalProject {
+  id: string;
+  accountId: string;
+  name: string;
+  key: string;
+}
+
+/** `POST /projects/{id}/contacts` for an Internal App Support project. */
+export interface BeInviteInternalContactPayload {
+  email: string;
+  roles: string[];
+}

@@ -539,6 +539,15 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         icon: History,
         requires: "isAdmin",
       },
+      // Admin only: creates accounts and projects with no Salesforce record and
+      // invites people to them (PermAdmin on every route).
+      {
+        id: "admin.internal-accounts",
+        label: "Internal accounts",
+        href: "/admin/internal-accounts",
+        icon: Building2,
+        requires: "isAdmin",
+      },
       // The product catalogue behind the public Support Matrix and Release
       // Matrix. Declared in features/csm-products/config/productsNavItems.
       PRODUCT_CATALOG_NAV_NODE,

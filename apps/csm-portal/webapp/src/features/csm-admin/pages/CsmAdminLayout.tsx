@@ -79,6 +79,7 @@ export default function CsmAdminLayout(): JSX.Element {
       if (tab.node.id === "admin.banners") return hasBannersTabAccess;
       if (tab.node.id === "admin.sla-engine") return hasSlaEngineTabAccess;
       if (tab.node.id === "admin.audit-log") return hasAuditLogTabAccess;
+      if (tab.node.id === "admin.internal-accounts") return hasAuditLogTabAccess;
       if (tab.node.id === "admin.product-catalog") return hasProductCatalogTabAccess;
       return true;
     });
