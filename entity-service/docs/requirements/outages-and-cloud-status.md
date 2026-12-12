@@ -79,6 +79,24 @@ answer shall say which start-from time was used and that it was a default.
 
 **CUS-610** An affected item listed twice shall count once.
 
+**CUS-611** An open outage shall only exist under an open incident. An outage created from a
+Resolved, Closed or Cancelled incident shall have an end time (backdating one for the record is
+allowed, an open one is refused as a bad request). Ending the incident while an outage is open
+is CHG-229.
+
+**CUS-612** An outage whose incident is Resolved, Closed or Cancelled shall not be reopened
+(its end removed), nor an open outage moved to such an incident: both are refused as a conflict.
+For a reopen, a Resolved incident's message says to reopen the incident first, and a Closed or
+Cancelled one's that it cannot be reopened and a new incident should be raised. A move says only
+that the outage must have an end time. The check holds the incident's
+row while it reads its state, so it cannot race the incident being resolved.
+
+**CUS-613** Rules CUS-611 and CUS-612 leave alone an outage's other edits, correcting the start
+or end of an outage that stays closed, and an outage that was already open under an ended
+incident before the rules existed (it can still be edited and closed). Outages without an
+incident, such as planned maintenance, are not affected, and closing an outage never ends its
+incident.
+
 ### Commentary on an outage
 
 **CUS-615** The service shall let a person add an entry to an outage's log, on one of three

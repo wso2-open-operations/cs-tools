@@ -100,6 +100,15 @@ export function isIncidentTerminal(state?: string | null): boolean {
 }
 
 /**
+ * Whether an incident in `state` is over (Resolved, Closed or Cancelled): no
+ * outage may be open under it, and moving an incident to one of these states
+ * has to close its open outages.
+ */
+export function isIncidentOver(state?: string | null): boolean {
+  return state === "RESOLVED" || state === "CLOSED" || state === "CANCELLED";
+}
+
+/**
  * The states every one of `current` can move to (the same table as the Edit
  * dialog's): what a bulk edit may set on all of them at once, Resolved and
  * Closed included when legal for each. Empty when they share none, or when one

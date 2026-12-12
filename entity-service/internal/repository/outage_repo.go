@@ -314,6 +314,22 @@ func (r *outageRepo) Create(ctx context.Context, in OutageWrite) (domain.Outage,
 // insertOutage is Create's transactional body: the outage row and its seeded
 // journal entries, run inside tx. It returns the new outage's id.
 func insertOutage(ctx context.Context, tx pgx.Tx, in OutageWrite) (string, error) {
+	// An outage created from an incident that is already over must carry an end
+	// time: backdating one for the record is fine, an open one is not. The
+	// incident row is locked first, so a resolve racing this insert either sees
+	// the new outage (and refuses or closes it) or commits first (and we refuse).
+	if in.IncidentID != nil && in.End == nil {
+		number, state, found, err := lockIncidentState(ctx, tx, *in.IncidentID)
+		if err != nil {
+			return "", err
+		}
+		if found && incidentStateEnds(state) {
+			return "", &apierror.ValidationError{Msg: fmt.Sprintf(
+				"end is required: incident %s is %s, so an outage created from it must have an end time.",
+				number, incidentStateWord(state))}
+		}
+	}
+
 	const insertSQL = `
 INSERT INTO outage (id, number, type, start_on, end_on, name,
                     service_offering_id, work_item_id,
@@ -698,6 +714,12 @@ func (r *outageRepo) Update(ctx context.Context, patch OutagePatch) (domain.Outa
 	// save must land together or not at all.
 	id, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (string, error) {
 		var id string
+		reopen := patch.End != nil && *patch.End == nil
+		if reopen || patch.IncidentID != nil {
+			if err := guardOpenUnderEndedIncident(ctx, tx, patch, reopen); err != nil {
+				return "", err
+			}
+		}
 		if len(sets) > 0 {
 			args = append(args, patch.Actor)
 			sets = append(sets, fmt.Sprintf("updated_by = $%d", len(args)))
@@ -739,6 +761,102 @@ func (r *outageRepo) Update(ctx context.Context, patch OutagePatch) (domain.Outa
 		return domain.Outage{}, err
 	}
 	return detail.Outage, nil
+}
+
+// lockIncidentState takes the incident's row FOR SHARE and returns its number
+// and state, found=false when the id is not an incident (an outage may also hang
+// off another work item). FOR SHARE conflicts with the FOR UPDATE the incident's
+// own state change holds, so the two writers are serialized, and both take the
+// incident row before any outage row so they can never deadlock.
+func lockIncidentState(ctx context.Context, tx pgx.Tx, incidentID string) (number, state string, found bool, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE(wi.number, inc.id::text), inc.state::text
+		FROM incident inc
+		JOIN work_item wi ON wi.id = inc.id
+		WHERE inc.id = $1::uuid
+		FOR SHARE OF inc`, incidentID).Scan(&number, &state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("read incident state: %w", err)
+	}
+	return number, state, true, nil
+}
+
+// incidentStateWord is the incident's state as the refusals word it.
+func incidentStateWord(state string) string {
+	switch state {
+	case "RESOLVED":
+		return "resolved"
+	case "CANCELED":
+		return "cancelled"
+	default:
+		return "closed"
+	}
+}
+
+// guardOpenUnderEndedIncident refuses the two edits that would leave an open
+// outage under an incident that is over: reopening a closed outage (removing
+// its end time), and moving an open outage to such an incident. Everything
+// else is left alone, including editing an outage that is already open under an
+// ended incident (data from before the rule), and correcting the times of one
+// that stays closed.
+func guardOpenUnderEndedIncident(ctx context.Context, tx pgx.Tx, patch OutagePatch, reopen bool) error {
+	var stored *string
+	err := tx.QueryRow(ctx, `SELECT work_item_id::text FROM outage WHERE id = $1::uuid`, patch.ID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &apierror.NotFoundError{Msg: "outage not found"}
+	}
+	if err != nil {
+		return fmt.Errorf("update outage: read incident link: %w", err)
+	}
+	effective := stored
+	if patch.IncidentID != nil {
+		effective = patch.IncidentID
+	}
+	var number, state string
+	var found bool
+	if effective != nil {
+		number, state, found, err = lockIncidentState(ctx, tx, *effective)
+		if err != nil {
+			return err
+		}
+	}
+
+	// The outage row is locked after the incident's, on every path out of here
+	// (an unlinked outage and an open incident included), and the link read above
+	// is checked again under that lock. Without it a reopen that saw the outage
+	// under open incident A could run after another patch moved it to an ended
+	// incident B, and open it there: the lock on A does not cover B.
+	var storedNow *string
+	var storedEnd *time.Time
+	if err := tx.QueryRow(ctx,
+		`SELECT work_item_id::text, end_on FROM outage WHERE id = $1::uuid FOR UPDATE`, patch.ID,
+	).Scan(&storedNow, &storedEnd); err != nil {
+		return fmt.Errorf("update outage: lock outage: %w", err)
+	}
+	if (stored == nil) != (storedNow == nil) || (stored != nil && !strings.EqualFold(*stored, *storedNow)) {
+		return &apierror.ConflictError{Msg: "The outage was changed by someone else. Reload it and try again."}
+	}
+	if effective == nil || !found || !incidentStateEnds(state) {
+		return nil
+	}
+
+	relinked := patch.IncidentID != nil && (stored == nil || !strings.EqualFold(*patch.IncidentID, *stored))
+	stillOpen := patch.End == nil && storedEnd == nil || reopen
+	switch {
+	case reopen && storedEnd != nil && state == "RESOLVED":
+		return &apierror.ConflictError{Msg: fmt.Sprintf(
+			"This outage's incident %s is resolved. Reopen the incident first, then reopen this outage.", number)}
+	case reopen && storedEnd != nil:
+		return &apierror.ConflictError{Msg: fmt.Sprintf(
+			"This outage's incident %s is closed and can't be reopened. Raise a new incident if the problem has come back.", number)}
+	case relinked && stillOpen:
+		return &apierror.ConflictError{Msg: fmt.Sprintf(
+			"Incident %s is %s, so an outage linked to it must have an end time.", number, incidentStateWord(state))}
+	}
+	return nil
 }
 
 // PublicationFor reports whether an offering publishes to a status page, so
