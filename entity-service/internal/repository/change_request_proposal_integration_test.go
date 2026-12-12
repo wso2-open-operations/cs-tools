@@ -813,8 +813,8 @@ func TestChangeRequestProposalIntegration_DeclineKeepsTheWindow(t *testing.T) {
 const (
 	msgCounterIsTheProposal    = `the time you are proposing is the one the customer proposed: use "Accept proposed time" instead`
 	msgProposalNoLongerWaiting = "the customer's proposed time is no longer waiting for a response; read the change request again"
-	msgProposalWSO2AskedOther  = "WSO2 asked for a different time than that one: propose another start"
-	msgProposalAlreadyProposed = "that time is already proposed and is waiting for WSO2's response"
+	msgProposalWSO2AskedOther  = "Choreo Labs asked for a different time than that one: propose another start"
+	msgProposalAlreadyProposed = "that time is already proposed and is waiting for Choreo Labs' response"
 )
 
 // Nobody to ask: a counter that changes the window asks the customers again, so with nobody

@@ -4279,7 +4279,7 @@ func TestChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly(t *test
 		seedExternalGroupMembers(t, f.scoped, crCABGroupID, crCABExternalID)
 		id := f.create(domain.ChangeRequestTypeNormal, crFlowGroupID)
 		_, err := f.patchState(id, domain.ChangeRequestStateAssess)
-		f.wantValidationError("CAB of customers only", err, `the "CAB Approval" group has no active internal (WSO2) members`)
+		f.wantValidationError("CAB of customers only", err, `the "CAB Approval" group has no active internal (Choreo Labs) members`)
 		f.wantValidationError("CAB of customers only", err, "external/customer users")
 		if got := f.state(id); got != "NEW" {
 			t.Fatalf("state after refused Request Approval = %q, want NEW", got)
@@ -4296,7 +4296,7 @@ func TestChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly(t *test
 		seedApprovalGroupMembers(t, f.scoped, crECABGroupID, crECABMemberUserID)
 		id := f.create(domain.ChangeRequestTypeEmergency, crFlowGroupID)
 		_, err := f.patchState(id, domain.ChangeRequestStateAssess)
-		f.wantValidationError("Emergency CAB of customers only", err, `the "CAB Approval" group has no active internal (WSO2) members`)
+		f.wantValidationError("Emergency CAB of customers only", err, `the "CAB Approval" group has no active internal (Choreo Labs) members`)
 		if got := f.state(id); got != "NEW" {
 			t.Fatalf("state after refused Request Approval = %q, want NEW", got)
 		}
@@ -4313,7 +4313,7 @@ func TestChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly(t *test
 		// The CAB's only member becomes a customer after the peer stage exists.
 		f.execSQL(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, crCABMemberUserID1)
 		err := f.decide(id, crFlowPeerAID, "approved")
-		f.wantValidationError("peer approval into a CAB of customers only", err, `the "CAB Approval" group has no active internal (WSO2) members`)
+		f.wantValidationError("peer approval into a CAB of customers only", err, `the "CAB Approval" group has no active internal (Choreo Labs) members`)
 		f.expect(id, "after the refused peer approval", "ASSESS", "canceled")
 	})
 	t.Run("Review", func(t *testing.T) {
@@ -4328,7 +4328,7 @@ func TestChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly(t *test
 		f.execSQL(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id IN ($1, $2, $3, $4)`,
 			crFlowCreatorID, crFlowPeerAID, crFlowPeerBID, crFlowOutsiderID)
 		_, err := f.patchState(id, domain.ChangeRequestStateReview)
-		f.wantValidationError("Review of a team of customers", err, "the assigned team has no active internal (WSO2) members")
+		f.wantValidationError("Review of a team of customers", err, "the assigned team has no active internal (Choreo Labs) members")
 		f.expect(id, "after the refused review", "IMPLEMENT", "review", "canceled")
 	})
 }
@@ -4347,7 +4347,7 @@ func TestChangeRequestFlowIntegration_ExternalUserCannotDecideInternalStage(t *t
 
 	wantRefused := func(stage, userID string) {
 		t.Helper()
-		f.wantForbidden(stage+" decision by "+userID, f.decide(id, userID, "approved"), "only active internal (WSO2) users")
+		f.wantForbidden(stage+" decision by "+userID, f.decide(id, userID, "approved"), "only active internal (Choreo Labs) users")
 		f.wantForbidden(stage+" rejection by "+userID, f.decide(id, userID, "rejected"), stage)
 		if got := f.canDecideAs(id, userID); len(got) != 0 {
 			t.Fatalf("canDecide for %s on %s = %v, want none", userID, stage, got)
@@ -4365,7 +4365,7 @@ func TestChangeRequestFlowIntegration_ExternalUserCannotDecideInternalStage(t *t
 	f.execSQL(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, crFlowPeerBID)
 	wantRefused("Peer Approval", crFlowPeerBID)
 	f.execSQL(`UPDATE "user" SET user_type = 'INTERNAL'::user_type_enum, is_active = false WHERE id = $1`, crFlowPeerBID)
-	f.wantForbidden("an inactive peer deciding", f.decide(id, crFlowPeerBID, "approved"), "only active internal (WSO2) users")
+	f.wantForbidden("an inactive peer deciding", f.decide(id, crFlowPeerBID, "approved"), "only active internal (Choreo Labs) users")
 	f.wantState(id, "ASSESS")
 	if st := f.stage(id, "Peer Approval"); st.approvers[crFlowExternalID] != "REQUESTED" {
 		t.Fatalf("refused decision changed the customer's row: %v", st.approvers)

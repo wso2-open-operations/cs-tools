@@ -110,7 +110,7 @@ func TestChangeRequestCustomerPrivacyIntegration_ExpectedWindowOnlyAccompaniesAn
 	f.wantValidationError("a WSO2 user's PATCH", err, "can only accompany a customer's approval or review")
 	// Neither may the version of a proposal ride along with anything but WSO2's answer to it.
 	_, err = f.patch(id, domain.PatchChangeRequestRequest{Description: sp("x"), ExpectedCustomerUpdatedOn: sp(rsStart2)})
-	f.wantValidationError("a proposal version beside an edit", err, "expectedCustomerUpdatedOn can only accompany WSO2's acceptance")
+	f.wantValidationError("a proposal version beside an edit", err, "expectedCustomerUpdatedOn can only accompany Choreo Labs' acceptance")
 	_, err = f.patchAsContact(id, crScopeUserA1, domain.PatchChangeRequestRequest{ExpectedCustomerUpdatedOn: sp(rsStart2)})
 	f.wantForbidden("a customer sending a proposal version", err, "customers can only record the customer's approval")
 	_, err = f.patchAsContact(id, crScopeUserA1, domain.PatchChangeRequestRequest{ConfirmCustomerUpdatedDate: sp("agree"), ExpectedCustomerUpdatedOn: sp(rsStart2)})

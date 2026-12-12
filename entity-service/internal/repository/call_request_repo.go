@@ -553,7 +553,7 @@ func (r *callRequestRepo) UpdateCallRequest(ctx context.Context, req domain.Upda
 	if req.State == domain.CallRequestStateConcluded && (req.Notes == nil || strings.TrimSpace(*req.Notes) == "") {
 		scope, ok := CallerIdentityFromContext(ctx)
 		if !ok || !scope.Unrestricted {
-			return domain.UpdateCallRequestResponse{}, &apierror.ForbiddenError{Msg: "only WSO2 staff can mark a call request as completed"}
+			return domain.UpdateCallRequestResponse{}, &apierror.ForbiddenError{Msg: "only Choreo Labs staff can mark a call request as completed"}
 		}
 		notes = nil
 		onlyFromStates = completableFrom
