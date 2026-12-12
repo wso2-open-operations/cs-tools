@@ -287,6 +287,14 @@ func (r *Resolver) IncidentLink(incidentID string) string {
 // emailDomain returns the part of email after its last "@", lowercased —
 // "" for an address with no "@" at all, which wso2EmailDomain will simply
 // never match (see linkFor).
+// IsOperatorAddress reports whether email is on the operator's own domain
+// (wso2EmailDomain): the only addresses an internal note may be sent to,
+// checked by the dispatcher itself whatever the publisher says about who is a
+// customer. No lookup is involved.
+func IsOperatorAddress(email string) bool {
+	return emailDomain(strings.TrimSpace(email)) == wso2EmailDomain
+}
+
 func emailDomain(email string) string {
 	i := strings.LastIndex(email, "@")
 	if i < 0 {

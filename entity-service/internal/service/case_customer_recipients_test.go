@@ -47,6 +47,20 @@ func TestCaseCustomerRecipients(t *testing.T) {
 	}
 }
 
+// An internal case is hidden from the customer portal, staff sessions
+// included, so even a registered contact gets the CSM link.
+func TestCaseCustomerRecipients_InternalCaseHasNoCustomers(t *testing.T) {
+	cv := domain.CaseView{IsInternal: true, WatchList: []domain.WatchListUser{
+		{ID: "1", Email: "contact@wso2.com", IsProjectContact: true},
+	}}
+
+	got := caseCustomerRecipients(cv, nil, []string{"contact@wso2.com"})
+
+	if got == nil || len(got) != 0 {
+		t.Errorf("caseCustomerRecipients = %v, want an empty, non-nil list", got)
+	}
+}
+
 func TestCaseCustomerRecipients_NobodyIsNotNil(t *testing.T) {
 	got := caseCustomerRecipients(domain.CaseView{}, nil, []string{"staff@wso2.com"})
 	if got == nil {

@@ -178,3 +178,36 @@ func TestDispatcher_Handle_CaseAudience_LogsRecipientUserIDsNotAddresses(t *test
 		}
 	}
 }
+
+// A work note never goes to an address outside the operator's domain, even
+// when the publisher's customerRecipients leaves it on the CSM link.
+func TestDispatcher_Handle_CaseAudience_InternalNoteNeverGoesToAnExternalAddress(t *testing.T) {
+	mock := &mockEmailSender{}
+	d := newContactAudienceDispatcher(mock, &mockLinkResolver{})
+
+	record := contactEvent("case.comment_added", fmt.Sprintf(`"name":"Commenter","caseComment":"internal only","commentId":"C-1","isInternalNote":true,"recipients":[%q,%q],"customerRecipients":[]`, "external@example.net", plainStaff))
+	if err := d.Handle(context.Background(), record); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	got := emailsByRecipient(mock)
+	if _, sent := got["external@example.net"]; sent {
+		t.Errorf("an internal note was sent to an external address")
+	}
+	if _, sent := got[plainStaff]; !sent {
+		t.Errorf("the operator-domain recipient must still get the note")
+	}
+}
+
+// With nobody on the operator domain the note is a no-op, not an error.
+func TestDispatcher_Handle_CaseAudience_InternalNoteWithNoOperatorRecipientSendsNothing(t *testing.T) {
+	mock := &mockEmailSender{}
+	d := newContactAudienceDispatcher(mock, &mockLinkResolver{})
+
+	record := contactEvent("case.comment_added", `"name":"Commenter","caseComment":"internal only","commentId":"C-1","isInternalNote":true,"recipients":["external@example.net"],"customerRecipients":[]`)
+	if err := d.Handle(context.Background(), record); err != nil {
+		t.Fatalf("Handle() error = %v, want nil", err)
+	}
+	if len(mock.calls) != 0 {
+		t.Errorf("got %d emails, want none", len(mock.calls))
+	}
+}

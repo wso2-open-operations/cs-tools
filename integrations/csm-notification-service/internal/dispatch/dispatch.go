@@ -1556,7 +1556,20 @@ func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Rec
 		d.slaEngine.CompleteResponseClock(ctx, p.CaseID)
 	}
 
-	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.RecipientUserIDs, p.ProjectID, p.CaseID)
+	recipients := p.Recipients
+	if p.IsInternalNote {
+		// An internal note goes only to operator-domain addresses, checked
+		// here and not left to the publisher's customerRecipients: a
+		// misclassified external address must still never get one (entity-service
+		// applies the same rule before publishing). Nothing left is a no-op,
+		// not an error, as for a note whose recipients were all customers.
+		recipients = slices.DeleteFunc(slices.Clone(p.Recipients), func(e string) bool { return !recipientlinks.IsOperatorAddress(e) })
+		if len(recipients) == 0 {
+			slog.InfoContext(ctx, "dispatch: internal note not sent, no recipient is on the operator domain", "caseID", p.CaseID)
+			return nil
+		}
+	}
+	groups, groupUserIDs, err := d.groupByAudience(ctx, recipients, p.CustomerRecipients, p.RecipientUserIDs, p.ProjectID, p.CaseID)
 	if err != nil {
 		return err
 	}

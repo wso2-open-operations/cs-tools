@@ -418,6 +418,11 @@ func caseRecipients(cv domain.CaseView, defaultWatchers []string) []string {
 // CSM-portal link. Never nil, so an empty answer reads "nobody is a contact"
 // on the wire, not "not classified".
 func caseCustomerRecipients(cv domain.CaseView, defaultWatchers, recipients []string) []string {
+	if cv.IsInternal {
+		// The customer portal hides an internal case, staff sessions included,
+		// so a customer link could not open it: everyone gets the CSM link.
+		return []string{}
+	}
 	return customerRecipientsAmong(contactEmails(cv.WatchList), defaultWatchers, recipients)
 }
 
@@ -1490,6 +1495,12 @@ func publishCaseCreatedEvent(
 		recipients = watchListUserEmails(cv.WatchList)
 	}
 	recipients = onlyStaffIfInternal(cv, mergeUnique(recipients, defaultWatchers))
+	// An internal case is hidden from the customer portal (see
+	// caseCustomerRecipients), so nobody on it gets a customer link.
+	createdCustomerRecipients := []string{}
+	if !cv.IsInternal {
+		createdCustomerRecipients = customerRecipientsAmong(contacts, defaultWatchers, recipients)
+	}
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "create case: case.created not published, case has no watchers to email", "caseId", caseID)
 		return
@@ -1523,7 +1534,7 @@ func publishCaseCreatedEvent(
 		Description:          description,
 		DescriptionTruncated: descriptionTruncated,
 		Recipients:           recipients,
-		CustomerRecipients:   customerRecipientsAmong(contacts, defaultWatchers, recipients),
+		CustomerRecipients:   createdCustomerRecipients,
 		RecipientUserIDs:     recipientUserIDs(cv, recipients),
 	})
 	if err != nil {
