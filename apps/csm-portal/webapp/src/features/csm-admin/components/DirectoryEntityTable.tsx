@@ -29,6 +29,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { type ChangeEvent, type JSX } from "react";
 import { Link as RouterLink } from "react-router";
+import { directoryPathSegment } from "@features/csm-admin/utils/teamRoute";
 import QueryErrorState from "@components/QueryErrorState";
 import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
 import RefreshButton from "@components/RefreshButton";
@@ -164,7 +165,7 @@ export default function DirectoryEntityTable({
                 </TableRow>
               ) : (
                 rows.map((row) => {
-                  const destination = `${memberBasePath}/${encodeURIComponent(row.id)}`;
+                  const destination = `${memberBasePath}/${directoryPathSegment(memberBasePath, row.id)}`;
 
                   return (
                     <TableRow

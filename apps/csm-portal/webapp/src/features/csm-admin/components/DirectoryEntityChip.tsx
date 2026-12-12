@@ -17,6 +17,7 @@
 import { Chip } from "@wso2/oxygen-ui";
 import type { JSX, KeyboardEvent, MouseEvent } from "react";
 import { useLocation } from "react-router";
+import { directoryPathSegment } from "@features/csm-admin/utils/teamRoute";
 import { useNavTransition } from "@hooks/useNavTransition";
 
 interface DirectoryEntityChipProps {
@@ -61,7 +62,7 @@ export default function DirectoryEntityChip({
 
   const go = (): void => {
     const from = `${location.pathname}${location.search}${location.hash}`;
-    navigate(`${routeBase}/${encodeURIComponent(id)}`, { state: { name, from } });
+    navigate(`${routeBase}/${directoryPathSegment(routeBase, id)}`, { state: { name, from } });
   };
 
   return (

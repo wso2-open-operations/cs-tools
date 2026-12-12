@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
@@ -23,6 +23,13 @@ vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.
 const access = { isAdmin: false };
 vi.mock("@context/current-user/usePortalAccess", () => ({ usePortalAccess: () => access }));
 vi.mock("@context/current-user/CurrentUserContext", () => ({ useCurrentUser: () => ({ user: undefined }) }));
+const registry: Record<string, string> = { "vega-team": "vega_team" };
+vi.mock("@features/csm-admin/hooks/useTeamKeyFromSegment", () => ({
+  useTeamKeyFromSegment: (segment: string | undefined) => ({
+    teamKey: segment ? (registry[segment] ?? segment) : undefined,
+    isLoading: false,
+  }),
+}));
 vi.mock("@features/csm-admin/hooks/useTeamEntityId", () => ({
   useTeamEntityId: () => ({ teamEntityId: undefined, isLoading: false }),
 }));
@@ -34,12 +41,18 @@ vi.mock("@features/csm-admin/components/TeamMembersManageCard", () => ({
 
 import TeamMembersPage from "@features/csm-admin/pages/TeamMembersPage";
 
-function renderPage() {
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{`${location.pathname}${location.search}${location.hash}`}</div>;
+}
+
+function renderPage(path = "/admin/teams/vega") {
   render(
-    <MemoryRouter initialEntries={["/admin/teams/vega"]}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/admin/teams/:id" element={<TeamMembersPage />} />
       </Routes>
+      <LocationProbe />
     </MemoryRouter>,
   );
 }
@@ -60,5 +73,26 @@ describe("TeamMembersPage Manage members", () => {
     renderPage();
     expect(screen.getByText("manage vega")).toBeInTheDocument();
     expect(screen.getByText("member list")).toBeInTheDocument();
+  });
+
+  it("resolves a kebab-case segment to the team's real registry key", () => {
+    access.isAdmin = true;
+    renderPage("/admin/teams/vega-team");
+    expect(screen.getByText("manage vega_team")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/teams/vega-team");
+  });
+});
+
+describe("TeamMembersPage snake-case redirect", () => {
+  it("redirects a snake-case team key to its kebab-case URL, keeping the query and hash", () => {
+    renderPage("/admin/teams/americas_cre_team?tab=members#top");
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/teams/americas-cre-team?tab=members#top");
+    expect(screen.getByText("member list")).toBeInTheDocument();
+  });
+
+  it("leaves a team UUID alone", () => {
+    const uuid = "0f6b1c52-3a4e-4c1d-9a55-2d7f0e8b9c10";
+    renderPage(`/admin/teams/${uuid}`);
+    expect(screen.getByTestId("location")).toHaveTextContent(`/admin/teams/${uuid}`);
   });
 });
