@@ -9058,6 +9058,13 @@ type SLAStatus struct {
 	// tell "never paused" (0) apart from "paused right now"
 	// (IsPaused=true, PausedOn set) without a third state.
 	PauseDurationSeconds int64 `json:"pauseDurationSeconds"`
+	// BusinessPauseDurationSeconds is sla.business_pause_duration, the part of
+	// PauseDurationSeconds that falls on business days: for a 'WSO2 Business
+	// days' clock it is what a consumer adds to the policy duration to find the
+	// real due instant (the flat total also counts weekends, which the business
+	// arithmetic already skips). 0 for any other schedule, and for a clock never
+	// paused.
+	BusinessPauseDurationSeconds int64 `json:"businessPauseDurationSeconds"`
 	// DurationSeconds is the resolved policy's own duration in whole
 	// seconds (sla.duration) — added so csm-notification-service's SLA
 	// breach engine can schedule its own tier checkpoints directly from

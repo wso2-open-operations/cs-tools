@@ -965,6 +965,20 @@ func (e *Engine) resumeShift(ctx context.Context, caseID, clockType string) {
 	}
 }
 
+// businessPauseFromEntity reads a clock's completed business pause from
+// entity-service's single-clock state, for a bulk row that did not carry it.
+// ok is false when it cannot be had (no client, a failed call, no such row).
+func (e *Engine) businessPauseFromEntity(ctx context.Context, c activeSLAClock) (time.Duration, bool) {
+	if e.entity == nil {
+		return 0, false
+	}
+	state, err := e.entity.GetClockState(ctx, c.CaseID, c.ClockType, c.ID)
+	if err != nil || !state.Found {
+		return 0, false
+	}
+	return time.Duration(state.BusinessPauseDurationSeconds) * time.Second, true
+}
+
 // resumeShiftBusinessDays is resumeShift's 'WSO2 Business days' branch. A
 // flat ZINCRBY shift (the 24x7 path above) is wrong for a business-day
 // clock: entity-service computes a business-day clock's real due instant as
@@ -2373,6 +2387,8 @@ func (e *Engine) refreshAndReconcileClock(ctx context.Context, display activeSLA
 	c.StartedOn = state.StartedOn
 	c.PausedOn = state.PausedOn
 	c.PauseDurationSeconds = state.PauseDurationSeconds
+	businessPause := state.BusinessPauseDurationSeconds
+	c.BusinessPauseDurationSeconds = &businessPause
 	c.DurationSeconds = state.DurationSeconds
 	c.Schedule = state.Schedule
 	return true, e.reconcileClock(ctx, c, now)
@@ -2547,9 +2563,45 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	// during ordinary operation, just computed from scratch here instead of
 	// as a diff against a prior baseline (there IS no prior baseline right
 	// after a Redis wipe).
+	//
+	// A 'WSO2 Business days' clock must NOT use that flat total: its tier
+	// instants are business-day arithmetic (tierTime), which already skips
+	// every weekend, so adding wall-clock pause time on top counts the weekends
+	// inside the pause twice and pushes each remaining alert days too late (a
+	// real case's 75% alert was stored for the Sunday after the clock had been
+	// achieved on the Saturday and so never fired). For that schedule the
+	// offset is entity-service's business pause (the same value
+	// resumeShiftBusinessDays and tierDueAt use), plus the open segment
+	// measured in business time. An entity-service that does not send it
+	// leaves the clock's pause unknown: it is rebuilt without a pause (alerts
+	// may come early, never lost) and says so in the log.
+	businessSchedule := c.Schedule == slaScheduleWSO2BusinessDays
 	pauseOffset := time.Duration(c.PauseDurationSeconds) * time.Second
+	if businessSchedule {
+		pauseOffset = 0
+		switch {
+		case c.BusinessPauseDurationSeconds != nil:
+			pauseOffset = time.Duration(*c.BusinessPauseDurationSeconds) * time.Second
+		case c.PauseDurationSeconds > 0:
+			// A completed pause exists but its business part was not sent (an
+			// entity-service that predates the field). Rebuilding with zero would
+			// place every tier too early, and reconcileClock pre-completes a tier
+			// whose time has passed without sending it, so a real, still-upcoming
+			// alert would be lost for good. Ask for the single clock instead; if
+			// that cannot be had, leave the clock exactly as it is and report it
+			// not rebuilt so the repair pass tries again.
+			bp, ok := e.businessPauseFromEntity(ctx, c)
+			if !ok {
+				slog.WarnContext(ctx, "slaengine: reconcile: business pause of a paused business-day clock is unknown, leaving it unchanged", "caseId", c.CaseID, "clockType", c.ClockType)
+				return false
+			}
+			pauseOffset = bp
+		}
+	}
 	if c.IsPaused && c.PausedOn != nil {
-		if open := now.Sub(*c.PausedOn); open > 0 {
+		if businessSchedule {
+			pauseOffset += businessdays.Elapsed(*c.PausedOn, now)
+		} else if open := now.Sub(*c.PausedOn); open > 0 {
 			pauseOffset += open
 		}
 	}
@@ -2576,7 +2628,16 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	ok := true
 	highestPastTier := 0
 	for _, tier := range tierSequence {
-		at := tierTime(startedAt, tierDuration, tier, c.Schedule).Add(pauseOffset)
+		var at time.Time
+		if businessSchedule {
+			// Business pause is business time, so it joins the duration
+			// before the calendar is walked, exactly as resumeShiftBusinessDays
+			// and tierDueAt do; adding it to an already-converted instant as
+			// wall-clock time would skip no weekend that falls after it.
+			at = businessdays.AddBusinessDuration(startedAt, tierFraction(tierDuration, tier)+pauseOffset)
+		} else {
+			at = tierTime(startedAt, tierDuration, tier, c.Schedule).Add(pauseOffset)
+		}
 		if at.After(now) {
 			if err := e.store.AddWake(ctx, wakeMember(c.CaseID, c.ClockType, tier), at); err != nil {
 				slog.ErrorContext(ctx, "slaengine: reconcile: failed to schedule sla wake entry", "caseId", c.CaseID, "clockType", c.ClockType, "tier", tier, "err", err)
@@ -2615,8 +2676,14 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	// gives a resume delta of L-o -- exactly the portion of the segment this
 	// reconciliation pass hadn't yet observed -- for a correct total shift of
 	// o + (L-o) = L.
+	//
+	// For a business-day clock the baseline is the business pause, the same
+	// unit resumeShiftBusinessDays records (and reads back to claim the next
+	// resume), measured the same way as pauseOffset above.
 	baselineSeconds := c.PauseDurationSeconds
-	if c.IsPaused && c.PausedOn != nil {
+	if businessSchedule {
+		baselineSeconds = int64(pauseOffset / time.Second)
+	} else if c.IsPaused && c.PausedOn != nil {
 		if open := now.Sub(*c.PausedOn); open > 0 {
 			baselineSeconds += int64(open / time.Second)
 		}

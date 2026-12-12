@@ -203,3 +203,18 @@ func businessDaysElapsed(start, end time.Time) time.Duration {
 	}
 	return total
 }
+
+// TestElapsed_SkipsTheWeekend pins the port of entity-service's Elapsed: a
+// Friday 20:07 UTC to Tuesday 09:30 UTC span is 85h23m wall-clock and 37h23m of
+// business time once Saturday and Sunday (New York) are left out.
+func TestElapsed_SkipsTheWeekend(t *testing.T) {
+	start := time.Date(2026, 12, 4, 20, 7, 23, 0, time.UTC)
+	end := time.Date(2026, 12, 8, 9, 30, 45, 0, time.UTC)
+	want := end.Sub(start) - 48*time.Hour
+	if got := Elapsed(start, end); got != want {
+		t.Errorf("Elapsed = %v, want %v", got, want)
+	}
+	if got := Elapsed(end, start); got != 0 {
+		t.Errorf("Elapsed(end, start) = %v, want 0", got)
+	}
+}
