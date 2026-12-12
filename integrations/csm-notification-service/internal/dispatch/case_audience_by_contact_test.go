@@ -17,9 +17,11 @@
 package dispatch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -131,5 +133,35 @@ func TestDispatcher_Handle_CaseAudience_WithoutTheFieldFallsBackToTheRoleLookup(
 	}
 	if len(links.gotEmails) == 0 {
 		t.Errorf("the role lookup must still run when the event does not say who the customers are")
+	}
+}
+
+// The send log names who was emailed by user id, never by address: the ids
+// come from the event, with no lookup.
+func TestDispatcher_Handle_CaseAudience_LogsRecipientUserIDsNotAddresses(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	mock := &mockEmailSender{}
+	d := newContactAudienceDispatcher(mock, &mockLinkResolver{err: errors.New("role lookup must not be used")})
+
+	record := contactEvent("case.status_changed", fmt.Sprintf(`"newStatus":"Closed","recipients":[%q,%q],"customerRecipients":[%q],"recipientUserIds":{%q:"user-contact",%q:"user-staff"}`,
+		contactEmail, plainStaff, contactEmail, contactEmail, plainStaff))
+	if err := d.Handle(context.Background(), record); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+
+	out := logs.String()
+	for _, id := range []string{"user-contact", "user-staff"} {
+		if !strings.Contains(out, id) {
+			t.Errorf("send log should name %s, got:\n%s", id, out)
+		}
+	}
+	for _, email := range []string{contactEmail, plainStaff} {
+		if strings.Contains(out, email) {
+			t.Errorf("send log must not contain the address %s, got:\n%s", email, out)
+		}
 	}
 }

@@ -453,6 +453,26 @@ func customerRecipientsAmong(contacts, defaultWatchers, recipients []string) []s
 	return out
 }
 
+// recipientUserIDs maps each recipient's email (lowercased) to the user id of
+// the watch-list entry with that email (stakeholders are on it, locked), for
+// the consumer's send log. A recipient with no watch-list entry, such as the
+// onboarding owner or an announcement's project-contact recipient, is left
+// out.
+func recipientUserIDs(cv domain.CaseView, recipients []string) map[string]string {
+	wanted := make(map[string]struct{}, len(recipients))
+	for _, r := range recipients {
+		wanted[strings.ToLower(r)] = struct{}{}
+	}
+	ids := make(map[string]string, len(recipients))
+	for _, w := range cv.WatchList {
+		email := strings.ToLower(w.Email)
+		if _, ok := wanted[email]; ok && w.ID != "" {
+			ids[email] = w.ID
+		}
+	}
+	return ids
+}
+
 // onlyStaffIfInternal keeps only the wso2.com addresses in recipients when cv
 // is internal, which customers never see, as for a work note (filterWso2Emails).
 // Applied to the complete list: a default watcher is not necessarily staff.
@@ -964,6 +984,7 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 		PreviousStatus:     previousStatus,
 		Recipients:         recipients,
 		CustomerRecipients: caseCustomerRecipients(before, defaultWatchers, recipients),
+		RecipientUserIDs:   recipientUserIDs(before, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.status_changed payload failed", "caseId", caseID, "error", err)
@@ -1030,6 +1051,7 @@ func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherSe
 		SRETeamName:        sreTeamName,
 		Recipients:         recipients,
 		CustomerRecipients: caseCustomerRecipients(before, defaultWatchers, recipients),
+		RecipientUserIDs:   recipientUserIDs(before, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.severity_changed payload failed", "caseId", caseID, "error", err)
@@ -1210,6 +1232,7 @@ func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherServi
 		IsInternalNote:            req.Type == domain.CommentTypeWorkNote,
 		Recipients:                recipients,
 		CustomerRecipients:        caseCustomerRecipients(cv, defaultWatchers, recipients),
+		RecipientUserIDs:          recipientUserIDs(cv, recipients),
 		AuthorEmail:               authorEmail,
 		Product:                   caseProductName(cv),
 		Team:                      caseTeamName(cv),
@@ -1501,6 +1524,7 @@ func publishCaseCreatedEvent(
 		DescriptionTruncated: descriptionTruncated,
 		Recipients:           recipients,
 		CustomerRecipients:   customerRecipientsAmong(contacts, defaultWatchers, recipients),
+		RecipientUserIDs:     recipientUserIDs(cv, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "create case: encode case.created payload failed", "caseId", caseID, "error", err)

@@ -92,4 +92,26 @@ func TestPublishStatusChangedEvent_MarksProjectContactsAsCustomers(t *testing.T)
 	if len(p.Recipients) != 2 {
 		t.Errorf("Recipients = %v, want both watchers", p.Recipients)
 	}
+	// The ids the consumer logs instead of addresses, keyed by lowercased email.
+	if want := map[string]string{"customer@example.com": "1", "staff@wso2.com": "2"}; !reflect.DeepEqual(p.RecipientUserIDs, want) {
+		t.Errorf("RecipientUserIDs = %v, want %v", p.RecipientUserIDs, want)
+	}
+}
+
+func TestRecipientUserIDs(t *testing.T) {
+	cv := domain.CaseView{WatchList: []domain.WatchListUser{
+		{ID: "1", Email: "Customer@Example.com"},
+		{ID: "2", Email: "stakeholder@wso2.com", Locked: true},
+		{ID: "", Email: "noid@wso2.com"},
+		{ID: "4", Email: "left@wso2.com"},
+	}}
+
+	got := recipientUserIDs(cv, []string{"customer@example.com", "stakeholder@wso2.com", "noid@wso2.com", "owner@wso2.com"})
+
+	// Recipients with no watch-list entry (the onboarding owner) or no id are left out;
+	// a watcher who is not a recipient is not included.
+	want := map[string]string{"customer@example.com": "1", "stakeholder@wso2.com": "2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("recipientUserIDs = %v, want %v", got, want)
+	}
 }

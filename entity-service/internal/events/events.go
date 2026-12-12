@@ -183,6 +183,12 @@ type CommentAddedPayload struct {
 	// meaning nobody is a contact; a consumer that does not receive the
 	// field (an older publisher) classifies by role instead.
 	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs maps a recipient's email (lowercased) to their user id,
+	// for the consumer's send log, which names who was emailed by id and never
+	// by address. Only recipients entity-service knows a user for are in it (the
+	// case's watchers and account stakeholders; not an announcement's
+	// project-contact recipients nor the onboarding owner).
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// AuthorEmail is the comment author's own resolved email -- already
 	// available at publish time (the same author lookup that resolves Name
 	// above), added so csm-notification-service can classify the author as
@@ -276,6 +282,8 @@ type StatusChangedPayload struct {
 	Recipients     []string `json:"recipients"`
 	// CustomerRecipients: see CommentAddedPayload's own doc comment.
 	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAssignedPayload is the Payload shape for TypeCaseAssigned — mirrors
@@ -297,6 +305,8 @@ type CaseAssignedPayload struct {
 	Recipients []string `json:"recipients"`
 	// CustomerRecipients: see CommentAddedPayload's own doc comment.
 	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAcknowledgedPayload is the Payload shape for TypeCaseAcknowledged —
@@ -392,6 +402,8 @@ type SeverityChangedPayload struct {
 	Recipients  []string `json:"recipients"`
 	// CustomerRecipients: see CommentAddedPayload's own doc comment.
 	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseTypeChangedPayload is the Payload shape for TypeCaseTypeChanged. No
@@ -498,6 +510,8 @@ type CaseCreatedPayload struct {
 	Recipients           []string `json:"recipients"`
 	// CustomerRecipients: see CommentAddedPayload's own doc comment.
 	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // IncidentCreatedPayload is the Payload shape for TypeIncidentCreated —

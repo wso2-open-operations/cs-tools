@@ -2416,6 +2416,7 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 		CaseTitle:          cv.Subject,
 		Recipients:         recipients,
 		CustomerRecipients: caseCustomerRecipients(cv, defaultWatchers, recipients),
+		RecipientUserIDs:   recipientUserIDs(cv, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.assigned payload failed", "caseId", caseID, "error", err)
