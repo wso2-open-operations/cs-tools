@@ -234,4 +234,17 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	if err != nil || again.State != domain.MembershipStateReInvited || again.ProjectContactID != added.ProjectContactID {
 		t.Errorf("re-invite = %+v, %v, want the same contact RE-INVITED", again, err)
 	}
+
+	// Signing in registers the outstanding invitations, and only those.
+	registration := repository.NewMembershipRegistrationRepository(pool)
+	registered, err := registration.RegisterInternalMemberships(ctx, strings.ToUpper(newEmail))
+	if err != nil || len(registered) != 1 || registered[0].ProjectContactID != added.ProjectContactID || registered[0].ProjectKey != "TST-MEM" {
+		t.Fatalf("RegisterInternalMemberships = %+v, %v, want the re-invited contact", registered, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT state::text FROM project_contact WHERE id = $1`, added.ProjectContactID).Scan(&state); err != nil || state != domain.MembershipStateRegistered {
+		t.Errorf("state = %q, %v, want REGISTERED", state, err)
+	}
+	if again, err := registration.RegisterInternalMemberships(ctx, newEmail); err != nil || len(again) != 0 {
+		t.Errorf("second registration = %+v, %v, want nothing", again, err)
+	}
 }

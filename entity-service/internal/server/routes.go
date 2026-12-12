@@ -674,6 +674,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			salesEntityClient,
 			membershipIngestSvc,
 			repository.NewOnboardingStepRepository(db),
+			projectEventPublisher,
 		))
 	}
 

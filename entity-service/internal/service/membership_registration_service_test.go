@@ -24,6 +24,7 @@ import (
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/salesentity"
 )
@@ -39,9 +40,17 @@ const (
 // ---- fakes ---------------------------------------------------------------
 
 type fakeMembershipRegistrationRepo struct {
-	byEmail map[string][]repository.InvitedMembership
-	queried []string
-	err     error
+	byEmail  map[string][]repository.InvitedMembership
+	internal map[string][]domain.RegisteredInternalMembership
+	queried  []string
+	err      error
+}
+
+func (f *fakeMembershipRegistrationRepo) RegisterInternalMemberships(_ context.Context, email string) ([]domain.RegisteredInternalMembership, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.internal[email], nil
 }
 
 func (f *fakeMembershipRegistrationRepo) InvitedMembershipsByEmail(_ context.Context, email string) ([]repository.InvitedMembership, error) {
@@ -100,6 +109,7 @@ type registrationHarness struct {
 	sales  *fakeSalesEntityWriter
 	events *fakeIngestEvents
 	steps  *fakeStepRepo
+	pub    *fakeInvitePublisher
 	svc    MembershipRegistrationService
 }
 
@@ -109,8 +119,9 @@ func newRegistrationHarness(memberships ...repository.InvitedMembership) *regist
 		sales:  &fakeSalesEntityWriter{lockoutErrBy: map[string]error{}, stateErrBy: map[string]error{}, persisted: map[string]salesentity.ProjectContact{}},
 		events: &fakeIngestEvents{errBy: map[string]error{}},
 		steps:  &fakeStepRepo{},
+		pub:    &fakeInvitePublisher{},
 	}
-	h.svc = NewMembershipRegistrationService(h.repo, h.sales, h.events, h.steps)
+	h.svc = NewMembershipRegistrationService(h.repo, h.sales, h.events, h.steps, h.pub)
 	return h
 }
 
@@ -400,5 +411,34 @@ func TestMembershipRegistration_EmptyPersistedRecordIsStillASuccess(t *testing.T
 	}
 	if step.EventModifiedOn.IsZero() {
 		t.Error("eventModifiedOn is zero; want a now() fallback when Salesforce returned no LastModifiedDate")
+	}
+}
+
+func TestMembershipRegistration_InternalProjectIsRegisteredWithoutSalesforce(t *testing.T) {
+	h := newRegistrationHarness()
+	h.repo.internal = map[string][]domain.RegisteredInternalMembership{
+		registeringUserEmail: {{ProjectContactID: "pc-1", ProjectName: "Platform", ProjectKey: "TST"}},
+	}
+	if err := h.svc.RegisterInvitedMemberships(registrationCtx(t)); err != nil {
+		t.Fatalf("RegisterInvitedMemberships: %v", err)
+	}
+	if len(h.sales.calls) != 0 || len(h.events.handled) != 0 {
+		t.Errorf("Salesforce was used: %v %v", h.sales.calls, h.events.handled)
+	}
+	key := domain.InternalMembershipKey("pc-1")
+	if step := stepFor(t, h.steps, key); step.Step != domain.OnboardingStepRegistration || step.Status != domain.OnboardingStepSucceeded {
+		t.Errorf("step = %+v", step)
+	}
+	if len(h.pub.published) != 1 || h.pub.published[0].Type != events.TypeProjectContactRegistered || h.pub.published[0].EntityID != key {
+		t.Errorf("published = %+v, want one registered event keyed %q", h.pub.published, key)
+	}
+}
+
+func TestMembershipRegistration_InternalRegistrationNeedsNoPublisher(t *testing.T) {
+	h := newRegistrationHarness()
+	h.repo.internal = map[string][]domain.RegisteredInternalMembership{registeringUserEmail: {{ProjectContactID: "pc-1"}}}
+	h.svc = NewMembershipRegistrationService(h.repo, h.sales, h.events, h.steps, nil)
+	if err := h.svc.RegisterInvitedMemberships(registrationCtx(t)); err != nil {
+		t.Fatalf("RegisterInvitedMemberships: %v", err)
 	}
 }

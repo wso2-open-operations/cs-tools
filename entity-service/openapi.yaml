@@ -3466,7 +3466,9 @@ paths:
         records a REGISTRATION onboarding step per membership. A caller with no
         such membership - almost every call - does nothing at all. One membership
         failing does not stop the others; an error is reported only when every
-        membership failed. No request body, and no response body.
+        membership failed. Memberships of a project with no Salesforce record (Internal
+        App Support) are moved to REGISTERED in the database alone, with no Salesforce
+        call. No request body, and no response body.
       operationId: recordUserMembershipRegistration
       responses:
         "204":
@@ -5796,7 +5798,8 @@ paths:
         neither the database nor Salesforce is touched. Valid only while an invitation
         is outstanding — state INVITED or RE-INVITED — and rate-limited to one send per
         membership every five minutes, measured from the EMAIL step's updatedOn in the
-        onboarding ledger.
+        onboarding ledger. On a project with no Salesforce record the event is keyed by
+        `CSM_INTERNAL-` plus the project contact id.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id — the

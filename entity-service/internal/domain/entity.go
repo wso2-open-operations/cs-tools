@@ -1131,6 +1131,16 @@ type InternalMember struct {
 	ProjectKey       string
 }
 
+// RegisteredInternalMembership is an invitation to a project with no
+// Salesforce record that has just been accepted.
+type RegisteredInternalMembership struct {
+	ProjectContactID string
+	ProjectName      string
+	ProjectKey       string
+	GivenName        string
+	FamilyName       string
+}
+
 // InternalMembershipKey is the id the onboarding events and steps use for a
 // membership that has no Salesforce id.
 func InternalMembershipKey(projectContactID string) string {

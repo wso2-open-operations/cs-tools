@@ -780,26 +780,39 @@ func (s *projectMembershipWriteService) ResendInvitation(ctx context.Context, pr
 		!strings.EqualFold(row.State, domain.MembershipStateReInvited) {
 		return &apierror.ConflictError{Msg: "only a contact in state INVITED or RE-INVITED can have their invitation re-sent"}
 	}
-	// A deferred invitation has nothing to re-send yet: no invitation went
-	// out, and none will until its Salesforce write lands.
-	if err := s.refuseUnsynced(ctx, membershipOpResend, &row); err != nil {
-		return err
+	// A project with no Salesforce record has no Salesforce ids; its
+	// membership is keyed by its own id, as at invitation.
+	membershipID := row.MembershipSfID
+	internal := false
+	if s.deps.InternalMembers != nil {
+		if internal, err = s.deps.InternalMembers.IsInternalProject(ctx, projectID); err != nil {
+			return err
+		}
 	}
-	// The membership id keys the event and the cooldown, and the contact id
-	// is what csm-notification-service provisions the identity against: a
-	// resend without either would queue an e-mail nobody can act on.
-	var missing []string
-	if strings.TrimSpace(row.MembershipSfID) == "" {
-		missing = append(missing, "project_contact.sf_id")
+	if internal {
+		membershipID = domain.InternalMembershipKey(row.ProjectContactID)
+	} else {
+		// A deferred invitation has nothing to re-send yet: no invitation went
+		// out, and none will until its Salesforce write lands.
+		if err := s.refuseUnsynced(ctx, membershipOpResend, &row); err != nil {
+			return err
+		}
+		// The membership id keys the event and the cooldown, and the contact id
+		// is what csm-notification-service provisions the identity against: a
+		// resend without either would queue an e-mail nobody can act on.
+		var missing []string
+		if strings.TrimSpace(row.MembershipSfID) == "" {
+			missing = append(missing, "project_contact.sf_id")
+		}
+		if strings.TrimSpace(row.ContactSfID) == "" {
+			missing = append(missing, "account_contact.sf_id")
+		}
+		if len(missing) > 0 {
+			return membershipNotLinkedError(ctx, membershipOpResend, projectID, missing,
+				"projectContactId", row.ProjectContactID, "membershipSfId", row.MembershipSfID, "contactSfId", row.ContactSfID)
+		}
 	}
-	if strings.TrimSpace(row.ContactSfID) == "" {
-		missing = append(missing, "account_contact.sf_id")
-	}
-	if len(missing) > 0 {
-		return membershipNotLinkedError(ctx, membershipOpResend, projectID, missing,
-			"projectContactId", row.ProjectContactID, "membershipSfId", row.MembershipSfID, "contactSfId", row.ContactSfID)
-	}
-	if err := s.enforceResendCooldown(ctx, row.MembershipSfID); err != nil {
+	if err := s.enforceResendCooldown(ctx, membershipID); err != nil {
 		return err
 	}
 	if s.deps.Publisher == nil {
@@ -810,7 +823,7 @@ func (s *projectMembershipWriteService) ResendInvitation(ctx context.Context, pr
 	}
 
 	payload, err := json.Marshal(events.ProjectContactInvitedPayload{
-		MembershipSfID:    row.MembershipSfID,
+		MembershipSfID:    membershipID,
 		ContactSfID:       row.ContactSfID,
 		Email:             row.Email,
 		GivenName:         row.FirstName,
@@ -827,8 +840,8 @@ func (s *projectMembershipWriteService) ResendInvitation(ctx context.Context, pr
 	}
 	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishInvitedTimeout)
 	defer cancel()
-	if err := s.deps.Publisher.Publish(pubCtx, events.TypeProjectContactInvited, row.MembershipSfID, payload); err != nil {
-		slog.ErrorContext(ctx, "membership write: re-publish project_contact.invited", "membershipSfId", row.MembershipSfID, "err", err)
+	if err := s.deps.Publisher.Publish(pubCtx, events.TypeProjectContactInvited, membershipID, payload); err != nil {
+		slog.ErrorContext(ctx, "membership write: re-publish project_contact.invited", "membershipSfId", membershipID, "err", err)
 		return &apierror.ServiceUnavailableError{Msg: "the invitation could not be queued; please try again"}
 	}
 	return nil

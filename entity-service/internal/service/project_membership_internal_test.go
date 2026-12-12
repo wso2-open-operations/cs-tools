@@ -18,12 +18,14 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 )
 
 type fakeInternalMembers struct {
@@ -160,4 +162,35 @@ func TestMembershipWrite_InviteToAnInternalProject(t *testing.T) {
 			t.Errorf("Salesforce was used: %+v", h.se)
 		}
 	})
+}
+
+func TestMembershipWrite_ResendToAnInternalProject(t *testing.T) {
+	h := newInternalWriteHarness(t)
+	svc := NewProjectMembershipWriteService(MembershipWriteDeps{
+		Memberships:     h.repo,
+		SalesEntity:     h.se,
+		Publisher:       h.pub,
+		Steps:           h.steps,
+		Access:          alwaysUnrestrictedAccess{},
+		UserCache:       h.cache,
+		InternalMembers: &fakeInternalMembers{internal: true},
+	})
+	row := invitedMembershipRow()
+	row.MembershipSfID, row.ContactSfID = "", "" // no Salesforce ids, as on such a project
+	h.repo.existing = row
+
+	if err := svc.ResendInvitation(context.Background(), writeProjectID, writeEmail); err != nil {
+		t.Fatalf("ResendInvitation: %v", err)
+	}
+	want := domain.InternalMembershipKey("pc-1")
+	if len(h.pub.published) != 1 || h.pub.published[0].EntityID != want {
+		t.Fatalf("published = %+v, want one event keyed %q", h.pub.published, want)
+	}
+	var payload events.ProjectContactInvitedPayload
+	if err := json.Unmarshal(h.pub.published[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.Resend || payload.MembershipSfID != want {
+		t.Errorf("payload = %+v", payload)
+	}
 }
