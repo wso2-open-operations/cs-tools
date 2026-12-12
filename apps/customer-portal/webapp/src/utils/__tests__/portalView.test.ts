@@ -35,13 +35,13 @@ describe("portalView storage", () => {
 
   it("keeps a stored view the user is still allowed", () => {
     setStoredPortalView("all");
-    discardDisallowedPortalView(["my", "all"]);
+    expect(discardDisallowedPortalView(["my", "all"])).toBe(false);
     expect(getStoredPortalView()).toBe("all");
   });
 
   it("drops a stored view the user lost, or when none is allowed", () => {
     setStoredPortalView("all");
-    discardDisallowedPortalView(["my"]);
+    expect(discardDisallowedPortalView(["my"])).toBe(true);
     expect(getStoredPortalView()).toBeNull();
 
     setStoredPortalView("all");

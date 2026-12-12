@@ -14,6 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import type { QueryClient } from "@tanstack/react-query";
+
 /**
  * Which projects an internal user is looking at: only the ones they are a
  * contact of ("my"), every project as staff ("all"), or, read only, the projects
@@ -74,15 +76,27 @@ export function subscribeToPortalView(listener: () => void): () => void {
  * (the backend refuses "all" for someone without it).
  *
  * @param {string[] | undefined} allowedViews - The views from /users/me.
+ * @returns {boolean} True when a stored view was removed.
  */
-export function discardDisallowedPortalView(allowedViews?: string[]): void {
+export function discardDisallowedPortalView(allowedViews?: string[]): boolean {
   const stored = getStoredPortalView();
-  if (stored && !allowedViews?.includes(stored)) {
-    try {
-      sessionStorage.removeItem(PORTAL_VIEW_KEY);
-    } catch {
-      return;
-    }
-    listeners.forEach((listener) => listener());
+  if (!stored || allowedViews?.includes(stored)) return false;
+  try {
+    sessionStorage.removeItem(PORTAL_VIEW_KEY);
+  } catch {
+    return false;
   }
+  listeners.forEach((listener) => listener());
+  return true;
+}
+
+/**
+ * Refetches everything but the user: cached data belongs to the view that was left.
+ *
+ * @param {QueryClient} queryClient - The app's query client.
+ */
+export function resetViewQueries(queryClient: QueryClient): void {
+  void queryClient.resetQueries({
+    predicate: (query) => query.queryKey[0] !== "userDetails",
+  });
 }
