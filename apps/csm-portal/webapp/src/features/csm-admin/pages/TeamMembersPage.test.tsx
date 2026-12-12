@@ -24,11 +24,17 @@ const access = { isAdmin: false };
 vi.mock("@context/current-user/usePortalAccess", () => ({ usePortalAccess: () => access }));
 vi.mock("@context/current-user/CurrentUserContext", () => ({ useCurrentUser: () => ({ user: undefined }) }));
 const registry: Record<string, string> = { "vega-team": "vega_team" };
+const hookCalls: Array<{ segment?: string; hint?: string }> = [];
+let lookupStatus: "resolved" | "loading" | "error" | "notFound" | "ambiguous" = "resolved";
 vi.mock("@features/csm-admin/hooks/useTeamKeyFromSegment", () => ({
-  useTeamKeyFromSegment: (segment: string | undefined) => ({
-    teamKey: segment ? (registry[segment] ?? segment) : undefined,
-    isLoading: false,
-  }),
+  useTeamKeyFromSegment: (segment: string | undefined, hint?: string) => {
+    hookCalls.push({ segment, hint });
+    return {
+      teamKey: lookupStatus === "resolved" && segment ? (hint ?? registry[segment] ?? segment) : undefined,
+      status: lookupStatus,
+      refetch: () => {},
+    };
+  },
 }));
 vi.mock("@features/csm-admin/hooks/useTeamEntityId", () => ({
   useTeamEntityId: () => ({ teamEntityId: undefined, isLoading: false }),
@@ -59,6 +65,8 @@ function renderPage(path = "/admin/teams/vega") {
 
 beforeEach(() => {
   access.isAdmin = false;
+  lookupStatus = "resolved";
+  hookCalls.length = 0;
 });
 
 describe("TeamMembersPage Manage members", () => {
@@ -94,5 +102,29 @@ describe("TeamMembersPage snake-case redirect", () => {
     const uuid = "0f6b1c52-3a4e-4c1d-9a55-2d7f0e8b9c10";
     renderPage(`/admin/teams/${uuid}`);
     expect(screen.getByTestId("location")).toHaveTextContent(`/admin/teams/${uuid}`);
+  });
+
+  it("hands the original snake-case key to the kebab-case page, so nothing is guessed", () => {
+    access.isAdmin = true;
+    renderPage("/admin/teams/americas_cre_team");
+    expect(screen.getByText("manage americas_cre_team")).toBeInTheDocument();
+    expect(hookCalls.at(-1)).toEqual({ segment: "americas-cre-team", hint: "americas_cre_team" });
+  });
+});
+
+describe("TeamMembersPage when the team cannot be identified", () => {
+  it("offers a retry when the registry lookup failed, and shows no member list", () => {
+    lookupStatus = "error";
+    renderPage("/admin/teams/vega-team");
+    expect(screen.getByText("Could not load this team")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("member list")).not.toBeInTheDocument();
+  });
+
+  it("says so when no team matches, without a member list", () => {
+    lookupStatus = "notFound";
+    renderPage("/admin/teams/zeta-team");
+    expect(screen.getByText("Team not found")).toBeInTheDocument();
+    expect(screen.queryByText("member list")).not.toBeInTheDocument();
   });
 });

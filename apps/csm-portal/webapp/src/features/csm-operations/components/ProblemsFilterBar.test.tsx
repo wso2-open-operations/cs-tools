@@ -157,3 +157,18 @@ describe("ProblemsFilterBar", () => {
     expect(onReset).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ProblemsFilterBar search text", () => {
+  it("keeps the typed text while the URL-backed filters have not caught up", () => {
+    // `filters` is never updated here, as when the router applies the URL a
+    // render late: the box must still show what was typed, so the cursor stays put.
+    const { onChange } = renderFilterBar();
+    const box = screen.getByPlaceholderText("Search by number or subject…");
+
+    fireEvent.change(box, { target: { value: "abc" } });
+
+    expect(box).toHaveValue("abc");
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ search: "abc" }));
+  });
+});
+

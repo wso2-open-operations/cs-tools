@@ -14,9 +14,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { Box, CircularProgress } from "@wso2/oxygen-ui";
+import { Box, Button, CircularProgress, Typography } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
-import { Navigate, useLocation, useParams } from "react-router";
+import { Link as RouterLink, Navigate, useLocation, useParams } from "react-router";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import DirectoryMemberPage from "@features/csm-admin/components/DirectoryMemberPage";
@@ -61,7 +61,7 @@ export default function TeamMembersPage(): JSX.Element {
     return (
       <Navigate
         to={`${TEAMS_ROUTE}/${encodeURIComponent(teamKeyToSegment(segment))}${location.search}${location.hash}`}
-        state={location.state}
+        state={{ ...(location.state as object | null), teamKey: segment }}
         replace
       />
     );
@@ -72,8 +72,8 @@ export default function TeamMembersPage(): JSX.Element {
 
 function TeamMembers({ segment }: { segment: string | undefined }): JSX.Element {
   const location = useLocation();
-  const { teamKey: id, isLoading: resolvingKey } = useTeamKeyFromSegment(segment);
-  const state = location.state as { name?: string } | null;
+  const state = location.state as { name?: string; teamKey?: string } | null;
+  const { teamKey: id, status, refetch } = useTeamKeyFromSegment(segment, state?.teamKey);
 
   const { isAdmin } = usePortalAccess();
   const { user } = useCurrentUser();
@@ -87,10 +87,36 @@ function TeamMembers({ segment }: { segment: string | undefined }): JSX.Element 
   const isLead = !isAdmin && callerIsTeamLead(members, user?.email);
   const canManageChatSpace = isAdmin || isLead;
 
-  if (resolvingKey) {
+  if (status === "loading") {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
         <CircularProgress size={28} />
+      </Box>
+    );
+  }
+
+  if (status !== "resolved") {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
+        <Typography variant="h5">
+          {status === "error" ? "Could not load this team" : "Team not found"}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {status === "error"
+            ? "The team registry could not be read, so this team could not be identified."
+            : status === "ambiguous"
+              ? "More than one team matches this address. Open the team from the Teams list."
+              : "No team matches this address. Open the team from the Teams list."}
+        </Typography>
+        {status === "error" ? (
+          <Button variant="outlined" size="small" onClick={refetch}>
+            Retry
+          </Button>
+        ) : (
+          <Button component={RouterLink} to={TEAMS_ROUTE} variant="outlined" size="small">
+            Back to Teams
+          </Button>
+        )}
       </Box>
     );
   }

@@ -41,6 +41,7 @@ import {
 import ServiceFilterMultiSelect from "@features/csm-operations/components/ServiceFilterMultiSelect";
 import SavedViewsMenu from "@features/csm-operations/components/SavedViewsMenu";
 import MultiSelectField from "@components/MultiSelectField";
+import { useUrlSyncedText } from "@hooks/useUrlSyncedText";
 
 interface ProblemsFilterBarProps {
   filters: ProblemFilters;
@@ -62,6 +63,12 @@ export default function ProblemsFilterBar({
   isFiltersOpen,
   onFiltersToggle,
 }: ProblemsFilterBarProps): JSX.Element {
+  // The box keeps its own text: bound to the URL-backed filter it would jump
+  // the cursor while editing mid-text (see useUrlSyncedText).
+  const [searchText, changeSearchText] = useUrlSyncedText(filters.search, (search) =>
+    onChange({ ...filters, search }),
+  );
+
   const activeCount = countActiveProblemFilters(filters);
   const hasActive = activeCount > 0;
 
@@ -101,8 +108,8 @@ export default function ProblemsFilterBar({
             fullWidth
             size="small"
             placeholder="Search by number or subject…"
-            value={filters.search}
-            onChange={(e) => onChange({ ...filters, search: e.target.value })}
+            value={searchText}
+            onChange={(e) => changeSearchText(e.target.value)}
             slotProps={{
               input: {
                 startAdornment: (

@@ -29,7 +29,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { type ChangeEvent, type JSX } from "react";
 import { Link as RouterLink } from "react-router";
-import { directoryPathSegment } from "@features/csm-admin/utils/teamRoute";
+import { TEAMS_ROUTE, directoryPathSegment } from "@features/csm-admin/utils/teamRoute";
 import QueryErrorState from "@components/QueryErrorState";
 import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
 import RefreshButton from "@components/RefreshButton";
@@ -177,7 +177,7 @@ export default function DirectoryEntityTable({
                         <Box
                           component={RouterLink}
                           to={destination}
-                          state={{ name: row.name }}
+                          state={{ name: row.name, ...(memberBasePath === TEAMS_ROUTE && { teamKey: row.id }) }}
                           aria-label={`View members of ${row.name}`}
                           sx={{
                             position: "absolute",
