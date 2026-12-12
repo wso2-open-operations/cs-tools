@@ -19,6 +19,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScheduleAssignment, ScheduleShift } from "../types";
 import { MOE_DAY, MOE_NIGHT, TZ1, TZ1_L1, TZ1_WE, TZ2, TZ2_WE, TZ3, REGULAR, WE_DAY, WE_NIGHT, shift as fixtureShift } from "../test/fixtures";
+import { clearRuns, specialOn, windowWorkedOn } from "./rota";
 import { escalationGrid, weekendZoneTitle, familiesRun, kindsOfferedOn, monthPieces, moveKindFor, movesOfferedOn, narrowsToOneRota, readerFamily, rotationHostOf, rotasForReader, rosterRange, rotaZoneName, todayClockOptions, utcOffsetMinutes, zoneColumnOf, zoneDisplayName, zoneLabelOn } from "./rota";
 import {
   dayLabel,
@@ -302,6 +303,31 @@ describe("weekendZoneTitle", () => {
     const dayNight = [TZ1, { ...TZ3, dayScope: "WEEKDAY" as const }, WE_DAY, WE_NIGHT];
     expect(weekendZoneTitle(dayNight, "TZ1")).toBe("Day: Weekend Day, 06:00–18:00");
     expect(weekendZoneTitle(dayNight, "TZ3")).toBe("Night: Weekend Night, 18:00–06:00");
+  });
+});
+
+describe("special rotation", () => {
+  const WE_TZ12 = { ...TZ1_WE, shortCode: "TZ1+2", label: "Weekend TZ1 + TZ2" };
+  const rota = { code: "SRE_SAAS", label: "SaaS", family: "SRE" as const, rotates: "IRREGULAR" as const, sortOrder: 0 };
+  it("covers its days only, and runs on with no end", () => {
+    const on = { ...rota, specialStartsOn: "2026-12-20", specialEndsOn: "2026-12-22" };
+    expect(specialOn(on, "2026-12-19")).toBe(false);
+    expect(specialOn(on, "2026-12-20")).toBe(true);
+    expect(specialOn(on, "2026-12-23")).toBe(false);
+    expect(specialOn({ ...rota, specialStartsOn: "2026-12-20" }, "2027-06-01")).toBe(true);
+    expect(specialOn(rota, "2026-12-20")).toBe(false);
+  });
+  it("names the zones as at a weekend, never Day and Night, which are IaaS's own zones", () => {
+    const IAAS_DAY = fixtureShift({ code: "SRE_IAAS_DAY", family: "SRE", zoneCode: "IAAS_D", dayScope: "ANY", isEscalation: true, shortCode: "Day" });
+    const all = [TZ1, WE_TZ12, TZ3, IAAS_DAY];
+    expect(zoneLabelOn(all, "TZ1", false, true)).toBe("TZ1+2");
+    expect(zoneLabelOn(all, "TZ3", false, true)).toBe("TZ3");
+    expect(zoneLabelOn(all, "TZ2", false, true)).toBe("TZ2");
+    expect(zoneLabelOn(all, "IAAS_D", false, true)).toBe("Day");
+  });
+  it("offers the weekend grid on a special weekday, each crew named once", () => {
+    const zones = escalationGrid([TZ1, TZ2, WE_TZ12, { ...TZ3, dayScope: "ANY" }], "2026-12-21", true).map((r) => r.label);
+    expect(zones).toEqual(["TZ1+2", "TZ3"]);
   });
 });
 
@@ -594,5 +620,72 @@ describe("rotationHostOf", () => {
 
   it("does not match a rotation that is not worked on that kind of day", () => {
     expect(rotationHostOf(aest, [{ ...morning, dayScope: "WEEKDAY" }], true)).toBeUndefined();
+  });
+});
+
+describe("clearRuns: what Clear writes over a span", () => {
+  // Zoned weekday window (SRE regular hours), and one with no zone (CRE's).
+  const SRE_REG = fixtureShift({ code: "SRE_TZ1_REGULAR", family: "SRE", zoneCode: "TZ1", isRotation: false, dayScope: "WEEKDAY" });
+  const CRE_REG = fixtureShift({ code: "CRE_REGULAR", isRotation: false, dayScope: "WEEKDAY" });
+  const tuesdaySpecial = (iso: string) => iso === "2026-09-22";
+
+  it("goes back to the standing window on its days and empties a special day, split into runs", () => {
+    // Monday to Thursday, Tuesday special.
+    expect(clearRuns(SRE_REG.code, SRE_REG, "2026-09-21", "2026-09-24", tuesdaySpecial)).toEqual([
+      { code: SRE_REG.code, from: "2026-09-21", to: "2026-09-21" },
+      { code: "", from: "2026-09-22", to: "2026-09-22" },
+      { code: SRE_REG.code, from: "2026-09-23", to: "2026-09-24" },
+    ]);
+  });
+
+  it("leaves the weekend inside a span to the server, which skips it", () => {
+    expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-25", "2026-09-28", () => false)).toEqual([
+      { code: CRE_REG.code, from: "2026-09-25", to: "2026-09-28" },
+    ]);
+  });
+
+  it("empties a span that starts on a weekend", () => {
+    expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-26", "2026-09-28", () => false)).toEqual([
+      { code: "", from: "2026-09-26", to: "2026-09-28" },
+    ]);
+  });
+
+  it("keeps a window with no zone on a special day, where the server still applies it", () => {
+    expect(clearRuns(CRE_REG.code, CRE_REG, "2026-09-21", "2026-09-23", tuesdaySpecial)).toEqual([
+      { code: CRE_REG.code, from: "2026-09-21", to: "2026-09-23" },
+    ]);
+  });
+
+  it("is one run when there is no standing window to go back to", () => {
+    expect(clearRuns("", undefined, "2026-09-21", "2026-09-27", tuesdaySpecial)).toEqual([{ code: "", from: "2026-09-21", to: "2026-09-27" }]);
+  });
+
+  it("counts a special day as a weekend for zoned windows only", () => {
+    expect(windowWorkedOn(SRE_REG, "2026-09-22", true)).toBe(false);
+    expect(windowWorkedOn(CRE_REG, "2026-09-22", true)).toBe(true);
+    expect(windowWorkedOn({ ...SRE_REG, dayScope: "WEEKEND" }, "2026-09-22", true)).toBe(true);
+  });
+
+  // The SRE roster also holds IaaS's zones; a SaaS special day is not theirs.
+  const IAAS_D = fixtureShift({ code: "SRE_IAAS_D", family: "SRE", zoneCode: "IAAS_D", isEscalation: true, dayScope: "WEEKDAY" });
+  const saasSpecial = (zone: string) => zone === "TZ1" || zone === "TZ2" || zone === "TZ3";
+
+  it("counts a special day as a weekend only for the special rota's own zones", () => {
+    expect(windowWorkedOn(SRE_REG, "2026-09-22", saasSpecial)).toBe(false);
+    expect(windowWorkedOn(IAAS_D, "2026-09-22", saasSpecial)).toBe(true);
+  });
+
+  it("keeps another rota's zone on its weekday through a Clear over a special day", () => {
+    const special = (iso: string, zone?: string) => iso === "2026-09-22" && zone !== undefined && saasSpecial(zone);
+    expect(clearRuns(IAAS_D.code, IAAS_D, "2026-09-21", "2026-09-23", special)).toEqual([
+      { code: IAAS_D.code, from: "2026-09-21", to: "2026-09-23" },
+    ]);
+  });
+
+  it("offers another rota's weekday zone, under its own name, on a special day", () => {
+    const grid = escalationGrid([TZ1_L1, IAAS_D, TZ1_WE], "2026-09-22", saasSpecial);
+    expect(grid.map((r) => r.zoneCode)).toEqual(["IAAS_D", "TZ1"]);
+    expect(grid.find((r) => r.zoneCode === "TZ1")?.tiers[0].shift?.code).toBe(TZ1_WE.code);
+    expect(zoneLabelOn([IAAS_D, TZ1_WE], "IAAS_D", false, saasSpecial)).toBe(zoneLabelOn([IAAS_D], "IAAS_D", false));
   });
 });

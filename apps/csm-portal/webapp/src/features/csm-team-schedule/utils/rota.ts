@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import type { RotaFamily, ScheduleAbsenceKind, ScheduleAssignment, ScheduleShift, ScheduleTier } from "../types";
+import type { RotaFamily, ScheduleAbsenceKind, ScheduleAssignment, ScheduleRota, ScheduleShift, ScheduleTier } from "../types";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
 
 
@@ -186,6 +186,63 @@ export function addDays(d: Date, n: number): Date {
   return out;
 }
 
+/** Whether a day is a special rotation day for a zone: a plain answer for
+ *  the day, or one per zone (only the zones of the rota that has the span). */
+export type SpecialFor = boolean | ((zoneCode: string) => boolean);
+
+function specialAt(special: SpecialFor, zoneCode: string | undefined): boolean {
+  if (!zoneCode) return false;
+  return typeof special === "function" ? special(zoneCode) : special;
+}
+
+/** Is this window worked on this day at all? Its `day_scope` decides, with a
+ *  special rotation day counted as a weekend for the rota's zoned windows --
+ *  the server's `team_schedule_shift_works_on`, which `ApplyRange` follows. */
+export function windowWorkedOn(shift: ScheduleShift, iso: string, special: SpecialFor = false): boolean {
+  const d = new Date(`${iso}T00:00:00`);
+  const weekend = d.getDay() === 0 || d.getDay() === 6 || specialAt(special, shift.zoneCode);
+  if (shift.dayScope === "WEEKEND") return weekend;
+  if (shift.dayScope === "WEEKDAY") return !weekend;
+  return true;
+}
+
+/** One write of a Clear over a span: the days `from`..`to` get `code` ("" empties them). */
+export interface ClearRun {
+  code: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * What Clear writes over a span, a run of days at a time. A span that starts
+ * on a weekend is emptied ("" over it, as before the special rotation).
+ * Otherwise a day the standing window is worked on goes back to it, a special
+ * rotation day the window is not worked on (a zoned window such as SRE regular
+ * hours) is emptied, and a plain weekend keeps the standing code, which the
+ * server skips, so its turns are left alone. Consecutive days with the same
+ * answer share one run; a span that needs only one answer is one run.
+ */
+export function clearRuns(
+  baseCode: string,
+  base: ScheduleShift | undefined,
+  from: string,
+  to: string,
+  specialDay: (iso: string, zoneCode?: string) => boolean,
+): ClearRun[] {
+  if (!baseCode || !base) return [{ code: baseCode, from, to }];
+  if (isWeekend(new Date(`${from}T00:00:00`))) return [{ code: "", from, to }];
+  const runs: ClearRun[] = [];
+  for (let d = new Date(`${from}T00:00:00`); toIsoDate(d) <= to; d = addDays(d, 1)) {
+    const iso = toIsoDate(d);
+    const emptied = !windowWorkedOn(base, iso, (zone) => specialDay(iso, zone)) && specialAt((zone) => specialDay(iso, zone), base.zoneCode);
+    const code = emptied ? "" : baseCode;
+    const last = runs[runs.length - 1];
+    if (last && last.code === code) last.to = iso;
+    else runs.push({ code, from: iso, to: iso });
+  }
+  return runs;
+}
+
 /** The Monday of the week containing `d`. Weeks run Monday to Sunday here,
  *  which is how the rota is planned and how the roster sheet reads. */
 export function mondayOf(d: Date): Date {
@@ -198,6 +255,12 @@ export function mondayOf(d: Date): Date {
 
 export function isWeekend(d: Date): boolean {
   return d.getDay() === 0 || d.getDay() === 6;
+}
+
+/** Whether the rota runs its special rotation (Day/Night, as at a weekend) on iso. */
+export function specialOn(rota: ScheduleRota | undefined, iso: string): boolean {
+  const from = rota?.specialStartsOn;
+  return Boolean(from && iso >= from && (!rota?.specialEndsOn || iso <= rota.specialEndsOn));
 }
 
 const DOW_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -441,11 +504,13 @@ const ESCALATION_TIERS: ScheduleTier[] = ["L1", "L2", "L3"];
  * tier to the person (SRE_TZ1, SRE_TZ3). A tier with neither is left without
  * a window, and the picker shows it unavailable rather than guessing one.
  */
-export function escalationGrid(shifts: ScheduleShift[], iso: string): EscalationRow[] {
+export function escalationGrid(shifts: ScheduleShift[], iso: string, special: SpecialFor = false): EscalationRow[] {
   const d = new Date(`${iso}T00:00:00`);
-  const weekend = d.getDay() === 0 || d.getDay() === 6;
+  const weekendDay = d.getDay() === 0 || d.getDay() === 6;
+  // A special day is a weekend only for the special rota's own zones.
+  const weekendIn = (zoneCode: string | undefined) => weekendDay || specialAt(special, zoneCode);
   const worked = (s: ScheduleShift) =>
-    s.dayScope === "ANY" || (s.dayScope === "WEEKEND") === weekend;
+    s.dayScope === "ANY" || (s.dayScope === "WEEKEND") === weekendIn(s.zoneCode);
   const esc = shifts.filter((s) => s.isEscalation && s.zoneCode && worked(s));
   const zones = [...new Set(esc.map((s) => s.zoneCode as string))].sort();
   return zones.map((zoneCode) => {
@@ -455,7 +520,7 @@ export function escalationGrid(shifts: ScheduleShift[], iso: string): Escalation
       // the weekend crew's own name where it has one ("TZ1+2"), else the
       // zone with its rotation ("Moesif Day"; SRE's zones keep their codes)
       label: (() => {
-        const crew = zoneLabelOn(shifts, zoneCode, weekend);
+        const crew = zoneLabelOn(shifts, zoneCode, weekendIn(zoneCode));
         return crew !== zoneDisplayName(zoneCode) ? crew : rotaZoneName(shifts, zoneCode);
       })(),
       tiers: ESCALATION_TIERS.map((tier) => ({
@@ -489,6 +554,34 @@ export function escalationTurnOf(
   const tier = a.tier ?? sh?.tier;
   if (!sh?.isEscalation || !zoneCode || !tier) return null;
   return { zoneCode, tier, weekend: sh.dayScope === "WEEKEND" };
+}
+
+/**
+ * A TZ1 or TZ2 turn a lead set by hand, kept on a special rotation weekday,
+ * as the Day crew turn it stands in for: the generator treats it as filling
+ * its team's Day slot for that tier (`saasClashesWithHand`), so the views
+ * count it there instead of leaving the Day slot empty. A generated row, an
+ * ordinary day or a weekend gets null: there such a row covers only its own
+ * hours.
+ */
+export function specialDayStandIn(
+  a: ScheduleAssignment,
+  shifts: Map<string, ScheduleShift>,
+  iso: string,
+  special: boolean,
+): EscalationTurn | null {
+  const dow = new Date(`${iso}T00:00:00`).getDay();
+  if (!special || dow === 0 || dow === 6 || a.source === "GENERATED") return null;
+  const sh = shifts.get(a.shiftCode);
+  const zone = a.zoneCode ?? sh?.zoneCode;
+  if (!sh || sh.family !== "SRE" || !sh.isEscalation || sh.dayScope !== "WEEKDAY" || (zone !== "TZ1" && zone !== "TZ2")) {
+    return null;
+  }
+  const day = [...shifts.values()].find(
+    (s) => s.family === "SRE" && s.isEscalation && !s.tier && s.zoneCode && s.dayScope === "WEEKEND" && !s.sharedAcrossTeams,
+  );
+  const tier = a.tier ?? sh.tier ?? "L1";
+  return day?.zoneCode ? { zoneCode: day.zoneCode, tier, weekend: true } : null;
 }
 
 /**
@@ -545,12 +638,56 @@ export function weekendZoneTitle(
 /** Short codes a weekend window's crew is named by (SaaS SRE's Day/Night weekend). */
 const WEEKEND_CREW_NAMES = new Set(["Day", "Night"]);
 
+/** One crew of SaaS SRE's weekend: what the roster calls it and its hours (HH:MM, local to the rota). */
+export interface WeekendCrew {
+  name: string;
+  from: string;
+  to: string;
+}
+
+function hhmm(minute: number): string {
+  const m = ((minute % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+/**
+ * SaaS SRE's weekend crews as the catalogue serves them -- the ones a special
+ * rotation day runs: the per-team Day window (SRE_WE_TZ1, or SRE_WE_DAY) and
+ * the night crew shared across teams (SRE_TZ3, or SRE_WE_NIGHT). Named as the
+ * roster names them ("TZ1+2" / "TZ3", or "Day" / "Night"). Undefined when the
+ * catalogue has neither.
+ */
+export function saasWeekendCrews(
+  shifts: ScheduleShift[] | Map<string, ScheduleShift>,
+): { day: WeekendCrew; night: WeekendCrew } | undefined {
+  const list = (Array.isArray(shifts) ? shifts : [...shifts.values()]).filter(
+    (s) => s.family === "SRE" && s.isEscalation && !s.tier && s.zoneCode,
+  );
+  const day = list.find((s) => s.dayScope === "WEEKEND" && !s.sharedAcrossTeams);
+  const nights = list.filter((s) => s.sharedAcrossTeams && s.dayScope !== "WEEKDAY");
+  // A weekend-only night (SRE_WE_NIGHT) over one that runs every night (SRE_TZ3).
+  const night = nights.find((s) => s.dayScope === "WEEKEND") ?? nights[0];
+  if (!day || !night) return undefined;
+  const crew = (s: ScheduleShift): WeekendCrew => ({
+    name: zoneLabelOn(list, s.zoneCode as string, true),
+    from: hhmm(s.startMinute),
+    to: hhmm(s.endMinute),
+  });
+  return { day: crew(day), night: crew(night) };
+}
+
+
+
 export function zoneLabelOn(
   shifts: ScheduleShift[] | Map<string, ScheduleShift>,
   zoneCode: string,
   weekend: boolean,
+  special: SpecialFor = false,
 ): string {
-  if (!weekend) return zoneDisplayName(zoneCode);
+  // A special rotation day is named as a weekend is: "TZ1+2" / "TZ3" on the
+  // TZ weekend, "Day" / "Night" once SaaS SRE's weekend is Day/Night -- for
+  // the special rota's own zones only.
+  if (!weekend && !specialAt(special, zoneCode)) return zoneDisplayName(zoneCode);
   const own = weekendWindowOf(shifts, zoneCode);
   // Only a short code that extends the zone's own ("TZ1" -> "TZ1+2"), or a
   // weekend crew's Day / Night, names the crew; anything else ("L1") is the

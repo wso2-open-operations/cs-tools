@@ -11530,7 +11530,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
-          description: The month already has generated turns; send regenerate.
+          description: >
+            The month already has generated turns (send regenerate), or the
+            rota's special rotation changed while the month was being
+            generated (generate it again).
           content:
             application/json:
               schema:
@@ -11637,6 +11640,83 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /team-schedule/rotas/{code}/special-rotation:
+    put:
+      summary: Switch a rota's special rotation on or off.
+      description: >
+        While on, every day runs like a weekend, on the weekend shape the catalogue
+        serves: Day (SRE_WE_DAY, 06:00-18:00) and Night (SRE_WE_NIGHT,
+        18:00-06:00), or before that switch TZ1+2 (SRE_WE_TZ1) and TZ3 (SRE_TZ3),
+        instead of TZ1, TZ2 and TZ3. The body replaces the
+        stored span. A null or missing startsOn switches it off (an endsOn
+        without one is a 400); with a startsOn, a null or missing endsOn keeps
+        it on until switched off. Turns already set are not changed: regenerate
+        every coming month the old span or the new one touches (moving a span
+        from 2026-12-20..2027-01-05 to February needs December, January and
+        February; switching it off needs the months it covered). Only SRE_SAAS. A lead of one of its teams
+        or an SRE rota admin, with a user token.
+      operationId: setRotaSpecialRotation
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            example: SRE_SAAS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                startsOn: { type: string, format: date, nullable: true, example: "2026-12-20" }
+                endsOn: { type: string, format: date, nullable: true, example: "2027-01-05" }
+      responses:
+        "200":
+          description: The rota as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleRota'
+        "400":
+          description: >
+            A bad date, a date outside 2000-2100, an end before the start, an
+            end with no start, a new start before today, an end moved before
+            yesterday, or a span that ended before yesterday extended under its
+            own start (days already over are not re-read).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not a lead of the rota's teams nor an SRE rota admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not a rota with a special rotation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >
+            The stored span changed after this request read it (another switch
+            in between), so the checks above ran against a stale span; reload
+            and try again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /team-schedule/rotas/{code}/night-crew:
     get:
       summary: The TZ3 people each month of a rota was generated with.
@@ -32617,6 +32697,14 @@ components:
             escalation ladder keeps its own timing.
         sourceSheet: { type: string }
         sortOrder: { type: integer }
+        specialStartsOn:
+          type: string
+          format: date
+          description: First day of the special rotation (Day/Night every day); absent when off.
+        specialEndsOn:
+          type: string
+          format: date
+          description: Last day of the special rotation; absent when it runs until switched off.
     ScheduleShift:
       type: object
       description: >
@@ -33013,6 +33101,14 @@ components:
             rest of the day. (An escalation turn only ever displaces what is in
             its own zone or overlaps it in time, so one engineer can hold turns
             in two zones on one day.)
+        emptyOtherDays:
+          type: boolean
+          description: >-
+            With a shiftCode, empties each special rotation day of the span
+            the window is not worked on instead of skipping it, in the same
+            transaction. A plain weekend is still skipped. The roster's Clear:
+            the days the standing window is worked go back to it and the
+            special days are emptied, all or nothing.
 
     ApplyScheduleRangeResponse:
       type: object

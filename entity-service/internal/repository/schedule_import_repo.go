@@ -43,6 +43,12 @@ type RotaImportWrite struct {
 	DryRun      bool
 	Assignments []domain.ApplyScheduleRangeRequest
 	Absences    []domain.ApplyScheduleAbsenceRequest
+	// SpecialStartsOn / SpecialEndsOn are the rota's special rotation as the
+	// file was checked against it (nil when off). The import refuses to write
+	// if the stored span differs once it holds the rota's lock: the overlap
+	// check counted special days as weekends, and the writes must too.
+	SpecialStartsOn *string
+	SpecialEndsOn   *string
 }
 
 // RotaImportResult is what each entry did, in the file's order.
@@ -77,6 +83,9 @@ func (r *scheduleRepository) ImportRota(ctx context.Context, w RotaImportWrite, 
 	if err := nameTheActor(ctx, tx, actorEmail); err != nil {
 		return out, err
 	}
+	if err := sameSpecialSpan(ctx, tx, w.RotaCode, w.SpecialStartsOn, w.SpecialEndsOn, "the file was being checked; import it again"); err != nil {
+		return out, err
+	}
 
 	if w.Replace {
 		// A move's shifts (source MOVE) follow its absence, which a replace keeps, so they stay too.
@@ -102,7 +111,7 @@ func (r *scheduleRepository) ImportRota(ctx context.Context, w RotaImportWrite, 
 		out.Cleared = int(tag.RowsAffected())
 	}
 
-	scopes := map[string]string{}
+	scopes := map[string]windowDays{}
 	for i, req := range w.Assignments {
 		if w.Replace {
 			cuts, err := cutLeaveUnderAssignment(ctx, tx, req, w.TeamKeys, scopes, actorEmail)
@@ -139,24 +148,31 @@ func (r *scheduleRepository) ImportRota(ctx context.Context, w RotaImportWrite, 
 // cutLeaveUnderAssignment takes the days an entry's window is worked out of the person's time away filed on the rota's teams, a run of consecutive days at a time.
 // A move (the Night cover) is never cut: it is where they work, not time off. The file's own absences go in after every assignment, so none of them is cut.
 func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplyScheduleRangeRequest,
-	teams []string, scopes map[string]string, actorEmail string) ([]AbsenceCut, error) {
+	teams []string, scopes map[string]windowDays, actorEmail string) ([]AbsenceCut, error) {
 	from, ferr := time.Parse(time.DateOnly, req.From)
 	to, terr := time.Parse(time.DateOnly, req.To)
 	if ferr != nil || terr != nil || req.ShiftCode == "" {
 		// applyRangeTx refuses it in its own words.
 		return nil, nil
 	}
-	scope, ok := scopes[req.ShiftCode]
+	win, ok := scopes[req.ShiftCode]
 	if !ok {
-		err := tx.QueryRow(ctx, `SELECT day_scope::text FROM team_schedule_shift WHERE code = $1`, req.ShiftCode).Scan(&scope)
+		var zoneID *string
+		err := tx.QueryRow(ctx, `SELECT day_scope::text, zone_id::text FROM team_schedule_shift WHERE code = $1`, req.ShiftCode).
+			Scan(&win.scope, &zoneID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read the window's day scope: %w", err)
 		}
-		scopes[req.ShiftCode] = scope
+		// applyRangeTx skips the same days: a special rotation day is a weekend.
+		if win.special, err = rotaSpecialSpan(ctx, tx, zoneID); err != nil {
+			return nil, err
+		}
+		scopes[req.ShiftCode] = win
 	}
+	scope := win.scope
 
 	var cut []AbsenceCut
 	var runFrom *time.Time
@@ -169,7 +185,7 @@ func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplySch
 		return err
 	}
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
-		weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday
+		weekend := d.Weekday() == time.Saturday || d.Weekday() == time.Sunday || win.special.covers(d)
 		if (scope == "WEEKDAY" && weekend) || (scope == "WEEKEND" && !weekend) {
 			if err := flush(d.AddDate(0, 0, -1)); err != nil {
 				return cut, err
@@ -182,6 +198,42 @@ func cutLeaveUnderAssignment(ctx context.Context, tx pgx.Tx, req domain.ApplySch
 		}
 	}
 	return cut, flush(to)
+}
+
+// sameSpecialSpan refuses a write whose rota's special rotation changed
+// after the write was worked out (an import's file checked, a month
+// generated). It runs under the rota's lock, which SetSpecialRotation takes
+// too, so the span cannot change again before the write commits. while names
+// what was happening and what to do, for the refusal.
+func sameSpecialSpan(ctx context.Context, tx pgx.Tx, rotaCode string, startsOn, endsOn *string, while string) error {
+	var starts, ends *string
+	err := tx.QueryRow(ctx, `
+		SELECT to_char(special_starts_on, 'YYYY-MM-DD'), to_char(special_ends_on, 'YYYY-MM-DD')
+		  FROM team_schedule_rota WHERE upper(code) = upper($1)`, rotaCode).Scan(&starts, &ends)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the special rotation: %w", err)
+	}
+	if optionalDate(starts) != optionalDate(startsOn) || optionalDate(ends) != optionalDate(endsOn) {
+		return &apierror.ConflictError{Msg: fmt.Sprintf(
+			"the %s special rotation changed while %s", rotaCode, while)}
+	}
+	return nil
+}
+
+func optionalDate(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// windowDays is a window's day scope and its rota's special rotation days.
+type windowDays struct {
+	scope   string
+	special specialSpan
 }
 
 // ptrTo is a pointer to v.

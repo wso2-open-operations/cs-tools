@@ -1052,3 +1052,77 @@ func hasLieu(plan saasRotaPlan, user, from, to string) bool {
 	}
 	return false
 }
+
+func TestSRESaaSRota_SpecialDaysRunDayAndNight(t *testing.T) {
+	in := saasTestInput(saasMonth(2026, time.December))
+	in.Special = map[string]bool{"2026-12-21": true, "2026-12-22": true}
+	plan := generateSRESaaSRota(in)
+	for _, iso := range []string{"2026-12-21", "2026-12-22"} {
+		turns := saasTurnsBy(plan, func(t saasPlannedTurn) bool { return t.RotaDate == iso })
+		day := map[string]map[string]bool{}
+		for _, tu := range turns {
+			switch tu.ShiftCode {
+			case saasShiftWeekend:
+				if day[tu.TeamKey] == nil {
+					day[tu.TeamKey] = map[string]bool{}
+				}
+				day[tu.TeamKey][tu.Tier] = true
+			case saasShiftTZ3:
+			default:
+				t.Errorf("%s: special day holds %s", iso, tu.ShiftCode)
+			}
+		}
+		for _, team := range []string{"apollo", "artemis"} {
+			for _, tier := range []string{"L1", "L2", "L3"} {
+				if !day[team][tier] {
+					t.Errorf("%s: %s has no Day %s", iso, team, tier)
+				}
+			}
+		}
+		for _, tier := range []string{"L1", "L2", "L3"} {
+			if len(saasNight(plan, iso, tier)) != 1 {
+				t.Errorf("%s: Night %s is not one person", iso, tier)
+			}
+		}
+	}
+	if len(saasTurnsBy(plan, func(t saasPlannedTurn) bool { return t.RotaDate == "2026-12-23" && t.ShiftCode == saasShiftTZ1L1 })) == 0 {
+		t.Error("the day after the special rotation is not back on TZ1")
+	}
+}
+
+// On the Day/Night weekend shape a special day is that shape too: the Day
+// crew on SRE_WE_DAY and the night crew on SRE_WE_NIGHT. SRE_WE_TZ1 is retired
+// and SRE_TZ3 weekday-only there, so writing them would be skipped.
+func TestSRESaaSRota_SpecialDaysFollowTheDayNightWeekend(t *testing.T) {
+	in := saasTestInput(saasMonth(2026, time.December))
+	in.WeekendDayNight = true
+	in.Special = map[string]bool{"2026-12-21": true}
+	plan := generateSRESaaSRota(in)
+	day := map[string]map[string]bool{}
+	night := map[string]int{}
+	for _, tu := range saasTurnsBy(plan, func(t saasPlannedTurn) bool { return t.RotaDate == "2026-12-21" }) {
+		switch tu.ShiftCode {
+		case saasShiftWeekendDay:
+			if day[tu.TeamKey] == nil {
+				day[tu.TeamKey] = map[string]bool{}
+			}
+			day[tu.TeamKey][tu.Tier] = true
+		case saasShiftWeekendNight:
+			night[tu.Tier]++
+		default:
+			t.Errorf("special day holds %s, want only SRE_WE_DAY and SRE_WE_NIGHT", tu.ShiftCode)
+		}
+	}
+	for _, team := range []string{"apollo", "artemis"} {
+		for _, tier := range []string{"L1", "L2", "L3"} {
+			if !day[team][tier] {
+				t.Errorf("%s has no Day %s", team, tier)
+			}
+		}
+	}
+	for _, tier := range []string{"L1", "L2", "L3"} {
+		if night[tier] != 1 {
+			t.Errorf("Night %s: %d turns, want one for the rota", tier, night[tier])
+		}
+	}
+}

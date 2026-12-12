@@ -90,7 +90,8 @@ export class UndoIncomplete extends Error {
 
 /** Write the runs back in order. A failure after the first run has gone in
  *  says how far it got (`UndoIncomplete`); one on the first run is passed on
- *  as it is, since nothing was put back. */
+ *  as it is, since nothing was put back, and so is an `UndoIncomplete` a run
+ *  raised itself (it knows which of its own days went back). */
 export async function applyRevertRuns(
   runs: readonly RevertRun[],
   apply: (run: RevertRun) => Promise<unknown>,
@@ -99,7 +100,7 @@ export async function applyRevertRuns(
     try {
       await apply(run);
     } catch (err) {
-      if (i === 0) throw err;
+      if (i === 0 || err instanceof UndoIncomplete) throw err;
       throw new UndoIncomplete(run.from, err);
     }
   }
