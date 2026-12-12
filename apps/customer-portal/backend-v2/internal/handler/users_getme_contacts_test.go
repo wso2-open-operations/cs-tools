@@ -19,6 +19,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"testing"
 
@@ -100,5 +101,43 @@ func TestGetMe_PortalViews(t *testing.T) {
 	off := read(nil, []string{"other"})
 	if _, has := off["portalViews"]; has || off["isReadOnly"] != true {
 		t.Errorf("view modes off must change nothing: %v", off)
+	}
+}
+
+type failingContacts struct{}
+
+func (failingContacts) ContactProjectIDs(context.Context) ([]string, error) {
+	return nil, errors.New("search failed")
+}
+
+// TestGetMe_MyViewNeedsAContactProject pins that "My projects" is offered only
+// to someone who is a contact on a project, unless it is their only view.
+func TestGetMe_MyViewNeedsAContactProject(t *testing.T) {
+	read := func(views []string, contacts contactProjectsProvider) []any {
+		h := NewUserHandler(internalUserClient{entity.UserTypeInternal}, noopSCIMUserClient{}, false, nil).
+			WithPortalViews(fixedViews(views)).WithContactProjects(contacts)
+		req := getMeRequest()
+		req = req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{UserID: "u"}))
+		rec := httptest.NewRecorder()
+		h.GetMe(rec, req)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		got, _ := body["portalViews"].([]any)
+		return got
+	}
+
+	if got := read([]string{"my", "all"}, fixedContacts{}); len(got) != 1 || got[0] != "all" {
+		t.Errorf("no contact project: views = %v, want [all]", got)
+	}
+	if got := read([]string{"my", "all"}, fixedContacts{"p-1"}); len(got) != 2 {
+		t.Errorf("a contact: views = %v, want both", got)
+	}
+	if got := read([]string{"my"}, fixedContacts{}); len(got) != 1 || got[0] != "my" {
+		t.Errorf("my is the only view: views = %v, want [my]", got)
+	}
+	if got := read([]string{"my", "owned"}, failingContacts{}); len(got) != 2 {
+		t.Errorf("failed lookup: views = %v, want both", got)
 	}
 }

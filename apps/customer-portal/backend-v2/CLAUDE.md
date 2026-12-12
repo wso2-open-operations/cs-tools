@@ -709,6 +709,8 @@ failed lookup counts as `my`. Entity-service refuses every write in `owned`. Wit
 `isReadOnly: false`: in My the user is a customer, so entity-service decides what they may do. `ScopeInternalReadOnly` still
 runs; entity-service ignores its header once its own flag is on.
 
+`GET /users/me` drops `my` from `portalViews` when the caller is a contact on no project and has another view (a failed contact lookup keeps it); the web app then opens on that other view, and the account owner's tab is labelled "All projects".
+
 A customer, a partner and an internal user in a write group are untouched by all of this.
 
 **Known gap, not covered by this change**: a handful of write-shaped routes are registered as bare
