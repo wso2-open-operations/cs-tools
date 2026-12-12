@@ -185,7 +185,7 @@ func (r *Resolver) linkFor(ctx context.Context, user entity.UserRoleInfo, found 
 	}
 
 	if isCustomer {
-		return fmt.Sprintf("%s/projects/%s/support/cases/%s", r.customerBase, url.PathEscape(projectID), url.PathEscape(caseID))
+		return r.CustomerLink(projectID, caseID)
 	}
 	return fmt.Sprintf("%s/cases/%s", r.csmBase, url.PathEscape(caseID))
 }
@@ -219,6 +219,13 @@ func (r *Resolver) IsCustomer(ctx context.Context, email string) (bool, error) {
 	default:
 		return !strings.EqualFold(emailDomain(email), wso2EmailDomain), nil
 	}
+}
+
+// CustomerLink builds the customer portal's case link directly, without any
+// recipient or role lookup: for an event that already says which recipients
+// are customers (events.CaseCreatedPayload.CustomerRecipients).
+func (r *Resolver) CustomerLink(projectID, caseID string) string {
+	return fmt.Sprintf("%s/projects/%s/support/cases/%s", r.customerBase, url.PathEscape(projectID), url.PathEscape(caseID))
 }
 
 // CSMLink builds the CSM portal's case link directly, without any recipient
@@ -280,6 +287,14 @@ func (r *Resolver) IncidentLink(incidentID string) string {
 // emailDomain returns the part of email after its last "@", lowercased —
 // "" for an address with no "@" at all, which wso2EmailDomain will simply
 // never match (see linkFor).
+// IsOperatorAddress reports whether email is on the operator's own domain
+// (wso2EmailDomain): the only addresses an internal note may be sent to,
+// checked by the dispatcher itself whatever the publisher says about who is a
+// customer. No lookup is involved.
+func IsOperatorAddress(email string) bool {
+	return emailDomain(strings.TrimSpace(email)) == wso2EmailDomain
+}
+
 func emailDomain(email string) string {
 	i := strings.LastIndex(email, "@")
 	if i < 0 {

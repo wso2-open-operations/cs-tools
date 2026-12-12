@@ -2407,14 +2407,16 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 	}
 
 	payload, err := json.Marshal(events.CaseAssignedPayload{
-		AssigneeName:  assigneeName,
-		AssigneeEmail: assigneeEmail,
-		ProjectID:     projectID,
-		CaseID:        caseID,
-		CaseNumber:    cv.Number,
-		WSO2CaseID:    cv.InternalID,
-		CaseTitle:     cv.Subject,
-		Recipients:    recipients,
+		AssigneeName:       assigneeName,
+		AssigneeEmail:      assigneeEmail,
+		ProjectID:          projectID,
+		CaseID:             caseID,
+		CaseNumber:         cv.Number,
+		WSO2CaseID:         cv.InternalID,
+		CaseTitle:          cv.Subject,
+		Recipients:         recipients,
+		CustomerRecipients: caseCustomerRecipients(cv, defaultWatchers, recipients),
+		RecipientUserIDs:   recipientUserIDs(cv, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.assigned payload failed", "caseId", caseID, "error", err)
