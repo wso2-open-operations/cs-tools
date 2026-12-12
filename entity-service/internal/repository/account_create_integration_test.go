@@ -68,6 +68,7 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 	const typeID = "a7000000-0000-0000-0000-0000000000a1"
 	const realAccountID = "a7000000-0000-0000-0000-0000000000a2"
 	cleanup := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM deployment WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM project_type WHERE id = $1`, typeID)
@@ -104,6 +105,14 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 		t.Errorf("sf_id %q account %q type %q, want the internal prefix, the account and the Internal App Support type", sfID, accountID, typeName)
 	}
 
+	var depName, depType string
+	if err := pool.QueryRow(ctx, `SELECT name, type::text FROM deployment WHERE project_id = $1`, project.ID).Scan(&depName, &depType); err != nil {
+		t.Fatalf("read the deployment: %v", err)
+	}
+	if depName != domain.InternalProjectDeploymentName || depType != "PRIMARY_PRODUCTION" {
+		t.Errorf("deployment %q of type %q, want a PRIMARY_PRODUCTION %q", depName, depType, domain.InternalProjectDeploymentName)
+	}
+
 	var conflict *apierror.ConflictError
 	if _, err := repo.CreateProject(ctx, account.ID, "Again", "TST-PLAT", creator); !errors.As(err, &conflict) {
 		t.Errorf("duplicate key: err = %v, want ConflictError", err)
@@ -111,6 +120,10 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 	var notFound *apierror.NotFoundError
 	if _, err := repo.CreateProject(ctx, realAccountID, "Sneaky", "TST-REAL", creator); !errors.As(err, &notFound) {
 		t.Errorf("account with a Salesforce record: err = %v, want NotFoundError", err)
+	}
+	var deployments int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM deployment WHERE created_by = $1`, creator).Scan(&deployments); err != nil || deployments != 1 {
+		t.Errorf("deployments = %d (err %v), want only the one of the created project", deployments, err)
 	}
 }
 
@@ -122,6 +135,7 @@ func TestAddInternalMemberIntegration_OnlyInternalUsers(t *testing.T) {
 	const internalEmail = "internal-member-staff@example.com"
 	const externalEmail = "internal-member-customer@example.com"
 	cleanup := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM deployment WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM user_role WHERE user_id IN (SELECT id FROM "user" WHERE created_by = $1)`, creator)

@@ -112,8 +112,8 @@ type AccountRepository interface {
 	// CreateAccount inserts an account that has no Salesforce record: a
 	// generated number and sf_id, createdBy as the creator. Returns the stored row.
 	CreateAccount(ctx context.Context, name, createdBy string) (AccountRow, error)
-	// CreateProject inserts an Internal App Support project, with a generated sf_id,
-	// under an account made by CreateAccount. A NotFoundError is returned when
+	// CreateProject inserts an Internal App Support project, with a generated sf_id
+	// and a Production deployment, under an account made by CreateAccount. A NotFoundError is returned when
 	// the account does not exist or has a Salesforce record, a ConflictError
 	// when the key is taken.
 	CreateProject(ctx context.Context, accountID, name, key, createdBy string) (domain.CreatedProject, error)
@@ -376,14 +376,24 @@ func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string)
 }
 
 // createProjectQuery only matches an account whose sf_id carries the internal
-// prefix, so a project can never be added to a real Salesforce account.
+// prefix, so a project can never be added to a real Salesforce account. The
+// project's Production deployment is written in the same statement, so a project
+// never exists without it.
 const createProjectQuery = `
-	WITH new AS (SELECT gen_random_uuid() AS id)
-	INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, account_id, is_active, project_type_id)
-	SELECT new.id, now(), now(), $1, $1, $2, $5 || new.id::text, $3, a.id, TRUE, $6::uuid
-	FROM new, account a
-	WHERE a.id = $4::uuid AND starts_with(a.sf_id, $5) AND a.deleted_on IS NULL
-	RETURNING id::text`
+	WITH new AS (SELECT gen_random_uuid() AS id),
+	p AS (
+		INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, account_id, is_active, project_type_id)
+		SELECT new.id, now(), now(), $1, $1, $2, $5 || new.id::text, $3, a.id, TRUE, $6::uuid
+		FROM new, account a
+		WHERE a.id = $4::uuid AND starts_with(a.sf_id, $5) AND a.deleted_on IS NULL
+		RETURNING id
+	),
+	d AS (
+		INSERT INTO deployment (id, created_on, updated_on, created_by, updated_by, number, name, type, is_active, project_id)
+		SELECT gen_random_uuid(), now(), now(), $1, $1, next_portal_deployment_number(), $7, 'PRIMARY_PRODUCTION', TRUE, p.id
+		FROM p
+	)
+	SELECT id::text FROM p`
 
 // CreateProject implements AccountRepository.
 func (r *accountRepo) CreateProject(ctx context.Context, accountID, name, key, createdBy string) (domain.CreatedProject, error) {
@@ -393,7 +403,7 @@ func (r *accountRepo) CreateProject(ctx context.Context, accountID, name, key, c
 		return domain.CreatedProject{}, fmt.Errorf("create project: find the %s project type: %w", domain.InternalProjectTypeName, err)
 	}
 	project := domain.CreatedProject{AccountID: accountID, Name: name, Key: key}
-	err = r.db.QueryRow(ctx, createProjectQuery, createdBy, key, name, accountID, domain.InternalSfIDPrefix, typeID).Scan(&project.ID)
+	err = r.db.QueryRow(ctx, createProjectQuery, createdBy, key, name, accountID, domain.InternalSfIDPrefix, typeID, domain.InternalProjectDeploymentName).Scan(&project.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CreatedProject{}, &apierror.NotFoundError{Msg: "account not found"}
 	}

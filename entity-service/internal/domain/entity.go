@@ -739,6 +739,10 @@ type CreatedProject struct {
 // portal gets.
 const InternalProjectTypeName = "Internal App Support"
 
+// InternalProjectDeploymentName names the PRIMARY_PRODUCTION deployment every
+// such project is created with.
+const InternalProjectDeploymentName = "Production"
+
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
 // data source only). At least one of CreTeamID, SreTeamID or AiUseEnabled
 // must be provided.
