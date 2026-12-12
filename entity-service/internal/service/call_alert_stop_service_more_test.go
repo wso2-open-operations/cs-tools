@@ -244,7 +244,7 @@ func TestCallAlertStopMore_RefusalText(t *testing.T) {
 	for _, tc := range []struct{ typ, id, msg string }{
 		{"git_issue", "wso2/product-apim#12", want},
 		{"mail_alert", "Prod DB down", want},
-		{"case", stopCaseID, "only a portal admin, a CRE rota admin, or the CRE or CS head can stop a case's call alerts"},
+		{"case", stopCaseID, "only a portal admin, a CRE rota admin, the Americas Team Lead, or the CRE or CS head can stop a case's call alerts"},
 		{"incident", stopCaseID, "only a portal admin, an SRE rota admin, or the CRE or CS head can stop an incident's call alerts"},
 	} {
 		t.Run(tc.typ, func(t *testing.T) {

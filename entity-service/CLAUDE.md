@@ -613,10 +613,12 @@ admin may hold only the view role), so this check is the only one.
   admin and a head (CRE or CS) may stop anything; so may a holder of an `AUTH_ADMIN_ROLES` token role
   (`holdsAnyRole`, read as portal admin, as `rota_access_service` checks admins). Otherwise the rota
   admin of the family whose calls they are: a CRE rota admin a `case`'s, an SRE rota admin an
-  `incident`'s; a `git_issue`'s or `mail_alert`'s, or no `targetType` on the permission read ("may stop
-  anything?"), any CRE/SRE/SME rota admin. So an SRE rota admin is refused on a case and a CRE rota
-  admin on an incident (403 naming who may). No team lead of any family: a stop silences the calls for
-  everyone. The caller must be internal with an email (403 otherwise). An unknown `targetType` on the
+  `incident`'s; a `git_issue`'s or `mail_alert`'s any CRE/SRE/SME rota admin. A `case`'s calls also
+  the Americas Team Lead (`americas_team_lead` on any team, `pagingAuthority.americasLead`), at any
+  hour: they cover CRE at night with nobody else there to stop a false alarm. No `targetType` on the
+  permission read ("may stop anything?") is any of these people. So an SRE rota admin is refused on a
+  case, and a CRE rota admin or the Americas Team Lead on an incident (403 naming who may). No other
+  team lead: a stop silences the calls for everyone. The caller must be internal with an email (403 otherwise). An unknown `targetType` on the
   permission read is a 400. The Call alerts tab (`GET /call-alert-chains`) uses the same check.
 - **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
   `owner/repo#n` (lower-cased, the SME pager's schedule id, at most 300 characters: the column), `mail_alert` a rule name (trimmed, at most
@@ -668,8 +670,8 @@ case and incident call chain for the portal's Call alerts tab. csm-notification-
   call outcome is lost either way.
 - `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
   `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
-  CRE rota admin, an incident's for an SRE rota admin, both for the portal admin and the heads; anyone
-  else 403.
+  CRE rota admin or the Americas Team Lead, an incident's for an SRE rota admin, both for the portal
+  admin and the heads; anyone else 403.
 - Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
 - Tests: `call_alert_chain_service_test.go`; the merge in `call_alert_chain_outcome_test.go`; the lock in
   `call_alert_chain_repo_integration_test.go`, late outcomes and the fold in

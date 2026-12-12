@@ -286,7 +286,8 @@ The "Add Comment" CTA in all four templates changed from a solid-background butt
 ### Stopping calls by hand (`paging.stop_requested`)
 
 entity-service's `POST /call-alert-stops` (the portal admin and the CRE and CS heads; a CRE rota
-admin for a case, an SRE rota admin for an incident, any rota admin for a Git issue or alert email;
+admin or the Americas Team Lead for a case, an SRE rota admin for an incident, any rota admin for a
+Git issue or alert email;
 see its `CLAUDE.md`) publishes `paging.stop_requested` on the main topic, keyed by the
 target: `{targetType: case|incident|git_issue|mail_alert, targetId, reason, requestedBy (a name, never
 an email), requestedAt}`. Decoded strictly (`events.Validate`: a known type, `entityId == targetId`,
@@ -299,8 +300,8 @@ Only what is running stops; nothing is remembered past it, so a later event star
 
 - **case / incident** (`paging/manual_stop.go`, `Engine.handleStopRequest`): each paging engine (CRE,
   SRE) reads the main topic in its own group, finds its chain under the id and stops it with the cancel
-  reason `Stopped manually: <reason>` (reason one line; 300 runes are kept, longer adds `...`). It never names who stopped
-  it: only an admin or a head may, so `requestedBy` is not used (the SME Git issue summary reads
+  reason `Stopped manually: <reason>` (reason one line; 300 runes are kept, longer adds `...`). It does not name who
+  stopped it: `requestedBy` is not used, only the reason is shown (the SME Git issue summary reads
   `stopped manually: <reason>` the same way). A chain of the other kind under that id is left running. An
   incident stop also closes the incident's SME pages raised up to the cutoff (`closeSMEPages`, which
   now takes the reason): it stops each listed page's ladder first (`Store.SMEPagesThrough`, read-only)

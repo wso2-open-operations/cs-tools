@@ -77,26 +77,27 @@ func stopFixture(pub EventPublisherService) (*callAlertStopService, *stubStopRep
 }
 
 // Who may stop call alerts, per target. A case's (CRE) calls: the portal
-// admin, a CRE rota admin, the CRE head and the CS head. An incident's (SRE)
-// calls: the portal admin, an SRE rota admin and the two heads. A Git issue's
-// or an alert email's calls, and no target at all: any rota admin or head. No
-// team lead, of any family, and no engineer, ever.
+// admin, a CRE rota admin, the Americas Team Lead, the CRE head and the CS
+// head. An incident's (SRE) calls: the portal admin, an SRE rota admin and the
+// two heads. A Git issue's or an alert email's calls: any rota admin or head.
+// No target at all ("may stop anything?"): any of them. No other team lead,
+// of any family, and no engineer, ever.
 func TestCallAlertStop_PermissionTable(t *testing.T) {
-	never := []string{"vegalead@wso2.com", "vegasub@wso2.com", "amhead@wso2.com",
+	never := []string{"vegalead@wso2.com", "vegasub@wso2.com",
 		"vegaeng@wso2.com", "apollolead@wso2.com", "nobody@wso2.com"}
 	for target, allowed := range map[string][]string{
-		"case":       {"admin@wso2.com", "rota@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
+		"case":       {"admin@wso2.com", "rota@wso2.com", "amhead@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
 		"incident":   {"admin@wso2.com", "sreadmin@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
 		"git_issue":  {"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
 		"mail_alert": {"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
-		"":           {"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
+		"":           {"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com", "amhead@wso2.com", "crehead@wso2.com", "cshead@wso2.com"},
 	} {
 		want := map[string]bool{}
 		for _, c := range allowed {
 			want[c] = true
 		}
 		for _, c := range append([]string{"admin@wso2.com", "rota@wso2.com", "sreadmin@wso2.com", "smeadmin@wso2.com",
-			"crehead@wso2.com", "cshead@wso2.com"}, never...) {
+			"amhead@wso2.com", "crehead@wso2.com", "cshead@wso2.com"}, never...) {
 			svc, _ := stopFixture(&mockEventPublisher{})
 			got, err := svc.Permission(pagingCaller(c), target)
 			if err != nil || got.CanStop != want[c] {
@@ -118,6 +119,7 @@ func TestCallAlertStop_OtherFamilyIsRefused(t *testing.T) {
 	for _, c := range []struct{ caller, target string }{
 		{"sreadmin@wso2.com", "case"}, {"smeadmin@wso2.com", "case"},
 		{"rota@wso2.com", "incident"}, {"smeadmin@wso2.com", "incident"},
+		{"amhead@wso2.com", "incident"},
 	} {
 		pub := &mockEventPublisher{}
 		svc, stops := stopFixture(pub)
@@ -126,7 +128,7 @@ func TestCallAlertStop_OtherFamilyIsRefused(t *testing.T) {
 			t.Errorf("%s on a %s: %v, want 403 with nothing recorded", c.caller, c.target, err)
 		}
 	}
-	for _, c := range []struct{ caller, target string }{{"rota@wso2.com", "case"}, {"sreadmin@wso2.com", "incident"}, {"cshead@wso2.com", "incident"}} {
+	for _, c := range []struct{ caller, target string }{{"rota@wso2.com", "case"}, {"amhead@wso2.com", "case"}, {"sreadmin@wso2.com", "incident"}, {"cshead@wso2.com", "incident"}} {
 		svc, _ := stopFixture(&mockEventPublisher{})
 		if _, err := svc.Stop(pagingCaller(c.caller), domain.CallAlertStopRequest{TargetType: c.target, TargetID: stopCaseID, Reason: "False alarm"}); err != nil {
 			t.Errorf("%s on a %s: %v, want allowed", c.caller, c.target, err)

@@ -105,7 +105,8 @@ export default function StopCallAlertsPage(): JSX.Element {
         )}
         {denied && (
           <Alert severity="info">
-            Only CRE, SRE and SME rota admins, the portal admin and the CRE and CS heads can stop call alerts.
+            Only CRE, SRE and SME rota admins, the portal admin, the CRE and CS heads and, for a case, the
+            Americas Team Lead can stop call alerts.
           </Alert>
         )}
         <Typography variant="body2">

@@ -201,8 +201,8 @@ func TestCallAlertChain_PutIsForServicesOnly(t *testing.T) {
 }
 
 // Who may see the tab: the same people who may stop that target's calls. A
-// case's: the portal admin, a CRE rota admin and the two heads. An incident's:
-// the portal admin, an SRE rota admin and the two heads.
+// case's: the portal admin, a CRE rota admin, the Americas Team Lead and the
+// two heads. An incident's: the portal admin, an SRE rota admin and the two heads.
 func TestCallAlertChain_ListWho(t *testing.T) {
 	for target, cases := range map[string]map[string]bool{
 		"incident": {
@@ -210,8 +210,8 @@ func TestCallAlertChain_ListWho(t *testing.T) {
 			"rota@wso2.com": false, "vegalead@wso2.com": false, "amhead@wso2.com": false, "eng@wso2.com": false, "nobody@wso2.com": false,
 		},
 		"case": {
-			"admin@wso2.com": true, "rota@wso2.com": true, "crehead@wso2.com": true, "cshead@wso2.com": true,
-			"sreadmin@wso2.com": false, "vegalead@wso2.com": false, "amhead@wso2.com": false, "eng@wso2.com": false, "nobody@wso2.com": false,
+			"admin@wso2.com": true, "rota@wso2.com": true, "amhead@wso2.com": true, "crehead@wso2.com": true, "cshead@wso2.com": true,
+			"sreadmin@wso2.com": false, "vegalead@wso2.com": false, "eng@wso2.com": false, "nobody@wso2.com": false,
 		},
 	} {
 		for email, allowed := range cases {
