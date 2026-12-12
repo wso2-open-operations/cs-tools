@@ -159,9 +159,9 @@ func TestDispatcher_Handle_CaseAudience_LogsRecipientUserIDsNotAddresses(t *test
 			t.Errorf("send log should name %s, got:\n%s", id, out)
 		}
 	}
-	// Each group's line says which audience it was: the contact is external
-	// (customer portal), the other recipient internal (CSM portal).
-	for id, audience := range map[string]string{"user-contact": "audience=external", "user-staff": "audience=internal"} {
+	// Each group's line says which portal it got: the contact CP (customer
+	// portal), the other recipient CSM.
+	for id, audience := range map[string]string{"user-contact": "audience=CP", "user-staff": "audience=CSM"} {
 		var line string
 		for _, l := range strings.Split(out, "\n") {
 			if strings.Contains(l, id) {

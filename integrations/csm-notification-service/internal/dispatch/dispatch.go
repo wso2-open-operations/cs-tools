@@ -2617,11 +2617,11 @@ func (d *Dispatcher) sendPerGroup(ctx context.Context, baseKey string, groups, g
 		// addresses themselves (this repo's own "no recipient emails in
 		// logs" convention — see internal/entity's do() doc comment) —
 		// still traceable to a specific recipient without raw PII.
-		// audience says which portal's link this group got: internal for the
-		// CSM portal (staff), external for the customer portal.
-		audience := "external"
+		// audience says which portal's link this group got: CSM for the CSM
+		// portal (staff), CP for the customer portal.
+		audience := "CP"
 		if caseLink == csmLink {
-			audience = "internal"
+			audience = "CSM"
 		}
 		slog.InfoContext(ctx, "dispatch: email sent", "subject", subject, "audience", audience, "recipientCount", len(to), "recipientUserIds", groupUserIDs[caseLink])
 		owned = append(owned, caseLink)
