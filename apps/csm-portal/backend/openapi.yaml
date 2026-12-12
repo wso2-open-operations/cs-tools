@@ -26035,6 +26035,15 @@ components:
         - $ref: '#/components/schemas/SNUser'
         - type: object
           properties:
+            sfId:
+              type: string
+              description: Id of the user's contact record in Salesforce. Omitted when the user has none.
+            salesforceUrl:
+              type: string
+              format: uri
+              description: >
+                Link to this record in Salesforce, built from sfId and the deployment's
+                SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
             groups:
               type: array
               items:

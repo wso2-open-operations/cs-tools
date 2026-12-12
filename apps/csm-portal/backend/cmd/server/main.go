@@ -404,7 +404,8 @@ func main() {
 	timecardApproverRoleIDs := handler.RoleIDsForKey(grantableRoles, "timecard_approver")
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
-		WithGrantableRoles(grantableRoles)
+		WithGrantableRoles(grantableRoles).
+		WithSalesforceBaseURL(salesforceBaseURL)
 	grantableRolesHandler := handler.NewGrantableRolesHandler(grantableRoles)
 	dashboardHandler := handler.NewDashboardHandler(accessGuard)
 	// The AI integration service makes the model calls when configured

@@ -155,6 +155,10 @@ export interface ExternalAccountStatus {
  * upstream lookup fails.
  */
 export interface SnUserDetail extends SnUser {
+  /** Id of the user's contact record in Salesforce; absent when it has none. */
+  sfId?: string | null;
+  /** Link to that record; absent when links are not configured or there is no sfId. */
+  salesforceUrl?: string | null;
   groups?: UserGroupRef[];
   teams?: UserTeamRef[];
   /** Present for external contacts only. */
@@ -314,6 +318,10 @@ export function normalizeUser(u: User | SnUser): NormalizedUser {
  * `GET /users/{id}` returns.
  */
 export interface NormalizedUserDetail extends NormalizedUser {
+  /** See {@link SnUserDetail.sfId}. */
+  sfId?: string | null;
+  /** See {@link SnUserDetail.salesforceUrl}. */
+  salesforceUrl?: string | null;
   groups?: UserGroupRef[];
   teams?: UserTeamRef[];
   projectAccess?: UserProjectAccess[];
@@ -327,6 +335,8 @@ export interface NormalizedUserDetail extends NormalizedUser {
 export function normalizeUserDetail(u: SnUserDetail): NormalizedUserDetail {
   return {
     ...normalizeUser(u),
+    sfId: u.sfId,
+    salesforceUrl: u.salesforceUrl,
     groups: u.groups,
     teams: u.teams,
     projectAccess: u.projectAccess,

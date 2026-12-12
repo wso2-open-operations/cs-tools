@@ -326,6 +326,37 @@ describe("UserProfilePage", () => {
     expect(backendPatchMock).toHaveBeenCalledWith("/users/user-2", { makeInternal: true });
   });
 
+  it("links an external user's Salesforce ID to its record when a URL is present", () => {
+    const url = "https://example.lightning.force.com/lightning/r/Contact/003000000000001AAA/view";
+    mockQueryResult({
+      data: { ...BLOCKED_EXTERNAL_USER, sfId: "003000000000001AAA", salesforceUrl: url },
+    });
+    renderPage();
+    expect(screen.getByText("Salesforce ID")).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /open salesforce record 003000000000001AAA/i });
+    expect(link).toHaveAttribute("href", url);
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("shows the Salesforce ID as plain text when there is no URL, and a dash when there is no id", () => {
+    mockQueryResult({ data: { ...BLOCKED_EXTERNAL_USER, sfId: "003000000000001AAA" } });
+    const { unmount } = renderPage();
+    expect(screen.getByText("003000000000001AAA")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /salesforce record/i })).not.toBeInTheDocument();
+    unmount();
+
+    mockQueryResult({ data: { ...BLOCKED_EXTERNAL_USER, sfId: null } });
+    renderPage();
+    expect(screen.getByText("Salesforce ID")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /salesforce record/i })).not.toBeInTheDocument();
+  });
+
+  it("does not show a Salesforce ID cell for an internal user", () => {
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+    expect(screen.queryByText("Salesforce ID")).not.toBeInTheDocument();
+  });
+
   it("shows an internal user's mobile number under a 'Mobile number' label", () => {
     mockQueryResult({ data: INTERNAL_USER });
     renderPage();
