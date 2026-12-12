@@ -45,7 +45,8 @@ const (
 	dpcOtherProductID = "a4000000-0000-0000-0000-000000000002"
 	dpcOtherVersionID = "a6000000-0000-0000-0000-000000000002" // a version of dpcOtherProductID
 	dpcSyncedDPID     = "a5000000-0000-0000-0000-0000000000c1"
-	dpcSyncedNumber   = 9999990 // far above anything a real database holds
+	dpcSyncedNumber   = 9999990                                // far above anything a real database holds
+	dpcInternalAppID  = "a4000000-0000-0000-0000-000000000003" // an INTERNAL_APP product
 	dpcActor          = "dpc-actor@test.local"
 	dpcCollider       = "dpc-collider@test.local" // rows that take a number between advance and insert
 )
@@ -63,7 +64,7 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 	cleanup := func() {
 		_, _ = scoped.Exec(sys, `DELETE FROM deployed_product WHERE created_by IN ($1, $2, $3)`, depCreatedBy, dpcActor, dpcCollider)
 		_, _ = pool.Exec(sys, `DELETE FROM product_version WHERE id IN ($1, $2)`, dpcVersionID, dpcOtherVersionID)
-		_, _ = pool.Exec(sys, `DELETE FROM product WHERE id = $1`, dpcOtherProductID)
+		_, _ = pool.Exec(sys, `DELETE FROM product WHERE id IN ($1, $2)`, dpcOtherProductID, dpcInternalAppID)
 	}
 	// Registered before the fixture's own cleanup runs (LIFO), so the rows
 	// referencing the fixture's product and deployments go first.
@@ -76,6 +77,8 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 	}
 	mustExec(`INSERT INTO product (id, created_on, updated_on, created_by, updated_by, manufacturer, category, name)
 		VALUES ($1, $2, $2, 'test', 'test', 'WSO2', 'SOFTWARE', 'DPC Other Product')`, dpcOtherProductID, now)
+	mustExec(`INSERT INTO product (id, created_on, updated_on, created_by, updated_by, manufacturer, category, name)
+		VALUES ($1, $2, $2, 'test', 'test', 'WSO2', 'INTERNAL_APP', 'DPC Internal App')`, dpcInternalAppID, now)
 	mustExec(`INSERT INTO product_version (id, created_on, updated_on, created_by, updated_by, version, product_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'dpc-1.0', $3)`, dpcVersionID, now, depProductID)
 	mustExec(`INSERT INTO product_version (id, created_on, updated_on, created_by, updated_by, version, product_id)
@@ -154,6 +157,8 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 		"deployment of another project (internal caller)": {internal, req(depProjectOne, depDeployTwo, depProductID, dpcVersionID)},
 		"version of another product":                      {internal, req(depProjectOne, depDeployOne, depProductID, dpcOtherVersionID)},
 		"deployment that does not exist":                  {internal, req(depProjectOne, "a3000000-0000-0000-0000-0000000000ff", depProductID, dpcVersionID)},
+		"INTERNAL_APP product in an ordinary project":     {internal, req(depProjectOne, depDeployOne, dpcInternalAppID, "")},
+		"software product without a version":              {internal, req(depProjectOne, depDeployOne, depProductID, "")},
 		"customer, another project's deployment":          {member, req(depProjectTwo, depDeployTwo, depProductID, dpcVersionID)},
 	}
 	for name, c := range refused {

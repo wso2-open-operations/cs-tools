@@ -27140,7 +27140,7 @@ components:
 
     CreateDeployedProductRequest:
       type: object
-      required: [projectId, deploymentId, productId, versionId]
+      required: [projectId, deploymentId, productId]
       properties:
         projectId:
           type: string
@@ -27157,7 +27157,10 @@ components:
         versionId:
           type: string
           format: uuid
-          description: UUID of the product version being deployed.
+          description: >-
+            UUID of the product version being deployed. Required, except for an INTERNAL_APP
+            product (no versions), where it must be empty. An Internal App Support project takes
+            only INTERNAL_APP products, and those can be deployed only there.
         cores:
           type: integer
           description: Number of cores allocated for the product.
