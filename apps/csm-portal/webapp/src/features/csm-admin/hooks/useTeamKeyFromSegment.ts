@@ -66,10 +66,11 @@ function useAllTeamKeys(enabled: boolean) {
  * link or the snake-case redirect carried in router state: it is used when
  * its kebab form is this segment, so in-app navigation never has to guess,
  * and it works for a team that is in the registry but not in the team
- * listing. Otherwise the whole listing is searched (every page): a key equal
- * to the segment wins, else the one key whose kebab form matches. Two keys
- * sharing a kebab form (`a_b` and `a-b`) with no hint is `ambiguous`, and
- * no match is `notFound`; neither is guessed. A failed lookup is `error`,
+ * listing. Otherwise the whole listing is searched (every page) for the one
+ * key whose kebab form is the segment. Two keys sharing a kebab form (`a_b`
+ * and `a-b`) with no hint is `ambiguous`, even when one of them equals the
+ * segment, so a copied link never opens the wrong team without a warning;
+ * no match is `notFound`. Neither is guessed. A failed lookup is `error`,
  * never a made-up key.
  */
 export function useTeamKeyFromSegment(
@@ -89,7 +90,6 @@ export function useTeamKeyFromSegment(
   if (lookup.isError) return { teamKey: undefined, status: "error", refetch };
   if (!lookup.data) return { teamKey: undefined, status: "loading", refetch };
 
-  if (lookup.data.includes(segment)) return { ...resolved(segment), refetch };
   const matches = lookup.data.filter((key) => teamKeyToSegment(key) === segment);
   if (matches.length === 1) return { ...resolved(matches[0]), refetch };
   return { teamKey: undefined, status: matches.length > 1 ? "ambiguous" : "notFound", refetch };

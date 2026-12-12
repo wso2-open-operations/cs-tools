@@ -73,11 +73,25 @@ describe("useTeamKeyFromSegment", () => {
     expect(post).toHaveBeenCalledTimes(2);
   });
 
-  it("prefers a key equal to the segment", async () => {
+  it("does not open one of a_b and a-b for a link with no key: both share the segment", async () => {
     registryOf(["a_b", "a-b"]);
     const { result } = renderHook(() => useTeamKeyFromSegment("a-b"), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("resolved"));
-    expect(result.current.teamKey).toBe("a-b");
+    await waitFor(() => expect(result.current.status).toBe("ambiguous"));
+    expect(result.current.teamKey).toBeUndefined();
+  });
+
+  it("opens each of a_b and a-b from a link that carries its key", () => {
+    const first = renderHook(() => useTeamKeyFromSegment("a-b", "a_b"), { wrapper });
+    const second = renderHook(() => useTeamKeyFromSegment("a-b", "a-b"), { wrapper });
+    expect(first.result.current.teamKey).toBe("a_b");
+    expect(second.result.current.teamKey).toBe("a-b");
+  });
+
+  it("reports a team that is only in the registry, not the listing, as not found for a direct link", async () => {
+    registryOf(["alpha"]);
+    const { result } = renderHook(() => useTeamKeyFromSegment("registry-only"), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe("notFound"));
+    expect(result.current.teamKey).toBeUndefined();
   });
 
   it("reports two keys with the same kebab form as ambiguous instead of picking one", async () => {
