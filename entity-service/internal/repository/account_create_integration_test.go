@@ -114,6 +114,16 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 		t.Errorf("deployment %q of type %q, want a PRIMARY_PRODUCTION %q", depName, depType, domain.InternalProjectDeploymentName)
 	}
 
+	// The existing GETs return the new rows with no change: nothing filters on a Salesforce id.
+	gotAccount, err := repo.GetAccountByID(ctx, account.ID)
+	if err != nil || gotAccount.Name != "Internal" {
+		t.Errorf("GetAccountByID = %+v, %v, want the created account", gotAccount, err)
+	}
+	gotProject, err := repository.NewProjectRepository(repository.NewScoped(pool)).GetProjectByID(ctx, project.ID, repository.SearchScope{Unrestricted: true})
+	if err != nil || gotProject.Key != "TST-PLAT" || gotProject.Account.ID != account.ID {
+		t.Errorf("GetProjectByID = key %q account %q, err %v, want the created project under its account", gotProject.Key, gotProject.Account.ID, err)
+	}
+
 	var conflict *apierror.ConflictError
 	if _, err := repo.CreateProject(ctx, account.ID, "Again", "TST-PLAT", creator); !errors.As(err, &conflict) {
 		t.Errorf("duplicate key: err = %v, want ConflictError", err)
