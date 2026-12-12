@@ -529,17 +529,23 @@ func TestAccessService_ResolveScope_OwnedView(t *testing.T) {
 func TestAccessService_OwnsAccounts(t *testing.T) {
 	on := testClientConfig
 	on.ViewModesEnabled = true
+	internalOnly := []repository.AccessUser{userOf("INTERNAL", true)}
 	for _, tc := range []struct {
 		name   string
 		config AccessClientConfig
+		users  []repository.AccessUser
 		owned  []string
 		want   bool
 	}{
-		{"an owner", on, []string{"p1"}, true},
-		{"owns nothing", on, nil, false},
-		{"view modes off", testClientConfig, []string{"p1"}, false},
+		{"an owner", on, internalOnly, []string{"p1"}, true},
+		{"owns nothing", on, internalOnly, nil, false},
+		{"view modes off", testClientConfig, internalOnly, []string{"p1"}, false},
+		// scopeForUser scopes an email that is also an external customer as a
+		// customer, so the owned view would not apply to it.
+		{"also an external customer", on, []repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", true)}, []string{"p1"}, false},
+		{"inactive external row", on, []repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", false)}, []string{"p1"}, true},
 	} {
-		got, err := NewAccessService(&fakeAccessRepo{owned: tc.owned}, tc.config).(*accessService).OwnsAccounts(context.Background(), "am@wso2.com")
+		got, err := NewAccessService(&fakeAccessRepo{users: tc.users, owned: tc.owned}, tc.config).(*accessService).OwnsAccounts(context.Background(), "am@wso2.com")
 		if err != nil || got != tc.want {
 			t.Errorf("%s: OwnsAccounts = %v, %v, want %v", tc.name, got, err, tc.want)
 		}
