@@ -97,8 +97,8 @@ review catches it too.
       message, the opposite of what an alert needing attention is for (a real, reported bug fixed
       for the frustration-detection card specifically).
 - [ ] A new team-routable audience resolves its webhook through the same `webhookURLFor` precedence
-      (routed-incident spaces, then static `GOOGLE_CHAT_SPACES`/`INCIDENT_CHAT_SPACES`, then the
-      entity-service `team` table) — don't invent a second, parallel routing table for a new
+      (routed-incident spaces, then static `GOOGLE_CHAT_SPACES`/`INCIDENT_CHAT_SPACES`, then the Americas
+      team's space by key, then the entity-service `team` table by name) — don't invent a second, parallel routing table for a new
       feature.
 
 ## Config and killswitches
