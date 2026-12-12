@@ -55,6 +55,7 @@ func (noLinks) ResolveLinks(context.Context, []string, string, string) ([]recipi
 	return nil, nil
 }
 func (noLinks) CSMLink(string) string                            { return "" }
+func (noLinks) CustomerLink(string, string) string               { return "" }
 func (noLinks) ChangeRequestLink(string, string, string) string  { return "" }
 func (noLinks) OutageLink(string) string                         { return "" }
 func (noLinks) ProjectLink(string) string                        { return "" }

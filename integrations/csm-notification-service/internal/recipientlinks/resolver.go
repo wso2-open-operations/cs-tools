@@ -185,7 +185,7 @@ func (r *Resolver) linkFor(ctx context.Context, user entity.UserRoleInfo, found 
 	}
 
 	if isCustomer {
-		return fmt.Sprintf("%s/projects/%s/support/cases/%s", r.customerBase, url.PathEscape(projectID), url.PathEscape(caseID))
+		return r.CustomerLink(projectID, caseID)
 	}
 	return fmt.Sprintf("%s/cases/%s", r.csmBase, url.PathEscape(caseID))
 }
@@ -219,6 +219,13 @@ func (r *Resolver) IsCustomer(ctx context.Context, email string) (bool, error) {
 	default:
 		return !strings.EqualFold(emailDomain(email), wso2EmailDomain), nil
 	}
+}
+
+// CustomerLink builds the customer portal's case link directly, without any
+// recipient or role lookup: for an event that already says which recipients
+// are customers (events.CaseCreatedPayload.CustomerRecipients).
+func (r *Resolver) CustomerLink(projectID, caseID string) string {
+	return fmt.Sprintf("%s/projects/%s/support/cases/%s", r.customerBase, url.PathEscape(projectID), url.PathEscape(caseID))
 }
 
 // CSMLink builds the CSM portal's case link directly, without any recipient

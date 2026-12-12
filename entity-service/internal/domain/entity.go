@@ -4175,6 +4175,11 @@ type WatchListUser struct {
 	UserName string `json:"userName"`
 	Name     string `json:"name,omitempty"`
 	Email    string `json:"email,omitempty"`
+	// IsProjectContact is true for a watcher who is a REGISTERED contact of
+	// the case's project, whatever their user type: the case emails send such
+	// a person the customer-portal link (see caseCustomerRecipients). Read by
+	// fetchCaseWatchers; never part of an API response.
+	IsProjectContact bool `json:"-"`
 	// Locked is true for an entry fetchCaseWatchers synthesized rather than
 	// read from a real work_item_watcher row: one of the case's project's
 	// account's five named stakeholders (technical owner, secondary

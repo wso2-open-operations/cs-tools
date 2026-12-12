@@ -3750,7 +3750,14 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 		),
 		persisted AS (
 			SELECT u.id, u.user_name, COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)) AS name, u.email,
-			       false AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal
+			       false AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal,
+			       EXISTS (
+			           SELECT 1 FROM project_contact pc
+			           JOIN account_contact ac ON ac.id = pc.account_contact_id
+			           WHERE ac.user_id = u.id
+			             AND pc.project_id = (SELECT project_id FROM case_context)
+			             AND pc.state = 'REGISTERED'::project_contact_state_enum
+			       ) AS is_contact
 			FROM work_item_watcher w
 			JOIN "user" u ON u.id = w.user_id
 			WHERE w.work_item_id = $1
@@ -3767,7 +3774,8 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 		),
 		stakeholders AS (
 			SELECT u.id, u.user_name, COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)) AS name, u.email,
-			       true AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal
+			       true AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal,
+			       false AS is_contact
 			FROM case_context cc
 			JOIN "user" u ON u.id IN (
 			    cc.technical_owner_id, cc.secondary_technical_owner_id,
@@ -3776,7 +3784,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			)
 		),
 		deduped AS (
-			SELECT DISTINCT ON (id) id, user_name, name, email, locked, is_internal
+			SELECT DISTINCT ON (id) id, user_name, name, email, locked, is_internal, is_contact
 			FROM (
 			    SELECT * FROM persisted
 			    UNION ALL
@@ -3784,7 +3792,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			) combined
 			ORDER BY id, locked DESC
 		)
-		SELECT id, user_name, name, email, locked, is_internal FROM deduped
+		SELECT id, user_name, name, email, locked, is_internal, is_contact FROM deduped
 		ORDER BY user_name`, caseID)
 	if err != nil {
 		return nil, fmt.Errorf("query case watch list: %w", err)
@@ -3795,8 +3803,8 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 	for rows.Next() {
 		var id, userName, name string
 		var email *string
-		var locked, isInternal bool
-		if err := rows.Scan(&id, &userName, &name, &email, &locked, &isInternal); err != nil {
+		var locked, isInternal, isContact bool
+		if err := rows.Scan(&id, &userName, &name, &email, &locked, &isInternal, &isContact); err != nil {
 			return nil, fmt.Errorf("scan case watcher: %w", err)
 		}
 		user := domain.NewUserReference("", stringOrEmpty(email), name)
@@ -3804,11 +3812,12 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			user.IsInternal = isInternal
 		}
 		watchers = append(watchers, domain.WatchListUser{
-			ID:       id,
-			UserName: userName,
-			Name:     name,
-			Email:    stringOrEmpty(email),
-			Locked:   locked,
+			ID:               id,
+			UserName:         userName,
+			Name:             name,
+			Email:            stringOrEmpty(email),
+			Locked:           locked,
+			IsProjectContact: isContact,
 			// User.ID is always null by contract -- see WatchListUser.User's
 			// own doc comment ("its id is always null: a watch-list entry is
 			// not guaranteed to point at a user record"). Pass "" rather

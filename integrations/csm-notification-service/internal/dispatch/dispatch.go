@@ -139,6 +139,9 @@ type callSender interface {
 type linkResolver interface {
 	ResolveLinks(ctx context.Context, emails []string, projectID, caseID string) ([]recipientlinks.RecipientLink, error)
 	CSMLink(caseID string) string
+	// CustomerLink is the customer portal's case link, for an event that
+	// already names its customer recipients.
+	CustomerLink(projectID, caseID string) string
 	ChangeRequestLink(audience, changeRequestID, projectID string) string
 	OutageLink(outageID string) string
 	// ProjectLink is a project's page in the CSM portal.
@@ -1397,7 +1400,7 @@ func (d *Dispatcher) handleCaseCreated(ctx context.Context, record eventbus.Reco
 	fullDescription := d.resolveFullCaseDescription(ctx, p.DescriptionTruncated, p.Description, p.CaseID)
 	description := d.lazyInlineImages(ctx, fullDescription, inlineimages.Scope{WorkItemID: p.CaseID})
 
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.ProjectID, p.CaseID)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -1553,7 +1556,7 @@ func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Rec
 		d.slaEngine.CompleteResponseClock(ctx, p.CaseID)
 	}
 
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.ProjectID, p.CaseID)
 	if err != nil {
 		return err
 	}
@@ -1744,7 +1747,7 @@ func (d *Dispatcher) handleStatusChanged(ctx context.Context, record eventbus.Re
 		d.slaEngine.ApplyStateEffects(ctx, p.CaseID, p.NewStatus)
 	}
 
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.ProjectID, p.CaseID)
 	if err != nil {
 		return err
 	}
@@ -1886,7 +1889,7 @@ func (d *Dispatcher) handleCaseAssigned(ctx context.Context, record eventbus.Rec
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode case.assigned payload: %w", err)
 	}
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.ProjectID, p.CaseID)
 	if err != nil {
 		return err
 	}
@@ -2128,7 +2131,7 @@ func (d *Dispatcher) handleSeverityChanged(ctx context.Context, record eventbus.
 	emailOldLabel := emailSeverityLabel(p.OldSeverity)
 	emailNewLabel := emailSeverityLabel(p.NewSeverity)
 
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.ProjectID, p.CaseID)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -2227,6 +2230,36 @@ func (d *Dispatcher) groupByLink(ctx context.Context, recipients []string, proje
 		}
 	}
 	return groups, groupUserIDs, nil
+}
+
+// groupByAudience is groupByLink for the case.* email events that carry
+// CustomerRecipients, which entity-service works out from the case's project
+// contacts: a recipient in it gets the customer-portal link, everyone else the
+// CSM-portal link, with no role lookup. An event without the field (an older
+// publisher) is classified by role through groupByLink. The returned
+// groupUserIDs is empty here: nothing was looked up, so a delivery is logged by
+// recipient count alone.
+func (d *Dispatcher) groupByAudience(ctx context.Context, recipients []string, customerRecipients *[]string, projectID, caseID string) (groups map[string][]string, groupUserIDs map[string][]string, err error) {
+	if customerRecipients == nil {
+		return d.groupByLink(ctx, recipients, projectID, caseID)
+	}
+	if len(recipients) == 0 {
+		return nil, nil, fmt.Errorf("dispatch: event payload has no recipients")
+	}
+	customers := make(map[string]struct{}, len(*customerRecipients))
+	for _, e := range *customerRecipients {
+		customers[strings.ToLower(e)] = struct{}{}
+	}
+	customerLink, csmLink := d.links.CustomerLink(projectID, caseID), d.links.CSMLink(caseID)
+	groups = make(map[string][]string, 2)
+	for _, e := range recipients {
+		link := csmLink
+		if _, ok := customers[strings.ToLower(e)]; ok {
+			link = customerLink
+		}
+		groups[link] = append(groups[link], e)
+	}
+	return groups, map[string][]string{}, nil
 }
 
 // commentLinkFor appends the comment permalink fragment to a resolved case

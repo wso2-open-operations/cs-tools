@@ -94,6 +94,12 @@ Recipient links: the dispatcher asks the entity service for each recipient's rol
 builds a customer-portal or CSM-portal case link per recipient. Roles in `CUSTOMER_ROLES`
 mean customer, then roles in `CSM_ROLES` mean CSM, otherwise the email domain decides (the
 operator's own domain, hard-coded in `internal/recipientlinks`, gets the CSM link).
+The five `case.*` email events (created, comment added, status changed, assigned, severity
+changed) are the exception: they carry `customerRecipients`, the recipients entity-service
+found to be registered contacts of the case's project, and the dispatcher sends those the
+customer-portal link and everyone else the CSM-portal link with no role lookup. An event
+without the field (an older publisher) is classified by role as above, which every other
+event type still uses.
 
 ### Delivery semantics
 

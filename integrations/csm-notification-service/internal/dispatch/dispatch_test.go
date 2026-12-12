@@ -387,6 +387,11 @@ func (m *mockLinkResolver) CSMLink(caseID string) string {
 	return "https://csm.example/cases/" + caseID
 }
 
+// CustomerLink mirrors recipientlinks.Resolver.CustomerLink's shape.
+func (m *mockLinkResolver) CustomerLink(projectID, caseID string) string {
+	return "https://customer.example/projects/" + projectID + "/support/cases/" + caseID
+}
+
 // ChangeRequestLink mirrors the real resolver's audience split: a customer
 // notice links into the customer portal, under the project; everyone else
 // links into the CSM portal.
