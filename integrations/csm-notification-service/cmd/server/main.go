@@ -37,6 +37,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/flows"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/dispatch"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/escalation"
@@ -824,23 +825,25 @@ func main() {
 					slaEngine.SetTeamGroupEmails(groupEmails)
 					incidentLookups.groupEmailsLoaded()
 				}
+			}
 
-				// The SRE teams' incident SLA spaces: the same
-				// team.chat_webhook_url, keyed by team key (an incident's
-				// assignment group resolves to a key). Its own fetch, so the
-				// case spaces above are untouched by it. Only with incident
-				// SLA alerts on: off, nothing reads these spaces, so the
-				// request (and its 30 s budget on the initial load) is skipped.
-				if incidentSLAAlertsEnabled {
-					slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
-					byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
-					cancelSLASpaces()
-					if byKeyErr != nil {
-						slog.Error("slaengine: failed to refresh SRE team incident SLA chat spaces from entity-service; keeping the previous set", "err", byKeyErr)
-					} else {
-						googleChatClient.SetIncidentSLATeamSpaces(byKey)
-						incidentLookups.slaSpacesLoaded()
-					}
+			// team.chat_webhook_url keyed by team key, in its own fetch so
+			// the name-keyed spaces above are untouched by it. Two readers:
+			// the Americas audience's space (the team keyed
+			// chataudience.AmericasTeamKey, so a rename of that team cannot
+			// break it), and, with incident SLA alerts on, the SRE teams'
+			// incident SLA spaces (an incident's assignment group resolves
+			// to a key). A failure keeps the previous set of both.
+			slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
+			byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
+			cancelSLASpaces()
+			if byKeyErr != nil {
+				slog.Error("notifications: failed to refresh team chat webhooks by key from entity-service (Americas space, SRE incident SLA spaces); keeping the previous set", "err", byKeyErr)
+			} else {
+				googleChatClient.SetAmericasTeamSpace(byKey[chataudience.AmericasTeamKey])
+				if slaEngine != nil && incidentSLAAlertsEnabled {
+					googleChatClient.SetIncidentSLATeamSpaces(byKey)
+					incidentLookups.slaSpacesLoaded()
 				}
 			}
 
