@@ -270,6 +270,13 @@ func (h *UserHandler) PatchMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The owned view is read only. Refuse here, before the SCIM update, so a
+	// request entity-service would refuse cannot leave the phone changed.
+	if entity.PortalViewFromContext(r.Context()) == entity.PortalViewOwned {
+		writeError(w, http.StatusForbidden, ErrMsgForbidden)
+		return
+	}
+
 	resp := dto.UserUpdateResponse{}
 
 	entityReq := entity.PatchUserMeRequest{TimeZone: payload.TimeZone}

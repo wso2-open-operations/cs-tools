@@ -52,7 +52,7 @@ func ScopeInternalReadOnly(resolver RoleResolver) func(http.Handler) http.Handle
 			}
 			readOnly, err := ro.IsReadOnlyInternal(r.Context())
 			if err != nil {
-				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is read-only; scoping to memberships", "err", err)
+				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is read-only; scoping to memberships", "err", summarizeRoleErr(err))
 			}
 			if readOnly || err != nil {
 				r = r.WithContext(entity.WithScopeToMemberships(r.Context()))

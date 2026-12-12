@@ -701,12 +701,12 @@ is never scoped (`entity.Client.GetMe` strips the marker). A resolve failure in 
 logged and the request is marked anyway, so a failure can only narrow a read, never widen it.
 Their writes stay blocked, except closing a case (above).
 
-**View modes** (`CUSTOMER_PORTAL_VIEW_MODES_ENABLED`, exactly `true`, off by default; turn it on in entity-service first).
+**View modes** (`CUSTOMER_PORTAL_VIEW_MODES_ENABLED`, exactly `true`, off by default; deploy entity-service first with its flag off, then turn the flag on in both services together once the webapp with the view tabs is deployed).
 The webapp sends `x-portal-view: my|all|owned` and `middleware.PortalView` (after `ScopeInternalReadOnly`) forwards it on every
 entity call (`entity.WithPortalView`; `GetMe` strips it, and the contact-project lookup always uses `my`). Only an internal
 user is touched: no header or an unknown one means `my`, `all` needs a user not blocked by the write group (else 403), `owned` (a read-only customer view of the projects of the accounts the user owns) needs a user outside the write group whose `GET /users/me` in entity-service says `ownsAccounts` (else 403; staff get no `owned`, `all` covers them), and a
 failed lookup counts as `my`. Entity-service refuses every write in `owned`. With it on, `IsInternalWriteBlocked` is false and `GET /users/me` returns `portalViews` and
-`isReadOnly: false`: in My the user is a customer, so entity-service decides what they may do. `ScopeInternalReadOnly` still
+`isReadOnly: false`: in My the user is a customer, so entity-service decides what they may do (`PATCH /change-requests/{id}` takes the customer path in `my` and `owned` whatever the role grants, and `PATCH /users/me` answers 403 in `owned` before the SCIM update). `ScopeInternalReadOnly` still
 runs; entity-service ignores its header once its own flag is on.
 
 A customer, a partner and an internal user in a write group are untouched by all of this.

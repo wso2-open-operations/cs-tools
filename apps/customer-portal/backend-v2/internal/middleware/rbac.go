@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/entity"
 )
 
@@ -506,10 +507,21 @@ func internalWriteBlocked(ctx context.Context, resolver RoleResolver) (bool, err
 	return wr.IsInternalWriteBlocked(ctx)
 }
 
+// summarizeRoleErr is a log-safe summary of a failed role or view lookup: the
+// upstream status when there is one, never the raw error, which for a transport
+// failure can carry the request URL.
+func summarizeRoleErr(err error) string {
+	var apiErr *apierror.Error
+	if errors.As(err, &apiErr) {
+		return fmt.Sprintf("upstream status %d", apiErr.StatusCode)
+	}
+	return "request failed"
+}
+
 // writeRolesResolutionError writes the same 502 resolveRolesForRequest uses,
 // for a failure in the internal-write-role gate specifically.
 func writeRolesResolutionError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.ErrorContext(r.Context(), "rbac: failed to resolve internal write access", "err", err)
+	slog.ErrorContext(r.Context(), "rbac: failed to resolve internal write access", "err", summarizeRoleErr(err))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusBadGateway)
 	_ = json.NewEncoder(w).Encode(authErrorBody{Message: "Failed to resolve user roles."})
@@ -554,7 +566,7 @@ func resolveRolesForRequest(w http.ResponseWriter, r *http.Request, resolver Rol
 
 	roles, err := resolver.GetRoles(r.Context())
 	if err != nil {
-		slog.ErrorContext(r.Context(), "rbac: failed to resolve roles", "err", err)
+		slog.ErrorContext(r.Context(), "rbac: failed to resolve roles", "err", summarizeRoleErr(err))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(authErrorBody{Message: "Failed to resolve user roles."})
