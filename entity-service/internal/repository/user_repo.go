@@ -520,13 +520,14 @@ func (r *userRepo) GetUserDetail(ctx context.Context, id string) (domain.UserDet
 	var (
 		d                      domain.UserDetail
 		email, userType, phone *string
+		sfID                   *string
 		isActive               *bool
 		name, firstName, lName *string
 	)
 	err := r.db.QueryRow(ctx, `
-		SELECT id::TEXT, user_name, name, first_name, last_name, email, is_active, user_type::TEXT, created_on, updated_on, phone
+		SELECT id::TEXT, user_name, name, first_name, last_name, email, is_active, user_type::TEXT, created_on, updated_on, phone, sf_id
 		FROM "user" WHERE id = $1::uuid`, id).Scan(
-		&d.ID, &d.UserName, &name, &firstName, &lName, &email, &isActive, &userType, &d.CreatedOn, &d.UpdatedOn, &phone)
+		&d.ID, &d.UserName, &name, &firstName, &lName, &email, &isActive, &userType, &d.CreatedOn, &d.UpdatedOn, &phone, &sfID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.UserDetail{}, &apierror.NotFoundError{Msg: "no user found with id: " + id}
 	}
@@ -541,6 +542,9 @@ func (r *userRepo) GetUserDetail(ctx context.Context, id string) (domain.UserDet
 	}
 	if phone != nil && strings.TrimSpace(*phone) != "" {
 		d.Phone = phone
+	}
+	if sfID != nil && strings.TrimSpace(*sfID) != "" {
+		d.SfID = sfID
 	}
 	return d, nil
 }

@@ -24951,6 +24951,11 @@ components:
         phone:
           type: string
           description: The user's phone number. Omitted when none is stored.
+        sfId:
+          type: string
+          description: >
+            Id of the user's contact record in the external CRM (`user.sf_id`).
+            Omitted when the user has none.
         roles:
           type: array
           uniqueItems: true

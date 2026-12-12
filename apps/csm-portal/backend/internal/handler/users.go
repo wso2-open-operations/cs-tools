@@ -112,6 +112,10 @@ type UsersHandler struct {
 	// /users/me reports. nil (every existing call site and test) reports none;
 	// cmd/server/main.go sets it with WithAccessGuard.
 	access *AccessGuard
+	// sf builds the salesforceUrl GET /users/{id} reports for a user with an
+	// sfId. The zero value (every existing call site and test) leaves it off;
+	// cmd/server/main.go turns it on with WithSalesforceBaseURL.
+	sf salesforceLinks
 	// grantableRoles is which portal roles CreateUser may grant via SCIM (see
 	// ResolveGrantableRoles), each already resolved to its real role ID.
 	// nil/empty (every existing call site and test) means no grantRoles value
@@ -134,6 +138,13 @@ func (h *UsersHandler) WithGrantableRoles(roles []GrantableRole) *UsersHandler {
 // Returns h for chaining at the construction site.
 func (h *UsersHandler) WithAccessGuard(g *AccessGuard) *UsersHandler {
 	h.access = g
+	return h
+}
+
+// WithSalesforceBaseURL turns on the salesforceUrl field on the user detail
+// response. An empty base leaves the feature off.
+func (h *UsersHandler) WithSalesforceBaseURL(base string) *UsersHandler {
+	h.sf = newSalesforceLinks(base)
 	return h
 }
 
@@ -687,7 +698,7 @@ func (h *UsersHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 	// role vocabulary with the portal-role one, for an internal target only.
 	enriched = h.withPortalRoles(r.Context(), enriched, user.UserID)
 
-	writeJSON(w, http.StatusOK, enriched)
+	writeJSON(w, http.StatusOK, h.sf.annotateObject(enriched, salesforceContactObject))
 }
 
 // getUsersByIDsRequest is the request body for POST /users/by-ids.

@@ -284,7 +284,11 @@ type UserDetail struct {
 	// Phone is "user".phone (migration 0141) -- the number the incident
 	// call-escalation ladder (integrations/csm-notification-service) dials.
 	// Omitted when unset, same convention as ProjectAccess below.
-	Phone *string  `json:"phone,omitempty"`
+	Phone *string `json:"phone,omitempty"`
+	// SfID is "user".sf_id (migration 0076): the id of the user's contact
+	// record in the external CRM, stamped by the membership sync. Omitted when
+	// the user has none (staff, or a contact not yet synced).
+	SfID  *string  `json:"sfId,omitempty"`
 	Roles []string `json:"roles"`
 	// Groups are the teams the user belongs to (team_member). Which of them are
 	// registry teams is the caller's determination.
