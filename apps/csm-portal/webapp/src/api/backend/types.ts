@@ -2140,7 +2140,7 @@ export interface BeDeploymentSearchResponse extends BeSearchResponseBase {
 // Products + product versions
 // ---------------------------------------------------------------------------
 
-export type BeProductClass = "software" | "service";
+export type BeProductClass = "software" | "service" | "internal_app";
 export type BeProductSupportStatus =
   | "available"
   | "extended"
@@ -2255,13 +2255,13 @@ export interface BeDeployedProductSearchResponse extends BeSearchResponseBase {
 }
 
 /**
- * Request body for `POST /deployments/{id}/products`. All three ID fields are
- * required per the OpenAPI spec. Sizing fields are optional.
+ * Request body for `POST /deployments/{id}/products`. `versionId` is left out
+ * for an internal_app product. Sizing fields are optional.
  */
 export interface BeDeployedProductCreatePayload {
   projectId: string;
   productId: string;
-  versionId: string;
+  versionId?: string;
   cores?: number;
   tps?: number;
   description?: string;

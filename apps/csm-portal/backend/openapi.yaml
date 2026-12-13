@@ -27957,7 +27957,7 @@ components:
 
     DeployedProductCreatePayload:
       type: object
-      required: [projectId, productId, versionId]
+      required: [projectId, productId]
       properties:
         projectId:
           type: string
@@ -27970,7 +27970,7 @@ components:
         versionId:
           type: string
           format: uuid
-          description: UUID of the product version being deployed.
+          description: UUID of the product version being deployed. Required, except for an internal_app product, which has no versions.
         cores:
           type: integer
           description: Number of cores allocated for the product.
