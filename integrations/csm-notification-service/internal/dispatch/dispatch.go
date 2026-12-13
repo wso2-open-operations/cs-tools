@@ -3035,6 +3035,10 @@ func (d *Dispatcher) handleProjectContactInvited(ctx context.Context, record eve
 	// Step 1 — IDENTITY.
 	var existed bool
 	switch {
+	case p.IsInternalMember:
+		// An internal person already has an account; nothing to provision.
+		d.recordOnboardingStep(ctx, p, entity.OnboardingStepIdentity, entity.OnboardingStepSkipped, nil)
+		slog.InfoContext(ctx, "dispatch: internal member; identity skipped", logAttrs...)
 	case !d.onboarding.IdentityEnabled:
 		d.recordOnboardingStep(ctx, p, entity.OnboardingStepIdentity, entity.OnboardingStepSkipped, nil)
 		slog.InfoContext(ctx, "dispatch: identity provisioning disabled (CSM_MIGRATION_ONBOARD_IDENTITY_ENABLED != true); skipping", logAttrs...)
@@ -3181,6 +3185,13 @@ func (d *Dispatcher) handleProjectContactInvited(ctx context.Context, record eve
 		// sign in.
 		var subject, body string
 		switch {
+		case p.IsInternalMember:
+			data.ProjectURL = d.onboarding.PortalURL
+			if p.ProjectID != "" {
+				data.ProjectURL += "/projects/" + url.PathEscape(p.ProjectID)
+			}
+			subject = "You have been added to " + data.ProjectName
+			body = notifications.RenderProjectContactAddedInternalEmail(data)
 		case p.IsResend:
 			// A resend always uses the reminder wording, whatever the
 			// identity step answered. By now the account exists (the first

@@ -1009,6 +1009,14 @@ type ProjectContactInvitedPayload struct {
 	// nothing about whether the account was just created — see
 	// dispatch.handleProjectContactInvited.
 	IsResend bool `json:"isResend,omitempty"`
+	// ProjectID is the project's id, so the email can link to it in the
+	// Customer Portal. Set only for an internal member.
+	ProjectID string `json:"projectId,omitempty"`
+	// IsInternalMember marks a person added to an internal project (one with no
+	// Salesforce record). They already have an account and are REGISTERED when
+	// added, so no identity is provisioned and the email only says they were
+	// added. Omitted on every other invitation.
+	IsInternalMember bool `json:"isInternalMember,omitempty"`
 }
 
 // ProjectContactRegisteredPayload is TypeProjectContactRegistered's payload.

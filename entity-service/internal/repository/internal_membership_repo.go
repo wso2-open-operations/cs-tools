@@ -104,7 +104,9 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
 
-		state := domain.MembershipStateInvited
+		// An internal person already has an account, so they are added as
+		// REGISTERED at once: there is no invitation to accept.
+		state := domain.MembershipStateRegistered
 		existing, err := membershipByEmail(ctx, tx, in.ProjectID, in.Email)
 		if err != nil {
 			return err
@@ -113,7 +115,6 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 			if !strings.EqualFold(existing.State, domain.MembershipStateDeactivated) {
 				return &apierror.ConflictError{Msg: "this address is already a contact on the project; change their roles instead"}
 			}
-			state = domain.MembershipStateReInvited
 		}
 
 		userID, userName, err := internalInviteUser(ctx, tx, in, state)
@@ -122,6 +123,10 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		}
 		if err := syncGlobalRoles(ctx, tx, userID, []string{domain.InternalRoleName}, nil, in.Actor); err != nil {
 			return err
+		}
+		// Whoever is added is active: an earlier deactivation must not keep them out.
+		if _, err := tx.Exec(ctx, `UPDATE "user" SET is_active = TRUE, updated_on = NOW(), updated_by = $2 WHERE id = $1 AND is_active IS DISTINCT FROM TRUE`, userID, in.Actor); err != nil {
+			return fmt.Errorf("invite internal member: activate user: %w", err)
 		}
 
 		// project_contact needs an account_contact row, so one is made without a Salesforce id.

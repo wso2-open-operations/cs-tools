@@ -287,13 +287,14 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	}
 	var state, userType string
 	var contactSfID *string
-	if err := pool.QueryRow(ctx, `SELECT pc.state::text, ac.sf_id, u.user_type::text
+	var userActive bool
+	if err := pool.QueryRow(ctx, `SELECT pc.state::text, ac.sf_id, u.user_type::text, u.is_active
 		FROM project_contact pc JOIN account_contact ac ON ac.id = pc.account_contact_id JOIN "user" u ON u.id = $2
-		WHERE pc.id = $1`, added.ProjectContactID, added.UserID).Scan(&state, &contactSfID, &userType); err != nil {
+		WHERE pc.id = $1`, added.ProjectContactID, added.UserID).Scan(&state, &contactSfID, &userType, &userActive); err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if state != domain.MembershipStateInvited || contactSfID != nil || userType != "INTERNAL" {
-		t.Errorf("state %q contact sf_id %v user_type %q, want INVITED, no Salesforce id, INTERNAL", state, contactSfID, userType)
+	if state != domain.MembershipStateRegistered || contactSfID != nil || userType != "INTERNAL" || !userActive {
+		t.Errorf("state %q contact sf_id %v user_type %q active %v, want REGISTERED, no Salesforce id, INTERNAL, active", state, contactSfID, userType, userActive)
 	}
 
 	// An existing external user is invited too, and becomes internal.
@@ -327,13 +328,19 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("second invite: err = %v, want ConflictError", err)
 	}
 
-	// After a deactivation the same person is re-invited.
+	// After a deactivation the same person is added again, active even if their user was switched off.
 	if _, err := pool.Exec(ctx, `UPDATE project_contact SET state = 'DEACTIVATED' WHERE id = $1`, added.ProjectContactID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET is_active = FALSE WHERE id = $1`, added.UserID); err != nil {
+		t.Fatal(err)
+	}
 	again, err := invite(newEmail)
-	if err != nil || again.State != domain.MembershipStateReInvited || again.ProjectContactID != added.ProjectContactID {
-		t.Errorf("re-invite = %+v, %v, want the same contact RE-INVITED", again, err)
+	if err != nil || again.State != domain.MembershipStateRegistered || again.ProjectContactID != added.ProjectContactID {
+		t.Errorf("re-add = %+v, %v, want the same contact REGISTERED", again, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT is_active FROM "user" WHERE id = $1`, added.UserID).Scan(&userActive); err != nil || !userActive {
+		t.Errorf("user active = %v, %v, want true after being added again", userActive, err)
 	}
 
 	// Groups can be replaced; Admin carries the account-level admin role.
@@ -364,9 +371,13 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT state::text FROM project_contact WHERE id = $1`, added.ProjectContactID).Scan(&state); err != nil || state != domain.MembershipStateDeactivated {
 		t.Errorf("state = %q, %v, want DEACTIVATED", state, err)
 	}
-	// Brought back by a fresh invitation, which the registration below then accepts.
+	// Brought back, then left as a contact still INVITED (as one added before
+	// people were registered on being added), which the registration below accepts.
 	if _, err := invite(newEmail); err != nil {
-		t.Fatalf("re-invite after deactivation: %v", err)
+		t.Fatalf("re-add after deactivation: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE project_contact SET state = 'INVITED' WHERE id = $1`, added.ProjectContactID); err != nil {
+		t.Fatal(err)
 	}
 
 	// Signing in registers the outstanding invitations, and only those.

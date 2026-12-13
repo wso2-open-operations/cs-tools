@@ -1291,7 +1291,11 @@ func (s *projectMembershipWriteService) publishInvited(ctx context.Context, m do
 		// without it a portal re-invitation of a contact who was invited
 		// once before is indistinguishable from a duplicate and is dropped.
 		EventModifiedOn: rec.LastModifiedOn.UTC().Format(time.RFC3339Nano),
+		ProjectID:       m.ProjectID,
 		Resend:          resend,
+		// An internal membership is keyed by InternalMembershipKey; the consumer
+		// then skips identity provisioning and links to the project.
+		IsInternalMember: strings.HasPrefix(m.MembershipSfID, domain.InternalSfIDPrefix),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "membership write: encode project_contact.invited payload", "membershipSfId", m.MembershipSfID, "err", err)

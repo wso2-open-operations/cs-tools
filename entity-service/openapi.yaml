@@ -5646,8 +5646,10 @@ paths:
 
 
         On a project with no Salesforce record (Internal App Support) nothing goes to
-        Salesforce: the person is stored INVITED in the CSM database only, marked internal
-        (the `internal` role), and project_contact.invited is published keyed by
+        Salesforce: the person is stored REGISTERED in the CSM database only (made active, marked
+        internal with the `internal` role; nothing to accept), and project_contact.invited is
+        published, with `isInternalMember` set so the consumer sends an "added to the project"
+        email and provisions no identity, keyed by
         `CSM_INTERNAL-` plus the project contact id. The address must be in one of the
         domains listed in `metadata` (`internal_invitation_allowed_domains`), else 400.
 
