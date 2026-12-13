@@ -61,7 +61,8 @@ func (h *InternalAccountHandler) InviteProjectContact(w http.ResponseWriter, r *
 }
 
 // forward reads the JSON body, checks the optional path id and relays the
-// entity service's answer as a 201.
+// entity service's answer as a 201. A refusal keeps the entity service's own
+// message (mapUpstreamError), so the form can say why.
 func (h *InternalAccountHandler) forward(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -91,7 +92,9 @@ func (h *InternalAccountHandler) forward(
 	result, err := call(r.Context(), id, body)
 	if err != nil {
 		slog.ErrorContext(r.Context(), failMsg, "userID", user.UserID, "id", id, "err", err)
-		mapUpstreamErrorGeneric(w, err, failMsg)
+		// The entity service's 400/409 reason (a repeated name or key, a domain that
+		// is not allowed) is what the admin needs to fix the form, so it is shown.
+		mapUpstreamError(w, err, failMsg)
 		return
 	}
 

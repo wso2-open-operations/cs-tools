@@ -99,12 +99,27 @@ func TestInternalAccountHandler(t *testing.T) {
 		assertStatus(t, w, http.StatusBadRequest)
 	})
 
-	t.Run("maps an upstream conflict", func(t *testing.T) {
-		m := &mockInternalAccountClient{err: &apierror.Error{StatusCode: http.StatusConflict}}
+	t.Run("maps an upstream conflict and keeps its reason", func(t *testing.T) {
+		m := &mockInternalAccountClient{err: &apierror.Error{StatusCode: http.StatusConflict, Body: `{"message":"a project with this key already exists"}`}}
 		r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`)))
 		r.SetPathValue("id", id)
 		w := httptest.NewRecorder()
 		NewInternalAccountHandler(m).CreateAccountProject(w, r)
 		assertStatus(t, w, http.StatusConflict)
+		if !strings.Contains(w.Body.String(), "a project with this key already exists") {
+			t.Errorf("body %q does not carry the upstream reason", w.Body.String())
+		}
+	})
+
+	t.Run("keeps the reason of a refused invitation", func(t *testing.T) {
+		m := &mockInternalAccountClient{err: &apierror.Error{StatusCode: http.StatusBadRequest, Body: `{"message":"this address is not in an allowed domain"}`}}
+		r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`)))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		NewInternalAccountHandler(m).InviteProjectContact(w, r)
+		assertStatus(t, w, http.StatusBadRequest)
+		if !strings.Contains(w.Body.String(), "not in an allowed domain") {
+			t.Errorf("body %q does not carry the upstream reason", w.Body.String())
+		}
 	})
 }
