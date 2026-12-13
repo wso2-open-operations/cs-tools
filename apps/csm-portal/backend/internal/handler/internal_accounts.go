@@ -20,6 +20,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
@@ -30,6 +31,7 @@ type entityInternalAccountClient interface {
 	CreateAccount(ctx context.Context, body []byte) ([]byte, error)
 	CreateAccountProject(ctx context.Context, accountID string, body []byte) ([]byte, error)
 	InviteProjectContact(ctx context.Context, projectID string, body []byte) ([]byte, error)
+	RemoveProjectContact(ctx context.Context, projectID, email string) error
 }
 
 // InternalAccountHandler handles the admin routes for internal accounts: the
@@ -58,6 +60,33 @@ func (h *InternalAccountHandler) CreateAccountProject(w http.ResponseWriter, r *
 // InviteProjectContact handles POST /projects/{id}/contacts.
 func (h *InternalAccountHandler) InviteProjectContact(w http.ResponseWriter, r *http.Request) {
 	h.forward(w, r, "id", "Failed to invite contact.", h.entity.InviteProjectContact)
+}
+
+// RemoveProjectContact handles DELETE /projects/{id}/contacts/{email}. The entity
+// service deactivates the contact (it never deletes the row) and refuses a project
+// that is linked to Salesforce, so this route cannot touch a customer project.
+func (h *InternalAccountHandler) RemoveProjectContact(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if !uuidRe.MatchString(id) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	email := strings.TrimSpace(r.PathValue("email"))
+	if email == "" || !strings.Contains(email, "@") {
+		writeError(w, http.StatusBadRequest, "A valid contact email is required.")
+		return
+	}
+	if err := h.entity.RemoveProjectContact(r.Context(), id, email); err != nil {
+		slog.ErrorContext(r.Context(), "Failed to remove contact.", "userID", user.UserID, "id", id, "err", err)
+		mapUpstreamError(w, err, "Failed to remove contact.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // forward reads the JSON body, checks the optional path id and relays the

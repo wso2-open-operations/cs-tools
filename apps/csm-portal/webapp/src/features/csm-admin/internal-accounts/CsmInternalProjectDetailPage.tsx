@@ -42,7 +42,10 @@ import { useNavigate, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useGetProject } from "@features/csm-projects/api/useGetProject";
 import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
-import { useInviteInternalContact } from "@features/csm-admin/internal-accounts/useInternalAccounts";
+import {
+  useInviteInternalContact,
+  useRemoveInternalContact,
+} from "@features/csm-admin/internal-accounts/useInternalAccounts";
 import { isPlausibleEmail } from "@features/csm-users/utils/isPlausibleEmail";
 
 function InviteDialog({
@@ -117,6 +120,45 @@ function InviteDialog({
   );
 }
 
+function RemoveDialog({
+  projectId,
+  email,
+  onClose,
+}: {
+  projectId: string;
+  email: string;
+  onClose: () => void;
+}): JSX.Element {
+  const { mutate, isPending, error } = useRemoveInternalContact(projectId);
+  return (
+    <Dialog open onClose={isPending ? undefined : onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Remove user</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Typography variant="body2">
+            Remove {email} from this project? They lose access to its cases and details in the
+            Customer Portal. You can add them again later.
+          </Typography>
+          {error && <Alert severity="error">{error.message || "Failed to remove the user."}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={isPending}>
+          Cancel
+        </Button>
+        <Button
+          color="error"
+          variant="contained"
+          disabled={isPending}
+          onClick={() => mutate(email, { onSuccess: onClose })}
+        >
+          Remove
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 /** One internal project: the people on it, and a way to invite another. */
 export default function CsmInternalProjectDetailPage(): JSX.Element {
   const { accountId = "", projectId = "" } = useParams<{
@@ -125,6 +167,7 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
   }>();
   const navigate = useNavigate();
   const [inviting, setInviting] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
   const project = useGetProject(projectId);
   const contacts = useSearchProjectContacts(projectId);
   const rows = contacts.data ?? [];
@@ -175,12 +218,13 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
                 <TableCell>Email</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell>Roles</TableCell>
+                <TableCell align="right" />
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4}>
+                  <TableCell colSpan={5}>
                     <Typography variant="body2" color="text.secondary">
                       No users yet. Add one to invite them.
                     </Typography>
@@ -199,6 +243,13 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
                       ))}
                     </Stack>
                   </TableCell>
+                  <TableCell align="right">
+                    {contact.email && contact.registrationState !== "DEACTIVATED" && (
+                      <Button size="small" color="error" onClick={() => setRemoving(contact.email ?? null)}>
+                        Remove
+                      </Button>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -206,6 +257,9 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
         </TableContainer>
       )}
 
+      {removing && (
+        <RemoveDialog projectId={projectId} email={removing} onClose={() => setRemoving(null)} />
+      )}
       {inviting && <InviteDialog projectId={projectId} onClose={() => setInviting(false)} />}
     </Stack>
   );

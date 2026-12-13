@@ -48,6 +48,38 @@ func (m *mockInternalAccountClient) InviteProjectContact(_ context.Context, id s
 	return m.record(id, body)
 }
 
+func (m *mockInternalAccountClient) RemoveProjectContact(_ context.Context, id, email string) error {
+	m.gotID, m.gotBody = id, email
+	return m.err
+}
+
+func TestRemoveProjectContact(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	do := func(m *mockInternalAccountClient, email string) *httptest.ResponseRecorder {
+		r := withUser(httptest.NewRequest(http.MethodDelete, "/x", nil))
+		r.SetPathValue("id", id)
+		r.SetPathValue("email", email)
+		w := httptest.NewRecorder()
+		NewInternalAccountHandler(m).RemoveProjectContact(w, r)
+		return w
+	}
+	m := &mockInternalAccountClient{}
+	assertStatus(t, do(m, "a@wso2.com"), http.StatusNoContent)
+	if m.gotID != id || m.gotBody != "a@wso2.com" {
+		t.Fatalf("got %q %q", m.gotID, m.gotBody)
+	}
+	assertStatus(t, do(&mockInternalAccountClient{}, "not-an-email"), http.StatusBadRequest)
+	up := &mockInternalAccountClient{err: &apierror.Error{StatusCode: http.StatusBadRequest, Body: `{"message":"this project is linked to Salesforce"}`}}
+	w := do(up, "a@wso2.com")
+	assertStatus(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "linked to Salesforce") {
+		t.Errorf("body %q lacks the upstream reason", w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	NewInternalAccountHandler(&mockInternalAccountClient{}).RemoveProjectContact(w, httptest.NewRequest(http.MethodDelete, "/x", nil))
+	assertStatus(t, w, http.StatusUnauthorized)
+}
+
 func TestInternalAccountHandler(t *testing.T) {
 	const id = "11111111-1111-1111-1111-111111111111"
 

@@ -56,9 +56,9 @@ one clears it. The identity provider is neither read nor
 written for the phone. A user whose record has no phone shows none until they set one.
 Tests: `TestGetMe`, `TestPatchMe`.
 
-## Internal accounts (POST /accounts, POST /accounts/{id}/projects, POST /projects/{id}/contacts)
+## Internal accounts (POST /accounts, POST /accounts/{id}/projects, POST /projects/{id}/contacts, DELETE /projects/{id}/contacts/{email})
 
-Admin-only (`PermAdmin`) pass-throughs to entity-service, which validates and owns the rules (null `sf_id` and `isInternal` on the account, the Internal App Support type, allowed invitation domains). The body goes through unchanged, so nothing here duplicates those checks. The contacts route exists upstream only when `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is `"true"`; otherwise it is a 404. The contacts route is not limited to internal projects here: for a Salesforce-backed project entity-service takes its usual Salesforce invitation path, so a CSM admin can invite to a customer project through it. That is intended (the admin gate is the control).
+Admin-only (`PermAdmin`) pass-throughs to entity-service, which validates and owns the rules (null `sf_id` and `isInternal` on the account, the Internal App Support type, allowed invitation domains). The body goes through unchanged, so nothing here duplicates those checks. The contacts route exists upstream only when `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is `"true"`; otherwise it is a 404. The contacts route is not limited to internal projects here: for a Salesforce-backed project entity-service takes its usual Salesforce invitation path, so a CSM admin can invite to a customer project through it. That is intended (the admin gate is the control). `DELETE /projects/{id}/contacts/{email}` (`RemoveProjectContact`) is the same: it deactivates the contact upstream and the webapp only offers it on the internal project page.
 
 ## Creating a user (POST /users)
 

@@ -122,3 +122,25 @@ export function useInviteInternalContact(
       }),
   });
 }
+
+/**
+ * Remove a person from an Internal App Support project
+ * (`DELETE /projects/{id}/contacts/{email}`, admin only). The contact is
+ * deactivated, not deleted, so adding them again later works.
+ */
+export function useRemoveInternalContact(
+  projectId: string,
+): UseMutationResult<unknown, Error, string> {
+  const api = useBackendApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (email) =>
+      api.delete(
+        `/projects/${encodeURIComponent(projectId)}/contacts/${encodeURIComponent(email)}`,
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: [ApiQueryKeys.PROJECT_CONTACTS, projectId],
+      }),
+  });
+}
