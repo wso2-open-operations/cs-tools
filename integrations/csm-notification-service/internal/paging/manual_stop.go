@@ -29,8 +29,8 @@ import (
 )
 
 // manualStopPrefix starts every cancel reason of a chain stopped by hand
-// (paging.stop_requested): "Stopped manually: <reason>". It never names who
-// stopped it: only an admin or a head may, so the name adds nothing. The card
+// (paging.stop_requested): "Stopped manually: <reason>". It does not name who
+// stopped it; the reason is what the room is told. The card
 // and the summary note show the whole reason; logs show only the prefix,
 // since the reason is free text.
 const manualStopPrefix = "Stopped manually"

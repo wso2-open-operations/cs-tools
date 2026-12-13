@@ -2726,11 +2726,36 @@ func seedProjectContactWithRole(t *testing.T, pool *pgxpool.Pool, projectID, ema
 		t.Fatalf("seed project_group_role: %v", err)
 	}
 
+	// A membership grants access only through its own account_contact linked
+	// to an active EXTERNAL user holding the same email: give each contact both.
+	userName := "cr-cf-user-" + strings.ToLower(email)
+	var userID, accountContactID string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, name, first_name, last_name, email, is_active, is_system_user)
+		 VALUES (gen_random_uuid(), now(), now(), 'cr-customer-flag-test', 'cr-customer-flag-test', $1, 'Flag Contact', 'Flag', 'Contact', $2, true, false)
+		 ON CONFLICT (user_name) DO UPDATE SET email = EXCLUDED.email
+		 RETURNING id::text`, userName, email).Scan(&userID); err != nil {
+		t.Fatalf("seed user %s: %v", email, err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, userID); err != nil {
+		t.Fatalf("type user %s EXTERNAL: %v", email, err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+		 VALUES (gen_random_uuid(), now(), now(), 'cr-customer-flag-test', 'cr-customer-flag-test', $1, $2, $3)
+		 RETURNING id::text`, userName, crCustomerFlagAccountID, userID).Scan(&accountContactID); err != nil {
+		t.Fatalf("seed account_contact %s: %v", email, err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM account_contact WHERE id = $1`, accountContactID)
+	})
+
 	var contactID string
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
 		 VALUES (gen_random_uuid(), now(), now(), 'cr-customer-flag-test', 'cr-customer-flag-test', $1, $2, $3, $4::project_contact_state_enum)
-		 RETURNING id::text`, email, crCustomerFlagAccountContactID, projectID, state).Scan(&contactID); err != nil {
+		 RETURNING id::text`, email, accountContactID, projectID, state).Scan(&contactID); err != nil {
 		t.Fatalf("seed project_contact %s: %v", email, err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM project_contact WHERE id = $1`, contactID) })
@@ -4254,7 +4279,7 @@ func TestChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly(t *test
 		seedExternalGroupMembers(t, f.scoped, crCABGroupID, crCABExternalID)
 		id := f.create(domain.ChangeRequestTypeNormal, crFlowGroupID)
 		_, err := f.patchState(id, domain.ChangeRequestStateAssess)
-		f.wantValidationError("CAB of customers only", err, `the "CAB Approval" group has no active internal (WSO2) members`)
+		f.wantValidationError("CAB of customers only", err, `the "CAB Approval" group has no active internal (Choreo Labs) members`)
 		f.wantValidationError("CAB of customers only", err, "external/customer users")
 		if got := f.state(id); got != "NEW" {
 			t.Fatalf("state after refused Request Approval = %q, want NEW", got)
@@ -4271,7 +4296,7 @@ func TestChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly(t *test
 		seedApprovalGroupMembers(t, f.scoped, crECABGroupID, crECABMemberUserID)
 		id := f.create(domain.ChangeRequestTypeEmergency, crFlowGroupID)
 		_, err := f.patchState(id, domain.ChangeRequestStateAssess)
-		f.wantValidationError("Emergency CAB of customers only", err, `the "CAB Approval" group has no active internal (WSO2) members`)
+		f.wantValidationError("Emergency CAB of customers only", err, `the "CAB Approval" group has no active internal (Choreo Labs) members`)
 		if got := f.state(id); got != "NEW" {
 			t.Fatalf("state after refused Request Approval = %q, want NEW", got)
 		}
@@ -4288,7 +4313,7 @@ func TestChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly(t *test
 		// The CAB's only member becomes a customer after the peer stage exists.
 		f.execSQL(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, crCABMemberUserID1)
 		err := f.decide(id, crFlowPeerAID, "approved")
-		f.wantValidationError("peer approval into a CAB of customers only", err, `the "CAB Approval" group has no active internal (WSO2) members`)
+		f.wantValidationError("peer approval into a CAB of customers only", err, `the "CAB Approval" group has no active internal (Choreo Labs) members`)
 		f.expect(id, "after the refused peer approval", "ASSESS", "canceled")
 	})
 	t.Run("Review", func(t *testing.T) {
@@ -4303,7 +4328,7 @@ func TestChangeRequestFlowIntegration_AllExternalGroupsAreRefusedClearly(t *test
 		f.execSQL(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id IN ($1, $2, $3, $4)`,
 			crFlowCreatorID, crFlowPeerAID, crFlowPeerBID, crFlowOutsiderID)
 		_, err := f.patchState(id, domain.ChangeRequestStateReview)
-		f.wantValidationError("Review of a team of customers", err, "the assigned team has no active internal (WSO2) members")
+		f.wantValidationError("Review of a team of customers", err, "the assigned team has no active internal (Choreo Labs) members")
 		f.expect(id, "after the refused review", "IMPLEMENT", "review", "canceled")
 	})
 }
@@ -4322,7 +4347,7 @@ func TestChangeRequestFlowIntegration_ExternalUserCannotDecideInternalStage(t *t
 
 	wantRefused := func(stage, userID string) {
 		t.Helper()
-		f.wantForbidden(stage+" decision by "+userID, f.decide(id, userID, "approved"), "only active internal (WSO2) users")
+		f.wantForbidden(stage+" decision by "+userID, f.decide(id, userID, "approved"), "only active internal (Choreo Labs) users")
 		f.wantForbidden(stage+" rejection by "+userID, f.decide(id, userID, "rejected"), stage)
 		if got := f.canDecideAs(id, userID); len(got) != 0 {
 			t.Fatalf("canDecide for %s on %s = %v, want none", userID, stage, got)
@@ -4340,7 +4365,7 @@ func TestChangeRequestFlowIntegration_ExternalUserCannotDecideInternalStage(t *t
 	f.execSQL(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, crFlowPeerBID)
 	wantRefused("Peer Approval", crFlowPeerBID)
 	f.execSQL(`UPDATE "user" SET user_type = 'INTERNAL'::user_type_enum, is_active = false WHERE id = $1`, crFlowPeerBID)
-	f.wantForbidden("an inactive peer deciding", f.decide(id, crFlowPeerBID, "approved"), "only active internal (WSO2) users")
+	f.wantForbidden("an inactive peer deciding", f.decide(id, crFlowPeerBID, "approved"), "only active internal (Choreo Labs) users")
 	f.wantState(id, "ASSESS")
 	if st := f.stage(id, "Peer Approval"); st.approvers[crFlowExternalID] != "REQUESTED" {
 		t.Fatalf("refused decision changed the customer's row: %v", st.approvers)

@@ -1044,3 +1044,44 @@ func TestUserService_UpdateUser_RepoError(t *testing.T) {
 		t.Fatalf("expected repo error, got %v", err)
 	}
 }
+
+// ownerAccess is an AccessService that also answers whether the person owns accounts.
+type ownerAccess struct {
+	AccessService
+	owns bool
+	err  error
+}
+
+func (o ownerAccess) OwnsAccounts(context.Context, string) (bool, error) { return o.owns, o.err }
+
+// GetMe tells the customer portal whether to offer the "owned" view: only an
+// internal person who owns an account, and a failed lookup just hides it.
+func TestUserService_GetMe_OwnsAccounts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		userType domain.UserType
+		access   AccessService
+		want     bool
+	}{
+		{"an internal owner", domain.UserTypeInternal, ownerAccess{owns: true}, true},
+		{"an internal user who owns nothing", domain.UserTypeInternal, ownerAccess{}, false},
+		{"a customer is never offered it", domain.UserTypeCustomer, ownerAccess{owns: true}, false},
+		{"a failed lookup hides it", domain.UserTypeInternal, ownerAccess{owns: true, err: errors.New("db down")}, false},
+		{"no ownership support hides it", domain.UserTypeInternal, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := stubUserRepo{
+				getUserByEmail: func(_ context.Context, email string) (domain.User, error) {
+					return domain.User{ID: "11111111-1111-1111-1111-111111111111", Email: email, UserType: tc.userType}, nil
+				},
+			}
+			resp, err := NewUserService(repo, tc.access, "").GetMe(contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com")))
+			if err != nil {
+				t.Fatalf("GetMe returned error: %v", err)
+			}
+			if resp.OwnsAccounts != tc.want {
+				t.Errorf("OwnsAccounts = %v, want %v", resp.OwnsAccounts, tc.want)
+			}
+		})
+	}
+}

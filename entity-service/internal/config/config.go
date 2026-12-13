@@ -29,6 +29,7 @@ import (
 	"unicode"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 )
 
@@ -700,6 +701,18 @@ type Config struct {
 	// wired to unconditional, RLS-bypassing access to every project and
 	// case for every customer.
 	CustomerPortalBackendClientID string
+	// CustomerPortalViewModesEnabled lets the customer portal backend choose, per
+	// request, how an internal user is treated: as a customer on their own
+	// projects ("my", the default) or as staff ("all")
+	// (CUSTOMER_PORTAL_VIEW_MODES_ENABLED). Defaults to false, which keeps
+	// today's behaviour. Turn it on only after the customer portal web app
+	// ships its tabs, or staff lose their all-projects list.
+	CustomerPortalViewModesEnabled bool
+	// CustomerPortalOwnerColumns are the account columns that make an internal
+	// user an account owner, who gets the read-only "owned" view
+	// (CUSTOMER_PORTAL_OWNER_COLUMNS, only names in repository.ValidateOwnerColumns'
+	// allow-list). Defaults to the technical and secondary technical owner.
+	CustomerPortalOwnerColumns []string
 	// SalesEntity* is the Choreo connection to REST sales/sales-entity-service
 	// (POST /customer-search), not GraphQL sales/entity-graphql-service and not
 	// Salesforce. The four connection fields are all-or-nothing like Event Hub.
@@ -981,6 +994,8 @@ func Load() *Config {
 	cfg.ACPInternalEmailDomains = splitComma(os.Getenv("ACP_INTERNAL_EMAIL_DOMAINS"))
 	cfg.ACPReactivationPollInterval = envDuration("ACP_REACTIVATION_POLL_INTERVAL", 5*time.Second)
 	cfg.AuditLogEnabled = getBoolOrDefault("CSM_AUDIT_LOG_ENABLED", false)
+	cfg.CustomerPortalViewModesEnabled = getBoolOrDefault("CUSTOMER_PORTAL_VIEW_MODES_ENABLED", false)
+	cfg.CustomerPortalOwnerColumns = splitCommaOrDefault(os.Getenv("CUSTOMER_PORTAL_OWNER_COLUMNS"), repository.DefaultOwnerColumns)
 	cfg.AuditLogMonthsAhead = envIntInRange("CSM_AUDIT_LOG_MONTHS_AHEAD", 3, 2, 24)
 	cfg.AuditLogRetentionMonths = envIntInRange("CSM_AUDIT_LOG_RETENTION_MONTHS", 18, 12, 120)
 	cfg.CSMMigrationCustomerEngagementIngestEnabled = envFlagOn("CSM_MIGRATION_CUSTOMER_ENGAGEMENT_INGEST_ENABLED")
@@ -1154,6 +1169,9 @@ func (c *Config) Validate() error {
 		if t.val <= 0 {
 			return fmt.Errorf("%s must be greater than 0, got %s", t.name, t.val)
 		}
+	}
+	if err := repository.ValidateOwnerColumns(c.CustomerPortalOwnerColumns); err != nil {
+		return fmt.Errorf("CUSTOMER_PORTAL_OWNER_COLUMNS: %w", err)
 	}
 	// QUERY_HOUR_INTERNAL_EMAIL_DOMAIN is matched with HasSuffix, so a
 	// value missing the "@" matches more than it looks like it does:

@@ -194,3 +194,18 @@ func TestPatchMe_EmptyTimeZoneRejectedBeforeAnyUpstreamCall(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchMe_OwnedViewIsRefusedBeforeSCIM(t *testing.T) {
+	rec := &patchRecorder{}
+	h := newPatchHandler(rec, sp("+15555550123"), nil)
+	r := getMeRequest()
+	r = r.WithContext(entity.WithPortalView(r.Context(), entity.PortalViewOwned))
+	r2 := httptest.NewRequest(http.MethodPatch, "/users/me", strings.NewReader(`{"phoneNumber":"+15555550123"}`)).WithContext(r.Context())
+	w := httptest.NewRecorder()
+
+	h.PatchMe(w, r2)
+
+	if w.Code != http.StatusForbidden || len(rec.calls) != 0 {
+		t.Fatalf("status = %d, calls = %v, want 403 and no SCIM or entity call", w.Code, rec.calls)
+	}
+}

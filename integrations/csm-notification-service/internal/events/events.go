@@ -303,6 +303,14 @@ type CaseCreatedPayload struct {
 	DescriptionTruncated      bool     `json:"descriptionTruncated,omitempty"`
 	IncidentImpactDescription string   `json:"incidentImpactDescription,omitempty"`
 	Recipients                []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs maps a recipient's email (lowercased) to their
+	// entity-service user id, for the send log, which names who was emailed by
+	// id and never by address. Recipients entity-service has no user for are
+	// absent. Used only with CustomerRecipients; otherwise the ids come from
+	// the role lookup.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// ProjectOnboardingStatus/IsEvaluationAccount are deprecated and unused
 	// — a since-reverted feature briefly routed this event's Chat alert by
 	// team/audience and needed these two facts; case.created is back to
@@ -355,6 +363,15 @@ type CommentAddedPayload struct {
 	// format recipients are already used to.
 	IsInternalNote bool     `json:"isInternalNote,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// CustomerRecipients is the part of Recipients entity-service found to be
+	// REGISTERED contacts of the case's project (and not default watchers):
+	// they are sent the customer-portal link, whatever their user type, and
+	// everyone else the CSM-portal link, with no role lookup. A pointer so an
+	// empty list ("nobody is a contact") reads differently from an absent
+	// field (an older publisher), for which recipients are classified by role.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// AuthorEmail is the comment author's own resolved email, added so
 	// dispatch.handleCommentAdded can classify the author as internal/
 	// external (the same role-then-domain classification
@@ -423,6 +440,10 @@ type StatusChangedPayload struct {
 	// dispatch.handleStatusChanged.
 	PreviousStatus string   `json:"previousStatus,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAssignedPayload is TypeCaseAssigned's payload. See CaseCreatedPayload's
@@ -438,6 +459,10 @@ type CaseAssignedPayload struct {
 	// CaseTitle — see StatusChangedPayload's own doc comment.
 	CaseTitle  string   `json:"caseTitle,omitempty"`
 	Recipients []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAcknowledgedPayload is TypeCaseAcknowledged's payload — Chat-only,
@@ -520,6 +545,10 @@ type SeverityChangedPayload struct {
 	SRETeamID   string   `json:"sreTeamId,omitempty"`
 	SRETeamName string   `json:"sreTeamName,omitempty"`
 	Recipients  []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// ChangedAt is when the severity changed (RFC 3339, UTC). The paging
 	// engine uses it to recognise a replay of a change it already handled.
 	// Empty from older publishers.

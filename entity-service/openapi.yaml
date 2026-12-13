@@ -5587,7 +5587,7 @@ paths:
           description: >
             The address is already an active contact on this project, or the project,
             its account or the membership being re-invited has no Salesforce id yet (a
-            generic "please contact WSO2 support" message; the missing id is logged, not returned).
+            generic "please contact Choreo Labs support" message; the missing id is logged, not returned).
           content:
             application/json:
               schema:
@@ -5736,7 +5736,7 @@ paths:
           description: >
             The membership is neither INVITED nor RE-INVITED, so there is no outstanding
             invitation to re-send; or the membership or its contact has no Salesforce id yet
-            (a generic "please contact WSO2 support" message; the missing id is logged, not returned).
+            (a generic "please contact Choreo Labs support" message; the missing id is logged, not returned).
             With deferred Salesforce writes, errorCode salesforce_sync_pending means the
             invitation's Salesforce write is still in progress (try again later) and
             salesforce_sync_failed means it failed or was never handed over (remove the
@@ -5883,7 +5883,7 @@ paths:
         '409':
           description: >
             The project, its account, the membership or its contact has no Salesforce id
-            yet (a generic "please contact WSO2 support" message; the missing id is logged,
+            yet (a generic "please contact Choreo Labs support" message; the missing id is logged,
             not returned). Nothing is written to either system. With deferred Salesforce
             writes, errorCode salesforce_sync_pending means the invitation's Salesforce write
             is still in progress (try again later) and, for a role change, salesforce_sync_failed
@@ -5960,7 +5960,7 @@ paths:
         '409':
           description: >
             The project, its account, the membership or its contact has no Salesforce id
-            yet (a generic "please contact WSO2 support" message; the missing id is logged,
+            yet (a generic "please contact Choreo Labs support" message; the missing id is logged,
             not returned). Nothing is written to either system. With deferred Salesforce
             writes, errorCode salesforce_sync_pending means the invitation's Salesforce write
             is still in progress (try again later). A contact whose deferred write failed or
@@ -14148,11 +14148,12 @@ paths:
       summary: Whether the caller may stop a running call chain by hand.
       description: >
         The portal admin, the CRE head and the CS head may stop any target's
-        calls. A case's (CRE) calls also a CRE rota admin; an incident's (SRE)
-        calls also an SRE rota admin; a Git issue's or an alert email's calls,
-        or any target when targetType is left out, a CRE, SRE or SME rota
-        admin. No team lead may stop calls. The same answer decides who may
-        read GET /call-alert-chains for a case or an incident.
+        calls. A case's (CRE) calls also a CRE rota admin and the Americas
+        Team Lead; an incident's (SRE) calls also an SRE rota admin; a Git
+        issue's or an alert email's calls a CRE, SRE or SME rota admin; any
+        target, when targetType is left out, any of these people. No other
+        team lead may stop calls. The same answer decides who may read
+        GET /call-alert-chains for a case or an incident.
       operationId: getCallAlertStopPermission
       parameters:
         - name: targetType
@@ -14299,8 +14300,8 @@ paths:
         csm-notification-service reported: its level, who each level calls
         and how each call went, by name only. At most 10. Only the people
         who may stop that target's calls may read them: the portal admin and
-        the CRE or CS head, plus a CRE rota admin for a case and an SRE rota
-        admin for an incident.
+        the CRE or CS head, plus a CRE rota admin and the Americas Team Lead
+        for a case and an SRE rota admin for an incident.
       operationId: listCallAlertChains
       parameters:
         - name: targetType
@@ -24672,7 +24673,18 @@ components:
         searchQuery:
           type: string
           maxLength: 200
-          description: Case-insensitive match against username and email.
+          description: >-
+            Case-insensitive match against username and email. A query in UUID form
+            also matches the user whose id it is.
+        searchQueryEmails:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: >-
+            Emails the `searchQuery` also matches, exactly and case-insensitively.
+            For a caller that can map the query to a user this database cannot (an
+            Asgardeo ID). Ignored when `searchQuery` is empty.
         roleIds:
           type: array
           maxItems: 20
@@ -24951,6 +24963,11 @@ components:
         phone:
           type: string
           description: The user's phone number. Omitted when none is stored.
+        sfId:
+          type: string
+          description: >
+            Id of the user's contact record in the external CRM (`user.sf_id`).
+            Omitted when the user has none.
         roles:
           type: array
           uniqueItems: true
@@ -38360,6 +38377,25 @@ components:
             Platform user UUIDs to remove from the incident watch list, applied as `addWatchers`
             is. Not watching is a no-op, and the last watcher may be removed. A user named in both
             lists is a 400.
+        closeOutages:
+          type: array
+          description: |
+            Open outages of this incident to close in the same transaction as a move to RESOLVED,
+            CLOSED or CANCELLED. Every open outage of the incident must be listed, or the update is
+            refused with a 409 naming the outage ("Close outage <number> before resolving this
+            incident."). Only valid with one of those states (400 otherwise); an id that is not an
+            outage of this incident is a 400. Ignored when the incident is already in that state.
+          items:
+            type: object
+            additionalProperties: false
+            required: [outageId]
+            properties:
+              outageId:
+                type: string
+                format: uuid
+              end:
+                type: string
+                description: When service recovered; `YYYY-MM-DD HH:mm:ss` or ISO-8601. Defaults to now.
         environment:
           type: string
           nullable: true
@@ -42074,6 +42110,15 @@ components:
             Total accumulated time (whole seconds) this clock has spent
             paused across every completed pause/resume cycle so far — NOT
             including any currently-open pause (see pausedOn for that).
+        businessPauseDurationSeconds:
+          type: integer
+          format: int64
+          description: >-
+            The part of pauseDurationSeconds that falls on business days
+            (sla.business_pause_duration). A consumer scheduling a 'WSO2
+            Business days' clock adds this, not pauseDurationSeconds (which
+            also counts the weekends the business arithmetic already skips),
+            to the policy duration. 0 for any other schedule.
         durationSeconds:
           type: integer
           format: int64

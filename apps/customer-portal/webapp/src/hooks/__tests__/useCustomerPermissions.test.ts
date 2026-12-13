@@ -15,9 +15,7 @@
 // under the License.
 
 import { renderHook } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import {
   useCustomerPermissions,
@@ -292,69 +290,37 @@ describe("useCustomerPermissions & Permission Matrix", () => {
         expect(result.current.canAccessChangeRequests).toBe(true);
       });
 
-      describe("per-project write access", () => {
-        const readOnlyUser = (extra: Record<string, unknown> = {}) =>
+      describe("the owned view", () => {
+        const ownerWith = (portalViews: string[]) =>
           vi.mocked(useGetUserDetails).mockReturnValue({
-            data: {
-              id: "usr-9",
-              email: "am@wso2.com",
-              firstName: "Account",
-              lastName: "Manager",
-              timeZone: "UTC",
-              roles: ["internal"],
-              isReadOnly: true,
-              ...extra,
-            },
+            data: { id: "u", email: "am@x.com", firstName: "A", lastName: "B", timeZone: "UTC", roles: ["internal"], isReadOnly: false, portalViews },
             isLoading: false,
             isError: false,
           } as ReturnType<typeof useGetUserDetails>);
-        const atProject = (id?: string) => ({ children }: { children: ReactNode }) =>
-          createElement(
-            MemoryRouter,
-            { initialEntries: [id ? `/projects/${id}` : "/"] },
-            createElement(
-              Routes,
-              null,
-              createElement(Route, { path: "projects/:projectId", element: children }),
-              createElement(Route, { path: "*", element: children }),
-            ),
-          );
+        afterEach(() => sessionStorage.clear());
 
-        it("stays read-only outside a project route even when ids are listed", () => {
-          readOnlyUser({ writableProjectIds: ["proj-1"] });
-          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject() });
-          expect(result.current.canCreateCase).toBe(false);
-        });
-
-        it("allows writes inside a listed project", () => {
-          readOnlyUser({ writableProjectIds: ["proj-1"] });
-          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject("proj-1") });
-          expect(result.current.isReadOnly).toBe(false);
-          expect(result.current.canCreateCase).toBe(true);
-          expect(result.current.canManageContacts).toBe(false); // role-based: internal is not an admin
-        });
-
-        it("stays read-only inside a project that is not listed", () => {
-          readOnlyUser({ writableProjectIds: ["proj-1"] });
-          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject("proj-2") });
+        it("is read only, so no write action is offered", () => {
+          sessionStorage.setItem("portal_view", "owned");
+          ownerWith(["my", "owned"]);
+          const { result } = renderHook(() => useCustomerPermissions());
           expect(result.current.isReadOnly).toBe(true);
           expect(result.current.canCreateCase).toBe(false);
+          expect(result.current.can("cases", "read")).toBe(true);
         });
 
-        it("stays read-only when the backend omits the list", () => {
-          readOnlyUser();
-          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject("proj-1") });
-          expect(result.current.canCreateCase).toBe(false);
-        });
-
-        it("does not change a user who is not read-only", () => {
-          vi.mocked(useGetUserDetails).mockReturnValue({
-            data: { id: "u", email: "a@x.com", firstName: "A", lastName: "B", timeZone: "UTC", roles: ["agent"], writableProjectIds: ["proj-1"] },
-            isLoading: false,
-            isError: false,
-          } as ReturnType<typeof useGetUserDetails>);
-          const { result } = renderHook(() => useCustomerPermissions(), { wrapper: atProject("proj-2") });
+        it("does not affect the My view", () => {
+          sessionStorage.setItem("portal_view", "my");
+          ownerWith(["my", "owned"]);
+          const { result } = renderHook(() => useCustomerPermissions());
+          expect(result.current.isReadOnly).toBe(false);
           expect(result.current.canCreateCase).toBe(true);
+        });
+
+        it("ignores a stored owned view the user is not offered", () => {
+          sessionStorage.setItem("portal_view", "owned");
+          ownerWith(["my"]);
+          const { result } = renderHook(() => useCustomerPermissions());
+          expect(result.current.isReadOnly).toBe(false);
         });
       });
 

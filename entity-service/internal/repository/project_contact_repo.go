@@ -41,7 +41,7 @@ type ProjectContactRow struct {
 	Email             string
 	RegistrationState string
 	// ResolvedUserID/ResolvedName/ResolvedEmail come from the "user" row
-	// joined via account_contact.user_name, when one exists -- nil means
+	// joined via account_contact.user_id, when one exists -- nil means
 	// this row has no linked platform identity, the same "no contact
 	// record" case domain.ProjectContact's own doc comment describes.
 	ResolvedUserID *string
@@ -119,10 +119,7 @@ const projectContactColumns = `
 const projectContactFromJoins = `
 	FROM project_contact pc
 	JOIN account_contact ac ON ac.id = pc.account_contact_id
-	LEFT JOIN LATERAL (
-		SELECT * FROM "user" WHERE LOWER(user_name) = LOWER(ac.user_name)
-		ORDER BY (is_active IS TRUE) DESC, created_on, id LIMIT 1
-	) u ON TRUE`
+	LEFT JOIN "user" u ON u.id = ac.user_id`
 
 func scanProjectContact(row interface{ Scan(...any) error }) (ProjectContactRow, error) {
 	var c ProjectContactRow
@@ -210,7 +207,7 @@ func (r *projectContactRepo) GetProjectContactByUserID(ctx context.Context, proj
 	query := "SELECT " + projectContactColumns + `
 	FROM project_contact pc
 	JOIN account_contact ac ON ac.id = pc.account_contact_id
-	JOIN "user" u ON u.id = $2 AND LOWER(u.user_name) = LOWER(ac.user_name)
+	JOIN "user" u ON u.id = $2 AND u.id = ac.user_id
 	WHERE pc.project_id = $1`
 	c, err := scanProjectContact(r.db.QueryRow(ctx, query, projectID, userID))
 	if errors.Is(err, pgx.ErrNoRows) {

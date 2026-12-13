@@ -19,6 +19,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,12 +31,36 @@ import (
 // array falls back to '{}' (fail closed), the same guard is_project_member
 // applies when it reads app.viewer_email. Shared by setCallerIdentity and
 // queueIdentity so the two paths cannot drift.
-const setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALESCE((
+//
+// A membership counts only when it names the caller (linkedMemberUserExists):
+// its address matches AND its account_contact is linked to an active user with
+// that same address.
+var setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALESCE((
 	SELECT array_agg(pc.project_id)::text FROM project_contact pc
 	JOIN project p ON p.id = pc.project_id AND p.is_active IS DISTINCT FROM FALSE
 	LEFT JOIN account a ON a.id = p.account_id
 	WHERE LOWER(pc.email) = LOWER(NULLIF($1, '')) AND pc.state = 'REGISTERED' AND a.deleted_on IS NULL
+	  AND ` + linkedMemberUserExists(`NULLIF($1, '')`) + `
 ), '{}'), true)`
+
+// viewerProjectIDsStatement returns the statement that sets
+// app.viewer_project_ids for scope. Shared by setCallerIdentity and
+// queueIdentity so the two paths cannot drift.
+func viewerProjectIDsStatement(scope SearchScope) (string, []any) {
+	switch {
+	case scope.Unrestricted:
+		return "SELECT set_config('app.viewer_project_ids', '{}', true)", nil
+	case scope.ReadOnly:
+		// The owned projects were already resolved into ProjectIDs, from the
+		// database, so no second query is needed. The same statement makes the
+		// transaction read only: every write then fails (SQLSTATE 25006) whatever
+		// the policies say, with no extra round trip and no policy to maintain.
+		return "SELECT set_config('app.viewer_project_ids', $1, true), set_config('transaction_read_only', 'on', true)",
+			[]any{"{" + strings.Join(scope.ProjectIDs, ",") + "}"}
+	default:
+		return setViewerProjectIDsSQL, []any{scope.ViewerEmail}
+	}
+}
 
 // setCallerIdentity sets the two session-local GUCs a caller-scoped
 // row-level-security policy reads to decide what's visible: app.is_internal
@@ -73,14 +98,9 @@ func setCallerIdentity(ctx context.Context, tx pgx.Tx, scope SearchScope) error 
 	// app.viewer_project_ids: same reasoning as queueIdentity's identical
 	// third statement (scoped.go) -- is_project_member (migration 0152)
 	// reads this cached array instead of running its own per-row query.
-	if scope.Unrestricted {
-		if _, err := tx.Exec(ctx, "SELECT set_config('app.viewer_project_ids', '{}', true)"); err != nil {
-			return fmt.Errorf("set caller identity: viewer_project_ids: %w", err)
-		}
-	} else {
-		if _, err := tx.Exec(ctx, setViewerProjectIDsSQL, scope.ViewerEmail); err != nil {
-			return fmt.Errorf("set caller identity: viewer_project_ids: %w", err)
-		}
+	sql, args := viewerProjectIDsStatement(scope)
+	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		return fmt.Errorf("set caller identity: viewer_project_ids: %w", err)
 	}
 	return nil
 }

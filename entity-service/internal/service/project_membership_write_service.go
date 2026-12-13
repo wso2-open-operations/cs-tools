@@ -176,10 +176,10 @@ const (
 // table or the column would only leak how the system is put together. The
 // real cause is logged with the ids (see requireSalesforceLinks).
 var membershipNotLinkedMessages = map[string]string{
-	membershipOpInvite:      "This contact can't be added to the project right now. Please contact WSO2 support.",
-	membershipOpUpdateRoles: "This contact can't be updated right now. Please contact WSO2 support.",
-	membershipOpDeactivate:  "This contact can't be removed right now. Please contact WSO2 support.",
-	membershipOpResend:      "This invitation can't be re-sent right now. Please contact WSO2 support.",
+	membershipOpInvite:      "This contact can't be added to the project right now. Please contact Choreo Labs support.",
+	membershipOpUpdateRoles: "This contact can't be updated right now. Please contact Choreo Labs support.",
+	membershipOpDeactivate:  "This contact can't be removed right now. Please contact Choreo Labs support.",
+	membershipOpResend:      "This invitation can't be re-sent right now. Please contact Choreo Labs support.",
 }
 
 // membershipNotLinkedError logs why a membership write was refused for a

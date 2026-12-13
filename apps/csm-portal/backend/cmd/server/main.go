@@ -404,7 +404,8 @@ func main() {
 	timecardApproverRoleIDs := handler.RoleIDsForKey(grantableRoles, "timecard_approver")
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
-		WithGrantableRoles(grantableRoles)
+		WithGrantableRoles(grantableRoles).
+		WithSalesforceBaseURL(salesforceBaseURL)
 	grantableRolesHandler := handler.NewGrantableRolesHandler(grantableRoles)
 	dashboardHandler := handler.NewDashboardHandler(accessGuard)
 	// The AI integration service makes the model calls when configured
@@ -856,7 +857,8 @@ func main() {
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)
 	// "Stop call alerts": stop a running call chain by hand. entity-service
-	// decides who may (rota admins, the portal admin, the CRE and CS heads).
+	// decides who may (rota admins, the portal admin, the CRE and CS heads,
+	// and the Americas Team Lead for a case).
 	// PermView, not PermWrite: a rota admin may be a Viewer, and the stop is
 	// entity-service's check alone, as the permission read is.
 	callAlertStopHandler := handler.NewCallAlertStopHandler(customerEntityClient)

@@ -41,6 +41,14 @@ func IsRLSPolicyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "42501"
 }
 
+// IsReadOnlyViolation reports whether err is Postgres refusing a write inside a
+// read-only transaction, which is what a read-only caller (SearchScope.ReadOnly)
+// runs in.
+func IsReadOnlyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "25006"
+}
+
 // callerIdentityContextKey is the context key a resolved caller identity is
 // stored under, set once per request by the server's identity middleware
 // (after auth.Middleware resolves who is calling) and read by every Scoped
@@ -193,11 +201,8 @@ func queueIdentity(batch *pgx.Batch, scope SearchScope) {
 	// app.audit_actor rides in the same statement (no extra round trip): see
 	// SearchScope.AuditActor.
 	batch.Queue("SELECT set_config('app.viewer_email', $1, true), set_config('app.audit_actor', $2, true)", viewerEmail, scope.auditActor())
-	if scope.Unrestricted {
-		batch.Queue("SELECT set_config('app.viewer_project_ids', '{}', true)")
-	} else {
-		batch.Queue(setViewerProjectIDsSQL, viewerEmail)
-	}
+	sql, args := viewerProjectIDsStatement(scope)
+	batch.Queue(sql, args...)
 }
 
 // drainIdentity consumes the three queued identity-setting results ahead of

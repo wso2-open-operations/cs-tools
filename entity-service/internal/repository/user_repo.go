@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -239,12 +240,28 @@ func (r *userRepo) SearchUsers(ctx context.Context, req domain.SearchUsersReques
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(req.Filters.SearchQuery)
 		pattern := "%" + escaped + "%"
 		// Both branches reference the same positional parameter — PostgreSQL allows $N to appear multiple times.
-		where += fmt.Sprintf(
-			" AND (u.user_name ILIKE $%d ESCAPE '\\' OR u.email ILIKE $%d ESCAPE '\\')",
-			argIdx, argIdx,
-		)
+		clause := fmt.Sprintf("u.user_name ILIKE $%d ESCAPE '\\' OR u.email ILIKE $%d ESCAPE '\\'", argIdx, argIdx)
 		filterArgs = append(filterArgs, pattern)
 		argIdx++
+
+		// A pasted user id (the UUID form) finds that user too. The text is only
+		// bound as a uuid when it is one, so any other query cannot fail the cast.
+		if validate.IsUUID(req.Filters.SearchQuery) {
+			clause += fmt.Sprintf(" OR u.id = $%d::uuid", argIdx)
+			filterArgs = append(filterArgs, req.Filters.SearchQuery)
+			argIdx++
+		}
+
+		if len(req.Filters.SearchQueryEmails) > 0 {
+			emails := make([]string, len(req.Filters.SearchQueryEmails))
+			for i, e := range req.Filters.SearchQueryEmails {
+				emails[i] = strings.ToLower(e)
+			}
+			clause += fmt.Sprintf(" OR lower(u.email) = ANY($%d::text[])", argIdx)
+			filterArgs = append(filterArgs, emails)
+			argIdx++
+		}
+		where += " AND (" + clause + ")"
 	}
 
 	if len(req.Filters.UserNames) > 0 {
@@ -520,13 +537,14 @@ func (r *userRepo) GetUserDetail(ctx context.Context, id string) (domain.UserDet
 	var (
 		d                      domain.UserDetail
 		email, userType, phone *string
+		sfID                   *string
 		isActive               *bool
 		name, firstName, lName *string
 	)
 	err := r.db.QueryRow(ctx, `
-		SELECT id::TEXT, user_name, name, first_name, last_name, email, is_active, user_type::TEXT, created_on, updated_on, phone
+		SELECT id::TEXT, user_name, name, first_name, last_name, email, is_active, user_type::TEXT, created_on, updated_on, phone, sf_id
 		FROM "user" WHERE id = $1::uuid`, id).Scan(
-		&d.ID, &d.UserName, &name, &firstName, &lName, &email, &isActive, &userType, &d.CreatedOn, &d.UpdatedOn, &phone)
+		&d.ID, &d.UserName, &name, &firstName, &lName, &email, &isActive, &userType, &d.CreatedOn, &d.UpdatedOn, &phone, &sfID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.UserDetail{}, &apierror.NotFoundError{Msg: "no user found with id: " + id}
 	}
@@ -541,6 +559,9 @@ func (r *userRepo) GetUserDetail(ctx context.Context, id string) (domain.UserDet
 	}
 	if phone != nil && strings.TrimSpace(*phone) != "" {
 		d.Phone = phone
+	}
+	if sfID != nil && strings.TrimSpace(*sfID) != "" {
+		d.SfID = sfID
 	}
 	return d, nil
 }

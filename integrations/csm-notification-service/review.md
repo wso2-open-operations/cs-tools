@@ -97,8 +97,8 @@ review catches it too.
       message, the opposite of what an alert needing attention is for (a real, reported bug fixed
       for the frustration-detection card specifically).
 - [ ] A new team-routable audience resolves its webhook through the same `webhookURLFor` precedence
-      (routed-incident spaces, then static `GOOGLE_CHAT_SPACES`/`INCIDENT_CHAT_SPACES`, then the
-      entity-service `team` table) — don't invent a second, parallel routing table for a new
+      (routed-incident spaces, then static `GOOGLE_CHAT_SPACES`/`INCIDENT_CHAT_SPACES`, then the Americas
+      team's space by key, then the entity-service `team` table by name) — don't invent a second, parallel routing table for a new
       feature.
 
 ## Config and killswitches
@@ -179,3 +179,11 @@ review catches it too.
       timed from its creation and rang every level up to the heads. What this ladder knows is not
       enough on its own: a case answered while no chain ran (stopped by hand, ran out) has no record,
       so the case's response SLA is checked too.
+- [ ] A rung that selects people by a value entity-service filters on (team type, role) still
+      resolves when entity-service matches it differently from this service — the ABT lead pool
+      asked for `cre-abt` by type, an entity-service that compared type case-sensitively missed
+      the synced `CRE-ABT`, and every "Team leads" rung went straight to the heads while `isABT`
+      (an `EqualFold` in Go) still routed the case as on an ABT.
+- [ ] A rung that calls N people out of a pool builds that pool one entry per person: the members
+      read returns a row per membership, so a lead of two ABT teams filled two of the "Team leads"
+      rung's three slots and another lead went uncalled.
