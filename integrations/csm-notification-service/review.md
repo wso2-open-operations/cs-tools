@@ -179,6 +179,9 @@ review catches it too.
       timed from its creation and rang every level up to the heads. What this ladder knows is not
       enough on its own: a case answered while no chain ran (stopped by hand, ran out) has no record,
       so the case's response SLA is checked too.
+- [ ] A new early return in an event handler still reaches the repair a redelivery is there for:
+      the "already answered" checks on `case.created` returned before `resumeRunning`, so a chain
+      whose wake writes failed part way stayed short of calls once the case was answered.
 - [ ] A rung that selects people by a value entity-service filters on (team type, role) still
       resolves when entity-service matches it differently from this service — the ABT lead pool
       asked for `cre-abt` by type, an entity-service that compared type case-sensitively missed

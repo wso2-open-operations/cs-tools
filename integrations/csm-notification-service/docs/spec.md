@@ -99,8 +99,8 @@ team's (CRE) call chain for the case's team, with S1's timing, and only while
 S1 cases are being phoned; a case with no team goes to the shift leads, as a
 support case does. A support case that an engineer has already acknowledged
 and is then converted into a security report analysis is not phoned again:
-it was answered within its response time, and a new chain would start from
-the case's original creation time and ring every level at once. The same holds
+it was already acknowledged, and a new chain would start from the case's
+original creation time and ring every level at once. The same holds
 when its response SLA is already met (someone answered while no calls were
 running, for example after the calls were stopped by hand); a case converted
 before anyone answered is phoned as a security report. A severity set on it later changes nothing: the chain

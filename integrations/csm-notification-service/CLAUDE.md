@@ -1155,8 +1155,12 @@ is keyed by the case id, and `Trigger.Record` is `case`.
   `ACHIEVED` or `COMPLETED` (an engineer replied, or the case was closed).
   `CANCELLED` is not met: a conversion cancels only a clock still running, so an
   unanswered converted case is still paged. No clock, a read that fails (WARN,
-  status or error kind only) or no entity client pages as before. A running
-  chain is left as it is; severity changes and incidents never read it. Wired
+  status or error kind only) or no entity client pages as before. A chain
+  already stored for the case is checked first and repaired (`resumeRunning`
+  re-seeds its missing wakes) before either check can return: both decide only
+  whether a new chain starts, and a redelivered `case.created` is what repairs a
+  chain whose wake writes failed part way (a CodeRabbit finding). Severity changes
+  and incidents never read the clock. Tests also: `paging/case_created_repair_test.go`. Wired
   by `NewEngine` from the notes client, so no new setting. Any CS engineer's
   qualifying reply meets the clock, not only the assignee's. Tests:
   `paging/case_response_met_test.go`, `paging/case_response_met_client_test.go`.

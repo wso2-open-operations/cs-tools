@@ -143,6 +143,17 @@ func (e *Engine) handleCase(ctx context.Context, env events.Envelope, record []b
 				"incidentId", caseID, "caseType", strings.TrimSpace(p.CaseType))
 			return nil
 		}
+		// A chain already stored for the case is repaired, not judged: saving
+		// it and seeding its wakes are two writes, and a redelivered
+		// case.created is what re-seeds the wakes a failure left out
+		// (resumeRunning; Tick only sees wakes that exist). The two checks
+		// below decide only whether a new chain may start, so they must not
+		// return before that repair.
+		if _, found, err := e.store.Get(ctx, caseID); err != nil {
+			return fmt.Errorf("escalation: load ladder for case %s: %w", caseID, err)
+		} else if found {
+			return e.resumeRunning(ctx, caseID)
+		}
 		// entity-service sends case.created again when a case is converted
 		// into a security report analysis (for that type's Chat card), and a
 		// redelivery sends the original again. A case this ladder already saw
@@ -157,7 +168,6 @@ func (e *Engine) handleCase(ctx context.Context, env events.Envelope, record []b
 		// running chain, so a case answered while no chain ran (its calls
 		// stopped by hand, or its ladder already run out) has none. Its
 		// response SLA says it was answered: a met response starts no chain.
-		// A chain already running is left as it is.
 		if e.caseResponseMet(ctx, caseID) {
 			slog.InfoContext(ctx, "escalation: case response SLA already met; case.created starts no chain",
 				"incidentId", caseID, "ladder", ladderName(e.cfg.Kind), "caseType", strings.TrimSpace(p.CaseType))
