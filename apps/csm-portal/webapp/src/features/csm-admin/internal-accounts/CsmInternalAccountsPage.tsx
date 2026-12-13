@@ -18,10 +18,12 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   Skeleton,
   Stack,
   Table,
@@ -89,6 +91,11 @@ function CreateAccountDialog({
               disabled={isPending}
               autoFocus
               required
+            />
+            {/* Always checked and not editable: this page only makes internal accounts. */}
+            <FormControlLabel
+              control={<Checkbox checked disabled />}
+              label="Internal account"
             />
           </Stack>
         </DialogContent>

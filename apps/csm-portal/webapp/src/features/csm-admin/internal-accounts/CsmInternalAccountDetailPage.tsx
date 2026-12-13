@@ -90,6 +90,12 @@ function CreateProjectDialog({
               autoFocus
               required
             />
+            {/* Fixed: this page only makes Internal App Support projects. */}
+            <TextField
+              label="Project type"
+              value="Internal App Support"
+              disabled
+            />
             <TextField
               label="Project key"
               value={key}
