@@ -788,6 +788,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: RequestEntityTooLarge
           content:
@@ -796,6 +802,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (the upstream entity service is unavailable)
           content:
             application/json:
               schema:
@@ -848,6 +860,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (the upstream entity service is unavailable)
           content:
             application/json:
               schema:
@@ -2975,11 +2993,11 @@ components:
           type: string
         type:
           type: string
-          enum: [outage, degradation, planned]
+          enum: [outage, degradation, planned, null]
           nullable: true
         status:
           type: string
-          enum: [in_progress, resolved]
+          enum: [in_progress, resolved, null]
           nullable: true
           description: Derived from whether the outage has an end time; never stored or accepted as input.
         begin:
@@ -2993,11 +3011,13 @@ components:
         shortDescription:
           type: string
         configurationItem:
-          $ref: '#/components/schemas/OutageConfigurationItemRef'
           nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OutageConfigurationItemRef'
         incident:
-          $ref: '#/components/schemas/OutageIncidentRef'
           nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OutageIncidentRef'
         affectedConfigurationItems:
           type: array
           items:
