@@ -92,12 +92,13 @@ func TestUserSearchIDIntegration_SearchQueryEmailsMatchExactlyIgnoringCase(t *te
 }
 
 func TestUserSearchIDIntegration_SearchQueryEmailsAreIgnoredWithoutAQuery(t *testing.T) {
-	got := searchUsersIDs(t, domain.SearchUsersFilters{SearchQueryEmails: []string{"usi-bob@example.com"}})
-	for _, id := range got {
-		if id != usiAliceID && id != usiBobID {
-			continue
-		}
-		return // the unfiltered list includes the seeded rows, as it should
+	// Scoped to the two seeded users, so other rows cannot mask a regression where
+	// the emails narrow the list on their own: that would return only Bob.
+	got := searchUsersIDs(t, domain.SearchUsersFilters{
+		UserIDs:           []string{usiAliceID, usiBobID},
+		SearchQueryEmails: []string{"usi-bob@example.com"},
+	})
+	if len(got) != 2 {
+		t.Errorf("got %v, want both seeded users", got)
 	}
-	t.Errorf("an empty query must list everyone; seeded users missing from %d rows", len(got))
 }

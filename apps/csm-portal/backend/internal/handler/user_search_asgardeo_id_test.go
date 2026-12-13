@@ -131,3 +131,56 @@ func TestSearchUsers_ResolvedEmailReplacesCallerSentOnes(t *testing.T) {
 		t.Errorf("forwarded body = %s, want only the SCIM user's email", captured)
 	}
 }
+
+// The entity service decodes keys case-insensitively, so a differently-cased
+// `filters` must not slip a caller's emails past the drop.
+func TestSearchUsers_CallerEmailsAreDroppedFromAnyFiltersSpelling(t *testing.T) {
+	captured, _ := searchWithLookup(t,
+		`{"Filters":{"searchQuery":"jane","SEARCHQUERYEMAILS":["other@example.com"]}}`,
+		func(string) (string, error) { return "", nil })
+	if strings.Contains(captured, "example.com") {
+		t.Errorf("forwarded body = %s, want the caller's emails gone", captured)
+	}
+	var got struct {
+		Filters struct {
+			SearchQuery string `json:"searchQuery"`
+		} `json:"filters"`
+	}
+	if err := json.Unmarshal([]byte(captured), &got); err != nil || got.Filters.SearchQuery != "jane" {
+		t.Errorf("forwarded body = %s, want the rest of the filters kept under the canonical key", captured)
+	}
+}
+
+func TestSearchUsers_TwoSpellingsOfFiltersAreRefused(t *testing.T) {
+	h := NewUsersHandler(&mockSCIMClient{}, &mockEntityUserClient{}, testDirectory(t), nil)
+	w := httptest.NewRecorder()
+	h.SearchUsers(w, withUser(httptest.NewRequest(http.MethodPost, "/users/search",
+		strings.NewReader(`{"filters":{"searchQuery":"a"},"Filters":{"searchQueryEmails":["x@example.com"]}}`))))
+	assertStatus(t, w, http.StatusBadRequest)
+}
+
+func TestSearchUsers_DifferentlyCasedSearchQueryStillResolvesAnAsgardeoID(t *testing.T) {
+	captured, asked := searchWithLookup(t,
+		`{"filters":{"SearchQuery":"`+searchAsgardeoID+`"}}`,
+		func(string) (string, error) { return "jane@example.com", nil })
+	if len(asked) != 1 || !strings.Contains(captured, `"searchQueryEmails":["jane@example.com"]`) {
+		t.Errorf("asked %v, forwarded %s; want the lookup made and the email forwarded", asked, captured)
+	}
+}
+
+// The entity service's UUID check is anchored, so a padded query must go
+// forward trimmed on every path or the database id match is skipped.
+func TestSearchUsers_PaddedUUIDQueryIsForwardedTrimmed(t *testing.T) {
+	for name, lookup := range map[string]func(string) (string, error){
+		"scim hit":   func(string) (string, error) { return "jane@example.com", nil },
+		"scim miss":  func(string) (string, error) { return "", nil },
+		"scim error": func(string) (string, error) { return "", errors.New("scim down") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			captured, _ := searchWithLookup(t, `{"filters":{"searchQuery":"  `+searchAsgardeoID+` "}}`, lookup)
+			if !strings.Contains(captured, `"searchQuery":"`+searchAsgardeoID+`"`) {
+				t.Errorf("forwarded body = %s, want the trimmed query", captured)
+			}
+		})
+	}
+}

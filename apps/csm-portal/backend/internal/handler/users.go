@@ -642,6 +642,12 @@ func (h *UsersHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
 
 	// The registry lives here, so the teamIds filter is resolved here: the
 	// entity service is handed group names it can run a membership query with.
+	body, err = canonicalizeUserSearchKeys(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	body, err = h.resolveUserSearchFilters(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
