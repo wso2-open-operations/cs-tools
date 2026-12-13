@@ -374,7 +374,7 @@ The Service pickers (`useSearchItServices`, used by the incident, change-request
 
 ## A user's Asgardeo ID (Users > a user's profile)
 
-The details card shows the user's Asgardeo UUID with a copy icon (`components/CopyableValue`: monospace value, icon turns into a tick after copying, "Couldn't copy" when the browser refuses, "Not available" and no icon when the profile carries no `asgardeoUserId`). The backend sends it for staff and for external contacts when the SCIM lookup found an account; it is absent otherwise, which is why the cell is always shown rather than hidden.
+The details card shows the user's Asgardeo UUID with a copy icon (`components/CopyableValue`: monospace value, icon turns into a tick after copying, "Couldn't copy" when the browser refuses, "Not available" and no icon when the profile carries no `asgardeoUserId`). The backend sends it for staff and for external contacts when the SCIM lookup found an account; it is absent otherwise, which is why the cell is always shown rather than hidden. The Users list search box also accepts a pasted Asgardeo ID or user ID (see the backend's "Searching users by Asgardeo ID"); the webapp sends it as the plain `searchQuery`, with no client-side UUID detection.
 
 ## Routing (`src/App.tsx`)
 

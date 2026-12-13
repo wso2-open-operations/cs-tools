@@ -432,3 +432,63 @@ func TestClient_AddRoleMembers(t *testing.T) {
 		}
 	})
 }
+
+func TestClient_LookupEmailByID(t *testing.T) {
+	const id = "70aa5b28-c8ca-4fc7-9da4-6a9ebfaad99e"
+
+	t.Run("finds the user in the internal org", func(t *testing.T) {
+		var paths []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.URL.Path)
+			_, _ = w.Write([]byte(`{"id": "` + id + `", "userName": "staff@example.com"}`))
+		}))
+		defer srv.Close()
+
+		email, err := testClient(srv).LookupEmailByID(context.Background(), id)
+		if err != nil || email != "staff@example.com" {
+			t.Fatalf("got %q, %v; want the userName", email, err)
+		}
+		if !reflect.DeepEqual(paths, []string{"/organizations/internal/users/" + id}) {
+			t.Errorf("paths = %v, want only the internal org asked", paths)
+		}
+	})
+
+	t.Run("falls back to the external org when internal does not hold it", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/internal/") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id": "` + id + `", "userName": "DEFAULT/contact@example.com"}`))
+		}))
+		defer srv.Close()
+
+		email, err := testClient(srv).LookupEmailByID(context.Background(), id)
+		if err != nil || email != "contact@example.com" {
+			t.Fatalf("got %q, %v; want the external user's email, domain prefix removed", email, err)
+		}
+	})
+
+	t.Run("an ID neither org holds is empty, not an error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+
+		email, err := testClient(srv).LookupEmailByID(context.Background(), id)
+		if err != nil || email != "" {
+			t.Fatalf("got %q, %v; want empty and no error", email, err)
+		}
+	})
+
+	t.Run("any other upstream failure is returned", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+
+		if _, err := testClient(srv).LookupEmailByID(context.Background(), id); err == nil {
+			t.Fatal("want the 500 returned")
+		}
+	})
+}

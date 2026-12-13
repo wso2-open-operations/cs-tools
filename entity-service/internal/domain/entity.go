@@ -93,10 +93,15 @@ type Pagination struct {
 
 // SearchUsersFilters holds the optional filter criteria for a user search.
 type SearchUsersFilters struct {
-	SearchQuery string     `json:"searchQuery"`
-	RoleIDs     []UserRole `json:"roleIds"`
-	UserNames   []string   `json:"userNames"`
-	Emails      []string   `json:"emails"`
+	SearchQuery string `json:"searchQuery"`
+	// SearchQueryEmails are emails the free-text SearchQuery also matches, exactly
+	// and case-insensitively (ORed with the username/email/id match). A caller that
+	// can map the query to a user this database cannot -- an Asgardeo ID -- sends
+	// that user's email here. Ignored when SearchQuery is empty.
+	SearchQueryEmails []string   `json:"searchQueryEmails"`
+	RoleIDs           []UserRole `json:"roleIds"`
+	UserNames         []string   `json:"userNames"`
+	Emails            []string   `json:"emails"`
 	// UserIDs restricts the search to specific users. It intersects with the other
 	// filters. There is no implicit active-only default; users are only filtered
 	// by activeness when Active is explicitly set.

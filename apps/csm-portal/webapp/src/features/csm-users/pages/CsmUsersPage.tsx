@@ -172,7 +172,7 @@ export default function CsmUsersPage(): JSX.Element {
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
         <Typography variant="body2" color="text.secondary">
-          Search across username and email (case-insensitive). Filter by group, team and status.
+          Search across username and email (case-insensitive), or paste a user ID or Asgardeo ID. Filter by group, team and status.
         </Typography>
         <Stack direction="row" spacing={1} alignItems="center">
           {canCreateUser && (
@@ -198,10 +198,10 @@ export default function CsmUsersPage(): JSX.Element {
         <TextField
           size="small"
           label="Search users"
-          placeholder="Search users by username or email"
+          placeholder="Search users by username, email or ID"
           value={searchText}
           onChange={handleSearchChange}
-          slotProps={{ htmlInput: { "aria-label": "Search users by username or email" } }}
+          slotProps={{ htmlInput: { "aria-label": "Search users by username, email or ID" } }}
           sx={{ minWidth: 280, flex: 1 }}
         />
 

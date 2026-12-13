@@ -12008,3 +12008,13 @@ The caller chooses nothing but the case and the answers:
 A failed dispatch is a 503, which the backend retries. Tests:
 `log_collection_service_test.go`, `log_collection_handler_test.go`, and
 `TestConfig_Validate_LogCollectionRepo`.
+
+## POST /users/search matches a pasted user id, and `searchQueryEmails`
+
+When `searchQuery` is UUID-shaped, `userRepo.SearchUsers` ORs `u.id = $n::uuid` into the
+username/email `ILIKE` group (the text is only bound as a uuid when `validate.IsUUID`
+says it is one, so a plain query can never fail the cast). `searchQueryEmails` adds
+`lower(u.email) = ANY(...)` to the same OR group, only inside a non-empty `searchQuery`.
+It exists because the Asgardeo ID is not stored here: the CSM backend resolves it through
+SCIM and sends the user's email. Test: `user_search_id_integration_test.go`
+(`CASE_STATS_TEST_DSN`).
