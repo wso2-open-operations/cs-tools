@@ -755,7 +755,8 @@ export default function UserProfilePage(): JSX.Element {
             <ExternalAccountMetaCell status={user.externalAccount} />
           )}
           <MetaCell label="Asgardeo ID">
-            <CopyableValue label="Asgardeo ID" value={user.asgardeoUserId} />
+            {/* Keyed by the user: this page stays mounted across a profile change, and the copied tick must not carry over. */}
+            <CopyableValue key={user.id} label="Asgardeo ID" value={user.asgardeoUserId} />
           </MetaCell>
           {/* A customer contact's record in the external CRM; staff have none. */}
           {!internal && (

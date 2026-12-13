@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import type { ReactElement } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -136,11 +137,9 @@ function LocationProbe() {
   );
 }
 
-function renderPage(
-  routeState?: { from?: string; parentState?: unknown },
-): ReturnType<typeof render> {
+function pageUi(routeState?: { from?: string; parentState?: unknown }): ReactElement {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[{ pathname: "/people/user-1", state: routeState ?? null }]}>
         <Routes>
@@ -149,8 +148,14 @@ function renderPage(
           <Route path="/dashboard" element={<LocationProbe />} />
         </Routes>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderPage(
+  routeState?: { from?: string; parentState?: unknown },
+): ReturnType<typeof render> {
+  return render(pageUi(routeState));
 }
 
 const ROLES_RESPONSE = {
@@ -345,6 +350,23 @@ describe("UserProfilePage", () => {
     expect(screen.getByText("Asgardeo ID")).toBeInTheDocument();
     expect(screen.getAllByText("Not available").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: /Asgardeo ID/ })).not.toBeInTheDocument();
+  });
+
+  it("does not carry the copied tick over to the next profile shown on the same route", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    });
+    mockQueryResult({ data: { ...INTERNAL_USER, asgardeoUserId: "first-id" } });
+    const { rerender } = renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Copy Asgardeo ID" }));
+    expect(await screen.findByRole("button", { name: "Copied Asgardeo ID" })).toBeInTheDocument();
+
+    mockQueryResult({ data: { ...BLOCKED_EXTERNAL_USER, asgardeoUserId: "second-id" } });
+    rerender(pageUi());
+
+    expect(screen.getByText("second-id")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy Asgardeo ID" })).toBeInTheDocument();
   });
 
   it("links an external user's Salesforce ID to its record when a URL is present", () => {
