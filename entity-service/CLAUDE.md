@@ -4760,11 +4760,12 @@ changed.
   membership immediately before each `case.*` email goes out, for
   everything except case creation.** `validateWatchListProjectMembership`
   only ever ran once, when a watcher was first added — someone who later
-  left the project (deactivated, or never finished registering) kept being
-  emailed indefinitely, since nothing re-checked. `filterActiveWatchListUsers`/
-  `isActiveProjectWatcher` (`case_service.go`) re-run that same two-part
-  check (INTERNAL staff, or a REGISTERED `project_contact` on the case's
-  project) against `cv.WatchList`/`before.WatchList` right before each of
+  left the project (deactivated) kept being emailed indefinitely, since
+  nothing re-checked. `filterActiveWatchListUsers`/
+  `isActiveProjectWatcher` (`case_service.go`) re-run a two-part check
+  (INTERNAL staff, or a REGISTERED, INVITED or RE-INVITED `project_contact`
+  on the case's project: an invited contact keeps getting the emails, while
+  adding a watcher still needs a REGISTERED one) against `cv.WatchList`/`before.WatchList` right before each of
   `publishCommentAddedEvent`/`publishStatusChangedEvent`/
   `publishSeverityChangedEvent`/`publishCaseAssigned`'s own Postgres-path
   call sites, silently dropping (logged at INFO, not an error) anyone no
@@ -4772,7 +4773,10 @@ changed.
   requested in the same `CreateCase` call couldn't possibly have gone stale
   within that same request. A repository error while checking a
   given watcher keeps that watcher rather than risk silently dropping a
-  real recipient over a transient failure.
+  real recipient over a transient failure. A rejected new watcher's 400
+  (`watcherRejectionMessage`) mentions "(and internal users)" except for a
+  customer-portal caller (`scope.ViaCustomerPortal`) or an unresolvable scope,
+  who are told only that registered contacts can be added.
 - **Account contacts** (`account_contact`, migration 0026) and **project
   contacts** (`project_contact` + `project_contact_group`/`project_group`/
   `project_group_role`/`project_role`, migrations 000022-000025): new

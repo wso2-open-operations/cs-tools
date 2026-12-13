@@ -2013,9 +2013,21 @@ func (s *caseService) validateWatchListProjectMembership(ctx context.Context, cv
 		if who == "" {
 			who = "a requested watcher"
 		}
-		return &apierror.ValidationError{Msg: fmt.Sprintf("%s is neither an internal user nor a registered contact on this case's project", who)}
+		return &apierror.ValidationError{Msg: s.watcherRejectionMessage(ctx, who)}
 	}
 	return nil
+}
+
+// watcherRejectionMessage is the 400 for a new watcher who is neither a
+// registered contact nor staff. Staff can be added without a contact row, but
+// the customer portal never offers that, so a caller from it (or one whose
+// scope cannot be resolved) is told only about registered contacts.
+func (s *caseService) watcherRejectionMessage(ctx context.Context, who string) string {
+	msg := fmt.Sprintf("%s cannot be added as a watcher: only registered contacts of this case's project", who)
+	if scope, err := s.access.ResolveScope(ctx); err == nil && !scope.ViaCustomerPortal {
+		return msg + " (and internal users) can be added"
+	}
+	return msg + " can be added"
 }
 
 // filterActiveWatchListUsers keeps only the persisted watchers in watchList

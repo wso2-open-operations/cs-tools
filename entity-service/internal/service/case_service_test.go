@@ -3310,6 +3310,10 @@ const (
 )
 
 func newWatchListSkipExistingFixture(currentWatchers []domain.WatchListUser) *watchListSkipExistingFixture {
+	return newWatchListSkipExistingFixtureFor(currentWatchers, alwaysUnrestrictedAccess{})
+}
+
+func newWatchListSkipExistingFixtureFor(currentWatchers []domain.WatchListUser, access AccessService) *watchListSkipExistingFixture {
 	const projectID = "6fa0b42d-1bfa-a694-a002-c9d3604bcb77"
 	f := &watchListSkipExistingFixture{}
 	repo := &stubCaseRepo{
@@ -3343,7 +3347,7 @@ func newWatchListSkipExistingFixture(currentWatchers []domain.WatchListUser) *wa
 			}
 		},
 	}
-	f.svc = NewCaseService(repo, users, nil, alwaysUnrestrictedAccess{}, contactRepo)
+	f.svc = NewCaseService(repo, users, nil, access, contactRepo)
 	return f
 }
 
@@ -3784,6 +3788,20 @@ func TestResolveCaseVolumeTrendWindow(t *testing.T) {
 	}
 }
 
+// The customer portal is never told that staff can be added too.
+func TestCaseService_UpdateCase_WatchList_RejectionOnCustomerPortalOmitsInternalUsers(t *testing.T) {
+	access := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, ViaCustomerPortal: true}}
+	f := newWatchListSkipExistingFixtureFor([]domain.WatchListUser{{ID: wlExistingExternalID}}, access)
+	err := f.update(t, []string{wlExistingExternalID, wlNewExternalID})
+	var ve *apierror.ValidationError
+	if !asValidationError(err, &ve) {
+		t.Fatalf("expected a ValidationError for a new external non-contact, got %v", err)
+	}
+	if !strings.Contains(ve.Msg, "only registered contacts of this case's project can be added") || strings.Contains(ve.Msg, "internal") {
+		t.Errorf("unexpected message: %q", ve.Msg)
+	}
+}
+
 func TestCaseService_UpdateCase_WatchList_StillRejectsNewExternalNonContact(t *testing.T) {
 	f := newWatchListSkipExistingFixture([]domain.WatchListUser{{ID: wlExistingExternalID}})
 	err := f.update(t, []string{wlExistingExternalID, wlNewExternalID})
@@ -3791,7 +3809,7 @@ func TestCaseService_UpdateCase_WatchList_StillRejectsNewExternalNonContact(t *t
 	if !asValidationError(err, &ve) {
 		t.Fatalf("expected a ValidationError for a new external non-contact, got %v", err)
 	}
-	if !strings.Contains(ve.Msg, "neither an internal user nor a registered contact") {
+	if !strings.Contains(ve.Msg, "only registered contacts of this case's project (and internal users) can be added") {
 		t.Errorf("unexpected message: %q", ve.Msg)
 	}
 	if f.written {
