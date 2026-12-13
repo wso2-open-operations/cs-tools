@@ -14168,7 +14168,7 @@ paths:
 
   /usage-metrics/license-downloads/search:
     post:
-      summary: Projects with the day their subscription file was last generated; filters: searchQuery, downloaded, from, to (yyyy-MM-dd UTC).
+      summary: Projects with the time their subscription file was last generated, filterable by download status and date.
       operationId: searchUsageMetricsLicenseDownloads
       requestBody:
         required: true
