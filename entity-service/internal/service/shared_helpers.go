@@ -1853,6 +1853,7 @@ var validSubscriptionTypes = map[domain.SubscriptionType]struct{}{
 	domain.SubscriptionTypeSubscription:             {},
 	domain.SubscriptionTypeCloudEvaluationSupport:   {},
 	domain.SubscriptionTypeInternal:                 {},
+	domain.SubscriptionTypeInternalAppSupport:       {},
 	domain.SubscriptionTypePlatformerSubscription:   {},
 	domain.SubscriptionTypeCloudSupport:             {},
 	domain.SubscriptionTypeProfessionalServices:     {},

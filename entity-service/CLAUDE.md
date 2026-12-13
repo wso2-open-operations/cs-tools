@@ -950,6 +950,13 @@ Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE
 - **Changed through the existing `PATCH /accounts/{id}`** (`isAiUseEnabled`, alone or with the team fields). A request that carries it is admitted only for the CSM portal backend's client id acting for a signed-in person (`WithAIToolUsageAdmin`, the same split as who may de-escalate: its `PermAdmin` route gate is the one admin check); any other caller gets a 403. A request with only team fields keeps the old rule (any internal caller), and its SQL never names the new column, so team edits work on a database that has not applied the migration yet.
 - **Salesforce never writes it** (`TestUpdateAccountFromSalesforceQuery_ColumnSet` pins that).
 
+## Internal accounts and projects (no Salesforce record)
+
+`POST /accounts` and `POST /accounts/{id}/projects` (CSM portal backend acting for a person only, `requireCSMPortalAdminCaller`) create an account and an `Internal App Support` project (with its `Production` `PRIMARY_PRODUCTION` deployment, written in the same statement) that exist only here. Products of the new `INTERNAL_APP` class (`product_category_enum`, migration 0327) have no product versions. Their `sf_id` starts with `domain.InternalSfIDPrefix` (`CSM_INTERNAL-`), which is the one marker for "no Salesforce record"; the account number starts with `ACCT`; `created_by` is the caller's email. A project can only be added under an account with that prefix.
+
+- **Who can be added:** `Invite` on such a project (`inviteInternalUser`, `InternalMembershipRepository`) accepts only an existing, active user whose `user_type` is `INTERNAL`; anyone else is a 400. The person already has a portal identity, so the contact is stored `REGISTERED`, nothing goes to Salesforce and no `project_contact.invited` is published. Only `account_contact` (no `sf_id`, the table needs one) and `project_contact` (+ groups) are written; the user and its roles are never touched.
+- **Not covered yet:** update roles, deactivate, resend still expect Salesforce ids, so on these projects they answer the usual "can't be updated right now" 409. The invitation dry run answers `INVALID` locally without calling Salesforce, and `isCsIntegrationUser: true` on an invite is a 400. A project key clash is a 409 only for the `project_key_key` constraint; account `name` and project `name` limits count characters (VARCHAR(255)).
+
 ## Salesforce Account ingest
 
 `POST /salesforce/events` accepts the ASB envelope `{eventType, entity, referenceId}`

@@ -20,15 +20,23 @@ package service
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
+
+// maxAccountNameLength matches account.name and project.name, both VARCHAR(255): characters, not bytes.
+const maxAccountNameLength = 255
+
+// projectKeyPattern is what a typed project key must look like once upper-cased.
+var projectKeyPattern = regexp.MustCompile(`^[A-Z0-9][A-Z0-9-]{1,49}$`)
 
 type accountService struct {
 	repo repository.AccountRepository
@@ -94,20 +102,42 @@ func WithAIToolUsageAdmin(svc AccountService, csmPortalBackendClientID string) A
 // requireAIToolAdminCaller admits only the CSM portal backend acting for a
 // signed-in internal person to change the AI tool setting.
 func (s *accountService) requireAIToolAdminCaller(ctx context.Context) error {
+	return s.requireCSMPortalAdminCaller(ctx, "the AI tool setting")
+}
+
+// requireCSMPortalAdminCaller admits only the CSM portal backend acting for a
+// signed-in internal person; what names the action in the refusals.
+func (s *accountService) requireCSMPortalAdminCaller(ctx context.Context, what string) error {
 	if s.access == nil {
-		return &apierror.ForbiddenError{Msg: "the AI tool setting is only available to internal staff"}
+		return &apierror.ForbiddenError{Msg: what + " is only available to internal staff"}
 	}
-	if err := RequireInternalCaller(ctx, s.access, "the AI tool setting is only available to internal staff"); err != nil {
+	if err := RequireInternalCaller(ctx, s.access, what+" is only available to internal staff"); err != nil {
 		return err
 	}
 	id := auth.IdentityFromContext(ctx)
 	if id.UserEmail == "" {
-		return &apierror.ForbiddenError{Msg: "the AI tool setting needs a user token, not a service credential"}
+		return &apierror.ForbiddenError{Msg: what + " needs a user token, not a service credential"}
 	}
 	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
-		return &apierror.ForbiddenError{Msg: "the AI tool setting can only be changed through the CSM Portal"}
+		return &apierror.ForbiddenError{Msg: what + " can only be changed through the CSM Portal"}
 	}
 	return nil
+}
+
+// CreateAccount implements AccountService.
+func (s *accountService) CreateAccount(ctx context.Context, req domain.CreateAccountRequest) (domain.AccountDetail, error) {
+	if err := s.requireCSMPortalAdminCaller(ctx, "creating an account"); err != nil {
+		return domain.AccountDetail{}, err
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || utf8.RuneCountInString(name) > maxAccountNameLength {
+		return domain.AccountDetail{}, &apierror.ValidationError{Msg: fmt.Sprintf("name is required and at most %d characters", maxAccountNameLength)}
+	}
+	row, err := s.repo.CreateAccount(ctx, name, auth.IdentityFromContext(ctx).UserEmail)
+	if err != nil {
+		return domain.AccountDetail{}, err
+	}
+	return accountRowToDetail(row), nil
 }
 
 // SearchAccounts implements AccountService.
@@ -211,6 +241,25 @@ func (s *accountService) UpdateAccountTeams(ctx context.Context, req domain.Upda
 		detail.AiUseEnabled = nil
 	}
 	return detail, nil
+}
+
+// CreateAccountProject implements AccountService.
+func (s *accountService) CreateAccountProject(ctx context.Context, accountID string, req domain.CreateAccountProjectRequest) (domain.CreatedProject, error) {
+	if err := s.requireCSMPortalAdminCaller(ctx, "creating a project"); err != nil {
+		return domain.CreatedProject{}, err
+	}
+	if err := validateUUIDs("id", []string{accountID}); err != nil {
+		return domain.CreatedProject{}, err
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || utf8.RuneCountInString(name) > maxAccountNameLength {
+		return domain.CreatedProject{}, &apierror.ValidationError{Msg: fmt.Sprintf("name is required and at most %d characters", maxAccountNameLength)}
+	}
+	key := strings.ToUpper(strings.TrimSpace(req.Key))
+	if !projectKeyPattern.MatchString(key) {
+		return domain.CreatedProject{}, &apierror.ValidationError{Msg: "key must be 2 to 50 letters, digits or hyphens, starting with a letter or digit"}
+	}
+	return s.repo.CreateProject(ctx, accountID, name, key, auth.IdentityFromContext(ctx).UserEmail)
 }
 
 // accountTeamRef builds an EntityRef from a joined "group" id/name pair,
@@ -391,6 +440,6 @@ func accountRowToDetail(row repository.AccountRow) domain.AccountDetail {
 		IsPartner:              accountIsPartner(row.Classification),
 		HasPrimaryPartner:      &row.HasPrimaryPartner,
 		LifeCycle:              row.LifeCycle,
-		AiUseEnabled:     row.AiUseEnabled,
+		AiUseEnabled:           row.AiUseEnabled,
 	}
 }

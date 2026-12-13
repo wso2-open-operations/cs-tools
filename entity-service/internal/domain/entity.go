@@ -730,6 +730,35 @@ type AccountDetail struct {
 	AiUseEnabled *bool `json:"isAiUseEnabled,omitempty"`
 }
 
+// CreateAccountRequest is the body of POST /accounts. Only the name is typed;
+// the number and sf_id are generated.
+type CreateAccountRequest struct {
+	Name string `json:"name"`
+}
+
+// CreateAccountProjectRequest is the body of POST /accounts/{id}/projects. The
+// name and key are typed; the sf_id is generated and the type is always Internal.
+type CreateAccountProjectRequest struct {
+	Name string `json:"name"`
+	Key  string `json:"key"`
+}
+
+// CreatedProject is the project POST /accounts/{id}/projects made.
+type CreatedProject struct {
+	ID        string `json:"id"`
+	AccountID string `json:"accountId"`
+	Name      string `json:"name"`
+	Key       string `json:"key"`
+}
+
+// InternalProjectTypeName is the project_type every project created in the CSM
+// portal gets.
+const InternalProjectTypeName = "Internal App Support"
+
+// InternalProjectDeploymentName names the PRIMARY_PRODUCTION deployment every
+// such project is created with.
+const InternalProjectDeploymentName = "Production"
+
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
 // data source only). At least one of CreTeamID, SreTeamID or AiUseEnabled
 // must be provided.
@@ -772,6 +801,10 @@ const (
 	SalesforceEntityOpportunity       = "Opportunity"
 	SalesforceEntityProject           = "Project__c"
 	SalesforceSyncActor               = "salesforce-sync"
+	// InternalSfIDPrefix starts the sf_id of every account and project created in
+	// the CSM portal. They have no Salesforce record, so nothing may send them
+	// to Salesforce; this prefix is how the code tells them apart.
+	InternalSfIDPrefix = "CSM_INTERNAL-"
 	// SystemActor is created_by/updated_by for a "user" row created on a
 	// caller's own behalf by the system rather than by a deliberate actor --
 	// see CreateUserRequest.SystemProvisioned.
@@ -1107,6 +1140,14 @@ type MembershipWriteTarget struct {
 	AccountSfID string
 }
 
+// InternalMember is the result of adding an internal user to a project that
+// has no Salesforce record.
+type InternalMember struct {
+	ProjectID        string
+	ProjectContactID string
+	UserID           string
+}
+
 // ProjectMembership is one customer's membership of one project, as returned
 // by the portal write endpoints. It is deliberately a different shape from
 // ProjectContact (the read model the contacts search returns): this one is
@@ -1419,6 +1460,7 @@ const (
 	SubscriptionTypeSubscription             SubscriptionType = "subscription"
 	SubscriptionTypeCloudEvaluationSupport   SubscriptionType = "cloud_evaluation_support"
 	SubscriptionTypeInternal                 SubscriptionType = "internal"
+	SubscriptionTypeInternalAppSupport       SubscriptionType = "internal_app_support"
 	SubscriptionTypePlatformerSubscription   SubscriptionType = "platformer_subscription"
 	SubscriptionTypeCloudSupport             SubscriptionType = "cloud_support"
 	SubscriptionTypeProfessionalServices     SubscriptionType = "professional_services"
@@ -2357,7 +2399,7 @@ type ProjectChangeRequestStatsResponse struct {
 	ResolvedCount       ResolvedCountBreakdown `json:"resolvedCount"`
 }
 
-// ProductClass classifies a product as either a standalone software or a managed service.
+// ProductClass classifies a product as standalone software, a managed service or an internal application.
 type ProductClass string
 
 const (
@@ -2365,6 +2407,9 @@ const (
 	ProductClassSoftware ProductClass = "software"
 	// ProductClassService identifies managed-service or SaaS products.
 	ProductClassService ProductClass = "service"
+	// ProductClassInternalApp identifies products that are internal applications.
+	// They have no product versions.
+	ProductClassInternalApp ProductClass = "internal_app"
 )
 
 // Product represents a WSO2 product entry as stored in the database.

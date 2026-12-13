@@ -52,7 +52,7 @@ func TestSearchProjects_ValidationMessagesNameTheValue(t *testing.T) {
 		{"endDateTo", domain.SearchProjectsRequest{EndDateTo: "31-12-2026"},
 			`endDateTo: "31-12-2026" is not a valid date; use yyyy-MM-dd`},
 		{"excludeSubscriptionTypes", domain.SearchProjectsRequest{ExcludeSubscriptionTypes: []domain.SubscriptionType{"Cloud Support"}},
-			`excludeSubscriptionTypes: "Cloud Support" is not a valid subscription type; use one of cloud_evaluation_support, cloud_support, development_support, evaluation_subscription, internal, managed_cloud_subscription, platformer_subscription, professional_services, subscription`},
+			`excludeSubscriptionTypes: "Cloud Support" is not a valid subscription type; use one of cloud_evaluation_support, cloud_support, development_support, evaluation_subscription, internal, internal_app_support, managed_cloud_subscription, platformer_subscription, professional_services, subscription`},
 		{"onboardingOwnerIds not a UUID", domain.SearchProjectsRequest{OnboardingOwnerIDs: []string{"someone"}},
 			`onboardingOwnerIds contains invalid UUID: "someone"`},
 		{"onboardingOwnerEmails blank", domain.SearchProjectsRequest{OnboardingOwnerEmails: []string{""}},

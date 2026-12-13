@@ -63,7 +63,7 @@ func TestProductService_SearchProducts_EmptyClassIsUnfiltered(t *testing.T) {
 // explicit, valid class value reaches the repository unchanged so it can be
 // applied as a SQL predicate.
 func TestProductService_SearchProducts_ExplicitClassForwarded(t *testing.T) {
-	for _, class := range []string{"software", "service"} {
+	for _, class := range []string{"software", "service", "internal_app"} {
 		t.Run(class, func(t *testing.T) {
 			repo := &fakeProductRepo{}
 			svc := NewProductService(repo)

@@ -4989,6 +4989,108 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /accounts:
+    post:
+      summary: Create an account that has no Salesforce record.
+      description: |
+        Only the CSM portal backend (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in
+        internal person may call it; whether that person is an admin is the portal backend's
+        own check. The `number` (`ACCT` plus ten characters) and the `sf_id`
+        (`CSM_INTERNAL-` plus the id) are generated, and `createdBy` is the caller's email.
+      operationId: createAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountRequest'
+      responses:
+        "201":
+          description: Account created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDetail'
+        "400":
+          description: The name is missing or longer than 255 characters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller is not the CSM portal backend acting for an internal person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts/{id}/projects:
+    post:
+      summary: Create an Internal App Support project under an account that has no Salesforce record.
+      description: |
+        Same caller rule as `POST /accounts`. The `sf_id` is generated (`CSM_INTERNAL-` plus
+        the id), the project type is always `Internal App Support`, and `createdBy` is the caller's email.
+        A `Production` deployment (`PRIMARY_PRODUCTION`) is created with the project, in the same statement.
+        The key is upper-cased and must be 2 to 50 letters, digits or hyphens. Only an
+        account made by `POST /accounts` is accepted; any other account is a 404.
+      operationId: createAccountProject
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountProjectRequest'
+      responses:
+        "201":
+          description: Project created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedProject'
+        "400":
+          description: The name or key is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller is not the CSM portal backend acting for an internal person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such account, or it has a Salesforce record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: A project with this key already exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /accounts/search:
     post:
       summary: >-
@@ -25776,6 +25878,7 @@ components:
               - subscription
               - cloud_evaluation_support
               - internal
+              - internal_app_support
               - platformer_subscription
               - cloud_support
               - professional_services
@@ -26076,6 +26179,7 @@ components:
             - subscription
             - cloud_evaluation_support
             - internal
+            - internal_app_support
             - platformer_subscription
             - cloud_support
             - professional_services
@@ -26176,6 +26280,7 @@ components:
             - subscription
             - cloud_evaluation_support
             - internal
+            - internal_app_support
             - platformer_subscription
             - cloud_support
             - professional_services
@@ -26773,7 +26878,7 @@ components:
           description: Case-insensitive match against product name.
         class:
           type: string
-          enum: [software, service, product_model, software_model, service_model]
+          enum: [software, service, internal_app, product_model, software_model, service_model]
           description: >
             Optional filter restricting results to a single product class.
             Accepted values and default behavior depend on the active data
@@ -26798,7 +26903,7 @@ components:
           type: string
         class:
           type: string
-          enum: [software, service]
+          enum: [software, service, internal_app]
         createdOn:
           type: string
           format: date-time
@@ -27578,6 +27683,37 @@ components:
             $ref: '#/components/schemas/ProductUpdateEntry'
           description: The deployed product's update-history array as it stands after the write.
 
+    CreateAccountProjectRequest:
+      type: object
+      required: [name, key]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        key:
+          type: string
+          minLength: 2
+          maxLength: 50
+    CreatedProject:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key:
+          type: string
+    CreateAccountRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
     UpdateAccountTeamsRequest:
       type: object
       description: |
@@ -35266,7 +35402,7 @@ components:
       description: name and class are required on create.
       properties:
         name: {type: string, maxLength: 100}
-        class: {type: string, enum: [software, service]}
+        class: {type: string, enum: [software, service, internal_app]}
         code: {type: string, maxLength: 64, nullable: true}
         unit: {type: string, enum: [integration, iot, iam, choreo, asgardeo, apim, analytics, devant, bijira, null], nullable: true}
         businessUnit: {type: string, enum: [integration_software, integration_cloud, iam, corporate, null], nullable: true}
