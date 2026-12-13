@@ -32,7 +32,10 @@ vi.mock("@features/support/api/usePatchCase", () => ({
 }));
 vi.mock("@features/settings/api/useGetProjectContacts", () => ({
   default: () => ({ data: [
-    { firstName: "Amy", lastName: "Customer", email: "amy@example.com", isPortalUser: true },
+    { firstName: "Amy", lastName: "Customer", email: "amy@example.com", isPortalUser: true, membershipStatus: "REGISTERED" },
+    { firstName: "Amy", lastName: "Two", email: "a-customer@example.com", isPortalUser: true, membershipStatus: "REGISTERED" },
+    { firstName: "Zoe", lastName: "Two", email: "z-customer@example.com", isPortalUser: true, membershipStatus: "REGISTERED" },
+    { firstName: "Ivy", lastName: "Invited", email: "ivy@example.com", isPortalUser: true, membershipStatus: "INVITED" },
   ], isLoading: false, isError: false }),
 }));
 
@@ -203,6 +206,55 @@ describe("CaseDetailsDetailsPanel", () => {
     expect(within(list).getAllByRole("img", { name: "Technical Team" })).toHaveLength(2);
     expect(screen.queryByText("External Users")).not.toBeInTheDocument();
     expect(screen.queryByText(/ⓦ|Ⓦ/)).not.toBeInTheDocument();
+  });
+
+  it("groups a project contact with the customers whatever their user type, and everyone else with the internal team", () => {
+    renderDetailsPanel({ data: {
+      ...mockCaseDetails,
+      watchList: [
+        { email: "amy@example.com", name: "Amy Customer", isInternal: true },
+        { email: "staff@example.com", name: "Sam Staff", isInternal: false },
+      ],
+    } });
+    const list = screen.getByLabelText("Watch list");
+    expect(list.textContent).toBe("Amy CustomerSam Staff");
+    const amy = screen.getByText("Amy Customer").closest(".MuiChip-root") as HTMLElement;
+    const sam = screen.getByText("Sam Staff").closest(".MuiChip-root") as HTMLElement;
+    expect(within(amy).queryByRole("img", { name: "Technical Team" })).not.toBeInTheDocument();
+    expect(within(sam).getByRole("img", { name: "Technical Team" })).toBeInTheDocument();
+    expect(within(list).getByRole("separator")).toBeInTheDocument();
+  });
+
+  it("does not let an invited contact be added, and says they must register first", async () => {
+    patchCase.mockClear();
+    renderDetailsPanel({ caseId: "case-001", data: { ...mockCaseDetails, watchList: [] } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Watch List" }));
+    const ivy = screen.getByRole("option", { name: /Ivy Invited/ });
+    expect(ivy).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(ivy);
+    expect(screen.queryByRole("button", { name: /Ivy Invited/ })).not.toBeInTheDocument();
+    fireEvent.mouseOver(within(ivy).getByText(/Ivy Invited/));
+    expect(await screen.findByText(/needs to register first/)).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Amy Customer/ })).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("lets an invited contact already on the watch list be unchecked, but not checked again", () => {
+    patchCase.mockClear();
+    renderDetailsPanel({ caseId: "case-001", data: {
+      ...mockCaseDetails,
+      watchList: [{ email: "ivy@example.com", name: "Ivy Invited", isInternal: false }],
+    } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Watch List" }));
+    const checked = screen.getByRole("option", { name: /Ivy Invited/ });
+    expect(checked).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(checked);
+    expect(screen.getByRole("option", { name: /Ivy Invited/ })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(patchCase).toHaveBeenCalledWith(
+      { removeWatchers: ["ivy@example.com"] }, expect.anything(),
+    );
   });
 
   it("should render Case Overview card as first section with title", () => {

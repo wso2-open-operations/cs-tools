@@ -51,7 +51,7 @@ import useGetProjectContacts from "@features/settings/api/useGetProjectContacts"
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import { usePatchCase } from "@features/support/api/usePatchCase";
 import { useGetCaseFeedback } from "@features/support/api/useGetCaseFeedback";
-import { diffWatchList } from "@features/support/utils/watchList";
+import { customerWatcherEmails, diffWatchList, isCustomerWatcher, isRegisteredContact } from "@features/support/utils/watchList";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useSuccessBanner } from "@context/success-banner/SuccessBannerContext";
 import DOMPurify from "dompurify";
@@ -112,6 +112,13 @@ export default function CaseDetailsDetailsPanel({
       : contactsData?.find(
           (c) => c.email?.toLowerCase() === userDetails?.email?.toLowerCase(),
         )?.isLead ?? false;
+  // The watch list is grouped by who is a project contact (customers) and who
+  // is not (the internal team), not by the user's own type. Null until the
+  // contacts load, when the watcher's internal flag decides instead.
+  const customerEmails = useMemo(
+    () => (contactsData ? customerWatcherEmails(contactsData) : null),
+    [contactsData],
+  );
   const contactOptions = useMemo(
     () =>
       (contactsData ?? [])
@@ -119,6 +126,9 @@ export default function CaseDetailsDetailsPanel({
         .map((c) => ({
           label: joinStaffName(c.firstName, c.lastName) || c.email,
           value: c.email,
+          // An invited contact cannot be added to a watch list until they have
+          // registered, i.e. signed in to the app once.
+          needsRegistration: !isRegisteredContact(c),
         }))
         .sort((a, b) => a.label.localeCompare(b.label)),
     [contactsData],
@@ -730,7 +740,7 @@ export default function CaseDetailsDetailsPanel({
         }
       >
         {isEditingWatchList ? (() => {
-          type WatchOption = { label: string; value: string; locked?: boolean };
+          type WatchOption = { label: string; value: string; locked?: boolean; needsRegistration?: boolean };
           // The account's 4 stakeholder watchers (CSM, technical owner, ...) —
           // the backend always re-adds these on the next write regardless of
           // what's submitted, so offering a working remove control for them
@@ -763,7 +773,7 @@ export default function CaseDetailsDetailsPanel({
           const renderWatcherLabel = (option: WatchOption) => (
             <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
               {stripStaffNameMarker(option.label)}
-              {data?.watchList?.some((watcher) => (watcher.email === option.value || watcher.userName === option.value) && watcher.isInternal) && <TechnicalTeamBadge />}
+              {data?.watchList?.some((watcher) => (watcher.email === option.value || watcher.userName === option.value) && !isCustomerWatcher(option.value, !!watcher.isInternal, customerEmails)) && <TechnicalTeamBadge />}
             </Box>
           );
           return (
@@ -776,21 +786,45 @@ export default function CaseDetailsDetailsPanel({
               options={options}
               getOptionLabel={(option) => option.label}
               value={selectedOptions}
+              // An invited contact cannot be checked, but one already on the
+              // watch list can still be unchecked.
+              getOptionDisabled={(option) =>
+                !!option.needsRegistration && !pendingWatchList.includes(option.value)
+              }
               onChange={(_event, newValue) => {
-                const selectedEmails = newValue.map((option) => option.value);
+                const selectedEmails = newValue
+                  .filter((option) => !option.needsRegistration || pendingWatchList.includes(option.value))
+                  .map((option) => option.value);
                 setPendingWatchList([...new Set([...selectedEmails, ...pendingWatchList.filter(isLocked)])]);
               }}
               isOptionEqualToValue={(option, val) => option.value === val.value}
               renderOption={(props, option, { selected }) => {
                 const { key, ...rest } = props;
-                return (
-                  <li key={key} {...rest}>
+                const blocked = !!option.needsRegistration && !pendingWatchList.includes(option.value);
+                const row = (
+                  <>
                     <Checkbox
                       size="small"
                       checked={selected}
+                      disabled={blocked}
                       sx={{ mr: 1, p: 0.5 }}
                     />
                     {renderWatcherLabel(option)}
+                  </>
+                );
+                return (
+                  <li key={key} {...rest}>
+                    {blocked ? (
+                      // MUI turns pointer events off on a disabled option, so the
+                      // tooltip's own wrapper switches them back on to be hoverable.
+                      <Tooltip describeChild title="This user needs to register first: they must sign in to the app before they can be added.">
+                        <Box component="span" sx={{ display: "inline-flex", alignItems: "center", pointerEvents: "auto" }}>
+                          {row}
+                        </Box>
+                      </Tooltip>
+                    ) : (
+                      row
+                    )}
                   </li>
                 );
               }}
@@ -876,7 +910,7 @@ export default function CaseDetailsDetailsPanel({
                 return {
                   key: email,
                   label: contactOptions.find((o) => o.value === email)?.label ?? watcher?.name ?? email,
-                  isInternal: !!watcher?.isInternal,
+                  isInternal: !isCustomerWatcher(email, !!watcher?.isInternal, customerEmails),
                 };
               })
             : watchers
@@ -884,7 +918,7 @@ export default function CaseDetailsDetailsPanel({
                 .map((w) => ({
                   key: w.email ?? w.userName ?? w.name ?? "",
                   label: w.name ?? w.userName ?? w.email ?? "",
-                  isInternal: !!w.isInternal,
+                  isInternal: !isCustomerWatcher(w.email ?? w.userName, !!w.isInternal, customerEmails),
                 })))
             .map((item) => ({ ...item, label: stripStaffNameMarker(item.label) || item.key }))
             .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
