@@ -2169,6 +2169,9 @@ func (s *caseService) updateCaseWatchList(ctx context.Context, req domain.Update
 	if err := s.validateWatchListProjectMembership(ctx, cv, newlyAddedWatcherIDs(cv.WatchList, userIDs)); err != nil {
 		return domain.UpdateCaseResponse{}, err
 	}
+	if err := s.guardCustomerWatcherRemoval(ctx, cv, removedWatcherIDs(cv.WatchList, userIDs)); err != nil {
+		return domain.UpdateCaseResponse{}, err
+	}
 
 	actor, err := s.resolveActor(ctx)
 	if err != nil {
@@ -2188,6 +2191,66 @@ func (s *caseService) updateCaseWatchList(ctx context.Context, req domain.Update
 			WatchList: watchers,
 		},
 	}, nil
+}
+
+// removedWatcherIDs returns the persisted, non-locked watchers in current who
+// are missing from submitted (the full desired list), comparing ids
+// case-insensitively. A locked entry is an account stakeholder, synthesized on
+// every read and never persisted, so there is nothing to remove.
+func removedWatcherIDs(current []domain.WatchListUser, submitted []string) []string {
+	keep := make(map[string]struct{}, len(submitted))
+	for _, id := range submitted {
+		keep[strings.ToLower(id)] = struct{}{}
+	}
+	var removed []string
+	for _, w := range current {
+		if w.Locked || w.ID == "" {
+			continue
+		}
+		if _, ok := keep[strings.ToLower(w.ID)]; !ok {
+			removed = append(removed, w.ID)
+		}
+	}
+	return removed
+}
+
+// guardCustomerWatcherRemoval refuses a customer-portal caller removing a
+// watcher who is not a live (REGISTERED, INVITED or RE-INVITED) contact of the
+// case's project, i.e. support staff the customer did not add. Only watchers
+// actually on the case's watch list count: naming anyone else removes nothing.
+// Callers that did not come through the customer portal, and a scope that
+// cannot be resolved, are not restricted here, and a case with no project has
+// nothing to check against. The customer portal enforces the same rule in its
+// editor, which this keeps from being bypassed by calling the API directly.
+func (s *caseService) guardCustomerWatcherRemoval(ctx context.Context, cv domain.CaseView, removeIDs []string) error {
+	if len(removeIDs) == 0 || cv.ProjectDetails == nil {
+		return nil
+	}
+	scope, err := s.access.ResolveScope(ctx)
+	if err != nil || !scope.ViaCustomerPortal {
+		return nil
+	}
+	onList := make(map[string]struct{}, len(cv.WatchList))
+	for _, w := range cv.WatchList {
+		if !w.Locked && w.ID != "" {
+			onList[strings.ToLower(w.ID)] = struct{}{}
+		}
+	}
+	for _, id := range removeIDs {
+		if _, ok := onList[strings.ToLower(id)]; !ok {
+			continue
+		}
+		contact, err := s.projectContactRepo.GetProjectContactByUserID(ctx, cv.ProjectDetails.ID, id, "")
+		if err == nil && isLiveContactState(contact.RegistrationState) {
+			continue
+		}
+		var notFound *apierror.NotFoundError
+		if err != nil && !errors.As(err, &notFound) {
+			return err
+		}
+		return &apierror.ValidationError{Msg: "Support engineers cannot be removed from the watch list."}
+	}
+	return nil
 }
 
 // updateCaseWatchDelta implements UpdateCase's AddWatchers/RemoveWatchers
@@ -2219,6 +2282,9 @@ func (s *caseService) updateCaseWatchDelta(ctx context.Context, req domain.Updat
 		return domain.UpdateCaseResponse{}, err
 	}
 	if err := s.validateWatchListProjectMembership(ctx, cv, newlyAddedWatcherIDs(cv.WatchList, req.AddWatchers)); err != nil {
+		return domain.UpdateCaseResponse{}, err
+	}
+	if err := s.guardCustomerWatcherRemoval(ctx, cv, req.RemoveWatchers); err != nil {
 		return domain.UpdateCaseResponse{}, err
 	}
 
