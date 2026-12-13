@@ -1,0 +1,212 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  Skeleton,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from "@wso2/oxygen-ui";
+import { ArrowLeft, Plus } from "@wso2/oxygen-ui-icons-react";
+import { useState, type FormEvent, type JSX } from "react";
+import { useNavigate, useParams } from "react-router";
+import QueryErrorState from "@components/QueryErrorState";
+import { useGetProject } from "@features/csm-projects/api/useGetProject";
+import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
+import { useInviteInternalContact } from "@features/csm-admin/internal-accounts/useInternalAccounts";
+import { isPlausibleEmail } from "@features/csm-users/utils/isPlausibleEmail";
+
+function InviteDialog({
+  projectId,
+  onClose,
+}: {
+  projectId: string;
+  onClose: () => void;
+}): JSX.Element {
+  const [email, setEmail] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const { mutate, isPending, error } = useInviteInternalContact(projectId);
+  const submit = (e: FormEvent): void => {
+    e.preventDefault();
+    mutate(
+      {
+        email: email.trim(),
+        roles: isAdmin ? ["Portal user", "Admin"] : ["Portal user"],
+      },
+      { onSuccess: onClose },
+    );
+  };
+  return (
+    <Dialog open onClose={isPending ? undefined : onClose} maxWidth="xs" fullWidth>
+      <Box component="form" onSubmit={submit}>
+        <DialogTitle>Add user</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Typography variant="body2" color="text.secondary">
+              Only addresses in the allowed internal domains are accepted. Nothing goes to Salesforce.
+            </Typography>
+            {error && (
+              <Alert severity="error">
+                {error.message || "Failed to send the invitation."}
+              </Alert>
+            )}
+            <TextField
+              label="Email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={isPending}
+              autoFocus
+              required
+            />
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={isAdmin}
+                  onChange={(e) => setIsAdmin(e.target.checked)}
+                  disabled={isPending}
+                />
+              }
+              label="Also an admin of this project"
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onClose} disabled={isPending}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            disabled={isPending || !isPlausibleEmail(email.trim())}
+          >
+            Send invitation
+          </Button>
+        </DialogActions>
+      </Box>
+    </Dialog>
+  );
+}
+
+/** One internal project: the people on it, and a way to invite another. */
+export default function CsmInternalProjectDetailPage(): JSX.Element {
+  const { accountId = "", projectId = "" } = useParams<{
+    accountId: string;
+    projectId: string;
+  }>();
+  const navigate = useNavigate();
+  const [inviting, setInviting] = useState(false);
+  const project = useGetProject(projectId);
+  const contacts = useSearchProjectContacts(projectId);
+  const rows = contacts.data ?? [];
+
+  return (
+    <Stack spacing={2}>
+      <Button
+        variant="text"
+        size="small"
+        startIcon={<ArrowLeft size={16} />}
+        onClick={() => navigate(`/admin/internal-accounts/${accountId}`)}
+        sx={{ alignSelf: "flex-start" }}
+      >
+        {project.data?.account?.name ?? "Account"}
+      </Button>
+
+      {project.isError ? (
+        <QueryErrorState error={project.error} onRetry={() => void project.refetch()} />
+      ) : project.isLoading ? (
+        <Skeleton variant="text" width={240} height={40} />
+      ) : project.data === null ? (
+        <Alert severity="warning">This project was not found.</Alert>
+      ) : (
+        <Stack direction="row" alignItems="center" justifyContent="space-between">
+          <Box>
+            <Typography variant="h5">{project.data?.name}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {project.data?.key} · Internal App Support
+            </Typography>
+          </Box>
+          <Button variant="contained" startIcon={<Plus size={16} />} onClick={() => setInviting(true)}>
+            Add user
+          </Button>
+        </Stack>
+      )}
+
+      <Typography variant="h6">Users</Typography>
+      {contacts.isError ? (
+        <QueryErrorState error={contacts.error} onRetry={() => void contacts.refetch()} />
+      ) : contacts.isLoading ? (
+        <Skeleton variant="rounded" height={160} />
+      ) : (
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Name</TableCell>
+                <TableCell>Email</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>Roles</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={4}>
+                    <Typography variant="body2" color="text.secondary">
+                      No users yet. Add one to invite them.
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              )}
+              {rows.map((contact) => (
+                <TableRow key={contact.email ?? contact.id}>
+                  <TableCell>{contact.name || "—"}</TableCell>
+                  <TableCell>{contact.email ?? "—"}</TableCell>
+                  <TableCell>{contact.registrationState ?? "—"}</TableCell>
+                  <TableCell>
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap">
+                      {(contact.roles ?? []).map((role) => (
+                        <Chip key={role} size="small" variant="outlined" label={role} />
+                      ))}
+                    </Stack>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+
+      {inviting && <InviteDialog projectId={projectId} onClose={() => setInviting(false)} />}
+    </Stack>
+  );
+}

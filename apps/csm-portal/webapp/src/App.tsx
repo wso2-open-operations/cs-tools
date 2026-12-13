@@ -109,6 +109,8 @@ import CsmAuditLogRouteGuard from "@features/csm-admin/audit-log/CsmAuditLogRout
 import CsmAuditLogPage from "@features/csm-admin/audit-log/CsmAuditLogPage";
 import CsmInternalAccountsRouteGuard from "@features/csm-admin/internal-accounts/CsmInternalAccountsRouteGuard";
 import CsmInternalAccountsPage from "@features/csm-admin/internal-accounts/CsmInternalAccountsPage";
+import CsmInternalAccountDetailPage from "@features/csm-admin/internal-accounts/CsmInternalAccountDetailPage";
+import CsmInternalProjectDetailPage from "@features/csm-admin/internal-accounts/CsmInternalProjectDetailPage";
 import CsmCustomersLayout from "@features/csm-customers/pages/CsmCustomersLayout";
 import CsmAccountsPage from "@features/csm-accounts/pages/CsmAccountsPage";
 import CsmAccountDetailPage from "@features/csm-accounts/pages/CsmAccountDetailPage";
@@ -429,6 +431,11 @@ export default function App(): JSX.Element {
                     </Route>
                     <Route path="internal-accounts" element={<CsmInternalAccountsRouteGuard />}>
                       <Route index element={<CsmInternalAccountsPage />} />
+                      <Route path=":accountId" element={<CsmInternalAccountDetailPage />} />
+                      <Route
+                        path=":accountId/projects/:projectId"
+                        element={<CsmInternalProjectDetailPage />}
+                      />
                     </Route>
                     {/* Product catalogue: the data behind the public Support
                         Matrix and Release Matrix. Catalogue managers only. */}

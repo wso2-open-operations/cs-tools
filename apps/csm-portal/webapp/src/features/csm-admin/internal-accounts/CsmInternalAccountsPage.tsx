@@ -18,258 +18,190 @@ import {
   Alert,
   Box,
   Button,
-  Checkbox,
-  FormControlLabel,
-  Paper,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Skeleton,
   Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TablePagination,
+  TableRow,
   TextField,
   Typography,
 } from "@wso2/oxygen-ui";
+import { Plus } from "@wso2/oxygen-ui-icons-react";
 import { useState, type FormEvent, type JSX } from "react";
+import { useNavigate } from "react-router";
+import QueryErrorState from "@components/QueryErrorState";
+import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import {
   useCreateInternalAccount,
-  useCreateInternalProject,
-  useInviteInternalContact,
+  useInternalAccountList,
 } from "@features/csm-admin/internal-accounts/useInternalAccounts";
-import { isPlausibleEmail } from "@features/csm-users/utils/isPlausibleEmail";
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ROWS_PER_PAGE_OPTIONS = [10, 20, 50];
 
-function Section({
-  title,
-  hint,
-  children,
-}: {
-  title: string;
-  hint: string;
-  children: JSX.Element;
-}): JSX.Element {
-  return (
-    <Paper variant="outlined" sx={{ p: 2.5 }}>
-      <Typography variant="h6">{title}</Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        {hint}
-      </Typography>
-      {children}
-    </Paper>
-  );
+function formatDate(value?: string | null): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
-function CreateAccountSection({
+function CreateAccountDialog({
+  onClose,
   onCreated,
 }: {
-  onCreated: (id: string) => void;
+  onClose: () => void;
+  onCreated: (accountId: string) => void;
 }): JSX.Element {
   const [name, setName] = useState("");
-  const { mutate, isPending, error, data } = useCreateInternalAccount();
+  const { mutate, isPending, error } = useCreateInternalAccount();
   const submit = (e: FormEvent): void => {
     e.preventDefault();
-    mutate(
-      { name: name.trim() },
-      { onSuccess: (account) => onCreated(account.id) },
-    );
+    mutate({ name: name.trim() }, { onSuccess: (account) => onCreated(account.id) });
   };
   return (
-    <Section title="1. Account" hint="An account with no Salesforce record.">
+    <Dialog open onClose={isPending ? undefined : onClose} maxWidth="xs" fullWidth>
       <Box component="form" onSubmit={submit}>
-        <Stack spacing={2}>
-          {error && (
-            <Alert severity="error">
-              {error.message || "Failed to create the account."}
-            </Alert>
-          )}
-          {data && <Alert severity="success">Created account {data.id}</Alert>}
-          <TextField
-            label="Account name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={isPending}
-            required
-          />
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={isPending || name.trim() === ""}
-            sx={{ alignSelf: "flex-start" }}
-          >
+        <DialogTitle>Create internal account</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Typography variant="body2" color="text.secondary">
+              An account with no Salesforce record. Its name must be different from
+              every other internal account.
+            </Typography>
+            {error && (
+              <Alert severity="error">
+                {error.message || "Failed to create the account."}
+              </Alert>
+            )}
+            <TextField
+              label="Account name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={isPending}
+              autoFocus
+              required
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onClose} disabled={isPending}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="contained" disabled={isPending || name.trim() === ""}>
             Create account
           </Button>
-        </Stack>
+        </DialogActions>
       </Box>
-    </Section>
+    </Dialog>
   );
 }
 
-function CreateProjectSection({
-  accountId,
-  onAccountIdChange,
-  onCreated,
-}: {
-  accountId: string;
-  onAccountIdChange: (id: string) => void;
-  onCreated: (id: string) => void;
-}): JSX.Element {
-  const [name, setName] = useState("");
-  const [key, setKey] = useState("");
-  const { mutate, isPending, error, data } = useCreateInternalProject(
-    accountId.trim(),
-  );
-  const submit = (e: FormEvent): void => {
-    e.preventDefault();
-    mutate(
-      { name: name.trim(), key: key.trim() },
-      { onSuccess: (project) => onCreated(project.id) },
-    );
-  };
-  const ready =
-    UUID_RE.test(accountId.trim()) &&
-    name.trim() !== "" &&
-    key.trim().length >= 2;
-  return (
-    <Section
-      title="2. Project"
-      hint="An Internal App Support project. A Production deployment is created with it."
-    >
-      <Box component="form" onSubmit={submit}>
-        <Stack spacing={2}>
-          {error && (
-            <Alert severity="error">
-              {error.message || "Failed to create the project."}
-            </Alert>
-          )}
-          {data && (
-            <Alert severity="success">
-              Created project {data.key} ({data.id})
-            </Alert>
-          )}
-          <TextField
-            label="Account id"
-            value={accountId}
-            onChange={(e) => onAccountIdChange(e.target.value)}
-            disabled={isPending}
-            required
-          />
-          <TextField
-            label="Project name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={isPending}
-            required
-          />
-          <TextField
-            label="Project key"
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            disabled={isPending}
-            helperText="2 to 50 letters, digits or hyphens."
-            required
-          />
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={isPending || !ready}
-            sx={{ alignSelf: "flex-start" }}
-          >
-            Create project
-          </Button>
-        </Stack>
-      </Box>
-    </Section>
-  );
-}
-
-function InviteSection({
-  projectId,
-  onProjectIdChange,
-}: {
-  projectId: string;
-  onProjectIdChange: (id: string) => void;
-}): JSX.Element {
-  const [email, setEmail] = useState("");
-  const [isAdmin, setIsAdmin] = useState(false);
-  const { mutate, isPending, error, isSuccess, reset } =
-    useInviteInternalContact(projectId.trim());
-  const submit = (e: FormEvent): void => {
-    e.preventDefault();
-    mutate(
-      {
-        email: email.trim(),
-        roles: isAdmin ? ["Portal user", "Admin"] : ["Portal user"],
-      },
-      { onSuccess: () => setEmail("") },
-    );
-  };
-  const ready =
-    UUID_RE.test(projectId.trim()) && isPlausibleEmail(email.trim());
-  return (
-    <Section
-      title="3. Invite"
-      hint="Only addresses in the allowed internal domains are accepted. Nothing goes to Salesforce."
-    >
-      <Box component="form" onSubmit={submit}>
-        <Stack spacing={2}>
-          {error && (
-            <Alert severity="error">
-              {error.message || "Failed to send the invitation."}
-            </Alert>
-          )}
-          {isSuccess && <Alert severity="success">Invitation sent.</Alert>}
-          <TextField
-            label="Project id"
-            value={projectId}
-            onChange={(e) => onProjectIdChange(e.target.value)}
-            disabled={isPending}
-            required
-          />
-          <TextField
-            label="Email"
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              if (isSuccess) reset();
-            }}
-            disabled={isPending}
-            required
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={isAdmin}
-                onChange={(e) => setIsAdmin(e.target.checked)}
-                disabled={isPending}
-              />
-            }
-            label="Also an admin of this project"
-          />
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={isPending || !ready}
-            sx={{ alignSelf: "flex-start" }}
-          >
-            Send invitation
-          </Button>
-        </Stack>
-      </Box>
-    </Section>
-  );
-}
-
-/** Admin setup for accounts and projects that have no Salesforce record, one step after the other. */
+/** The internal accounts (no Salesforce record): the first screen of the admin setup, one account leads to its projects. */
 export default function CsmInternalAccountsPage(): JSX.Element {
-  const [accountId, setAccountId] = useState("");
-  const [projectId, setProjectId] = useState("");
+  const navigate = useNavigate();
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(20);
+  const [creating, setCreating] = useState(false);
+  const debouncedSearch = useDebouncedValue(search, 300);
+  const { data, isLoading, isError, error, refetch } = useInternalAccountList(
+    debouncedSearch,
+    page * rowsPerPage,
+    rowsPerPage,
+  );
+  const accounts = data?.accounts ?? [];
+
   return (
-    <Stack spacing={3} sx={{ maxWidth: 720 }}>
-      <CreateAccountSection onCreated={setAccountId} />
-      <CreateProjectSection
-        accountId={accountId}
-        onAccountIdChange={setAccountId}
-        onCreated={setProjectId}
-      />
-      <InviteSection projectId={projectId} onProjectIdChange={setProjectId} />
+    <Stack spacing={2}>
+      <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between">
+        <TextField
+          size="small"
+          placeholder="Search accounts"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(0);
+          }}
+          sx={{ width: 320 }}
+        />
+        <Button variant="contained" startIcon={<Plus size={16} />} onClick={() => setCreating(true)}>
+          Create account
+        </Button>
+      </Stack>
+
+      {isError ? (
+        <QueryErrorState error={error} onRetry={() => void refetch()} />
+      ) : isLoading ? (
+        <Skeleton variant="rounded" height={200} />
+      ) : (
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Name</TableCell>
+                <TableCell>Number</TableCell>
+                <TableCell>Created</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {accounts.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={3}>
+                    <Typography variant="body2" color="text.secondary">
+                      {debouncedSearch.trim() === ""
+                        ? "No internal accounts yet. Create the first one."
+                        : "No internal account matches."}
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              )}
+              {accounts.map((account) => (
+                <TableRow
+                  key={account.id}
+                  hover
+                  sx={{ cursor: "pointer" }}
+                  onClick={() => navigate(`/admin/internal-accounts/${account.id}`)}
+                >
+                  <TableCell>{account.name}</TableCell>
+                  <TableCell>{account.number ?? "—"}</TableCell>
+                  <TableCell>{formatDate(account.createdAt)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <TablePagination
+            component="div"
+            count={data?.total ?? 0}
+            page={page}
+            onPageChange={(_, next) => setPage(next)}
+            rowsPerPage={rowsPerPage}
+            rowsPerPageOptions={ROWS_PER_PAGE_OPTIONS}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPage(Number(e.target.value));
+              setPage(0);
+            }}
+          />
+        </TableContainer>
+      )}
+
+      {creating && (
+        <CreateAccountDialog
+          onClose={() => setCreating(false)}
+          onCreated={(id) => {
+            setCreating(false);
+            navigate(`/admin/internal-accounts/${id}`);
+          }}
+        />
+      )}
     </Stack>
   );
 }

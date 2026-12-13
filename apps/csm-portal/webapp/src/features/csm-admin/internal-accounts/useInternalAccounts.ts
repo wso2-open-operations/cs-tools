@@ -14,8 +14,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useMutation, type UseMutationResult } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseMutationResult,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
+import { ApiQueryKeys } from "@constants/apiConstants";
 import type {
   BeCreateInternalAccountPayload,
   BeCreateInternalProjectPayload,
@@ -23,6 +30,37 @@ import type {
   BeInternalAccount,
   BeInviteInternalContactPayload,
 } from "@api/backend/types";
+import type {
+  SearchAccountsRequest,
+  SearchAccountsResponse,
+} from "@features/csm-accounts/types/csmAccounts";
+
+const INTERNAL_ACCOUNTS_KEY = "internal-accounts";
+
+/**
+ * One page of the internal accounts (the ones with no Salesforce record),
+ * newest first, from `POST /accounts/search` with the `internalOnly` filter.
+ */
+export function useInternalAccountList(
+  searchQuery: string,
+  offset: number,
+  limit: number,
+): UseQueryResult<SearchAccountsResponse, Error> {
+  const api = useBackendApi();
+  const q = searchQuery.trim();
+  return useQuery<SearchAccountsResponse, Error>({
+    queryKey: [INTERNAL_ACCOUNTS_KEY, q, offset, limit],
+    queryFn: () =>
+      api.post<SearchAccountsRequest, SearchAccountsResponse>(
+        "/accounts/search",
+        {
+          pagination: { offset, limit },
+          filters: { internalOnly: true, ...(q ? { searchQuery: q } : {}) },
+        },
+      ),
+    staleTime: 15_000,
+  });
+}
 
 /** Create an account with no Salesforce record (`POST /accounts`, admin only). */
 export function useCreateInternalAccount(): UseMutationResult<
@@ -31,12 +69,15 @@ export function useCreateInternalAccount(): UseMutationResult<
   BeCreateInternalAccountPayload
 > {
   const api = useBackendApi();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input) =>
       api.post<BeCreateInternalAccountPayload, BeInternalAccount>(
         "/accounts",
         input,
       ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: [INTERNAL_ACCOUNTS_KEY] }),
   });
 }
 
@@ -49,12 +90,17 @@ export function useCreateInternalProject(
   BeCreateInternalProjectPayload
 > {
   const api = useBackendApi();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input) =>
       api.post<BeCreateInternalProjectPayload, BeCreatedInternalProject>(
         `/accounts/${encodeURIComponent(accountId)}/projects`,
         input,
       ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: [ApiQueryKeys.CSM_ACCOUNT_PROJECTS, accountId],
+      }),
   });
 }
 
@@ -63,11 +109,16 @@ export function useInviteInternalContact(
   projectId: string,
 ): UseMutationResult<unknown, Error, BeInviteInternalContactPayload> {
   const api = useBackendApi();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input) =>
       api.post<BeInviteInternalContactPayload, unknown>(
         `/projects/${encodeURIComponent(projectId)}/contacts`,
         input,
       ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: [ApiQueryKeys.PROJECT_CONTACTS, projectId],
+      }),
   });
 }

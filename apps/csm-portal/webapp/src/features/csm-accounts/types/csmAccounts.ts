@@ -130,6 +130,8 @@ export interface SearchAccountsRequest {
   };
   filters?: {
     searchQuery?: string;
+    /** Only the accounts with no Salesforce record (made in the admin Internal accounts page). */
+    internalOnly?: boolean;
   };
 }
 
