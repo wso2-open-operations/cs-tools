@@ -44,6 +44,7 @@ import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import { hasPartnerAccess } from "@features/settings/constants/settingsConstants";
 import { clearLastSelectedProject } from "@features/settings/utils/settingsStorage";
 import { ChevronUp, FolderOpen, Search, X } from "@wso2/oxygen-ui-icons-react";
+import { normalizeCustomerRoles } from "@hooks/useCustomerPermissions";
 import { useAsgardeo } from "@asgardeo/react";
 import EmptyIcon from "@components/empty-state/EmptyIcon";
 import SearchNoResultsIcon from "@components/empty-state/SearchNoResultsIcon";
@@ -52,6 +53,8 @@ import AccountSuspendedPage from "@/components/access-control/AccountSuspendedPa
 import {
   PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE,
   PROJECT_HUB_EMPTY_DEFAULT_TITLE,
+  PROJECT_HUB_EMPTY_INTERNAL_SUBTITLE,
+  PROJECT_HUB_EMPTY_INTERNAL_TITLE,
   PROJECT_HUB_EMPTY_SEARCH_SUBTITLE,
   PROJECT_HUB_EMPTY_SEARCH_TITLE,
   PROJECT_HUB_ERROR_SUBTITLE,
@@ -182,6 +185,12 @@ function ProjectHubContent(): JSX.Element {
       return () => hideLoader();
     }
   }, [isLoading, showLoader, hideLoader]);
+
+  // An internal user outside the staff groups sees only the projects they are
+  // a contact of, so an empty list means they have none: point them to the CSM Portal.
+  const isInternal =
+    !isLoadingUserDetails &&
+    normalizeCustomerRoles(userDetails?.roles).some((r) => r === "internal" || r === "agent");
 
   const isPartner =
     !isLoadingUserDetails &&
@@ -460,12 +469,16 @@ function ProjectHubContent(): JSX.Element {
             <Typography variant={hasSearchQuery ? "subtitle2" : "h4"}>
               {hasSearchQuery
                 ? PROJECT_HUB_EMPTY_SEARCH_TITLE
-                : PROJECT_HUB_EMPTY_DEFAULT_TITLE}
+                : isInternal
+                  ? PROJECT_HUB_EMPTY_INTERNAL_TITLE
+                  : PROJECT_HUB_EMPTY_DEFAULT_TITLE}
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {hasSearchQuery
                 ? PROJECT_HUB_EMPTY_SEARCH_SUBTITLE
-                : PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE}
+                : isInternal
+                  ? PROJECT_HUB_EMPTY_INTERNAL_SUBTITLE
+                  : PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE}
             </Typography>
           </Box>
         );
