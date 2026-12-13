@@ -2019,14 +2019,14 @@ func (s *caseService) validateWatchListProjectMembership(ctx context.Context, cv
 }
 
 // filterActiveWatchListUsers keeps only the persisted watchers in watchList
-// who are still eligible RIGHT NOW: INTERNAL staff, or a REGISTERED
-// project_contact on cv's own project — the same two-part check
-// validateWatchListProjectMembership applies when a watcher is first added,
-// re-run here immediately before a case.* email goes out for an existing
-// case (comment added, status/severity changed, case assigned — never case
+// who are still eligible RIGHT NOW: INTERNAL staff, or a REGISTERED, INVITED
+// or RE-INVITED project_contact on cv's own project (an invited contact is
+// emailed too, and never gets the CSM link; adding a watcher still needs a
+// REGISTERED one, see validateWatchListProjectMembership), re-run here
+// immediately before a case.* email goes out for an existing case (comment added, status/severity changed, case assigned — never case
 // creation, where a just-requested watcher couldn't possibly have gone
 // stale within the same request). A watcher who has since left the project
-// (deactivated, or never finished registering) is silently dropped, logged
+// (deactivated) is silently dropped, logged
 // at INFO — routine membership drift, not a validation error the way an
 // invalid *new* watch-list submission is; they were a valid watcher once,
 // this only stops emailing them from this point on.
@@ -2068,14 +2068,26 @@ func (s *caseService) filterActiveWatchListUsers(ctx context.Context, cv domain.
 	return active
 }
 
-// isActiveProjectWatcher reports whether userID is still eligible to watch
-// a case on projectID: either INTERNAL staff, or a REGISTERED project_contact
-// on that project — the same two-part check validateWatchListProjectMembership
+// isLiveContactState is whether a project_contact state counts as a contact
+// for case emails: REGISTERED, INVITED or RE-INVITED. DEACTIVATED and a missing
+// state do not. Only this pre-send check uses it; adding a watcher still needs
+// a REGISTERED contact (validateWatchListProjectMembership).
+func isLiveContactState(state string) bool {
+	switch state {
+	case "REGISTERED", "INVITED", "RE-INVITED":
+		return true
+	}
+	return false
+}
+
+// isActiveProjectWatcher reports whether userID is still eligible to be
+// emailed about a case on projectID: either INTERNAL staff, or a
+// REGISTERED, INVITED or RE-INVITED project_contact on that project — the same two-part check validateWatchListProjectMembership
 // applies inline for a watch-list edit, factored out here so
 // filterActiveWatchListUsers can reuse it for a pre-send re-check instead.
 func (s *caseService) isActiveProjectWatcher(ctx context.Context, projectID, userID string) (bool, error) {
 	contact, err := s.projectContactRepo.GetProjectContactByUserID(ctx, projectID, userID, "")
-	if err == nil && contact.RegistrationState == "REGISTERED" {
+	if err == nil && isLiveContactState(contact.RegistrationState) {
 		return true, nil
 	}
 	var notFound *apierror.NotFoundError
