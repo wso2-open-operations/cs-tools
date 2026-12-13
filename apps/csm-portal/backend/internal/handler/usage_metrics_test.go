@@ -359,3 +359,17 @@ func TestPostgresUsageMetricsClient_SearchLicenseDownloads_MapsFiltersAndRows(t 
 		}
 	}
 }
+
+func TestUsageMetricsHandler_SearchLicenseDownloads_RejectsWrongFieldTypes(t *testing.T) {
+	client := &mockUsageMetricsClient{}
+	h := NewUsageMetricsHandler(client, viewerAccessGuard)
+
+	req := withUser(httptest.NewRequest(http.MethodPost, "/spl/usage-metrics/license-downloads/search", strings.NewReader(`{"filters":{"downloaded":"yes"}}`)))
+	w := httptest.NewRecorder()
+	h.SearchLicenseDownloads(w, req)
+
+	assertStatus(t, w, http.StatusBadRequest)
+	if client.lastPayload != nil {
+		t.Error("upstream client should not have been called for a wrong field type")
+	}
+}

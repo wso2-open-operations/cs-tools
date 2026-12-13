@@ -234,6 +234,12 @@ func (h *UsageMetricsHandler) SearchLicenseDownloads(w http.ResponseWriter, r *h
 	if !ok {
 		return
 	}
+	// A wrong field type (a string for filters.downloaded) is the caller's mistake, not an upstream failure.
+	var shape licenseDownloadsRequest
+	if err := json.Unmarshal(body, &shape); err != nil {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
 	result, err := h.client.SearchLicenseDownloads(r.Context(), body)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "SearchLicenseDownloads failed", "err", err)
