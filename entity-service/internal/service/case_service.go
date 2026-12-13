@@ -2013,7 +2013,7 @@ func (s *caseService) validateWatchListProjectMembership(ctx context.Context, cv
 		if who == "" {
 			who = "a requested watcher"
 		}
-		return &apierror.ValidationError{Msg: fmt.Sprintf("%s is neither an internal user nor a registered contact on this case's project", who)}
+		return &apierror.ValidationError{Msg: fmt.Sprintf("%s cannot be added as a watcher: only registered contacts of this case's project (and internal users) can be added", who)}
 	}
 	return nil
 }

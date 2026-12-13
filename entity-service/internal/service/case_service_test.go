@@ -3791,7 +3791,7 @@ func TestCaseService_UpdateCase_WatchList_StillRejectsNewExternalNonContact(t *t
 	if !asValidationError(err, &ve) {
 		t.Fatalf("expected a ValidationError for a new external non-contact, got %v", err)
 	}
-	if !strings.Contains(ve.Msg, "neither an internal user nor a registered contact") {
+	if !strings.Contains(ve.Msg, "only registered contacts of this case's project") {
 		t.Errorf("unexpected message: %q", ve.Msg)
 	}
 	if f.written {
