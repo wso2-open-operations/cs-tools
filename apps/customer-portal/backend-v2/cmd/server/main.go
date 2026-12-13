@@ -191,12 +191,6 @@ func main() {
 	// change behavior. See middleware.CachedRoleResolver.IsInternalWriteBlocked.
 	internalWriteGroups := splitComma(os.Getenv("AUTH_INTERNAL_WRITE_GROUPS"))
 
-	// internalWriteProjectKeys are the project keys in which a read-only
-	// internal user (see above) may still write when they are a registered
-	// contact of the project. Optional: unset/empty changes nothing. Only
-	// meaningful together with AUTH_INTERNAL_WRITE_GROUPS.
-	internalWriteProjectKeys := splitComma(os.Getenv("AUTH_INTERNAL_WRITE_PROJECT_KEYS"))
-
 	authCfg := middleware.Config{
 		JWKSEndpoint:          mustURL("AUTH_JWKS_ENDPOINT", "http", "https"),
 		Issuer:                mustEnv("AUTH_ISSUER"),
@@ -250,10 +244,16 @@ func main() {
 	instanceHandler := handler.NewInstanceHandler(entityClient)
 	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole)
 	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts)
+	// CUSTOMER_PORTAL_VIEW_MODES_ENABLED gives an internal user the My / All
+	// tabs. Deploy entity-service first with its own flag off (it then ignores
+	// the view and an internal user keeps the old scope); turn the flag on in
+	// both together once the webapp with the view tabs is deployed.
+	viewModesEnabled := os.Getenv("CUSTOMER_PORTAL_VIEW_MODES_ENABLED") == "true"
 	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
 		WithInternalWriteGroups(internalWriteGroups).
-		WithInternalWriteProjectKeys(internalWriteProjectKeys, entityClient)
-	userHandler.WithWritableProjects(roleResolver).WithContactProjects(roleResolver)
+		WithViewModes(viewModesEnabled).
+		WithProjectSearcher(entityClient)
+	userHandler.WithContactProjects(roleResolver).WithPortalViews(roleResolver)
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(entityClient,
 		func(w http.ResponseWriter, r *http.Request, m middleware.Module, a middleware.Action) bool {
 			return middleware.CheckPermission(w, r, roleResolver, m, a)
@@ -430,7 +430,9 @@ func main() {
 				middleware.CorrelationID(
 					middleware.AuthWithValidator(tokenValidator)(
 						middleware.ScopeInternalReadOnly(roleResolver)(
-							middleware.Logger(middleware.NormalizeSysIDs(mux)),
+							middleware.PortalView(roleResolver)(
+								middleware.Logger(middleware.NormalizeSysIDs(mux)),
+							),
 						),
 					),
 				),

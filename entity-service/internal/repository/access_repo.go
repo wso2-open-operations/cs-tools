@@ -19,6 +19,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -49,6 +50,34 @@ type AccessRepository interface {
 	// contact of. INVITED/RE-INVITED (not yet accepted) and DEACTIVATED
 	// contacts are deliberately excluded: they do not grant access.
 	RegisteredProjectIDs(ctx context.Context, email string) ([]string, error)
+	// OwnedProjectIDs returns the active projects of every account that an
+	// active INTERNAL user with this email owns, "owns" meaning the user is the
+	// account's person in any of ownerColumns (see ValidateOwnerColumns).
+	OwnedProjectIDs(ctx context.Context, email string, ownerColumns []string) ([]string, error)
+}
+
+// DefaultOwnerColumns are the account columns that make someone an account owner
+// when CUSTOMER_PORTAL_OWNER_COLUMNS is not set.
+var DefaultOwnerColumns = []string{"technical_owner_id", "secondary_technical_owner_id"}
+
+// allowedOwnerColumns are the account columns a person can own an account
+// through. The setting only picks names from here, so its text never reaches SQL.
+var allowedOwnerColumns = map[string]bool{
+	"customer_success_manager_id":  true,
+	"technical_owner_id":           true,
+	"secondary_technical_owner_id": true,
+	"account_manager_id":           true,
+	"renewal_account_manager_id":   true,
+}
+
+// ValidateOwnerColumns reports the first column that is not an allowed owner column.
+func ValidateOwnerColumns(columns []string) error {
+	for _, c := range columns {
+		if !allowedOwnerColumns[c] {
+			return fmt.Errorf("%q is not an account owner column", c)
+		}
+	}
+	return nil
 }
 
 type accessRepo struct {
@@ -111,6 +140,44 @@ func (r *accessRepo) RegisteredProjectIDs(ctx context.Context, email string) ([]
 		 ORDER BY 1`, email, registeredContactState)
 	if err != nil {
 		return nil, fmt.Errorf("access: registered projects: %w", err)
+	}
+	defer rows.Close()
+
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("access: scan project id: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// OwnedProjectIDs implements AccessRepository.
+func (r *accessRepo) OwnedProjectIDs(ctx context.Context, email string, ownerColumns []string) ([]string, error) {
+	if r.db == nil {
+		return nil, r.errNoPool()
+	}
+	if len(ownerColumns) == 0 {
+		return []string{}, nil
+	}
+	if err := ValidateOwnerColumns(ownerColumns); err != nil {
+		return nil, fmt.Errorf("access: owned projects: %w", err)
+	}
+	owns := make([]string, len(ownerColumns))
+	for i, c := range ownerColumns {
+		owns[i] = "a." + c + " = u.id"
+	}
+	rows, err := r.db.Query(ctx,
+		`SELECT DISTINCT p.id::TEXT FROM "user" u
+		 JOIN account a ON (`+strings.Join(owns, " OR ")+`)
+		 JOIN project p ON p.account_id = a.id AND p.is_active IS DISTINCT FROM FALSE
+		 WHERE LOWER(u.email) = LOWER($1) AND u.user_type::TEXT = 'INTERNAL'
+		   AND u.is_active IS DISTINCT FROM FALSE AND a.deleted_on IS NULL
+		 ORDER BY 1`, email)
+	if err != nil {
+		return nil, fmt.Errorf("access: owned projects: %w", err)
 	}
 	defer rows.Close()
 

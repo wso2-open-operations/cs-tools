@@ -14,9 +14,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useMemo } from "react";
-import { useParams } from "react-router";
+import { useMemo, useSyncExternalStore } from "react";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
+import { getStoredPortalView, subscribeToPortalView } from "@utils/portalView";
 
 /**
  * Canonical customer portal roles.
@@ -331,16 +331,12 @@ export function useCustomerPermissions() {
   // configured write groups on their own token (see UserDetails.isReadOnly's
   // own doc comment). Always false for a genuine customer/partner, so this
   // never narrows what one of them can already do.
-  const readOnlyAccount = userDetails?.isReadOnly === true;
-  // A read-only internal user may still write in the projects the backend lists
-  // in writableProjectIds (a project they are a contact of, on the deployment's
-  // allow-list). The current project comes from the route; outside a project
-  // route there is none, so the account-wide read-only rule applies unchanged.
-  const { projectId } = useParams<{ projectId?: string }>();
-  const writableProjectIds = userDetails?.writableProjectIds;
-  const isReadOnly =
-    readOnlyAccount &&
-    !(projectId !== undefined && writableProjectIds?.includes(projectId) === true);
+  // The owned view is read only whatever the account is: entity-service refuses
+  // every write in it, so hide the actions instead of showing ones that fail.
+  const storedView = useSyncExternalStore(subscribeToPortalView, getStoredPortalView);
+  const inOwnedView =
+    storedView === "owned" && userDetails?.portalViews?.includes("owned") === true;
+  const isReadOnly = userDetails?.isReadOnly === true || inOwnedView;
   const contactProjectIds = userDetails?.contactProjectIds;
 
   return useMemo(() => {
@@ -382,6 +378,7 @@ export function useCustomerPermissions() {
       isExternalUser,
       isInternalUser,
       isReadOnly,
+      isOwnedView: inOwnedView,
       isContactOfProject: (id: string) => contactProjectIds?.includes(id) === true,
       can,
       hasRole,
@@ -395,7 +392,7 @@ export function useCustomerPermissions() {
         !isReadOnly &&
         hasAnyRole(["admin", "customer_admin", "partner_admin"]),
     };
-  }, [rawRoles, isLoading, isError, isReadOnly, contactProjectIds]);
+  }, [rawRoles, isLoading, isError, isReadOnly, inOwnedView, contactProjectIds]);
 }
 
 export default useCustomerPermissions;

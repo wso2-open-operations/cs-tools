@@ -23,7 +23,7 @@ import "net/http"
 // impersonation headers Auth reads, the correlation ID header, and the
 // standard content-type/upload headers used by JSON and binary (zip upload)
 // request bodies.
-const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user-id-token, X-CSM-Correlation-ID, Range"
+const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user-id-token, X-CSM-Correlation-ID, x-portal-view, Range"
 
 // corsExposedHeaders lists response headers the browser's fetch API hides
 // from frontend JS unless explicitly exposed via Access-Control-Expose-Headers

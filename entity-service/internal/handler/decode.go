@@ -170,6 +170,12 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		log.Printf("Forbidden: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(fe.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSONWithCode(w, http.StatusForbidden, fe.Msg, fe.Code)
 
+	case repository.IsReadOnlyViolation(err):
+		// 403 – a read-only view (an account owner's) reached a write the
+		// request-level check did not catch; the database refused it.
+		log.Printf("Forbidden: %s %s: write in a read-only view", r.Method, sanitizeLog(r.URL.Path)) // #nosec G706 -- path sanitized
+		apierror.WriteJSON(w, http.StatusForbidden, "this view is read only")
+
 	case errors.Is(err, repository.ErrNoCallerIdentity):
 		// 403 – the scoped repository was reached with no resolved caller
 		// identity. Fail closed with the same refusal the access service gives
