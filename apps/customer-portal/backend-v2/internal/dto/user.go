@@ -45,15 +45,15 @@ type UserMeResponse struct {
 	// matrix, unaffected by this flag. The webapp hides write-path UI when
 	// this is true.
 	IsReadOnly bool `json:"isReadOnly"`
-	// WritableProjectIDs is set only for a read-only user (IsReadOnly) and lists
-	// the project ids in which they may still write: projects they are a
-	// registered contact of whose key is on the deployment's allow-list. The
-	// webapp lifts its read-only restriction inside those projects only.
-	WritableProjectIDs []string `json:"writableProjectIds,omitempty"`
 	// ContactProjectIDs is set only for an internal user and lists the projects
 	// they are a registered contact of. The webapp lets staff close a case only
 	// in these projects.
 	ContactProjectIDs []string `json:"contactProjectIds,omitempty"`
+	// PortalViews is set only for an internal user while view modes are on: the
+	// tabs they may use, "my" and, for staff who may write, "all". The webapp
+	// builds its My / All tabs from it. IsReadOnly is false then, because in the
+	// My view the user is a customer and entity-service decides what they may do.
+	PortalViews []string `json:"portalViews,omitempty"`
 }
 
 // MapUserMe builds the portal response from entity-service's GetUserMeResponse.

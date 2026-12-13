@@ -115,8 +115,8 @@ export function getNextProblemTransition(
 }
 
 /**
- * Filters for the problems list. Deliberately just search + state + SRE
- * team; state and SRE team are both sent as generic `filters` entries.
+ * Filters for the problems list: search, state, SRE team and service; the
+ * last three are sent as generic `filters` entries.
  */
 export interface ProblemFilters {
   search: string;
@@ -125,18 +125,24 @@ export interface ProblemFilters {
    * `{ field: "assignmentGroupId", op: "in" }` filter entry (see
    * `buildProblemSearchFilters`). */
   sreTeamIds: string[];
+  /** Selected service ids, sent as `{ field: "serviceId", op: "in" }`. The
+   * backend matches a problem's own service, else its primary incident's. */
+  serviceIds: string[];
 }
 
 export const DEFAULT_PROBLEM_FILTERS: ProblemFilters = {
   search: "",
   states: [],
   sreTeamIds: [],
+  serviceIds: [],
 };
 
 /** Count active (non-search) filters, used for the badge on the Filters button. */
 export function countActiveProblemFilters(filters: ProblemFilters): number {
   return (
-    (filters.states.length > 0 ? 1 : 0) + (filters.sreTeamIds.length > 0 ? 1 : 0)
+    (filters.states.length > 0 ? 1 : 0) +
+    (filters.sreTeamIds.length > 0 ? 1 : 0) +
+    (filters.serviceIds.length > 0 ? 1 : 0)
   );
 }
 
@@ -155,6 +161,9 @@ export function buildProblemSearchFilters(
       : []),
     ...(filters.sreTeamIds.length > 0
       ? [{ field: "assignmentGroupId" as const, op: "in" as const, values: filters.sreTeamIds }]
+      : []),
+    ...(filters.serviceIds.length > 0
+      ? [{ field: "serviceId" as const, op: "in" as const, values: filters.serviceIds }]
       : []),
   ];
   return {

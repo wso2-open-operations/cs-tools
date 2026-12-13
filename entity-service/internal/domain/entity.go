@@ -93,10 +93,15 @@ type Pagination struct {
 
 // SearchUsersFilters holds the optional filter criteria for a user search.
 type SearchUsersFilters struct {
-	SearchQuery string     `json:"searchQuery"`
-	RoleIDs     []UserRole `json:"roleIds"`
-	UserNames   []string   `json:"userNames"`
-	Emails      []string   `json:"emails"`
+	SearchQuery string `json:"searchQuery"`
+	// SearchQueryEmails are emails the free-text SearchQuery also matches, exactly
+	// and case-insensitively (ORed with the username/email/id match). A caller that
+	// can map the query to a user this database cannot -- an Asgardeo ID -- sends
+	// that user's email here. Ignored when SearchQuery is empty.
+	SearchQueryEmails []string   `json:"searchQueryEmails"`
+	RoleIDs           []UserRole `json:"roleIds"`
+	UserNames         []string   `json:"userNames"`
+	Emails            []string   `json:"emails"`
 	// UserIDs restricts the search to specific users. It intersects with the other
 	// filters. There is no implicit active-only default; users are only filtered
 	// by activeness when Active is explicitly set.
@@ -117,7 +122,10 @@ type SearchUsersFilters struct {
 	// differ between environments while the names do not, and not every configured team
 	// carries an id at all.
 	GroupNames []string `json:"groupNames"`
-	Active     *bool    `json:"active"`
+	// UserTypes restricts the search to users of these types. Postgres data
+	// source only: the ServiceNow user search refuses it.
+	UserTypes []UserType `json:"userTypes"`
+	Active    *bool      `json:"active"`
 }
 
 // UserSortBy specifies the sort field and direction for a user search.
@@ -281,7 +289,11 @@ type UserDetail struct {
 	// Phone is "user".phone (migration 0141) -- the number the incident
 	// call-escalation ladder (integrations/csm-notification-service) dials.
 	// Omitted when unset, same convention as ProjectAccess below.
-	Phone *string  `json:"phone,omitempty"`
+	Phone *string `json:"phone,omitempty"`
+	// SfID is "user".sf_id (migration 0076): the id of the user's contact
+	// record in the external CRM, stamped by the membership sync. Omitted when
+	// the user has none (staff, or a contact not yet synced).
+	SfID  *string  `json:"sfId,omitempty"`
 	Roles []string `json:"roles"`
 	// Groups are the teams the user belongs to (team_member). Which of them are
 	// registry teams is the caller's determination.
@@ -332,6 +344,10 @@ type GetUserMeResponse struct {
 	// membership lookup failed — it is best-effort and never fails the
 	// identity response.
 	Groups []UserGroupRef `json:"groups"`
+	// OwnsAccounts is true when an internal caller owns at least one account (see
+	// CUSTOMER_PORTAL_OWNER_COLUMNS), so the customer portal can offer the "owned"
+	// view. Only set while view modes are on; omitted otherwise.
+	OwnsAccounts bool `json:"ownsAccounts,omitempty"`
 }
 
 // PatchUserMeRequest is the request body for PATCH /users/me.
@@ -1032,6 +1048,15 @@ type SalesforceMembershipUpsertResult struct {
 	// carries the project ADMIN role (or the contact's Salesforce isCsAdmin
 	// flag is set), which is exactly when AdminRoleName is held.
 	IsAccountAdmin bool
+	// EmailChanged is true when this write replaced an existing user's email
+	// with a different address; PreviousEmail is the address it replaced. The
+	// caller uses them to drop the cached profile under both addresses once the
+	// transaction has committed. Never logged: they are personal data.
+	EmailChanged  bool
+	PreviousEmail string
+	// InviteMembership is the membership an address change is announced through
+	// (see SalesforceContactUpsertResult.InviteMembership).
+	InviteMembership *ProjectMembershipRow
 	// SalesforceWriteRequestID is the id of the salesforce_write_request row
 	// written for DeferredSalesforceWrite, "" when the write was not deferred.
 	SalesforceWriteRequestID string
@@ -1082,6 +1107,16 @@ type SalesforceContactUpsertResult struct {
 	// IsAccountAdmin is the derived admin decision, as on
 	// SalesforceMembershipUpsertResult.
 	IsAccountAdmin bool
+	// EmailChanged and PreviousEmail, as on SalesforceMembershipUpsertResult.
+	EmailChanged  bool
+	PreviousEmail string
+	// InviteMembership is the changed contact's most recently changed live
+	// membership that has a Salesforce id, read inside the transaction that
+	// applied the address change (so a failed read rolls the change back and the
+	// event is retried with the change still pending). nil when the address did
+	// not change, the user is an integration user, or the contact has no such
+	// membership.
+	InviteMembership *ProjectMembershipRow
 }
 
 // AffectedUser names a user a write changed, so the caller can drop that
@@ -3410,6 +3445,9 @@ type CaseView struct {
 	// it as a label is the caller's concern.
 	EscalationLevel *string `json:"escalationLevel"`
 	IsEscalated     *bool   `json:"isEscalated"`
+	// IsInternal is work_item.is_internal: customers and the customer portal
+	// never see this case, so its events email WSO2 staff only.
+	IsInternal bool `json:"isInternal"`
 }
 
 // Tag is a free-text label attached to a case via ServiceNow's generic
@@ -4191,6 +4229,12 @@ type WatchListUser struct {
 	UserName string `json:"userName"`
 	Name     string `json:"name,omitempty"`
 	Email    string `json:"email,omitempty"`
+	// IsProjectContact is true for a watcher who is a REGISTERED, INVITED or
+	// RE-INVITED contact of the case's project (not DEACTIVATED, not one with
+	// no state), whatever their user type: the case emails send such a person the
+	// customer-portal link and never the CSM one (see caseCustomerRecipients).
+	// Read by fetchCaseWatchers; never part of an API response.
+	IsProjectContact bool `json:"-"`
 	// Locked is true for an entry fetchCaseWatchers synthesized rather than
 	// read from a real work_item_watcher row: one of the case's project's
 	// account's five named stakeholders (technical owner, secondary
@@ -4273,6 +4317,10 @@ type CreateCaseRequest struct {
 	// service (never read from the request). The plain-Postgres create links the files in
 	// its own transaction as that uploader, atomically with the case.
 	ReportDraftOwnerEmail string `json:"-"`
+	// IsInternal creates the work item internal (work_item.is_internal): hidden
+	// from customers and the customer portal. Set by the service (never read from
+	// the request) for a service request raised from a staff-only catalog item.
+	IsInternal bool `json:"-"`
 	// Optional fields
 	RelatedCaseID string `json:"relatedCaseId"`
 	// ResolvedRelatedCaseID is the related-case id already checked against
@@ -6450,8 +6498,15 @@ type SearchServiceOfferingsResponse struct {
 }
 
 // SearchITServicesFilters holds optional filter criteria for IT service searches.
+//
+// IDs narrows the result to the services with those ids (the way a caller that
+// holds only an id, such as a filter restored from a URL, resolves it back to a
+// name). It combines with SearchQuery (both must match). Omitted or empty means
+// no id filter, the same as SearchDeploymentsRequest.IDs. Only applied on the
+// Postgres data source; the other data source ignores it.
 type SearchITServicesFilters struct {
-	SearchQuery string `json:"searchQuery,omitempty"`
+	SearchQuery string   `json:"searchQuery,omitempty"`
+	IDs         []string `json:"ids,omitempty"`
 }
 
 // SearchITServicesRequest is the input for POST /services/search.
@@ -7037,10 +7092,12 @@ type SearchIncidentView struct {
 	ParentIncident  *EntityRef `json:"parentIncident"`
 	AssignmentGroup *EntityRef `json:"assignmentGroup"`
 	AssignedTo      *EntityRef `json:"assignedTo"`
-	CreatedOn       string     `json:"createdOn"`
-	CreatedBy       string     `json:"createdBy"`
-	UpdatedOn       string     `json:"updatedOn"`
-	UpdatedBy       string     `json:"updatedBy"`
+	// Service is the incident's service (incident.service_id), null when it has none.
+	Service   *EntityRef `json:"service"`
+	CreatedOn string     `json:"createdOn"`
+	CreatedBy string     `json:"createdBy"`
+	UpdatedOn string     `json:"updatedOn"`
+	UpdatedBy string     `json:"updatedBy"`
 }
 
 // SearchIncidentsResponse is the paginated result of an incident search.
@@ -7062,6 +7119,12 @@ const (
 	IncidentStateClosed     IncidentState = "CLOSED"
 	IncidentStateCancelled  IncidentState = "CANCELLED"
 )
+
+// Ends reports whether an incident in this state is over (resolved, closed or
+// cancelled): no outage may stay open under it.
+func (s IncidentState) Ends() bool {
+	return s == IncidentStateResolved || s == IncidentStateClosed || s == IncidentStateCancelled
+}
 
 // ProblemState represents the workflow state of a problem.
 type ProblemState string
@@ -7286,12 +7349,27 @@ type UpdateIncidentRequest struct {
 	// and a user may not be in both. PostgreSQL data source only.
 	AddWatchers    []string `json:"addWatchers,omitempty"`
 	RemoveWatchers []string `json:"removeWatchers,omitempty"`
+	// CloseOutages names the open outages of this incident to close in the same
+	// transaction as the state change, each at its own end time. Only valid
+	// with a state of RESOLVED, CLOSED or CANCELLED. An incident cannot be
+	// ended while one of its outages is still open, so every open outage has
+	// to be listed here (or closed beforehand), or the update is refused with
+	// a 409 naming the outage.
+	CloseOutages []IncidentOutageClose `json:"closeOutages,omitempty"`
 	// Environment: see CreateIncidentRequest.Environment doc comment. Double
 	// pointer distinguishes "omitted" (nil) from an explicit `null` clear
 	// (non-nil outer, nil inner) from a new value (non-nil, non-nil) -- a
 	// single *string can't tell omitted apart from explicit null on decode,
 	// same convention as ChangeRequest's CustomerGroupID.
 	Environment **string `json:"environment"`
+}
+
+// IncidentOutageClose is one entry of UpdateIncidentRequest.CloseOutages.
+// End is when service recovered (RFC3339 or "YYYY-MM-DD HH:mm:ss", like an
+// outage's own begin and end); omitted means now.
+type IncidentOutageClose struct {
+	OutageID string  `json:"outageId"`
+	End      *string `json:"end,omitempty"`
 }
 
 // UpdateIncidentResponse is the output for PATCH /incidents/{id}.
@@ -7535,6 +7613,8 @@ type SearchProblemsFilters struct {
 	//   - "state" (op in): domain ProblemState enum values, translated to
 	//     ServiceNow's raw problem_state numeric keys.
 	//   - "assignmentGroupId" (op in): sys_user_group UUIDs.
+	//   - "serviceId" (op in): service UUIDs; matches the problem's own service,
+	//     else its primary incident's.
 	// See service.ParseProblemFieldFilters.
 	Filters []ProblemFieldFilter `json:"filters,omitempty"`
 }
@@ -7572,6 +7652,8 @@ type SearchProblemView struct {
 	State           *string    `json:"state"`
 	AssignmentGroup *EntityRef `json:"assignmentGroup"`
 	AssignedTo      *EntityRef `json:"assignedTo"`
+	// Service is the problem's own service, else its primary incident's.
+	Service *EntityRef `json:"service"`
 }
 
 // SearchProblemsResponse is the paginated result of a problem search.
@@ -9036,6 +9118,13 @@ type SLAStatus struct {
 	// tell "never paused" (0) apart from "paused right now"
 	// (IsPaused=true, PausedOn set) without a third state.
 	PauseDurationSeconds int64 `json:"pauseDurationSeconds"`
+	// BusinessPauseDurationSeconds is sla.business_pause_duration, the part of
+	// PauseDurationSeconds that falls on business days: for a 'WSO2 Business
+	// days' clock it is what a consumer adds to the policy duration to find the
+	// real due instant (the flat total also counts weekends, which the business
+	// arithmetic already skips). 0 for any other schedule, and for a clock never
+	// paused.
+	BusinessPauseDurationSeconds int64 `json:"businessPauseDurationSeconds"`
 	// DurationSeconds is the resolved policy's own duration in whole
 	// seconds (sla.duration) — added so csm-notification-service's SLA
 	// breach engine can schedule its own tier checkpoints directly from

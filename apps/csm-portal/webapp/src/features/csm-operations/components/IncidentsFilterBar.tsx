@@ -59,12 +59,13 @@ import {
 import OperationsAnyOfGroups, { type AnyOfFieldDef } from "@features/csm-operations/components/OperationsAnyOfGroups";
 import { completeAnyOfGroups } from "@features/csm-operations/utils/operationsAnyOf";
 import AsyncEntityMultiSelect from "@components/AsyncEntityMultiSelect";
-import { useSearchItServices } from "@api/useSearchItServices";
+import ServiceFilterMultiSelect from "@features/csm-operations/components/ServiceFilterMultiSelect";
 import {
   useIncidentFilterGroupLabels,
   useSearchIncidentFilterGroups,
 } from "@features/csm-operations/api/useSearchIncidentFilterGroups";
 import AsyncAssignedUserIdMultiSelect from "@features/csm-cases/components/AsyncAssignedUserIdMultiSelect";
+import { useUrlSyncedText } from "@hooks/useUrlSyncedText";
 
 const { DatePicker, LocalizationProvider } = DatePickers;
 
@@ -162,6 +163,12 @@ export default function IncidentsFilterBar({
   isFiltersOpen,
   onFiltersToggle,
 }: IncidentsFilterBarProps): JSX.Element {
+  // The box keeps its own text: bound to the URL-backed filter it would jump
+  // the cursor while editing mid-text (see useUrlSyncedText).
+  const [searchText, changeSearchText] = useUrlSyncedText(filters.search, (search) =>
+    onChange({ ...filters, search }),
+  );
+
   const activeCount = countActiveIncidentFilters(filters);
   const hasActive = activeCount > 0;
 
@@ -214,16 +221,12 @@ export default function IncidentsFilterBar({
         <MultiSelectField id={id} label="Value(s)" values={values} options={categoryOptions} onChange={set} />
       ),
       service: ({ id, values, onChange: set }: P) => (
-        <AsyncEntityMultiSelect
+        <ServiceFilterMultiSelect
           id={id}
           label="Value(s)"
           placeholder="Search services…"
           values={values}
           onChange={set}
-          useSearch={useSearchItServices}
-          getId={(svc) => svc.id}
-          getLabel={(svc) => svc.name ?? svc.id}
-          compactSelectedValues
         />
       ),
       group: ({ id, values, onChange: set }: P) => (
@@ -326,8 +329,8 @@ export default function IncidentsFilterBar({
             fullWidth
             size="small"
             placeholder="Search by number or subject…"
-            value={filters.search}
-            onChange={(e) => onChange({ ...filters, search: e.target.value })}
+            value={searchText}
+            onChange={(e) => changeSearchText(e.target.value)}
             slotProps={{
               input: {
                 startAdornment: (
@@ -449,16 +452,12 @@ export default function IncidentsFilterBar({
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <AsyncEntityMultiSelect
+              <ServiceFilterMultiSelect
                 id="incident-filter-service"
                 label="Service"
                 placeholder="Search services…"
                 values={filters.serviceIds}
                 onChange={(next) => onChange({ ...filters, serviceIds: next })}
-                useSearch={useSearchItServices}
-                getId={(svc) => svc.id}
-                getLabel={(svc) => svc.name ?? svc.id}
-                compactSelectedValues
               />
             </Grid>
 

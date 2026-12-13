@@ -137,7 +137,7 @@ created.
 
 **USR-225** The invitation shall be refused before anything is written if the project,
 its account, or an existing membership is missing its Salesforce link. The person is told
-generically to contact WSO2 support; the cause is logged with ids, never with the email.
+generically to contact Choreo Labs support; the cause is logged with ids, never with the email.
 This is a conflict, not a bad request, because retrying will not help until the data is
 fixed.
 
