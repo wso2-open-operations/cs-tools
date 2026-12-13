@@ -640,78 +640,36 @@ validated here.
 **When you add a field a customer may set, add it to `ChangeRequestCustomerUpdateRequest` and say
 why here; a field in `ChangeRequestUpdateRequest` is staff-only.**
 
-## The internal-write-group gate: an INTERNAL-type user needs a token-proven group to write here
+## Internal users: customer on their contact projects, staff elsewhere
 
-entity-service grants a caller classified `user_type = INTERNAL` a much broader ("Unrestricted")
-access scope than a genuine customer/partner gets (see that service's own CLAUDE.md,
-`AccessService.ResolveScope`). That matters here specifically because a WSO2-internal person can
-end up `INTERNAL` there for reasons that have nothing to do with the customer portal — e.g. being
-corrected from a misclassified `EXTERNAL` after being granted the entity-service `internal` role so
-they read correctly as an account manager / technical owner elsewhere. Without a separate check,
-becoming `INTERNAL` there would silently also hand that person full write access to every project's
-cases, change requests, deployments, etc. in *this* portal, since `permissionMatrix` already grants
-`RoleInternal` the same CRUD as `RoleAgent`.
+An INTERNAL-type user (entity-service's `user_type`) is scoped here by who they are and by the project, with no
+tab, header or flag:
 
-**The gate**: an `INTERNAL`-type caller (entity-service's `user_type`) may reach a write path here
-only if their own JWT `groups` claim — the token they authenticated with, not entity-service's
-business roles from `GetMe().Roles` — contains at least one of the names configured in
-`AUTH_INTERNAL_WRITE_GROUPS` (comma-separated, optional — see README.md). Unset/empty means the
-gate is off: every `INTERNAL` caller keeps full write access, same as before this gate existed; set
-it only once the real write-access group is known. A non-`INTERNAL` caller (a genuine
-customer/partner) is never touched by this gate; their write access
-is still decided entirely by `permissionMatrix`. `groups`, not `roles`, is deliberate: this app's
-own OAuth client has never been provisioned to emit a `roles` claim at all — the deprecated v1
-Ballerina backend's own JWT payload type (`modules/authorization/types.bal`) only ever decoded
-`email`/`groups`/`userid`, confirming `groups` is the claim this app's tokens actually carry
-(`middleware.UserInfo.Groups` already existed before this gate, unused until now).
+- **In `AUTH_INTERNAL_WRITE_GROUPS`** (the JWT `groups` claim of the token they signed in with, CS engineers and
+  admins; comma-separated, optional, see README.md): staff. They see every project and keep today's staff
+  privileges, except on a project they are a registered contact of, where entity-service treats them as the
+  customer (customer state table, no resolution fields). Staff who are not a contact cannot close a case here;
+  they close it from the CSM portal.
+- **Not in those groups**: `middleware.ScopeInternalNonStaff` (right after `Auth`) marks the request so the
+  entity client sends `x-scope-to-memberships: true` on every call. Entity-service then scopes them to the
+  projects they are a registered contact of and treats them as a customer there, so every customer feature
+  works for them and nothing else is visible. It honours the header only from this backend's client id and it only ever
+  narrows. `GetMe` itself is never scoped (`entity.Client.GetMe` strips the marker). If the groups cannot be
+  resolved the request is marked anyway, so a failure only narrows.
+- Unset `AUTH_INTERNAL_WRITE_GROUPS` marks nobody, so every internal user is staff.
+- A customer or partner is untouched by all of this.
 
-- **One exception: closing a case.** `PATCH /cases/{id}` uses `RequirePermissionDeferringInternalWrite`:
-  a blocked caller reaches `PatchCase`, which allows only a close (`stateKey` Closed) and answers 403 to
-  anything else. entity-service then refuses the close unless the caller is a registered contact of the
-  case's project. Do not use this on another route without the same project check there.
-- **Told to the webapps: `contactProjectIds`.** `GET /users/me` adds it for an internal user: the projects they
-  are a registered contact of, from a member-scoped `POST /projects/search` (not cached; a failed lookup is
-  logged and the field left empty). Both customer portals enable Close for staff only in those projects.
-  The check is repeated by entity-service on the close itself.
-- **`user_type` plumbing**: `entity.GetUserMeResponse.UserType` (`internal/entity/types.go`,
-  `entity.UserTypeInternal = "internal"`) — entity-service's response was previously silently
-  dropping this field.
-- **Backend enforcement**: `middleware.CachedRoleResolver.IsInternalWriteBlocked` (`internal/middleware/rbac.go`)
-  answers the gate from the same cached `GetMe` entry `GetRoles` already populates (one round trip
-  serves both, not two). `RequirePermission`/`RequirePermissionOneOf`/`RequireRoles` apply it via an
-  optional-interface check (`WriteAccessResolver`), so adding it needed **no new parameter on any of
-  the ~40 call sites in `main.go`** — a resolver that doesn't implement it (every existing test fake)
-  is simply never blocked. `RequirePermission`/`RequirePermissionOneOf` only apply the gate to a
-  non-`ActionRead` action; every `RequireRoles` call site is a write route already, so it always
-  applies there. Construct the live resolver with `.WithInternalWriteGroups(groups)` (`main.go`); a
-  resolver built without it (every test) is inert, matching pre-feature behaviour exactly.
-- **Frontend signal**: `GetMe` additionally computes `dto.UserMeResponse.IsReadOnly` (same rule,
-  computed a second time there purely because the handler already has `entity.GetMe`'s result in
-  hand and isn't itself behind this gate — any authenticated caller may always read their own
-  profile). The webapp's `useCustomerPermissions.ts` folds it straight into `can()`: `isReadOnly &&
-  action !== "read"` always denies, so every existing `can("module", "create"/"update"/"delete")`
-  call site is covered with no changes elsewhere. **This is a UI hint, not the security boundary** —
-  the backend gate above is what actually matters; the frontend flag only decides what gets shown.
+There is no write gate in the route middleware: a write is allowed or refused by `permissionMatrix` and then by
+entity-service, which knows the project. `PATCH /change-requests/{id}` takes the customer path for a request
+carrying the marker (`entity.ScopedToMemberships`), whatever the role grants.
 
-**A read-only internal user is scoped to their own projects.** `middleware.ScopeInternalReadOnly` (right after `Auth`)
-marks the request so the entity client sends `x-scope-to-memberships: true` on every call; entity-service then
-scopes this INTERNAL user to the projects they are a registered contact of, like an external user
-(it honours the header only from this backend's client id and it only ever narrows). `GetMe` itself
-is never scoped (`entity.Client.GetMe` strips the marker). A resolve failure in the middleware is
-logged and the request is marked anyway, so a failure can only narrow a read, never widen it.
-Their writes stay blocked, except closing a case (above).
+**Told to the webapps: `contactProjectIds`.** `GET /users/me` adds it for an internal user: the projects they
+are a registered contact of, from a member-scoped `POST /projects/search` (not cached; a failed lookup is logged
+and the field left empty). The webapps give them the customer's features on those projects only.
+`isReadOnly` is always false (kept for older clients).
 
-**View modes** (`CUSTOMER_PORTAL_VIEW_MODES_ENABLED`, exactly `true`, off by default; deploy entity-service first with its flag off, then turn the flag on in both services together once the webapp with the view tabs is deployed).
-The webapp sends `x-portal-view: my|all|owned` and `middleware.PortalView` (after `ScopeInternalReadOnly`) forwards it on every
-entity call (`entity.WithPortalView`; `GetMe` strips it, and the contact-project lookup always uses `my`). Only an internal
-user is touched: no header or an unknown one means `my`, `all` needs a user not blocked by the write group (else 403), `owned` (a read-only customer view of the projects of the accounts the user owns) needs a user outside the write group whose `GET /users/me` in entity-service says `ownsAccounts` (else 403; staff get no `owned`, `all` covers them), and a
-failed lookup counts as `my`. Entity-service refuses every write in `owned`. With it on, `IsInternalWriteBlocked` is false except in the `owned` view, where every write is refused at the route gate (so writes that never reach entity-service, such as the license and usage-import routes, are refused too; those two handlers also check the view themselves because they have no permission wrapper), and `GET /users/me` returns `portalViews` and
-`isReadOnly: false`: in My the user is a customer, so entity-service decides what they may do (`PATCH /change-requests/{id}` takes the customer path in `my` and `owned` whatever the role grants, and `PATCH /users/me` answers 403 in `owned` before the SCIM update). `ScopeInternalReadOnly` still
-runs; entity-service ignores its header once its own flag is on.
-
-`GET /users/me` drops `my` from `portalViews` when the caller is a contact on no project and has another view (a failed contact lookup keeps it); the web app then opens on that other view, and the account owner's tab is labelled "All projects".
-
-A customer, a partner and an internal user in a write group are untouched by all of this.
+`user_type` plumbing: `entity.GetUserMeResponse.UserType` (`internal/entity/types.go`,
+`entity.UserTypeInternal = "internal"`).
 
 **Known gap, not covered by this change**: a handful of write-shaped routes are registered as bare
 `mux.HandleFunc` with no `RequirePermission`/`RequirePermissionOneOf`/`RequireRoles` wrapper at all

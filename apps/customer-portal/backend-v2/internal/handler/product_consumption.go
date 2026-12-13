@@ -84,13 +84,6 @@ func (h *ProductConsumptionHandler) GetDeploymentLicense(w http.ResponseWriter, 
 		return
 	}
 
-	// The owned view is read only. Provisioning a license writes to another
-	// service, which entity-service's own read-only refusal never sees.
-	if entity.PortalViewFromContext(r.Context()) == entity.PortalViewOwned {
-		writeError(w, http.StatusForbidden, ErrMsgForbidden)
-		return
-	}
-
 	// See licenseProvisioningWriteDeadline's doc comment. Best-effort: an
 	// unrecognized ResponseWriter simply keeps the server's default timeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(licenseProvisioningWriteDeadline))
@@ -131,13 +124,6 @@ func (h *ProductConsumptionHandler) ImportDeploymentUsage(w http.ResponseWriter,
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-
-	// The owned view is read only. Importing usage writes to another service,
-	// which entity-service's own read-only refusal never sees.
-	if entity.PortalViewFromContext(r.Context()) == entity.PortalViewOwned {
-		writeError(w, http.StatusForbidden, ErrMsgForbidden)
 		return
 	}
 

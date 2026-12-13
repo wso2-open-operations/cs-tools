@@ -182,13 +182,11 @@ func main() {
 	// grants admin privileges for registry-token and contact management.
 	adminRole := mustEnv("AUTH_ADMIN_ROLE")
 
-	// internalWriteGroups are the JWT "groups" claim values that let an
-	// INTERNAL-type caller (entity-service's own user_type) reach a write
-	// path in this portal -- optional, and deliberately so: unset/empty means
-	// the gate is off, so every INTERNAL caller keeps full write access, the
-	// same as before this gate existed. Set it only once the real
-	// write-access group is known; until then this must not block startup or
-	// change behavior. See middleware.CachedRoleResolver.IsInternalWriteBlocked.
+	// internalWriteGroups are the JWT "groups" claim values of the internal
+	// staff who see every project in this portal (AUTH_INTERNAL_WRITE_GROUPS).
+	// An INTERNAL-type caller outside them is scoped to their own contact
+	// projects and is a customer there. Optional: unset/empty treats every
+	// internal user as staff. See middleware.CachedRoleResolver.IsInternalNonStaff.
 	internalWriteGroups := splitComma(os.Getenv("AUTH_INTERNAL_WRITE_GROUPS"))
 
 	authCfg := middleware.Config{
@@ -220,7 +218,7 @@ func main() {
 		slog.Info("CSM_MIGRATION_PORTAL_CONTACTS_ENABLED=true; project contacts are read from the CSM database and written through the entity service")
 	}
 
-	userHandler := handler.NewUserHandler(entityClient, scimClient, csmMigrationFirstAccess, internalWriteGroups)
+	userHandler := handler.NewUserHandler(entityClient, scimClient, csmMigrationFirstAccess)
 	projectHandler := handler.NewProjectHandler(entityClient)
 	projectStatsHandler := handler.NewProjectStatsHandler(entityClient)
 	// With the agent attached: a case raised from a Novera chat is reported
@@ -244,16 +242,10 @@ func main() {
 	instanceHandler := handler.NewInstanceHandler(entityClient)
 	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole)
 	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts)
-	// CUSTOMER_PORTAL_VIEW_MODES_ENABLED gives an internal user the My / All
-	// tabs. Deploy entity-service first with its own flag off (it then ignores
-	// the view and an internal user keeps the old scope); turn the flag on in
-	// both together once the webapp with the view tabs is deployed.
-	viewModesEnabled := os.Getenv("CUSTOMER_PORTAL_VIEW_MODES_ENABLED") == "true"
 	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
 		WithInternalWriteGroups(internalWriteGroups).
-		WithViewModes(viewModesEnabled).
 		WithProjectSearcher(entityClient)
-	userHandler.WithContactProjects(roleResolver).WithPortalViews(roleResolver)
+	userHandler.WithContactProjects(roleResolver)
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(entityClient,
 		func(w http.ResponseWriter, r *http.Request, m middleware.Module, a middleware.Action) bool {
 			return middleware.CheckPermission(w, r, roleResolver, m, a)
@@ -308,7 +300,7 @@ func main() {
 	mux.Handle("GET /cases/{id}", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionRead)(http.HandlerFunc(caseHandler.GetCase)))
 	mux.Handle("POST /cases", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionCreate)(http.HandlerFunc(caseHandler.CreateCase)))
 	// The handler lets a blocked staff caller close a case (see PatchCase).
-	mux.Handle("PATCH /cases/{id}", middleware.RequirePermissionDeferringInternalWrite(roleResolver, middleware.ModuleCases, middleware.ActionUpdate)(http.HandlerFunc(caseHandler.PatchCase)))
+	mux.Handle("PATCH /cases/{id}", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionUpdate)(http.HandlerFunc(caseHandler.PatchCase)))
 	mux.Handle("POST /cases/{id}/comments", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionCreate)(http.HandlerFunc(caseHandler.CreateCaseComment)))
 	mux.Handle("POST /cases/{id}/activities/search", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionRead)(http.HandlerFunc(caseHandler.SearchCaseActivities)))
 	mux.Handle("GET /cases/{id}/attachments", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionRead)(http.HandlerFunc(caseHandler.SearchCaseAttachments)))
@@ -429,10 +421,8 @@ func main() {
 			middleware.SecurityHeaders(
 				middleware.CorrelationID(
 					middleware.AuthWithValidator(tokenValidator)(
-						middleware.ScopeInternalReadOnly(roleResolver)(
-							middleware.PortalView(roleResolver)(
-								middleware.Logger(middleware.NormalizeSysIDs(mux)),
-							),
+						middleware.ScopeInternalNonStaff(roleResolver)(
+							middleware.Logger(middleware.NormalizeSysIDs(mux)),
 						),
 					),
 				),

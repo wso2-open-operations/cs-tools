@@ -22,7 +22,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -60,29 +59,8 @@ type UserHandler struct {
 	// that day: off means GetMe behaves exactly as it always has, because
 	// the block guarded by it is never entered.
 	firstAccessEnabled bool
-	// internalWriteGroups is AUTH_INTERNAL_WRITE_GROUPS -- the JWT "groups"
-	// claim values that let an INTERNAL-type caller see write-path UI. See
-	// GetMe's own isReadOnly computation and
-	// middleware.CachedRoleResolver.IsInternalWriteBlocked, which enforces
-	// the same rule server-side on every write route.
-	internalWriteGroups []string
 	// contacts backs GetMe's contactProjectIds; nil leaves it unset.
 	contacts contactProjectsProvider
-	// views backs GetMe's portalViews; nil leaves it unset.
-	views portalViewsProvider
-}
-
-// portalViewsProvider lists the views the caller may use.
-// middleware.CachedRoleResolver implements it.
-type portalViewsProvider interface {
-	PortalViews(ctx context.Context) ([]string, error)
-}
-
-// WithPortalViews wires the provider behind GetMe's portalViews. Returns h for
-// chaining.
-func (h *UserHandler) WithPortalViews(p portalViewsProvider) *UserHandler {
-	h.views = p
-	return h
 }
 
 // contactProjectsProvider lists the projects the caller is a registered
@@ -100,10 +78,9 @@ func (h *UserHandler) WithContactProjects(p contactProjectsProvider) *UserHandle
 
 // NewUserHandler creates a UserHandler backed by the given entity and SCIM
 // clients. firstAccessEnabled turns on the post-sign-in onboarding call; see
-// UserHandler.firstAccessEnabled. internalWriteGroups backs the isReadOnly
-// field GetMe reports; see UserHandler.internalWriteGroups.
-func NewUserHandler(entity entityUserClient, scim scimUserClient, firstAccessEnabled bool, internalWriteGroups []string) *UserHandler {
-	return &UserHandler{entity: entity, scim: scim, firstAccessEnabled: firstAccessEnabled, internalWriteGroups: internalWriteGroups}
+// UserHandler.firstAccessEnabled.
+func NewUserHandler(entity entityUserClient, scim scimUserClient, firstAccessEnabled bool) *UserHandler {
+	return &UserHandler{entity: entity, scim: scim, firstAccessEnabled: firstAccessEnabled}
 }
 
 // firstAccessTimeout bounds the background onboarding call. It runs after the
@@ -161,19 +138,6 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := dto.MapUserMe(result)
-	resp.IsReadOnly = h.isReadOnly(result.UserType, user.Groups)
-
-	if h.views != nil {
-		views, verr := h.views.PortalViews(r.Context())
-		if verr != nil {
-			// Best effort: without the tabs the user sees My projects only.
-			slog.ErrorContext(r.Context(), "could not resolve portal views", "userID", user.UserID, "err", summarizeErr(verr))
-		}
-		if len(views) > 0 {
-			resp.PortalViews = views
-			resp.IsReadOnly = false
-		}
-	}
 
 	// The frontend lets staff close cases only in projects they are a contact of.
 	if result.UserType == entity.UserTypeInternal && h.contacts != nil {
@@ -185,11 +149,6 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
 		}
 		resp.ContactProjectIDs = ids
-		// With no contact project "My projects" would be empty, so the other view is all they have.
-		// A failed lookup keeps the tab rather than hiding it on a guess.
-		if cerr == nil && len(ids) == 0 && len(resp.PortalViews) > 1 {
-			resp.PortalViews = slices.DeleteFunc(resp.PortalViews, func(v string) bool { return v == entity.PortalViewMy })
-		}
 	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup
@@ -206,28 +165,6 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSONValue(w, http.StatusOK, resp)
-}
-
-// isReadOnly reports the GetMe response's isReadOnly field: true only when
-// userType is entity-service's INTERNAL classification and tokenGroups (the
-// caller's own JWT "groups" claim) holds none of h.internalWriteGroups.
-// Matches middleware.CachedRoleResolver.IsInternalWriteBlocked exactly --
-// this is the same rule computed a second time here only because GetMe
-// already has the entity-service response in hand and this endpoint isn't
-// itself gated by that middleware (any authenticated caller may read their
-// own profile).
-func (h *UserHandler) isReadOnly(userType string, tokenGroups []string) bool {
-	if len(h.internalWriteGroups) == 0 || userType != entity.UserTypeInternal {
-		return false
-	}
-	for _, want := range h.internalWriteGroups {
-		for _, got := range tokenGroups {
-			if got == want {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // completeFirstAccess runs the onboarding call described in GetMe. It never
@@ -273,13 +210,6 @@ func (h *UserHandler) PatchMe(w http.ResponseWriter, r *http.Request) {
 
 	if payload.TimeZone != nil && strings.TrimSpace(*payload.TimeZone) == "" {
 		writeError(w, http.StatusBadRequest, "timeZone must not be empty.")
-		return
-	}
-
-	// The owned view is read only. Refuse here, before the SCIM update, so a
-	// request entity-service would refuse cannot leave the phone changed.
-	if entity.PortalViewFromContext(r.Context()) == entity.PortalViewOwned {
-		writeError(w, http.StatusForbidden, ErrMsgForbidden)
 		return
 	}
 

@@ -240,12 +240,9 @@ type RoleResolver interface {
 
 // cachedRoleEntry holds cached user roles alongside an expiration timestamp.
 type cachedRoleEntry struct {
-	roles    []CanonicalRole
-	userType string
-	// ownsAccounts is GetMe's OwnsAccounts, cached with the rest so the portal
-	// views cost no extra call.
-	ownsAccounts bool
-	expiresAt    time.Time
+	roles     []CanonicalRole
+	userType  string
+	expiresAt time.Time
 }
 
 // CachedRoleResolver implements RoleResolver with an in-memory TTL cache.
@@ -255,12 +252,10 @@ type CachedRoleResolver struct {
 	mu     sync.RWMutex
 	cache  map[string]cachedRoleEntry
 	// internalWriteGroups is set via WithInternalWriteGroups; see
-	// IsInternalWriteBlocked.
+	// IsInternalNonStaff.
 	internalWriteGroups []string
 	// projects is set via WithProjectSearcher; see ContactProjectIDs.
 	projects ProjectSearcher
-	// viewModes is set via WithViewModes; see PortalViews.
-	viewModes bool
 }
 
 // contactProjectPageSize and maxContactProjectPages bound the project search
@@ -287,25 +282,12 @@ func NewCachedRoleResolver(client EntityUserClient, ttl time.Duration) *CachedRo
 	}
 }
 
-// WithInternalWriteGroups sets the JWT "groups" claim values that let an
-// INTERNAL-type caller (entity-service's own user_type) reach a write path in
-// this portal -- see IsInternalWriteBlocked's own doc comment. Returns r for
-// chaining at the construction site. Leaving this unset (nil/empty) makes
-// IsInternalWriteBlocked always report "not blocked" -- the gate is opt-in,
-// not a default-on restriction, so a resolver built without it (every
-// existing test fake and every resolver built before this feature) behaves
-// exactly as it always has.
+// WithInternalWriteGroups sets the JWT "groups" claim values of the internal
+// staff who see every project in this portal. Returns r for chaining at the
+// construction site. Leaving this unset (nil/empty) makes IsInternalNonStaff
+// always report false, so every internal user is treated as staff.
 func (r *CachedRoleResolver) WithInternalWriteGroups(groups []string) *CachedRoleResolver {
 	r.internalWriteGroups = groups
-	return r
-}
-
-// WithViewModes turns on the My / All views for internal users
-// (CUSTOMER_PORTAL_VIEW_MODES_ENABLED). Off, nothing here changes. On, an
-// internal user is no longer blocked from writing: in the My view entity-service
-// treats them as a customer, so it decides what they may write.
-func (r *CachedRoleResolver) WithViewModes(enabled bool) *CachedRoleResolver {
-	r.viewModes = enabled
 	return r
 }
 
@@ -340,9 +322,8 @@ func (r *CachedRoleResolver) resolve(ctx context.Context) (cachedRoleEntry, erro
 	}
 
 	entry = cachedRoleEntry{
-		roles:        NormalizeRoles(resp.Roles),
-		userType:     resp.UserType,
-		ownsAccounts: resp.OwnsAccounts,
+		roles:    NormalizeRoles(resp.Roles),
+		userType: resp.UserType,
 	}
 
 	// Sweeping the whole map under the write lock is O(n), but it runs only on
@@ -380,62 +361,11 @@ func (r *CachedRoleResolver) GetRoles(ctx context.Context) ([]CanonicalRole, err
 	return entry.roles, nil
 }
 
-// IsInternalWriteBlocked reports whether the caller is an INTERNAL-type user
-// (entity-service's own user_type) who belongs to none of the configured
-// internalWriteGroups on their own JWT token's "groups" claim.
-//
-// Why this exists: entity-service grants an INTERNAL-classified caller a much
-// broader ("Unrestricted") access scope than a genuine customer/partner gets
-// (see that service's own CLAUDE.md, AccessService.ResolveScope) -- so once a
-// WSO2-internal account manager/technical owner is correctly reclassified as
-// INTERNAL there, this portal must not let that alone grant them write access
-// here too. Write access for an INTERNAL caller additionally requires proof,
-// on the token itself, that they belong to one of the groups this deployment
-// trusts for writing in the customer portal. A non-INTERNAL caller (a
-// genuine customer/partner) is never blocked by this gate -- their write
-// access is governed entirely by permissionMatrix, unaffected.
-func (r *CachedRoleResolver) IsInternalWriteBlocked(ctx context.Context) (bool, error) {
-	if r.viewModes {
-		// The owned view is read only: a write is refused here, before any handler
-		// (including ones that never reach entity-service) can act on it. The My
-		// view stays writable; entity-service decides what a customer may do.
-		return entity.PortalViewFromContext(ctx) == entity.PortalViewOwned, nil
-	}
-	return r.IsReadOnlyInternal(ctx)
-}
-
-// PortalViews lists the views the caller may use: nothing for a customer or
-// partner, or while view modes are off; for an internal user in a write group
-// (staff) My and All; for any other internal user My, plus Owned when they own
-// an account. Staff get no Owned view: All already covers their accounts.
-func (r *CachedRoleResolver) PortalViews(ctx context.Context) ([]string, error) {
-	if !r.viewModes {
-		return nil, nil
-	}
-	entry, err := r.resolve(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if entry.userType != entity.UserTypeInternal {
-		return nil, nil
-	}
-	readOnly, err := r.IsReadOnlyInternal(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !readOnly {
-		return []string{entity.PortalViewMy, entity.PortalViewAll}, nil
-	}
-	if entry.ownsAccounts {
-		return []string{entity.PortalViewMy, entity.PortalViewOwned}, nil
-	}
-	return []string{entity.PortalViewMy}, nil
-}
-
-// IsReadOnlyInternal reports whether the caller is an INTERNAL-type user who
-// belongs to none of the configured internalWriteGroups. It is false whenever
-// the gate is not configured and always false for a customer or partner.
-func (r *CachedRoleResolver) IsReadOnlyInternal(ctx context.Context) (bool, error) {
+// IsInternalNonStaff reports whether the caller is an INTERNAL-type user who
+// belongs to none of the configured internalWriteGroups, so they are scoped to
+// their own projects as a customer. It is false whenever the groups are not
+// configured and always false for a customer or partner.
+func (r *CachedRoleResolver) IsInternalNonStaff(ctx context.Context) (bool, error) {
 	if len(r.internalWriteGroups) == 0 {
 		return false, nil
 	}
@@ -468,9 +398,8 @@ func (r *CachedRoleResolver) ContactProjectIDs(ctx context.Context) ([]string, e
 	if r.projects == nil {
 		return nil, nil
 	}
-	// Always the customer view: this lists the user's own projects, even while
-	// the request is in the All view.
-	scoped := entity.WithPortalView(entity.WithScopeToMemberships(ctx), entity.PortalViewMy)
+	// Always scoped to the user's own projects, even for staff who see them all.
+	scoped := entity.WithScopeToMemberships(ctx)
 	var ids []string
 	for page := 0; page < maxContactProjectPages; page++ {
 		resp, err := r.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
@@ -489,27 +418,6 @@ func (r *CachedRoleResolver) ContactProjectIDs(ctx context.Context) ([]string, e
 	return ids, nil
 }
 
-// WriteAccessResolver is the optional extension of RoleResolver that backs
-// the internal-write-role gate. A resolver that doesn't implement it (e.g. a
-// test fake implementing bare RoleResolver) is treated as never blocking --
-// see internalWriteBlocked.
-type WriteAccessResolver interface {
-	RoleResolver
-	IsInternalWriteBlocked(ctx context.Context) (bool, error)
-}
-
-// internalWriteBlocked applies the gate via an optional-interface check, so
-// RequirePermission/RequirePermissionOneOf/RequireRoles need no new
-// parameter and every existing caller/test fake keeps compiling and
-// behaving exactly as before.
-func internalWriteBlocked(ctx context.Context, resolver RoleResolver) (bool, error) {
-	wr, ok := resolver.(WriteAccessResolver)
-	if !ok {
-		return false, nil
-	}
-	return wr.IsInternalWriteBlocked(ctx)
-}
-
 // summarizeRoleErr is a log-safe summary of a failed role or view lookup: the
 // upstream status when there is one, never the raw error, which for a transport
 // failure can carry the request URL.
@@ -519,15 +427,6 @@ func summarizeRoleErr(err error) string {
 		return fmt.Sprintf("upstream status %d", apiErr.StatusCode)
 	}
 	return "request failed"
-}
-
-// writeRolesResolutionError writes the same 502 resolveRolesForRequest uses,
-// for a failure in the internal-write-role gate specifically.
-func writeRolesResolutionError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.ErrorContext(r.Context(), "rbac: failed to resolve internal write access", "err", summarizeRoleErr(err))
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusBadGateway)
-	_ = json.NewEncoder(w).Encode(authErrorBody{Message: "Failed to resolve user roles."})
 }
 
 func writeForbiddenError(w http.ResponseWriter, message string) {
@@ -592,66 +491,7 @@ func RequirePermission(resolver RoleResolver, module Module, action Action) func
 				return
 			}
 
-			// The internal-write-role gate only ever narrows a write action;
-			// a read never needs the caller's token to additionally prove a
-			// write role.
-			if action != ActionRead {
-				blocked, err := internalWriteBlocked(r.Context(), resolver)
-				if err != nil {
-					writeRolesResolutionError(w, r, err)
-					return
-				}
-				if blocked {
-					writeForbiddenError(w, "You do not have permission to perform this action.")
-					return
-				}
-			}
-
 			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-type internalWriteBlockedKey struct{}
-
-// InternalWriteBlockedFromContext reports whether the caller is blocked by the
-// internal-write-role gate. Only set behind RequirePermissionDeferringInternalWrite.
-func InternalWriteBlockedFromContext(ctx context.Context) bool {
-	blocked, _ := ctx.Value(internalWriteBlockedKey{}).(bool)
-	return blocked
-}
-
-// WithInternalWriteBlocked records whether the caller is blocked by the
-// internal-write-role gate. Exported so handler tests can set it.
-func WithInternalWriteBlocked(ctx context.Context, blocked bool) context.Context {
-	return context.WithValue(ctx, internalWriteBlockedKey{}, blocked)
-}
-
-// RequirePermissionDeferringInternalWrite is RequirePermission for a route whose
-// handler decides what a blocked caller may still do. A blocked caller is not
-// refused here; the handler must refuse anything it does not allow.
-func RequirePermissionDeferringInternalWrite(resolver RoleResolver, module Module, action Action) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			roles, ok := resolveRolesForRequest(w, r, resolver)
-			if !ok {
-				return
-			}
-			if !HasPermission(roles, module, action) {
-				writeForbiddenError(w, "You do not have permission to perform this action.")
-				return
-			}
-
-			blocked := false
-			if action != ActionRead {
-				var err error
-				blocked, err = internalWriteBlocked(r.Context(), resolver)
-				if err != nil {
-					writeRolesResolutionError(w, r, err)
-					return
-				}
-			}
-			next.ServeHTTP(w, r.WithContext(WithInternalWriteBlocked(r.Context(), blocked)))
 		})
 	}
 }
@@ -668,17 +508,6 @@ func CheckPermission(w http.ResponseWriter, r *http.Request, resolver RoleResolv
 	if !HasPermission(roles, module, action) {
 		writeForbiddenError(w, "You do not have permission to perform this action.")
 		return false
-	}
-	if action != ActionRead {
-		blocked, err := internalWriteBlocked(r.Context(), resolver)
-		if err != nil {
-			writeRolesResolutionError(w, r, err)
-			return false
-		}
-		if blocked {
-			writeForbiddenError(w, "You do not have permission to perform this action.")
-			return false
-		}
 	}
 	return true
 }
@@ -697,21 +526,8 @@ func RequirePermissionOneOf(resolver RoleResolver, module Module, actions ...Act
 				return
 			}
 
-			// Resolved once per request, up front: the gate is a property of
-			// the caller, not of which action in the list ends up granting
-			// access, so it would otherwise cost one GetMe round trip (well,
-			// one cache read) per candidate action tried.
-			writeBlocked, err := internalWriteBlocked(r.Context(), resolver)
-			if err != nil {
-				writeRolesResolutionError(w, r, err)
-				return
-			}
-
 			for _, action := range actions {
 				if !HasPermission(roles, module, action) {
-					continue
-				}
-				if action != ActionRead && writeBlocked {
 					continue
 				}
 				next.ServeHTTP(w, r.WithContext(WithGrantedAction(r.Context(), action)))
@@ -725,10 +541,7 @@ func RequirePermissionOneOf(resolver RoleResolver, module Module, actions ...Act
 
 // RequireRoles wraps next with authorization checking against an explicit set
 // of allowed roles. Every current call site of this guard registers a write
-// route (project-contact management), so the internal-write-role gate
-// (internalWriteBlocked) always applies here -- unlike RequirePermission,
-// which also guards reads and so only applies the gate for a non-read
-// action.
+// route (project-contact management).
 func RequireRoles(resolver RoleResolver, allowedRoles ...CanonicalRole) func(http.Handler) http.Handler {
 	return requireRoles(resolver, false, allowedRoles)
 }
@@ -767,16 +580,6 @@ func requireRoles(resolver RoleResolver, deferToHandler bool, allowedRoles []Can
 				}
 			}
 			if !allowedRole && !deferToHandler {
-				writeForbiddenError(w, "You do not have permission to perform this action.")
-				return
-			}
-
-			blocked, err := internalWriteBlocked(r.Context(), resolver)
-			if err != nil {
-				writeRolesResolutionError(w, r, err)
-				return
-			}
-			if blocked {
 				writeForbiddenError(w, "You do not have permission to perform this action.")
 				return
 			}
