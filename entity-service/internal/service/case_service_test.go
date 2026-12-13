@@ -1791,7 +1791,7 @@ func TestCaseService_UpdateCase_StatusChanged_InternalCaseEmailsStaffOnly(t *tes
 // stakeholders are unioned into Recipients fresh (resolved via
 // AccountDefaultWatcherEmails, never read from the persisted watch list --
 // see CaseRepository.AccountDefaultWatcherEmails' own doc comment), and a
-// persisted watcher who is no longer a REGISTERED project contact (and not
+// persisted watcher who is no longer a live project contact (and not
 // internal staff) is silently dropped by filterActiveWatchListUsers right
 // before the email goes out, rather than still being emailed indefinitely.
 func TestCaseService_UpdateCase_StatusChanged_RecipientsIncludeFreshDefaultsAndDropStaleWatchers(t *testing.T) {
@@ -3928,5 +3928,41 @@ func TestCaseService_CreateCaseCommentAs_ResponseAuthor(t *testing.T) {
 				t.Errorf("response createdBy = %q, want %q", resp.Comment.CreatedBy, tt.wantAuthor)
 			}
 		})
+	}
+}
+
+// An external watcher whose project contact is still INVITED or RE-INVITED is
+// kept by the pre-send check and so is emailed; a DEACTIVATED contact is dropped.
+func TestFilterActiveWatchListUsers_KeepsInvitedContacts(t *testing.T) {
+	const projectID = "proj-1"
+	states := map[string]string{
+		"id-registered":  "REGISTERED",
+		"id-invited":     "INVITED",
+		"id-reinvited":   "RE-INVITED",
+		"id-deactivated": "DEACTIVATED",
+	}
+	contactRepo := &stubProjectContactRepo{
+		getProjectContactByUserID: func(_ context.Context, _ string, userID, _ string) (repository.ProjectContactRow, error) {
+			return repository.ProjectContactRow{RegistrationState: states[userID]}, nil
+		},
+	}
+	userRepo := stubUserRepo{getUserDetail: func(_ context.Context, id string) (domain.UserDetail, error) {
+		return domain.UserDetail{ID: id, UserType: domain.UserTypeExternal}, nil
+	}}
+	svc := NewCaseService(&stubCaseRepo{}, userRepo, &mockEventPublisher{}, alwaysUnrestrictedAccess{}, contactRepo).(*caseService)
+
+	cv := domain.CaseView{ProjectDetails: &domain.EntityRef{ID: projectID}}
+	var in []domain.WatchListUser
+	for id := range states {
+		in = append(in, domain.WatchListUser{ID: id, Email: id + "@example.com"})
+	}
+	got := map[string]bool{}
+	for _, w := range svc.filterActiveWatchListUsers(context.Background(), cv, in) {
+		got[w.ID] = true
+	}
+	for id, state := range states {
+		if want := state != "DEACTIVATED"; got[id] != want {
+			t.Errorf("watcher in state %s kept = %v, want %v", state, got[id], want)
+		}
 	}
 }
