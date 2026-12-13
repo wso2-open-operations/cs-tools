@@ -409,8 +409,10 @@ type UserAssignments struct {
 // ExternalUserInfo holds the SCIM "external" org existence/lock status for a
 // user, mirroring the asgardeo-user-check service's {exists, locked} contract.
 // Locked is nil when the account doesn't exist or its lock state can't be
-// determined from the extension schema.
+// determined from the extension schema. ID is the account's own Asgardeo UUID,
+// empty when the account doesn't exist or the response carried none.
 type ExternalUserInfo struct {
+	ID     string
 	Exists bool
 	Locked *bool
 }

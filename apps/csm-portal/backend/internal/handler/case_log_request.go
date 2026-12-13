@@ -316,7 +316,7 @@ func dispatchWithRetry(ctx context.Context, dispatch func(context.Context) error
 		}
 		wait := dispatchRetryDelays[attempt-1]
 		if wait > 0 {
-			wait += rand.N(wait/4 + 1)
+			wait += rand.N(wait/4 + 1) // #nosec G404 -- retry jitter, not a security value
 		}
 		select {
 		case <-time.After(wait):

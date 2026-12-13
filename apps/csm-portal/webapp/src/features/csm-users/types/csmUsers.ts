@@ -165,6 +165,8 @@ export interface SnUserDetail extends SnUser {
   projectAccess?: UserProjectAccess[];
   /** Present for external contacts only; absent when the SCIM lookup itself failed. */
   externalAccount?: ExternalAccountStatus;
+  /** The user's own Asgardeo UUID; absent when they have no account there or the lookup failed. */
+  asgardeoUserId?: string;
   /**
    * The CSM portal's own Asgardeo-backed role assignment (`viewer`,
    * `escalator`, `cs_engineer`, `admin`, ...) — the same vocabulary
@@ -327,6 +329,8 @@ export interface NormalizedUserDetail extends NormalizedUser {
   projectAccess?: UserProjectAccess[];
   /** Present for external contacts only; absent when the SCIM lookup itself failed. */
   externalAccount?: ExternalAccountStatus;
+  /** See {@link SnUserDetail.asgardeoUserId}. */
+  asgardeoUserId?: string;
   /** See {@link SnUserDetail.csmPlatformRoles}. */
   csmPlatformRoles?: string[];
 }
@@ -341,6 +345,7 @@ export function normalizeUserDetail(u: SnUserDetail): NormalizedUserDetail {
     teams: u.teams,
     projectAccess: u.projectAccess,
     externalAccount: u.externalAccount,
+    asgardeoUserId: u.asgardeoUserId,
     csmPlatformRoles: u.csmPlatformRoles,
   };
 }

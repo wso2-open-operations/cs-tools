@@ -118,9 +118,11 @@ func (c *Client) SearchUser(ctx context.Context, email string) (*UserInfo, error
 // "external" org and, if so, whether the account is locked, mirroring
 // asgardeo-user-check's searchUser. A single itemsPerPage=1 lookup is enough
 // to answer an existence check, so unlike SearchUser this does not paginate.
+// id is requested explicitly: a search response only carries the attributes it
+// was asked for.
 func (c *Client) SearchExternalUser(ctx context.Context, email string) (*ExternalUserInfo, error) {
 	reqBody, err := json.Marshal(scimExternalSearchRequest{
-		Attributes:   []string{attrUserName, attrSchema},
+		Attributes:   []string{attrID, attrUserName, attrSchema},
 		Filter:       fmt.Sprintf("userName eq %q", email),
 		ItemsPerPage: 1,
 	})
@@ -143,6 +145,7 @@ func (c *Client) SearchExternalUser(ctx context.Context, email string) (*Externa
 	}
 
 	return &ExternalUserInfo{
+		ID:     result.Resources[0].ID,
 		Exists: true,
 		Locked: extractAccountLocked(result.Resources[0]),
 	}, nil
