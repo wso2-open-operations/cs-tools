@@ -31,6 +31,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
 import { usePostApi } from "@features/csm-usage-metrics/api/useUsageMetricsApi";
@@ -38,6 +39,11 @@ import { formatDownloadedOn } from "@features/csm-usage-metrics/utils/formatters
 
 const URL = "/usage-metrics/license-downloads/search";
 const PAGE_SIZE = 25;
+
+// The filters compare UTC days, and a download cannot be in the future.
+function todayUTC(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 export interface LicenseDownloadItem {
   id: string;
@@ -70,6 +76,9 @@ export function SubscriptionDownloadsTab(): JSX.Element {
 
   // A date window only matches projects that have a download date, so it implies "downloaded".
   const windowed = from !== "" || to !== "";
+  // The chip that matches what is actually requested; `status` is kept so clearing the dates restores it.
+  const effectiveStatus: Status = windowed ? "downloaded" : status;
+  const today = todayUTC();
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -120,8 +129,8 @@ export function SubscriptionDownloadsTab(): JSX.Element {
               clickable
               // "Not downloaded" has no date, so it cannot sit inside a date window.
               disabled={windowed && c.value === "not_downloaded"}
-              color={(windowed && c.value === "all" ? "downloaded" : status) === c.value ? "primary" : "default"}
-              variant={(windowed && c.value === "all" ? "downloaded" : status) === c.value ? "filled" : "outlined"}
+              color={effectiveStatus === c.value ? "primary" : "default"}
+              variant={effectiveStatus === c.value ? "filled" : "outlined"}
               onClick={() => {
                 setStatus(c.value);
                 setPage(0);
@@ -132,24 +141,27 @@ export function SubscriptionDownloadsTab(): JSX.Element {
         <TextField
           size="small"
           type="date"
-          label="Downloaded from"
+          label="Downloaded from (UTC)"
           value={from}
           onChange={(e) => {
-            setFrom(e.target.value);
+            // The picker's max is not enforced for typed or programmatic values.
+            const v = e.target.value;
+            setFrom(v > today ? today : v);
             setPage(0);
           }}
-          slotProps={{ inputLabel: { shrink: true } }}
+          slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: to && to < today ? to : today } }}
         />
         <TextField
           size="small"
           type="date"
-          label="Downloaded to"
+          label="Downloaded to (UTC)"
           value={to}
           onChange={(e) => {
-            setTo(e.target.value);
+            const v = e.target.value;
+            setTo(v > today ? today : v);
             setPage(0);
           }}
-          slotProps={{ inputLabel: { shrink: true } }}
+          slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: from || undefined, max: today } }}
         />
         {(from || to) && (
           <Button
@@ -174,13 +186,19 @@ export function SubscriptionDownloadsTab(): JSX.Element {
             <TableCell>Project name</TableCell>
             <TableCell>Key</TableCell>
             <TableCell>Status</TableCell>
-            <TableCell>Downloaded on</TableCell>
+            <TableCell>Downloaded on (UTC)</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
           {rows.map((p) => (
             <TableRow key={p.id}>
-              <TableCell>{p.name}</TableCell>
+              <TableCell sx={{ maxWidth: 360 }}>
+                <Tooltip title={p.name}>
+                  <Typography variant="body2" noWrap>
+                    {p.name}
+                  </Typography>
+                </Tooltip>
+              </TableCell>
               <TableCell>{p.key}</TableCell>
               <TableCell>
                 <Chip

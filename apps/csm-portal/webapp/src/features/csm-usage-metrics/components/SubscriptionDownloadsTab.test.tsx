@@ -57,7 +57,7 @@ describe("SubscriptionDownloadsTab", () => {
 
   it("sends the date window as from/to", () => {
     render(<SubscriptionDownloadsTab />);
-    fireEvent.change(screen.getByLabelText("Downloaded from"), { target: { value: "2026-12-01" } });
+    fireEvent.change(screen.getByLabelText("Downloaded from (UTC)"), { target: { value: "2026-12-01" } });
     expect(postApiData).toHaveBeenLastCalledWith(
       { filters: { searchQuery: "", downloaded: true, from: "2026-12-01" }, pagination: { limit: 25, offset: 0 } },
       "/usage-metrics/license-downloads/search",
@@ -71,6 +71,20 @@ describe("SubscriptionDownloadsTab", () => {
       { filters: { searchQuery: "", downloaded: false }, pagination: { limit: 25, offset: 0 } },
       "/usage-metrics/license-downloads/search",
     );
+  });
+
+  it("caps a date typed after today at today", () => {
+    render(<SubscriptionDownloadsTab />);
+    const today = new Date().toISOString().slice(0, 10);
+    fireEvent.change(screen.getByLabelText("Downloaded to (UTC)"), { target: { value: "2999-01-01" } });
+    expect(screen.getByLabelText("Downloaded to (UTC)")).toHaveValue(today);
+  });
+
+  it("marks the Downloaded chip as selected while a date window is set", () => {
+    render(<SubscriptionDownloadsTab />);
+    fireEvent.change(screen.getByLabelText("Downloaded from (UTC)"), { target: { value: "2026-12-01" } });
+    const group = screen.getByRole("group", { name: "Download status" });
+    expect(group.querySelector(".MuiChip-colorPrimary")).toHaveTextContent("Downloaded");
   });
 
   it("formats a missing date as not downloaded", () => {

@@ -65,9 +65,10 @@ export function computeStats(values: number[]): StatSummary {
   };
 }
 
+/** Shown in UTC, the same day boundary the download filters use. */
 export function formatDownloadedOn(iso: string | null): string {
   if (!iso) return "Not downloaded";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 }
