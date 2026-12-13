@@ -109,6 +109,17 @@ func TestPortalViews_WriteGate(t *testing.T) {
 	}
 }
 
+func TestPortalViews_OwnedViewBlocksWrites(t *testing.T) {
+	ctx := WithUserInfo(context.Background(), &UserInfo{UserID: "usr-1", Groups: []string{"other"}})
+	on := viewResolver(entity.UserTypeInternal, true, nil)
+	if blocked, _ := on.IsInternalWriteBlocked(entity.WithPortalView(ctx, entity.PortalViewOwned)); !blocked {
+		t.Error("owned view: writes must be blocked here")
+	}
+	if blocked, _ := on.IsInternalWriteBlocked(entity.WithPortalView(ctx, entity.PortalViewMy)); blocked {
+		t.Error("my view: writes stay allowed (entity-service decides)")
+	}
+}
+
 func TestPortalViews_List(t *testing.T) {
 	ctx := func(groups ...string) context.Context {
 		return WithUserInfo(context.Background(), &UserInfo{UserID: "usr-1", Groups: groups})

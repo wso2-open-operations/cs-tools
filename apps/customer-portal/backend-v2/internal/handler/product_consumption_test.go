@@ -150,6 +150,25 @@ func TestGetDeploymentLicense_RejectsWhenProjectAccessFails(t *testing.T) {
 	}
 }
 
+// TestGetDeploymentLicense_RefusesTheOwnedView: the owned view is read only, and
+// provisioning a license writes to a service entity-service never sees.
+func TestGetDeploymentLicense_RefusesTheOwnedView(t *testing.T) {
+	product := &fakeLicenseProductConsumptionClient{}
+	mux := newLicenseMux(product, &fakeProjectAccessChecker{})
+	req := authedRequest(http.MethodPost, "/projects/"+testLicenseProjectID+"/deployments/"+testLicenseDeploymentID+"/license", "")
+	req = req.WithContext(entity.WithPortalView(req.Context(), entity.PortalViewOwned))
+	rec := httptest.NewRecorder()
+
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	if product.calls != 0 {
+		t.Fatalf("ProcessLicenseDownload calls = %d, want 0", product.calls)
+	}
+}
+
 // TestGetDeploymentLicense_ForwardsRequestAndReturnsLicense is the success
 // path: the caller's email and the path's project/deployment ids reach
 // ProcessLicenseDownload unchanged, and the signed subscription data comes

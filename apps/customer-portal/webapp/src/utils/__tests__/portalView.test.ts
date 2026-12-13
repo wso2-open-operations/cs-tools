@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   discardDisallowedPortalView,
   getStoredPortalView,
@@ -47,5 +47,26 @@ describe("portalView storage", () => {
     setStoredPortalView("all");
     discardDisallowedPortalView(undefined);
     expect(getStoredPortalView()).toBeNull();
+  });
+
+  it("starts on the first offered view when My projects is not one of them", () => {
+    discardDisallowedPortalView(["all"]);
+    expect(getStoredPortalView()).toBe("all");
+
+    setStoredPortalView("my");
+    discardDisallowedPortalView(["owned"]);
+    expect(getStoredPortalView()).toBe("owned");
+  });
+
+  it("keeps the picked view in memory when storage refuses the write", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      setStoredPortalView("owned");
+      expect(getStoredPortalView()).toBe("owned");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

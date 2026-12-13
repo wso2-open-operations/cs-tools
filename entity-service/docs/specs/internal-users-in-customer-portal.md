@@ -3,7 +3,7 @@
 **Status:** phase 1 is built (entity-service, Customer Portal backend and web app), behind
 `CUSTOMER_PORTAL_VIEW_MODES_ENABLED` (off by default). Phase 2 is being built: entity-service resolves the
 `owned` view (scope, visibility and the read-only guard), the Customer Portal backend (`portalViews`, forwarding)
-and the web app "Owned accounts" tab (write actions hidden while it is open) are built. Every "today" statement below was checked
+and the web app tab (labelled "All projects") (write actions hidden while it is open) are built. Every "today" statement below was checked
 against the code (`access_service.go`, `scoped.go`, `rls.go`, migrations 100001–100028, `case_state_transitions.go`).
 
 **Audience:** entity-service, customer-portal and CSM-portal engineers; the product owner for the open
@@ -34,7 +34,7 @@ see and do depends on the **portal and the tab**, not only on their row type.
 | Customer / partner | (single list) | Customer | — | no access |
 | Internal, not CS/admin/AM | My projects | Customer, only projects where they are a contact | — | as today |
 | CS engineer, admin | My projects, **All projects** | Customer, contact projects only | Everything, with the privileges staff have in the Customer Portal today | as today |
-| AM (technical owner or secondary technical owner of an account) | My projects, **Owned accounts** | Customer, contact projects only | Every project of those accounts, **read only**, customer-visible data | as today |
+| AM (technical owner or secondary technical owner of an account) | My projects, **All projects** (read only; the view is still named `owned`) | Customer, contact projects only | Every project of those accounts, **read only**, customer-visible data | as today |
 
 An internal person with exactly one project (and no second tab) is sent straight to it, as customers are.
 
@@ -44,15 +44,16 @@ An internal person with exactly one project (and no second tab) is sent straight
 |---|---|---|---|
 | `user` row is EXTERNAL | entity-service `user` table | entity-service | Customer, contact projects only. Unchanged. |
 | INTERNAL and CS engineer or admin | the person's Asgardeo group/role on their token (the existing `AUTH_INTERNAL_WRITE_GROUPS` check in the Customer Portal backend) | Customer Portal backend, which sends `view=all` only for them | "All projects" tab, STAFF mode |
-| INTERNAL and owns an account | `account.technical_owner_id` / `secondary_technical_owner_id` = the person's `user.id` | entity-service, from the database | "Owned accounts" tab, READ_ONLY mode |
+| INTERNAL and owns an account | `account.technical_owner_id` / `secondary_technical_owner_id` = the person's `user.id` | entity-service, from the database | "All projects" tab (view `owned`), READ_ONLY mode |
 | INTERNAL, anyone else | none | none | "My projects" only, treated as a customer |
 
 Rules that follow:
 
 - **"My projects" is the same for every internal person**: CUSTOMER mode on the projects where they are in `project_contact`. Project-level contact roles apply exactly as they do for customers today.
 - **No contact record means no customer rights.** A CS engineer who is not a contact on a project cannot, for example, close a case there; they keep only today's Customer Portal staff privileges, on "All projects".
-- **Account owner**: sees all projects of the accounts they own, read only. If they are also a contact on a project, they can write on it from "My projects", not from "Owned accounts".
-- **CS engineer or admin who also owns accounts**: "All projects" already covers them, so no "Owned accounts" tab.
+- **Account owner**: sees all projects of the accounts they own, read only. If they are also a contact on a project, they can write on it from "My projects", not from "All projects".
+- **CS engineer or admin who also owns accounts**: "All projects" already covers them, so no second tab.
+- **"My projects" only appears for someone who is a contact on a project.** `GET /users/me` drops `my` from `portalViews` when the contact-project list is empty and another view exists; the web app then opens on that other view. A failed lookup keeps the tab.
 - **No project and no role** (for example sales): the same empty-state message customers see.
 - **Out of scope**: giving a set of internal users a chosen set of projects in the Customer Portal (every internal person already has read access through the CSM Portal); and, later, limiting case closure to the CS engineer who raised it.
 
@@ -146,7 +147,7 @@ SELECT set_config('app.viewer_project_ids', COALESCE((
 Cost: still one statement in the same batch round trip as today. It is served by `idx_account_technical_owner`,
 `idx_account_secondary_technical_owner` and `idx_project_account_id` (all exist). Staff mode computes nothing
 (`'{}'`, as now). The array is per request, so a person's two tabs never mix: an AM who is also a contact on
-project X is a customer on X in "My projects" and read-only on X in "Owned accounts".
+project X is a customer on X in "My projects" and read-only on X in the owner's "All projects" tab.
 
 Why not new policies with a mode column: every SELECT policy in 100001–100028 would need editing and
 re-testing, and `is_project_member` is also used by write policies, so widening it would widen writes.

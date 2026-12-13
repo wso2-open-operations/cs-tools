@@ -79,11 +79,12 @@ describe("fetchAllProjectsForExport", () => {
     sessionStorage.setItem("portal_view", "owned");
     const authFetch = vi
       .fn()
-      .mockResolvedValueOnce(page(0, 50, 60))
       .mockImplementationOnce(async () => {
+        // Changes the tab before page two's request is built.
         sessionStorage.setItem("portal_view", "my");
-        return page(50, 10, 60);
-      });
+        return page(0, 50, 60);
+      })
+      .mockResolvedValueOnce(page(50, 10, 60));
 
     await fetchAllProjectsForExport(authFetch as unknown as AuthFetchFn);
 

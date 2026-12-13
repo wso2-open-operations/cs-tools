@@ -29,6 +29,15 @@ export const PORTAL_VIEW_HEADER = "x-portal-view";
 // project pages read it too, which a ?view= query on the hub URL could not.
 const PORTAL_VIEW_KEY = "portal_view";
 
+// Storage is best effort (it can be blocked or full). The choice is also kept in
+// memory so a failed write never loses it; storage is read first, so a value
+// written by another page load of this tab still wins.
+let memoryView: PortalView | null = null;
+
+function toPortalView(value: string | null): PortalView | null {
+  return value === "my" || value === "all" || value === "owned" ? value : null;
+}
+
 /**
  * Reads the view picked in this browser tab.
  *
@@ -36,10 +45,9 @@ const PORTAL_VIEW_KEY = "portal_view";
  */
 export function getStoredPortalView(): PortalView | null {
   try {
-    const stored = sessionStorage.getItem(PORTAL_VIEW_KEY);
-    return stored === "my" || stored === "all" || stored === "owned" ? stored : null;
+    return toPortalView(sessionStorage.getItem(PORTAL_VIEW_KEY)) ?? memoryView;
   } catch {
-    return null;
+    return memoryView;
   }
 }
 
@@ -49,10 +57,11 @@ export function getStoredPortalView(): PortalView | null {
  * @param {PortalView} view - The view to remember.
  */
 export function setStoredPortalView(view: PortalView): void {
+  memoryView = view;
   try {
     sessionStorage.setItem(PORTAL_VIEW_KEY, view);
   } catch {
-    return;
+    // Kept in memory above.
   }
   listeners.forEach((listener) => listener());
 }
@@ -72,19 +81,25 @@ export function subscribeToPortalView(listener: () => void): () => void {
 }
 
 /**
- * Drops a stored view the user is no longer entitled to, so it is not sent
- * (the backend refuses "all" for someone without it).
+ * Keeps the stored view to one the user is entitled to (the backend refuses
+ * "all" for someone without it). When "My projects" is not offered, because
+ * the user is no contact on any project, the first offered view is used.
  *
  * @param {string[] | undefined} allowedViews - The views from /users/me.
- * @returns {boolean} True when a stored view was removed.
+ * @returns {boolean} True when the stored view was removed or replaced.
  */
 export function discardDisallowedPortalView(allowedViews?: string[]): boolean {
   const stored = getStoredPortalView();
-  if (!stored || allowedViews?.includes(stored)) return false;
+  if (stored && allowedViews?.includes(stored)) return false;
+  const first = allowedViews?.[0];
+  const fallback = first && !allowedViews.includes("my") ? (toPortalView(first) ?? null) : null;
+  if (!fallback && !stored) return false;
+  memoryView = fallback;
   try {
-    sessionStorage.removeItem(PORTAL_VIEW_KEY);
+    if (fallback) sessionStorage.setItem(PORTAL_VIEW_KEY, fallback);
+    else sessionStorage.removeItem(PORTAL_VIEW_KEY);
   } catch {
-    return false;
+    // Kept in memory above.
   }
   listeners.forEach((listener) => listener());
   return true;

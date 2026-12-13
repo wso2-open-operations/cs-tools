@@ -22,6 +22,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -184,6 +185,11 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
 		}
 		resp.ContactProjectIDs = ids
+		// With no contact project "My projects" would be empty, so the other view is all they have.
+		// A failed lookup keeps the tab rather than hiding it on a guess.
+		if cerr == nil && len(ids) == 0 && len(resp.PortalViews) > 1 {
+			resp.PortalViews = slices.DeleteFunc(resp.PortalViews, func(v string) bool { return v == entity.PortalViewMy })
+		}
 	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup

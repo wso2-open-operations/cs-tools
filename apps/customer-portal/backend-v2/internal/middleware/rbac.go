@@ -396,7 +396,10 @@ func (r *CachedRoleResolver) GetRoles(ctx context.Context) ([]CanonicalRole, err
 // access is governed entirely by permissionMatrix, unaffected.
 func (r *CachedRoleResolver) IsInternalWriteBlocked(ctx context.Context) (bool, error) {
 	if r.viewModes {
-		return false, nil
+		// The owned view is read only: a write is refused here, before any handler
+		// (including ones that never reach entity-service) can act on it. The My
+		// view stays writable; entity-service decides what a customer may do.
+		return entity.PortalViewFromContext(ctx) == entity.PortalViewOwned, nil
 	}
 	return r.IsReadOnlyInternal(ctx)
 }
