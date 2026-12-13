@@ -12,7 +12,7 @@
 // "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
-
+// under the License.
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -53,7 +53,7 @@ describe("CreateDeployedProductDialog", () => {
       <CreateDeployedProductDialog projectId="proj-1" isSaving={false} onClose={vi.fn()} onCreate={onCreate} />,
     );
     pickProduct("Billing App");
-    expect(screen.queryByText("Select a product first.")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/version/i, { selector: "div" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add product" }));
     expect(onCreate).toHaveBeenCalledWith({ projectId: "proj-1", productId: "p-int" });
   });

@@ -76,11 +76,11 @@ export default function CreateDeployedProductDialog({
   const [category, setCategory] = useState("");
 
   const { data: products, isLoading: productsLoading } = useSearchProducts();
+  const hasVersions = products?.find((p) => p.id === productId)?.class !== "internal_app";
   const { data: versions, isLoading: versionsLoading } = useSearchProductVersions(
-    productId || undefined,
+    hasVersions ? productId || undefined : undefined,
   );
 
-  const hasVersions = products?.find((p) => p.id === productId)?.class !== "internal_app";
   const productError = productId === "";
   const versionError = hasVersions && versionId === "";
   // Validate optional numeric fields only when the user has typed something.

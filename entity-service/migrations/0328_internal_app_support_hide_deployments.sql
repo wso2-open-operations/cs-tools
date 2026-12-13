@@ -15,7 +15,8 @@
 -- under the License.
 
 -- Internal App Support projects are not shown deployments in the Customer Portal.
--- The CSM portal still manages them, and entity-service does not read these flags.
+-- The flags are returned to the Customer Portal as project features, which hides
+-- the screens; nothing on the write side checks them, so this is not access control.
 UPDATE project_type
 SET has_deployment_write_access = FALSE,
     has_deployment_read_access = FALSE
