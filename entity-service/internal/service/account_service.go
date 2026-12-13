@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
@@ -31,7 +32,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// maxAccountNameLength matches account.name VARCHAR(255).
+// maxAccountNameLength matches account.name and project.name, both VARCHAR(255): characters, not bytes.
 const maxAccountNameLength = 255
 
 // projectKeyPattern is what a typed project key must look like once upper-cased.
@@ -129,7 +130,7 @@ func (s *accountService) CreateAccount(ctx context.Context, req domain.CreateAcc
 		return domain.AccountDetail{}, err
 	}
 	name := strings.TrimSpace(req.Name)
-	if name == "" || len(name) > maxAccountNameLength {
+	if name == "" || utf8.RuneCountInString(name) > maxAccountNameLength {
 		return domain.AccountDetail{}, &apierror.ValidationError{Msg: fmt.Sprintf("name is required and at most %d characters", maxAccountNameLength)}
 	}
 	row, err := s.repo.CreateAccount(ctx, name, auth.IdentityFromContext(ctx).UserEmail)
@@ -251,7 +252,7 @@ func (s *accountService) CreateAccountProject(ctx context.Context, accountID str
 		return domain.CreatedProject{}, err
 	}
 	name := strings.TrimSpace(req.Name)
-	if name == "" || len(name) > maxAccountNameLength {
+	if name == "" || utf8.RuneCountInString(name) > maxAccountNameLength {
 		return domain.CreatedProject{}, &apierror.ValidationError{Msg: fmt.Sprintf("name is required and at most %d characters", maxAccountNameLength)}
 	}
 	key := strings.ToUpper(strings.TrimSpace(req.Key))
@@ -439,6 +440,6 @@ func accountRowToDetail(row repository.AccountRow) domain.AccountDetail {
 		IsPartner:              accountIsPartner(row.Classification),
 		HasPrimaryPartner:      &row.HasPrimaryPartner,
 		LifeCycle:              row.LifeCycle,
-		AiUseEnabled:     row.AiUseEnabled,
+		AiUseEnabled:           row.AiUseEnabled,
 	}
 }

@@ -269,6 +269,9 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 			return domain.ProjectMembership{}, err
 		}
 		if internal {
+			if req.IsCsIntegrationUser {
+				return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
+			}
 			return s.inviteInternalUser(ctx, projectID, email, roles)
 		}
 	}
@@ -487,6 +490,19 @@ func (s *projectMembershipWriteService) ValidateInvitation(ctx context.Context, 
 	email, err := normalizeMembershipEmail(req.Email)
 	if err != nil {
 		return domain.ProjectMembershipValidation{}, err
+	}
+
+	// An internal project has no Salesforce record to check against; refuse
+	// here rather than let the checks below call Salesforce with its synthetic ids.
+	if s.deps.InternalMembers != nil {
+		internal, err := s.deps.InternalMembers.IsInternalProject(ctx, projectID)
+		if err != nil {
+			return domain.ProjectMembershipValidation{}, err
+		}
+		if internal {
+			return domain.ProjectMembershipValidation{Reason: domain.MembershipValidationInvalid,
+				Message: "invitations to an internal project are not validated ahead of time"}, nil
+		}
 	}
 
 	wc, err := s.deps.Memberships.ResolveWriteContext(ctx, projectID, email)

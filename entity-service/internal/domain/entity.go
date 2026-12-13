@@ -1425,6 +1425,7 @@ const (
 	SubscriptionTypeSubscription             SubscriptionType = "subscription"
 	SubscriptionTypeCloudEvaluationSupport   SubscriptionType = "cloud_evaluation_support"
 	SubscriptionTypeInternal                 SubscriptionType = "internal"
+	SubscriptionTypeInternalAppSupport       SubscriptionType = "internal_app_support"
 	SubscriptionTypePlatformerSubscription   SubscriptionType = "platformer_subscription"
 	SubscriptionTypeCloudSupport             SubscriptionType = "cloud_support"
 	SubscriptionTypeProfessionalServices     SubscriptionType = "professional_services"

@@ -356,7 +356,8 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 
 // createAccountQuery builds the number and sf_id from the new id, so both are
 // unique without a counter. The number is not guaranteed free of a Salesforce
-// one, but the UNIQUE constraint would refuse a clash.
+// one; the UNIQUE constraint refuses a clash, which then surfaces as a 500 (a
+// 40-bit collision is not retried).
 const createAccountQuery = `
 	WITH new AS (SELECT gen_random_uuid() AS id)
 	INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
@@ -368,6 +369,9 @@ const createAccountQuery = `
 
 // CreateAccount implements AccountRepository.
 func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string) (AccountRow, error) {
+	// The service has already admitted the caller (CSM portal admin); the insert
+	// must not depend on the row policies of whoever's identity the request carries.
+	ctx = WithSystemIdentity(ctx)
 	var id string
 	if err := r.db.QueryRow(ctx, createAccountQuery, createdBy, name, domain.InternalSfIDPrefix).Scan(&id); err != nil {
 		return AccountRow{}, fmt.Errorf("create account: %w", err)
@@ -397,6 +401,7 @@ const createProjectQuery = `
 
 // CreateProject implements AccountRepository.
 func (r *accountRepo) CreateProject(ctx context.Context, accountID, name, key, createdBy string) (domain.CreatedProject, error) {
+	ctx = WithSystemIdentity(ctx) // caller already admitted by the service, as in CreateAccount
 	var typeID string
 	err := r.db.QueryRow(ctx, `SELECT id::text FROM project_type WHERE name = $1`, domain.InternalProjectTypeName).Scan(&typeID)
 	if err != nil {
@@ -407,7 +412,7 @@ func (r *accountRepo) CreateProject(ctx context.Context, accountID, name, key, c
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CreatedProject{}, &apierror.NotFoundError{Msg: "account not found"}
 	}
-	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "project_key_key" {
 		return domain.CreatedProject{}, &apierror.ConflictError{Msg: "a project with this key already exists"}
 	}
 	if err != nil {

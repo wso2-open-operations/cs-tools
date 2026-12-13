@@ -68,7 +68,7 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 	const typeID = "a7000000-0000-0000-0000-0000000000a1"
 	const realAccountID = "a7000000-0000-0000-0000-0000000000a2"
 	cleanup := func() {
-		_, _ = pool.Exec(ctx, `DELETE FROM deployment WHERE created_by = $1`, creator)
+		_, _ = repository.NewScoped(pool).Exec(ctx, `DELETE FROM deployment WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM project_type WHERE id = $1`, typeID)
@@ -106,7 +106,7 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 	}
 
 	var depName, depType string
-	if err := pool.QueryRow(ctx, `SELECT name, type::text FROM deployment WHERE project_id = $1`, project.ID).Scan(&depName, &depType); err != nil {
+	if err := repository.NewScoped(pool).QueryRow(ctx, `SELECT name, type::text FROM deployment WHERE project_id = $1`, project.ID).Scan(&depName, &depType); err != nil {
 		t.Fatalf("read the deployment: %v", err)
 	}
 	if depName != domain.InternalProjectDeploymentName || depType != "PRIMARY_PRODUCTION" {
@@ -122,7 +122,7 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 		t.Errorf("account with a Salesforce record: err = %v, want NotFoundError", err)
 	}
 	var deployments int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM deployment WHERE created_by = $1`, creator).Scan(&deployments); err != nil || deployments != 1 {
+	if err := repository.NewScoped(pool).QueryRow(ctx, `SELECT count(*) FROM deployment WHERE created_by = $1`, creator).Scan(&deployments); err != nil || deployments != 1 {
 		t.Errorf("deployments = %d (err %v), want only the one of the created project", deployments, err)
 	}
 }
@@ -135,7 +135,7 @@ func TestAddInternalMemberIntegration_OnlyInternalUsers(t *testing.T) {
 	const internalEmail = "internal-member-staff@example.com"
 	const externalEmail = "internal-member-customer@example.com"
 	cleanup := func() {
-		_, _ = pool.Exec(ctx, `DELETE FROM deployment WHERE created_by = $1`, creator)
+		_, _ = repository.NewScoped(pool).Exec(ctx, `DELETE FROM deployment WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE created_by = $1`, creator)
 		_, _ = pool.Exec(ctx, `DELETE FROM user_role WHERE user_id IN (SELECT id FROM "user" WHERE created_by = $1)`, creator)

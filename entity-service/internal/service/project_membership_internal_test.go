@@ -103,9 +103,33 @@ func TestMembershipWrite_InviteToAnInternalProject(t *testing.T) {
 		members := &fakeInternalMembers{internal: false}
 		h, svc := newSvc(members)
 		h.se.contact = existingSalesforceContact()
-		_, _ = svc.Invite(context.Background(), writeProjectID, inviteReq("portal user"))
+		if _, err := svc.Invite(context.Background(), writeProjectID, inviteReq("portal user")); err != nil {
+			t.Fatalf("Invite: %v", err)
+		}
 		if len(members.added) != 0 {
 			t.Errorf("internal path used for a Salesforce project: %v", members.added)
+		}
+	})
+
+	t.Run("refuses the integration-user flag", func(t *testing.T) {
+		_, svc := newSvc(&fakeInternalMembers{internal: true})
+		req := inviteReq("portal user")
+		req.IsCsIntegrationUser = true
+		_, err := svc.Invite(context.Background(), writeProjectID, req)
+		var ve *apierror.ValidationError
+		if !errors.As(err, &ve) {
+			t.Fatalf("err = %v, want ValidationError", err)
+		}
+	})
+
+	t.Run("a dry run is refused locally, without Salesforce", func(t *testing.T) {
+		h, svc := newSvc(&fakeInternalMembers{internal: true})
+		got, err := svc.ValidateInvitation(context.Background(), writeProjectID, domain.ValidateProjectMembershipRequest{Email: writeEmail})
+		if err != nil || got.Valid || got.Reason != domain.MembershipValidationInvalid {
+			t.Fatalf("got %+v, err %v", got, err)
+		}
+		if len(h.se.createdContact) != 0 {
+			t.Errorf("Salesforce was used: %+v", h.se)
 		}
 	})
 }

@@ -292,3 +292,13 @@ func TestCreateAccountProject(t *testing.T) {
 		}
 	})
 }
+
+func TestCreateAccount_NameLimitCountsCharacters(t *testing.T) {
+	internal := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, HasInternalAccess: true}}
+	repo := &createAccountRepo{}
+	svc := WithAIToolUsageAdmin(NewAccountService(repo, internal), aiToolCSMPortalClientID)
+	ctx := aiToolCtx(aiToolCSMPortalClientID, "admin@example.com")
+	if _, err := svc.CreateAccount(ctx, domain.CreateAccountRequest{Name: strings.Repeat("ශ", maxAccountNameLength)}); err != nil {
+		t.Fatalf("a name of exactly %d multibyte characters: %v", maxAccountNameLength, err)
+	}
+}
