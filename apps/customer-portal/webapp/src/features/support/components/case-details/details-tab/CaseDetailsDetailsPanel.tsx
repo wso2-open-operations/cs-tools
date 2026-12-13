@@ -763,11 +763,21 @@ export default function CaseDetailsDetailsPanel({
               .filter(Boolean),
           );
           const isLocked = (email: string) => lockedEmails.has(email) || internalEmails.has(email);
+          // Registration comes from every contact, including those the option
+          // list leaves out (e.g. security-only), so a fallback option for an
+          // invited watcher stays blocked from re-selection once unchecked.
+          const unregisteredEmails = new Set(
+            (contactsData ?? []).filter((c) => !isRegisteredContact(c)).map((c) => c.email),
+          );
           const options: WatchOption[] = [...contactOptions];
           for (const watcher of data?.watchList ?? []) {
             const email = watcher.email ?? watcher.userName;
             if (email && !options.some((option) => option.value === email)) {
-              options.push({ label: stripStaffNameMarker(watcher.name) || email, value: email });
+              options.push({
+                label: stripStaffNameMarker(watcher.name) || email,
+                value: email,
+                needsRegistration: unregisteredEmails.has(email),
+              });
             }
           }
           for (const email of pendingWatchList) {

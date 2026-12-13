@@ -84,7 +84,9 @@ type ProjectContactRepository interface {
 	// whose linked platform identity is userID -- domain.ProjectContact.ID
 	// is that user's id, not project_contact's own row id (see that
 	// field's own doc comment), so this queries by the resolved join,
-	// not project_contact.id. Returns a NotFoundError if no contact on
+	// not project_contact.id. A user can hold several rows on one project
+	// (one per account); the live one wins (REGISTERED first), so a stale
+	// DEACTIVATED row never hides it. Returns a NotFoundError if no contact on
 	// this project resolves to that user id.
 	GetProjectContactByUserID(ctx context.Context, projectID, userID, callerEmail string) (ProjectContactRow, error)
 }
@@ -208,7 +210,10 @@ func (r *projectContactRepo) GetProjectContactByUserID(ctx context.Context, proj
 	FROM project_contact pc
 	JOIN account_contact ac ON ac.id = pc.account_contact_id
 	JOIN "user" u ON u.id = $2 AND u.id = ac.user_id
-	WHERE pc.project_id = $1`
+	WHERE pc.project_id = $1
+	ORDER BY (pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)) DESC NULLS LAST,
+	         (pc.state = 'REGISTERED'::project_contact_state_enum) DESC NULLS LAST, pc.created_on DESC, pc.id
+	LIMIT 1`
 	c, err := scanProjectContact(r.db.QueryRow(ctx, query, projectID, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ProjectContactRow{}, &apierror.NotFoundError{Msg: "contact not found on this project"}
