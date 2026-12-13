@@ -766,8 +766,12 @@ export default function CaseDetailsDetailsPanel({
           // Registration comes from every contact, including those the option
           // list leaves out (e.g. security-only), so a fallback option for an
           // invited watcher stays blocked from re-selection once unchecked.
+          // A registered row wins over an invited one for the same person.
+          const registeredEmails = new Set(
+            (contactsData ?? []).filter((c) => isRegisteredContact(c)).map((c) => c.email),
+          );
           const unregisteredEmails = new Set(
-            (contactsData ?? []).filter((c) => !isRegisteredContact(c)).map((c) => c.email),
+            (contactsData ?? []).filter((c) => !registeredEmails.has(c.email)).map((c) => c.email),
           );
           const options: WatchOption[] = [...contactOptions];
           for (const watcher of data?.watchList ?? []) {
