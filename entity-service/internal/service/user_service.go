@@ -324,6 +324,9 @@ func (s *userService) SearchUsers(ctx context.Context, req domain.SearchUsersReq
 	if len(req.Filters.Emails) > 50 {
 		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "emails cannot contain more than 50 values"}
 	}
+	if len(req.Filters.SearchQueryEmails) > 50 {
+		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "searchQueryEmails cannot contain more than 50 values"}
+	}
 	if len(req.Filters.RoleIDs) > 50 {
 		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "roleIds cannot contain more than 50 values"}
 	}

@@ -3604,6 +3604,9 @@ paths:
         Returns a paginated list of users. When the entity-service data source is
         ServiceNow the response uses SNUser (name, timeZone, active, roles); for
         the postgres data source it uses User (firstName, lastName, userType).
+        A `filters.searchQuery` in UUID form also matches the user with that id, and
+        the user whose Asgardeo ID it is (resolved through SCIM; if SCIM cannot
+        answer, only the id match applies).
       operationId: postUsersSearch
       requestBody:
         description: User search payload

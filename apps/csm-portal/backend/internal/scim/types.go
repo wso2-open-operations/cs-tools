@@ -141,8 +141,9 @@ func (r *scimRoles) UnmarshalJSON(b []byte) error {
 // caller asked for. Only the fields this client actually needs from it are
 // modeled.
 type scimUserByID struct {
-	Roles  scimRoleAssignments  `json:"roles,omitempty"`
-	Groups scimGroupAssignments `json:"groups,omitempty"`
+	UserName string               `json:"userName,omitempty"`
+	Roles    scimRoleAssignments  `json:"roles,omitempty"`
+	Groups   scimGroupAssignments `json:"groups,omitempty"`
 }
 
 // scimRoleAssignments decodes the SCIM "roles" attribute the same shape

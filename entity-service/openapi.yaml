@@ -24673,7 +24673,18 @@ components:
         searchQuery:
           type: string
           maxLength: 200
-          description: Case-insensitive match against username and email.
+          description: >-
+            Case-insensitive match against username and email. A query in UUID form
+            also matches the user whose id it is.
+        searchQueryEmails:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: >-
+            Emails the `searchQuery` also matches, exactly and case-insensitively.
+            For a caller that can map the query to a user this database cannot (an
+            Asgardeo ID). Ignored when `searchQuery` is empty.
         roleIds:
           type: array
           maxItems: 20

@@ -65,6 +65,10 @@ type scimClient interface {
 	// own doc comment for why -- two distinct roles, or two distinct groups,
 	// can share a display name).
 	GetUserByID(ctx context.Context, userID string) (scim.UserAssignments, error)
+	// LookupEmailByID maps an Asgardeo user ID to that user's email ("" when
+	// SCIM does not know it), so POST /users/search can find a user by it: the
+	// entity service does not store the Asgardeo ID.
+	LookupEmailByID(ctx context.Context, userID string) (string, error)
 	// AddRoleMembers grants a role to one or more users by email -- used by
 	// CreateUser to grant each of the caller's requested grantRoles once the
 	// new platform user exists.
@@ -638,11 +642,19 @@ func (h *UsersHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
 
 	// The registry lives here, so the teamIds filter is resolved here: the
 	// entity service is handed group names it can run a membership query with.
+	body, err = canonicalizeUserSearchKeys(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	body, err = h.resolveUserSearchFilters(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+
+	body = h.withAsgardeoIDMatch(r.Context(), body, user.UserID)
 
 	result, err := h.entity.SearchUsers(r.Context(), body)
 	if err != nil {
