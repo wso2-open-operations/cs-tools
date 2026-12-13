@@ -762,6 +762,17 @@ paths:
     post:
       summary: Search projects.
       operationId: postProjectsSearch
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          description: >-
+            "mine" narrows the search to the projects the caller is a registered
+            contact of (the My projects view). It can only narrow. POST /search
+            takes the same parameter.
+          schema:
+            type: string
+            enum: [mine]
       requestBody:
         content:
           application/json:
@@ -6664,6 +6675,11 @@ components:
             Present only for an internal user: the ids of the projects they are
             a registered contact of. On these projects the webapps give them the
             customer's features; entity-service decides the same way per project.
+        canViewAllProjects:
+          type: boolean
+          description: >-
+            True for an internal user in the staff groups, who can see every
+            project and so may switch between My projects and All projects.
 
     UserUpdateRequest:
       type: object

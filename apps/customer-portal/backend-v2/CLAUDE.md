@@ -666,7 +666,10 @@ carrying the marker (`entity.ScopedToMemberships`), whatever the role grants.
 **Told to the webapps: `contactProjectIds`.** `GET /users/me` adds it for an internal user: the projects they
 are a registered contact of, from a member-scoped `POST /projects/search` (not cached; a failed lookup is logged
 and the field left empty). The webapps give them the customer's features on those projects only.
-`isReadOnly` is always false (kept for older clients).
+`isReadOnly` is always false (kept for older clients). `canViewAllProjects` is true for staff (in the write
+groups): the webapp then offers "My projects" / "All projects". "My projects" sends `?scope=mine` on
+`POST /projects/search` and `POST /search`; `middleware.ScopeMine` turns that into the same
+`x-scope-to-memberships` marker, so it can only narrow, whoever sends it.
 
 `user_type` plumbing: `entity.GetUserMeResponse.UserType` (`internal/entity/types.go`,
 `entity.UserTypeInternal = "internal"`).

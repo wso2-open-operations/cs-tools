@@ -149,6 +149,12 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
 		}
 		resp.ContactProjectIDs = ids
+		if ns, ok := h.contacts.(interface {
+			IsInternalNonStaff(ctx context.Context) (bool, error)
+		}); ok {
+			nonStaff, nerr := ns.IsInternalNonStaff(r.Context())
+			resp.CanViewAllProjects = nerr == nil && !nonStaff
+		}
 	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup

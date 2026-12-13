@@ -62,3 +62,16 @@ func ScopeInternalNonStaff(resolver RoleResolver) func(http.Handler) http.Handle
 		})
 	}
 }
+
+// ScopeMine narrows a request to the caller's own projects when it carries
+// ?scope=mine, the "My projects" view of staff. It only narrows: entity-service
+// honours the scope header solely to restrict what a request can see, so asking
+// for it can never widen access, whoever sends it.
+func ScopeMine(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("scope") == "mine" && UserInfoFromContext(r.Context()) != nil {
+			r = r.WithContext(entity.WithScopeToMemberships(r.Context()))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
