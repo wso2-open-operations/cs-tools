@@ -414,7 +414,7 @@ type SearchAccountsFilters struct {
 	Active      *bool  `json:"active,omitempty"`
 	Pod         string `json:"pod,omitempty"`
 	// InternalOnly, when true, keeps only the accounts made by POST /accounts
-	// (no Salesforce record, sf_id starting with InternalSfIDPrefix).
+	// (no Salesforce record, account.is_internal).
 	InternalOnly bool `json:"internalOnly,omitempty"`
 	// OwnerEmail filters to accounts where this email is the technical
 	// owner, account manager, or renewal account manager (any of the
@@ -642,6 +642,7 @@ type AccountView struct {
 	DeactivationDate *string    `json:"deactivationDate"`
 	HasAgent         bool       `json:"hasAgent"`
 	HasKbReferences  bool       `json:"hasKbReferences"`
+	IsInternal       bool       `json:"isInternal"`
 	CreatedOn        string     `json:"createdOn"`
 	CreatedBy        *string    `json:"createdBy"`
 	UpdatedOn        string     `json:"updatedOn"`
@@ -711,6 +712,7 @@ type AccountDetail struct {
 	DeactivationDate *string    `json:"deactivationDate"`
 	HasAgent         bool       `json:"hasAgent"`
 	HasKbReferences  bool       `json:"hasKbReferences"`
+	IsInternal       bool       `json:"isInternal"`
 	CreatedOn        string     `json:"createdOn"`
 	CreatedBy        *string    `json:"createdBy"`
 	UpdatedOn        string     `json:"updatedOn"`
@@ -800,9 +802,9 @@ const (
 	SalesforceEntityOpportunity       = "Opportunity"
 	SalesforceEntityProject           = "Project__c"
 	SalesforceSyncActor               = "salesforce-sync"
-	// InternalSfIDPrefix starts the sf_id of every account and project created in
-	// the CSM portal. They have no Salesforce record, so nothing may send them
-	// to Salesforce; this prefix is how the code tells them apart.
+	// InternalSfIDPrefix starts the key of an internal membership (see
+	// InternalMembershipKey). Accounts and projects made in the CSM portal have
+	// no sf_id; account.is_internal is how the code tells them apart.
 	InternalSfIDPrefix = "CSM_INTERNAL-"
 
 	// MetadataInternalInvitationDomains is the metadata key holding the
@@ -1144,6 +1146,8 @@ type MembershipWriteTarget struct {
 	ProjectSfID string
 	AccountID   string
 	AccountSfID string
+	// AccountIsInternal is account.is_internal: no Salesforce record, so nothing goes to Salesforce.
+	AccountIsInternal bool
 }
 
 // InternalInvite is an invitation to a project that has no Salesforce record.

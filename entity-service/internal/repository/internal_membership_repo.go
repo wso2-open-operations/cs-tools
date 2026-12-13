@@ -28,7 +28,7 @@ import (
 )
 
 // InternalMembershipRepository adds people to projects that have no
-// Salesforce record (sf_id starts with domain.InternalSfIDPrefix).
+// Salesforce record (its account is_internal).
 type InternalMembershipRepository interface {
 	// IsInternalProject reports whether the project has no Salesforce record.
 	// A NotFoundError when the project does not exist.
@@ -60,8 +60,8 @@ func NewInternalMembershipRepository(db *Scoped) InternalMembershipRepository {
 func (r *internalMembershipRepo) IsInternalProject(ctx context.Context, projectID string) (bool, error) {
 	var internal bool
 	err := r.db.QueryRow(WithSystemIdentity(ctx),
-		`SELECT starts_with(COALESCE(sf_id, ''), $2) FROM project WHERE id = $1::uuid`,
-		projectID, domain.InternalSfIDPrefix).Scan(&internal)
+		`SELECT COALESCE(a.is_internal, FALSE) FROM project p LEFT JOIN account a ON a.id = p.account_id WHERE p.id = $1::uuid`,
+		projectID).Scan(&internal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, &apierror.NotFoundError{Msg: "project not found"}
 	}
@@ -100,7 +100,7 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		if err != nil {
 			return err
 		}
-		if !strings.HasPrefix(target.ProjectSfID, domain.InternalSfIDPrefix) {
+		if !target.AccountIsInternal {
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
 
@@ -175,7 +175,7 @@ func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, em
 		if err != nil {
 			return err
 		}
-		if !strings.HasPrefix(target.ProjectSfID, domain.InternalSfIDPrefix) {
+		if !target.AccountIsInternal {
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
 		row, err := membershipByEmail(ctx, tx, projectID, email)

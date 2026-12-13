@@ -104,16 +104,16 @@ func (r *registrationRepo) InvitedMembershipsByEmail(ctx context.Context, email 
 func (r *registrationRepo) RegisterInternalMemberships(ctx context.Context, email string) ([]domain.RegisteredInternalMembership, error) {
 	rows, err := r.db.Query(ctx, `
 		UPDATE project_contact pc
-		SET state = 'REGISTERED'::project_contact_state_enum, updated_on = NOW(), updated_by = $4
+		SET state = 'REGISTERED'::project_contact_state_enum, updated_on = NOW(), updated_by = $3
 		FROM project p
+		JOIN account a ON a.id = p.account_id AND a.is_internal
 		WHERE p.id = pc.project_id
-		  AND starts_with(COALESCE(p.sf_id, ''), $2)
 		  AND LOWER(pc.email) = LOWER($1)
-		  AND pc.state::TEXT = ANY($3::text[])
+		  AND pc.state::TEXT = ANY($2::text[])
 		RETURNING pc.id, COALESCE(p.name, ''), COALESCE(p.key, ''),
 		          COALESCE((SELECT u.first_name FROM "user" u WHERE LOWER(u.email) = LOWER($1) LIMIT 1), ''),
 		          COALESCE((SELECT u.last_name FROM "user" u WHERE LOWER(u.email) = LOWER($1) LIMIT 1), '')`,
-		email, domain.InternalSfIDPrefix, []string{domain.MembershipStateInvited, domain.MembershipStateReInvited},
+		email, []string{domain.MembershipStateInvited, domain.MembershipStateReInvited},
 		domain.PortalMembershipWriteActor)
 	if err != nil {
 		return nil, fmt.Errorf("register memberships: register internal memberships: %w", err)

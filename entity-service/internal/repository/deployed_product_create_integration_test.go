@@ -145,11 +145,11 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 	})
 
 	t.Run("an internal project takes an INTERNAL_APP product without a version and refuses software", func(t *testing.T) {
-		if _, err := pool.Exec(sys, `UPDATE project SET sf_id = $2 WHERE id = $1`, depProjectOne, domain.InternalSfIDPrefix+"dpc"); err != nil {
+		if _, err := pool.Exec(sys, `UPDATE account SET is_internal = TRUE WHERE id = (SELECT account_id FROM project WHERE id = $1)`, depProjectOne); err != nil {
 			t.Fatalf("mark project internal: %v", err)
 		}
 		t.Cleanup(func() {
-			_, _ = pool.Exec(sys, `UPDATE project SET sf_id = $2 WHERE id = $1`, depProjectOne, "sf-DEPONE")
+			_, _ = pool.Exec(sys, `UPDATE account SET is_internal = FALSE WHERE id = (SELECT account_id FROM project WHERE id = $1)`, depProjectOne)
 		})
 		created, err := repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, dpcInternalAppID, ""), dpcActor)
 		if err != nil {

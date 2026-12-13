@@ -76,6 +76,8 @@ type AccountRow struct {
 	LifeCycle *string
 	// HasPrimaryPartner is whether account.primary_partner_sf_id is set.
 	HasPrimaryPartner bool
+	// IsInternal is account.is_internal: made in the CSM portal, no Salesforce record.
+	IsInternal bool
 	// ArrToday is account.arr_today, filled only by GetAccountByID (the search reads leave it
 	// nil); the service decides whether the caller may see it.
 	ArrToday  *float64
@@ -171,7 +173,7 @@ const accountSelectColumns = `
 	csm.id, COALESCE(csm.name, NULLIF(TRIM(CONCAT_WS(' ', csm.first_name, csm.last_name)), '')), csm.email,
 	cre.id, cre.name, sre.id, sre.name,
 	a.ai_gen_response_enabled, a.smart_knowledge_base_suggestions_enabled,
-	a.life_cycle, a.primary_partner_sf_id IS NOT NULL,
+	a.life_cycle, a.primary_partner_sf_id IS NOT NULL, a.is_internal,
 	a.created_on, a.created_by, a.updated_on`
 
 // accountLeftJoins is every join accountSelectColumns and the search filters
@@ -200,7 +202,7 @@ func accountRowScanDests(a *AccountRow) []any {
 		&a.RenewalAccountManagerID, &a.RenewalAccountManagerName, &a.RenewalAccountManagerEmail,
 		&a.CustomerSuccessManagerID, &a.CustomerSuccessManagerName, &a.CustomerSuccessManagerEmail,
 		&a.CreTeamID, &a.CreTeamName, &a.SreTeamID, &a.SreTeamName,
-		&a.HasAgent, &a.HasKbReferences, &a.LifeCycle, &a.HasPrimaryPartner,
+		&a.HasAgent, &a.HasKbReferences, &a.LifeCycle, &a.HasPrimaryPartner, &a.IsInternal,
 		&a.CreatedOn, &a.CreatedBy, &a.UpdatedOn,
 	}
 }
@@ -356,8 +358,8 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 	return row, nil
 }
 
-// createAccountQuery builds the number and sf_id from the new id, so both are
-// unique without a counter. The number is not guaranteed free of a Salesforce
+// createAccountQuery builds the number from the new id, so it is unique without
+// a counter. sf_id stays NULL and is_internal is TRUE. The number is not guaranteed free of a Salesforce
 // one; the UNIQUE constraint refuses a clash, which then surfaces as a 500 (a
 // 40-bit collision is not retried).
 //
@@ -367,14 +369,14 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 // two requests at the same instant could both pass it.
 const createAccountQuery = `
 	WITH new AS (SELECT gen_random_uuid() AS id)
-	INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
+	INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, is_internal)
 	SELECT id, now(), now(), $1, $1, $2::text,
 	       'ACCT' || upper(left(replace(id::text, '-', ''), 10)),
-	       $3::text || id::text
+	       TRUE
 	FROM new
 	WHERE NOT EXISTS (
 		SELECT 1 FROM account
-		WHERE starts_with(sf_id, $3::text) AND deleted_on IS NULL
+		WHERE is_internal AND deleted_on IS NULL
 		  AND lower(btrim(name)) = lower(btrim($2::text))
 	)
 	RETURNING id::text`
@@ -385,7 +387,7 @@ func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string)
 	// must not depend on the row policies of whoever's identity the request carries.
 	ctx = WithSystemIdentity(ctx)
 	var id string
-	err := r.db.QueryRow(ctx, createAccountQuery, createdBy, name, domain.InternalSfIDPrefix).Scan(&id)
+	err := r.db.QueryRow(ctx, createAccountQuery, createdBy, name).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AccountRow{}, &apierror.ConflictError{Msg: "an account with this name already exists"}
 	}
@@ -395,22 +397,21 @@ func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string)
 	return r.GetAccountByID(ctx, id)
 }
 
-// createProjectQuery only matches an account whose sf_id carries the internal
-// prefix, so a project can never be added to a real Salesforce account. The
+// createProjectQuery only matches an internal account (is_internal), so a project can never be added to a real Salesforce account. The
 // project's Production deployment is written in the same statement, so a project
 // never exists without it.
 const createProjectQuery = `
 	WITH new AS (SELECT gen_random_uuid() AS id),
 	p AS (
-		INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, account_id, is_active, project_type_id)
-		SELECT new.id, now(), now(), $1, $1, $2, $5 || new.id::text, $3, a.id, TRUE, $6::uuid
+		INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, account_id, is_active, project_type_id)
+		SELECT new.id, now(), now(), $1, $1, $2, $3, a.id, TRUE, $5::uuid
 		FROM new, account a
-		WHERE a.id = $4::uuid AND starts_with(a.sf_id, $5) AND a.deleted_on IS NULL
+		WHERE a.id = $4::uuid AND a.is_internal AND a.deleted_on IS NULL
 		RETURNING id
 	),
 	d AS (
 		INSERT INTO deployment (id, created_on, updated_on, created_by, updated_by, number, name, type, is_active, project_id)
-		SELECT gen_random_uuid(), now(), now(), $1, $1, next_portal_deployment_number(), $7, 'PRIMARY_PRODUCTION', TRUE, p.id
+		SELECT gen_random_uuid(), now(), now(), $1, $1, next_portal_deployment_number(), $6, 'PRIMARY_PRODUCTION', TRUE, p.id
 		FROM p
 	)
 	SELECT id::text FROM p`
@@ -424,7 +425,7 @@ func (r *accountRepo) CreateProject(ctx context.Context, accountID, name, key, c
 		return domain.CreatedProject{}, fmt.Errorf("create project: find the %s project type: %w", domain.InternalProjectTypeName, err)
 	}
 	project := domain.CreatedProject{AccountID: accountID, Name: name, Key: key}
-	err = r.db.QueryRow(ctx, createProjectQuery, createdBy, key, name, accountID, domain.InternalSfIDPrefix, typeID, domain.InternalProjectDeploymentName).Scan(&project.ID)
+	err = r.db.QueryRow(ctx, createProjectQuery, createdBy, key, name, accountID, typeID, domain.InternalProjectDeploymentName).Scan(&project.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CreatedProject{}, &apierror.NotFoundError{Msg: "account not found"}
 	}
@@ -713,9 +714,7 @@ func buildAccountSearchWhere(f domain.SearchAccountsFilters) (string, []any, int
 		argIdx++
 	}
 	if f.InternalOnly {
-		where += fmt.Sprintf(" AND starts_with(a.sf_id, $%d)", argIdx)
-		filterArgs = append(filterArgs, domain.InternalSfIDPrefix)
-		argIdx++
+		where += " AND a.is_internal"
 	}
 	if f.Pod != "" {
 		where += fmt.Sprintf(" AND a.global_pod = $%d", argIdx)

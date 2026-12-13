@@ -4997,8 +4997,8 @@ paths:
       description: |
         Only the CSM portal backend (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in
         internal person may call it; whether that person is an admin is the portal backend's
-        own check. The `number` (`ACCT` plus ten characters) and the `sf_id`
-        (`CSM_INTERNAL-` plus the id) are generated, and `createdBy` is the caller's email.
+        own check. The `number` (`ACCT` plus ten characters) is generated, the `sf_id`
+        stays null, `isInternal` is true, and `createdBy` is the caller's email.
       operationId: createAccount
       requestBody:
         required: true
@@ -5044,8 +5044,7 @@ paths:
     post:
       summary: Create an Internal App Support project under an account that has no Salesforce record.
       description: |
-        Same caller rule as `POST /accounts`. The `sf_id` is generated (`CSM_INTERNAL-` plus
-        the id), the project type is always `Internal App Support`, and `createdBy` is the caller's email.
+        Same caller rule as `POST /accounts`. The `sf_id` stays null, the project type is always `Internal App Support`, and `createdBy` is the caller's email.
         A `Production` deployment (`PRIMARY_PRODUCTION`) is created with the project, in the same statement.
         The key is upper-cased and must be 2 to 50 letters, digits or hyphens. Only an
         account made by `POST /accounts` is accepted; any other account is a 404.
@@ -25587,6 +25586,9 @@ components:
           type: boolean
         hasKbReferences:
           type: boolean
+        isInternal:
+          type: boolean
+          description: True for an account made by `POST /accounts` (no Salesforce record; its `sf_id` is null).
         createdOn:
           type: string
         createdBy:
@@ -25689,6 +25691,9 @@ components:
           type: boolean
         hasKbReferences:
           type: boolean
+        isInternal:
+          type: boolean
+          description: True for an account made by `POST /accounts` (no Salesforce record; its `sf_id` is null).
         createdOn:
           type: string
         createdBy:

@@ -53,12 +53,14 @@ func TestCreateAccountIntegration_GeneratesNumberAndSfID(t *testing.T) {
 	if first.Number == second.Number || first.ID == second.ID {
 		t.Errorf("two accounts share a number or id: %q / %q", first.Number, second.Number)
 	}
-	var sfID, createdBy string
-	if err := pool.QueryRow(ctx, `SELECT sf_id, created_by FROM account WHERE id = $1`, first.ID).Scan(&sfID, &createdBy); err != nil {
+	var sfID *string
+	var isInternal bool
+	var createdBy string
+	if err := pool.QueryRow(ctx, `SELECT sf_id, is_internal, created_by FROM account WHERE id = $1`, first.ID).Scan(&sfID, &isInternal, &createdBy); err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if !strings.HasPrefix(sfID, domain.InternalSfIDPrefix) || createdBy != creator {
-		t.Errorf("sf_id %q created_by %q, want the %s prefix and the creator", sfID, createdBy, domain.InternalSfIDPrefix)
+	if sfID != nil || !isInternal || createdBy != creator || !first.IsInternal {
+		t.Errorf("sf_id %v is_internal %v created_by %q, want NULL, true and the creator", sfID, isInternal, createdBy)
 	}
 }
 
@@ -167,14 +169,14 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
 	}
-	var sfID, typeName string
-	var accountID string
+	var sfID *string
+	var typeName, accountID string
 	if err := pool.QueryRow(ctx, `SELECT p.sf_id, p.account_id::text, pt.name FROM project p JOIN project_type pt ON pt.id = p.project_type_id WHERE p.id = $1`,
 		project.ID).Scan(&sfID, &accountID, &typeName); err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if !strings.HasPrefix(sfID, domain.InternalSfIDPrefix) || accountID != account.ID || typeName != domain.InternalProjectTypeName {
-		t.Errorf("sf_id %q account %q type %q, want the internal prefix, the account and the Internal App Support type", sfID, accountID, typeName)
+	if sfID != nil || accountID != account.ID || typeName != domain.InternalProjectTypeName {
+		t.Errorf("sf_id %v account %q type %q, want no sf_id, the account and the Internal App Support type", sfID, accountID, typeName)
 	}
 
 	var depName, depType string

@@ -836,8 +836,8 @@ const advanceDeployedProductNumberSeqQuery = `
 
 // deployedProductCreateRefsQuery reads, under the caller's row-level security,
 // the project of the deployment and whether the version belongs to the
-// product, plus the product's class and whether the project is internal, by its sf_id prefix
-// ($5; the Internal App Support rules). A deployment the caller may not see reads as
+// product, plus the product's class and whether the project's account is internal
+// (is_internal; the Internal App Support rules). A deployment the caller may not see reads as
 // absent. $2 is NULL for a product with no versions. The product row is locked
 // FOR SHARE until the insert commits, so a catalogue save changing its class
 // (which takes FOR UPDATE) waits instead of slipping between check and insert.
@@ -846,7 +846,7 @@ const deployedProductCreateRefsQuery = `
 		(SELECT d.project_id::text FROM deployment d WHERE d.id = $1::uuid),
 		EXISTS (SELECT 1 FROM product_version v WHERE v.id = $2::uuid AND v.product_id = $3::uuid),
 		(SELECT p.category::text FROM product p WHERE p.id = $3::uuid FOR SHARE OF p),
-		(SELECT starts_with(pr.sf_id, $5) FROM project pr WHERE pr.id = $4::uuid)`
+		(SELECT COALESCE(a.is_internal, FALSE) FROM project pr LEFT JOIN account a ON a.id = pr.account_id WHERE pr.id = $4::uuid)`
 
 const createDeployedProductQuery = `
 	INSERT INTO deployed_product (
@@ -894,7 +894,7 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			var versionOfProduct bool
 			var productClass *string
 			var isInternalProject *bool
-			if err := tx.QueryRow(ctx, deployedProductCreateRefsQuery, req.DeploymentID, versionID, req.ProductID, req.ProjectID, domain.InternalSfIDPrefix).
+			if err := tx.QueryRow(ctx, deployedProductCreateRefsQuery, req.DeploymentID, versionID, req.ProductID, req.ProjectID).
 				Scan(&deploymentProjectID, &versionOfProduct, &productClass, &isInternalProject); err != nil {
 				return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: read references: %w", err)
 			}
@@ -960,8 +960,8 @@ var internalAppProductClass = strings.ToUpper(string(domain.ProductClassInternal
 // checkInternalAppRules keeps INTERNAL_APP products and Internal App Support
 // projects together, so other project types behave as before: that type takes
 // only INTERNAL_APP products, which have no versions, and no other project
-// takes them. A project is internal when its sf_id carries
-// domain.InternalSfIDPrefix, not by the name of its type.
+// takes them. A project is internal when its account is (account.is_internal),
+// not by the name of its type.
 func checkInternalAppRules(productClass *string, isInternalProject, hasVersion, versionOfProduct bool) error {
 	isInternalApp := productClass != nil && *productClass == internalAppProductClass
 	switch {
