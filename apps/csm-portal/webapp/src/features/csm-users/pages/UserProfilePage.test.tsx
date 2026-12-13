@@ -326,6 +326,27 @@ describe("UserProfilePage", () => {
     expect(backendPatchMock).toHaveBeenCalledWith("/users/user-2", { makeInternal: true });
   });
 
+  it("shows the Asgardeo ID with a copy button for staff and external users, and Not available without one", () => {
+    const asgardeoUserId = "70aa5b28-c8ca-4fc7-9da4-6a9ebfaad99e";
+    mockQueryResult({ data: { ...INTERNAL_USER, asgardeoUserId } });
+    const first = renderPage();
+    expect(screen.getByText("Asgardeo ID")).toBeInTheDocument();
+    expect(screen.getByText(asgardeoUserId)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy Asgardeo ID" })).toBeInTheDocument();
+    first.unmount();
+
+    mockQueryResult({ data: { ...BLOCKED_EXTERNAL_USER, asgardeoUserId } });
+    const second = renderPage();
+    expect(screen.getByText(asgardeoUserId)).toBeInTheDocument();
+    second.unmount();
+
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+    expect(screen.getByText("Asgardeo ID")).toBeInTheDocument();
+    expect(screen.getAllByText("Not available").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /Asgardeo ID/ })).not.toBeInTheDocument();
+  });
+
   it("links an external user's Salesforce ID to its record when a URL is present", () => {
     const url = "https://example.lightning.force.com/lightning/r/Contact/003000000000001AAA/view";
     mockQueryResult({

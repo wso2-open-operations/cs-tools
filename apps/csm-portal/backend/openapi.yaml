@@ -26075,6 +26075,13 @@ components:
                 left untouched. Present only for a wso2.com-email target, regardless of its
                 recorded userType; absent when the target's email is not wso2.com, when no
                 AccessGuard is configured, or when the SCIM lookup itself failed.
+            asgardeoUserId:
+              type: string
+              description: >
+                The user's own Asgardeo UUID, for support to copy. Taken from the SCIM
+                "internal" org lookup for a wso2.com-email target and from the "external" org
+                lookup for any other; omitted when the user has no account there or the lookup
+                failed.
 
     ExternalAccountStatus:
       type: object

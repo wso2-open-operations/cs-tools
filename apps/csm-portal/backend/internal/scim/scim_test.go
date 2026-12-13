@@ -164,6 +164,59 @@ func TestClient_SearchUser(t *testing.T) {
 	})
 }
 
+func TestClient_SearchExternalUser(t *testing.T) {
+	t.Run("requests the id attribute and returns it with the lock status", func(t *testing.T) {
+		var gotPath string
+		var gotBody struct {
+			Attributes []string `json:"attributes"`
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"totalResults": 1,
+				"itemsPerPage": 1,
+				"Resources": [{"id": "70aa5b28-c8ca-4fc7-9da4-6a9ebfaad99e", "urn:scim:wso2:schema": {"accountLocked": "true"}}]
+			}`))
+		}))
+		defer srv.Close()
+
+		info, err := testClient(srv).SearchExternalUser(context.Background(), "contact@example.com")
+		if err != nil {
+			t.Fatalf("SearchExternalUser: %v", err)
+		}
+		if gotPath != "/organizations/external/users/search" {
+			t.Errorf("path = %q, want the external org's search", gotPath)
+		}
+		if !reflect.DeepEqual(gotBody.Attributes, []string{"id", "userName", "urn:scim:wso2:schema"}) {
+			t.Errorf("request attributes = %v, want id requested explicitly", gotBody.Attributes)
+		}
+		if info == nil || !info.Exists || info.ID != "70aa5b28-c8ca-4fc7-9da4-6a9ebfaad99e" {
+			t.Fatalf("info = %+v, want an existing account with its ID", info)
+		}
+		if info.Locked == nil || !*info.Locked {
+			t.Errorf("locked = %v, want true", info.Locked)
+		}
+	})
+
+	t.Run("no account leaves the ID empty", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"totalResults": 0, "Resources": []}`))
+		}))
+		defer srv.Close()
+
+		info, err := testClient(srv).SearchExternalUser(context.Background(), "nobody@example.com")
+		if err != nil {
+			t.Fatalf("SearchExternalUser: %v", err)
+		}
+		if info == nil || info.Exists || info.ID != "" {
+			t.Errorf("info = %+v, want no account and no ID", info)
+		}
+	})
+}
+
 func TestClient_GetUserByID(t *testing.T) {
 	t.Run("hits the internal org's user-by-id path and extracts role and group assignments by ID and name", func(t *testing.T) {
 		var gotMethod, gotPath string

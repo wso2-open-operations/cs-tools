@@ -34,6 +34,7 @@ import { ArrowLeft, Pencil } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type JSX, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
+import CopyableValue from "@components/CopyableValue";
 import SalesforceIdLink from "@components/SalesforceIdLink";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { useNavTransition } from "@hooks/useNavTransition";
@@ -753,6 +754,9 @@ export default function UserProfilePage(): JSX.Element {
           {!internal && !isWso2Email(user.email) && (
             <ExternalAccountMetaCell status={user.externalAccount} />
           )}
+          <MetaCell label="Asgardeo ID">
+            <CopyableValue label="Asgardeo ID" value={user.asgardeoUserId} />
+          </MetaCell>
           {/* A customer contact's record in the external CRM; staff have none. */}
           {!internal && (
             <MetaCell label="Salesforce ID">
