@@ -31,6 +31,7 @@ type entityInternalAccountClient interface {
 	CreateAccount(ctx context.Context, body []byte) ([]byte, error)
 	CreateAccountProject(ctx context.Context, accountID string, body []byte) ([]byte, error)
 	InviteProjectContact(ctx context.Context, projectID string, body []byte) ([]byte, error)
+	ProjectIsInternal(ctx context.Context, projectID string) (bool, error)
 	RemoveProjectContact(ctx context.Context, projectID, email string) error
 }
 
@@ -79,6 +80,18 @@ func (h *InternalAccountHandler) RemoveProjectContact(w http.ResponseWriter, r *
 	email := strings.TrimSpace(r.PathValue("email"))
 	if email == "" || !strings.Contains(email, "@") {
 		writeError(w, http.StatusBadRequest, "A valid contact email is required.")
+		return
+	}
+	// Only an internal project: removing a customer's contact would go to Salesforce,
+	// and nothing in this portal does that from here.
+	internal, err := h.entity.ProjectIsInternal(r.Context(), id)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "Failed to read project.", "userID", user.UserID, "id", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to remove contact.")
+		return
+	}
+	if !internal {
+		writeError(w, http.StatusBadRequest, "Users can only be removed here from an internal project.")
 		return
 	}
 	if err := h.entity.RemoveProjectContact(r.Context(), id, email); err != nil {

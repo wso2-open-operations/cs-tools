@@ -29,6 +29,7 @@ import (
 type mockInternalAccountClient struct {
 	gotID, gotBody string
 	err            error
+	external       bool
 }
 
 func (m *mockInternalAccountClient) record(id string, body []byte) ([]byte, error) {
@@ -46,6 +47,10 @@ func (m *mockInternalAccountClient) CreateAccountProject(_ context.Context, id s
 
 func (m *mockInternalAccountClient) InviteProjectContact(_ context.Context, id string, body []byte) ([]byte, error) {
 	return m.record(id, body)
+}
+
+func (m *mockInternalAccountClient) ProjectIsInternal(_ context.Context, _ string) (bool, error) {
+	return !m.external, nil
 }
 
 func (m *mockInternalAccountClient) RemoveProjectContact(_ context.Context, id, email string) error {
@@ -69,6 +74,11 @@ func TestRemoveProjectContact(t *testing.T) {
 		t.Fatalf("got %q %q", m.gotID, m.gotBody)
 	}
 	assertStatus(t, do(&mockInternalAccountClient{}, "not-an-email"), http.StatusBadRequest)
+	ext := &mockInternalAccountClient{external: true}
+	assertStatus(t, do(ext, "a@wso2.com"), http.StatusBadRequest)
+	if ext.gotBody != "" {
+		t.Errorf("a customer project reached the entity delete: %q", ext.gotBody)
+	}
 	up := &mockInternalAccountClient{err: &apierror.Error{StatusCode: http.StatusBadRequest, Body: `{"message":"this project is linked to Salesforce"}`}}
 	w := do(up, "a@wso2.com")
 	assertStatus(t, w, http.StatusBadRequest)
