@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import {
   alpha,
   Box,
@@ -112,6 +113,7 @@ function highlightMatch(text: string, query: string): JSX.Element {
 export default function UserGlobalSearch(): JSX.Element {
   const navigate = useNavigate();
   const authFetch = useAuthApiClient();
+  const { scopeQuery } = useProjectsView();
   const { showError } = useErrorBanner();
   const [searchQuery, setSearchQuery] = useState("");
   const debouncedSearchQuery = useDebouncedValue(searchQuery, PROJECT_HUB_SEARCH_DEBOUNCE_MS);
@@ -134,7 +136,7 @@ export default function UserGlobalSearch(): JSX.Element {
       isExportingRef.current = true;
       setExportingFormat(format);
       try {
-        const allProjects = await fetchAllProjectsForExport(authFetch, debouncedSearchQuery);
+        const allProjects = await fetchAllProjectsForExport(authFetch, debouncedSearchQuery, scopeQuery);
         if (allProjects.length === 0) {
           showError("No projects to export.");
           return;
@@ -151,7 +153,7 @@ export default function UserGlobalSearch(): JSX.Element {
         setExportingFormat(null);
       }
     },
-    [authFetch, debouncedSearchQuery, showError],
+    [authFetch, debouncedSearchQuery, scopeQuery, showError],
   );
 
   const isExporting = exportingFormat !== null;

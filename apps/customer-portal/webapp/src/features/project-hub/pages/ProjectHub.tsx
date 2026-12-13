@@ -36,6 +36,8 @@ import useGetMetadata from "@api/useGetMetadata";
 import { useLogger } from "@hooks/useLogger";
 import { useLoader } from "@context/linear-loader/LoaderContext";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
+import ProjectViewTabs from "@features/project-hub/components/ProjectViewTabs";
+import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import ProjectCard from "@features/project-hub/components/ProjectCard";
 import ProjectCardSkeleton from "@features/project-hub/components/project-card/ProjectCardSkeleton";
 import PartnerGlobalSearch from "@features/project-hub/components/PartnerGlobalSearch";
@@ -97,6 +99,7 @@ function ProjectHubContent(): JSX.Element {
   const { isLoading: isAuthLoading } = useAsgardeo();
   useGetMetadata();
   const { data: userDetails, isLoading: isLoadingUserDetails } = useGetUserDetails();
+  const { canChoose: canChooseView } = useProjectsView();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const debouncedSearchQuery = useDebouncedValue(
     searchQuery,
@@ -190,6 +193,7 @@ function ProjectHubContent(): JSX.Element {
   // a contact of, so an empty list means they have none: point them to the CSM Portal.
   const isInternal =
     !isLoadingUserDetails &&
+    !canChooseView &&
     normalizeCustomerRoles(userDetails?.roles).some((r) => r === "internal" || r === "agent");
 
   const isPartner =
@@ -215,8 +219,10 @@ function ProjectHubContent(): JSX.Element {
     !isFetchingNextPage &&
     projects.every((p) => p.closureState === ProjectClosureState.SUSPENDED);
 
+  // Staff pick between My and All projects, so they are never sent straight in.
   const isRedirectingToSingleProject =
     !isPartner &&
+    !canChooseView &&
     !isLoading &&
     !isAuthLoading &&
     !isError &&
@@ -296,7 +302,12 @@ function ProjectHubContent(): JSX.Element {
     projects.length > 1;
 
   if (showUserGlobalSearch) {
-    return <UserGlobalSearch />;
+    return (
+      <Box sx={{ display: "flex", flex: 1, flexDirection: "column", minHeight: 0, width: "100%" }}>
+        <ProjectViewTabs />
+        <UserGlobalSearch />
+      </Box>
+    );
   }
 
   const showSearchBar = shouldShowProjectHubSearchBar(
@@ -540,6 +551,7 @@ function ProjectHubContent(): JSX.Element {
         justifyContent: isCenteredLayout ? "center" : "flex-start",
       }}
     >
+      <ProjectViewTabs />
       {/* Fixed header: title, subtitle, search bar */}
       {!hideHeaderBlock && (
         <Box

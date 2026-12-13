@@ -14,6 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import ProjectViewTabs from "@features/project-hub/components/ProjectViewTabs";
+import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import {
   Box,
   Button,
@@ -64,6 +66,7 @@ type ExportFormat = "csv" | "pdf";
 export default function UserProjectsPage(): JSX.Element {
   const navigate = useNavigate();
   const authFetch = useAuthApiClient();
+  const { scopeQuery } = useProjectsView();
   const { showError } = useErrorBanner();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") ?? "");
@@ -120,7 +123,7 @@ export default function UserProjectsPage(): JSX.Element {
       isExportingRef.current = true;
       setExportingFormat(format);
       try {
-        const allProjects = await fetchAllProjectsForExport(authFetch, normalizedQuery);
+        const allProjects = await fetchAllProjectsForExport(authFetch, normalizedQuery, scopeQuery);
         if (allProjects.length === 0) {
           showError("No projects to export.");
           return;
@@ -137,7 +140,7 @@ export default function UserProjectsPage(): JSX.Element {
         setExportingFormat(null);
       }
     },
-    [authFetch, normalizedQuery, showError],
+    [authFetch, normalizedQuery, scopeQuery, showError],
   );
 
   const isExporting = exportingFormat !== null;
@@ -159,6 +162,7 @@ export default function UserProjectsPage(): JSX.Element {
         width: "100%",
       }}
     >
+      <ProjectViewTabs />
       {/* Header */}
       <Box
         sx={{

@@ -1,0 +1,46 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setProjectsView, useProjectsView } from "@features/project-hub/utils/projectsView";
+
+const userDetails = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock("@features/settings/api/useGetUserDetails", () => ({
+  default: () => ({ data: userDetails.data }),
+}));
+
+describe("useProjectsView", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    setProjectsView("all");
+  });
+
+  it("gives staff the choice and scopes the requests once they pick My projects", () => {
+    userDetails.data = { canViewAllProjects: true };
+    const { result } = renderHook(() => useProjectsView());
+    expect(result.current).toMatchObject({ canChoose: true, view: "all", scopeQuery: "" });
+    act(() => setProjectsView("mine"));
+    expect(result.current).toMatchObject({ view: "mine", scopeQuery: "?scope=mine" });
+  });
+
+  it("never scopes or offers the choice to anyone else", () => {
+    userDetails.data = { canViewAllProjects: false };
+    const { result } = renderHook(() => useProjectsView());
+    act(() => setProjectsView("mine"));
+    expect(result.current).toMatchObject({ canChoose: false, view: "all", scopeQuery: "" });
+  });
+});

@@ -32,6 +32,9 @@ export type UserDetails = {
   // Only present for an internal user: the ids of the projects they are a
   // registered contact of. On these projects they have the customer's features.
   contactProjectIds?: string[];
+  // True for an internal user in the staff groups, who may switch between
+  // "My projects" and "All projects".
+  canViewAllProjects?: boolean;
 };
 
 // Response type for contact validation.
