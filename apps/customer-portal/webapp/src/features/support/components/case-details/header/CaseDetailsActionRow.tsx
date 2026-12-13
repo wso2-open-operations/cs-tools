@@ -123,7 +123,6 @@ export default function CaseDetailsActionRow({
     isContactOfProject,
     canCreateCase,
     canUpdateCase,
-    isOwnedView,
   } = useCustomerPermissions();
 
   const { showSuccess } = useSuccessBanner();
@@ -150,10 +149,11 @@ export default function CaseDetailsActionRow({
   // cases.create and cases.update to the identical role set today, so
   // combining them is both correct and conservative if that ever changes.
   const canManageCase = canCreateCase && canUpdateCase;
-  // Staff who are a contact of this project close like a customer. The backend
-  // checks the project again. Not in the owned view, which is read only.
-  const canCloseAsCustomer = isExternalUser || isContactOfProject(projectId);
-  const canOnlyClose = !canManageCase && isReadOnly && !isOwnedView && canCloseAsCustomer;
+  // Staff who are a contact of this project act as the customer there: the
+  // customer's actions, and closing. The backend checks the project again.
+  const actsAsCustomer = isInternalUser && isContactOfProject(projectId);
+  const canCloseAsCustomer = isExternalUser || actsAsCustomer;
+  const canOnlyClose = !canManageCase && isReadOnly && canCloseAsCustomer;
   const showEscalateButton =
     canManageCase &&
     resolvedEscalationLevelId != null &&
@@ -225,7 +225,7 @@ export default function CaseDetailsActionRow({
     );
   };
 
-  const availableActions = getAvailableCaseActions(statusLabel, isInternalUser).filter(
+  const availableActions = getAvailableCaseActions(statusLabel, isInternalUser && !actsAsCustomer).filter(
     (label) => {
       if (label === "Open Related Case") {
         if (!onOpenRelatedCase) return false;

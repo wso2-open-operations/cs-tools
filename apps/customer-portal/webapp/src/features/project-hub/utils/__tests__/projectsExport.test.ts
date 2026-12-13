@@ -75,26 +75,6 @@ describe("fetchAllProjectsForExport", () => {
     csv.downloadCsvFile.mockClear();
   });
 
-  it("sends the view the export started in on every page", async () => {
-    sessionStorage.setItem("portal_view", "owned");
-    const authFetch = vi
-      .fn()
-      .mockImplementationOnce(async () => {
-        // Changes the tab before page two's request is built.
-        sessionStorage.setItem("portal_view", "my");
-        return page(0, 50, 60);
-      })
-      .mockResolvedValueOnce(page(50, 10, 60));
-
-    await fetchAllProjectsForExport(authFetch as unknown as AuthFetchFn);
-
-    expect(authFetch.mock.calls.map((c) => (c[1] as RequestInit).headers)).toEqual([
-      { "x-portal-view": "owned" },
-      { "x-portal-view": "owned" },
-    ]);
-    sessionStorage.clear();
-  });
-
   it("asks the same endpoint the Projects tables use, projects only, so the counts are real", async () => {
     const authFetch = vi.fn().mockResolvedValue(page(0, 3, 3));
 

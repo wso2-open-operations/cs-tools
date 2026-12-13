@@ -14,9 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
-import { getStoredPortalView, subscribeToPortalView } from "@utils/portalView";
 
 /**
  * Canonical customer portal roles.
@@ -327,16 +326,9 @@ export function hasCustomerPermission(
 export function useCustomerPermissions() {
   const { data: userDetails, isLoading, isError } = useGetUserDetails();
   const rawRoles = userDetails?.roles;
-  // True only for an INTERNAL-type user who holds none of the deployment's
-  // configured write groups on their own token (see UserDetails.isReadOnly's
-  // own doc comment). Always false for a genuine customer/partner, so this
-  // never narrows what one of them can already do.
-  // The owned view is read only whatever the account is: entity-service refuses
-  // every write in it, so hide the actions instead of showing ones that fail.
-  const storedView = useSyncExternalStore(subscribeToPortalView, getStoredPortalView);
-  const inOwnedView =
-    storedView === "owned" && userDetails?.portalViews?.includes("owned") === true;
-  const isReadOnly = userDetails?.isReadOnly === true || inOwnedView;
+  // Always false for a current backend (see UserDetails.isReadOnly); it only
+  // ever narrows a write action, so an older backend's true still hides writes.
+  const isReadOnly = userDetails?.isReadOnly === true;
   const contactProjectIds = userDetails?.contactProjectIds;
 
   return useMemo(() => {
@@ -378,7 +370,6 @@ export function useCustomerPermissions() {
       isExternalUser,
       isInternalUser,
       isReadOnly,
-      isOwnedView: inOwnedView,
       isContactOfProject: (id: string) => contactProjectIds?.includes(id) === true,
       can,
       hasRole,
@@ -392,7 +383,7 @@ export function useCustomerPermissions() {
         !isReadOnly &&
         hasAnyRole(["admin", "customer_admin", "partner_admin"]),
     };
-  }, [rawRoles, isLoading, isError, isReadOnly, inOwnedView, contactProjectIds]);
+  }, [rawRoles, isLoading, isError, isReadOnly, contactProjectIds]);
 }
 
 export default useCustomerPermissions;

@@ -14,7 +14,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { PORTAL_VIEW_HEADER, getStoredPortalView } from "@utils/portalView";
 import { buildCsvContent, downloadCsvFile } from "@utils/csv";
 import { formatClosureState } from "@features/project-hub/utils/closureState";
 import { downloadPdfFile, type PdfColumnStyle } from "@utils/pdf";
@@ -118,7 +117,6 @@ export async function fetchAllProjectsForExport(
 
   const allProjects: ProjectExportRow[] = [];
   let offset = 0;
-  const view = getStoredPortalView();
 
   for (;;) {
     const body: GlobalSearchPayload = {
@@ -131,8 +129,6 @@ export async function fetchAllProjectsForExport(
 
     const response = await authFetch(`${baseUrl}/search`, {
       method: "POST",
-      // The view the export started in, on every page, even if the tab changes.
-      headers: view ? { [PORTAL_VIEW_HEADER]: view } : undefined,
       body: JSON.stringify(body),
     });
 

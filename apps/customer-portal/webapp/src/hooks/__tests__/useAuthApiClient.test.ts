@@ -64,27 +64,6 @@ describe("useAuthApiClient", () => {
     expect(headers.get("Content-Type")).toBe("application/json");
   });
 
-  it("sends the picked portal view, and lets a caller override it", async () => {
-    sessionStorage.setItem("portal_view", "all");
-    const { result } = renderHook(() => useAuthApiClient());
-    const sent = () =>
-      (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1].headers as Headers;
-
-    await result.current("https://api.test/resource");
-    expect(sent().get("x-portal-view")).toBe("all");
-
-    await result.current("https://api.test/resource", { headers: { "x-portal-view": "my" } });
-    expect(sent().get("x-portal-view")).toBe("my");
-    sessionStorage.clear();
-  });
-
-  it("sends no portal view when none was picked", async () => {
-    const { result } = renderHook(() => useAuthApiClient());
-    await result.current("https://api.test/resource");
-    const headers = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][1].headers as Headers;
-    expect(headers.has("x-portal-view")).toBe(false);
-  });
-
   it("throws when ID token is missing", async () => {
     getIdTokenMock.mockResolvedValueOnce(undefined);
     const { result } = renderHook(() => useAuthApiClient());

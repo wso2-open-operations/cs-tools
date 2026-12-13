@@ -438,6 +438,19 @@ describe("CaseDetailsActionRow", () => {
       expect(mutateMock).toHaveBeenCalledTimes(1);
       expect(mutateMock.mock.calls[0]![0]).toEqual({ stateKey: 3 });
     });
+
+    it("is not offered Wait on WSO2, a staff action, on their own project", () => {
+      useCustomerPermissionsMock.mockReturnValue({
+        isExternalUser: false,
+        isInternalUser: true,
+        isContactOfProject: () => true,
+        canCreateCase: true,
+        canUpdateCase: true,
+      });
+      renderActionRow({ statusLabel: "Awaiting Info" });
+
+      expect(screen.queryByRole("button", { name: "Wait on WSO2" })).not.toBeInTheDocument();
+    });
   });
 
   describe("read-only staff who are a contact of the project", () => {
