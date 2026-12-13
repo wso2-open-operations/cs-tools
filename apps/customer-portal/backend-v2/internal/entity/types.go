@@ -57,8 +57,11 @@ type GetUserMeResponse struct {
 	// middleware.CachedRoleResolver.IsInternalWriteBlocked and by
 	// UserHandler.GetMe to compute isReadOnly -- never shown to the frontend
 	// directly.
-	UserType string   `json:"userType,omitempty"`
-	Roles    []string `json:"roles"`
+	UserType string `json:"userType,omitempty"`
+	// OwnsAccounts is true for an internal user who owns an account, which is what
+	// makes the read-only "owned" view available to them.
+	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
+	Roles        []string `json:"roles"`
 }
 
 // SearchUsersFilters mirrors entity-service's own filter struct field-for-field,

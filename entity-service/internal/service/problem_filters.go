@@ -26,7 +26,7 @@ import (
 // problemFilterFieldSet is the exact set of ProblemFieldFilter.Field values
 // accepted by problem search. Anything else is rejected outright.
 var problemFilterFieldSet = map[string]bool{
-	"state": true, "assignmentGroupId": true, "assignedUserId": true,
+	"state": true, "assignmentGroupId": true, "assignedUserId": true, "serviceId": true,
 }
 
 // problemFilterOpSet is the exact set of ProblemFieldFilter.Op values

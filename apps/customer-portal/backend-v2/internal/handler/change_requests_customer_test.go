@@ -821,3 +821,31 @@ func TestPatchChangeRequest_CustomerFieldRefusalCarriesTheForbiddenCode(t *testi
 		t.Errorf("a 400 about the request's shape carries a code: %s", rec.Body.String())
 	}
 }
+
+// An internal user in the My view is a customer to entity-service, so their
+// answer takes the customer path even though their role holds update; in the
+// All view they stay staff.
+func TestPatchChangeRequest_InternalUserAnswersAsCustomerInMyView(t *testing.T) {
+	const body = `{"isCustomerApproved":true,"expectedPlannedStartOn":"2026-10-10T10:00:00Z"}`
+	for _, tc := range []struct {
+		view     string
+		wantCode int
+	}{
+		{entity.PortalViewMy, http.StatusOK},
+		{entity.PortalViewAll, http.StatusBadRequest}, // staff may not carry the expected window
+	} {
+		fake := &fakeEntityChangeRequestClient{}
+		req := authedRequest(http.MethodPatch, "/change-requests/"+testChangeRequestID, body)
+		req.SetPathValue("id", testChangeRequestID)
+		ctx := middleware.WithGrantedAction(req.Context(), middleware.ActionUpdate)
+		req = req.WithContext(entity.WithPortalView(ctx, tc.view))
+		rec := httptest.NewRecorder()
+		handlerAt(fake).PatchChangeRequest(rec, req)
+		if rec.Code != tc.wantCode {
+			t.Errorf("view %q: status = %d, want %d. body: %s", tc.view, rec.Code, tc.wantCode, rec.Body.String())
+		}
+		if tc.view == entity.PortalViewMy && (fake.gotPatch.ExpectedPlannedStartOn == nil) {
+			t.Errorf("view my: the displayed window was not forwarded: %+v", fake.gotPatch)
+		}
+	}
+}

@@ -545,6 +545,38 @@ func TestGoogleChatClient_SetTeamAudienceSpaces(t *testing.T) {
 	}
 }
 
+// TestGoogleChatClient_SetAmericasTeamSpace pins how the Americas audience
+// finds its space: the team keyed chataudience.AmericasTeamKey supplies it
+// (whatever that team is named), a GOOGLE_CHAT_SPACES entry still wins, an
+// empty value clears it, and no other audience is affected.
+func TestGoogleChatClient_SetAmericasTeamSpace(t *testing.T) {
+	c := NewGoogleChatClient(GoogleChatConfig{})
+	if c.HasAudienceSpace("Americas") {
+		t.Fatal("HasAudienceSpace(\"Americas\") = true before any space was set")
+	}
+
+	c.SetAmericasTeamSpace("https://example.com/americas-team")
+	if url, ok := c.webhookURLFor("Americas"); !ok || url != "https://example.com/americas-team" {
+		t.Errorf("webhookURLFor(\"Americas\") = %q, %v, want the team's space", url, ok)
+	}
+	if c.HasAudienceSpace("Apollo") {
+		t.Error("an unrelated audience must not resolve to the Americas space")
+	}
+
+	c.SetAmericasTeamSpace("")
+	if c.HasAudienceSpace("Americas") {
+		t.Error("HasAudienceSpace(\"Americas\") = true after the space was cleared")
+	}
+
+	static := NewGoogleChatClient(GoogleChatConfig{AudienceSpaces: []GoogleChatAudienceSpace{
+		{Audience: "Americas", WebhookURL: "https://example.com/americas-static"},
+	}})
+	static.SetAmericasTeamSpace("https://example.com/americas-team")
+	if url, _ := static.webhookURLFor("Americas"); url != "https://example.com/americas-static" {
+		t.Errorf("a static GOOGLE_CHAT_SPACES entry should win over the team's space, got %q", url)
+	}
+}
+
 // TestTeamPart pins the team line: bold, one color for every team (there is
 // no per-ABT palette any more — see teamTextColor), the name HTML-escaped, and
 // nothing at all for a blank team so callers can skip it without a blank line.

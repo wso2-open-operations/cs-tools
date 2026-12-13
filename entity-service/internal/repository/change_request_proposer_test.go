@@ -96,9 +96,11 @@ func (q *proposerQuerier) QueryRow(_ context.Context, sql string, args ...any) p
 
 // proposerPathTables are the only tables a statement of the proposer path may read: the change's own
 // work item (its last writer and project) and the registered-contact join, and the user's name.
+// account_contact is there only as the link from the membership to its user: the
+// contact check requires that user to hold the writer's address (linkedMemberUserExists).
 var proposerPathTables = map[string]bool{
 	"work_item": true, "project_contact": true, "project_contact_group": true,
-	"project_group_role": true, "project_role": true, `"user"`: true,
+	"project_group_role": true, "project_role": true, `"user"`: true, "account_contact": true,
 }
 
 var tableRef = regexp.MustCompile(`(?is)\b(?:from|join)\s+("?[a-z_]+"?)`)

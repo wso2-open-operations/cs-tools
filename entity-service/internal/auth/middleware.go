@@ -35,6 +35,11 @@ const (
 	// only ever narrows, and the access service honors it for the customer
 	// portal backend's client id alone.
 	ScopeToMembershipsHeader = "x-scope-to-memberships"
+
+	// PortalViewHeader names the customer portal tab a request is made from
+	// ("my" or "all"). The access service honors it for the customer portal
+	// backend's client id alone, and only while view modes are enabled.
+	PortalViewHeader = "x-portal-view"
 )
 
 // Identity is the caller identity established for a request.
@@ -63,6 +68,9 @@ type Identity struct {
 	// that also names the customer portal backend's client id acts on it
 	// (see service.AccessService.ResolveScope).
 	ScopeToMemberships bool
+	// PortalView is the trimmed, lower-cased PortalViewHeader value; empty
+	// when the header is absent.
+	PortalView string
 }
 
 type ctxKey struct{}
@@ -143,7 +151,11 @@ func Middleware(v *Validator) func(http.Handler) http.Handler {
 				return
 			}
 
-			id := Identity{Validated: true, ScopeToMemberships: r.Header.Get(ScopeToMembershipsHeader) == "true"}
+			id := Identity{
+				Validated:          true,
+				ScopeToMemberships: r.Header.Get(ScopeToMembershipsHeader) == "true",
+				PortalView:         strings.ToLower(strings.TrimSpace(r.Header.Get(PortalViewHeader))),
+			}
 
 			if raw := strings.TrimSpace(r.Header.Get(clientAssertionHeader)); raw != "" {
 				cc, err := v.ExtractClientID(raw)

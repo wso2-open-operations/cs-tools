@@ -260,8 +260,8 @@ const (
 	msgProposalNeedsStart          = "a proposed implementation time needs a new start: send plannedStartOn"
 	msgProposalNoWindow            = "this change request has no planned window to move, so a new time cannot be proposed for it"
 	msgProposalIsPlannedStart      = "plannedStartOn is the planned start already: propose a different start"
-	msgProposalAlreadyProposed     = "that time is already proposed and is waiting for WSO2's response"
-	msgProposalWSO2AskedOther      = "WSO2 asked for a different time than that one: propose another start"
+	msgProposalAlreadyProposed     = "that time is already proposed and is waiting for Choreo Labs' response"
+	msgProposalWSO2AskedOther      = "Choreo Labs asked for a different time than that one: propose another start"
 	msgProposalOtherApprovalAsked  = "this change request is also waiting for an approval that is not the customer's, so a new time cannot be proposed for it right now"
 	msgProposalOnHold              = "this change request is on hold, so a new implementation time cannot be proposed now"
 	msgAcceptValueMustBeAgree      = `confirmCustomerUpdatedDate must be "agree": to decline a proposal, propose a different time (state "authorize" with the new planned window)`
@@ -277,7 +277,7 @@ const (
 	// canAccept: false) when no registered contact of the project is recorded as having proposed
 	// the stored time. No staff action stands in for the customer's own answer: a time nobody
 	// proposed is not one a customer agreed to.
-	msgAcceptProposerNotRecorded = `nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time`
+	msgAcceptProposerNotRecorded = `nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time`
 	// msgNoRecordedProposalToDecline is the 400 for a staff {state: "authorize"} with no window
 	// while the stored time is one nobody is recorded as having proposed: there is no customer
 	// proposal to decline, and a time is stored that no answer of ours would be about.

@@ -123,6 +123,7 @@ export default function CaseDetailsActionRow({
     isContactOfProject,
     canCreateCase,
     canUpdateCase,
+    isOwnedView,
   } = useCustomerPermissions();
 
   const { showSuccess } = useSuccessBanner();
@@ -150,9 +151,9 @@ export default function CaseDetailsActionRow({
   // combining them is both correct and conservative if that ever changes.
   const canManageCase = canCreateCase && canUpdateCase;
   // Staff who are a contact of this project close like a customer. The backend
-  // checks the project again.
+  // checks the project again. Not in the owned view, which is read only.
   const canCloseAsCustomer = isExternalUser || isContactOfProject(projectId);
-  const canOnlyClose = !canManageCase && isReadOnly && canCloseAsCustomer;
+  const canOnlyClose = !canManageCase && isReadOnly && !isOwnedView && canCloseAsCustomer;
   const showEscalateButton =
     canManageCase &&
     resolvedEscalationLevelId != null &&

@@ -8,6 +8,10 @@ import {
   Button,
   Checkbox,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControlLabel,
   FormGroup,
   IconButton,
@@ -140,6 +144,7 @@ function RunCard({
   productCode: string;
 }) {
   const detach = useDetachRun(organizationId, productCode);
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
   const percent = run.taskTotal ? (run.taskCompleted / run.taskTotal) * 100 : 0;
 
   // Until the opening bookend is ticked, nothing else in the run may be
@@ -176,9 +181,12 @@ function RunCard({
           <Tooltip title="Remove this playbook from the pairing">
             <IconButton
               size="small"
+              aria-label={`Remove ${run.playbookName}`}
               onClick={(e) => {
+                // The button sits inside the summary, which would otherwise
+                // expand or collapse the run behind the dialog.
                 e.stopPropagation();
-                detach.mutate(run.id);
+                setConfirmingRemoval(true);
               }}
             >
               <DeleteIcon size={20} />
@@ -187,13 +195,27 @@ function RunCard({
         ) : null}
       </AccordionSummary>
 
+      <ConfirmRemoveRunDialog
+        open={confirmingRemoval}
+        pending={detach.isPending}
+        error={detach.error}
+        onCancel={() => {
+          setConfirmingRemoval(false);
+          // Otherwise a failure from this attempt is still on screen the next
+          // time the dialog is opened, describing a removal nobody asked for.
+          detach.reset();
+        }}
+        onConfirm={() => detach.mutate(run.id, { onSuccess: () => setConfirmingRemoval(false) })}
+      />
+
       <AccordionDetails>
         {run.description ? (
           <Typography variant="body2" color="text.secondary" mb={1.5}>
             {run.description}
           </Typography>
         ) : null}
-        {detach.error ? <ErrorBlock error={detach.error} /> : null}
+        {/* A failed removal is reported in the dialog it was asked for, which
+            stays open — not here, where a collapsed run would hide it. */}
         {!initiated ? (
           <Alert severity="info" sx={{ mb: 1.5 }}>
             Tick <strong>Initiate playbook</strong> to start this run. The remaining tasks stay read-only
@@ -217,6 +239,84 @@ function RunCard({
         </Typography>
       </AccordionDetails>
     </Accordion>
+  );
+}
+
+/**
+ * Confirms removing a playbook from a pairing.
+ *
+ * The icon used to detach on the click itself, with nothing between a misread
+ * row and the work recorded on it going off the page.
+ *
+ * What it says is what the API does. Detaching is an UPDATE that stamps who
+ * removed the run and when, so the row survives for the audit trail — but it
+ * disappears from every read, and re-adding the same playbook starts a FRESH
+ * run: the uniqueness rule that would have found the old one only covers runs
+ * that are still attached. So the progress really is gone as far as anyone
+ * using the portal is concerned, which is what the copy says.
+ *
+ * A closed run cannot be detached at all (the API refuses it, so a recorded
+ * outcome is never erased) and `RunCard` renders no button for one, so this
+ * dialog never opens on a run whose removal would be refused for that reason.
+ *
+ * A failure keeps the dialog open with the message: the removal was asked for
+ * here, so this is where it has to be answered.
+ */
+function ConfirmRemoveRunDialog({
+  open,
+  pending,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  pending: boolean;
+  error: unknown;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      // Not dismissible mid-flight: the run is being removed either way, and a
+      // dialog that vanished would leave no place to report a failure.
+      onClose={() => {
+        if (!pending) onCancel();
+      }}
+      maxWidth="xs"
+      fullWidth
+    >
+      <DialogTitle>Remove playbook?</DialogTitle>
+      <DialogContent>
+        {error ? (
+          <Box mb={2}>
+            <ErrorBlock error={error} />
+          </Box>
+        ) : null}
+        <Typography variant="body2" color="text.secondary">
+          Removing this playbook will permanently delete its current progress. This action cannot be
+          undone, and adding the playbook again will not restore any previous progress.
+        </Typography>
+        <Typography variant="body2" color="text.secondary" mt={1.5}>
+          Are you sure you want to proceed?
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button type="button" color="inherit" onClick={onCancel} disabled={pending}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          variant="contained"
+          color="error"
+          onClick={onConfirm}
+          disabled={pending}
+          loading={pending}
+        >
+          Remove playbook
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 

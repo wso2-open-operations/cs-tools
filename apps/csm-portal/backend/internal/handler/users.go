@@ -65,6 +65,10 @@ type scimClient interface {
 	// own doc comment for why -- two distinct roles, or two distinct groups,
 	// can share a display name).
 	GetUserByID(ctx context.Context, userID string) (scim.UserAssignments, error)
+	// LookupEmailByID maps an Asgardeo user ID to that user's email ("" when
+	// SCIM does not know it), so POST /users/search can find a user by it: the
+	// entity service does not store the Asgardeo ID.
+	LookupEmailByID(ctx context.Context, userID string) (string, error)
 	// AddRoleMembers grants a role to one or more users by email -- used by
 	// CreateUser to grant each of the caller's requested grantRoles once the
 	// new platform user exists.
@@ -112,6 +116,10 @@ type UsersHandler struct {
 	// /users/me reports. nil (every existing call site and test) reports none;
 	// cmd/server/main.go sets it with WithAccessGuard.
 	access *AccessGuard
+	// sf builds the salesforceUrl GET /users/{id} reports for a user with an
+	// sfId. The zero value (every existing call site and test) leaves it off;
+	// cmd/server/main.go turns it on with WithSalesforceBaseURL.
+	sf salesforceLinks
 	// grantableRoles is which portal roles CreateUser may grant via SCIM (see
 	// ResolveGrantableRoles), each already resolved to its real role ID.
 	// nil/empty (every existing call site and test) means no grantRoles value
@@ -134,6 +142,13 @@ func (h *UsersHandler) WithGrantableRoles(roles []GrantableRole) *UsersHandler {
 // Returns h for chaining at the construction site.
 func (h *UsersHandler) WithAccessGuard(g *AccessGuard) *UsersHandler {
 	h.access = g
+	return h
+}
+
+// WithSalesforceBaseURL turns on the salesforceUrl field on the user detail
+// response. An empty base leaves the feature off.
+func (h *UsersHandler) WithSalesforceBaseURL(base string) *UsersHandler {
+	h.sf = newSalesforceLinks(base)
 	return h
 }
 
@@ -627,11 +642,19 @@ func (h *UsersHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
 
 	// The registry lives here, so the teamIds filter is resolved here: the
 	// entity service is handed group names it can run a membership query with.
+	body, err = canonicalizeUserSearchKeys(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	body, err = h.resolveUserSearchFilters(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+
+	body = h.withAsgardeoIDMatch(r.Context(), body, user.UserID)
 
 	result, err := h.entity.SearchUsers(r.Context(), body)
 	if err != nil {
@@ -687,7 +710,7 @@ func (h *UsersHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 	// role vocabulary with the portal-role one, for an internal target only.
 	enriched = h.withPortalRoles(r.Context(), enriched, user.UserID)
 
-	writeJSON(w, http.StatusOK, enriched)
+	writeJSON(w, http.StatusOK, h.sf.annotateObject(enriched, salesforceContactObject))
 }
 
 // getUsersByIDsRequest is the request body for POST /users/by-ids.

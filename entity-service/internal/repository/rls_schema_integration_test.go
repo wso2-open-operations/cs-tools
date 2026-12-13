@@ -70,6 +70,7 @@ var rlsProtectedTables = []string{
 	"deployed_product",
 	"change_request_deployment",
 	"change_request_deployed_product",
+	"pending_verification", // migration 100025
 }
 
 // TestRLSSchemaIntegration_EveryProtectedTableHasForceRowLevelSecurity is the

@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/entity"
 )
 
@@ -239,9 +240,12 @@ type RoleResolver interface {
 
 // cachedRoleEntry holds cached user roles alongside an expiration timestamp.
 type cachedRoleEntry struct {
-	roles     []CanonicalRole
-	userType  string
-	expiresAt time.Time
+	roles    []CanonicalRole
+	userType string
+	// ownsAccounts is GetMe's OwnsAccounts, cached with the rest so the portal
+	// views cost no extra call.
+	ownsAccounts bool
+	expiresAt    time.Time
 }
 
 // CachedRoleResolver implements RoleResolver with an in-memory TTL cache.
@@ -253,36 +257,22 @@ type CachedRoleResolver struct {
 	// internalWriteGroups is set via WithInternalWriteGroups; see
 	// IsInternalWriteBlocked.
 	internalWriteGroups []string
-	// writeProjectKeys and projects are set via WithInternalWriteProjectKeys;
-	// see WritableProjects.
-	writeProjectKeys []string
-	projects         ProjectSearcher
-	writableMu       sync.RWMutex
-	writable         map[string]writableEntry
+	// projects is set via WithProjectSearcher; see ContactProjectIDs.
+	projects ProjectSearcher
+	// viewModes is set via WithViewModes; see PortalViews.
+	viewModes bool
 }
 
-// writableProjectPageSize and maxWritableProjectPages bound the project search
-// WritableProjects runs per configured key.
+// contactProjectPageSize and maxContactProjectPages bound the project search
+// ContactProjectIDs runs.
 const (
-	writableProjectPageSize = 50
-	maxWritableProjectPages = 20
+	contactProjectPageSize = 50
+	maxContactProjectPages = 20
 )
 
-// ProjectSearcher is the slice of the entity client WritableProjects needs.
+// ProjectSearcher is the slice of the entity client ContactProjectIDs needs.
 type ProjectSearcher interface {
 	SearchProjects(ctx context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error)
-}
-
-// WritableProject is a project in which a read-only internal user may still
-// write: they are a registered contact of it and its key is configured.
-type WritableProject struct {
-	ID  string
-	Key string
-}
-
-type writableEntry struct {
-	projects  []WritableProject
-	expiresAt time.Time
 }
 
 // NewCachedRoleResolver creates a CachedRoleResolver backed by the given entity client and TTL.
@@ -310,13 +300,18 @@ func (r *CachedRoleResolver) WithInternalWriteGroups(groups []string) *CachedRol
 	return r
 }
 
-// WithInternalWriteProjectKeys sets the project keys in which a read-only
-// internal user (see IsReadOnlyInternal) may write when they are also a
-// registered contact of the project. Returns r for chaining. Unset/empty
-// leaves the gate exactly as it was: a read-only internal user cannot write
-// anywhere.
-func (r *CachedRoleResolver) WithInternalWriteProjectKeys(keys []string, projects ProjectSearcher) *CachedRoleResolver {
-	r.writeProjectKeys = keys
+// WithViewModes turns on the My / All views for internal users
+// (CUSTOMER_PORTAL_VIEW_MODES_ENABLED). Off, nothing here changes. On, an
+// internal user is no longer blocked from writing: in the My view entity-service
+// treats them as a customer, so it decides what they may write.
+func (r *CachedRoleResolver) WithViewModes(enabled bool) *CachedRoleResolver {
+	r.viewModes = enabled
+	return r
+}
+
+// WithProjectSearcher sets the project search ContactProjectIDs runs. Returns r
+// for chaining.
+func (r *CachedRoleResolver) WithProjectSearcher(projects ProjectSearcher) *CachedRoleResolver {
 	r.projects = projects
 	return r
 }
@@ -345,8 +340,9 @@ func (r *CachedRoleResolver) resolve(ctx context.Context) (cachedRoleEntry, erro
 	}
 
 	entry = cachedRoleEntry{
-		roles:    NormalizeRoles(resp.Roles),
-		userType: resp.UserType,
+		roles:        NormalizeRoles(resp.Roles),
+		userType:     resp.UserType,
+		ownsAccounts: resp.OwnsAccounts,
 	}
 
 	// Sweeping the whole map under the write lock is O(n), but it runs only on
@@ -399,18 +395,38 @@ func (r *CachedRoleResolver) GetRoles(ctx context.Context) ([]CanonicalRole, err
 // genuine customer/partner) is never blocked by this gate -- their write
 // access is governed entirely by permissionMatrix, unaffected.
 func (r *CachedRoleResolver) IsInternalWriteBlocked(ctx context.Context) (bool, error) {
-	readOnly, err := r.IsReadOnlyInternal(ctx)
-	if err != nil || !readOnly {
-		return false, err
+	if r.viewModes {
+		return false, nil
 	}
-	writable, err := r.WritableProjects(ctx)
+	return r.IsReadOnlyInternal(ctx)
+}
+
+// PortalViews lists the views the caller may use: nothing for a customer or
+// partner, or while view modes are off; for an internal user in a write group
+// (staff) My and All; for any other internal user My, plus Owned when they own
+// an account. Staff get no Owned view: All already covers their accounts.
+func (r *CachedRoleResolver) PortalViews(ctx context.Context) ([]string, error) {
+	if !r.viewModes {
+		return nil, nil
+	}
+	entry, err := r.resolve(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	// A read-only internal user who is a contact of a configured project may
-	// write; the entity-service membership scope (see ScopeInternalReadOnly)
-	// keeps those writes inside the projects they are a contact of.
-	return len(writable) == 0, nil
+	if entry.userType != entity.UserTypeInternal {
+		return nil, nil
+	}
+	readOnly, err := r.IsReadOnlyInternal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !readOnly {
+		return []string{entity.PortalViewMy, entity.PortalViewAll}, nil
+	}
+	if entry.ownsAccounts {
+		return []string{entity.PortalViewMy, entity.PortalViewOwned}, nil
+	}
+	return []string{entity.PortalViewMy}, nil
 }
 
 // IsReadOnlyInternal reports whether the caller is an INTERNAL-type user who
@@ -441,76 +457,6 @@ func (r *CachedRoleResolver) IsReadOnlyInternal(ctx context.Context) (bool, erro
 	return true, nil
 }
 
-// WritableProjects returns the configured projects the caller is a registered
-// contact of, for a read-only internal user; nil for everyone else and when no
-// keys are configured. The lookup is a project search under the membership
-// scope, so it can only return projects the caller is a contact of. Cached
-// per user for the resolver's TTL.
-func (r *CachedRoleResolver) WritableProjects(ctx context.Context) ([]WritableProject, error) {
-	if len(r.writeProjectKeys) == 0 || r.projects == nil {
-		return nil, nil
-	}
-	readOnly, err := r.IsReadOnlyInternal(ctx)
-	if err != nil || !readOnly {
-		return nil, err
-	}
-	user := UserInfoFromContext(ctx)
-	if user == nil || user.UserID == "" {
-		return nil, nil
-	}
-
-	r.writableMu.RLock()
-	cached, found := r.writable[user.UserID]
-	r.writableMu.RUnlock()
-	if found && time.Now().Before(cached.expiresAt) {
-		return cached.projects, nil
-	}
-
-	scoped := entity.WithScopeToMemberships(ctx)
-	var out []WritableProject
-	seen := make(map[string]struct{})
-	for _, key := range r.writeProjectKeys {
-		// The search is a substring match on name and key, so the exact key can
-		// sit beyond the first page; read every page (bounded) before judging.
-		for page := 0; page < maxWritableProjectPages; page++ {
-			resp, err := r.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
-				Pagination:  entity.Pagination{Limit: writableProjectPageSize, Offset: page * writableProjectPageSize},
-				SearchQuery: key,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("rbac: failed to resolve the caller's writable projects: %w", err)
-			}
-			for _, p := range resp.Projects {
-				if p.Key != key {
-					continue
-				}
-				if _, dup := seen[p.ID]; dup {
-					continue
-				}
-				seen[p.ID] = struct{}{}
-				out = append(out, WritableProject{ID: p.ID, Key: p.Key})
-			}
-			if len(resp.Projects) < writableProjectPageSize {
-				break
-			}
-		}
-	}
-
-	r.writableMu.Lock()
-	if r.writable == nil {
-		r.writable = make(map[string]writableEntry)
-	}
-	now := time.Now()
-	for uid, e := range r.writable {
-		if now.After(e.expiresAt) {
-			delete(r.writable, uid)
-		}
-	}
-	r.writable[user.UserID] = writableEntry{projects: out, expiresAt: now.Add(r.ttl)}
-	r.writableMu.Unlock()
-	return out, nil
-}
-
 // ContactProjectIDs returns the ids of the projects the caller is a registered
 // contact of. The search runs under the membership scope, so it can only
 // return those projects. The caller decides whether to ask (only internal
@@ -519,11 +465,13 @@ func (r *CachedRoleResolver) ContactProjectIDs(ctx context.Context) ([]string, e
 	if r.projects == nil {
 		return nil, nil
 	}
-	scoped := entity.WithScopeToMemberships(ctx)
+	// Always the customer view: this lists the user's own projects, even while
+	// the request is in the All view.
+	scoped := entity.WithPortalView(entity.WithScopeToMemberships(ctx), entity.PortalViewMy)
 	var ids []string
-	for page := 0; page < maxWritableProjectPages; page++ {
+	for page := 0; page < maxContactProjectPages; page++ {
 		resp, err := r.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
-			Pagination: entity.Pagination{Limit: writableProjectPageSize, Offset: page * writableProjectPageSize},
+			Pagination: entity.Pagination{Limit: contactProjectPageSize, Offset: page * contactProjectPageSize},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("rbac: failed to resolve the caller's contact projects: %w", err)
@@ -531,7 +479,7 @@ func (r *CachedRoleResolver) ContactProjectIDs(ctx context.Context) ([]string, e
 		for _, p := range resp.Projects {
 			ids = append(ids, p.ID)
 		}
-		if len(resp.Projects) < writableProjectPageSize {
+		if len(resp.Projects) < contactProjectPageSize {
 			break
 		}
 	}
@@ -559,10 +507,21 @@ func internalWriteBlocked(ctx context.Context, resolver RoleResolver) (bool, err
 	return wr.IsInternalWriteBlocked(ctx)
 }
 
+// summarizeRoleErr is a log-safe summary of a failed role or view lookup: the
+// upstream status when there is one, never the raw error, which for a transport
+// failure can carry the request URL.
+func summarizeRoleErr(err error) string {
+	var apiErr *apierror.Error
+	if errors.As(err, &apiErr) {
+		return fmt.Sprintf("upstream status %d", apiErr.StatusCode)
+	}
+	return "request failed"
+}
+
 // writeRolesResolutionError writes the same 502 resolveRolesForRequest uses,
 // for a failure in the internal-write-role gate specifically.
 func writeRolesResolutionError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.ErrorContext(r.Context(), "rbac: failed to resolve internal write access", "err", err)
+	slog.ErrorContext(r.Context(), "rbac: failed to resolve internal write access", "err", summarizeRoleErr(err))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusBadGateway)
 	_ = json.NewEncoder(w).Encode(authErrorBody{Message: "Failed to resolve user roles."})
@@ -607,7 +566,7 @@ func resolveRolesForRequest(w http.ResponseWriter, r *http.Request, resolver Rol
 
 	roles, err := resolver.GetRoles(r.Context())
 	if err != nil {
-		slog.ErrorContext(r.Context(), "rbac: failed to resolve roles", "err", err)
+		slog.ErrorContext(r.Context(), "rbac: failed to resolve roles", "err", summarizeRoleErr(err))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(authErrorBody{Message: "Failed to resolve user roles."})

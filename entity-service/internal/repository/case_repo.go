@@ -622,9 +622,9 @@ type CaseRepository interface {
 	// addresses for projectID whose contact currently holds role (a
 	// project_role_enum label, e.g. "SECURITY_CONTACT" or "PORTAL_USER") via
 	// project_contact_group -> project_group -> project_group_role ->
-	// project_role. Excludes DEACTIVATED contacts; every other state
-	// (INVITED/REGISTERED/RE-INVITED/NULL) counts, since this is an email
-	// audience, not a case-access grant. Used to resolve an announcement
+	// project_role. Only INVITED, REGISTERED and RE-INVITED contacts
+	// count: DEACTIVATED and a contact with no state are left out, and this is
+	// an email audience, not a case-access grant. Used to resolve an announcement
 	// case's recipients -- see publishCaseCreatedEvent's own doc comment. A
 	// project with no contact holding role returns an empty slice, not an
 	// error.
@@ -830,7 +830,7 @@ func createCaseTx(ctx context.Context, tx pgx.Tx, req domain.CreateCaseRequest) 
 		row = tx.QueryRow(ctx, createServiceRequestPortalQuery,
 			req.CreatedBy, req.ProjectID, req.DeploymentID, req.DeployedProductID,
 			req.Subject, req.Description,
-			req.ConversationID,
+			req.ConversationID, req.IsInternal,
 		)
 	case "engagement":
 		row = tx.QueryRow(ctx, createEngagementPortalQuery,
@@ -1087,12 +1087,12 @@ const createServiceRequestPortalQuery = `
 			id, created_on, updated_on, created_by, updated_by,
 			number, wso2_id, subject, description, type,
 			project_id, deployment_id, deployed_product_id, opened_by_user_id, account_id,
-			conversation_id
+			conversation_id, is_internal
 		)
 		SELECT gen_random_uuid(), NOW(), NOW(), creator.email, creator.email,
 		       next_work_item_number('SERVICE_REQUEST'::work_item_type_enum), next_wso2_id($2::uuid), $5, $6, 'SERVICE_REQUEST'::work_item_type_enum,
 		       $2::uuid, $3::uuid, $4::uuid, creator.id, p.account_id,
-		       NULLIF($7, '')::uuid
+		       NULLIF($7, '')::uuid, $8
 		FROM creator
 		LEFT JOIN project p ON p.id = $2::uuid
 		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
@@ -1362,7 +1362,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		        closer.id, COALESCE(closer.name, NULLIF(TRIM(CONCAT_WS(' ', closer.first_name, closer.last_name)), '')),
 		        pw.id, pw.number, pw.type::TEXT,
 		        rc_wi.id, rc_wi.number, rc_wi.type::TEXT,
-		        conv.id, conv.subject
+		        conv.id, conv.subject,
+		        COALESCE(wi.is_internal, false)
 		 FROM work_item wi
 		 LEFT JOIN "case" c ON c.id = wi.id
 		 `+caseLikeJoins+`
@@ -1406,6 +1407,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		&pcID, &pcNum, &pcType,
 		&rcID, &rcNum, &rcType,
 		&convID, &convSubject,
+		&cv.IsInternal,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CaseView{}, &apierror.NotFoundError{Msg: "case not found"}
@@ -3748,7 +3750,14 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 		),
 		persisted AS (
 			SELECT u.id, u.user_name, COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)) AS name, u.email,
-			       false AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal
+			       false AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal,
+			       EXISTS (
+			           SELECT 1 FROM project_contact pc
+			           JOIN account_contact ac ON ac.id = pc.account_contact_id
+			           WHERE ac.user_id = u.id
+			             AND pc.project_id = (SELECT project_id FROM case_context)
+			             AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)
+			       ) AS is_contact
 			FROM work_item_watcher w
 			JOIN "user" u ON u.id = w.user_id
 			WHERE w.work_item_id = $1
@@ -3757,15 +3766,16 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			    OR EXISTS (
 			        SELECT 1 FROM project_contact pc
 			        JOIN account_contact ac ON ac.id = pc.account_contact_id
-			        WHERE LOWER(ac.user_name) = LOWER(u.user_name)
+			        WHERE ac.user_id = u.id
 			          AND pc.project_id = (SELECT project_id FROM case_context)
-			          AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)
+			          AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)
 			    )
 			  )
 		),
 		stakeholders AS (
 			SELECT u.id, u.user_name, COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)) AS name, u.email,
-			       true AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal
+			       true AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal,
+			       false AS is_contact
 			FROM case_context cc
 			JOIN "user" u ON u.id IN (
 			    cc.technical_owner_id, cc.secondary_technical_owner_id,
@@ -3774,7 +3784,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			)
 		),
 		deduped AS (
-			SELECT DISTINCT ON (id) id, user_name, name, email, locked, is_internal
+			SELECT DISTINCT ON (id) id, user_name, name, email, locked, is_internal, is_contact
 			FROM (
 			    SELECT * FROM persisted
 			    UNION ALL
@@ -3782,7 +3792,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			) combined
 			ORDER BY id, locked DESC
 		)
-		SELECT id, user_name, name, email, locked, is_internal FROM deduped
+		SELECT id, user_name, name, email, locked, is_internal, is_contact FROM deduped
 		ORDER BY user_name`, caseID)
 	if err != nil {
 		return nil, fmt.Errorf("query case watch list: %w", err)
@@ -3793,8 +3803,8 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 	for rows.Next() {
 		var id, userName, name string
 		var email *string
-		var locked, isInternal bool
-		if err := rows.Scan(&id, &userName, &name, &email, &locked, &isInternal); err != nil {
+		var locked, isInternal, isContact bool
+		if err := rows.Scan(&id, &userName, &name, &email, &locked, &isInternal, &isContact); err != nil {
 			return nil, fmt.Errorf("scan case watcher: %w", err)
 		}
 		user := domain.NewUserReference("", stringOrEmpty(email), name)
@@ -3802,11 +3812,12 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			user.IsInternal = isInternal
 		}
 		watchers = append(watchers, domain.WatchListUser{
-			ID:       id,
-			UserName: userName,
-			Name:     name,
-			Email:    stringOrEmpty(email),
-			Locked:   locked,
+			ID:               id,
+			UserName:         userName,
+			Name:             name,
+			Email:            stringOrEmpty(email),
+			Locked:           locked,
+			IsProjectContact: isContact,
 			// User.ID is always null by contract -- see WatchListUser.User's
 			// own doc comment ("its id is always null: a watch-list entry is
 			// not guaranteed to point at a user record"). Pass "" rather
@@ -4095,7 +4106,7 @@ func (r *caseRepo) ProjectContactEmailsByRole(ctx context.Context, projectID, ro
 		JOIN project_role pr ON pr.id = pgr.project_role_id
 		WHERE pc.project_id = $1
 		  AND pr.role = $2::project_role_enum
-		  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)`,
+		  AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)`,
 		projectID, role,
 	)
 	if err != nil {

@@ -14,7 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
 import type {
@@ -23,33 +24,66 @@ import type {
   BeItServiceSearchResponse,
 } from "@api/backend/types";
 
-/** A single page of matches is plenty for a type-ahead picker. */
-const IT_SERVICE_SEARCH_LIMIT = 20;
+/** Services per page; the picker loads the next page as its list is scrolled to the end. */
+const IT_SERVICE_PAGE_SIZE = 20;
+
+/** The services loaded so far, and the paging state the picker reads to load more. */
+export interface ItServiceSearch {
+  data: BeItService[];
+  isFetching: boolean;
+  isError: boolean;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  fetchNextPage: () => void;
+}
 
 /**
  * Type-ahead IT service search (`POST /services/search`) for the "Service"
- * picker on the change-request create form. Fires as soon as the dropdown
- * opens, even with an empty query, so the picker shows a default page of
- * services instead of looking broken until the caller types something.
+ * pickers. Fires as soon as the dropdown opens, even with an empty query, so
+ * the picker shows a first page of services instead of looking broken until the
+ * caller types something, then pages through the rest as the list is scrolled.
  */
-export function useSearchItServices(
-  query: string,
-  enabled: boolean,
-): UseQueryResult<BeItService[], Error> {
+export function useSearchItServices(query: string, enabled: boolean): ItServiceSearch {
   const api = useBackendApi();
   const q = query.trim();
 
-  return useQuery<BeItService[], Error>({
-    queryKey: [ApiQueryKeys.IT_SERVICES_SEARCH, q],
-    queryFn: async (): Promise<BeItService[]> => {
-      const res = await api.post<BeItServiceSearchPayload, BeItServiceSearchResponse>(
-        "/services/search",
-        { filters: { searchQuery: q }, pagination: { offset: 0, limit: IT_SERVICE_SEARCH_LIMIT } },
-      );
-      return res.services ?? [];
+  const result = useInfiniteQuery<BeItServiceSearchResponse, Error>({
+    queryKey: [ApiQueryKeys.IT_SERVICES_SEARCH, "paged", q],
+    queryFn: ({ pageParam }) =>
+      api.post<BeItServiceSearchPayload, BeItServiceSearchResponse>("/services/search", {
+        filters: { searchQuery: q },
+        pagination: { offset: pageParam as number, limit: IT_SERVICE_PAGE_SIZE },
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce((n, p) => n + (p.services?.length ?? 0), 0);
+      // An empty page would repeat the same offset forever; stop on it.
+      if ((lastPage.services?.length ?? 0) === 0) return undefined;
+      return loaded < lastPage.total ? loaded : undefined;
     },
     enabled,
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });
+
+  const data = useMemo(() => {
+    // Rows created while the user scrolls shift the offsets, so a service can
+    // come back on two pages; keep the first.
+    const seen = new Set<string>();
+    return (result.data?.pages ?? [])
+      .flatMap((p) => p.services ?? [])
+      .filter((svc) => !seen.has(svc.id) && !!seen.add(svc.id));
+  }, [result.data]);
+
+  const { fetchNextPage } = result;
+  return {
+    data,
+    isFetching: result.isFetching,
+    isError: result.isError,
+    hasNextPage: result.hasNextPage,
+    isFetchingNextPage: result.isFetchingNextPage,
+    fetchNextPage: () => {
+      void fetchNextPage();
+    },
+  };
 }

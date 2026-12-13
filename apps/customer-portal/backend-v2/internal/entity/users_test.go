@@ -113,3 +113,46 @@ func TestScopeToMembershipsHeader(t *testing.T) {
 		t.Errorf("GetMe must never be member-scoped, header = %q", meHeader)
 	}
 }
+
+// TestPortalViewHeader pins that the view rides on every kind of call (one
+// shared request path), and that the caller's own profile never carries it.
+func TestPortalViewHeader(t *testing.T) {
+	seen := map[string]string{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		seen[r.Method+" "+r.URL.Path] = r.Header.Get("x-portal-view")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "c", ClientSecret: "s"})
+
+	calls := map[string]func(ctx context.Context){
+		"POST /projects/search":    func(ctx context.Context) { _, _ = c.SearchProjects(ctx, SearchProjectsRequest{}) },
+		"GET /projects/p-1":        func(ctx context.Context) { _, _ = c.GetProject(ctx, "p-1") },
+		"GET /cases/c-1":           func(ctx context.Context) { _, _ = c.GetCase(ctx, "c-1") },
+		"POST /deployments/search": func(ctx context.Context) { _, _ = c.SearchDeployments(ctx, SearchDeploymentsRequest{}) },
+	}
+	for route, call := range calls {
+		call(context.Background())
+		if seen[route] != "" {
+			t.Errorf("%s: header sent without a view: %q", route, seen[route])
+		}
+		call(WithPortalView(context.Background(), PortalViewAll))
+		if seen[route] != PortalViewAll {
+			t.Errorf("%s: header = %q, want all", route, seen[route])
+		}
+	}
+
+	if _, err := c.GetMe(WithPortalView(context.Background(), PortalViewAll)); err != nil {
+		t.Fatal(err)
+	}
+	if got := seen["GET /users/me"]; got != "" {
+		t.Errorf("GetMe must never carry a view, header = %q", got)
+	}
+}

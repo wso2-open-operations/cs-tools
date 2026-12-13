@@ -693,24 +693,21 @@ Ballerina backend's own JWT payload type (`modules/authorization/types.bal`) onl
   call site is covered with no changes elsewhere. **This is a UI hint, not the security boundary** —
   the backend gate above is what actually matters; the frontend flag only decides what gets shown.
 
-**Project-contact exception for a read-only internal user** (`AUTH_INTERNAL_WRITE_PROJECT_KEYS`,
-comma-separated project keys, optional; only meaningful with `AUTH_INTERNAL_WRITE_GROUPS`). Unset
-changes nothing. When the gate is on, a read-only internal user (`CachedRoleResolver.IsReadOnlyInternal`)
-is treated in three ways:
+**A read-only internal user is scoped to their own projects.** `middleware.ScopeInternalReadOnly` (right after `Auth`)
+marks the request so the entity client sends `x-scope-to-memberships: true` on every call; entity-service then
+scopes this INTERNAL user to the projects they are a registered contact of, like an external user
+(it honours the header only from this backend's client id and it only ever narrows). `GetMe` itself
+is never scoped (`entity.Client.GetMe` strips the marker). A resolve failure in the middleware is
+logged and the request is marked anyway, so a failure can only narrow a read, never widen it.
+Their writes stay blocked, except closing a case (above).
 
-- **Scoped to their own projects.** `middleware.ScopeInternalReadOnly` (right after `Auth`) marks the
-  request so the entity client sends `x-scope-to-memberships: true` on every call; entity-service then
-  scopes this INTERNAL user to the projects they are a registered contact of, like an external user
-  (it honours the header only from this backend's client id and it only ever narrows). `GetMe` itself
-  is never scoped (`entity.Client.GetMe` strips the marker). A resolve failure in the middleware is
-  logged and the request is marked anyway, so a failure can only narrow a read, never widen it.
-- **Writes unblocked per user.** `IsInternalWriteBlocked` returns false when `WritableProjects` is
-  non-empty: the configured keys the caller is a contact of, found with a member-scoped
-  `POST /projects/search` per key (exact key match, cached for the resolver TTL). A failed lookup is an
-  error (502), never an unblock. This is a per-user check, not per-request: the member scope is what
-  keeps the writes inside projects they are a contact of.
-- **Told to the webapp per project.** `GET /users/me` adds `writableProjectIds` (only when
-  `isReadOnly`), and the webapp lifts its read-only restriction only inside those projects.
+**View modes** (`CUSTOMER_PORTAL_VIEW_MODES_ENABLED`, exactly `true`, off by default; deploy entity-service first with its flag off, then turn the flag on in both services together once the webapp with the view tabs is deployed).
+The webapp sends `x-portal-view: my|all|owned` and `middleware.PortalView` (after `ScopeInternalReadOnly`) forwards it on every
+entity call (`entity.WithPortalView`; `GetMe` strips it, and the contact-project lookup always uses `my`). Only an internal
+user is touched: no header or an unknown one means `my`, `all` needs a user not blocked by the write group (else 403), `owned` (a read-only customer view of the projects of the accounts the user owns) needs a user outside the write group whose `GET /users/me` in entity-service says `ownsAccounts` (else 403; staff get no `owned`, `all` covers them), and a
+failed lookup counts as `my`. Entity-service refuses every write in `owned`. With it on, `IsInternalWriteBlocked` is false and `GET /users/me` returns `portalViews` and
+`isReadOnly: false`: in My the user is a customer, so entity-service decides what they may do (`PATCH /change-requests/{id}` takes the customer path in `my` and `owned` whatever the role grants, and `PATCH /users/me` answers 403 in `owned` before the SCIM update). `ScopeInternalReadOnly` still
+runs; entity-service ignores its header once its own flag is on.
 
 A customer, a partner and an internal user in a write group are untouched by all of this.
 
