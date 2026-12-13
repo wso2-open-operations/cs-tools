@@ -24,8 +24,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// fetchCaseWatchers marks a watcher who is a live (not DEACTIVATED) contact of
-// the case's project, in any state and whatever the user type: the case emails send such a person the
+// fetchCaseWatchers marks a watcher who is a REGISTERED, INVITED or RE-INVITED
+// contact of the case's project, whatever the user type: the case emails send such a person the
 // customer-portal link. Skipped unless ENTITY_TEST_DATABASE_URL is set.
 func TestFetchCaseWatchers_MarksProjectContacts(t *testing.T) {
 	dsn := os.Getenv("ENTITY_TEST_DATABASE_URL")
@@ -77,6 +77,8 @@ func TestFetchCaseWatchers_MarksProjectContacts(t *testing.T) {
 		{"invited-external", "EXTERNAL", "INVITED"},
 		{"reinvited-external", "EXTERNAL", "RE-INVITED"},
 		{"deactivated-internal", "INTERNAL", "DEACTIVATED"},
+		{"nostate-external", "EXTERNAL", "NULL"},
+		{"nostate-internal", "INTERNAL", "NULL"},
 		{"staff", "INTERNAL", ""},
 	} {
 		userName := "pcw-" + u.name
@@ -91,7 +93,7 @@ func TestFetchCaseWatchers_MarksProjectContacts(t *testing.T) {
 		exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
 			VALUES (md5('ac-' || $1)::uuid, now(), now(), 't', 't', $1, $2)`, userName, accountID)
 		exec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
-			VALUES (gen_random_uuid(), now(), now(), 't', 't', $1 || '@test.local', md5('ac-' || $1)::uuid, $2, $3::project_contact_state_enum)`,
+			VALUES (gen_random_uuid(), now(), now(), 't', 't', $1 || '@test.local', md5('ac-' || $1)::uuid, $2, NULLIF($3, 'NULL')::project_contact_state_enum)`,
 			userName, projectID, u.contactState)
 	}
 
@@ -104,8 +106,8 @@ func TestFetchCaseWatchers_MarksProjectContacts(t *testing.T) {
 		got[w.UserName] = w.IsProjectContact
 	}
 	// A live contact of any user type and state is marked, an invited external
-	// one included (never the CSM link); a deactivated one and a non-contact
-	// are not.
+	// one included (never the CSM link); a deactivated one, one with no state and a
+	// non-contact are not (an external one with no state is left out of the list).
 	want := map[string]bool{
 		"pcw-customer":             true,
 		"pcw-internal-contact":     true,
@@ -113,6 +115,7 @@ func TestFetchCaseWatchers_MarksProjectContacts(t *testing.T) {
 		"pcw-invited-external":     true,
 		"pcw-reinvited-external":   true,
 		"pcw-deactivated-internal": false,
+		"pcw-nostate-internal":     false,
 		"pcw-staff":                false,
 	}
 	for name, marked := range want {

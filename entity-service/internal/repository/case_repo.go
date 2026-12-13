@@ -622,9 +622,9 @@ type CaseRepository interface {
 	// addresses for projectID whose contact currently holds role (a
 	// project_role_enum label, e.g. "SECURITY_CONTACT" or "PORTAL_USER") via
 	// project_contact_group -> project_group -> project_group_role ->
-	// project_role. Excludes DEACTIVATED contacts; every other state
-	// (INVITED/REGISTERED/RE-INVITED/NULL) counts, since this is an email
-	// audience, not a case-access grant. Used to resolve an announcement
+	// project_role. Only INVITED, REGISTERED and RE-INVITED contacts
+	// count: DEACTIVATED and a contact with no state are left out, and this is
+	// an email audience, not a case-access grant. Used to resolve an announcement
 	// case's recipients -- see publishCaseCreatedEvent's own doc comment. A
 	// project with no contact holding role returns an empty slice, not an
 	// error.
@@ -3756,7 +3756,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			           JOIN account_contact ac ON ac.id = pc.account_contact_id
 			           WHERE ac.user_id = u.id
 			             AND pc.project_id = (SELECT project_id FROM case_context)
-			             AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)
+			             AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)
 			       ) AS is_contact
 			FROM work_item_watcher w
 			JOIN "user" u ON u.id = w.user_id
@@ -3768,7 +3768,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			        JOIN account_contact ac ON ac.id = pc.account_contact_id
 			        WHERE ac.user_id = u.id
 			          AND pc.project_id = (SELECT project_id FROM case_context)
-			          AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)
+			          AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)
 			    )
 			  )
 		),
@@ -4106,7 +4106,7 @@ func (r *caseRepo) ProjectContactEmailsByRole(ctx context.Context, projectID, ro
 		JOIN project_role pr ON pr.id = pgr.project_role_id
 		WHERE pc.project_id = $1
 		  AND pr.role = $2::project_role_enum
-		  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)`,
+		  AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)`,
 		projectID, role,
 	)
 	if err != nil {

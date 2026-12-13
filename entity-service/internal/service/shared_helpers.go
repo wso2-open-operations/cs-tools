@@ -410,7 +410,7 @@ func caseRecipients(cv domain.CaseView, defaultWatchers []string) []string {
 }
 
 // caseCustomerRecipients is the part of recipients who are sent the
-// customer-portal link: the case's watchers who are live (not DEACTIVATED) contacts of its
+// customer-portal link: the case's watchers who are REGISTERED, INVITED or RE-INVITED contacts of its
 // project (WatchListUser.IsProjectContact), whatever their user type, so an
 // internal user added as a contact is treated as a customer. A default watcher
 // is never one, even when also a contact, and a locked stakeholder row is a
@@ -426,7 +426,7 @@ func caseCustomerRecipients(cv domain.CaseView, defaultWatchers, recipients []st
 	return customerRecipientsAmong(contactEmails(cv.WatchList), defaultWatchers, recipients)
 }
 
-// contactEmails is the emails of the watchers who are live (not DEACTIVATED) project
+// contactEmails is the emails of the watchers who are REGISTERED, INVITED or RE-INVITED project
 // contacts and not locked stakeholders.
 func contactEmails(watchList []domain.WatchListUser) []string {
 	out := make([]string, 0, len(watchList))

@@ -4175,9 +4175,9 @@ type WatchListUser struct {
 	UserName string `json:"userName"`
 	Name     string `json:"name,omitempty"`
 	Email    string `json:"email,omitempty"`
-	// IsProjectContact is true for a watcher who is a live (not DEACTIVATED)
-	// contact of the case's project, in any state (INVITED included) and
-	// whatever their user type: the case emails send such a person the
+	// IsProjectContact is true for a watcher who is a REGISTERED, INVITED or
+	// RE-INVITED contact of the case's project (not DEACTIVATED, not one with
+	// no state), whatever their user type: the case emails send such a person the
 	// customer-portal link and never the CSM one (see caseCustomerRecipients).
 	// Read by fetchCaseWatchers; never part of an API response.
 	IsProjectContact bool `json:"-"`
