@@ -92,9 +92,11 @@ func (s *membershipRegistrationService) RegisterInvitedMemberships(ctx context.C
 
 	// Projects with no Salesforce record are registered in this database
 	// alone; the Salesforce flip below never sees them.
+	// Best effort, like the rest of the extra work: a fault here must not stop
+	// the Salesforce registration below.
 	internal, err := s.repo.RegisterInternalMemberships(ctx, email)
 	if err != nil {
-		return err
+		slog.ErrorContext(ctx, "register internal memberships failed", "err", err)
 	}
 	for _, m := range internal {
 		s.recordInternalRegistration(ctx, m, email)

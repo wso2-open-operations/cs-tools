@@ -174,8 +174,8 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		}
 		if _, err := pool.Exec(ctx, `
 			WITH u AS (
-				INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active)
-				VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE) RETURNING id)
+				INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, first_name)
+				VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE, 'Real') RETURNING id)
 			INSERT INTO user_role (id, created_on, updated_on, user_id, role_id)
 			SELECT gen_random_uuid(), now(), now(), u.id, r.id FROM u, role r WHERE r.name = $3`, creator, email, roleName); err != nil {
 			t.Fatalf("seed user: %v", err)
@@ -203,7 +203,7 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 
 	invite := func(email string) (domain.InternalMember, error) {
 		return members.InviteInternalMember(ctx, domain.InternalInvite{
-			ProjectID: project.ID, Email: email, Groups: []string{"General Access"}, Actor: creator,
+			ProjectID: project.ID, Email: email, FirstName: "Typed", Groups: []string{"General Access"}, Actor: creator,
 		})
 	}
 
@@ -230,6 +230,23 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT user_type::text FROM "user" WHERE id = $1`, external.UserID).Scan(&userType); err != nil || userType != "INTERNAL" {
 		t.Errorf("existing user's user_type = %q, %v, want INTERNAL", userType, err)
+	}
+
+	// Their own name is kept, not replaced by the typed one.
+	var firstName string
+	if err := pool.QueryRow(ctx, `SELECT first_name FROM "user" WHERE id = $1`, external.UserID).Scan(&firstName); err != nil || firstName != "Real" {
+		t.Errorf("existing user's first_name = %q, %v, want it left as Real", firstName, err)
+	}
+
+	// An integration user cannot be invited.
+	const systemEmail = "internal-member-system@example.com"
+	if _, err := pool.Exec(ctx, `INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, is_system_user)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE, TRUE)`, creator, systemEmail); err != nil {
+		t.Fatalf("seed system user: %v", err)
+	}
+	var invalid *apierror.ValidationError
+	if _, err := invite(systemEmail); !errors.As(err, &invalid) {
+		t.Errorf("invite an integration user: err = %v, want ValidationError", err)
 	}
 
 	var conflict *apierror.ConflictError

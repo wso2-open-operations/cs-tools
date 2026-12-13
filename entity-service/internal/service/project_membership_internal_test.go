@@ -123,6 +123,14 @@ func TestMembershipWrite_InviteToAnInternalProject(t *testing.T) {
 		if want := domain.InternalMembershipKey("pc-1"); h.pub.published[0].EntityID != want {
 			t.Errorf("event keyed %q, want %q", h.pub.published[0].EntityID, want)
 		}
+		// The consumer only needs a membership id; an internal person has no Salesforce contact.
+		var p events.ProjectContactInvitedPayload
+		if err := json.Unmarshal(h.pub.published[0].Payload, &p); err != nil {
+			t.Fatalf("payload: %v", err)
+		}
+		if p.MembershipSfID != domain.InternalMembershipKey("pc-1") || p.ContactSfID != "" || p.Email != "new.person@example.org" || p.IsIntegrationUser {
+			t.Errorf("payload = %+v", p)
+		}
 	})
 
 	t.Run("refuses an address outside the allowed domains", func(t *testing.T) {

@@ -44,11 +44,13 @@ type fakeMembershipRegistrationRepo struct {
 	internal map[string][]domain.RegisteredInternalMembership
 	queried  []string
 	err      error
+	// internalErr fails only RegisterInternalMemberships.
+	internalErr error
 }
 
 func (f *fakeMembershipRegistrationRepo) RegisterInternalMemberships(_ context.Context, email string) ([]domain.RegisteredInternalMembership, error) {
-	if f.err != nil {
-		return nil, f.err
+	if f.internalErr != nil {
+		return nil, f.internalErr
 	}
 	return f.internal[email], nil
 }
@@ -440,5 +442,16 @@ func TestMembershipRegistration_InternalRegistrationNeedsNoPublisher(t *testing.
 	h.svc = NewMembershipRegistrationService(h.repo, h.sales, h.events, h.steps, nil)
 	if err := h.svc.RegisterInvitedMemberships(registrationCtx(t)); err != nil {
 		t.Fatalf("RegisterInvitedMemberships: %v", err)
+	}
+}
+
+func TestMembershipRegistration_InternalRegistrationFaultDoesNotStopTheRest(t *testing.T) {
+	h := newRegistrationHarness()
+	h.repo.internalErr = errors.New("boom")
+	if err := h.svc.RegisterInvitedMemberships(registrationCtx(t)); err != nil {
+		t.Fatalf("RegisterInvitedMemberships: %v", err)
+	}
+	if len(h.repo.queried) == 0 {
+		t.Error("the Salesforce registration did not run")
 	}
 }

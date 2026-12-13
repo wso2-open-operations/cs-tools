@@ -116,9 +116,7 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 			state = domain.MembershipStateReInvited
 		}
 
-		userID, userName, _, err := upsertMembershipUser(ctx, tx, domain.SalesforceMembershipUpsert{
-			ContactEmail: in.Email, ContactFirstName: in.FirstName, ContactLastName: in.LastName, State: state,
-		}, in.Actor)
+		userID, userName, err := internalInviteUser(ctx, tx, in, state)
 		if err != nil {
 			return err
 		}
@@ -194,6 +192,46 @@ func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, em
 		return syncInternalAdminRole(ctx, tx, out.UserID, actor)
 	})
 	return out, err
+}
+
+// internalInviteUser returns the user an internal invitation is for. An
+// existing user is left exactly as it is, so an admin's typed name never
+// replaces a real one; an integration user cannot be invited. A new user is
+// created with the typed name.
+func internalInviteUser(ctx context.Context, tx pgx.Tx, in domain.InternalInvite, state string) (id, userName string, err error) {
+	rows, err := tx.Query(ctx, `SELECT id, user_name, COALESCE(is_system_user, FALSE) FROM "user" WHERE LOWER(email) = LOWER($1)`, in.Email)
+	if err != nil {
+		return "", "", fmt.Errorf("invite internal member: find user: %w", err)
+	}
+	type found struct {
+		id, userName string
+		system       bool
+	}
+	var matches []found
+	for rows.Next() {
+		var f found
+		if err := rows.Scan(&f.id, &f.userName, &f.system); err != nil {
+			rows.Close()
+			return "", "", fmt.Errorf("invite internal member: scan user: %w", err)
+		}
+		matches = append(matches, f)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", "", fmt.Errorf("invite internal member: iterate users: %w", err)
+	}
+	switch {
+	case len(matches) > 1:
+		return "", "", &apierror.ConflictError{Msg: "more than one user matches this address"}
+	case len(matches) == 1 && matches[0].system:
+		return "", "", &apierror.ValidationError{Msg: "an integration user cannot be invited to a project"}
+	case len(matches) == 1:
+		return matches[0].id, matches[0].userName, nil
+	}
+	id, userName, _, err = upsertMembershipUser(ctx, tx, domain.SalesforceMembershipUpsert{
+		ContactEmail: in.Email, ContactFirstName: in.FirstName, ContactLastName: in.LastName, State: state,
+	}, in.Actor)
+	return id, userName, err
 }
 
 // syncInternalAdminRole grants customer_admin to a user who is an admin on any
