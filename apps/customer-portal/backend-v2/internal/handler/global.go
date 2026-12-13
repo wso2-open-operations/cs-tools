@@ -82,7 +82,16 @@ func (h *GlobalHandler) GlobalSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.entity.GlobalSearch(r.Context(), dto.BuildEntityGlobalSearchRequest(req))
+	scope := ""
+	if req.Filters != nil {
+		scope = req.Filters.Scope
+	}
+	ctx, ok := scopedByFilter(w, r.Context(), scope)
+	if !ok {
+		return
+	}
+
+	result, err := h.entity.GlobalSearch(ctx, dto.BuildEntityGlobalSearchRequest(req))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GlobalSearch failed", "userID", user.UserID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to perform global search.")

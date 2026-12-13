@@ -762,17 +762,6 @@ paths:
     post:
       summary: Search projects.
       operationId: postProjectsSearch
-      parameters:
-        - name: scope
-          in: query
-          required: false
-          description: >-
-            "mine" narrows the search to the projects the caller is a registered
-            contact of (the My projects view). It can only narrow. POST /search
-            takes the same parameter.
-          schema:
-            type: string
-            enum: [mine]
       requestBody:
         content:
           application/json:
@@ -6703,6 +6692,12 @@ components:
       properties:
         searchQuery:
           type: string
+        scope:
+          type: string
+          enum: [mine, all]
+          description: >-
+            "mine" narrows the search to the projects the caller is a registered
+            contact of; "all" or absent changes nothing. It can only narrow.
 
     SearchProjectsRequest:
       description: >
@@ -9638,6 +9633,13 @@ components:
               type: array
               items:
                 type: string
+            scope:
+              type: string
+              enum: [mine, all]
+            description: >-
+              "mine" narrows the search to the projects (and their cases) the
+              caller is a registered contact of; "all" or absent changes nothing.
+              It can only narrow.
         sortBy:
           type: object
           properties:

@@ -422,9 +422,7 @@ func main() {
 				middleware.CorrelationID(
 					middleware.AuthWithValidator(tokenValidator)(
 						middleware.ScopeInternalNonStaff(roleResolver)(
-							middleware.ScopeMine(
-								middleware.Logger(middleware.NormalizeSysIDs(mux)),
-							),
+							middleware.Logger(middleware.NormalizeSysIDs(mux)),
 						),
 					),
 				),
