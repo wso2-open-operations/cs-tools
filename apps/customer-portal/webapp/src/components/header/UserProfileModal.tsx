@@ -45,6 +45,7 @@ import {
 import { getRoleLabel } from "@features/settings/utils/settings";
 import { resolveDisplayTimeZone } from "@utils/dateTime";
 import { joinStaffName } from "@utils/staffNameMarker";
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 
 const PASSWORD_RESET_URL = "https://choreolabs.com/user/password";
 
@@ -99,6 +100,8 @@ export default function UserProfileModal({
   const { data: userDetails, isLoading } = useGetUserDetails();
   const { data: metadata } = useGetMetadata();
   const patchUserMe = usePatchUserMe();
+  // The owned view is read only: the backend refuses the save, so do not offer it.
+  const { isOwnedView } = useCustomerPermissions();
 
   const [phoneNumber, setPhoneNumber] = useState("");
   const [countryCode, setCountryCode] = useState("US");
@@ -560,7 +563,7 @@ export default function UserProfileModal({
                             size="small"
                             aria-label="Edit phone number"
                             onClick={() => setIsPhoneEditing(true)}
-                            disabled={patchUserMe.isPending}
+                            disabled={patchUserMe.isPending || isOwnedView}
                             sx={{
                               border: 1,
                               borderColor: "divider",
@@ -584,7 +587,7 @@ export default function UserProfileModal({
                         <FormControl
                           fullWidth
                           size="small"
-                          disabled={patchUserMe.isPending}
+                          disabled={patchUserMe.isPending || isOwnedView}
                         >
                           <Typography
                             id="timezone-label"
@@ -684,13 +687,18 @@ export default function UserProfileModal({
                 gap: 2,
               }}
             >
+              {isOwnedView && (
+                <Typography variant="caption" color="text.secondary" sx={{ mr: "auto", alignSelf: "center" }}>
+                  The Owned view is read only. Switch to another view to edit your profile.
+                </Typography>
+              )}
               <Button onClick={handleClose} disabled={patchUserMe.isPending}>
                 Cancel
               </Button>
               <Button
                 variant="contained"
                 onClick={handleSave}
-                disabled={patchUserMe.isPending || isLoading || !userDetails}
+                disabled={patchUserMe.isPending || isLoading || !userDetails || isOwnedView}
               >
                 {patchUserMe.isPending ? "Saving..." : "Save Changes"}
               </Button>

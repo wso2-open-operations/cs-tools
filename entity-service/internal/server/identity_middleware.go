@@ -73,6 +73,11 @@ func callerIdentityMiddleware(access service.AccessService) func(http.Handler) h
 // a GET is refused for a read-only caller, so a new write route is safe by default.
 var readOnlyPostSuffixes = []string{"/search", "/search-all", "/aggregate", "/volume-trend"}
 
+// readOnlyPostPaths are POST routes that only read and are matched exactly, not
+// by suffix: POST /attachments/locate resolves a stored file's location so the
+// backend can stream a download, and changes nothing. Upload and delete stay blocked.
+var readOnlyPostPaths = []string{"/attachments/locate"}
+
 // isReadRequest reports whether r cannot change anything, for a read-only caller.
 // This is the early, clear refusal; the read-only transaction behind it is the
 // guarantee (see repository.viewerProjectIDsStatement).
@@ -81,6 +86,11 @@ func isReadRequest(r *http.Request) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
 	case http.MethodPost:
+		for _, path := range readOnlyPostPaths {
+			if r.URL.Path == path {
+				return true
+			}
+		}
 		for _, suffix := range readOnlyPostSuffixes {
 			if strings.HasSuffix(r.URL.Path, suffix) {
 				return true

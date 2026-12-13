@@ -322,3 +322,22 @@ func TestInternalUserViewModes_OwnedCannotWrite(t *testing.T) {
 		t.Errorf("my: write on a contact project failed: %v", err)
 	}
 }
+
+func TestInternalUserViewModes_NoContactRecordMeansAnEmptyMyView(t *testing.T) {
+	pool := ivmPool(t)
+	seedInternalUserViewModes(t, pool)
+	if _, err := pool.Exec(repository.WithSystemIdentity(context.Background()),
+		`DELETE FROM project_contact WHERE email = $1`, ivmEmail); err != nil {
+		t.Fatalf("remove the contact: %v", err)
+	}
+	scoped := repository.NewScoped(pool)
+	access := ivmAccessService(pool)
+
+	const visibleCases = `SELECT count(*) FROM work_item WHERE id IN ('` + ivmContactCase + `','` + ivmOtherCase + `')`
+	if got := ivmCount(t, ivmContext(t, access, ivmCustomerPortalClient, "my"), scoped, visibleCases); got != 0 {
+		t.Errorf("my without a contact record sees %d cases, want 0 (what a customer with no projects sees)", got)
+	}
+	if got := ivmCount(t, ivmContext(t, access, ivmCustomerPortalClient, "all"), scoped, visibleCases); got != 2 {
+		t.Errorf("all keeps the staff scope: sees %d cases, want 2", got)
+	}
+}
