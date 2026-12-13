@@ -51,7 +51,7 @@ func PortalView(resolver RoleResolver) func(http.Handler) http.Handler {
 			views, err := pv.PortalViews(r.Context())
 			if err != nil {
 				// Fail narrow: the customer view can only show less.
-				slog.WarnContext(r.Context(), "rbac: could not resolve the portal views; using the My view", "err", err)
+				slog.WarnContext(r.Context(), "rbac: could not resolve the portal views; using the My view", "err", summarizeRoleErr(err))
 				views = []string{entity.PortalViewMy}
 			}
 			if len(views) == 0 {

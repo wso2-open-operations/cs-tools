@@ -20,6 +20,7 @@ import { useSyncExternalStore, type JSX } from "react";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import {
   getStoredPortalView,
+  resetViewQueries,
   setStoredPortalView,
   subscribeToPortalView,
   type PortalView,
@@ -50,10 +51,7 @@ export default function PortalViewTabs(): JSX.Element | null {
   const handleChange = (_: unknown, next: PortalView) => {
     if (next === view) return;
     setStoredPortalView(next);
-    // Cached data belongs to the other view, so refetch everything but the user.
-    void queryClient.resetQueries({
-      predicate: (query) => query.queryKey[0] !== "userDetails",
-    });
+    resetViewQueries(queryClient);
   };
 
   return (

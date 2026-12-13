@@ -378,6 +378,7 @@ export function useCustomerPermissions() {
       isExternalUser,
       isInternalUser,
       isReadOnly,
+      isOwnedView: inOwnedView,
       isContactOfProject: (id: string) => contactProjectIds?.includes(id) === true,
       can,
       hasRole,
@@ -391,7 +392,7 @@ export function useCustomerPermissions() {
         !isReadOnly &&
         hasAnyRole(["admin", "customer_admin", "partner_admin"]),
     };
-  }, [rawRoles, isLoading, isError, isReadOnly, contactProjectIds]);
+  }, [rawRoles, isLoading, isError, isReadOnly, inOwnedView, contactProjectIds]);
 }
 
 export default useCustomerPermissions;

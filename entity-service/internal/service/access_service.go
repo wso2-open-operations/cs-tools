@@ -225,6 +225,12 @@ func (s *accessService) OwnsAccounts(ctx context.Context, email string) (bool, e
 	if !s.client.ViewModesEnabled {
 		return false, nil
 	}
+	// Same rule as scopeForUser: an email that is also an external customer is
+	// scoped as one, so it has no owned view to offer.
+	internal, external, other, err := s.userTypes(ctx, email)
+	if err != nil || !internal || external || other {
+		return false, err
+	}
 	ids, err := s.repo.OwnedProjectIDs(ctx, email, s.ownerColumns())
 	return len(ids) > 0, err
 }
@@ -247,20 +253,12 @@ func (s *accessService) isCSMPortalUserDomain(email string) bool {
 	return strings.HasSuffix(strings.ToLower(email), "@"+strings.ToLower(s.client.CSMPortalUserDomain))
 }
 
-// scopeForUser maps a user's type to a scope. user.email is not unique, so the
-// active rows for the email are combined conservatively: internal access needs
-// every active row to be INTERNAL. An email that is also (or only) an EXTERNAL
-// customer is scoped like a customer -- less access, never more, when the data
-// is ambiguous. An email with no row at all is refused: unlike an internal
-// caller (see ResolveScope), a non-internal caller gets no benefit of the
-// doubt for an unknown user.
-func (s *accessService) scopeForUser(ctx context.Context, email string, view internalView) (AccessScope, error) {
+// userTypes says which user types the active rows for an email have.
+func (s *accessService) userTypes(ctx context.Context, email string) (internal, external, other bool, err error) {
 	users, err := s.repo.UsersByEmail(ctx, email)
 	if err != nil {
-		return AccessScope{}, err
+		return false, false, false, err
 	}
-
-	var internal, external, other bool
 	for _, u := range users {
 		if !u.Active {
 			continue
@@ -273,6 +271,21 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 		default:
 			other = true
 		}
+	}
+	return internal, external, other, nil
+}
+
+// scopeForUser maps a user's type to a scope. user.email is not unique, so the
+// active rows for the email are combined conservatively: internal access needs
+// every active row to be INTERNAL. An email that is also (or only) an EXTERNAL
+// customer is scoped like a customer -- less access, never more, when the data
+// is ambiguous. An email with no row at all is refused: unlike an internal
+// caller (see ResolveScope), a non-internal caller gets no benefit of the
+// doubt for an unknown user.
+func (s *accessService) scopeForUser(ctx context.Context, email string, view internalView) (AccessScope, error) {
+	internal, external, other, err := s.userTypes(ctx, email)
+	if err != nil {
+		return AccessScope{}, err
 	}
 
 	switch {

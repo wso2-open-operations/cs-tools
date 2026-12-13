@@ -245,8 +245,9 @@ func main() {
 	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole)
 	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts)
 	// CUSTOMER_PORTAL_VIEW_MODES_ENABLED gives an internal user the My / All
-	// tabs. Turn it on in entity-service first: until then entity-service
-	// ignores the view and an internal user keeps the old scope.
+	// tabs. Deploy entity-service first with its own flag off (it then ignores
+	// the view and an internal user keeps the old scope); turn the flag on in
+	// both together once the webapp with the view tabs is deployed.
 	viewModesEnabled := os.Getenv("CUSTOMER_PORTAL_VIEW_MODES_ENABLED") == "true"
 	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
 		WithInternalWriteGroups(internalWriteGroups).
