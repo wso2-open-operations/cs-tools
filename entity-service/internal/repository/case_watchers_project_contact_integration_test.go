@@ -24,10 +24,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// fetchCaseWatchers marks a watcher who is a REGISTERED contact of the case's
-// project, whatever the user type: the case emails send such a person the
+// fetchCaseWatchers marks a watcher who is a live (not DEACTIVATED) contact of
+// the case's project, in any state and whatever the user type: the case emails send such a person the
 // customer-portal link. Skipped unless ENTITY_TEST_DATABASE_URL is set.
-func TestFetchCaseWatchers_MarksRegisteredProjectContacts(t *testing.T) {
+func TestFetchCaseWatchers_MarksProjectContacts(t *testing.T) {
 	dsn := os.Getenv("ENTITY_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("ENTITY_TEST_DATABASE_URL is not set; skipping the live-database tests")
@@ -74,6 +74,9 @@ func TestFetchCaseWatchers_MarksRegisteredProjectContacts(t *testing.T) {
 		{"customer", "EXTERNAL", "REGISTERED"},
 		{"internal-contact", "INTERNAL", "REGISTERED"},
 		{"invited-internal", "INTERNAL", "INVITED"},
+		{"invited-external", "EXTERNAL", "INVITED"},
+		{"reinvited-external", "EXTERNAL", "RE-INVITED"},
+		{"deactivated-internal", "INTERNAL", "DEACTIVATED"},
 		{"staff", "INTERNAL", ""},
 	} {
 		userName := "pcw-" + u.name
@@ -100,13 +103,17 @@ func TestFetchCaseWatchers_MarksRegisteredProjectContacts(t *testing.T) {
 	for _, w := range watchers {
 		got[w.UserName] = w.IsProjectContact
 	}
-	// A contact of any user type is marked; a contact who is only invited, and
-	// a non-contact, are not.
+	// A live contact of any user type and state is marked, an invited external
+	// one included (never the CSM link); a deactivated one and a non-contact
+	// are not.
 	want := map[string]bool{
-		"pcw-customer":         true,
-		"pcw-internal-contact": true,
-		"pcw-invited-internal": false,
-		"pcw-staff":            false,
+		"pcw-customer":             true,
+		"pcw-internal-contact":     true,
+		"pcw-invited-internal":     true,
+		"pcw-invited-external":     true,
+		"pcw-reinvited-external":   true,
+		"pcw-deactivated-internal": false,
+		"pcw-staff":                false,
 	}
 	for name, marked := range want {
 		g, ok := got[name]
