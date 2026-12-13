@@ -754,7 +754,15 @@ export default function CaseDetailsDetailsPanel({
               .map((w) => w.email ?? w.userName ?? "")
               .filter(Boolean),
           );
-          const isLocked = (email: string) => lockedEmails.has(email);
+          // Watchers who are not project contacts (the internal team) cannot be
+          // removed by a customer either.
+          const internalEmails = new Set(
+            (data?.watchList ?? [])
+              .filter((w) => !isCustomerWatcher(w.email ?? w.userName, !!w.isInternal, customerEmails))
+              .map((w) => w.email ?? w.userName ?? "")
+              .filter(Boolean),
+          );
+          const isLocked = (email: string) => lockedEmails.has(email) || internalEmails.has(email);
           const options: WatchOption[] = [...contactOptions];
           for (const watcher of data?.watchList ?? []) {
             const email = watcher.email ?? watcher.userName;
@@ -770,6 +778,21 @@ export default function CaseDetailsDetailsPanel({
             ...options.find((option) => option.value === email)!,
             locked: isLocked(email),
           }));
+          const stakeholderLockHint = "Automatically watching as an account stakeholder — cannot be removed";
+          const internalLockHint = "Internal team members cannot be removed from the watch list by customers";
+          // Why an option in the list cannot be toggled, if it cannot: an invited
+          // contact cannot be added (but one already on the list can be
+          // removed), and a locked watcher cannot be removed.
+          const disabledReason = (option: WatchOption): string | null => {
+            const selected = pendingWatchList.includes(option.value);
+            if (option.needsRegistration && !selected) {
+              return "This user needs to register first: they must sign in to the app before they can be added.";
+            }
+            if (selected && isLocked(option.value)) {
+              return lockedEmails.has(option.value) ? stakeholderLockHint : internalLockHint;
+            }
+            return null;
+          };
           const renderWatcherLabel = (option: WatchOption) => (
             <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
               {stripStaffNameMarker(option.label)}
@@ -788,9 +811,7 @@ export default function CaseDetailsDetailsPanel({
               value={selectedOptions}
               // An invited contact cannot be checked, but one already on the
               // watch list can still be unchecked.
-              getOptionDisabled={(option) =>
-                !!option.needsRegistration && !pendingWatchList.includes(option.value)
-              }
+              getOptionDisabled={(option) => disabledReason(option) !== null}
               onChange={(_event, newValue) => {
                 const selectedEmails = newValue
                   .filter((option) => !option.needsRegistration || pendingWatchList.includes(option.value))
@@ -800,7 +821,8 @@ export default function CaseDetailsDetailsPanel({
               isOptionEqualToValue={(option, val) => option.value === val.value}
               renderOption={(props, option, { selected }) => {
                 const { key, ...rest } = props;
-                const blocked = !!option.needsRegistration && !pendingWatchList.includes(option.value);
+                const reason = disabledReason(option);
+                const blocked = reason !== null;
                 const row = (
                   <>
                     <Checkbox
@@ -817,7 +839,7 @@ export default function CaseDetailsDetailsPanel({
                     {blocked ? (
                       // MUI turns pointer events off on a disabled option, so the
                       // tooltip's own wrapper switches them back on to be hoverable.
-                      <Tooltip describeChild title="This user needs to register first: they must sign in to the app before they can be added.">
+                      <Tooltip describeChild title={reason}>
                         <Box component="span" sx={{ display: "inline-flex", alignItems: "center", pointerEvents: "auto" }}>
                           {row}
                         </Box>
@@ -848,7 +870,7 @@ export default function CaseDetailsDetailsPanel({
                     return (
                       <Tooltip
                         key={key}
-                        title="Automatically watching as an account stakeholder — cannot be removed"
+                        title={lockedEmails.has(option.value) ? stakeholderLockHint : internalLockHint}
                         describeChild
                       >
                         <Chip

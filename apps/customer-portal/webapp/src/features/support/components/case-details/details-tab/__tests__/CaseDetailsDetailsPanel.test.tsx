@@ -150,7 +150,7 @@ describe("CaseDetailsDetailsPanel", () => {
     );
   });
 
-  it("uses one editor for internal and external watchers and allows either to be removed and re-added", () => {
+  it("uses one editor, lets a project contact be removed and re-added, and keeps internal watchers from being removed", () => {
     patchCase.mockClear();
     renderDetailsPanel({ caseId: "case-001", data: {
       ...mockCaseDetails,
@@ -162,12 +162,31 @@ describe("CaseDetailsDetailsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const staffChip = screen.getByText("Staff").closest(".MuiChip-root")!;
     expect(within(staffChip as HTMLElement).getByRole("img", { name: "Technical Team" })).toBeInTheDocument();
-    fireEvent.click(staffChip.querySelector(".MuiChip-deleteIcon")!);
+    expect(staffChip.querySelector(".MuiChip-deleteIcon")).toBeNull();
+    const amyChip = screen.getByText("Amy Customer").closest(".MuiChip-root")!;
+    fireEvent.click(amyChip.querySelector(".MuiChip-deleteIcon")!);
     const input = screen.getByRole("combobox", { name: "Watch List" });
     fireEvent.mouseDown(input);
-    fireEvent.click(screen.getByRole("option", { name: /Staff/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Amy Customer/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // Removed and re-added is no change at all: nothing is sent.
+    expect(patchCase).not.toHaveBeenCalled();
+  });
+
+  it("disables an internal watcher in the list and says they cannot be removed", async () => {
+    patchCase.mockClear();
+    renderDetailsPanel({ caseId: "case-001", data: {
+      ...mockCaseDetails,
+      watchList: [{ name: "Staff Ⓦ", email: "staff@example.com", isInternal: true }],
+    } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Watch List" }));
+    const staff = screen.getByRole("option", { name: /Staff/ });
+    expect(staff).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(staff);
+    fireEvent.mouseOver(within(staff).getByText(/Staff/));
+    expect(await screen.findByText(/cannot be removed from the watch list by customers/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(patchCase).not.toHaveBeenCalled();
   });
 
