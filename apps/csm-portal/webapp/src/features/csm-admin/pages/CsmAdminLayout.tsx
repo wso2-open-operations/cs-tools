@@ -71,6 +71,7 @@ export default function CsmAdminLayout(): JSX.Element {
   const hasBannersTabAccess = (user?.roles ?? []).some((role) => role.toLowerCase() === "admin");
   const hasSlaEngineTabAccess = hasBannersTabAccess;
   const hasAuditLogTabAccess = hasBannersTabAccess;
+  const hasInternalAccountsTabAccess = hasBannersTabAccess;
   const hasProductCatalogTabAccess = usePortalAccess().canManageProductCatalog;
   const allTabs = useRouteTabs("admin");
   const tabs = useMemo(() => {
@@ -79,7 +80,7 @@ export default function CsmAdminLayout(): JSX.Element {
       if (tab.node.id === "admin.banners") return hasBannersTabAccess;
       if (tab.node.id === "admin.sla-engine") return hasSlaEngineTabAccess;
       if (tab.node.id === "admin.audit-log") return hasAuditLogTabAccess;
-      if (tab.node.id === "admin.internal-accounts") return hasAuditLogTabAccess;
+      if (tab.node.id === "admin.internal-accounts") return hasInternalAccountsTabAccess;
       if (tab.node.id === "admin.product-catalog") return hasProductCatalogTabAccess;
       return true;
     });
@@ -98,6 +99,7 @@ export default function CsmAdminLayout(): JSX.Element {
     hasBannersTabAccess,
     hasSlaEngineTabAccess,
     hasAuditLogTabAccess,
+    hasInternalAccountsTabAccess,
     hasProductCatalogTabAccess,
   ]);
 

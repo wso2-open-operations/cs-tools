@@ -56,7 +56,7 @@ Tests: `TestGetMe`, `TestPatchMe`.
 
 ## Internal accounts (POST /accounts, POST /accounts/{id}/projects, POST /projects/{id}/contacts)
 
-Admin-only (`PermAdmin`) pass-throughs to entity-service, which validates and owns the rules (generated `CSM_INTERNAL-` ids, the Internal App Support type, allowed invitation domains). The body goes through unchanged, so nothing here duplicates those checks. The contacts route exists upstream only when `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is `"true"`; otherwise it is a 404.
+Admin-only (`PermAdmin`) pass-throughs to entity-service, which validates and owns the rules (generated `CSM_INTERNAL-` ids, the Internal App Support type, allowed invitation domains). The body goes through unchanged, so nothing here duplicates those checks. The contacts route exists upstream only when `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is `"true"`; otherwise it is a 404. The contacts route is not limited to internal projects here: for a Salesforce-backed project entity-service takes its usual Salesforce invitation path, so a CSM admin can invite to a customer project through it. That is intended (the admin gate is the control).
 
 ## Creating a user (POST /users)
 
