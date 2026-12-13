@@ -64,3 +64,10 @@ export function computeStats(values: number[]): StatSummary {
     max: Math.max(...values),
   };
 }
+
+export function formatDownloadedOn(iso: string | null): string {
+  if (!iso) return "Not downloaded";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
