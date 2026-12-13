@@ -413,6 +413,9 @@ type SearchAccountsFilters struct {
 	SearchQuery string `json:"searchQuery,omitempty"`
 	Active      *bool  `json:"active,omitempty"`
 	Pod         string `json:"pod,omitempty"`
+	// InternalOnly, when true, keeps only the accounts made by POST /accounts
+	// (no Salesforce record, sf_id starting with InternalSfIDPrefix).
+	InternalOnly bool `json:"internalOnly,omitempty"`
 	// OwnerEmail filters to accounts where this email is the technical
 	// owner, account manager, or renewal account manager (any of the
 	// three) — a "my accounts" filter for whichever of those roles the

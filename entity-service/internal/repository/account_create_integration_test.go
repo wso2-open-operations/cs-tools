@@ -62,6 +62,77 @@ func TestCreateAccountIntegration_GeneratesNumberAndSfID(t *testing.T) {
 	}
 }
 
+func TestCreateAccountIntegration_RefusesADuplicateName(t *testing.T) {
+	pool := caseStatsPool(t)
+	const creator = "create-account-dup-test@example.com"
+	cleanup := func() { _, _ = pool.Exec(context.Background(), `DELETE FROM account WHERE created_by = $1`, creator) }
+	cleanup()
+	t.Cleanup(cleanup)
+	repo := repository.NewAccountRepository(repository.NewScoped(pool))
+	ctx := repository.WithSystemIdentity(context.Background())
+
+	if _, err := repo.CreateAccount(ctx, "Digital Team", creator); err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	// Same name in another case and with spaces around it: still the same name.
+	_, err := repo.CreateAccount(ctx, "  digital TEAM ", creator)
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("a repeated name returned %v, want a ConflictError", err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM account WHERE created_by = $1`, creator).Scan(&count); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("%d accounts stored, want 1", count)
+	}
+	if _, err := repo.CreateAccount(ctx, "Digital Team 2", creator); err != nil {
+		t.Errorf("a different name was refused: %v", err)
+	}
+}
+
+func TestSearchAccountsIntegration_InternalOnly(t *testing.T) {
+	pool := caseStatsPool(t)
+	const creator = "search-internal-test@example.com"
+	const marker = "InternalOnlyFilterTest"
+	cleanup := func() { _, _ = pool.Exec(context.Background(), `DELETE FROM account WHERE created_by = $1`, creator) }
+	cleanup()
+	t.Cleanup(cleanup)
+	repo := repository.NewAccountRepository(repository.NewScoped(pool))
+	ctx := repository.WithSystemIdentity(context.Background())
+
+	if _, err := repo.CreateAccount(ctx, marker+" internal", creator); err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, 'ACCT-SRCH-TEST', 'SF-SRCH-TEST')`, creator, marker+" salesforce"); err != nil {
+		t.Fatalf("seed account: %v", err)
+	}
+
+	search := func(internalOnly bool) []string {
+		req := domain.SearchAccountsRequest{
+			Pagination: domain.Pagination{Limit: 50},
+			Filters:    domain.SearchAccountsFilters{SearchQuery: marker, InternalOnly: internalOnly},
+		}
+		rows, _, err := repo.SearchAccounts(ctx, req)
+		if err != nil {
+			t.Fatalf("SearchAccounts: %v", err)
+		}
+		names := make([]string, 0, len(rows))
+		for _, r := range rows {
+			names = append(names, r.Name)
+		}
+		return names
+	}
+	if got := search(false); len(got) != 2 {
+		t.Errorf("without the filter got %v, want both accounts", got)
+	}
+	if got := search(true); !slices.Equal(got, []string{marker + " internal"}) {
+		t.Errorf("with internalOnly got %v, want only the internal account", got)
+	}
+}
+
 func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing.T) {
 	pool := caseStatsPool(t)
 	ctx := repository.WithSystemIdentity(context.Background())

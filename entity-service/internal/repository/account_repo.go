@@ -110,7 +110,9 @@ type AccountRepository interface {
 	// team row, or a NotFoundError if the account does not exist.
 	UpdateAccountTeams(ctx context.Context, accountID string, creTeamID, sreTeamID *string, aiUseEnabled *bool) (AccountRow, error)
 	// CreateAccount inserts an account that has no Salesforce record: a
-	// generated number and sf_id, createdBy as the creator. Returns the stored row.
+	// generated number and sf_id, createdBy as the creator. Returns the stored row,
+	// or a ConflictError when another account with no Salesforce record has the
+	// same name (ignoring case and surrounding spaces).
 	CreateAccount(ctx context.Context, name, createdBy string) (AccountRow, error)
 	// CreateProject inserts an Internal App Support project, with a generated sf_id
 	// and a Production deployment, under an account made by CreateAccount. A NotFoundError is returned when
@@ -358,13 +360,23 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 // unique without a counter. The number is not guaranteed free of a Salesforce
 // one; the UNIQUE constraint refuses a clash, which then surfaces as a 500 (a
 // 40-bit collision is not retried).
+//
+// It inserts nothing when another internal account already has this name
+// (ignoring case and surrounding spaces). The name is not unique in the
+// database on purpose, so this is a check in the statement, not a constraint:
+// two requests at the same instant could both pass it.
 const createAccountQuery = `
 	WITH new AS (SELECT gen_random_uuid() AS id)
 	INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
-	SELECT id, now(), now(), $1, $1, $2,
+	SELECT id, now(), now(), $1, $1, $2::text,
 	       'ACCT' || upper(left(replace(id::text, '-', ''), 10)),
-	       $3 || id::text
+	       $3::text || id::text
 	FROM new
+	WHERE NOT EXISTS (
+		SELECT 1 FROM account
+		WHERE starts_with(sf_id, $3::text) AND deleted_on IS NULL
+		  AND lower(btrim(name)) = lower(btrim($2::text))
+	)
 	RETURNING id::text`
 
 // CreateAccount implements AccountRepository.
@@ -373,7 +385,11 @@ func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string)
 	// must not depend on the row policies of whoever's identity the request carries.
 	ctx = WithSystemIdentity(ctx)
 	var id string
-	if err := r.db.QueryRow(ctx, createAccountQuery, createdBy, name, domain.InternalSfIDPrefix).Scan(&id); err != nil {
+	err := r.db.QueryRow(ctx, createAccountQuery, createdBy, name, domain.InternalSfIDPrefix).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AccountRow{}, &apierror.ConflictError{Msg: "an account with this name already exists"}
+	}
+	if err != nil {
 		return AccountRow{}, fmt.Errorf("create account: %w", err)
 	}
 	return r.GetAccountByID(ctx, id)
@@ -694,6 +710,11 @@ func buildAccountSearchWhere(f domain.SearchAccountsFilters) (string, []any, int
 		// "number" field in the response (see this repo's own AccountRow.Number).
 		where += fmt.Sprintf(" AND (a.name ILIKE $%d ESCAPE '\\' OR a.sf_id ILIKE $%d ESCAPE '\\' OR a.number ILIKE $%d ESCAPE '\\')", argIdx, argIdx, argIdx)
 		filterArgs = append(filterArgs, pattern)
+		argIdx++
+	}
+	if f.InternalOnly {
+		where += fmt.Sprintf(" AND starts_with(a.sf_id, $%d)", argIdx)
+		filterArgs = append(filterArgs, domain.InternalSfIDPrefix)
 		argIdx++
 	}
 	if f.Pod != "" {
