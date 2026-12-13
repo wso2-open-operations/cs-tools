@@ -99,7 +99,7 @@ func (r *internalMembershipRepo) AddInternalMember(ctx context.Context, projectI
 		}
 
 		// project_contact needs an account_contact row, so one is made without a Salesforce id.
-		accountContactID, _, err := upsertAccountContact(ctx, tx, "", target.AccountID, userName, nil, createdBy, "")
+		accountContactID, _, err := upsertAccountContact(ctx, tx, "", target.AccountID, userID, userName, nil, createdBy, "")
 		if err != nil {
 			return err
 		}
