@@ -36,9 +36,9 @@ type callAlertStopClient interface {
 // chain by hand (a case's or incident's, an SME Git issue's, an alert email
 // rule's), and /call-alert-chains, the case or incident page's Call alerts
 // tab. entity-service decides who may (the portal admin and the CRE and CS
-// heads anywhere; a CRE rota admin a case's calls, an SRE rota admin an
-// incident's; any rota admin a Git issue's or an alert email's; no team
-// lead), records the stop with
+// heads anywhere; a CRE rota admin or the Americas Team Lead a case's calls,
+// an SRE rota admin an incident's; any rota admin a Git issue's or an alert
+// email's; no other team lead), records the stop with
 // its reason and publishes it; its 400/403 reason is shown, since it is the
 // only way the dialog can say why a stop was refused.
 type CallAlertStopHandler struct {

@@ -46,8 +46,8 @@ export const callAlertStopPermissionKey = ["call-alert-stops", "permission"] as 
 /**
  * Whether the caller may stop the call alerts of `targetType` (any target when
  * left out). The backend decides per kind: a case's calls are CRE's (a CRE rota
- * admin), an incident's SRE's (an SRE rota admin), and the portal admin and the
- * CRE and CS heads may stop any. A 2xx answer gives its `canStop`; a 401/403 is
+ * admin or the Americas Team Lead), an incident's SRE's (an SRE rota admin), and
+ * the portal admin and the CRE and CS heads may stop any. A 2xx answer gives its `canStop`; a 401/403 is
  * a definite `false`, and so is a 404: the backend or entity-service has no
  * stop endpoint yet (this webapp reached users first in a deploy, or one of
  * them was rolled back), so nobody can stop calls and the Call alerts tab
