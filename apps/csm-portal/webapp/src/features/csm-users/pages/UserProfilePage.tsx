@@ -34,6 +34,8 @@ import { ArrowLeft, Pencil } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type JSX, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
+import CopyableValue from "@components/CopyableValue";
+import SalesforceIdLink from "@components/SalesforceIdLink";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
@@ -751,6 +753,20 @@ export default function UserProfilePage(): JSX.Element {
           </MetaCell>
           {!internal && !isWso2Email(user.email) && (
             <ExternalAccountMetaCell status={user.externalAccount} />
+          )}
+          <MetaCell label="Asgardeo ID">
+            {/* Keyed by the user: this page stays mounted across a profile change, and the copied tick must not carry over. */}
+            <CopyableValue key={user.id} label="Asgardeo ID" value={user.asgardeoUserId} />
+          </MetaCell>
+          {/* A customer contact's record in the external CRM; staff have none. */}
+          {!internal && (
+            <MetaCell label="Salesforce ID">
+              <SalesforceIdLink
+                sfId={user.sfId}
+                salesforceUrl={user.salesforceUrl}
+                mono
+              />
+            </MetaCell>
           )}
           <MetaCell label="Created on">
             <Typography variant="body2">{formatDateTime(user.createdOn)}</Typography>

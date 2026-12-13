@@ -76,7 +76,7 @@ separately.
 
 | Topic | Carries |
 |---|---|
-| Shared case topic | Case events, case escalation, incident events (unless they have their own topic), knowledge-article published, SLA recalculation requested, paging test call. |
+| Shared case topic | Case events, case escalation, incident events (unless they have their own topic), knowledge-article published, SLA recalculation requested, paging test call, manual call stop. |
 | Project topic (default `project-events`) | Project invitation, project welcome, project "back to open". |
 | Incident topic (optional) | Incident events. When unset, incident events use the shared case topic. |
 | Operations topic (optional, `SRE_EVENT_HUB_TOPIC`) | Service-request events, incident special-operations alert, cloud status page. When set it also becomes the topic for the change-request and outage notices, overriding their own settings. |
@@ -165,6 +165,7 @@ says when this service publishes each one.
 | Welcome | When an existing membership moves from invited or re-invited to registered. |
 | Back to open | After a suspended project is reopened (see salesforce-ingest.md), through a queue (section 6). |
 | Paging test call | When someone asks for a test call to a person's paging phone. The result is reported back by the notification service. |
+| Manual call stop | When an allowed person stops a running call chain from the portal (a case, an incident, an SME Git issue or an alert email rule), with their reason. Keyed by what is stopped. Saved first, so a stop that could not be sent is still on record, and the person is told it failed. |
 | Deferred membership write | When a portal invitation could not reach Salesforce and was saved locally instead. The answers (completed or failed) come back on a results topic this service reads. |
 
 ### Other

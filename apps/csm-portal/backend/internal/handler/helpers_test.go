@@ -432,6 +432,7 @@ type mockSCIMClient struct {
 	updateUserPhoneFn    func(ctx context.Context, userID, mobile string) (*string, error)
 	getRoleFn            func(ctx context.Context, roleID string) ([]scim.RoleMember, error)
 	getUserByIDFn        func(ctx context.Context, userID string) (scim.UserAssignments, error)
+	lookupEmailByIDFn    func(ctx context.Context, userID string) (string, error)
 	addRoleMembersFn     func(ctx context.Context, roleID string, emails []string) error
 	removeRoleMembersFn  func(ctx context.Context, roleID string, emails []string) error
 }
@@ -476,6 +477,13 @@ func (m *mockSCIMClient) AddRoleMembers(ctx context.Context, roleID string, emai
 		return m.addRoleMembersFn(ctx, roleID, emails)
 	}
 	return nil
+}
+
+func (m *mockSCIMClient) LookupEmailByID(ctx context.Context, userID string) (string, error) {
+	if m.lookupEmailByIDFn != nil {
+		return m.lookupEmailByIDFn(ctx, userID)
+	}
+	return "", nil
 }
 
 func (m *mockSCIMClient) RemoveRoleMembers(ctx context.Context, roleID string, emails []string) error {

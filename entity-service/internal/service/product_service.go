@@ -30,8 +30,9 @@ import (
 // filter" — the products table already stores one row per distinct
 // product, so there is no version-duplication problem to default around.
 var validProductClass = map[domain.ProductClass]bool{
-	domain.ProductClassSoftware: true,
-	domain.ProductClassService:  true,
+	domain.ProductClassSoftware:    true,
+	domain.ProductClassService:     true,
+	domain.ProductClassInternalApp: true,
 }
 
 type productService struct {

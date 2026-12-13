@@ -77,6 +77,9 @@ type caseService struct {
 	// catalog answers when the caller sent none (fillServiceRequestText). nil
 	// unless wired via WithServiceRequestCatalog.
 	srCatalog srCatalogReader
+	// csmOnlyItems backs validateCSMOnlyCatalogItem. nil unless wired via
+	// WithCSMOnlyCatalogItemCheck, in which case nothing is checked.
+	csmOnlyItems csmOnlyCatalogItems
 	// typeTransfer backs UpdateCase's type transfer (see transferCaseType). nil
 	// unless wired via WithCaseTypeTransfer, in which case a request carrying a
 	// type is refused as it was before the transfer existed.
@@ -568,9 +571,20 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 			return domain.CreateCaseResponse{}, err
 		}
 	}
-	if err := s.validateDeployedProductCategoryForType(ctx, req); err != nil {
+	staffOnlyItemByStaff, err := s.isStaffOnlyItemRaisedByStaff(ctx, req)
+	if err != nil {
 		return domain.CreateCaseResponse{}, err
 	}
+	if !staffOnlyItemByStaff {
+		if err := s.validateDeployedProductCategoryForType(ctx, req); err != nil {
+			return domain.CreateCaseResponse{}, err
+		}
+	}
+	if err := s.validateCSMOnlyCatalogItem(ctx, req); err != nil {
+		return domain.CreateCaseResponse{}, err
+	}
+	// A service request raised from a staff-only item is hidden from the customer.
+	req.IsInternal = staffOnlyItemByStaff
 	// Before both create paths: derive subject and description for a service
 	// request if not already provided.
 	s.fillServiceRequestText(ctx, &req)
@@ -1719,7 +1733,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 		// Checked before the transition table so the answer is 403, not 400.
 		if staffNotContactViaPortal {
-			return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "WSO2 staff close cases from the CSM portal unless they are a contact of the case's project"}
+			return domain.UpdateCaseResponse{}, &apierror.ForbiddenError{Msg: "Choreo Labs staff close cases from the CSM portal unless they are a contact of the case's project"}
 		}
 		// The auto-closure workflow (see withAutoclosureActor) closes a ticket
 		// that has sat in Awaiting Info after its reminders; no staff table
@@ -1999,20 +2013,32 @@ func (s *caseService) validateWatchListProjectMembership(ctx context.Context, cv
 		if who == "" {
 			who = "a requested watcher"
 		}
-		return &apierror.ValidationError{Msg: fmt.Sprintf("%s is neither an internal user nor a registered contact on this case's project", who)}
+		return &apierror.ValidationError{Msg: s.watcherRejectionMessage(ctx, who)}
 	}
 	return nil
 }
 
+// watcherRejectionMessage is the 400 for a new watcher who is neither a
+// registered contact nor staff. Staff can be added without a contact row, but
+// the customer portal never offers that, so a caller from it (or one whose
+// scope cannot be resolved) is told only about registered contacts.
+func (s *caseService) watcherRejectionMessage(ctx context.Context, who string) string {
+	msg := fmt.Sprintf("%s cannot be added as a watcher: only registered contacts of this case's project", who)
+	if scope, err := s.access.ResolveScope(ctx); err == nil && !scope.ViaCustomerPortal {
+		return msg + " (and internal users) can be added"
+	}
+	return msg + " can be added"
+}
+
 // filterActiveWatchListUsers keeps only the persisted watchers in watchList
-// who are still eligible RIGHT NOW: INTERNAL staff, or a REGISTERED
-// project_contact on cv's own project — the same two-part check
-// validateWatchListProjectMembership applies when a watcher is first added,
-// re-run here immediately before a case.* email goes out for an existing
-// case (comment added, status/severity changed, case assigned — never case
+// who are still eligible RIGHT NOW: INTERNAL staff, or a REGISTERED, INVITED
+// or RE-INVITED project_contact on cv's own project (an invited contact is
+// emailed too, and never gets the CSM link; adding a watcher still needs a
+// REGISTERED one, see validateWatchListProjectMembership), re-run here
+// immediately before a case.* email goes out for an existing case (comment added, status/severity changed, case assigned — never case
 // creation, where a just-requested watcher couldn't possibly have gone
 // stale within the same request). A watcher who has since left the project
-// (deactivated, or never finished registering) is silently dropped, logged
+// (deactivated) is silently dropped, logged
 // at INFO — routine membership drift, not a validation error the way an
 // invalid *new* watch-list submission is; they were a valid watcher once,
 // this only stops emailing them from this point on.
@@ -2054,14 +2080,26 @@ func (s *caseService) filterActiveWatchListUsers(ctx context.Context, cv domain.
 	return active
 }
 
-// isActiveProjectWatcher reports whether userID is still eligible to watch
-// a case on projectID: either INTERNAL staff, or a REGISTERED project_contact
-// on that project — the same two-part check validateWatchListProjectMembership
+// isLiveContactState is whether a project_contact state counts as a contact
+// for case emails: REGISTERED, INVITED or RE-INVITED. DEACTIVATED and a missing
+// state do not. Only this pre-send check uses it; adding a watcher still needs
+// a REGISTERED contact (validateWatchListProjectMembership).
+func isLiveContactState(state string) bool {
+	switch state {
+	case "REGISTERED", "INVITED", "RE-INVITED":
+		return true
+	}
+	return false
+}
+
+// isActiveProjectWatcher reports whether userID is still eligible to be
+// emailed about a case on projectID: either INTERNAL staff, or a
+// REGISTERED, INVITED or RE-INVITED project_contact on that project — the same two-part check validateWatchListProjectMembership
 // applies inline for a watch-list edit, factored out here so
 // filterActiveWatchListUsers can reuse it for a pre-send re-check instead.
 func (s *caseService) isActiveProjectWatcher(ctx context.Context, projectID, userID string) (bool, error) {
 	contact, err := s.projectContactRepo.GetProjectContactByUserID(ctx, projectID, userID, "")
-	if err == nil && contact.RegistrationState == "REGISTERED" {
+	if err == nil && isLiveContactState(contact.RegistrationState) {
 		return true, nil
 	}
 	var notFound *apierror.NotFoundError
@@ -2378,7 +2416,7 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 
 	cv.WatchList = s.filterActiveWatchListUsers(ctx, cv, cv.WatchList)
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, s.AccountDefaultWatcherEmails, cv, "update case")
-	recipients := mergeUnique(watchListUserEmails(cv.WatchList), defaultWatchers)
+	recipients := caseRecipients(cv, defaultWatchers)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "update case: case.assigned not published, case has no watchers to email", "caseId", caseID)
 		return
@@ -2393,14 +2431,16 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 	}
 
 	payload, err := json.Marshal(events.CaseAssignedPayload{
-		AssigneeName:  assigneeName,
-		AssigneeEmail: assigneeEmail,
-		ProjectID:     projectID,
-		CaseID:        caseID,
-		CaseNumber:    cv.Number,
-		WSO2CaseID:    cv.InternalID,
-		CaseTitle:     cv.Subject,
-		Recipients:    recipients,
+		AssigneeName:       assigneeName,
+		AssigneeEmail:      assigneeEmail,
+		ProjectID:          projectID,
+		CaseID:             caseID,
+		CaseNumber:         cv.Number,
+		WSO2CaseID:         cv.InternalID,
+		CaseTitle:          cv.Subject,
+		Recipients:         recipients,
+		CustomerRecipients: caseCustomerRecipients(cv, defaultWatchers, recipients),
+		RecipientUserIDs:   recipientUserIDs(cv, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.assigned payload failed", "caseId", caseID, "error", err)

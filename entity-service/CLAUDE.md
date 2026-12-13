@@ -316,6 +316,10 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
     no longer due; they stay valid to record, as older rows carry them. The task copies the
     CRE rota admins on each notice.
 
+## Case emails say who is a project contact (`customerRecipients`)
+
+The five `case.*` email events (created, comment added, status changed, assigned, severity changed) carry `customerRecipients`, the part of `recipients` who get the customer-portal link: the case's watchers who are contacts of its project in state `REGISTERED`, `INVITED` or `RE-INVITED` (so an external user is never sent the CSM link; a `DEACTIVATED` contact or one with no state is not a contact, and an external watcher who is neither is left off the watch list, by `fetchCaseWatchers` and again by the pre-send `filterActiveWatchListUsers`, which keeps the same three states; `WatchListUser.IsProjectContact`, read by `fetchCaseWatchers` through `account_contact.user_id`), whatever their user type, so an internal user added as a contact is treated as a customer. A default watcher is never one (the five stakeholders and the onboarding owner, even when also a contact), nobody is one on an internal case (`work_item.is_internal`, hidden from the customer portal, so a customer link could not open it), and for an announcement every recipient resolved from the project's contacts is. Always sent (`caseCustomerRecipients`, never nil): `[]` means nobody is a contact. csm-notification-service sends them the customer link and everyone else the CSM link; a consumer without the field classifies by role. The events also carry `recipientUserIds` (lowercased email to user id, from the watch list, stakeholders included), which the consumer logs instead of addresses. Deploy csm-notification-service first, it decodes strictly.
+
 ## Announcements never name their author
 
 An announcement's own `createdBy` is `domain.SystemUserReference()` (`email: "system"`, `name: "System"`) on
@@ -545,6 +549,18 @@ since `project.name` is nullable, unlike `project.key`; `subscriptionType` is li
 incident to its project's `key`/`subscriptionType` without a second lookup — see
 `apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.
 
+## An open outage only exists under an open incident
+
+Enforced where the rows are written, so the portal, bulk edit and the API all meet it (requirements CHG-229, CUS-611 to CUS-613).
+
+- **Ending the incident** (`updateIncidentLifecycleTx`, state to RESOLVED / CLOSED / CANCELED from another state): every open outage (`outage.work_item_id` = the incident, `end_on IS NULL`) must be named in the request's `closeOutages`, or the update is a 409 "Close outage <n> before resolving this incident." and nothing is saved. Named ones are closed in the same transaction (end time given, else now; duration set like an outage's own update, so the outage notice and outbox triggers fire as for a close from the outage page). An id that is not an outage of the incident is a 400; one already closed is skipped. A move to another state never checks, and `closeOutages` with one is a 400. A re-send of the state the incident is already in is not checked, but a `closeOutages` list sent with it is acted on. A listed outage with no end is closed at now, held to the same "not before its start" rule as a given end (an open outage can start in the future).
+- **Outage writes** (`insertOutage`, `guardOpenUnderEndedIncident`): create under a Resolved/Closed/Canceled incident needs an end (400); reopening a closed outage (end set to null), or moving an open outage to such an incident, is a 409 worded per state. An outage already open under an ended incident (data from before the rule) stays editable and can be closed.
+- **Lock order is the contract.** Both sides take the incident row first (`FOR UPDATE` in the incident update, `FOR SHARE` in `lockIncidentState`) and the outage rows after, so a resolve racing an outage create or reopen serializes instead of leaving one open (and never deadlocks). A new writer that opens an outage or changes an incident's state must keep that order.
+
+## Problem service: the problem's own, else its incident's
+
+`problem.service_id` is set on only a small share of problems (the incident-report flow, and since the portal create copies it, new ones from an incident), but most problems have a primary incident that has a service. So the `serviceId` search filter and the `service` on a search row read `COALESCE(problem.service_id, primary incident.service_id)` (the `psv` join in `problemFromJoins`) rather than the column alone, which would match almost nothing; nothing is backfilled. A new reader that lists or counts problems per service must use the same expression.
+
 ## Event Hub publishing
 
 `internal/eventbus` (a minimal Kafka producer for Azure Event Hub's
@@ -590,6 +606,82 @@ just a bool, either `"true"` or not. `NewRouter` returns the constructed
 `EventPublisherService` (nil if unconfigured) alongside the `http.Handler`,
 threaded through `server.New` to `cmd/api/main.go`, which calls `Close()` on
 it during shutdown, after `srv.Shutdown`.
+
+## Stopping call alerts by hand (`POST /call-alert-stops`, migration 0325)
+
+`CallAlertStopService` (`internal/service/call_alert_stop_service.go`) lets an allowed person stop a
+call chain that is ringing now. Routes (registered with the paging chain routes in `routes.go`):
+`GET /call-alert-stops/permission[?targetType=]` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
+reason}` → 202 with the saved stop). The CSM portal backend proxies both behind `PermView` (a rota
+admin may hold only the view role), so this check is the only one.
+
+- **Who**: `canStopCalls(targetType)` over the paging caller authority (`pagingAuthority`). The portal
+  admin and a head (CRE or CS) may stop anything; so may a holder of an `AUTH_ADMIN_ROLES` token role
+  (`holdsAnyRole`, read as portal admin, as `rota_access_service` checks admins). Otherwise the rota
+  admin of the family whose calls they are: a CRE rota admin a `case`'s, an SRE rota admin an
+  `incident`'s; a `git_issue`'s or `mail_alert`'s any CRE/SRE/SME rota admin. A `case`'s calls also
+  the Americas Team Lead (`americas_team_lead` on any team, `pagingAuthority.americasLead`), at any
+  hour: they cover CRE at night with nobody else there to stop a false alarm. No `targetType` on the
+  permission read ("may stop anything?") is any of these people. So an SRE rota admin is refused on a
+  case, and a CRE rota admin or the Americas Team Lead on an incident (403 naming who may). No other
+  team lead: a stop silences the calls for everyone. The caller must be internal with an email (403 otherwise). An unknown `targetType` on the
+  permission read is a 400. The Call alerts tab (`GET /call-alert-chains`) uses the same check.
+- **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
+  `owner/repo#n` (lower-cased, the SME pager's schedule id, at most 300 characters: the column), `mail_alert` a rule name (trimmed, at most
+  200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
+  is a 400 before anything is saved.
+- **Order**: the row is saved in `call_alert_stop` (migration 0325: target, reason, requester email,
+  `requested_on`, `published_on`), then `paging.stop_requested` is published on the main topic keyed by
+  the target, then `published_on` is set. `requestedAt` is RFC 3339 with its fraction of a second, so the
+  notification service can tell a chain started later in the stop's own second. A publish failure is a 503 and leaves the row without
+  `published_on`; no publisher configured is a 503 before saving. A failed `published_on` write only logs.
+- **The event names the person by name** (`requestedBy`, the `"user"` row's name; empty, or one holding
+  `@`, becomes "someone"), never by email. The notification service no longer shows it: its card, case
+  note and the Call alerts tab say only "Stopped manually: <reason>". The person stays in `call_alert_stop`.
+- What stops, and that only the running chain stops, is the notification service's
+  (`integrations/csm-notification-service/CLAUDE.md`, "Stopping calls by hand"). It decodes the event
+  strictly: **deploy it first**.
+- Logs carry the stop id and target type, never the target id, reason or email.
+- Tests: `call_alert_stop_service_test.go` (who may, targets, refusals, the published payload, never an
+  email as the name).
+
+## Call alert chains (`/call-alert-chains`, migration 0326)
+
+`CallAlertChainService` (`internal/service/call_alert_chain_service.go`) keeps the latest snapshot of each
+case and incident call chain for the portal's Call alerts tab. csm-notification-service pushes it (its
+`CLAUDE.md`, "Reporting call chains to entity-service"); the live state stays in its Redis.
+
+- `PUT /call-alert-chains/{chainId}` (`serviceOnly`, and an internal caller with no user token): 204. The id
+  is `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>` and must match the body (Unix seconds
+  still accepted from an older sender; milliseconds keep two chains started within one second apart). `validateChainReport`
+  bounds everything (levels `L0`-`L9`, issue codes `^[A-Z_]{1,40}$`, known outcomes and statuses, names
+  required and never holding `@`, at most 200 calls a level), so a bad report is a 400 and nothing is stored.
+- **Upsert** (`call_alert_chain_repo.go`, one transaction, under an advisory lock on target and ladder so two
+  processes reporting at once cannot both leave a chain running): only a `running` row takes an update, and only from
+  a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain.
+  **Call outcomes only move forward** (`writeChainRow`, `mergeChainOutcomes`; the stored row is read
+  `FOR UPDATE` and merged in Go): a call `called`, `posted` or `failed` in either report wins over
+  `scheduled` or `cancelled` in the other (matched by level, attempt, time and name, and among calls
+  alike in all four, two people with one display name, by their order in the level), in both
+  directions, so a running report never undoes one and an ended or newer row still takes one. That
+  is how a call that went out while the chain was being stopped (its end froze it as cancelled) is
+  shown called, whichever report arrives first. Nothing else about an ended row changes. Then
+  any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start). A
+  report under the seconds id (an older sender) is stored under the millisecond id
+  (`millisecondChainID`, from `started_on`), and a row stored under the seconds id before (same prefix,
+  same second, same `started_on`), running or ended, is renamed to the millisecond id, so the chain has
+  one row whichever form arrives first. When both ids are already stored (reported before that), the
+  seconds row is folded in before it is deleted (`foldLegacyChainRow`): it replaces a running
+  millisecond row when it ended or was reported later, an ended millisecond row keeps its end, and no
+  call outcome is lost either way.
+- `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
+  `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
+  CRE rota admin or the Americas Team Lead, an incident's for an SRE rota admin, both for the portal
+  admin and the heads; anyone else 403.
+- Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
+- Tests: `call_alert_chain_service_test.go`; the merge in `call_alert_chain_outcome_test.go`; the lock in
+  `call_alert_chain_repo_integration_test.go`, late outcomes and the fold in
+  `call_alert_chain_outcome_integration_test.go` (real Postgres).
 
 ## Service request events (`sr.*`)
 
@@ -857,6 +949,13 @@ Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE
 - **Internal only.** It is returned as `isAiUseEnabled` on `GET /accounts/{id}` (an internal-only route, so internal staff and internal service clients) and as `account.isAiUseEnabled` on `GET /projects/{id}`, the project one only for internal staff on an internal portal (`scope.Unrestricted && !scope.ViaCustomerPortal`, like the onboarding price), so the customer portal's backend never receives it and its DTOs do not carry it. Both are read by their own query, so a database that has not applied the migration still serves the account and the project: only a missing column (SQLSTATE `42703`) leaves the field out; any other failure on the account read is an error, so a stored `false` never reads as enabled. It is on no search or other customer-facing shape.
 - **Changed through the existing `PATCH /accounts/{id}`** (`isAiUseEnabled`, alone or with the team fields). A request that carries it is admitted only for the CSM portal backend's client id acting for a signed-in person (`WithAIToolUsageAdmin`, the same split as who may de-escalate: its `PermAdmin` route gate is the one admin check); any other caller gets a 403. A request with only team fields keeps the old rule (any internal caller), and its SQL never names the new column, so team edits work on a database that has not applied the migration yet.
 - **Salesforce never writes it** (`TestUpdateAccountFromSalesforceQuery_ColumnSet` pins that).
+
+## Internal accounts and projects (no Salesforce record)
+
+`POST /accounts` and `POST /accounts/{id}/projects` (CSM portal backend acting for a person only, `requireCSMPortalAdminCaller`) create an account and an `Internal App Support` project (with its `Production` `PRIMARY_PRODUCTION` deployment, written in the same statement) that exist only here. Products of the new `INTERNAL_APP` class (`product_category_enum`, migration 0327) have no product versions. Their `sf_id` starts with `domain.InternalSfIDPrefix` (`CSM_INTERNAL-`), which is the one marker for "no Salesforce record"; the account number starts with `ACCT`; `created_by` is the caller's email. A project can only be added under an account with that prefix.
+
+- **Who can be added:** `Invite` on such a project (`inviteInternalUser`, `InternalMembershipRepository`) accepts only an existing, active user whose `user_type` is `INTERNAL`; anyone else is a 400. The person already has a portal identity, so the contact is stored `REGISTERED`, nothing goes to Salesforce and no `project_contact.invited` is published. Only `account_contact` (no `sf_id`, the table needs one) and `project_contact` (+ groups) are written; the user and its roles are never touched.
+- **Not covered yet:** update roles, deactivate, resend still expect Salesforce ids, so on these projects they answer the usual "can't be updated right now" 409. The invitation dry run answers `INVALID` locally without calling Salesforce, and `isCsIntegrationUser: true` on an invite is a 400. A project key clash is a 409 only for the `project_key_key` constraint; account `name` and project `name` limits count characters (VARCHAR(255)).
 
 ## Salesforce Account ingest
 
@@ -2448,7 +2547,7 @@ already there (role change, deactivate, re-invite, resend) also needs that
 membership's `project_contact.sf_id` and its contact's Salesforce id. If any
 is NULL or blank, `requireSalesforceLinks` (resend: an inline check) refuses
 the call with a **409** carrying a generic, per-operation message ("This
-contact can't be updated right now. Please contact WSO2 support.") **before any
+contact can't be updated right now. Please contact Choreo Labs support.") **before any
 Salesforce call**, and logs the operation, the project and membership ids and
 which ids were missing. The alternative was worse on every path: a NULL
 `project.sf_id` failed the target read with a raw driver error (bare 500); a
@@ -4670,11 +4769,12 @@ changed.
   membership immediately before each `case.*` email goes out, for
   everything except case creation.** `validateWatchListProjectMembership`
   only ever ran once, when a watcher was first added — someone who later
-  left the project (deactivated, or never finished registering) kept being
-  emailed indefinitely, since nothing re-checked. `filterActiveWatchListUsers`/
-  `isActiveProjectWatcher` (`case_service.go`) re-run that same two-part
-  check (INTERNAL staff, or a REGISTERED `project_contact` on the case's
-  project) against `cv.WatchList`/`before.WatchList` right before each of
+  left the project (deactivated) kept being emailed indefinitely, since
+  nothing re-checked. `filterActiveWatchListUsers`/
+  `isActiveProjectWatcher` (`case_service.go`) re-run a two-part check
+  (INTERNAL staff, or a REGISTERED, INVITED or RE-INVITED `project_contact`
+  on the case's project: an invited contact keeps getting the emails, while
+  adding a watcher still needs a REGISTERED one) against `cv.WatchList`/`before.WatchList` right before each of
   `publishCommentAddedEvent`/`publishStatusChangedEvent`/
   `publishSeverityChangedEvent`/`publishCaseAssigned`'s own Postgres-path
   call sites, silently dropping (logged at INFO, not an error) anyone no
@@ -4682,7 +4782,10 @@ changed.
   requested in the same `CreateCase` call couldn't possibly have gone stale
   within that same request. A repository error while checking a
   given watcher keeps that watcher rather than risk silently dropping a
-  real recipient over a transient failure.
+  real recipient over a transient failure. A rejected new watcher's 400
+  (`watcherRejectionMessage`) mentions "(and internal users)" except for a
+  customer-portal caller (`scope.ViaCustomerPortal`) or an unresolvable scope,
+  who are told only that registered contacts can be added.
 - **Account contacts** (`account_contact`, migration 0026) and **project
   contacts** (`project_contact` + `project_contact_group`/`project_group`/
   `project_group_role`/`project_role`, migrations 000022-000025): new
@@ -5585,12 +5688,12 @@ GitHub sync's `SetState` (refuses to leave a customer state).
   the `Devops Approval` fallback), the CAB group and the Review pool. The
   same test is applied again at decision time (`approverDecisionBlock`, also what
   drives `canDecide`): a non-internal user holding an internal-stage row is
-  refused with a 403 (`only active internal (WSO2) users can approve or reject
+  refused with a 403 (`only active internal (Choreo Labs) users can approve or reject
   the <stage> stage ...`) and gets `canDecide=false`. The customer stages
   (below) are the exception: their approvers are the project's registered
   customer contacts, external by nature. An internal stage whose group has
   members but no eligible internal one is a 400 that says so (`... has no active
-  internal (WSO2) members to provision as <stage> approvers: external/customer
+  internal (Choreo Labs) members to provision as <stage> approvers: external/customer
   users and inactive users cannot approve an internal stage`).
 * **Approver pools.**
   * *Peer Approval* — Normal only. **Every active internal member of the change's
@@ -5929,7 +6032,7 @@ assigned team of the Review stage yields nobody, it now ends with counts of that
 members and why none counted -- by `user_type` (`NOT_AVAILABLE`, `EXTERNAL`, `SYSTEM`, none),
 inactive, no user record, the creator -- never names
 (`describeExcludedMembers`/`noInternalMembersError`), e.g. `the "CAB Approval" group has no
-active internal (WSO2) members to provision as CAB Approval approvers: external/customer users
+active internal (Choreo Labs) members to provision as CAB Approval approvers: external/customer users
 and inactive users cannot approve an internal stage (the "CAB Approval" group: 14 members, none
 eligible: 9 user_type NOT_AVAILABLE, 3 inactive, 1 external, 1 creator)`. The peer pool lists
 each group it tried (the assigned group, then `Devops Approval`).
@@ -6945,7 +7048,7 @@ The stored time stays as it was: the Re-schedule changes the planned window only
   change request`; 409 `the customer's proposed time changed after you opened this change request (it is now <RFC 3339>);
   read it again before responding`; 409 `the planned implementation time of this change request changed after you opened
   it (it is now <start> to <end>); read it again before responding`; 409 `nobody is recorded as having proposed this time
-  (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose
+  (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose
   a different time" to ask the customer to approve a time` (**`errorCode: change_request_proposer_not_recorded`**: no
   staff action stands in for the customer's consent, so a time that no registered contact of the project is recorded as
   having proposed is never accepted; see **Who proposed it**); 400 `change request is on hold; take it off hold
@@ -7233,8 +7336,8 @@ decision route on their own `REQUESTED` row, like anyone.
   plannedEndOn must be <RFC 3339>, or be left out`: the portal's dialog sends the derived end so a
   server that still takes a whole window keeps working); the start is not the planned start (400
   `plannedStartOn is the planned start already: propose a different start`), nor the standing
-  proposal (400 `that time is already proposed and is waiting for WSO2's response`) nor one WSO2
-  already declined (400 `WSO2 asked for a different time than that one: propose another start`).
+  proposal (400 `that time is already proposed and is waiting for Choreo Labs' response`) nor one WSO2
+  already declined (400 `Choreo Labs asked for a different time than that one: propose another start`).
   Then ONE write: `customer_updated_on = start`, the answer cleared. The change stays in
   Customer Approval; the planned window, every stage and approver row and the state are untouched.
 * **The planned window is parsed here, not by Postgres** (`change_request_window.go`,
@@ -8961,6 +9064,13 @@ is an empty one and lists everything.
 - A `CASE` (`it_service_repo.go`) expression ahead of `created_on DESC`.
   Its four bound parameters (the query, then the prefix, word-prefix and hyphen-prefix patterns) go after the filter's and only into the data query; the
   count query binds none of them (Postgres rejects an unreferenced parameter).
+**`filters.ids` (resolve ids to names).** `POST /services/search` also accepts
+`filters.ids`, an array of service UUIDs (max 200, `validateUUIDs` + a
+`ValidationError` over the cap), so the CSM portal can turn a service id restored from a
+URL back into a name. It is ANDed with `searchQuery`; absent or `[]` means no id filter
+(same convention as `SearchDeploymentsRequest.IDs`); unknown ids are ignored. SQL is
+`s.id = ANY($n::uuid[])`.
+
 Tests: `it_service_repo_integration_test.go` (real Postgres in a
 private schema; `IT_SERVICE_TEST_DSN`, skipped without it).
 
@@ -9137,6 +9247,8 @@ list, so its `"state"` filter takes the `incident_task_state_enum` label strings
 (case-insensitive) directly.
 
 **Incident `productName` is applied, by the incident's service name.** An incident has no product of its own, so the filter matches `inc.service_id` against the `service` rows whose name (trimmed, case-insensitive) is one of the values, as a union; an incident with no service never matches. It was once accepted and ignored, which made the Product filter on the incidents list return every incident. Incident `assignmentGroupId` is applied too (`wi.assignment_group_id`).
+
+**The incident search result carries `service`** (`SearchIncidentView.Service`, from `LEFT JOIN service ssv ON ssv.id = inc.service_id` in `incidentSearchGroupJoin`, selected last in `incidentSelectColumns`). It was only on the detail view, so the CSM list had no Service column and nothing to export. An incident with no service reads `null`; the count query does not join `service`, so it is unaffected.
 
 **Filters with no backing column are accepted, validated, and silently not
 applied** (never rejected outright) -- matching `changeRequestWhereClause`'s
@@ -11328,6 +11440,24 @@ names; every other type is unaffected, and a project type with no entry for
 the request's own type ("N/A" in the matrix, an empty/nil slice) stays
 unrestricted exactly as before this check existed.
 
+**Staff-only items are exempt.** When CSM-portal staff raise a service
+request from a `csm_only` catalog item (migration 0311), this check is skipped
+(`isStaffOnlyItemRaisedByStaff`, `case_csm_only.go`): they raise it on a
+customer's behalf, so the categories a customer may raise against don't apply
+(the Component Log Request for a CDP customer's `cl` product, which no project
+type allows). Any other caller isn't looked up and gets this check exactly as
+before. For staff, the catalog then offers every other item only where the
+project's own type allows a service request on the product
+(`availableCatalogItemsCTE`, `catalog_repo.go`), so opening a project or
+product for a staff-only item never offers an item that would be refused;
+customers' catalog is unchanged. A `csm_only` item also matches a routing
+rule's `product_unit` only on a known, equal unit. The cloud products have no
+unit recorded, so it is taken from their product line ("WSO2 Developer
+Platform" is CHOREO, Bijira and Devant are BIJIRA and DEVANT; Asgardeo stays
+unknown): the Component Log Request's CL + CHOREO/BIJIRA/DEVANT rules (0313 for CHOREO;
+CL + BIJIRA and CL + DEVANT are rows inserted directly in each environment's database, not
+by a migration) put it on CDP Choreo, Bijira and Devant, not Asgardeo.
+
 **Fail-closed on an uncategorized deployed product, by deliberate product
 decision — the opposite of `SearchDeployedProducts`' own read-side
 posture.** A deployed product with no `product_category` set (the majority
@@ -11669,20 +11799,21 @@ All shared types live in `internal/domain/entity.go`. Conventions:
 Migrations live in `migrations/` as plain SQL files, numbered `NNNN_<description>.sql` (4-digit, single file, no separate `.up`/`.down`) — matching `operations/csm-sync-service`'s own convention exactly, since that service and this one migrate against the same shared Postgres database. This replaces the older `000NNN_<description>.up.sql`/`.down.sql` convention (6-digit, up/down pairs) this file used to document; every migration under the old convention was renumbered/consolidated into the new one, not left running side by side with it.
 
 - **Each file is a complete, forward-only migration** — there is no scripted rollback. A change that needs undoing is a new forward migration, not a `.down.sql`. `IF NOT EXISTS`/`IF EXISTS` guards (already this repo's convention) make every file safe to re-run.
-- **A migration file itself carries no tracking statement.** `make migrate` (Makefile) creates `csm_migration_applied_migration` (`filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()`) if absent, then for each `migrations/*.sql` file, in the three-phase order below: skips it if its name is already in that table, otherwise applies it (`psql -f`) and only then records it with a separate `INSERT INTO csm_migration_applied_migration (filename) VALUES (...)` — this exactly mirrors `operations/csm-sync-service`'s own `make migrate` loop, since both services must track migrations against the same shared database the same way. `scripts/generate_schema_bootstrap.sh` (a combined-file generator for a from-scratch DB, also ported from that service, supporting `--since`/`--from`/`--to` for a delta) is the one thing that *does* append the tracking insert per migration — necessary there because a single concatenated file has no per-statement loop to do it externally. It writes **two** files, not one — see "The RLS migration track" below — a schema file and an RLS file, with the schema file's own header saying to run it first.
-- **File order is NOT a plain alphabetical glob — three phases, always in this order:**
+- **A migration file itself carries no tracking statement.** `make migrate` (Makefile) creates `csm_migration_applied_migration` (`filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()`) if absent, then for each `migrations/*.sql` file, in the two-phase order below: skips it if its name is already in that table, otherwise applies it (`psql -f`) and only then records it with a separate `INSERT INTO csm_migration_applied_migration (filename) VALUES (...)` — this exactly mirrors `operations/csm-sync-service`'s own `make migrate` loop, since both services must track migrations against the same shared database the same way. `scripts/generate_schema_bootstrap.sh` (a combined-file generator for a from-scratch DB, also ported from that service, supporting `--since`/`--from`/`--to` for a delta) is the one thing that *does* append the tracking insert per migration — necessary there because a single concatenated file has no per-statement loop to do it externally. It writes **two** files, not one — see "The RLS migration track" below — a schema file and an RLS file, with the schema file's own header saying to run it first.
+- **File order is NOT a plain alphabetical glob — two phases, always in this order:**
   1. Every 4-digit `NNNN_*.sql` file (the convention above), ascending.
   2. Every 6-digit `1NNNNN_*.sql` file numbered `100000` or above — the dedicated RLS migration track, see below.
-  3. The legacy 6-digit `0NNNNN_*.up.sql` stragglers numbered below `100000` (`000020`–`000105`: old-style KB tables, `cloud_status_events`, `outage_communications` — predate the `NNNN_*.sql` convention and were never renumbered into it). `*.down.sql` files are rollbacks and are never applied by anything in this repo.
 
-  A plain `migrations/*.sql` glob sorts every 6-digit file in the `000020`–`000105` range *before* `0001` (leading zeros: `"000020..."` < `"0001..."` as strings) — this is what `make migrate` and `scripts/generate_schema_bootstrap.sh` both actually did for a long time, and it is a real, not theoretical, failure mode: on a from-scratch database the dependencies these files need don't exist yet (e.g. `000087` triggers on `outage`, created by `0083`), and on a database that already has them applied by hand with no tracking row, the whole run stops dead on the first one with no way to reach anything after it — which is exactly how `000085_announcement_visibility_rls.up.sql` (now `100001_announcement_visibility_rls.sql`) was discovered blocking a real deploy. Both tools now build their file list as three separate sorted globs concatenated in the order above, and must stay in agreement with each other — `scripts/csm-compose/migrate-and-seed.sh`'s own `apply_pending_migrations` independently arrived at the identical phase-1-then-phase-3 shape (it has no RLS track of its own) for the same reason; read its comment for the historical reasoning this repo's own tools now also follow.
+  Both tools build their file list as two separate sorted globs concatenated in this order, and must stay in agreement with each other. The last legacy 6-digit `0NNNNN_*.up.sql` stragglers (`000020`–`000027` KB tables, `000086`/`000087` `cloud_status_events`, `000105` `outage_communications`) were renamed to `0326`–`0336` in their original relative order and their `.down.sql` files deleted; a database that recorded the old names needs `csm_migration_applied_migration.filename` rewritten to the new names *before* the renamed files are deployed, or `make migrate` runs them again. Nothing in `migrations/` uses the 6-digit `0NNNNN` form any more.
+
+  History: a plain `migrations/*.sql` glob sorts every 6-digit file in the `000020`–`000105` range *before* `0001` (leading zeros: `"000020..."` < `"0001..."` as strings) — this is what `make migrate` and `scripts/generate_schema_bootstrap.sh` both actually did for a long time, and it is a real, not theoretical, failure mode: on a from-scratch database the dependencies these files need don't exist yet (e.g. `000087` triggers on `outage`, created by `0083`), and on a database that already has them applied by hand with no tracking row, the whole run stops dead on the first one with no way to reach anything after it — which is exactly how `000085_announcement_visibility_rls.up.sql` (now `100001_announcement_visibility_rls.sql`) was discovered blocking a real deploy. That is why those files ran in a separate last phase until they were renamed. `scripts/csm-compose/migrate-and-seed.sh`'s own `apply_pending_migrations` applies phase 1 only (it has no RLS track of its own).
 - **The RLS migration track (`migrations/1NNNNN_*.sql`, starting at `100001`)** is every migration that defines or supports an RLS policy: `CREATE POLICY` / `ALTER POLICY` / `ENABLE|FORCE ROW LEVEL SECURITY`, plus the `is_project_member()`-family helper functions that exist only to serve those policies. It is a **deliberately separate number space from the 4-digit schema sequence**, not a continuation of it — picking the next free 4-digit number for a new RLS migration is wrong; the next RLS migration is `100024` (increment from the current highest `1NNNNN` file), regardless of what the 4-digit sequence is up to. This exists because an RLS migration almost always needs its protected table to already exist, which the three-phase order above guarantees (phase 2 always runs after every phase-1 file) with no interleaving — but it is still the author's job to confirm a NEW RLS migration's own dependencies (the table it protects, any function it calls) are satisfied by "every current 4-digit file has already run," same as any migration depends on what came before it.
 
-  Moved into this track, in one pass (`scripts/renumber_rls_migrations.sh`, a one-shot script, not meant to run again): `100001`–`100023` — everything that used to be `000085`/`0141`–`0154`/`0175`–`0178`/`0190` (both of them)/`0191_comment_work_notes_internal_only.sql`/`0205`. Every cross-reference comment between these files (`"migration 0147"`, `"0141's own"`, `"see 0175"`, ...) was updated to the new number at the same time — grepped and rewritten by hand, not a blind find-and-replace, since a bare 4-digit number can coincidentally appear in unrelated prose. `100024_change_request_project_links_rls.sql` was added in a second, follow-up pass (by hand, not the script): `0191_change_request_project_links.sql` originally created `change_request_deployment`/`change_request_environment`/`change_request_deployed_product` *and* enabled/policed them in the same file — the one genuinely mixed schema+RLS migration in this codebase, and the one file the renumbering script's own comment explicitly left alone. Once it was clear every other RLS statement lived in this track, the RLS half (the three `ENABLE`/`FORCE ROW LEVEL SECURITY` pairs and their nine policies) was cut from `0191` and moved to `100024`, leaving `0191` schema-only. This is safe precisely because `CREATE POLICY` has no dependency on another policy on the same table, or on `ENABLE`/`FORCE ROW LEVEL SECURITY` having already run against it — `100024` runs after `100023` (`change_request_deployment`'s own extra `UPDATE` policy, added separately), and that ordering has no effect on the end state. **Still left out, for a different reason:** the `000020`–`000105` legacy cluster above, which is not RLS at all and — for the `000020`–`000027` KB sub-range specifically — references tables (`products`, `users`, `cases`, plural) that have never existed in this schema, so renumbering it needs its own dependency audit against real database state, not a rename.
+  Moved into this track, in one pass (`scripts/renumber_rls_migrations.sh`, a one-shot script, not meant to run again): `100001`–`100023` — everything that used to be `000085`/`0141`–`0154`/`0175`–`0178`/`0190` (both of them)/`0191_comment_work_notes_internal_only.sql`/`0205`. Every cross-reference comment between these files (`"migration 0147"`, `"0141's own"`, `"see 0175"`, ...) was updated to the new number at the same time — grepped and rewritten by hand, not a blind find-and-replace, since a bare 4-digit number can coincidentally appear in unrelated prose. `100024_change_request_project_links_rls.sql` was added in a second, follow-up pass (by hand, not the script): `0191_change_request_project_links.sql` originally created `change_request_deployment`/`change_request_environment`/`change_request_deployed_product` *and* enabled/policed them in the same file — the one genuinely mixed schema+RLS migration in this codebase, and the one file the renumbering script's own comment explicitly left alone. Once it was clear every other RLS statement lived in this track, the RLS half (the three `ENABLE`/`FORCE ROW LEVEL SECURITY` pairs and their nine policies) was cut from `0191` and moved to `100024`, leaving `0191` schema-only. This is safe precisely because `CREATE POLICY` has no dependency on another policy on the same table, or on `ENABLE`/`FORCE ROW LEVEL SECURITY` having already run against it — `100024` runs after `100023` (`change_request_deployment`'s own extra `UPDATE` policy, added separately), and that ordering has no effect on the end state. **Still left out, for a different reason:** the `000020`–`000105` legacy cluster above, which is not RLS at all; it now lives in the 4-digit track as `0326`–`0336`.
 
   Every migration in this track is idempotent by construction: `DROP POLICY IF EXISTS` immediately before each `CREATE POLICY` (Postgres has no `CREATE POLICY IF NOT EXISTS` — this is the only way), `ALTER POLICY` (idempotent on its own, replaces the expression in place), or an introspection-driven `DO` block that only acts on whatever is actually still unfixed. This is what makes the rename itself safe: whether or not a given policy's effect was already live in production under the old filename (most were, applied by hand historically — see `scripts/record_manually_applied_rls_migrations.sql`'s own doc comment), re-applying it once more under the new, previously-untracked name is a harmless no-op, never a hard failure.
 
-  `make migrate` also writes two `dist/` review bundles on every run — `dist/rls_migrations_<timestamp>.sql` (phase 2 only) and `dist/schema_migrations_<timestamp>.sql` (phases 1 and 3) — of whatever that run *actually applied*, not the full history, so a deploy has a standalone artifact of exactly what security-policy SQL shipped, separate from everything else. `scripts/generate_schema_bootstrap.sh` mirrors this with its own two output files, `schema_bootstrap_<timestamp>.sql` and `rls_bootstrap_<timestamp>.sql`, for the full-history case — the schema file's own header says to run it first. Both tools skip writing a bundle/file entirely when a run or range has nothing for that bucket, rather than producing an empty one.
+  `make migrate` also writes two `dist/` review bundles on every run — `dist/rls_migrations_<timestamp>.sql` (phase 2 only) and `dist/schema_migrations_<timestamp>.sql` (phase 1) — of whatever that run *actually applied*, not the full history, so a deploy has a standalone artifact of exactly what security-policy SQL shipped, separate from everything else. `scripts/generate_schema_bootstrap.sh` mirrors this with its own two output files, `schema_bootstrap_<timestamp>.sql` and `rls_bootstrap_<timestamp>.sql`, for the full-history case — the schema file's own header says to run it first. Both tools skip writing a bundle/file entirely when a run or range has nothing for that bucket, rather than producing an empty one.
 - **Numbers `0001`–`0102` are a byte-for-byte, contiguous mirror of `operations/csm-sync-service`'s own `migrations/0001`–`0102`**, including its control-plane tables (`migration_job`/`migration_run`/`sync_checkpoint`/`schema_version`, renamed to the `csm_migration_` prefix at `0091`) — entity-service's own Go code never queries those tables, but the file is kept here anyway so `make migrate` produces the *identical* resulting schema whichever repo it's run from, not just an overlapping subset. A handful of these (e.g. `0025`/`0033`/`0098`) are no-ops against this repo's own already-correct `CREATE TABLE` statements (guarded by `IF EXISTS`/`IF NOT EXISTS`/an already-true condition) — kept anyway, for the same reason. Beyond `0102`, this repo has its own entity-specific migrations that only exist on this side (`0103`+ covers GitHub integration, announcement requests, onboarding steps, the Team Schedule tables, and more — none of it sync-service's concern) — **but a shared-table migration from sync-service is still pulled in verbatim under its own real filename whenever one lands, even at a number this repo has already used for something else of its own.** `0090_outage_affected_ci_table.sql` and `0103`–`0108` (`product_name_unit_unique`, `project_add_onboarding_owner`, `product_version_deployment_profile_unique`, `incident_category_add_missing_values`, `incident_resolution_code_add_resolved_by_caller`, `case_cause_add_user_mistake`) are exactly this: sync-service migrations mirrored in unchanged, coexisting at the same leading number as this repo's own unrelated files there — normal per "Duplicate migration numbers are normal here" in the top-level `cs-tools/CLAUDE.md`, since the tracking key is the full basename. **Never rename a mirrored file to avoid the collision or to fit this repo's own sequence** — the filename is what `csm_migration_applied_migration` tracks it by, so a rename makes `make migrate` treat an already-applied sync-service migration as brand new and re-run it from scratch against a database where the real, differently-named version already ran.
 - **Mirroring a file means copying its SQL, never its license header.** `operations/csm-sync-service` is a proprietary repo and every file there opens with WSO2's proprietary "All Rights Reserved" copyright block; this repo is the open-source mirror (`fork-repos/OpenSource/cs-tools`) and every file here — no exception, migrations included — opens with the Apache 2.0 header instead (see any existing migration for the exact text). A plain `cp` of a new file from sync-service carries the wrong header over; this was missed across ~30 files in one pass before being caught and fixed in bulk (`592fcb844`). When adding a migration that's missing here entirely, replace the copyright block (everything up to the first blank line) with this repo's own Apache header before saving it — never copy the file as-is. A sync-service file with no header at all (some genuinely have none) still gets the Apache header added, matching every other file in this directory.
 - **Whenever a new migration touches a shared table (not something entity-service-only), check `operations/csm-sync-service/migrations/` directly for the next real number before picking one here** — its migrations are the authoritative record of what actually runs against the shared database, and it has continued past whatever this file's own highest number was at any given time. Picking a number here that sync-service has already used for something else creates two same-numbered-but-different migrations across the two repos; `make migrate` from either repo would then apply both under different filenames with no conflict *detected*, silently leaving whichever repo didn't get involved missing the other's columns/tables. When sync-service adds a migration for a table entity-service also cares about (or its own control-plane numbering advances), mirror the file here at the same number, the same way `0101`/`0102` (`account_support_fields`/`work_item_feedback_table`) were pulled in.
@@ -11858,3 +11989,41 @@ of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, 
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
 clause is untouched.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
+
+## Component Log Request log collection (`POST` / `DELETE /cases/{id}/log-collection`)
+
+The CSM portal backend calls `POST` right after a Component Log Request (a service request
+from that catalog item) is created, and `DELETE` when one it started is closed.
+`LogCollectionService` (`internal/service/log_collection_service.go`) sends a GitHub
+repository dispatch to `LOG_COLLECTION_REPO`: `request_logs` with the form answers, or
+`purge_case` with the case id. The workflows there collect the logs, post the result on the
+case as a work note, and delete the logs a grace period after the close.
+
+The caller chooses nothing but the case and the answers:
+
+- **Repository and event type** come from config and the route. The router has no fallback
+  token: only a `GITHUB_REPO_TOKENS` entry for `LOG_COLLECTION_REPO` (or its owner) may send
+  them, and `Config.Validate` refuses to start without one.
+- **Requester** (`requested_by`, shown on the SRE team's Chat alert) is the signed-in user
+  from the token, never the body. The body refuses unknown fields.
+- **Caller**: internal, the CSM portal backend's client id, and a signed-in person, as
+  `PortalBannerService` checks. The catalog item is not stored on a service request, so the
+  backend's check at creation is the only one; other callers would bypass it.
+- **Case**: `POST` needs an open service request created in the last 10 minutes (the backend
+  retries for up to 2); `DELETE` needs the `component-log-request` tag the backend adds once
+  collection starts. Otherwise 409. A tag lookup that fails reads as no tag (see
+  `CaseView.Tags`), so that close's logs go at the end of the pipeline's retention instead.
+
+A failed dispatch is a 503, which the backend retries. Tests:
+`log_collection_service_test.go`, `log_collection_handler_test.go`, and
+`TestConfig_Validate_LogCollectionRepo`.
+
+## POST /users/search matches a pasted user id, and `searchQueryEmails`
+
+When `searchQuery` is UUID-shaped, `userRepo.SearchUsers` ORs `u.id = $n::uuid` into the
+username/email `ILIKE` group (the text is only bound as a uuid when `validate.IsUUID`
+says it is one, so a plain query can never fail the cast). `searchQueryEmails` adds
+`lower(u.email) = ANY(...)` to the same OR group, only inside a non-empty `searchQuery`.
+It exists because the Asgardeo ID is not stored here: the CSM backend resolves it through
+SCIM and sends the user's email. Test: `user_search_id_integration_test.go`
+(`CASE_STATS_TEST_DSN`).

@@ -1140,3 +1140,26 @@ func TestDispatcher_ReplyToOnlyOnOnboardingEmails(t *testing.T) {
 		t.Errorf("case email calls = %+v, want one send with no Reply-To", email.calls)
 	}
 }
+
+// TestDispatcher_Handle_ProjectContactInvited_ChangedAddressIsInvitedAgain: a
+// contact whose address changed is announced with the existing invited event
+// carrying the NEW address and a newer eventModifiedOn. The membership already
+// has a SUCCEEDED EMAIL step (for the old address), yet the identity is
+// provisioned for the new address and the invitation is sent.
+func TestDispatcher_Handle_ProjectContactInvited_ChangedAddressIsInvitedAgain(t *testing.T) {
+	identity, email := &mockIdentityProvisioner{existed: false}, &mockEmailSender{}
+	steps := &mockStepRecorder{emailAlreadySent: true, emailSentOn: "2026-09-18T06:37:07Z"}
+	d := newOnboardingDispatcher(identity, email, steps, true, true)
+
+	rec := eventbus.Record{Value: []byte(`{"type":"project_contact.invited","entityId":"` + invitedMembership + `","payload":{"membershipSfId":"` + invitedMembership + `","contactSfId":"003000000000001AAA","email":"jane.new@acme.com","givenName":"Jane","familyName":"Doe","projectName":"Acme Cloud","projectKey":"ACMECLOUD","roles":["Portal user"],"isIntegrationUser":false,"type":"OWN CONTACT","eventModifiedOn":"2026-12-10T10:00:00.123456Z"}}`)}
+	if err := d.Handle(context.Background(), rec); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	if len(identity.calls) != 1 || identity.calls[0].email != "jane.new@acme.com" {
+		t.Errorf("identity calls = %+v, want one for the new address", identity.calls)
+	}
+	if len(email.calls) != 1 || len(email.calls[0].to) != 1 || email.calls[0].to[0] != "jane.new@acme.com" {
+		t.Fatalf("emails = %+v, want one invitation to the new address", email.calls)
+	}
+	assertSteps(t, steps, "IDENTITY=SUCCEEDED", "EMAIL=SUCCEEDED")
+}

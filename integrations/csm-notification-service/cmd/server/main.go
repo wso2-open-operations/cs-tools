@@ -37,6 +37,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/flows"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/dispatch"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/escalation"
@@ -824,32 +825,35 @@ func main() {
 					slaEngine.SetTeamGroupEmails(groupEmails)
 					incidentLookups.groupEmailsLoaded()
 				}
+			}
 
-				// The SRE teams' incident SLA spaces: the same
-				// team.chat_webhook_url, keyed by team key (an incident's
-				// assignment group resolves to a key). Its own fetch, so the
-				// case spaces above are untouched by it. Only with incident
-				// SLA alerts on: off, nothing reads these spaces, so the
-				// request (and its 30 s budget on the initial load) is skipped.
-				if incidentSLAAlertsEnabled {
-					slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
-					byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
-					cancelSLASpaces()
-					if byKeyErr != nil {
-						slog.Error("slaengine: failed to refresh SRE team incident SLA chat spaces from entity-service; keeping the previous set", "err", byKeyErr)
-					} else {
-						googleChatClient.SetIncidentSLATeamSpaces(byKey)
-						incidentLookups.slaSpacesLoaded()
-					}
+			// team.chat_webhook_url keyed by team key, in its own fetch so
+			// the name-keyed spaces above are untouched by it. Two readers:
+			// the Americas audience's space (the team keyed
+			// chataudience.AmericasTeamKey, so a rename of that team cannot
+			// break it), and, with incident SLA alerts on, the SRE teams'
+			// incident SLA spaces (an incident's assignment group resolves
+			// to a key). A failure keeps the previous set of both.
+			slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
+			byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
+			cancelSLASpaces()
+			if byKeyErr != nil {
+				slog.Error("notifications: failed to refresh team chat webhooks by key from entity-service (Americas space, SRE incident SLA spaces); keeping the previous set", "err", byKeyErr)
+			} else {
+				googleChatClient.SetAmericasTeamSpace(byKey[chataudience.AmericasTeamKey])
+				if slaEngine != nil && incidentSLAAlertsEnabled {
+					googleChatClient.SetIncidentSLATeamSpaces(byKey)
+					incidentLookups.slaSpacesLoaded()
 				}
 			}
 
-			// The startup retry loop below only cares about the webhook
-			// fetch's own success (same contract as before this change) --
-			// team-routed Chat is the one dependency that gates it; a
-			// group-email hiccup is logged above and simply retried on the
-			// next ordinary ticker interval, same as any other refresh here.
-			return webhooksErr
+			// The startup retry loop below gates on the two Chat-space
+			// fetches (by name, and by key for the Americas space): either
+			// failing leaves some team-routed card with no space, which is
+			// dropped and never retried. A group-email hiccup is logged above
+			// and simply retried on the next ordinary ticker interval, same
+			// as any other refresh here.
+			return errors.Join(webhooksErr, byKeyErr)
 		}
 		// Retry the initial fetch, with backoff, before consumers start --
 		// not just one attempt. googlechat.go's own sendCardToAudience
@@ -960,7 +964,7 @@ func main() {
 				Scopes:       splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
 			})
 			mailPaging = mailpaging.NewEngine(mailCfg, mailpaging.NewRedisStore(redisClient), phones, twilioClient, callSendingEnabled)
-			dispatcher = dispatcher.WithMailAlertPaging(mailPaging)
+			dispatcher = dispatcher.WithMailAlertPaging(mailPaging).WithMailRuleStops(mailPaging)
 			go mailPaging.RunTicker(ctx, envDuration("MAIL_ESCALATION_TICK_INTERVAL", 5*time.Second))
 			slog.Info("mail alert paging is enabled", "rules", len(mailCfg.Rules), "sending", callSendingEnabled)
 		}
@@ -997,8 +1001,11 @@ func main() {
 			// spaces); the case check stops the calls on a closed or solved case.
 			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled).
 				WithChat(googleChatClient, linkResolver.CSMLink).
-				WithCaseState(smeEntity)
-			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager)
+				WithCaseState(smeEntity).
+				WithStopLink(func(id string) string {
+					return paging.PortalLinks{CSMBaseURL: csmPortalBaseURL}.StopLink(events.StopTargetGitIssue, id)
+				})
+			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager).WithGitIssueStops(gitIssuePager)
 			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
 			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",
 				"sending", callSendingEnabled)
@@ -1320,6 +1327,14 @@ func main() {
 				{paging.LadderSRE, "escalation-sre", sreCfg, sreRunning,
 					envOrDefault("INCIDENT_ESCALATION_SRE_CONSUMER_GROUP", "csm-notification-service-escalation-sre")},
 			}
+			// The portal's Call alerts tab: every case and incident chain change
+			// is reported to entity-service, from one goroutine shared by both
+			// ladders. Needs the entity-service client the notes use.
+			var chainReporter *paging.ChainReporter
+			if escalationNotes != nil {
+				chainReporter = paging.NewChainReporter(escalationNotes)
+				go chainReporter.Run(ctx)
+			}
 			for _, l := range ladders {
 				if !l.running {
 					slog.Warn("incident call escalation ladder is disabled by configuration", "ladder", l.name)
@@ -1375,6 +1390,9 @@ func main() {
 					},
 				)
 				escalationEngine.WithCallOutcomeWatcher(callOutcomes)
+				if chainReporter != nil {
+					escalationEngine.WithChainReporter(chainReporter)
+				}
 
 				if l.kind == paging.LadderSRE && escalationCfg.SME.Enabled {
 					// The SME page runs on the dispatcher's sre-events

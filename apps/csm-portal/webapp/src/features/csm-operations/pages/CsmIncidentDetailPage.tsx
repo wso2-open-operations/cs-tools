@@ -15,6 +15,9 @@
 // under the License.
 
 import { sendCommentWithAttachments } from "@features/csm-cases/utils/sendCommentWithAttachments";
+import CallAlertsTab from "@features/csm-operations/components/CallAlertsTab";
+import CallAlertsPermissionError from "@features/csm-operations/components/CallAlertsPermissionError";
+import { useCallAlertStopPermission } from "@features/csm-operations/api/useCallAlertStops";
 import { Box, Button, Card, Chip, Skeleton, Tab, Tabs, Tooltip, Typography } from "@wso2/oxygen-ui";
 import {
   Activity,
@@ -27,6 +30,7 @@ import {
   Link as LinkIcon,
   Megaphone,
   MessageSquarePlus,
+  BellRing,
   Paperclip,
   Pencil,
   UserCog,
@@ -54,6 +58,11 @@ import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { useRecordRecentView } from "@features/csm-recent/hooks/useRecentViews";
 import { useGetIncident } from "@features/csm-operations/api/useGetIncident";
 import { usePatchIncident } from "@features/csm-operations/api/usePatchIncident";
+import { fetchOpenIncidentOutages } from "@features/csm-operations/api/fetchOpenIncidentOutages";
+import CloseIncidentOutagesDialog, {
+  type IncidentOutageClose,
+} from "@features/csm-operations/components/CloseIncidentOutagesDialog";
+import { useBackendApi } from "@api/backend/client";
 import {
   useGetCsmIncidentComments,
   usePostCsmIncidentComment,
@@ -82,6 +91,7 @@ import {
   incidentPriorityLabel,
   incidentStateColor,
   incidentStateLabel,
+  isIncidentOver,
   isIncidentTerminal,
 } from "@features/csm-operations/utils/incidents";
 import CaseActivitiesFeed from "@features/csm-cases/components/CaseActivitiesFeed";
@@ -108,6 +118,7 @@ import type {
   BeIncidentHandoffResult,
   BeIncidentResolutionCode,
   BeIncidentState,
+  BeOutage,
   BeUpdateIncidentPayload,
 } from "@api/backend/types";
 import { useNavTransition } from "@hooks/useNavTransition";
@@ -170,6 +181,8 @@ function IncidentDescription({ text }: { text: string }): JSX.Element {
     />
   );
 }
+
+type PatchOptions = Parameters<ReturnType<typeof usePatchIncident>["mutate"]>[1];
 
 /**
  * What to show when a write to this incident fails: the backend's own words for
@@ -243,7 +256,8 @@ type IncidentTabId =
   | "related"
   | "sla"
   | "watchers"
-  | "attachments";
+  | "attachments"
+  | "call-alerts";
 
 const TAB_DEFS: Array<{ id: IncidentTabId; label: string; icon: JSX.Element }> = [
   { id: "activities", label: "Activities", icon: <Activity size={16} /> },
@@ -252,6 +266,9 @@ const TAB_DEFS: Array<{ id: IncidentTabId; label: string; icon: JSX.Element }> =
   { id: "sla", label: "SLA", icon: <Clock size={16} /> },
   { id: "watchers", label: "Watchers", icon: <Eye size={16} /> },
   { id: "attachments", label: "Attachments", icon: <Paperclip size={16} /> },
+  // Shown only to the people who may stop calls (`canStop`), the same people
+  // the backend lets read the call chains.
+  { id: "call-alerts", label: "Call alerts", icon: <BellRing size={16} /> },
 ];
 const INCIDENT_TAB_IDS: readonly IncidentTabId[] = TAB_DEFS.map((t) => t.id);
 
@@ -328,6 +345,17 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     INCIDENT_TAB_IDS,
     "activities",
   );
+  // The Call alerts tab is for the people who may stop calls. While the answer
+  // loads a `?tab=call-alerts` link selects nothing; once it is "no"
+  // the page falls back to Activities.
+  const callAlertPermission = useCallAlertStopPermission("incident");
+  const canSeeCallAlerts = callAlertPermission.data === true;
+  // A failed check (after its retries) is not a "no": the tab stays, with a retry.
+  const callAlertsCheckFailed = callAlertPermission.isError;
+  const callAlertsRefused = !callAlertsCheckFailed && callAlertPermission.isSuccess && !canSeeCallAlerts;
+  useEffect(() => {
+    if (activeTab === "call-alerts" && callAlertsRefused) setActiveTab("activities");
+  }, [activeTab, callAlertsRefused, setActiveTab]);
   const [resolutionTarget, setResolutionTarget] = useState<
     Extract<BeIncidentState, "RESOLVED" | "CLOSED"> | null
   >(null);
@@ -343,6 +371,21 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     fromEdit: boolean;
   } | null>(null);
   const activeCancelRequest = cancelRequest && cancelRequest.incidentId === id ? cancelRequest : null;
+  // An ending move (Resolved, Closed, Cancelled) that found open outages waits
+  // here for the engineer to close them with it. Bound to the incident that
+  // raised it, like the cancel request above.
+  const api = useBackendApi();
+  const [outagePrompt, setOutagePrompt] = useState<{
+    incidentId: string;
+    patch: BeUpdateIncidentPayload;
+    outages: BeOutage[];
+    options?: PatchOptions;
+  } | null>(null);
+  const activeOutagePrompt = outagePrompt && outagePrompt.incidentId === id ? outagePrompt : null;
+  // True while the open outages are being read for an ending move. The move is
+  // in flight from then on: the dialogs behind it stay locked, so one dismissed
+  // meanwhile can't still send its patch when the read comes back.
+  const [checkingOutages, setCheckingOutages] = useState(false);
   const engineerName = useEngineerDisplayName();
   // Signed-in engineer's platform UUID (self-subscribe writes) and email
   // (matching a watch-list entry to "me"), same pair the case detail page
@@ -531,11 +574,64 @@ export default function CsmIncidentDetailPage(): JSX.Element {
     [id, data?.assignedTo, currentUser?.id, patchIncident, showError],
   );
 
+  /**
+   * Send a patch, first asking for the outages to be closed when it ends the
+   * incident and one is still open: an open outage can't stay under an incident
+   * that is over. Every way of ending an incident on this page goes through it.
+   * The read is advisory (the backend refuses the move itself), so a failed read
+   * just sends the patch.
+   */
+  const sendPatch = useCallback(
+    async (patch: BeUpdateIncidentPayload, options?: PatchOptions) => {
+      if (!id) return;
+      if (isIncidentOver(patch.state)) {
+        setCheckingOutages(true);
+        try {
+          const outages = await fetchOpenIncidentOutages(api, id);
+          if (outages.length > 0) {
+            setOutagePrompt({ incidentId: id, patch, outages, options });
+            return;
+          }
+        } catch {
+          // fall through: the backend is the authority
+        } finally {
+          setCheckingOutages(false);
+        }
+      }
+      patchIncident.mutate({ id, patch }, options);
+    },
+    [api, id, patchIncident],
+  );
+
+  const onOutagesConfirm = useCallback(
+    (closing: IncidentOutageClose[]) => {
+      if (!id || !activeOutagePrompt) return;
+      const { patch, options } = activeOutagePrompt;
+      patchIncident.mutate(
+        { id, patch: { ...patch, closeOutages: closing } },
+        {
+          ...options,
+          onSuccess: (...args) => {
+            setOutagePrompt(null);
+            options?.onSuccess?.(...args);
+          },
+          onError: (...args) => {
+            // The open outages may have changed behind the dialog: close it and
+            // let the next attempt read them again.
+            setOutagePrompt(null);
+            options?.onError?.(...args);
+          },
+        },
+      );
+    },
+    [id, activeOutagePrompt, patchIncident],
+  );
+
   const onResolutionSubmit = useCallback(
     (fields: { resolutionCode: BeIncidentResolutionCode; resolutionNotes: string }) => {
       if (!id || !resolutionTarget) return;
-      patchIncident.mutate(
-        { id, patch: { state: resolutionTarget, ...fields } },
+      void sendPatch(
+        { state: resolutionTarget, ...fields },
         {
           onSuccess: () => setResolutionTarget(null),
           onError: (err) => {
@@ -544,7 +640,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
         },
       );
     },
-    [id, patchIncident, resolutionTarget, showError],
+    [id, sendPatch, resolutionTarget, showError],
   );
 
   /**
@@ -555,8 +651,8 @@ export default function CsmIncidentDetailPage(): JSX.Element {
   const sendEdit = useCallback(
     (patch: BeUpdateIncidentPayload, onSaved?: () => void) => {
       if (!id) return;
-      patchIncident.mutate(
-        { id, patch },
+      void sendPatch(
+        patch,
         {
           onSuccess: (saved) => {
             onSaved?.();
@@ -578,7 +674,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
         },
       );
     },
-    [id, patchIncident, showError],
+    [id, sendPatch, showError],
   );
 
   /** An edit that moves the incident to Cancelled waits for the confirmation. */
@@ -599,16 +695,13 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       sendEdit(activeCancelRequest.patch, () => setCancelRequest(null));
       return;
     }
-    patchIncident.mutate(
-      { id, patch: activeCancelRequest.patch },
-      {
-        onSuccess: () => setCancelRequest(null),
-        onError: (err) => {
-          showError(patchErrorMessage(err, "Could not update the incident's state. Please try again."), err);
-        },
+    void sendPatch(activeCancelRequest.patch, {
+      onSuccess: () => setCancelRequest(null),
+      onError: (err) => {
+        showError(patchErrorMessage(err, "Could not update the incident's state. Please try again."), err);
       },
-    );
-  }, [id, activeCancelRequest, patchIncident, sendEdit, showError]);
+    });
+  }, [id, activeCancelRequest, sendPatch, sendEdit, showError]);
 
   /**
    * Submit the handoff. Deliberately not gated on the incident's service or
@@ -805,7 +898,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
                 (!incident.assignedTo || incident.assignedTo.id === currentUser?.id) && (
                   <IncidentActionBar
                     incident={incident}
-                    isPending={patchIncident.isPending}
+                    isPending={patchIncident.isPending || checkingOutages}
                     onAction={onIncidentAction}
                   />
                 )}
@@ -813,7 +906,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
                 <>
               <IncidentActionBar
                 incident={incident}
-                isPending={patchIncident.isPending}
+                isPending={patchIncident.isPending || checkingOutages}
                 onAction={onIncidentAction}
               />
               {/* Shown when the incident can be handed off now, as
@@ -999,12 +1092,12 @@ export default function CsmIncidentDetailPage(): JSX.Element {
 
       <Box className="csm-print-hide" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tabs
-          value={activeTab}
+          value={activeTab === "call-alerts" && !canSeeCallAlerts && !callAlertsCheckFailed ? false : activeTab}
           onChange={(_, v) => setActiveTab(v as IncidentTabId)}
           variant="scrollable"
           scrollButtons="auto"
         >
-          {TAB_DEFS.map((t) => {
+          {TAB_DEFS.filter((t) => t.id !== "call-alerts" || canSeeCallAlerts || callAlertsCheckFailed).map((t) => {
             const count =
               t.id === "watchers"
                 ? watchList.length
@@ -1234,6 +1327,13 @@ export default function CsmIncidentDetailPage(): JSX.Element {
         <WorkItemSlaTable workItemId={incident.id as string} workItemLabel="incident" />
       )}
 
+      {activeTab === "call-alerts" && canSeeCallAlerts && incident.id && (
+        <CallAlertsTab key={incident.id} targetType="incident" targetId={incident.id} noun="incident" />
+      )}
+      {activeTab === "call-alerts" && callAlertsCheckFailed && !canSeeCallAlerts && (
+        <CallAlertsPermissionError onRetry={() => void callAlertPermission.refetch()} />
+      )}
+
       {activeTab === "watchers" && (
         <WatchersWidget
           entityKind="incident"
@@ -1286,9 +1386,9 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       {canWrite && editOpen && (
         <EditIncidentDialog
           incident={incident}
-          isSaving={patchIncident.isPending}
+          isSaving={patchIncident.isPending || checkingOutages}
           onClose={() => {
-            if (!patchIncident.isPending) setEditOpen(false);
+            if (!patchIncident.isPending && !checkingOutages) setEditOpen(false);
           }}
           onSave={onEditSave}
         />
@@ -1297,9 +1397,9 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       {resolutionTarget && (
         <IncidentResolutionDialog
           target={resolutionTarget}
-          isSubmitting={patchIncident.isPending}
+          isSubmitting={patchIncident.isPending || checkingOutages}
           onClose={() => {
-            if (!patchIncident.isPending) setResolutionTarget(null);
+            if (!patchIncident.isPending && !checkingOutages) setResolutionTarget(null);
           }}
           onSubmit={onResolutionSubmit}
         />
@@ -1309,11 +1409,24 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       {activeCancelRequest && (
         <CancelIncidentDialog
           incidentNumber={data?.number}
-          isSubmitting={patchIncident.isPending}
+          isSubmitting={patchIncident.isPending || checkingOutages}
           onClose={() => {
-            if (!patchIncident.isPending) setCancelRequest(null);
+            if (!patchIncident.isPending && !checkingOutages) setCancelRequest(null);
           }}
           onConfirm={onCancelConfirm}
+        />
+      )}
+
+      {activeOutagePrompt && activeOutagePrompt.patch.state && (
+        <CloseIncidentOutagesDialog
+          incidentNumber={data?.number}
+          target={activeOutagePrompt.patch.state}
+          outages={activeOutagePrompt.outages}
+          isSubmitting={patchIncident.isPending}
+          onClose={() => {
+            if (!patchIncident.isPending) setOutagePrompt(null);
+          }}
+          onConfirm={onOutagesConfirm}
         />
       )}
 

@@ -145,6 +145,31 @@ func incidentLifecycleUpdateFromRequest(req domain.UpdateIncidentRequest) (u rep
 		u.ResolutionNotes = req.ResolutionNotes
 		ok = true
 	}
+	if len(req.CloseOutages) > 0 {
+		if req.State == nil || !(req.State.Ends()) {
+			return u, false, &apierror.ValidationError{Msg: "closeOutages applies only when moving an incident to resolved, closed or cancelled"}
+		}
+		seen := make(map[string]bool, len(req.CloseOutages))
+		for _, c := range req.CloseOutages {
+			if err := validateUUIDs("closeOutages.outageId", []string{c.OutageID}); err != nil {
+				return u, false, err
+			}
+			key := strings.ToLower(c.OutageID)
+			if seen[key] {
+				return u, false, &apierror.ValidationError{Msg: "closeOutages names outage " + c.OutageID + " more than once"}
+			}
+			seen[key] = true
+			end := repository.IncidentOutageEnd{OutageID: c.OutageID}
+			if c.End != nil && strings.TrimSpace(*c.End) != "" {
+				t, err := parseOutageTime(*c.End, "closeOutages.end")
+				if err != nil {
+					return u, false, err
+				}
+				end.End = &t
+			}
+			u.CloseOutages = append(u.CloseOutages, end)
+		}
+	}
 	return u, ok, nil
 }
 

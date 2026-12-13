@@ -31,11 +31,16 @@ import (
 // array falls back to '{}' (fail closed), the same guard is_project_member
 // applies when it reads app.viewer_email. Shared by setCallerIdentity and
 // queueIdentity so the two paths cannot drift.
-const setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALESCE((
+//
+// A membership counts only when it names the caller (linkedMemberUserExists):
+// its address matches AND its account_contact is linked to an active user with
+// that same address.
+var setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALESCE((
 	SELECT array_agg(pc.project_id)::text FROM project_contact pc
 	JOIN project p ON p.id = pc.project_id AND p.is_active IS DISTINCT FROM FALSE
 	LEFT JOIN account a ON a.id = p.account_id
 	WHERE LOWER(pc.email) = LOWER(NULLIF($1, '')) AND pc.state = 'REGISTERED' AND a.deleted_on IS NULL
+	  AND ` + linkedMemberUserExists(`NULLIF($1, '')`) + `
 ), '{}'), true)`
 
 // viewerProjectIDsStatement returns the statement that sets
@@ -84,7 +89,7 @@ func viewerProjectIDsStatement(scope SearchScope) (string, []any) {
 // exactly that under an index scan in testing, silently using whatever value
 // the GUC held before this call ran.
 func setCallerIdentity(ctx context.Context, tx pgx.Tx, scope SearchScope) error {
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.is_internal', $1, true)", fmt.Sprintf("%t", scope.Unrestricted)); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.is_internal', $1, true), set_config('app.via_customer_portal', $2, true)", fmt.Sprintf("%t", scope.Unrestricted), fmt.Sprintf("%t", scope.ViaCustomerPortal)); err != nil {
 		return fmt.Errorf("set caller identity: is_internal: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.viewer_email', $1, true), set_config('app.audit_actor', $2, true)", scope.ViewerEmail, scope.auditActor()); err != nil {

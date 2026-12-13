@@ -34,6 +34,7 @@ export type IncidentColumnId =
   | "caller"
   | "state"
   | "priority"
+  | "service"
   | "category"
   | "assignmentGroup"
   | "assignedTo"
@@ -50,6 +51,7 @@ export const INCIDENT_COLUMNS: Record<IncidentColumnId, { label: string }> = {
   caller: { label: "Caller" },
   state: { label: "State" },
   priority: { label: "Priority" },
+  service: { label: "Service" },
   category: { label: "Category" },
   assignmentGroup: { label: "Assignment group" },
   assignedTo: { label: "Assigned to" },

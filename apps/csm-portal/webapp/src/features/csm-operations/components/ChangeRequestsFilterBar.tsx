@@ -34,7 +34,7 @@ import {
   Search,
   X,
 } from "@wso2/oxygen-ui-icons-react";
-import { useMemo, useState, type JSX } from "react";
+import { useMemo, useState, type ComponentProps, type JSX } from "react";
 import { useTeams } from "@features/csm-dashboard/api/useTeams";
 import {
   CHANGE_REQUEST_FILTER_TYPE_OPTIONS,
@@ -63,8 +63,21 @@ import { completeAnyOfGroups } from "@features/csm-operations/utils/operationsAn
 import AsyncTagMultiSelect from "@features/csm-cases/components/AsyncTagMultiSelect";
 import AsyncAssignedUserIdMultiSelect from "@features/csm-cases/components/AsyncAssignedUserIdMultiSelect";
 import AsyncProjectMultiSelect from "@features/csm-cases/components/AsyncProjectMultiSelect";
+import { useProjectNames } from "@features/csm-projects/api/useProjectNames";
+import { useUrlSyncedText } from "@hooks/useUrlSyncedText";
 
 const { DatePicker, LocalizationProvider } = DatePickers;
+
+/**
+ * The project picker, with the selected projects' names looked up by id so a
+ * project restored from the URL or a saved view is shown by name, not id.
+ */
+function ProjectFilterMultiSelect(
+  props: ComponentProps<typeof AsyncProjectMultiSelect>,
+): JSX.Element {
+  const names = useProjectNames(props.values);
+  return <AsyncProjectMultiSelect {...props} nameSeed={names} />;
+}
 
 /** "YYYY-MM-DD" to a local-midnight Date (avoids the UTC-parse day-shift
  * `new Date(dateString)` can cause depending on the viewer's timezone). */
@@ -110,6 +123,12 @@ export default function ChangeRequestsFilterBar({
   isFiltersOpen,
   onFiltersToggle,
 }: ChangeRequestsFilterBarProps): JSX.Element {
+  // The box keeps its own text: bound to the URL-backed filter it would jump
+  // the cursor while editing mid-text (see useUrlSyncedText).
+  const [searchText, changeSearchText] = useUrlSyncedText(filters.search, (search) =>
+    onChange({ ...filters, search }),
+  );
+
   const activeCount = countActiveCRFilters(filters);
   const hasActive = activeCount > 0;
 
@@ -176,7 +195,7 @@ export default function ChangeRequestsFilterBar({
         />
       ),
       project: ({ id, values, onChange: set }: P) => (
-        <AsyncProjectMultiSelect id={id} label="Value(s)" values={values} onChange={set} />
+        <ProjectFilterMultiSelect id={id} label="Value(s)" values={values} onChange={set} />
       ),
       tag: ({ id, values, onChange: set }: P) => (
         <AsyncTagMultiSelect id={id} label="Value(s)" values={values} onChange={set} />
@@ -267,8 +286,8 @@ export default function ChangeRequestsFilterBar({
             fullWidth
             size="small"
             placeholder="Search by number or subject…"
-            value={filters.search}
-            onChange={(e) => onChange({ ...filters, search: e.target.value })}
+            value={searchText}
+            onChange={(e) => changeSearchText(e.target.value)}
             slotProps={{
               input: {
                 startAdornment: (
@@ -401,7 +420,7 @@ export default function ChangeRequestsFilterBar({
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-              <AsyncProjectMultiSelect
+              <ProjectFilterMultiSelect
                 id="cr-filter-project"
                 values={filters.projectIds}
                 onChange={(next) => onChange({ ...filters, projectIds: next })}

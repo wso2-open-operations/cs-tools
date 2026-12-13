@@ -85,7 +85,10 @@ negative offset is treated as 0.
 
 **USR-032** Filters (all combine with AND; each list matches any value in it):
 - free text, matched anywhere in the user name or email, ignoring case (up to 200
-  characters, longer refused);
+  characters, longer refused). When the text is a user id it also matches that user. A
+  caller may also pass emails (up to 50) that the free text matches exactly, ignoring
+  case, for an id this service cannot map itself (the portal does this for Asgardeo IDs);
+  they do nothing without free text;
 - user names, and emails, each an exact match, up to 50 values each;
 - role names, up to 50 values (see USR-033);
 - user ids, group ids and team ids (each must be valid identifiers);
