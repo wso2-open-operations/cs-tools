@@ -101,6 +101,7 @@ function mapCasesToRows(cases: GlobalSearchCase[]): string[][] {
 export async function fetchAllCasesForExport(
   authFetch: AuthFetchFn,
   searchQuery?: string,
+  scope?: "mine",
 ): Promise<GlobalSearchCase[]> {
   const baseUrl = window.config?.CUSTOMER_PORTAL_BACKEND_BASE_URL;
   if (!baseUrl) throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
@@ -113,6 +114,7 @@ export async function fetchAllCasesForExport(
       filters: {
         types: ["cases"],
         ...(searchQuery?.trim() ? { searchQuery: searchQuery.trim() } : {}),
+        ...(scope ? { scope } : {}),
       },
       casesPagination: { offset, limit: EXPORT_ALL_PAGE_SIZE },
     };

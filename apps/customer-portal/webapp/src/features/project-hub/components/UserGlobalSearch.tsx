@@ -113,7 +113,7 @@ function highlightMatch(text: string, query: string): JSX.Element {
 export default function UserGlobalSearch(): JSX.Element {
   const navigate = useNavigate();
   const authFetch = useAuthApiClient();
-  const { scopeQuery } = useProjectsView();
+  const { scope } = useProjectsView();
   const { showError } = useErrorBanner();
   const [searchQuery, setSearchQuery] = useState("");
   const debouncedSearchQuery = useDebouncedValue(searchQuery, PROJECT_HUB_SEARCH_DEBOUNCE_MS);
@@ -136,7 +136,7 @@ export default function UserGlobalSearch(): JSX.Element {
       isExportingRef.current = true;
       setExportingFormat(format);
       try {
-        const allProjects = await fetchAllProjectsForExport(authFetch, debouncedSearchQuery, scopeQuery);
+        const allProjects = await fetchAllProjectsForExport(authFetch, debouncedSearchQuery, scope);
         if (allProjects.length === 0) {
           showError("No projects to export.");
           return;
@@ -153,7 +153,7 @@ export default function UserGlobalSearch(): JSX.Element {
         setExportingFormat(null);
       }
     },
-    [authFetch, debouncedSearchQuery, scopeQuery, showError],
+    [authFetch, debouncedSearchQuery, scope, showError],
   );
 
   const isExporting = exportingFormat !== null;
@@ -174,7 +174,7 @@ export default function UserGlobalSearch(): JSX.Element {
       isExportingCasesRef.current = true;
       setExportingCasesFormat(format);
       try {
-        const allCases = await fetchAllCasesForExport(authFetch, debouncedSearchQuery);
+        const allCases = await fetchAllCasesForExport(authFetch, debouncedSearchQuery, scope);
         if (allCases.length === 0) {
           showError("No cases to export.");
           return;
@@ -191,7 +191,7 @@ export default function UserGlobalSearch(): JSX.Element {
         setExportingCasesFormat(null);
       }
     },
-    [authFetch, debouncedSearchQuery, showError],
+    [authFetch, debouncedSearchQuery, scope, showError],
   );
 
   const isExportingCases = exportingCasesFormat !== null;

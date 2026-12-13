@@ -43,20 +43,22 @@ export function useGetGlobalSearch(
   const logger = useLogger();
   const { isSignedIn, isLoading: isAuthLoading } = useAsgardeo();
   const authFetch = useAuthApiClient();
-  const { scopeQuery } = useProjectsView();
+  const { scope } = useProjectsView();
 
   return useQuery<GlobalSearchResponse, Error>({
-    queryKey: [ApiQueryKeys.GLOBAL_SEARCH, payload, scopeQuery],
+    queryKey: [ApiQueryKeys.GLOBAL_SEARCH, payload, scope],
     queryFn: async ({ signal }): Promise<GlobalSearchResponse> => {
       logger.debug("[useGetGlobalSearch] Executing global search", payload);
       const baseUrl = window.config?.CUSTOMER_PORTAL_BACKEND_BASE_URL;
       if (!baseUrl) {
         throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
       }
-      const response = await authFetch(`${baseUrl}/search${scopeQuery}`, {
+      const response = await authFetch(`${baseUrl}/search`, {
         method: "POST",
         signal,
-        body: JSON.stringify(payload),
+        body: JSON.stringify(
+          scope ? { ...payload, filters: { ...payload.filters, scope } } : payload,
+        ),
       });
       if (!response.ok) {
         throw new Error(`Global search failed: ${response.statusText}`);

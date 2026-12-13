@@ -66,7 +66,7 @@ type ExportFormat = "csv" | "pdf";
 export default function UserProjectsPage(): JSX.Element {
   const navigate = useNavigate();
   const authFetch = useAuthApiClient();
-  const { scopeQuery } = useProjectsView();
+  const { scope } = useProjectsView();
   const { showError } = useErrorBanner();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") ?? "");
@@ -123,7 +123,7 @@ export default function UserProjectsPage(): JSX.Element {
       isExportingRef.current = true;
       setExportingFormat(format);
       try {
-        const allProjects = await fetchAllProjectsForExport(authFetch, normalizedQuery, scopeQuery);
+        const allProjects = await fetchAllProjectsForExport(authFetch, normalizedQuery, scope);
         if (allProjects.length === 0) {
           showError("No projects to export.");
           return;
@@ -140,7 +140,7 @@ export default function UserProjectsPage(): JSX.Element {
         setExportingFormat(null);
       }
     },
-    [authFetch, normalizedQuery, scopeQuery, showError],
+    [authFetch, normalizedQuery, scope, showError],
   );
 
   const isExporting = exportingFormat !== null;

@@ -32,15 +32,15 @@ describe("useProjectsView", () => {
   it("gives staff the choice and scopes the requests once they pick My projects", () => {
     userDetails.data = { canViewAllProjects: true };
     const { result } = renderHook(() => useProjectsView());
-    expect(result.current).toMatchObject({ canChoose: true, view: "all", scopeQuery: "" });
+    expect(result.current).toMatchObject({ canChoose: true, view: "all", scope: undefined });
     act(() => setProjectsView("mine"));
-    expect(result.current).toMatchObject({ view: "mine", scopeQuery: "?scope=mine" });
+    expect(result.current).toMatchObject({ view: "mine", scope: "mine" });
   });
 
   it("never scopes or offers the choice to anyone else", () => {
     userDetails.data = { canViewAllProjects: false };
     const { result } = renderHook(() => useProjectsView());
     act(() => setProjectsView("mine"));
-    expect(result.current).toMatchObject({ canChoose: false, view: "all", scopeQuery: "" });
+    expect(result.current).toMatchObject({ canChoose: false, view: "all", scope: undefined });
   });
 });

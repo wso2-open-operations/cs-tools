@@ -58,7 +58,7 @@ export default function useInfiniteProjects({
   const authFetch = useAuthApiClient();
   // /users/me completes a first sign-in's registration, so projects load after it.
   const { isSuccess: isUserLoaded } = useGetUserDetails();
-  const { scopeQuery } = useProjectsView();
+  const { scope } = useProjectsView();
 
   const normalizedSearchQuery = searchQuery?.trim() || undefined;
 
@@ -68,7 +68,7 @@ export default function useInfiniteProjects({
       "infinite",
       normalizedSearchQuery,
       pageSize,
-      scopeQuery,
+      scope,
     ],
     enabled: enabled && isSignedIn && !isAuthLoading && isUserLoaded,
     queryFn: async ({ pageParam = 0 }): Promise<SearchProjectsResponse> => {
@@ -83,13 +83,16 @@ export default function useInfiniteProjects({
           throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
         }
 
-        const requestUrl = `${baseUrl}/projects/search${scopeQuery}`;
+        const requestUrl = `${baseUrl}/projects/search`;
         const body: SearchProjectsRequest = {
           pagination: { offset: pageParam as number, limit: pageSize },
         };
 
-        if (normalizedSearchQuery) {
-          body.filters = { searchQuery: normalizedSearchQuery };
+        if (normalizedSearchQuery || scope) {
+          body.filters = {
+            ...(normalizedSearchQuery ? { searchQuery: normalizedSearchQuery } : {}),
+            ...(scope ? { scope } : {}),
+          };
         }
 
         const correlationId = newCorrelationId();

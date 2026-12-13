@@ -50,10 +50,10 @@ function subscribe(listener: () => void): () => void {
  * internal user in the staff groups can see every project, so only they do.
  * Everyone else always sees what the server allows and gets "all".
  */
-export function useProjectsView(): { view: ProjectsView; canChoose: boolean; scopeQuery: string } {
+export function useProjectsView(): { view: ProjectsView; canChoose: boolean; scope: "mine" | undefined } {
   const { data } = useGetUserDetails();
   const stored = useSyncExternalStore(subscribe, readView, () => "all" as ProjectsView);
   const canChoose = data?.canViewAllProjects === true;
   const view = canChoose ? stored : "all";
-  return { view, canChoose, scopeQuery: view === "mine" ? "?scope=mine" : "" };
+  return { view, canChoose, scope: view === "mine" ? "mine" : undefined };
 }
