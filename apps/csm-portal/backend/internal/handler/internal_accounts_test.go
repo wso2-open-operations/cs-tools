@@ -1,0 +1,110 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package handler
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
+)
+
+type mockInternalAccountClient struct {
+	gotID, gotBody string
+	err            error
+}
+
+func (m *mockInternalAccountClient) record(id string, body []byte) ([]byte, error) {
+	m.gotID, m.gotBody = id, string(body)
+	return []byte(`{"id":"new"}`), m.err
+}
+
+func (m *mockInternalAccountClient) CreateAccount(_ context.Context, body []byte) ([]byte, error) {
+	return m.record("", body)
+}
+
+func (m *mockInternalAccountClient) CreateAccountProject(_ context.Context, id string, body []byte) ([]byte, error) {
+	return m.record(id, body)
+}
+
+func (m *mockInternalAccountClient) InviteProjectContact(_ context.Context, id string, body []byte) ([]byte, error) {
+	return m.record(id, body)
+}
+
+func TestInternalAccountHandler(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+
+	t.Run("creates an account and passes the body through", func(t *testing.T) {
+		m := &mockInternalAccountClient{}
+		w := httptest.NewRecorder()
+		r := withUser(httptest.NewRequest(http.MethodPost, "/accounts", strings.NewReader(`{"name":"Acme"}`)))
+		NewInternalAccountHandler(m).CreateAccount(w, r)
+		assertStatus(t, w, http.StatusCreated)
+		if m.gotBody != `{"name":"Acme"}` {
+			t.Fatalf("body = %q", m.gotBody)
+		}
+	})
+
+	t.Run("passes the path id for a project and an invitation", func(t *testing.T) {
+		h := NewInternalAccountHandler(&mockInternalAccountClient{})
+		for name, call := range map[string]http.HandlerFunc{
+			"project":    h.CreateAccountProject,
+			"invitation": h.InviteProjectContact,
+		} {
+			m := &mockInternalAccountClient{}
+			h.entity = m
+			r := withUser(httptest.NewRequest(http.MethodPost, "/x/"+id, strings.NewReader(`{}`)))
+			r.SetPathValue("id", id)
+			w := httptest.NewRecorder()
+			call(w, r)
+			assertStatus(t, w, http.StatusCreated)
+			if m.gotID != id {
+				t.Fatalf("%s: id = %q", name, m.gotID)
+			}
+		}
+	})
+
+	t.Run("rejects an unauthenticated caller, a bad id and a bad body", func(t *testing.T) {
+		h := NewInternalAccountHandler(&mockInternalAccountClient{})
+
+		w := httptest.NewRecorder()
+		h.CreateAccount(w, httptest.NewRequest(http.MethodPost, "/accounts", strings.NewReader(`{}`)))
+		assertStatus(t, w, http.StatusUnauthorized)
+
+		r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`)))
+		r.SetPathValue("id", "nope")
+		w = httptest.NewRecorder()
+		h.CreateAccountProject(w, r)
+		assertStatus(t, w, http.StatusBadRequest)
+
+		w = httptest.NewRecorder()
+		h.CreateAccount(w, withUser(httptest.NewRequest(http.MethodPost, "/accounts", strings.NewReader(`not-json`))))
+		assertStatus(t, w, http.StatusBadRequest)
+	})
+
+	t.Run("maps an upstream conflict", func(t *testing.T) {
+		m := &mockInternalAccountClient{err: &apierror.Error{StatusCode: http.StatusConflict}}
+		r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`)))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		NewInternalAccountHandler(m).CreateAccountProject(w, r)
+		assertStatus(t, w, http.StatusConflict)
+	})
+}

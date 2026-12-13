@@ -184,6 +184,7 @@ func main() {
 	}
 	accountHandler := handler.NewAccountHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	internalAccountHandler := handler.NewInternalAccountHandler(customerEntityClient)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	caseEscalationAccessHandler := handler.NewCaseEscalationAccessHandler(customerEntityClient)
 	auditLogAdminHandler := handler.NewAuditLogAdminHandler(customerEntityClient)
@@ -673,6 +674,10 @@ func main() {
 	// AI tool setting (isAiUseEnabled), also admin-only here; entity-service
 	// admits that field only from this backend.
 	route("PATCH /accounts/{id}", handler.PermAdmin, accountHandler.UpdateAccountTeams)
+	// Accounts and projects with no Salesforce record, and who may join them.
+	route("POST /accounts", handler.PermAdmin, internalAccountHandler.CreateAccount)
+	route("POST /accounts/{id}/projects", handler.PermAdmin, internalAccountHandler.CreateAccountProject)
+	route("POST /projects/{id}/contacts", handler.PermAdmin, internalAccountHandler.InviteProjectContact)
 	route("POST /accounts/search", handler.PermViewSharedEntity, accountHandler.SearchAccounts)
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)

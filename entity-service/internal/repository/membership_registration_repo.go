@@ -47,6 +47,11 @@ type MembershipRegistrationRepository interface {
 	// is an empty slice, never an error -- the overwhelmingly common case,
 	// since this runs on every profile load.
 	InvitedMembershipsByEmail(ctx context.Context, email string) ([]InvitedMembership, error)
+	// RegisterInternalMemberships moves the caller's outstanding invitations
+	// to projects with no Salesforce record to REGISTERED and returns them.
+	// It is one statement, so with nothing outstanding (the usual case, as
+	// this runs on every profile load) it changes nothing and returns none.
+	RegisterInternalMemberships(ctx context.Context, email string) ([]domain.RegisteredInternalMembership, error)
 }
 
 type registrationRepo struct {
@@ -92,6 +97,39 @@ func (r *registrationRepo) InvitedMembershipsByEmail(ctx context.Context, email 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("register memberships: iterate invited memberships: %w", err)
+	}
+	return out, nil
+}
+
+func (r *registrationRepo) RegisterInternalMemberships(ctx context.Context, email string) ([]domain.RegisteredInternalMembership, error) {
+	rows, err := r.db.Query(ctx, `
+		UPDATE project_contact pc
+		SET state = 'REGISTERED'::project_contact_state_enum, updated_on = NOW(), updated_by = $4
+		FROM project p
+		WHERE p.id = pc.project_id
+		  AND starts_with(COALESCE(p.sf_id, ''), $2)
+		  AND LOWER(pc.email) = LOWER($1)
+		  AND pc.state::TEXT = ANY($3::text[])
+		RETURNING pc.id, COALESCE(p.name, ''), COALESCE(p.key, ''),
+		          COALESCE((SELECT u.first_name FROM "user" u WHERE LOWER(u.email) = LOWER($1) LIMIT 1), ''),
+		          COALESCE((SELECT u.last_name FROM "user" u WHERE LOWER(u.email) = LOWER($1) LIMIT 1), '')`,
+		email, domain.InternalSfIDPrefix, []string{domain.MembershipStateInvited, domain.MembershipStateReInvited},
+		domain.PortalMembershipWriteActor)
+	if err != nil {
+		return nil, fmt.Errorf("register memberships: register internal memberships: %w", err)
+	}
+	defer rows.Close()
+
+	out := []domain.RegisteredInternalMembership{}
+	for rows.Next() {
+		var m domain.RegisteredInternalMembership
+		if err := rows.Scan(&m.ProjectContactID, &m.ProjectName, &m.ProjectKey, &m.GivenName, &m.FamilyName); err != nil {
+			return nil, fmt.Errorf("register memberships: scan internal membership: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("register memberships: iterate internal memberships: %w", err)
 	}
 	return out, nil
 }

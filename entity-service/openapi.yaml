@@ -3466,7 +3466,9 @@ paths:
         records a REGISTRATION onboarding step per membership. A caller with no
         such membership - almost every call - does nothing at all. One membership
         failing does not stop the others; an error is reported only when every
-        membership failed. No request body, and no response body.
+        membership failed. Memberships of a project with no Salesforce record (Internal
+        App Support) are moved to REGISTERED in the database alone, with no Salesforce
+        call. No request body, and no response body.
       operationId: recordUserMembershipRegistration
       responses:
         "204":
@@ -5636,6 +5638,13 @@ paths:
         the membership yet.
 
 
+        On a project with no Salesforce record (Internal App Support) nothing goes to
+        Salesforce: the person is stored INVITED in the CSM database only, marked internal
+        (the `internal` role), and project_contact.invited is published keyed by
+        `CSM_INTERNAL-` plus the project contact id. The address must be in one of the
+        domains listed in `metadata` (`internal_invitation_allowed_domains`), else 400.
+
+
         Postgres data source only, and registered only when
         CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true" — the path 404s otherwise.
         A customer must be REGISTERED on the project (else 404) and hold customer_admin or
@@ -5721,7 +5730,8 @@ paths:
         published. A refused invitation is answered 200 with valid=false, a reason and a
         message safe to show the person inviting; error statuses mean the check itself
         could not be made. The answer is advice, not a reservation: the invitation
-        checks everything again.
+        checks everything again. On a project with no Salesforce record the checks are
+        the allowed-domain list in `metadata` and the existing-contact rule.
 
 
         Registered and gated exactly like the invitation: Postgres data source,
@@ -5789,7 +5799,8 @@ paths:
         neither the database nor Salesforce is touched. Valid only while an invitation
         is outstanding — state INVITED or RE-INVITED — and rate-limited to one send per
         membership every five minutes, measured from the EMAIL step's updatedOn in the
-        onboarding ledger.
+        onboarding ledger. On a project with no Salesforce record the event is keyed by
+        `CSM_INTERNAL-` plus the project contact id.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id — the
@@ -5926,7 +5937,8 @@ paths:
         call fails with 503 instead of overwriting them. The membership's state is
         untouched. An empty roles list is accepted and removes every portal-managed role
         and its project group; labels set only in Salesforce stay. The database transaction and the Salesforce write succeed together or
-        neither is applied; the database commits last.
+        neither is applied; the database commits last. On a project with no Salesforce
+        record only the CSM database changes, and the groups are replaced.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id —
@@ -6015,7 +6027,7 @@ paths:
         portal does today. The contact's roles are left as they are — the derived
         account-level admin role ignores deactivated memberships, so an admin losing
         their last active project loses the account-level role without anything being
-        erased.
+        erased. On a project with no Salesforce record only the CSM database changes.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id.

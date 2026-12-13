@@ -924,6 +924,10 @@ sharing by link"); the webapp only shows them.
   <owner>" (`sharedViaLink`); a team share's wording wins when both are set. A dashboard whose owner was
   deleted names them "a former user"; it stays while somebody can still see it, its link included.
 
+## Internal accounts (Settings > Internal accounts, admin only)
+
+`features/csm-admin/internal-accounts/`: one page in three steps — create an account (`POST /accounts`), create an Internal App Support project under it, invite a person to the project (`POST /projects/{id}/contacts`, roles Portal user, plus Admin when ticked). Each step fills the next one's id field, which stays editable so an earlier account or project can be used. There is no list of these accounts yet. All three routes are `PermAdmin` on the backend; the route guard and tab filter are only the same check for the UI. The entity service decides whether the invited address is in an allowed domain, so the page shows its error as is.
+
 ## Audit log (Settings > Audit log, admin only)
 
 `features/csm-admin/audit-log/`: `CsmAuditLogPage` has two parts. **Log** (`AuditLogViewer`) is the audit log newest first with filters (table, record id,

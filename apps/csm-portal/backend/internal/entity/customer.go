@@ -464,6 +464,22 @@ func (c *CustomerEntityClient) UpdateIncidentTask(ctx context.Context, id string
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/incident-tasks/%s", url.PathEscape(id)), body)
 }
 
+// CreateAccount calls POST /accounts on the entity service to create an account with no Salesforce record.
+func (c *CustomerEntityClient) CreateAccount(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/accounts", body)
+}
+
+// CreateAccountProject calls POST /accounts/{id}/projects on the entity service to create an
+// Internal App Support project under an account made by CreateAccount.
+func (c *CustomerEntityClient) CreateAccountProject(ctx context.Context, accountID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/accounts/%s/projects", url.PathEscape(accountID)), body)
+}
+
+// InviteProjectContact calls POST /projects/{id}/contacts on the entity service.
+func (c *CustomerEntityClient) InviteProjectContact(ctx context.Context, projectID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/contacts", url.PathEscape(projectID)), body)
+}
+
 // PostDeployment calls POST /deployments on the entity service to create a new deployment.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) PostDeployment(ctx context.Context, body []byte) ([]byte, error) {

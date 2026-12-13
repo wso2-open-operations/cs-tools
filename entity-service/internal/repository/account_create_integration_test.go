@@ -22,6 +22,7 @@ package repository_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,6 +114,16 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 		t.Errorf("deployment %q of type %q, want a PRIMARY_PRODUCTION %q", depName, depType, domain.InternalProjectDeploymentName)
 	}
 
+	// The existing GETs return the new rows with no change: nothing filters on a Salesforce id.
+	gotAccount, err := repo.GetAccountByID(ctx, account.ID)
+	if err != nil || gotAccount.Name != "Internal" {
+		t.Errorf("GetAccountByID = %+v, %v, want the created account", gotAccount, err)
+	}
+	gotProject, err := repository.NewProjectRepository(repository.NewScoped(pool)).GetProjectByID(ctx, project.ID, repository.SearchScope{Unrestricted: true})
+	if err != nil || gotProject.Key != "TST-PLAT" || gotProject.Account.ID != account.ID {
+		t.Errorf("GetProjectByID = key %q account %q, err %v, want the created project under its account", gotProject.Key, gotProject.Account.ID, err)
+	}
+
 	var conflict *apierror.ConflictError
 	if _, err := repo.CreateProject(ctx, account.ID, "Again", "TST-PLAT", creator); !errors.As(err, &conflict) {
 		t.Errorf("duplicate key: err = %v, want ConflictError", err)
@@ -127,12 +138,12 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 	}
 }
 
-func TestAddInternalMemberIntegration_OnlyInternalUsers(t *testing.T) {
+func TestInviteInternalMemberIntegration(t *testing.T) {
 	pool := caseStatsPool(t)
 	ctx := repository.WithSystemIdentity(context.Background())
 	const creator = "internal-member-test@example.com"
 	const typeID = "a7000000-0000-0000-0000-0000000000b1"
-	const internalEmail = "internal-member-staff@example.com"
+	const newEmail = "internal-member-new@example.com"
 	const externalEmail = "internal-member-customer@example.com"
 	cleanup := func() {
 		_, _ = repository.NewScoped(pool).Exec(ctx, `DELETE FROM deployment WHERE created_by = $1`, creator)
@@ -150,16 +161,21 @@ func TestAddInternalMemberIntegration_OnlyInternalUsers(t *testing.T) {
 		typeID, creator, domain.InternalProjectTypeName); err != nil {
 		t.Fatalf("seed project type: %v", err)
 	}
-	// user_type is derived from roles, so each user gets the role that makes it so.
-	for email, roleName := range map[string]string{internalEmail: "internal", externalEmail: "external"} {
+	if _, err := pool.Exec(ctx, `INSERT INTO role (id, created_on, updated_on, name)
+		SELECT gen_random_uuid(), now(), now(), n FROM unnest(ARRAY['internal', 'customer_admin', 'partner_admin']) n
+		WHERE NOT EXISTS (SELECT 1 FROM role WHERE name = n)`); err != nil {
+		t.Fatalf("seed roles: %v", err)
+	}
+	// user_type is derived from roles, so the existing user gets the role that makes it so.
+	for email, roleName := range map[string]string{externalEmail: "external"} {
 		if _, err := pool.Exec(ctx, `INSERT INTO role (id, created_on, updated_on, name)
 			SELECT gen_random_uuid(), now(), now(), $1::varchar WHERE NOT EXISTS (SELECT 1 FROM role WHERE name = $1::varchar)`, roleName); err != nil {
 			t.Fatalf("seed role: %v", err)
 		}
 		if _, err := pool.Exec(ctx, `
 			WITH u AS (
-				INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active)
-				VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE) RETURNING id)
+				INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, first_name)
+				VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE, 'Real') RETURNING id)
 			INSERT INTO user_role (id, created_on, updated_on, user_id, role_id)
 			SELECT gen_random_uuid(), now(), now(), u.id, r.id FROM u, role r WHERE r.name = $3`, creator, email, roleName); err != nil {
 			t.Fatalf("seed user: %v", err)
@@ -180,29 +196,116 @@ func TestAddInternalMemberIntegration_OnlyInternalUsers(t *testing.T) {
 		t.Fatalf("IsInternalProject = %v, %v, want true", internal, err)
 	}
 
-	added, err := members.AddInternalMember(ctx, project.ID, internalEmail, []string{"General Access"}, creator)
-	if err != nil {
-		t.Fatalf("AddInternalMember: %v", err)
-	}
-	var state string
-	var contactSfID *string
-	if err := pool.QueryRow(ctx, `SELECT pc.state::text, ac.sf_id FROM project_contact pc JOIN account_contact ac ON ac.id = pc.account_contact_id WHERE pc.id = $1`,
-		added.ProjectContactID).Scan(&state, &contactSfID); err != nil {
-		t.Fatalf("read back: %v", err)
-	}
-	if state != domain.MembershipStateRegistered || contactSfID != nil {
-		t.Errorf("state %q contact sf_id %v, want REGISTERED and no Salesforce id", state, contactSfID)
+	domains, err := members.AllowedInvitationDomains(ctx)
+	if err != nil || !slices.Contains(domains, "wso2.com") {
+		t.Fatalf("AllowedInvitationDomains = %v, %v, want it to list wso2.com", domains, err)
 	}
 
-	var validation *apierror.ValidationError
-	if _, err := members.AddInternalMember(ctx, project.ID, externalEmail, []string{"General Access"}, creator); !errors.As(err, &validation) {
-		t.Errorf("external user: err = %v, want ValidationError", err)
+	invite := func(email string) (domain.InternalMember, error) {
+		return members.InviteInternalMember(ctx, domain.InternalInvite{
+			ProjectID: project.ID, Email: email, FirstName: "Typed", Groups: []string{"General Access"}, Actor: creator,
+		})
 	}
-	if _, err := members.AddInternalMember(ctx, project.ID, "nobody@example.com", []string{"General Access"}, creator); !errors.As(err, &validation) {
-		t.Errorf("unknown address: err = %v, want ValidationError", err)
+
+	// An address with no user yet: a user is made and marked internal.
+	added, err := invite(newEmail)
+	if err != nil {
+		t.Fatalf("InviteInternalMember: %v", err)
 	}
+	var state, userType string
+	var contactSfID *string
+	if err := pool.QueryRow(ctx, `SELECT pc.state::text, ac.sf_id, u.user_type::text
+		FROM project_contact pc JOIN account_contact ac ON ac.id = pc.account_contact_id JOIN "user" u ON u.id = $2
+		WHERE pc.id = $1`, added.ProjectContactID, added.UserID).Scan(&state, &contactSfID, &userType); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if state != domain.MembershipStateInvited || contactSfID != nil || userType != "INTERNAL" {
+		t.Errorf("state %q contact sf_id %v user_type %q, want INVITED, no Salesforce id, INTERNAL", state, contactSfID, userType)
+	}
+
+	// An existing external user is invited too, and becomes internal.
+	external, err := invite(externalEmail)
+	if err != nil {
+		t.Fatalf("invite an existing external user: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT user_type::text FROM "user" WHERE id = $1`, external.UserID).Scan(&userType); err != nil || userType != "INTERNAL" {
+		t.Errorf("existing user's user_type = %q, %v, want INTERNAL", userType, err)
+	}
+
+	// Their own name is kept, not replaced by the typed one.
+	var firstName string
+	if err := pool.QueryRow(ctx, `SELECT first_name FROM "user" WHERE id = $1`, external.UserID).Scan(&firstName); err != nil || firstName != "Real" {
+		t.Errorf("existing user's first_name = %q, %v, want it left as Real", firstName, err)
+	}
+
+	// An integration user cannot be invited.
+	const systemEmail = "internal-member-system@example.com"
+	if _, err := pool.Exec(ctx, `INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, is_system_user)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE, TRUE)`, creator, systemEmail); err != nil {
+		t.Fatalf("seed system user: %v", err)
+	}
+	var invalid *apierror.ValidationError
+	if _, err := invite(systemEmail); !errors.As(err, &invalid) {
+		t.Errorf("invite an integration user: err = %v, want ValidationError", err)
+	}
+
 	var conflict *apierror.ConflictError
-	if _, err := members.AddInternalMember(ctx, project.ID, internalEmail, []string{"General Access"}, creator); !errors.As(err, &conflict) {
-		t.Errorf("second add: err = %v, want ConflictError", err)
+	if _, err := invite(newEmail); !errors.As(err, &conflict) {
+		t.Errorf("second invite: err = %v, want ConflictError", err)
+	}
+
+	// After a deactivation the same person is re-invited.
+	if _, err := pool.Exec(ctx, `UPDATE project_contact SET state = 'DEACTIVATED' WHERE id = $1`, added.ProjectContactID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := invite(newEmail)
+	if err != nil || again.State != domain.MembershipStateReInvited || again.ProjectContactID != added.ProjectContactID {
+		t.Errorf("re-invite = %+v, %v, want the same contact RE-INVITED", again, err)
+	}
+
+	// Groups can be replaced; Admin carries the account-level admin role.
+	roleHeld := func(role string) bool {
+		var held bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_role ur JOIN role r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.name = $2)`,
+			added.UserID, role).Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	if _, err := members.SetInternalMemberGroups(ctx, project.ID, newEmail, []string{"General Access", "Admin"}, creator); err != nil {
+		t.Fatalf("SetInternalMemberGroups: %v", err)
+	}
+	if !roleHeld("customer_admin") {
+		t.Error("an Admin member should hold customer_admin")
+	}
+	if _, err := members.SetInternalMemberGroups(ctx, project.ID, newEmail, []string{"General Access"}, creator); err != nil || roleHeld("customer_admin") {
+		t.Errorf("dropping Admin: err = %v, customer_admin still held = %v", err, roleHeld("customer_admin"))
+	}
+	var notFound *apierror.NotFoundError
+	if _, err := members.SetInternalMemberGroups(ctx, project.ID, "nobody@example.com", nil, creator); !errors.As(err, &notFound) {
+		t.Errorf("unknown contact: err = %v, want NotFoundError", err)
+	}
+	if _, err := members.DeactivateInternalMember(ctx, project.ID, newEmail, creator); err != nil {
+		t.Fatalf("DeactivateInternalMember: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT state::text FROM project_contact WHERE id = $1`, added.ProjectContactID).Scan(&state); err != nil || state != domain.MembershipStateDeactivated {
+		t.Errorf("state = %q, %v, want DEACTIVATED", state, err)
+	}
+	// Brought back by a fresh invitation, which the registration below then accepts.
+	if _, err := invite(newEmail); err != nil {
+		t.Fatalf("re-invite after deactivation: %v", err)
+	}
+
+	// Signing in registers the outstanding invitations, and only those.
+	registration := repository.NewMembershipRegistrationRepository(pool)
+	registered, err := registration.RegisterInternalMemberships(ctx, strings.ToUpper(newEmail))
+	if err != nil || len(registered) != 1 || registered[0].ProjectContactID != added.ProjectContactID || registered[0].ProjectKey != "TST-MEM" {
+		t.Fatalf("RegisterInternalMemberships = %+v, %v, want the re-invited contact", registered, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT state::text FROM project_contact WHERE id = $1`, added.ProjectContactID).Scan(&state); err != nil || state != domain.MembershipStateRegistered {
+		t.Errorf("state = %q, %v, want REGISTERED", state, err)
+	}
+	if again, err := registration.RegisterInternalMemberships(ctx, newEmail); err != nil || len(again) != 0 {
+		t.Errorf("second registration = %+v, %v, want nothing", again, err)
 	}
 }
