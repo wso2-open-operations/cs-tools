@@ -1174,7 +1174,10 @@ is keyed by the case id, and `Trigger.Record` is `case`.
   set on one, and `case.severity_changed` carries no case type, so `handleCase`
   checks the stored chain: on a security report the change is recorded and
   ignored, never replacing or stopping the chain (the first severity set, with an
-  empty `oldSeverity`, is already refused by `events.Validate`). Everything shown
+  empty `oldSeverity`, is already refused by `events.Validate`). A case converted
+  while its support chain still runs keeps that chain (the conversion's
+  `case.created` only repairs it), so a severity change there is a support case's.
+  Everything shown
   (`Trigger.shownPriority`: rung cards, unanswered and no-one-on-call cards, the
   stop reply, the call script, the rung emails' subject, rung line and colours)
   says `notifications.SecurityReportAnalysisLabel`, never S1 or CRITICAL; the
