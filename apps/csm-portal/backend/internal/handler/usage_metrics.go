@@ -39,6 +39,7 @@ type usageMetricsClient interface {
 	GetInstanceUsagesStats(ctx context.Context, payload []byte) ([]byte, error)
 	SearchUsageMetricsDeployments(ctx context.Context, payload []byte) ([]byte, error)
 	SearchUsageMetricsProjects(ctx context.Context, payload []byte) ([]byte, error)
+	SearchLicenseDownloads(ctx context.Context, payload []byte) ([]byte, error)
 	SearchUsageMetricsDeployedProducts(ctx context.Context, payload []byte) ([]byte, error)
 	SearchUsageMetricsInstances(ctx context.Context, payload []byte) ([]byte, error)
 	GetDeployedProductMetrics(ctx context.Context, deployedProductID string, payload []byte) ([]byte, error)
@@ -218,6 +219,25 @@ func (h *UsageMetricsHandler) SearchProjects(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		slog.ErrorContext(r.Context(), "SearchUsageMetricsProjects failed", "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to search projects.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// SearchLicenseDownloads handles POST /usage-metrics/license-downloads/search:
+// projects with the day their subscription (licence) file was last generated.
+func (h *UsageMetricsHandler) SearchLicenseDownloads(w http.ResponseWriter, r *http.Request) {
+	if !h.authorize(w, r) {
+		return
+	}
+	body, ok := readUsageMetricsBody(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.client.SearchLicenseDownloads(r.Context(), body)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "SearchLicenseDownloads failed", "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to search subscription downloads.")
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
