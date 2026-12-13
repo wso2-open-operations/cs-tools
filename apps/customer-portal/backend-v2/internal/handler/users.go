@@ -65,10 +65,23 @@ type UserHandler struct {
 	// middleware.CachedRoleResolver.IsInternalWriteBlocked, which enforces
 	// the same rule server-side on every write route.
 	internalWriteGroups []string
-	// writable backs GetMe's writableProjectIds; nil leaves it unset.
-	writable writableProjectsProvider
 	// contacts backs GetMe's contactProjectIds; nil leaves it unset.
 	contacts contactProjectsProvider
+	// views backs GetMe's portalViews; nil leaves it unset.
+	views portalViewsProvider
+}
+
+// portalViewsProvider lists the views the caller may use.
+// middleware.CachedRoleResolver implements it.
+type portalViewsProvider interface {
+	PortalViews(ctx context.Context) ([]string, error)
+}
+
+// WithPortalViews wires the provider behind GetMe's portalViews. Returns h for
+// chaining.
+func (h *UserHandler) WithPortalViews(p portalViewsProvider) *UserHandler {
+	h.views = p
+	return h
 }
 
 // contactProjectsProvider lists the projects the caller is a registered
@@ -81,19 +94,6 @@ type contactProjectsProvider interface {
 // Returns h for chaining.
 func (h *UserHandler) WithContactProjects(p contactProjectsProvider) *UserHandler {
 	h.contacts = p
-	return h
-}
-
-// writableProjectsProvider is the part of middleware.CachedRoleResolver that
-// lists the projects a read-only internal user may still write in.
-type writableProjectsProvider interface {
-	WritableProjects(ctx context.Context) ([]middleware.WritableProject, error)
-}
-
-// WithWritableProjects wires the provider behind GetMe's writableProjectIds.
-// Returns h for chaining.
-func (h *UserHandler) WithWritableProjects(p writableProjectsProvider) *UserHandler {
-	h.writable = p
 	return h
 }
 
@@ -161,15 +161,16 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 
 	resp := dto.MapUserMe(result)
 	resp.IsReadOnly = h.isReadOnly(result.UserType, user.Groups)
-	if resp.IsReadOnly && h.writable != nil {
-		projects, werr := h.writable.WritableProjects(r.Context())
-		if werr != nil {
-			// Best effort: without the list the user is simply read-only
-			// everywhere, which is the safe answer.
-			slog.ErrorContext(r.Context(), "could not resolve writable projects", "userID", user.UserID, "err", summarizeErr(werr))
+
+	if h.views != nil {
+		views, verr := h.views.PortalViews(r.Context())
+		if verr != nil {
+			// Best effort: without the tabs the user sees My projects only.
+			slog.ErrorContext(r.Context(), "could not resolve portal views", "userID", user.UserID, "err", summarizeErr(verr))
 		}
-		for _, p := range projects {
-			resp.WritableProjectIDs = append(resp.WritableProjectIDs, p.ID)
+		if len(views) > 0 {
+			resp.PortalViews = views
+			resp.IsReadOnly = false
 		}
 	}
 
@@ -266,6 +267,13 @@ func (h *UserHandler) PatchMe(w http.ResponseWriter, r *http.Request) {
 
 	if payload.TimeZone != nil && strings.TrimSpace(*payload.TimeZone) == "" {
 		writeError(w, http.StatusBadRequest, "timeZone must not be empty.")
+		return
+	}
+
+	// The owned view is read only. Refuse here, before the SCIM update, so a
+	// request entity-service would refuse cannot leave the phone changed.
+	if entity.PortalViewFromContext(r.Context()) == entity.PortalViewOwned {
+		writeError(w, http.StatusForbidden, ErrMsgForbidden)
 		return
 	}
 

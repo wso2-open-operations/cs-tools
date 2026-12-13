@@ -1197,6 +1197,17 @@ func TestWorklogAllocationsRemoveMembers(t *testing.T) {
 	absence("00000000-0000-0000-0000-000000000003", "atlas", "ALLO_EXT")
 	absence("00000000-0000-0000-0000-000000000004", "castor", "MIGRATION")
 
+	// The fixture puts all six on the Sunday rota, and an allocated person on a
+	// rotation turn that day stays on the daily (their rotation time is kept).
+	// This test is about the allocation alone, so the two allocated people are
+	// taken off the Sunday rota; they still logged time that day, so only the
+	// allocation keeps them off the report.
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM team_schedule_assignment WHERE user_id = ANY($1::uuid[]) AND rota_date = DATE '2026-10-18'`,
+		[]string{"00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000003"}); err != nil {
+		t.Fatalf("take the allocated people off the Sunday rota: %v", err)
+	}
+
 	svc := service.NewWorklogReportService(
 		repository.NewWorklogReportRepository(repository.NewScoped(pool)), nil, nil)
 	day := time.Date(2026, 10, 18, 0, 0, 0, 0, time.UTC)

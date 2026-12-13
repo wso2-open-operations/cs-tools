@@ -946,6 +946,39 @@ func TestConfig_Validate_GithubRepoTokens(t *testing.T) {
 	}
 }
 
+// TestConfig_Validate_LogCollectionRepo: LOG_COLLECTION_REPO must be
+// owner/repository and have its own token in GITHUB_REPO_TOKENS; the shared
+// GITHUB_TOKEN does not count.
+func TestConfig_Validate_LogCollectionRepo(t *testing.T) {
+	for _, tc := range []struct{ repo, repoTokens string }{
+		{"", ""},
+		{"wso2-cs/saas-sre-automations", `{"wso2-cs/saas-sre-automations":"pat"}`},
+		{"WSO2-CS/saas-sre-automations", `{"wso2-cs":"pat"}`},
+	} {
+		c := baseValidConfig()
+		c.LogCollectionRepo, c.GithubRepoTokens = tc.repo, tc.repoTokens
+		if err := c.Validate(); err != nil {
+			t.Errorf("%q: unexpected error %v", tc.repo, err)
+		}
+	}
+	for _, tc := range []struct{ repo, repoTokens string }{
+		{"saas-sre-automations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/", `{"wso2-cs":"pat"}`},
+		{"/saas-sre-automations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/saas/sre", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/ saas-sre-automations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/saas-sre\nautomations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/saas-sre-automations", `{"wso2-enterprise/choreo":"pat"}`},
+		{"wso2-cs/saas-sre-automations", ""},
+	} {
+		c := baseValidConfig()
+		c.LogCollectionRepo, c.GithubRepoTokens, c.GithubToken = tc.repo, tc.repoTokens, "shared"
+		if err := c.Validate(); err == nil {
+			t.Errorf("%q with %q: want a startup error", tc.repo, tc.repoTokens)
+		}
+	}
+}
+
 // TestConfig_Validate_QueryHourInternalEmailDomain covers the one thing a
 // reader of this setting is likely to get wrong. The service matches it with
 // strings.HasSuffix, so "wso2.com" without the leading "@" also accepts
@@ -1287,5 +1320,39 @@ func TestLoad_AuditLogEnabled(t *testing.T) {
 		if got := Load().AuditLogEnabled; got != want {
 			t.Errorf("CSM_AUDIT_LOG_ENABLED=%q -> %v, want %v", value, got, want)
 		}
+	}
+}
+
+// TestLoad_CustomerPortalViewModesEnabled pins the view modes switch: off unless
+// it parses as true, so a typo keeps internal users treated as before.
+func TestLoad_CustomerPortalViewModesEnabled(t *testing.T) {
+	for value, want := range map[string]bool{
+		"": false, "true": true, "false": false, "garbage": false,
+	} {
+		t.Setenv("CUSTOMER_PORTAL_VIEW_MODES_ENABLED", value)
+		if got := Load().CustomerPortalViewModesEnabled; got != want {
+			t.Errorf("CUSTOMER_PORTAL_VIEW_MODES_ENABLED=%q -> %v, want %v", value, got, want)
+		}
+	}
+}
+
+// TestCustomerPortalOwnerColumns pins the default and that only known account
+// columns pass, since each name ends up in SQL.
+func TestCustomerPortalOwnerColumns(t *testing.T) {
+	t.Setenv("CUSTOMER_PORTAL_OWNER_COLUMNS", "")
+	if got := Load().CustomerPortalOwnerColumns; len(got) != 2 || got[0] != "technical_owner_id" || got[1] != "secondary_technical_owner_id" {
+		t.Errorf("default = %v, want the technical and secondary technical owner", got)
+	}
+
+	t.Setenv("CUSTOMER_PORTAL_OWNER_COLUMNS", "account_manager_id, customer_success_manager_id")
+	c := Load()
+	if len(c.CustomerPortalOwnerColumns) != 2 {
+		t.Fatalf("columns = %v, want the two named", c.CustomerPortalOwnerColumns)
+	}
+
+	t.Setenv("CUSTOMER_PORTAL_OWNER_COLUMNS", "technical_owner_id; DROP TABLE account")
+	c = Load()
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "CUSTOMER_PORTAL_OWNER_COLUMNS") {
+		t.Errorf("Validate() = %v, want an error naming CUSTOMER_PORTAL_OWNER_COLUMNS", err)
 	}
 }

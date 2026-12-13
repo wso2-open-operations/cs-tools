@@ -131,6 +131,25 @@ func TestScanSLAStatus(t *testing.T) {
 		}
 	})
 
+	t.Run("business pause is carried through for a business-day clock", func(t *testing.T) {
+		flat := int64(376055)
+		row := fakeSLAStatusScanRow{
+			workItemID: "case-3", target: "RESOLUTION", stage: "IN_PROGRESS", fixedCaseType: "CASE",
+			schedule: slaScheduleWSO2BusinessDays, pauseDurationSeconds: &flat, businessPauseSeconds: 203255,
+			durationSeconds: 432000, startedOn: &now,
+		}
+		got, err := scanSLAStatus(row)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.PauseDurationSeconds != flat {
+			t.Errorf("PauseDurationSeconds = %d, want the flat total %d", got.PauseDurationSeconds, flat)
+		}
+		if got.BusinessPauseDurationSeconds != 203255 {
+			t.Errorf("BusinessPauseDurationSeconds = %d, want 203255 (the weekday part, which excludes the weekend)", got.BusinessPauseDurationSeconds)
+		}
+	})
+
 	t.Run("paused stage sets IsPaused", func(t *testing.T) {
 		row := fakeSLAStatusScanRow{workItemID: "case-2", target: "RESPONSE", stage: "PAUSED", fixedCaseType: "CASE"}
 		got, err := scanSLAStatus(row)

@@ -119,6 +119,13 @@ function formatDate(value?: string | null): string {
   );
 }
 
+/**
+ * A fixed px cap on the cell itself for the free-text columns: a long unbroken
+ * value would otherwise widen its column, and so the whole table, far past what
+ * the column count justifies (`noWrap` only clips what is painted).
+ */
+const CELL_MAX_WIDTH: Partial<Record<IncidentColumnId, number>> = { subject: 360, service: 260 };
+
 /** The cell of one column (see `INCIDENT_COLUMNS`) for an incident row; "—" when the value is missing. */
 function renderCell(id: IncidentColumnId, incident: BeIncident): JSX.Element {
   switch (id) {
@@ -154,6 +161,12 @@ function renderCell(id: IncidentColumnId, incident: BeIncident): JSX.Element {
       ) : (
         <>—</>
       );
+    case "service":
+      return (
+        <Typography variant="body2" noWrap title={incident.service?.name ?? undefined}>
+          {incident.service?.name || "—"}
+        </Typography>
+      );
     case "category":
       return <>{incident.category || "—"}</>;
     case "assignmentGroup":
@@ -188,6 +201,8 @@ function cellText(id: IncidentColumnId, incident: BeIncident): string {
       return incidentStateLabel(incident.state);
     case "priority":
       return incidentPriorityLabel(incident.priority);
+    case "service":
+      return incident.service?.name ?? "";
     case "category":
       return incident.category ?? "";
     case "assignmentGroup":
@@ -603,7 +618,7 @@ export default function IncidentsTab(): JSX.Element {
                       </TableCell>
                     )}
                     {visibleColumns.map((id) => (
-                      <TableCell key={id} sx={id === "subject" ? { maxWidth: 360 } : undefined}>
+                      <TableCell key={id} sx={CELL_MAX_WIDTH[id] ? { maxWidth: CELL_MAX_WIDTH[id] } : undefined}>
                         {renderCell(id, incident)}
                       </TableCell>
                     ))}

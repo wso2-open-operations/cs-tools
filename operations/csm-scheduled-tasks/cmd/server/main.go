@@ -44,6 +44,7 @@ import (
 	acpnotify "github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/notify"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/salesentity"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acpexcludedscan"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/amusagescan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/announcementpublish"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/auditlog"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/autoclosure"
@@ -1025,6 +1026,73 @@ func main() {
 			}),
 	}
 
+	// The monthly per-account-manager EOL and deprecated product usage
+	// emails (internal/amusagescan): the two reports above, regrouped so each
+	// account manager gets only their own customer accounts, plus one email
+	// listing the accounts with no usable account manager. That email goes
+	// only to ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS (comma-separated),
+	// which is also the switch: unset, the task does nothing. The task's
+	// SUB_CRON_RECIPIENTS "to" (optional) is added to the To of every account
+	// manager's email beside the manager, and its "cc" (optional) is copied on
+	// them; neither is on the no-account-manager email. Account and project
+	// links reuse EOL_USAGE_REPORT_PORTAL_BASE_URL.
+	//
+	// ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS (comma-separated)
+	// is the guardrail against mailing a customer list to an outside party: an
+	// account manager whose address (from the CSM user row) is not in one of
+	// these domains is not mailed, and that manager's accounts go in the
+	// no-account-manager email instead. The email service is not relied on to
+	// filter anything. Unset, the EOL report's
+	// EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS applies, so the guardrail is
+	// not lost by forgetting the new name; with neither, startup refuses (fail closed). The
+	// configured lists (the no-AM recipients, "to", "cc") are not filtered.
+	//
+	// registry.Task.To/Cc stay nil, as for the full reports: failures alert ALERT_RECIPIENTS alone, never every account manager.
+	amUsageTo, amUsageCc := recipientsFor(recipientOverrides, amusagescan.TaskName)
+	amUsageRecipients := amusagescan.Recipients{
+		NoAccountManager: splitComma(os.Getenv("ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS")),
+		To:               amUsageTo, Cc: amUsageCc,
+	}
+	if alertsEnabled && emailBaseURL == "" && len(amUsageRecipients.NoAccountManager) > 0 {
+		slog.Error("the account manager product usage report has recipients but EMAIL_BASE_URL is not set; refusing to start since the report could never be sent",
+			"task", amusagescan.TaskName)
+		os.Exit(1)
+	}
+	amUsageEmail := notify.ForReport(emailClient, debugFor(recipientOverrides, amusagescan.TaskName))
+	amUsageSchedule := scheduleFor(scheduleOverrides, amusagescan.TaskName, amusagescan.DefaultSchedule)
+	amUsageDomains := amUsageAllowedDomains(os.Getenv("ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS"),
+		os.Getenv("EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS"))
+	// Fail closed: the domain list is what keeps customer data from being
+	// mailed to an outside address on a CSM user row, so the task never runs
+	// without one.
+	if len(amUsageRecipients.NoAccountManager) > 0 && len(amUsageDomains) == 0 {
+		slog.Error("the account manager product usage report is on (ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS) but no recipient domain list is set; refusing to start: set ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS",
+			"task", amusagescan.TaskName)
+		os.Exit(1)
+	}
+	amUsageOptions := amusagescan.Options{PortalBaseURL: eolUsagePortalBase, EmailsEnabled: alertsEnabled,
+		AllowedRecipientDomains: amUsageDomains}
+	amUsageScheduled := amUsageOptions
+	amUsageScheduled.Anchor = periodStart(amUsageSchedule)
+	amUsageTask := registry.Task{
+		Name:     amusagescan.TaskName,
+		Schedule: amUsageSchedule,
+		Handler:  amusagescan.SendReport(eolUsageReportClient, deprecatedUsageReportClient, amUsageEmail, amUsageRecipients, amUsageScheduled),
+		// --recipients/--cc of a manual run-now redirect every email of the
+		// run (see reportRunNow); --managers sends only those managers'
+		// emails, for real (see amusagescan.Options.OnlyManagers).
+		RunNowFlags: amUsageRunNowFlags,
+		RunNowNarrow: amUsageRunNow(amUsageEmail, emailClient,
+			func(email notify.Sender, rec, managers []string) func(ctx context.Context) error {
+				opts := amUsageOptions
+				opts.AnyDay = true
+				opts.OnlyManagers = managers
+				r := amUsageRecipients
+				r.NoAccountManager = orRecipients(r.NoAccountManager, rec)
+				return amusagescan.SendReport(eolUsageReportClient, deprecatedUsageReportClient, email, r, opts)
+			}),
+	}
+
 	const autoclosureTaskName = "case_autoclosure"
 	autoclosureTo, autoclosureCc := recipientsFor(recipientOverrides, autoclosureTaskName)
 
@@ -1299,7 +1367,7 @@ func main() {
 		// which send them seconds after the change rather than on this tick.
 	}
 	tasks = append(tasks, regressionTasks...)
-	tasks = append(tasks, eolUsageTask)
+	tasks = append(tasks, eolUsageTask, amUsageTask)
 
 	// Registered only when enabled, rather than registered-and-inert, so the
 	// ledger shows no run at all for a task that is switched off -- an inert
@@ -2482,6 +2550,16 @@ func splitComma(s string) []string {
 		}
 	}
 	return result
+}
+
+// amUsageAllowedDomains is the account manager emails' recipient domain
+// list: its own setting, or, when that is unset or empty, the EOL report's,
+// so the guardrail is not lost by leaving the new name out.
+func amUsageAllowedDomains(own, eolFallback string) []string {
+	if d := splitComma(own); len(d) > 0 {
+		return d
+	}
+	return splitComma(eolFallback)
 }
 
 // loadDotEnv reads a .env file and sets any unset environment variables

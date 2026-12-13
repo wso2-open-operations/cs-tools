@@ -125,7 +125,7 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		}
 
 		// project_contact needs an account_contact row, so one is made without a Salesforce id.
-		accountContactID, _, err := upsertAccountContact(ctx, tx, "", target.AccountID, userName, nil, in.Actor, "")
+		accountContactID, _, err := upsertAccountContact(ctx, tx, "", target.AccountID, userID, userName, nil, in.Actor, "")
 		if err != nil {
 			return err
 		}
@@ -228,10 +228,13 @@ func internalInviteUser(ctx context.Context, tx pgx.Tx, in domain.InternalInvite
 	case len(matches) == 1:
 		return matches[0].id, matches[0].userName, nil
 	}
-	id, userName, _, err = upsertMembershipUser(ctx, tx, domain.SalesforceMembershipUpsert{
+	user, err := upsertMembershipUser(ctx, tx, domain.SalesforceMembershipUpsert{
 		ContactEmail: in.Email, ContactFirstName: in.FirstName, ContactLastName: in.LastName, State: state,
 	}, in.Actor)
-	return id, userName, err
+	if err != nil {
+		return "", "", err
+	}
+	return user.ID, user.UserName, nil
 }
 
 // syncInternalAdminRole grants customer_admin to a user who is an admin on any

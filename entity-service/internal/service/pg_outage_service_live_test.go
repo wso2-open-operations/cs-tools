@@ -54,21 +54,16 @@ func TestPGOutageServiceLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	// t.Cleanup, not defer: the fixture rows are removed by a cleanup that needs
+	// the pool still open.
+	t.Cleanup(pool.Close)
 
 	repo := repository.NewOutageRepository(repository.NewScoped(pool))
 	svc := NewOutageService(repo)
 
 	// An offering with no cloud monitor, so the publication gate does not
 	// fire and this test never creates something publicly visible.
-	var offeringID string
-	err = pool.QueryRow(ctx, `
-SELECT so.id::text FROM service_offering so
- WHERE NOT EXISTS (SELECT 1 FROM cloud_monitor m WHERE m.service_offering_id = so.id)
- LIMIT 1`).Scan(&offeringID)
-	if err != nil {
-		t.Fatalf("find unmonitored offering: %v", err)
-	}
+	offeringID := seedOutageLiveFixture(t, pool).Unmonitored[0]
 
 	begin := time.Now().UTC().Add(-90 * time.Minute).Format(time.RFC3339)
 	created, err := svc.CreateOutage(ctx, domain.CreateOutageRequest{

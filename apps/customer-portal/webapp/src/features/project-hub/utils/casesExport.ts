@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { PORTAL_VIEW_HEADER, getStoredPortalView } from "@utils/portalView";
 import { buildCsvContent, downloadCsvFile } from "@utils/csv";
 import { downloadPdfFile, type PdfColumnStyle } from "@utils/pdf";
 import type { GlobalSearchCase, GlobalSearchResponse } from "@features/project-hub/types/globalSearch";
@@ -107,6 +108,7 @@ export async function fetchAllCasesForExport(
 
   const allCases: GlobalSearchCase[] = [];
   let offset = 0;
+  const view = getStoredPortalView();
 
   for (;;) {
     const body = {
@@ -119,6 +121,8 @@ export async function fetchAllCasesForExport(
 
     const response = await authFetch(`${baseUrl}/search`, {
       method: "POST",
+      // The view the export started in, on every page, even if the tab changes.
+      headers: view ? { [PORTAL_VIEW_HEADER]: view } : undefined,
       body: JSON.stringify(body),
     });
 

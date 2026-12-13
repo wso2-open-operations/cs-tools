@@ -285,6 +285,14 @@ func (s *userService) GetUser(ctx context.Context, id string) (domain.UserDetail
 }
 
 // SearchUsers implements UserService.
+// searchableUserTypes are the userTypes filter values: the types a Postgres
+// user can have (see userTypeToEnum).
+var searchableUserTypes = map[domain.UserType]bool{
+	domain.UserTypeInternal: true,
+	domain.UserTypeCustomer: true,
+	domain.UserTypeSystem:   true,
+}
+
 func (s *userService) SearchUsers(ctx context.Context, req domain.SearchUsersRequest) (domain.SearchUsersResponse, error) {
 	if err := normalizeUserPagination(&req.Pagination); err != nil {
 		return domain.SearchUsersResponse{}, err
@@ -316,8 +324,14 @@ func (s *userService) SearchUsers(ctx context.Context, req domain.SearchUsersReq
 	if len(req.Filters.Emails) > 50 {
 		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "emails cannot contain more than 50 values"}
 	}
+	if len(req.Filters.SearchQueryEmails) > 50 {
+		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "searchQueryEmails cannot contain more than 50 values"}
+	}
 	if len(req.Filters.RoleIDs) > 50 {
 		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "roleIds cannot contain more than 50 values"}
+	}
+	if err := validateEnums("userTypes", req.Filters.UserTypes, searchableUserTypes); err != nil {
+		return domain.SearchUsersResponse{}, err
 	}
 
 	users, total, err := s.repo.SearchUsers(ctx, req)
@@ -387,16 +401,38 @@ func (s *userService) GetMe(ctx context.Context) (domain.GetUserMeResponse, erro
 
 	firstName := user.FirstName
 	return domain.GetUserMeResponse{
-		ID:        user.ID,
-		Email:     user.Email,
-		FirstName: &firstName,
-		LastName:  user.LastName,
-		TimeZone:  user.Timezone,
-		Phone:     user.Phone,
-		UserType:  user.UserType,
-		Roles:     roles,
-		Groups:    groups,
+		ID:           user.ID,
+		Email:        user.Email,
+		FirstName:    &firstName,
+		LastName:     user.LastName,
+		TimeZone:     user.Timezone,
+		Phone:        user.Phone,
+		UserType:     user.UserType,
+		Roles:        roles,
+		Groups:       groups,
+		OwnsAccounts: s.ownsAccounts(ctx, user),
 	}, nil
+}
+
+// accountOwnership is the optional part of AccessService that says whether a
+// person owns an account; a service without it (a test fake) owns nothing.
+type accountOwnership interface {
+	OwnsAccounts(ctx context.Context, email string) (bool, error)
+}
+
+// ownsAccounts is best-effort like the groups: a failed lookup only hides the
+// "owned" view, it never fails the identity response.
+func (s *userService) ownsAccounts(ctx context.Context, user domain.User) bool {
+	owner, ok := s.access.(accountOwnership)
+	if !ok || user.UserType != domain.UserTypeInternal {
+		return false
+	}
+	owns, err := owner.OwnsAccounts(ctx, user.Email)
+	if err != nil {
+		slog.WarnContext(ctx, "get me: could not check account ownership", "callerId", auth.IdentityFromContext(ctx).UserID)
+		return false
+	}
+	return owns
 }
 
 // GetUsersByIDs implements UserService.

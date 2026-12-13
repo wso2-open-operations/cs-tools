@@ -26,8 +26,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 )
 
@@ -310,6 +312,12 @@ type Config struct {
 	// GithubOutboundInterval is how often to drain the outbound queue when the
 	// last pass came back short. A backlog drains at full speed regardless.
 	GithubOutboundInterval time.Duration
+	// LogCollectionRepo is LOG_COLLECTION_REPO: the "owner/repository" whose
+	// workflows collect a Component Log Request's logs and delete them after
+	// the request is closed. Its token must be in GITHUB_REPO_TOKENS; the
+	// shared GITHUB_TOKEN is never used for it. Unset, the log-collection
+	// routes answer 503.
+	LogCollectionRepo string
 
 	// SpecialistHandoffConfig is SPECIALIST_HANDOFF_CONFIG, raw: the JSON
 	// that routes "Escalate to specialist team" handoffs (products, their
@@ -693,6 +701,18 @@ type Config struct {
 	// wired to unconditional, RLS-bypassing access to every project and
 	// case for every customer.
 	CustomerPortalBackendClientID string
+	// CustomerPortalViewModesEnabled lets the customer portal backend choose, per
+	// request, how an internal user is treated: as a customer on their own
+	// projects ("my", the default) or as staff ("all")
+	// (CUSTOMER_PORTAL_VIEW_MODES_ENABLED). Defaults to false, which keeps
+	// today's behaviour. Turn it on only after the customer portal web app
+	// ships its tabs, or staff lose their all-projects list.
+	CustomerPortalViewModesEnabled bool
+	// CustomerPortalOwnerColumns are the account columns that make an internal
+	// user an account owner, who gets the read-only "owned" view
+	// (CUSTOMER_PORTAL_OWNER_COLUMNS, only names in repository.ValidateOwnerColumns'
+	// allow-list). Defaults to the technical and secondary technical owner.
+	CustomerPortalOwnerColumns []string
 	// SalesEntity* is the Choreo connection to REST sales/sales-entity-service
 	// (POST /customer-search), not GraphQL sales/entity-graphql-service and not
 	// Salesforce. The four connection fields are all-or-nothing like Event Hub.
@@ -861,6 +881,7 @@ func Load() *Config {
 		GithubIntegrationLogin:          os.Getenv("GITHUB_INTEGRATION_LOGIN"),
 		GithubRepoConfigPath:            strings.TrimSpace(os.Getenv("GITHUB_REPO_CONFIG_PATH")),
 		GithubOutboundInterval:          envDuration("GITHUB_OUTBOUND_INTERVAL", 15*time.Second),
+		LogCollectionRepo:               strings.TrimSpace(os.Getenv("LOG_COLLECTION_REPO")),
 		CSMPortalBaseURL:                os.Getenv("CSM_PORTAL_BASE_URL"),
 		SpecialistHandoffConfig:         os.Getenv("SPECIALIST_HANDOFF_CONFIG"),
 		SpecialistHandoffGithubTokens:   os.Getenv("SPECIALIST_HANDOFF_GITHUB_TOKENS"),
@@ -973,6 +994,8 @@ func Load() *Config {
 	cfg.ACPInternalEmailDomains = splitComma(os.Getenv("ACP_INTERNAL_EMAIL_DOMAINS"))
 	cfg.ACPReactivationPollInterval = envDuration("ACP_REACTIVATION_POLL_INTERVAL", 5*time.Second)
 	cfg.AuditLogEnabled = getBoolOrDefault("CSM_AUDIT_LOG_ENABLED", false)
+	cfg.CustomerPortalViewModesEnabled = getBoolOrDefault("CUSTOMER_PORTAL_VIEW_MODES_ENABLED", false)
+	cfg.CustomerPortalOwnerColumns = splitCommaOrDefault(os.Getenv("CUSTOMER_PORTAL_OWNER_COLUMNS"), repository.DefaultOwnerColumns)
 	cfg.AuditLogMonthsAhead = envIntInRange("CSM_AUDIT_LOG_MONTHS_AHEAD", 3, 2, 24)
 	cfg.AuditLogRetentionMonths = envIntInRange("CSM_AUDIT_LOG_RETENTION_MONTHS", 18, 12, 120)
 	cfg.CSMMigrationCustomerEngagementIngestEnabled = envFlagOn("CSM_MIGRATION_CUSTOMER_ENGAGEMENT_INGEST_ENABLED")
@@ -1147,6 +1170,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("%s must be greater than 0, got %s", t.name, t.val)
 		}
 	}
+	if err := repository.ValidateOwnerColumns(c.CustomerPortalOwnerColumns); err != nil {
+		return fmt.Errorf("CUSTOMER_PORTAL_OWNER_COLUMNS: %w", err)
+	}
 	// QUERY_HOUR_INTERNAL_EMAIL_DOMAIN is matched with HasSuffix, so a
 	// value missing the "@" matches more than it looks like it does:
 	// "wso2.com" would also accept someone@notwso2.com. Reject it here
@@ -1274,8 +1300,20 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
-	if _, err := github.ParseRepoTokens(c.GithubRepoTokens); err != nil {
+	repoTokens, err := github.ParseRepoTokens(c.GithubRepoTokens)
+	if err != nil {
 		return err
+	}
+	if v := c.LogCollectionRepo; v != "" {
+		owner, repo, ok := strings.Cut(v, "/")
+		if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") || strings.ContainsFunc(v, unicode.IsSpace) {
+			return fmt.Errorf("LOG_COLLECTION_REPO %q is not owner/repository", v)
+		}
+		_, byRepo := repoTokens[strings.ToLower(v)]
+		_, byOwner := repoTokens[strings.ToLower(owner)]
+		if !byRepo && !byOwner {
+			return fmt.Errorf("LOG_COLLECTION_REPO %q has no token in GITHUB_REPO_TOKENS", v)
+		}
 	}
 	if v := c.CaseEscalationNotices; v != "" && v != "true" && v != "false" {
 		return fmt.Errorf("CASE_ESCALATION_NOTICES_ENABLED %q must be true, false or unset", v)

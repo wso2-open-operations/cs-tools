@@ -48,6 +48,9 @@ type SMEGitIssueRoundAlert struct {
 	Called []string
 	// Skipped, when set, is why the round called nobody.
 	Skipped string
+	// StopLink opens the portal's "Stop call alerts" page for the issue.
+	// Empty shows no link.
+	StopLink string
 }
 
 // SMEGitIssueEndedAlert is SendSMEGitIssueEndedAlert's card content.
@@ -77,10 +80,13 @@ func smeGitIssueHeader(priority, title, repository string, number int, team stri
 	return &chatCardHeader{Title: priority + " GitHub issue: " + title, Subtitle: subtitle}
 }
 
-func smeGitIssueLinks(issueURL, caseNumber, caseLink string) chatCardSection {
+func smeGitIssueLinks(issueURL, caseNumber, caseLink, stopLink string) chatCardSection {
 	text := caseAlertLine(`<a href="%s">View issue</a>`, issueURL)
 	if caseNumber != "" && caseLink != "" {
 		text += caseAlertLine(` · <a href="%s">Case %s</a>`, caseLink, caseNumber)
+	}
+	if stopLink != "" {
+		text += caseAlertLine(` · <a href="%s">Stop calls</a>`, stopLink)
 	}
 	return chatCardSection{Widgets: []chatCardWidget{{TextParagraph: &chatTextParagraph{Text: text}}}}
 }
@@ -105,7 +111,7 @@ func (c *GoogleChatClient) SendSMEGitIssueRoundAlert(ctx context.Context, audien
 			Sections: []chatCardSection{
 				{Widgets: []chatCardWidget{{TextParagraph: &chatTextParagraph{Text: round}}}},
 				{Widgets: []chatCardWidget{{TextParagraph: &chatTextParagraph{Text: "To stop the calls, assign the issue to yourself and set it to In Progress on its project board."}}}},
-				smeGitIssueLinks(a.IssueURL, a.CaseNumber, a.CaseLink),
+				smeGitIssueLinks(a.IssueURL, a.CaseNumber, a.CaseLink, a.StopLink),
 			},
 		}}},
 		Thread: &chatThread{ThreadKey: smeGitIssueThreadKey(a.Repository, a.IssueNumber)},
@@ -124,7 +130,7 @@ func (c *GoogleChatClient) SendSMEGitIssueEndedAlert(ctx context.Context, audien
 			Header: smeGitIssueHeader(a.Priority, "SME calls ended", a.Repository, a.IssueNumber, a.Team),
 			Sections: []chatCardSection{
 				{Widgets: []chatCardWidget{{TextParagraph: &chatTextParagraph{Text: caseAlertLine(`Calls ended: %s.`, a.Reason)}}}},
-				smeGitIssueLinks(a.IssueURL, a.CaseNumber, a.CaseLink),
+				smeGitIssueLinks(a.IssueURL, a.CaseNumber, a.CaseLink, ""),
 			},
 		}}},
 		Thread: &chatThread{ThreadKey: smeGitIssueThreadKey(a.Repository, a.IssueNumber)},

@@ -14,13 +14,14 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useAsgardeo } from "@asgardeo/react";
 import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import type { UserDetails } from "@features/settings/types/users";
 import { useLogger } from "@hooks/useLogger";
 import { AUTH_NOT_READY_ERROR_MESSAGE } from "@constants/apiConstants";
 import { setUserPreferredTimeZone } from "@utils/dateTime";
+import { PORTAL_VIEW_HEADER, discardDisallowedPortalView, resetViewQueries } from "@utils/portalView";
 import { ApiError } from "@utils/ApiError";
 import { CORRELATION_ID_HEADER, newCorrelationId } from "@utils/correlationId";
 
@@ -33,6 +34,7 @@ const useGetUserDetails = (): UseQueryResult<UserDetails, Error> => {
   const { isSignedIn, isLoading: isAuthLoading } = useAsgardeo();
   const authFetch = useAuthApiClient();
   const logger = useLogger();
+  const queryClient = useQueryClient();
 
   return useQuery({
     queryKey: ["userDetails"],
@@ -53,7 +55,12 @@ const useGetUserDetails = (): UseQueryResult<UserDetails, Error> => {
         const response = await authFetch(requestUrl, {
           method: "GET",
           cache: "no-store",
-          headers: { [CORRELATION_ID_HEADER]: correlationId },
+          // Always "my" so a stale "all" can never lock the user out of the
+          // call that says which views they are allowed.
+          headers: {
+            [CORRELATION_ID_HEADER]: correlationId,
+            [PORTAL_VIEW_HEADER]: "my",
+          },
         });
 
         logger.debug(`[useGetUserDetails] Response status: ${response.status}`);
@@ -87,6 +94,9 @@ const useGetUserDetails = (): UseQueryResult<UserDetails, Error> => {
               ? String(tzRaw)
               : "";
         setUserPreferredTimeZone(timeZone);
+        if (discardDisallowedPortalView(data.portalViews as string[] | undefined)) {
+          resetViewQueries(queryClient);
+        }
         return { ...data, timeZone } as UserDetails;
       } catch (error) {
         if (

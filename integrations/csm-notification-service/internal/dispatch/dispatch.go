@@ -139,6 +139,9 @@ type callSender interface {
 type linkResolver interface {
 	ResolveLinks(ctx context.Context, emails []string, projectID, caseID string) ([]recipientlinks.RecipientLink, error)
 	CSMLink(caseID string) string
+	// CustomerLink is the customer portal's case link, for an event that
+	// already names its customer recipients.
+	CustomerLink(projectID, caseID string) string
 	ChangeRequestLink(audience, changeRequestID, projectID string) string
 	OutageLink(outageID string) string
 	// ProjectLink is a project's page in the CSM portal.
@@ -255,6 +258,9 @@ type Dispatcher struct {
 	// caseGitIssues calls the SME leads for case.github_issue_opened; set via
 	// WithCaseGitIssuePager, nil means the event is logged and acknowledged.
 	caseGitIssues caseGitIssuePager
+	// gitIssueStops and mailStops act on paging.stop_requested (call_stop.go).
+	gitIssueStops gitIssueStopper
+	mailStops     mailRuleStopper
 
 	// specialOps is the SME page for incident.special_ops_alert; see
 	// DeferSpecialOpsPage.
@@ -1282,6 +1288,8 @@ func (d *Dispatcher) dispatchByType(ctx context.Context, record eventbus.Record,
 		return d.handleMailAlert(ctx, env.Payload)
 	case events.TypeCaseGitHubIssueOpened:
 		return d.handleCaseGitIssueOpened(ctx, env.Payload)
+	case events.TypePagingStopRequested:
+		return d.handlePagingStop(ctx, env.Payload)
 	case events.TypeIncidentSpecialOpsAlert:
 		return d.handleSpecialOpsAlert(ctx, env.EntityID, env.Payload)
 	case events.TypeSLATierReached:
@@ -1392,7 +1400,7 @@ func (d *Dispatcher) handleCaseCreated(ctx context.Context, record eventbus.Reco
 	fullDescription := d.resolveFullCaseDescription(ctx, p.DescriptionTruncated, p.Description, p.CaseID)
 	description := d.lazyInlineImages(ctx, fullDescription, inlineimages.Scope{WorkItemID: p.CaseID})
 
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.RecipientUserIDs, p.ProjectID, p.CaseID)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -1548,7 +1556,20 @@ func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Rec
 		d.slaEngine.CompleteResponseClock(ctx, p.CaseID)
 	}
 
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	recipients := p.Recipients
+	if p.IsInternalNote {
+		// An internal note goes only to operator-domain addresses, checked
+		// here and not left to the publisher's customerRecipients: a
+		// misclassified external address must still never get one (entity-service
+		// applies the same rule before publishing). Nothing left is a no-op,
+		// not an error, as for a note whose recipients were all customers.
+		recipients = slices.DeleteFunc(slices.Clone(p.Recipients), func(e string) bool { return !recipientlinks.IsOperatorAddress(e) })
+		if len(recipients) == 0 {
+			slog.InfoContext(ctx, "dispatch: internal note not sent, no recipient is on the operator domain", "caseID", p.CaseID)
+			return nil
+		}
+	}
+	groups, groupUserIDs, err := d.groupByAudience(ctx, recipients, p.CustomerRecipients, p.RecipientUserIDs, p.ProjectID, p.CaseID)
 	if err != nil {
 		return err
 	}
@@ -1739,7 +1760,7 @@ func (d *Dispatcher) handleStatusChanged(ctx context.Context, record eventbus.Re
 		d.slaEngine.ApplyStateEffects(ctx, p.CaseID, p.NewStatus)
 	}
 
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.RecipientUserIDs, p.ProjectID, p.CaseID)
 	if err != nil {
 		return err
 	}
@@ -1881,7 +1902,7 @@ func (d *Dispatcher) handleCaseAssigned(ctx context.Context, record eventbus.Rec
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode case.assigned payload: %w", err)
 	}
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.RecipientUserIDs, p.ProjectID, p.CaseID)
 	if err != nil {
 		return err
 	}
@@ -2123,7 +2144,7 @@ func (d *Dispatcher) handleSeverityChanged(ctx context.Context, record eventbus.
 	emailOldLabel := emailSeverityLabel(p.OldSeverity)
 	emailNewLabel := emailSeverityLabel(p.NewSeverity)
 
-	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
+	groups, groupUserIDs, err := d.groupByAudience(ctx, p.Recipients, p.CustomerRecipients, p.RecipientUserIDs, p.ProjectID, p.CaseID)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -2219,6 +2240,41 @@ func (d *Dispatcher) groupByLink(ctx context.Context, recipients []string, proje
 		groups[l.CaseLink] = append(groups[l.CaseLink], l.Email)
 		if l.UserID != "" {
 			groupUserIDs[l.CaseLink] = append(groupUserIDs[l.CaseLink], l.UserID)
+		}
+	}
+	return groups, groupUserIDs, nil
+}
+
+// groupByAudience is groupByLink for the case.* email events that carry
+// CustomerRecipients, which entity-service works out from the case's project
+// contacts: a recipient in it gets the customer-portal link, everyone else the
+// CSM-portal link, with no role lookup. An event without the field (an older
+// publisher) is classified by role through groupByLink. groupUserIDs, which
+// only feeds the send log (see groupByLink), comes from the event's
+// recipientUserIds, so nothing is looked up; a recipient without an id there
+// is simply not named in the log.
+func (d *Dispatcher) groupByAudience(ctx context.Context, recipients []string, customerRecipients *[]string, userIDs map[string]string, projectID, caseID string) (groups map[string][]string, groupUserIDs map[string][]string, err error) {
+	if customerRecipients == nil {
+		return d.groupByLink(ctx, recipients, projectID, caseID)
+	}
+	if len(recipients) == 0 {
+		return nil, nil, fmt.Errorf("dispatch: event payload has no recipients")
+	}
+	customers := make(map[string]struct{}, len(*customerRecipients))
+	for _, e := range *customerRecipients {
+		customers[strings.ToLower(e)] = struct{}{}
+	}
+	customerLink, csmLink := d.links.CustomerLink(projectID, caseID), d.links.CSMLink(caseID)
+	groups = make(map[string][]string, 2)
+	groupUserIDs = make(map[string][]string, 2)
+	for _, e := range recipients {
+		link := csmLink
+		if _, ok := customers[strings.ToLower(e)]; ok {
+			link = customerLink
+		}
+		groups[link] = append(groups[link], e)
+		if id := userIDs[strings.ToLower(e)]; id != "" {
+			groupUserIDs[link] = append(groupUserIDs[link], id)
 		}
 	}
 	return groups, groupUserIDs, nil
@@ -2574,7 +2630,13 @@ func (d *Dispatcher) sendPerGroup(ctx context.Context, baseKey string, groups, g
 		// addresses themselves (this repo's own "no recipient emails in
 		// logs" convention — see internal/entity's do() doc comment) —
 		// still traceable to a specific recipient without raw PII.
-		slog.InfoContext(ctx, "dispatch: email sent", "subject", subject, "recipientCount", len(to), "recipientUserIds", groupUserIDs[caseLink])
+		// The message says which portal's link this group got: internal users
+		// for the CSM portal (staff), customers for the customer portal.
+		sentMsg := "dispatch: email sent to customers"
+		if caseLink == csmLink {
+			sentMsg = "dispatch: email sent to internal users"
+		}
+		slog.InfoContext(ctx, sentMsg, "subject", subject, "recipientCount", len(to), "recipientUserIds", groupUserIDs[caseLink])
 		owned = append(owned, caseLink)
 	}
 	return owned, errors.Join(errs...)

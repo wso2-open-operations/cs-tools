@@ -838,12 +838,14 @@ const advanceDeployedProductNumberSeqQuery = `
 // the project of the deployment and whether the version belongs to the
 // product, plus the product's class and whether the project is internal, by its sf_id prefix
 // ($5; the Internal App Support rules). A deployment the caller may not see reads as
-// absent. $2 is NULL for a product with no versions.
+// absent. $2 is NULL for a product with no versions. The product row is locked
+// FOR SHARE until the insert commits, so a catalogue save changing its class
+// (which takes FOR UPDATE) waits instead of slipping between check and insert.
 const deployedProductCreateRefsQuery = `
 	SELECT
 		(SELECT d.project_id::text FROM deployment d WHERE d.id = $1::uuid),
 		EXISTS (SELECT 1 FROM product_version v WHERE v.id = $2::uuid AND v.product_id = $3::uuid),
-		(SELECT p.category::text FROM product p WHERE p.id = $3::uuid),
+		(SELECT p.category::text FROM product p WHERE p.id = $3::uuid FOR SHARE OF p),
 		(SELECT starts_with(pr.sf_id, $5) FROM project pr WHERE pr.id = $4::uuid)`
 
 const createDeployedProductQuery = `

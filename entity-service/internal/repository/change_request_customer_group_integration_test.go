@@ -43,6 +43,14 @@ const (
 	crScopeUserB1 = crScopeUserCarol
 )
 
+// makeExternal types the user EXTERNAL. The AFTER INSERT trigger recomputes
+// user_type from the user's roles, so a value inserted with the row is lost;
+// a membership only grants access to an active EXTERNAL (or INTERNAL) user.
+func (f *crFlow) makeExternal(userID string) {
+	f.t.Helper()
+	f.execSQL(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, userID)
+}
+
 // registerContact makes an existing user a REGISTERED portal-user contact of
 // the project (account contact, project contact, PORTAL_USER role).
 func (f *crFlow) registerContact(projectID, accountID, userID string) {
@@ -51,6 +59,7 @@ func (f *crFlow) registerContact(projectID, accountID, userID string) {
 	if err := f.scoped.QueryRow(f.sys, `SELECT user_name FROM "user" WHERE id = $1`, userID).Scan(&email); err != nil {
 		f.t.Fatalf("read user %s: %v", userID, err)
 	}
+	f.makeExternal(userID)
 	var acID, pcID string
 	if err := f.scoped.QueryRow(f.sys,
 		`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)

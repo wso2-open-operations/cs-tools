@@ -12,8 +12,8 @@ open their real directory.
 ## Users
 
 The Users directory lists every account on the platform. Search by username or email
-(case-insensitive), and narrow the list with the Roles, Groups, Teams, and Status filters;
-they combine, so picking a role and a team returns only users who match both.
+(case-insensitive), or paste a user ID or Asgardeo ID to find that exact user, and narrow the list with the
+Roles, Groups, Teams, and Status filters; they combine, so picking a role and a team returns only users who match both.
 
 Click any row to open that person's profile, which shows their full role list and other
 details the table truncates. There's no way to change a user's roles, deactivate an account,

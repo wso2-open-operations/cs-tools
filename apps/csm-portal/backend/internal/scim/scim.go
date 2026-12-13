@@ -19,12 +19,15 @@ package scim
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 )
 
 const (
@@ -118,9 +121,11 @@ func (c *Client) SearchUser(ctx context.Context, email string) (*UserInfo, error
 // "external" org and, if so, whether the account is locked, mirroring
 // asgardeo-user-check's searchUser. A single itemsPerPage=1 lookup is enough
 // to answer an existence check, so unlike SearchUser this does not paginate.
+// id is requested explicitly: a search response only carries the attributes it
+// was asked for.
 func (c *Client) SearchExternalUser(ctx context.Context, email string) (*ExternalUserInfo, error) {
 	reqBody, err := json.Marshal(scimExternalSearchRequest{
-		Attributes:   []string{attrUserName, attrSchema},
+		Attributes:   []string{attrID, attrUserName, attrSchema},
 		Filter:       fmt.Sprintf("userName eq %q", email),
 		ItemsPerPage: 1,
 	})
@@ -143,6 +148,7 @@ func (c *Client) SearchExternalUser(ctx context.Context, email string) (*Externa
 	}
 
 	return &ExternalUserInfo{
+		ID:     result.Resources[0].ID,
 		Exists: true,
 		Locked: extractAccountLocked(result.Resources[0]),
 	}, nil
@@ -227,6 +233,39 @@ func (c *Client) GetUserByID(ctx context.Context, userID string) (UserAssignment
 	groups := make([]GroupAssignment, 0, len(user.Groups))
 	groups = append(groups, user.Groups...)
 	return UserAssignments{Roles: roles, Groups: groups}, nil
+}
+
+// LookupEmailByID returns the email (SCIM userName) of the user whose own
+// Asgardeo ID is userID, looking in the internal org first and then the
+// external one, so a staff member and a customer contact are both found. It
+// returns "" with a nil error when neither org holds that ID. An org that
+// answers 400/404 for an ID it does not hold is "not there", not a failure;
+// any other error is returned. A userName carrying a "domain/" prefix is
+// reduced to the part after it.
+func (c *Client) LookupEmailByID(ctx context.Context, userID string) (string, error) {
+	for _, o := range []string{org, orgExternal} {
+		raw, err := c.do(ctx, http.MethodGet, "/organizations/"+o+"/users/"+url.PathEscape(userID), nil)
+		if err != nil {
+			var upstream *apierror.Error
+			if errors.As(err, &upstream) &&
+				(upstream.StatusCode == http.StatusNotFound || upstream.StatusCode == http.StatusBadRequest) {
+				continue
+			}
+			return "", err
+		}
+
+		var user scimUserByID
+		if err := json.Unmarshal(raw, &user); err != nil {
+			return "", fmt.Errorf("scim: decode user response: %w", err)
+		}
+		if name := user.UserName; name != "" {
+			if i := strings.LastIndex(name, "/"); i >= 0 {
+				name = name[i+1:]
+			}
+			return name, nil
+		}
+	}
+	return "", nil
 }
 
 // GetRole fetches the role with the given Asgardeo role ID and returns its
