@@ -836,15 +836,15 @@ const advanceDeployedProductNumberSeqQuery = `
 
 // deployedProductCreateRefsQuery reads, under the caller's row-level security,
 // the project of the deployment and whether the version belongs to the
-// product, plus the product's class and the project's type name (the
-// Internal App Support rules). A deployment the caller may not see reads as
+// product, plus the product's class and whether the project is internal, by its sf_id prefix
+// ($5; the Internal App Support rules). A deployment the caller may not see reads as
 // absent. $2 is NULL for a product with no versions.
 const deployedProductCreateRefsQuery = `
 	SELECT
 		(SELECT d.project_id::text FROM deployment d WHERE d.id = $1::uuid),
 		EXISTS (SELECT 1 FROM product_version v WHERE v.id = $2::uuid AND v.product_id = $3::uuid),
 		(SELECT p.category::text FROM product p WHERE p.id = $3::uuid),
-		(SELECT pt.name FROM project pr JOIN project_type pt ON pt.id = pr.project_type_id WHERE pr.id = $4::uuid)`
+		(SELECT starts_with(pr.sf_id, $5) FROM project pr WHERE pr.id = $4::uuid)`
 
 const createDeployedProductQuery = `
 	INSERT INTO deployed_product (
@@ -890,9 +890,10 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 		created, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (domain.CreatedDeployedProduct, error) {
 			var deploymentProjectID *string
 			var versionOfProduct bool
-			var productClass, projectTypeName *string
-			if err := tx.QueryRow(ctx, deployedProductCreateRefsQuery, req.DeploymentID, versionID, req.ProductID, req.ProjectID).
-				Scan(&deploymentProjectID, &versionOfProduct, &productClass, &projectTypeName); err != nil {
+			var productClass *string
+			var isInternalProject *bool
+			if err := tx.QueryRow(ctx, deployedProductCreateRefsQuery, req.DeploymentID, versionID, req.ProductID, req.ProjectID, domain.InternalSfIDPrefix).
+				Scan(&deploymentProjectID, &versionOfProduct, &productClass, &isInternalProject); err != nil {
 				return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: read references: %w", err)
 			}
 			if deploymentProjectID == nil {
@@ -901,7 +902,7 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			if !strings.EqualFold(*deploymentProjectID, req.ProjectID) {
 				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: "deploymentId does not belong to projectId"}
 			}
-			if err := checkInternalAppRules(productClass, projectTypeName, versionID != nil, versionOfProduct); err != nil {
+			if err := checkInternalAppRules(productClass, isInternalProject != nil && *isInternalProject, versionID != nil, versionOfProduct); err != nil {
 				return domain.CreatedDeployedProduct{}, err
 			}
 			if beforeDeployedProductInsert != nil {
@@ -951,13 +952,16 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 	}
 }
 
+// internalAppProductClass is product.category for an INTERNAL_APP product.
+var internalAppProductClass = strings.ToUpper(string(domain.ProductClassInternalApp))
+
 // checkInternalAppRules keeps INTERNAL_APP products and Internal App Support
 // projects together, so other project types behave as before: that type takes
 // only INTERNAL_APP products, which have no versions, and no other project
-// takes them.
-func checkInternalAppRules(productClass, projectTypeName *string, hasVersion, versionOfProduct bool) error {
-	isInternalApp := productClass != nil && *productClass == "INTERNAL_APP"
-	isInternalProject := projectTypeName != nil && *projectTypeName == domain.InternalProjectTypeName
+// takes them. A project is internal when its sf_id carries
+// domain.InternalSfIDPrefix, not by the name of its type.
+func checkInternalAppRules(productClass *string, isInternalProject, hasVersion, versionOfProduct bool) error {
+	isInternalApp := productClass != nil && *productClass == internalAppProductClass
 	switch {
 	case isInternalProject && !isInternalApp:
 		return &apierror.ValidationError{Msg: "only INTERNAL_APP products can be deployed in an Internal App Support project"}
@@ -965,6 +969,8 @@ func checkInternalAppRules(productClass, projectTypeName *string, hasVersion, ve
 		return &apierror.ValidationError{Msg: "INTERNAL_APP products can only be deployed in an Internal App Support project"}
 	case isInternalApp && hasVersion:
 		return &apierror.ValidationError{Msg: "versionId must be empty for an INTERNAL_APP product"}
+	case !isInternalApp && !hasVersion:
+		return &apierror.ValidationError{Msg: "versionId is required"}
 	case !isInternalApp && !versionOfProduct:
 		return &apierror.ValidationError{Msg: "versionId is not a version of productId"}
 	}

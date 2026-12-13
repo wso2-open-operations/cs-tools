@@ -17,34 +17,40 @@
 package repository
 
 import (
+	"strings"
 	"testing"
-
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
 func TestCheckInternalAppRules(t *testing.T) {
 	str := func(s string) *string { return &s }
-	internalType := str(domain.InternalProjectTypeName)
 
 	cases := []struct {
 		name             string
-		class, typeName  *string
-		hasVersion, isOf bool
-		wantErr          bool
+		class            *string
+		isInternal       bool
+		hasVersion       bool
+		versionOfProduct bool
+		wantErr          string
 	}{
-		{"internal app in internal project, no version", str("INTERNAL_APP"), internalType, false, false, false},
-		{"internal app with a version", str("INTERNAL_APP"), internalType, true, true, true},
-		{"internal app in another project type", str("INTERNAL_APP"), str("Subscription"), false, false, true},
-		{"software in internal project", str("SOFTWARE"), internalType, true, true, true},
-		{"software in ordinary project, matching version", str("SOFTWARE"), str("Subscription"), true, true, false},
-		{"software in ordinary project, wrong version", str("SOFTWARE"), str("Subscription"), true, false, true},
-		{"software in ordinary project, no version", str("SOFTWARE"), nil, false, false, true},
+		{"internal app in internal project, no version", str("INTERNAL_APP"), true, false, false, ""},
+		{"internal app with a version", str("INTERNAL_APP"), true, true, true, "must be empty"},
+		{"internal app in another project", str("INTERNAL_APP"), false, false, false, "only be deployed in an Internal"},
+		{"software in internal project", str("SOFTWARE"), true, true, true, "only INTERNAL_APP"},
+		{"software in ordinary project, matching version", str("SOFTWARE"), false, true, true, ""},
+		{"software in ordinary project, wrong version", str("SOFTWARE"), false, true, false, "not a version"},
+		{"software in ordinary project, no version", str("SOFTWARE"), false, false, false, "versionId is required"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			err := checkInternalAppRules(c.class, c.typeName, c.hasVersion, c.isOf)
-			if (err != nil) != c.wantErr {
-				t.Fatalf("err = %v, wantErr %v", err, c.wantErr)
+			err := checkInternalAppRules(c.class, c.isInternal, c.hasVersion, c.versionOfProduct)
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("err = %v, want it to contain %q", err, c.wantErr)
 			}
 		})
 	}

@@ -144,6 +144,31 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("an internal project takes an INTERNAL_APP product without a version and refuses software", func(t *testing.T) {
+		if _, err := pool.Exec(sys, `UPDATE project SET sf_id = $2 WHERE id = $1`, depProjectOne, domain.InternalSfIDPrefix+"dpc"); err != nil {
+			t.Fatalf("mark project internal: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(sys, `UPDATE project SET sf_id = $2 WHERE id = $1`, depProjectOne, "sf-DEPONE")
+		})
+		created, err := repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, dpcInternalAppID, ""), dpcActor)
+		if err != nil {
+			t.Fatalf("CreateDeployedProduct(INTERNAL_APP): %v", err)
+		}
+		var version *string
+		if err := scoped.QueryRow(sys, `SELECT version_id::text FROM deployed_product WHERE id = $1`, created.ID).Scan(&version); err != nil {
+			t.Fatalf("read row: %v", err)
+		}
+		if version != nil {
+			t.Errorf("version_id = %q, want NULL", *version)
+		}
+		_, err = repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, depProductID, dpcVersionID), dpcActor)
+		var ve *apierror.ValidationError
+		if !errors.As(err, &ve) {
+			t.Errorf("software in an internal project: err = %v, want a validation error", err)
+		}
+	})
+
 	t.Run("a customer creates in their own project", func(t *testing.T) {
 		if _, err := repo.CreateDeployedProduct(member, req(depProjectOne, depDeployOne, depProductID, dpcVersionID), dpcActor); err != nil {
 			t.Fatalf("CreateDeployedProduct as a member: %v", err)
