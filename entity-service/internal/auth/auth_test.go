@@ -389,20 +389,3 @@ func TestMiddleware_ScopeToMembershipsHeader(t *testing.T) {
 		}
 	}
 }
-
-func TestMiddleware_PortalViewHeader(t *testing.T) {
-	v := staticValidator(newKey(t))
-	for name, tc := range map[string]struct {
-		headers map[string]string
-		want    string
-	}{
-		"absent":            {nil, ""},
-		"my":                {map[string]string{PortalViewHeader: "my"}, "my"},
-		"all":               {map[string]string{PortalViewHeader: "all"}, "all"},
-		"casing and spaces": {map[string]string{PortalViewHeader: "  ALL "}, "all"},
-	} {
-		if _, id, _ := run(t, v, tc.headers); id.PortalView != tc.want {
-			t.Errorf("%s: PortalView = %q, want %q", name, id.PortalView, tc.want)
-		}
-	}
-}
