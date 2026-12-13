@@ -22,7 +22,7 @@ import type { SmartLinkedIncident } from "@features/csm-operations/utils/smartIn
  * The warning shown before a smart incident is resolved: entity-service resolves every open incident its alerts
  * raised with it (the child-incident cascade), so the person is told which ones first. Nothing when there are none.
  */
-export default function SmartIncidentResolveWarning({
+export default function SmartIncidentCascadeWarning({
   linked,
 }: {
   linked: SmartLinkedIncident[];

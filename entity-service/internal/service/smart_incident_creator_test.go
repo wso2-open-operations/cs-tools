@@ -204,8 +204,8 @@ func (f *fakeSmartIncidents) UpdateIncident(context.Context, domain.UpdateIncide
 	return domain.UpdateIncidentResponse{}, nil
 }
 
-func newTestSmartWorker(mode domain.SmartIncidentMode, repo *fakeSmartRepo, ai *fakeAnalyser, incidents *fakeSmartIncidents) *SmartIncidentWorker {
-	w := NewSmartIncidentWorker(repo, ai, incidents, SmartIncidentConfig{
+func newTestSmartCreator(mode domain.SmartIncidentMode, repo *fakeSmartRepo, ai *fakeAnalyser, incidents *fakeSmartIncidents) *SmartIncidentCreator {
+	w := NewSmartIncidentCreator(repo, ai, incidents, SmartIncidentCreatorConfig{
 		Mode: mode, Window: 2 * time.Minute, CallerID: "caller", DefaultServiceID: "default-svc", MaxAttempts: 3,
 	})
 	w.now = func() time.Time { return sw0.Add(10 * time.Minute) }
@@ -231,7 +231,7 @@ func TestAssignOpensOneWindowPerServiceAndEnvironmentAndWindow(t *testing.T) {
 		smartAlert("r1", "billing", "prod", "mem", "ok", 20*time.Second),           // a resolve of a type not in a window
 		smartAlert("r2", "billing", "prod", "db", "clear", 30*time.Second),         // a resolve of a4's type
 	}
-	if err := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
+	if err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(repo.created) != 3 {
@@ -261,7 +261,7 @@ func TestAssignJoinsAnOpenWindowAndSkipsWhenAnotherReplicaHoldsTheLock(t *testin
 	repo := newFakeSmartRepo()
 	repo.open = []domain.SmartWindow{{ID: "open-1", GroupKey: "checkout-api|prod", OpenedOn: sw0, ClosesOn: sw0.Add(2 * time.Minute), Fingerprints: map[string]bool{}}}
 	repo.unassigned = []domain.SmartAlert{smartAlert("a1", "checkout-api", "prod", "db", "critical", time.Minute)}
-	w := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, &fakeAnalyser{}, &fakeSmartIncidents{})
+	w := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, &fakeAnalyser{}, &fakeSmartIncidents{})
 	if err := w.AssignOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestAssignJoinsAnOpenWindowAndSkipsWhenAnotherReplicaHoldsTheLock(t *testin
 	repo2 := newFakeSmartRepo()
 	repo2.lockHeld = true
 	repo2.unassigned = repo.unassigned
-	if err := newTestSmartWorker(domain.SmartIncidentModeShadow, repo2, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
+	if err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo2, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(repo2.assigned) != 0 {
@@ -291,7 +291,7 @@ func TestWindowWhoseAlertsAllResolvedIsAutoResolved(t *testing.T) {
 		smartAlert("r2", "checkout-api", "prod", "http", "clear", 40*time.Second),
 	}
 	ai := &fakeAnalyser{}
-	processed, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background())
+	processed, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background())
 	if err != nil || !processed {
 		t.Fatalf("processed %v err %v", processed, err)
 	}
@@ -310,7 +310,7 @@ func TestWindowWithOneFiringTypeMakesNoCall(t *testing.T) {
 		smartAlert("r3", "checkout-api", "prod", "http", "ok", 40*time.Second), // the other type recovered
 	}
 	ai := &fakeAnalyser{}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if ai.calls != 0 || repo.completed[0].Outcome != domain.SmartOutcomeSingleAlert || repo.completed[0].AnalysisStatus != domain.SmartAnalysisSkipped {
@@ -339,7 +339,7 @@ func TestShadowAnalysesAndRecordsWithoutCreating(t *testing.T) {
 		{Title: "Disk", AlertIDs: []string{"a3"}},
 	}}}
 	incidents := &fakeSmartIncidents{}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	// One entry per alert type, by its first alert, with only the cleaned fields.
@@ -380,7 +380,7 @@ func TestEveryGroupWithOneTypeIsNoGroup(t *testing.T) {
 	ai := &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{
 		{Title: "A", AlertIDs: []string{"a1"}}, {Title: "B", AlertIDs: []string{"a2"}}, {Title: "C", AlertIDs: []string{"a3"}},
 	}}}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if res := repo.completed[0]; res.Outcome != domain.SmartOutcomeNoGroup || len(res.Incidents) != 0 {
@@ -395,7 +395,7 @@ func TestAFailedAnalysisIsRetriedThenFallsBack(t *testing.T) {
 	repo.due = dueWindow(1)
 	repo.windowAll = threeTypes()
 	ai := &fakeAnalyser{err: &smartincident.Error{Status: 502, Code: "model_call_failed"}}
-	w := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{})
+	w := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{})
 	if _, err := w.FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +424,7 @@ func TestAPermanentFailureFallsBackAtOnce(t *testing.T) {
 	repo.due = dueWindow(1)
 	repo.windowAll = threeTypes()
 	ai := &fakeAnalyser{err: &smartincident.Error{Status: 503, Code: "not_configured", Permanent: true}}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(repo.released) != 0 || len(repo.completed) != 1 || repo.completed[0].AnalysisStatus != domain.SmartAnalysisFallback {
@@ -443,7 +443,7 @@ func TestOnCreatesOneIncidentPerGroupOnceAndQuietly(t *testing.T) {
 			RootCauses: []smartincident.RootCause{{Rank: 1, Description: "db", ConfidenceScore: 95, Evidence: []string{"a1"}}}},
 	}}}
 	incidents := &fakeSmartIncidents{repo: repo}
-	w := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents)
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents)
 	for range 2 { // a second run of the same window (its completion was lost) finds the incident by its tag
 		win := dueWindow(1)
 		win.PreviousWindowID = "win-0"
@@ -490,7 +490,7 @@ func TestOnPagesWhenConfigured(t *testing.T) {
 	repo.due = dueWindow(3)
 	repo.windowAll = threeTypes()
 	incidents := &fakeSmartIncidents{repo: repo}
-	w := newTestSmartWorker(domain.SmartIncidentModeOn, repo, &fakeAnalyser{err: errors.New("down")}, incidents)
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{err: errors.New("down")}, incidents)
 	w.cfg.Page = true
 	if _, err := w.FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
@@ -519,7 +519,7 @@ func TestTooManyAlertTypesFallBackWithoutAnAnalysis(t *testing.T) {
 		repo.windowAll = append(repo.windowAll, smartAlert(fmt.Sprintf("m%02d", i), "checkout-api", "prod", fmt.Sprintf("metric-%02d", i), "major", time.Duration(i)*time.Second))
 	}
 	ai := &fakeAnalyser{}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if ai.calls != 0 {
@@ -544,7 +544,7 @@ func TestLeftoverGroupIsNamedAndNotMarkedAI(t *testing.T) {
 		{Title: "Alerts the analysis did not group", AlertIDs: []string{"a3", "a4"}, Leftover: true},
 	}}}
 	incidents := &fakeSmartIncidents{}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	recs := repo.completed[0].Incidents
@@ -576,7 +576,7 @@ func TestGroupsAreBuiltOnlyFromTheWindowsOwnAlertTypes(t *testing.T) {
 		{Title: "Real", AlertIDs: []string{"a1", "ghost", "a2"}},
 	}}}
 	incidents := &fakeSmartIncidents{}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	recs := repo.completed[0].Incidents
@@ -604,7 +604,7 @@ func TestAFailedCreateIsRetriedWithoutADuplicate(t *testing.T) {
 		{Title: "Second", AlertIDs: []string{"a3", "a4"}},
 	}}}
 	incidents := &fakeSmartIncidents{repo: repo, failOn: map[string]bool{"Second": true}}
-	w := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents)
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents)
 
 	repo.due = dueWindow(1)
 	repo.windowAll = fourTypes()
@@ -653,7 +653,7 @@ func TestRetryWaitGrowsWithTheAttempt(t *testing.T) {
 		repo.due = dueWindow(attempts)
 		repo.windowAll = threeTypes()
 		ai := &fakeAnalyser{err: &smartincident.Error{Status: 502, Code: "model_call_failed"}}
-		if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+		if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		want := sw0.Add(10*time.Minute + time.Duration(attempts)*time.Minute)
@@ -688,7 +688,7 @@ func TestSeverityAndCategoryComeFromTheMembersNotTheModel(t *testing.T) {
 			repo.windowAll = tc.alerts
 			ai := &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{{Title: "Group", AlertIDs: []string{"a1", "a2"}}}}}
 			incidents := &fakeSmartIncidents{}
-			if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+			if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			req := incidents.creates[0]
@@ -710,7 +710,7 @@ func TestUnknownServiceUsesTheDefaultAndLongEnvironmentIsCut(t *testing.T) {
 	repo.windowAll = threeTypes()
 	incidents := &fakeSmartIncidents{}
 	ai := &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{{Title: "Group", AlertIDs: []string{"a1", "a2"}}}}}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	req := incidents.creates[0]
@@ -732,7 +732,7 @@ func TestFallbackIsMarkedNotAIAndShadowStillCreatesNothing(t *testing.T) {
 			repo.windowAll = threeTypes()
 			incidents := &fakeSmartIncidents{}
 			ai := &fakeAnalyser{err: &smartincident.Error{Status: 503, Code: "not_configured", Permanent: true}}
-			if _, err := newTestSmartWorker(mode, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+			if _, err := newTestSmartCreator(mode, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			rec := repo.completed[0].Incidents[0]
@@ -765,7 +765,7 @@ func TestWorkNoteEscapesAlertText(t *testing.T) {
 	repo.windowAll = []domain.SmartAlert{evil, smartAlert("a2", "checkout-api", "prod", "http", "major", time.Second)}
 	incidents := &fakeSmartIncidents{}
 	ai := &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{{Title: "Group", AlertIDs: []string{"a1", "a2"}}}}}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	note := *incidents.creates[0].WorkNotes
@@ -800,7 +800,7 @@ func TestNewWindowLinksOnlyARecentPreviousWindow(t *testing.T) {
 			closes := sw0.Add(at - tc.ended)
 			repo.open = []domain.SmartWindow{{ID: "old", GroupKey: "checkout-api|prod", OpenedOn: closes.Add(-2 * time.Minute), ClosesOn: closes, Closed: true}}
 			repo.unassigned = []domain.SmartAlert{smartAlert("a1", "checkout-api", "prod", "db", "critical", at)}
-			if err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
+			if err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			if len(repo.created) != 1 {
@@ -824,7 +824,7 @@ func TestAFlappingAlertTypeIsFiring(t *testing.T) {
 		smartAlert("a2", "checkout-api", "prod", "http", "major", 50*time.Second),
 	}
 	ai := &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{{Title: "G", AlertIDs: []string{"a1", "a2"}}}}}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if ai.calls != 1 {
@@ -838,7 +838,7 @@ func TestAFlappingAlertTypeIsFiring(t *testing.T) {
 	repo2 := newFakeSmartRepo()
 	repo2.due = dueWindow(1)
 	repo2.windowAll = repo.windowAll[:2]
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo2, &fakeAnalyser{}, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo2, &fakeAnalyser{}, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if repo2.completed[0].Outcome != domain.SmartOutcomeAutoResolved {
@@ -856,7 +856,7 @@ func TestRunClosesABoundedNumberOfWindowsPerTick(t *testing.T) {
 			win.ID = fmt.Sprintf("win-%d", i)
 			repo.dueQueue = append(repo.dueQueue, win)
 		}
-		w := newTestSmartWorker(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{})
+		w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{})
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel() // one tick, then Run returns
 		w.Run(ctx)

@@ -34,7 +34,7 @@ import {
   INCIDENT_RESOLUTION_CODES,
   INCIDENT_RESOLUTION_CODE_LABELS,
 } from "@features/csm-operations/utils/incidentResolution";
-import SmartIncidentResolveWarning from "@features/csm-operations/components/SmartIncidentResolveWarning";
+import SmartIncidentCascadeWarning from "@features/csm-operations/components/SmartIncidentCascadeWarning";
 import type { SmartLinkedIncident } from "@features/csm-operations/utils/smartIncidents";
 import type { BeIncidentResolutionCode, BeIncidentState } from "@api/backend/types";
 
@@ -95,7 +95,7 @@ export default function IncidentResolutionDialog({
             children). Children without a resolution of their own get this one.
           </Alert>
         )}
-        {target === "RESOLVED" && <SmartIncidentResolveWarning linked={smartLinkedIncidents} />}
+        {target === "RESOLVED" && <SmartIncidentCascadeWarning linked={smartLinkedIncidents} />}
         <FormControl fullWidth size="small" required error={touched && !hasCode}>
           <InputLabel
             id="incident-resolution-code-label"

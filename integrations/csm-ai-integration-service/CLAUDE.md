@@ -26,7 +26,7 @@ the registry itself, so it is configured in one place.
 | `GET /health` | liveness, always 200 |
 | `POST /ai/dashboards/generate` | the JSON dashboard generator (`internal/dashboards`, `internal/handler`) |
 | `POST /ai/email-domains/classify` | the email domain classifier (`internal/emaildomains`, `internal/handler`) |
-| `POST /ai/smart-incidents/analyse` | the smart incident analysis (`internal/smartincidents`, `internal/handler`) |
+| `POST /ai/smart-incidents/analyse` | the smart incident creator's analysis (`internal/smartincidents/creator.go`, `internal/handler/smartincidents_creator.go`) |
 
 ### `POST /ai/dashboards/generate`
 

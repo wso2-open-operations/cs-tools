@@ -43,13 +43,13 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/smartincident"
 )
 
-// SmartIncidentAnalyser is smartincident.Client.
-type SmartIncidentAnalyser interface {
+// SmartIncidentCreatorAnalyser is smartincident.Client.
+type SmartIncidentCreatorAnalyser interface {
 	Analyse(ctx context.Context, req smartincident.Request) (smartincident.Result, error)
 }
 
-// SmartIncidentConfig tunes the flow.
-type SmartIncidentConfig struct {
+// SmartIncidentCreatorConfig tunes the flow.
+type SmartIncidentCreatorConfig struct {
 	Mode domain.SmartIncidentMode
 	// Window is ALERT_SMART_GROUP_WINDOW.
 	Window time.Duration
@@ -103,31 +103,31 @@ const (
 // errSmartInterrupted is work on a window cut short by a shutdown: the window is given back, and nothing is decided.
 var errSmartInterrupted = errors.New("smart incident: interrupted")
 
-// SmartIncidentWorker assigns alerts to windows and closes due windows.
-type SmartIncidentWorker struct {
-	repo      repository.SmartIncidentRepository
-	ai        SmartIncidentAnalyser
+// SmartIncidentCreator assigns alerts to windows and closes due windows.
+type SmartIncidentCreator struct {
+	repo      repository.SmartIncidentCreatorRepository
+	ai        SmartIncidentCreatorAnalyser
 	incidents AlertIncidents
-	cfg       SmartIncidentConfig
+	cfg       SmartIncidentCreatorConfig
 	now       func() time.Time
 	// lastPurge is when the flush loop last purged old windows (that loop only).
 	lastPurge time.Time
 }
 
-// NewSmartIncidentWorker returns the worker.
-func NewSmartIncidentWorker(repo repository.SmartIncidentRepository, ai SmartIncidentAnalyser, incidents AlertIncidents, cfg SmartIncidentConfig) *SmartIncidentWorker {
+// NewSmartIncidentCreator returns the worker.
+func NewSmartIncidentCreator(repo repository.SmartIncidentCreatorRepository, ai SmartIncidentCreatorAnalyser, incidents AlertIncidents, cfg SmartIncidentCreatorConfig) *SmartIncidentCreator {
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = smartIncidentDefaultInterval
 	}
 	if cfg.MaxAttempts <= 0 {
 		cfg.MaxAttempts = 3
 	}
-	return &SmartIncidentWorker{repo: repo, ai: ai, incidents: incidents, cfg: cfg, now: time.Now}
+	return &SmartIncidentCreator{repo: repo, ai: ai, incidents: incidents, cfg: cfg, now: time.Now}
 }
 
 // Run assigns and flushes every PollInterval until ctx is cancelled, each in its own loop: a slow analysis never
 // delays assignment, whose look back is short.
-func (w *SmartIncidentWorker) Run(ctx context.Context) {
+func (w *SmartIncidentCreator) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Go(func() { w.every(ctx, w.assignTick) })
 	wg.Go(func() { w.every(ctx, w.flushTick) })
@@ -135,7 +135,7 @@ func (w *SmartIncidentWorker) Run(ctx context.Context) {
 }
 
 // every runs tick at once, then every PollInterval, until ctx is cancelled.
-func (w *SmartIncidentWorker) every(ctx context.Context, tick func(context.Context)) {
+func (w *SmartIncidentCreator) every(ctx context.Context, tick func(context.Context)) {
 	ticker := time.NewTicker(w.cfg.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -148,14 +148,14 @@ func (w *SmartIncidentWorker) every(ctx context.Context, tick func(context.Conte
 	}
 }
 
-func (w *SmartIncidentWorker) assignTick(ctx context.Context) {
+func (w *SmartIncidentCreator) assignTick(ctx context.Context) {
 	if err := w.AssignOnce(ctx); err != nil && ctx.Err() == nil {
 		slog.ErrorContext(ctx, "smart incident: assigning alerts to windows failed", "err", err)
 	}
 }
 
 // flushTick closes at most smartIncidentFlushPerTick due windows, then purges old ones when it is time.
-func (w *SmartIncidentWorker) flushTick(ctx context.Context) {
+func (w *SmartIncidentCreator) flushTick(ctx context.Context) {
 	for range smartIncidentFlushPerTick {
 		processed, err := w.FlushOnce(ctx)
 		if err != nil && ctx.Err() == nil {
@@ -170,7 +170,7 @@ func (w *SmartIncidentWorker) flushTick(ctx context.Context) {
 
 // purgeIfDue deletes old windows' assignments, and old windows that raised no incident, at most once per
 // smartIncidentPurgeEvery. Every replica may run it; a second run finds nothing.
-func (w *SmartIncidentWorker) purgeIfDue(ctx context.Context) {
+func (w *SmartIncidentCreator) purgeIfDue(ctx context.Context) {
 	now := w.now()
 	if !w.lastPurge.IsZero() && now.Sub(w.lastPurge) < smartIncidentPurgeEvery {
 		return
@@ -222,7 +222,7 @@ func smartIsResolving(severity string) bool {
 //   - a resolving alert joins only such a window that already holds its alert type (it matters only for the
 //     auto-resolve rule); otherwise it is left alone;
 //   - an alert with no service or environment is never grouped (its default incident covers it).
-func (w *SmartIncidentWorker) AssignOnce(ctx context.Context) error {
+func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 	since := w.now().Add(-2*w.cfg.Window - smartIncidentGrace)
 	floor := since.Add(-smartIncidentMaxLookback)
 	_, err := w.repo.WithAssignLock(ctx, func(tx repository.SmartAssignTx) error {
@@ -349,7 +349,7 @@ func smartAlertTypes(alerts []domain.SmartAlert) []*smartAlertType {
 
 // FlushOnce claims one window that closed at least smartIncidentGrace ago and closes it. It reports whether a
 // window was claimed.
-func (w *SmartIncidentWorker) FlushOnce(ctx context.Context) (bool, error) {
+func (w *SmartIncidentCreator) FlushOnce(ctx context.Context) (bool, error) {
 	now := w.now()
 	win, ok, err := w.repo.ClaimDueWindow(ctx, now.Add(-smartIncidentGrace), smartIncidentLease)
 	if err != nil || !ok {
@@ -360,7 +360,7 @@ func (w *SmartIncidentWorker) FlushOnce(ctx context.Context) (bool, error) {
 
 // closeWindow decides a window's groups once and, on, raises them. The groups are stored before the first incident
 // is created, so a retry raises the same groups under the same tags instead of asking the model again.
-func (w *SmartIncidentWorker) closeWindow(ctx context.Context, win domain.SmartWindow) error {
+func (w *SmartIncidentCreator) closeWindow(ctx context.Context, win domain.SmartWindow) error {
 	alerts, err := w.repo.WindowAlerts(ctx, win.ID)
 	if err != nil {
 		return err
@@ -412,7 +412,7 @@ func (w *SmartIncidentWorker) closeWindow(ctx context.Context, win domain.SmartW
 
 // raise creates the plan's incidents, each found first by its tag, and closes the window. A failed create is tried
 // again later (a minute, doubling per attempt) until the window's last attempt, which records the window FAILED.
-func (w *SmartIncidentWorker) raise(ctx context.Context, win domain.SmartWindow, plan domain.SmartWindowPlan, types []*smartAlertType) error {
+func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow, plan domain.SmartWindowPlan, types []*smartAlertType) error {
 	byFingerprint := make(map[string]*smartAlertType, len(types))
 	for _, t := range types {
 		byFingerprint[t.fingerprint] = t
@@ -455,7 +455,7 @@ func (w *SmartIncidentWorker) raise(ctx context.Context, win domain.SmartWindow,
 }
 
 // interrupt gives a window back after a shutdown cut its work short, with a context of its own (ctx is cancelled).
-func (w *SmartIncidentWorker) interrupt(ctx context.Context, win domain.SmartWindow, cause error) error {
+func (w *SmartIncidentCreator) interrupt(ctx context.Context, win domain.SmartWindow, cause error) error {
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), smartIncidentInterruptTimeout)
 	defer cancel()
 	if err := w.repo.InterruptWindow(bg, win.ID); err != nil {
@@ -574,7 +574,7 @@ func cleanSmartText(s string) string {
 	return strings.TrimSpace(truncateRunes(strings.TrimSpace(s), smartIncidentTextRunes))
 }
 
-func (w *SmartIncidentWorker) complete(ctx context.Context, win domain.SmartWindow, result domain.SmartWindowResult, types int) error {
+func (w *SmartIncidentCreator) complete(ctx context.Context, win domain.SmartWindow, result domain.SmartWindowResult, types int) error {
 	if err := w.repo.CompleteWindow(ctx, result); err != nil {
 		return err
 	}
@@ -587,7 +587,7 @@ func (w *SmartIncidentWorker) complete(ctx context.Context, win domain.SmartWind
 // window's last attempt; then, or at once for a permanent failure, the window falls back to one group of every
 // firing type, so the grouping is never lost. A failure because ctx was cancelled (a shutdown) is errSmartInterrupted:
 // neither retried nor a fallback.
-func (w *SmartIncidentWorker) analyse(ctx context.Context, win domain.SmartWindow, types, firing []*smartAlertType) ([]smartincident.Group, string, bool, error) {
+func (w *SmartIncidentCreator) analyse(ctx context.Context, win domain.SmartWindow, types, firing []*smartAlertType) ([]smartincident.Group, string, bool, error) {
 	fallback := func() ([]smartincident.Group, string, bool, error) {
 		ids := make([]string, len(firing))
 		for i, t := range firing {
@@ -631,7 +631,7 @@ func (w *SmartIncidentWorker) analyse(ctx context.Context, win domain.SmartWindo
 // createIncident raises the smart incident, or finds the one an earlier attempt raised by its correlation tag. Its
 // severity is its worst firing alert's, decided here, never by the model; its work note names its alerts and their
 // incidents but carries none of the model's text, which the portal shows from the smart incident's own record.
-func (w *SmartIncidentWorker) createIncident(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, types []*smartAlertType) (string, error) {
+func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, types []*smartAlertType) (string, error) {
 	tag := fmt.Sprintf("[smart:%s:%d]", win.ID, rec.GroupIndex)
 	if id, found, err := w.repo.IncidentByCorrelationID(ctx, tag); err != nil {
 		return "", err
@@ -692,7 +692,7 @@ func (w *SmartIncidentWorker) createIncident(ctx context.Context, win domain.Sma
 	return resp.Incident.ID, nil
 }
 
-func (w *SmartIncidentWorker) creationNote(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, types []*smartAlertType) (string, error) {
+func (w *SmartIncidentCreator) creationNote(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, types []*smartAlertType) (string, error) {
 	links := alertLinks{baseURL: w.cfg.PortalBaseURL, relative: w.cfg.RelativeAlertLinks}
 	var b strings.Builder
 	if rec.AIGenerated {

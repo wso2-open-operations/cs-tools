@@ -98,7 +98,7 @@ func TestSmartIncidentRepositoryIntegration_AssignsAlertsToAWindow(t *testing.T)
 	pool := newSmartIntegrationPool(t)
 	ctx := WithSystemIdentity(context.Background())
 	db := NewScoped(pool)
-	repo := NewSmartIncidentRepository(db)
+	repo := NewSmartIncidentCreatorRepository(db)
 	a1 := storeSmartAlert(t, ctx, db, "a1", "it-smart-billing", "prod", itSmartAt)
 	a2 := storeSmartAlert(t, ctx, db, "a2", "it-smart-billing", "prod", itSmartAt.Add(30*time.Second))
 	storeSmartAlert(t, ctx, db, "blank", "it-smart-billing", " ", itSmartAt) // no environment: never grouped
@@ -157,7 +157,7 @@ func TestSmartIncidentRepositoryIntegration_AssignsAlertsToAWindow(t *testing.T)
 func TestSmartIncidentRepositoryIntegration_OneReplicaAssignsAtATime(t *testing.T) {
 	pool := newSmartIntegrationPool(t)
 	ctx := WithSystemIdentity(context.Background())
-	repo := NewSmartIncidentRepository(NewScoped(pool))
+	repo := NewSmartIncidentCreatorRepository(NewScoped(pool))
 	held, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		_, err := repo.WithAssignLock(ctx, func(SmartAssignTx) error {
@@ -186,7 +186,7 @@ func TestSmartIncidentRepositoryIntegration_ClaimReleaseAndComplete(t *testing.T
 	pool := newSmartIntegrationPool(t)
 	ctx := WithSystemIdentity(context.Background())
 	db := NewScoped(pool)
-	repo := NewSmartIncidentRepository(db)
+	repo := NewSmartIncidentCreatorRepository(db)
 	a1 := storeSmartAlert(t, ctx, db, "c1", "it-smart-orders", "prod", itSmartAt)
 	a2 := storeSmartAlert(t, ctx, db, "c2", "it-smart-orders", "prod", itSmartAt.Add(10*time.Second))
 	if _, err := db.Exec(ctx, `INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type)
@@ -300,7 +300,7 @@ func TestSmartIncidentRepositoryIntegration_ExpiredLeaseIsClaimedAgain(t *testin
 	pool := newSmartIntegrationPool(t)
 	ctx := WithSystemIdentity(context.Background())
 	db := NewScoped(pool)
-	repo := NewSmartIncidentRepository(db)
+	repo := NewSmartIncidentCreatorRepository(db)
 	a1 := storeSmartAlert(t, ctx, db, "l1", "it-smart-lease", "prod", itSmartAt)
 	var windowID string
 	if _, err := repo.WithAssignLock(ctx, func(tx SmartAssignTx) error {
@@ -360,7 +360,7 @@ func TestSmartIncidentRepositoryIntegration_HiddenFromCallersThatAreNotInternal(
 	}
 	db := NewScoped(pool)
 	system := WithSystemIdentity(ctx)
-	if _, err := NewSmartIncidentRepository(db).WithAssignLock(system, func(tx SmartAssignTx) error {
+	if _, err := NewSmartIncidentCreatorRepository(db).WithAssignLock(system, func(tx SmartAssignTx) error {
 		_, err := tx.CreateWindow(system, domain.NewSmartWindow{GroupKey: "it-smart-rls|prod", Service: "it-smart-rls", Environment: "prod",
 			OpenedOn: itSmartAt, ClosesOn: itSmartAt.Add(2 * time.Minute), Mode: domain.SmartIncidentModeShadow})
 		return err
@@ -399,7 +399,7 @@ func TestSmartIncidentReaderIntegration_ReadsBothSides(t *testing.T) {
 	pool := newSmartIntegrationPool(t)
 	ctx := WithSystemIdentity(context.Background())
 	db := NewScoped(pool)
-	repo := NewSmartIncidentRepository(db)
+	repo := NewSmartIncidentCreatorRepository(db)
 	insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-S", "Payments DB saturated")
 	insertSmartTestIncident(t, ctx, db, itSmartMemberIncident, "INC-IT-SMART-M", "cpu high")
 	r1 := storeSmartAlert(t, ctx, db, "r1", "it-smart-pay", "prod", itSmartAt)

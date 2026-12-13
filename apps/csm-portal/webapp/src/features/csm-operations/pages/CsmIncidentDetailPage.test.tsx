@@ -178,7 +178,7 @@ const sreAlertSearchMock = vi.hoisted(() => vi.fn());
 let sreAlertRows: BeSreAlert[] = [];
 // The smart incident side of the incident on the page; none unless a test sets it.
 let smartIncidentData: BeIncidentSmartIncident | null = null;
-vi.mock("@features/csm-operations/api/useSreAlerts", () => ({
+vi.mock("@features/csm-operations/api/useSmartIncidents", () => ({
   useGetIncidentSmartIncident: () => ({
     data: smartIncidentData,
     isLoading: false,
@@ -187,6 +187,8 @@ vi.mock("@features/csm-operations/api/useSreAlerts", () => ({
     dataUpdatedAt: 0,
     refetch: vi.fn(),
   }),
+}));
+vi.mock("@features/csm-operations/api/useSreAlerts", () => ({
   useGetIncidentDeploymentAlerts: () => ({
     data: { status: "no_alerts", service: "", environment: "", windowStart: null, windowEnd: null, alerts: [], total: 0 },
     isLoading: false,

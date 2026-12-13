@@ -70,8 +70,8 @@ import { WorkItemSlaTable } from "@features/csm-sla/components/WorkItemSlaTable"
 import IncidentTasksWidget from "@features/csm-operations/components/IncidentTasksWidget";
 import ChildIncidentsWidget from "@features/csm-operations/components/ChildIncidentsWidget";
 import IncidentDeploymentAlertsPanel from "@features/csm-operations/components/IncidentDeploymentAlertsPanel";
-import IncidentSmartIncidentPanel from "@features/csm-operations/components/IncidentSmartIncidentPanel";
-import { useGetIncidentSmartIncident } from "@features/csm-operations/api/useSreAlerts";
+import SmartIncidentPanel from "@features/csm-operations/components/SmartIncidentPanel";
+import { useGetIncidentSmartIncident } from "@features/csm-operations/api/useSmartIncidents";
 import { openSmartLinkedIncidents } from "@features/csm-operations/utils/smartIncidents";
 import IncidentSreAlertsWidget from "@features/csm-operations/components/IncidentSreAlertsWidget";
 import { useSearchChildIncidents } from "@features/csm-operations/api/useSearchChildIncidents";
@@ -1343,7 +1343,7 @@ export default function CsmIncidentDetailPage(): JSX.Element {
       {activeTab === "alerts" && (
         // Mounted only while this tab is active, so the alert search and the deployment panel are lazy.
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <IncidentSmartIncidentPanel
+          <SmartIncidentPanel
             data={smartIncident.data}
             isFetching={smartIncident.isFetching}
             dataUpdatedAt={smartIncident.dataUpdatedAt}
