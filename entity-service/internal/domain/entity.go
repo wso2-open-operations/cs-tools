@@ -806,7 +806,7 @@ const (
 	// to Salesforce; this prefix is how the code tells them apart.
 	InternalSfIDPrefix = "CSM_INTERNAL-"
 
-	// MetadataInternalInvitationDomains is the csm_metadata key holding the
+	// MetadataInternalInvitationDomains is the metadata key holding the
 	// comma-separated email domains that may be invited to such a project.
 	MetadataInternalInvitationDomains = "internal_invitation_allowed_domains"
 

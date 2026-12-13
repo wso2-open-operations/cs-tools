@@ -34,7 +34,7 @@ type InternalMembershipRepository interface {
 	// A NotFoundError when the project does not exist.
 	IsInternalProject(ctx context.Context, projectID string) (bool, error)
 	// AllowedInvitationDomains returns the email domains that may be invited
-	// to such a project, lower case, from csm_metadata.
+	// to such a project, lower case, from metadata.
 	AllowedInvitationDomains(ctx context.Context) ([]string, error)
 	// InviteInternalMember stores the person as an INVITED contact of the
 	// project (RE-INVITED after a deactivation) with the given project groups,
@@ -74,7 +74,7 @@ func (r *internalMembershipRepo) IsInternalProject(ctx context.Context, projectI
 func (r *internalMembershipRepo) AllowedInvitationDomains(ctx context.Context) ([]string, error) {
 	var value string
 	err := r.db.QueryRow(WithSystemIdentity(ctx),
-		`SELECT value FROM csm_metadata WHERE key = $1`, domain.MetadataInternalInvitationDomains).Scan(&value)
+		`SELECT value FROM metadata WHERE key = $1`, domain.MetadataInternalInvitationDomains).Scan(&value)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

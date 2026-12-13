@@ -5642,7 +5642,7 @@ paths:
         Salesforce: the person is stored INVITED in the CSM database only, marked internal
         (the `internal` role), and project_contact.invited is published keyed by
         `CSM_INTERNAL-` plus the project contact id. The address must be in one of the
-        domains listed in `csm_metadata` (`internal_invitation_allowed_domains`), else 400.
+        domains listed in `metadata` (`internal_invitation_allowed_domains`), else 400.
 
 
         Postgres data source only, and registered only when
@@ -5731,7 +5731,7 @@ paths:
         message safe to show the person inviting; error statuses mean the check itself
         could not be made. The answer is advice, not a reservation: the invitation
         checks everything again. On a project with no Salesforce record the checks are
-        the allowed-domain list in `csm_metadata` and the existing-contact rule.
+        the allowed-domain list in `metadata` and the existing-contact rule.
 
 
         Registered and gated exactly like the invitation: Postgres data source,

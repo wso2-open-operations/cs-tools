@@ -16,7 +16,7 @@
 
 -- Small named settings that an admin can change without a deploy, kept in the
 -- database rather than in environment variables.
-CREATE TABLE IF NOT EXISTS csm_metadata (
+CREATE TABLE IF NOT EXISTS metadata (
     key        VARCHAR(100) PRIMARY KEY,
     value      TEXT NOT NULL,
     created_on TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS csm_metadata (
 
 -- Email domains whose people can be invited to an Internal App Support project
 -- (comma-separated, lower case).
-INSERT INTO csm_metadata (key, value)
+INSERT INTO metadata (key, value)
 VALUES ('internal_invitation_allowed_domains', 'wso2.com,choreolabs.com')
 ON CONFLICT (key) DO NOTHING;
 
@@ -35,7 +35,7 @@ ON CONFLICT (key) DO NOTHING;
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM audit_config
-                    WHERE schema_name = current_schema() AND table_name = 'csm_metadata') THEN
-        PERFORM register_audit(current_schema(), 'csm_metadata', NULL, '{}', '{}');
+                    WHERE schema_name = current_schema() AND table_name = 'metadata') THEN
+        PERFORM register_audit(current_schema(), 'metadata', NULL, '{}', '{}');
     END IF;
 END $$;
