@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: csm-portal-backend
+endpoints:
+- name: csm-portal-api
+  displayName: CSM Portal API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml
