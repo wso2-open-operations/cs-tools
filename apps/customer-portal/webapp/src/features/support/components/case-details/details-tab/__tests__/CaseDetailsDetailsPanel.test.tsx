@@ -185,7 +185,7 @@ describe("CaseDetailsDetailsPanel", () => {
     expect(staff).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(staff);
     fireEvent.mouseOver(within(staff).getByText(/Staff/));
-    expect(await screen.findByText(/cannot be removed from the watch list by customers/)).toBeInTheDocument();
+    expect(await screen.findByText(/Support engineers cannot be removed from the watch list/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(patchCase).not.toHaveBeenCalled();
   });
@@ -254,7 +254,7 @@ describe("CaseDetailsDetailsPanel", () => {
     fireEvent.click(ivy);
     expect(screen.queryByRole("button", { name: /Ivy Invited/ })).not.toBeInTheDocument();
     fireEvent.mouseOver(within(ivy).getByText(/Ivy Invited/));
-    expect(await screen.findByText(/needs to register first/)).toBeInTheDocument();
+    expect(await screen.findByText(/Invitation pending/)).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Amy Customer/ })).not.toHaveAttribute("aria-disabled", "true");
   });
 

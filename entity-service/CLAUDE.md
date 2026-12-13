@@ -4776,7 +4776,11 @@ changed.
   real recipient over a transient failure. A rejected new watcher's 400
   (`watcherRejectionMessage`) mentions "(and internal users)" except for a
   customer-portal caller (`scope.ViaCustomerPortal`) or an unresolvable scope,
-  who are told only that registered contacts can be added.
+  who are told only that registered contacts can be added. A customer-portal
+  caller (`scope.ViaCustomerPortal`) also cannot remove a watcher who is not a
+  live contact of the case's project (`guardCustomerWatcherRemoval`, on both the
+  replace and the add/remove path): a 400 "Support engineers cannot be removed
+  from the watch list." The customer portal editor applies the same rule.
 - **Account contacts** (`account_contact`, migration 0026) and **project
   contacts** (`project_contact` + `project_contact_group`/`project_group`/
   `project_group_role`/`project_role`, migrations 000022-000025): new

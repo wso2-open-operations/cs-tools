@@ -779,14 +779,14 @@ export default function CaseDetailsDetailsPanel({
             locked: isLocked(email),
           }));
           const stakeholderLockHint = "Automatically watching as an account stakeholder — cannot be removed";
-          const internalLockHint = "Internal team members cannot be removed from the watch list by customers";
+          const internalLockHint = "Support engineers cannot be removed from the watch list.";
           // Why an option in the list cannot be toggled, if it cannot: an invited
           // contact cannot be added (but one already on the list can be
           // removed), and a locked watcher cannot be removed.
           const disabledReason = (option: WatchOption): string | null => {
             const selected = pendingWatchList.includes(option.value);
             if (option.needsRegistration && !selected) {
-              return "This user needs to register first: they must sign in to the app before they can be added.";
+              return "Invitation pending: they can be added once they've logged in to the portal for the first time.";
             }
             if (selected && isLocked(option.value)) {
               return lockedEmails.has(option.value) ? stakeholderLockHint : internalLockHint;
