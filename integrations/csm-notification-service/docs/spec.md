@@ -102,9 +102,14 @@ and is then converted into a security report analysis is not phoned again:
 it was already acknowledged, and a new chain would start from the case's
 original creation time and ring every level at once. The same holds
 when its response SLA is already met (someone answered while no calls were
-running, for example after the calls were stopped by hand). A case converted
-while its support chain is still running keeps that chain unchanged (the support
-case's timing, and a later severity raise still replaces it). A case converted
+running, for example after the calls were stopped by hand). Both checks page
+rather than silence a case: the acknowledgement is remembered for 180 days, and
+a record or response clock that cannot be read (or no entity-service client)
+counts as not answered, so a conversion is still phoned when neither check can
+say the case was answered. A case converted while its support
+chain is still running keeps that chain unchanged (the support case's timing; a
+later severity raise replaces it only when the team and shift settings allow a
+new chain, otherwise it carries on). A case converted
 before anyone answered and with no chain running is phoned as a security report:
 a severity set on that chain later changes nothing, and it stops only as a
 support case's does. Its call cards, its call script and its reminder
