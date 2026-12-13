@@ -748,6 +748,111 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /outages/search:
+    post:
+      summary: Search outages.
+      description: >
+        Read-only, served from the CSM database. The request body is optional
+        and is forwarded to the entity service as-is. When no filters.beginFrom
+        is given, the entity service searches the last six months and reports
+        the bound it used in appliedBeginFrom / beginFromDefaulted.
+      operationId: searchOutages
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchOutagesRequest'
+      responses:
+        "200":
+          description: Paginated list of outages matching the filters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchOutagesResponse'
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /outages/{id}:
+    get:
+      summary: Get an outage by ID.
+      description: >
+        Read-only, served from the CSM database. Returns the outage with the
+        number of communications recorded against it.
+      operationId: getOutage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The outage with the given ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutageDetail'
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /invoices/search:
     post:
       summary: Search invoices.
@@ -2830,6 +2935,188 @@ components:
         name:
           type: string
           nullable: true
+
+    OutageConfigurationItemRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        className:
+          type: string
+
+    OutageIncidentRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+        shortDescription:
+          type: string
+        state:
+          type: string
+          nullable: true
+
+    Outage:
+      type: object
+      description: >-
+        publishesToStatusPage/statusPageCloud are computed by the backing data
+        source, never stored, and are the only signal that an outage is
+        publicly visible on the status page.
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+        type:
+          type: string
+          enum: [outage, degradation, planned]
+          nullable: true
+        status:
+          type: string
+          enum: [in_progress, resolved]
+          nullable: true
+          description: Derived from whether the outage has an end time; never stored or accepted as input.
+        begin:
+          type: string
+        end:
+          type: string
+          nullable: true
+        duration:
+          type: string
+          nullable: true
+        shortDescription:
+          type: string
+        configurationItem:
+          $ref: '#/components/schemas/OutageConfigurationItemRef'
+          nullable: true
+        incident:
+          $ref: '#/components/schemas/OutageIncidentRef'
+          nullable: true
+        affectedConfigurationItems:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutageConfigurationItemRef'
+        publishesToStatusPage:
+          type: boolean
+        statusPageCloud:
+          type: string
+          nullable: true
+        notifyInternalStakeholders:
+          type: boolean
+        outageCommunication:
+          type: boolean
+        impact:
+          type: string
+          nullable: true
+        state:
+          type: string
+          nullable: true
+        createdOn:
+          type: string
+        createdBy:
+          type: string
+        updatedOn:
+          type: string
+        updatedBy:
+          type: string
+
+    OutageCommunicationCounts:
+      type: object
+      properties:
+        external:
+          type: integer
+        internal:
+          type: integer
+        additional:
+          type: integer
+
+    OutageDetail:
+      allOf:
+        - $ref: '#/components/schemas/Outage'
+        - type: object
+          properties:
+            communicationCounts:
+              $ref: '#/components/schemas/OutageCommunicationCounts'
+
+    SearchOutagesFilters:
+      type: object
+      properties:
+        types:
+          type: array
+          items:
+            type: string
+            enum: [outage, degradation, planned]
+        statuses:
+          type: array
+          items:
+            type: string
+            enum: [in_progress, resolved]
+        configurationItemIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        incidentIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        beginFrom:
+          type: string
+          nullable: true
+          description: Defaults to six months back when omitted; the response reports the bound actually applied.
+        beginTo:
+          type: string
+          nullable: true
+        publishedOnly:
+          type: boolean
+          nullable: true
+        searchTerm:
+          type: string
+
+    OutageSort:
+      type: object
+      properties:
+        field:
+          type: string
+          enum: [begin, end, number, createdOn, updatedOn]
+        order:
+          type: string
+          enum: [asc, desc]
+
+    SearchOutagesRequest:
+      type: object
+      properties:
+        filters:
+          $ref: '#/components/schemas/SearchOutagesFilters'
+        sortBy:
+          $ref: '#/components/schemas/OutageSort'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    SearchOutagesResponse:
+      type: object
+      properties:
+        outages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Outage'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+        appliedBeginFrom:
+          type: string
+        beginFromDefaulted:
+          type: boolean
 
     SearchOpportunitiesRequest:
       type: object
