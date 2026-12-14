@@ -185,7 +185,11 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
       </Button>
 
       {project.isError ? (
-        <QueryErrorState error={project.error} onRetry={() => void project.refetch()} />
+        <QueryErrorState
+          message={project.error instanceof Error && project.error.message.trim() ? project.error.message : "Failed to load the project."}
+          error={project.error}
+          onRetry={() => void project.refetch()}
+        />
       ) : project.isLoading ? (
         <Skeleton variant="text" width={240} height={40} />
       ) : project.data === null ? (
@@ -206,7 +210,11 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
 
       <Typography variant="h6">Users</Typography>
       {contacts.isError ? (
-        <QueryErrorState error={contacts.error} onRetry={() => void contacts.refetch()} />
+        <QueryErrorState
+          message={contacts.error instanceof Error && contacts.error.message.trim() ? contacts.error.message : "Failed to load the contacts."}
+          error={contacts.error}
+          onRetry={() => void contacts.refetch()}
+        />
       ) : contacts.isLoading ? (
         <Skeleton variant="rounded" height={160} />
       ) : (

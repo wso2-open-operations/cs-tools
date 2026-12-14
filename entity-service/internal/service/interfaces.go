@@ -1651,3 +1651,16 @@ type InlineImageLinker interface {
 	// description shows to it. Best effort: it never returns an error.
 	LinkDescriptionImages(ctx context.Context, workItemID, projectID, authorEmail, html string)
 }
+
+// InternalMemberService adds people to, and removes them from, a project whose
+// account is internal (no Salesforce record). It is separate from
+// ProjectMembershipWriteService so it works without the Salesforce connection
+// that service needs, and it refuses any project that has a Salesforce record
+// with a ValidationError. Callers are authorized like ProjectMembershipWriteService.
+type InternalMemberService interface {
+	// AddInternalMember adds the person, whose address must be in an allowed
+	// domain, as REGISTERED and publishes the "added to the project" event.
+	AddInternalMember(ctx context.Context, projectID string, req domain.CreateProjectMembershipRequest) (domain.ProjectMembership, error)
+	// RemoveInternalMember deactivates the person's membership.
+	RemoveInternalMember(ctx context.Context, projectID, email string) error
+}

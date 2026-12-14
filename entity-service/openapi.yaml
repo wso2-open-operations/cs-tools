@@ -5727,14 +5727,77 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
-  /projects/{id}/contacts/remove:
+  /projects/{id}/internal-contacts:
     post:
-      summary: Remove a contact from a project, with the e-mail in the body.
+      summary: Add a person to an internal project.
       description: >
-        The same deactivation as DELETE /projects/{id}/contacts/{contactId}, but the
-        e-mail address travels in the request body instead of the URL, so it stays out
-        of access logs. Same gating and authorization as that DELETE.
-      operationId: removeProjectContact
+        Adds the person to a project whose account is internal (no Salesforce record):
+        the address must be in an allowed domain (metadata key
+        internal_invitation_allowed_domains), the membership is written REGISTERED in
+        this database alone and a project_contact.invited event sends the "added to the
+        project" email. Nothing goes to Salesforce. A project that has a Salesforce record
+        is refused with 400. Unlike POST /projects/{id}/contacts this route does not depend on
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED or the Sales Entity settings. Same authorization
+        as POST /projects/{id}/contacts.
+      operationId: addInternalProjectContact
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CSM project id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProjectMembershipRequest'
+      responses:
+        '201':
+          description: The person is added.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMembership'
+        '400':
+          description: >
+            Bad request: not an internal project, an address outside the allowed domains,
+            no roles, or a deactivated user who must be reactivated first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The caller is not allowed to manage this project's contacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Project not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The address is already an active contact on the project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /projects/{id}/internal-contacts/remove:
+    post:
+      summary: Remove a person from an internal project, with the e-mail in the body.
+      description: >
+        Deactivates the person's membership of a project whose account is internal. The
+        e-mail travels in the request body, not the URL, so it stays out of access logs.
+        A project that has a Salesforce record is refused with 400. Needs neither
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED nor the Sales Entity settings.
+      operationId: removeInternalProjectContact
       tags: [Projects]
       parameters:
         - name: id
@@ -5754,7 +5817,7 @@ paths:
         '204':
           description: The membership is deactivated.
         '400':
-          description: Bad request — a malformed project id or e-mail address.
+          description: Bad request, such as a project that is not internal or a malformed e-mail address.
           content:
             application/json:
               schema:
@@ -5766,7 +5829,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Project not found, or the contact is not a contact on this project.
+          description: Project not found, or the person is not a contact on this project.
           content:
             application/json:
               schema:
@@ -26819,7 +26882,7 @@ components:
         email:
           type: string
           format: email
-          description: The address of the contact to remove.
+          description: The address of the person to remove.
 
     ValidateProjectMembershipRequest:
       type: object

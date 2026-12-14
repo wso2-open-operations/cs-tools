@@ -146,7 +146,11 @@ export default function CsmInternalAccountsPage(): JSX.Element {
       </Stack>
 
       {isError ? (
-        <QueryErrorState error={error} onRetry={() => void refetch()} />
+        <QueryErrorState
+          message={error instanceof Error && error.message.trim() ? error.message : "Failed to load internal accounts."}
+          error={error}
+          onRetry={() => void refetch()}
+        />
       ) : isLoading ? (
         <Skeleton variant="rounded" height={200} />
       ) : (
@@ -155,14 +159,13 @@ export default function CsmInternalAccountsPage(): JSX.Element {
             <TableHead>
               <TableRow>
                 <TableCell>Name</TableCell>
-                <TableCell>Number</TableCell>
-                <TableCell>Created</TableCell>
+                <TableCell>Activated</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {accounts.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={3}>
+                  <TableCell colSpan={2}>
                     <Typography variant="body2" color="text.secondary">
                       {debouncedSearch.trim() === ""
                         ? "No internal accounts yet. Create the first one."
@@ -179,8 +182,7 @@ export default function CsmInternalAccountsPage(): JSX.Element {
                   onClick={() => navigate(`/admin/internal-accounts/${account.id}`)}
                 >
                   <TableCell>{account.name}</TableCell>
-                  <TableCell>{account.number ?? "—"}</TableCell>
-                  <TableCell>{formatDate(account.createdAt)}</TableCell>
+                  <TableCell>{formatDate(account.activationDate)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

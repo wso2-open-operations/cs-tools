@@ -295,3 +295,56 @@ func TestMembershipWrite_ValidateAnInternalInvitation(t *testing.T) {
 		t.Error("a dry run must write nothing")
 	}
 }
+
+// TestInternalMemberService works with no Salesforce connection, adds and
+// removes people on an internal project, and refuses any other project.
+func TestInternalMemberService(t *testing.T) {
+	newSvc := func(members *fakeInternalMembers) (*writeHarness, InternalMemberService) {
+		h := newInternalWriteHarness(t)
+		return h, NewInternalMemberService(MembershipWriteDeps{
+			Publisher:       h.pub,
+			Access:          alwaysUnrestrictedAccess{},
+			UserCache:       h.cache,
+			InternalMembers: members,
+		})
+	}
+	req := inviteReq("portal user")
+	req.Email = "new.person@example.org"
+
+	t.Run("adds a person without Salesforce and publishes the invite", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true, domains: []string{"example.org"}}
+		h, svc := newSvc(members)
+		if _, err := svc.AddInternalMember(context.Background(), writeProjectID, req); err != nil {
+			t.Fatalf("AddInternalMember: %v", err)
+		}
+		if len(members.invites) != 1 || len(h.pub.published) != 1 {
+			t.Errorf("invites = %d, published = %d, want 1 each", len(members.invites), len(h.pub.published))
+		}
+	})
+
+	t.Run("refuses a project that has a Salesforce record", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: false, domains: []string{"example.org"}}
+		_, svc := newSvc(members)
+		var vErr *apierror.ValidationError
+		if _, err := svc.AddInternalMember(context.Background(), writeProjectID, req); !errors.As(err, &vErr) {
+			t.Errorf("add err = %v, want a ValidationError", err)
+		}
+		if err := svc.RemoveInternalMember(context.Background(), writeProjectID, "a@example.org"); !errors.As(err, &vErr) {
+			t.Errorf("remove err = %v, want a ValidationError", err)
+		}
+		if len(members.invites) != 0 || len(members.deactivated) != 0 {
+			t.Errorf("a customer project was changed: %+v", members)
+		}
+	})
+
+	t.Run("removes a person", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true}
+		_, svc := newSvc(members)
+		if err := svc.RemoveInternalMember(context.Background(), writeProjectID, "Jane@Example.org"); err != nil {
+			t.Fatalf("RemoveInternalMember: %v", err)
+		}
+		if !reflect.DeepEqual(members.deactivated, []string{"jane@example.org"}) {
+			t.Errorf("deactivated = %v", members.deactivated)
+		}
+	})
+}

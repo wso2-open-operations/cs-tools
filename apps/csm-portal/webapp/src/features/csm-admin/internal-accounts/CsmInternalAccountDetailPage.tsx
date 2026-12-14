@@ -145,7 +145,11 @@ export default function CsmInternalAccountDetailPage(): JSX.Element {
       </Button>
 
       {account.isError ? (
-        <QueryErrorState error={account.error} onRetry={() => void account.refetch()} />
+        <QueryErrorState
+          message={account.error instanceof Error && account.error.message.trim() ? account.error.message : "Failed to load the account."}
+          error={account.error}
+          onRetry={() => void account.refetch()}
+        />
       ) : account.isLoading ? (
         <Skeleton variant="text" width={240} height={40} />
       ) : account.data === null ? (
@@ -166,7 +170,11 @@ export default function CsmInternalAccountDetailPage(): JSX.Element {
 
       <Typography variant="h6">Projects</Typography>
       {projects.isError ? (
-        <QueryErrorState error={projects.error} onRetry={() => void projects.refetch()} />
+        <QueryErrorState
+          message={projects.error instanceof Error && projects.error.message.trim() ? projects.error.message : "Failed to load the projects."}
+          error={projects.error}
+          onRetry={() => void projects.refetch()}
+        />
       ) : projects.isLoading ? (
         <Skeleton variant="rounded" height={160} />
       ) : (

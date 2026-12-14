@@ -476,9 +476,10 @@ func (c *CustomerEntityClient) CreateAccountProject(ctx context.Context, account
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/accounts/%s/projects", url.PathEscape(accountID)), body)
 }
 
-// InviteProjectContact calls POST /projects/{id}/contacts on the entity service.
+// InviteProjectContact calls POST /projects/{id}/internal-contacts on the entity service,
+// which adds a person to an internal project only.
 func (c *CustomerEntityClient) InviteProjectContact(ctx context.Context, projectID string, body []byte) ([]byte, error) {
-	return c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/contacts", url.PathEscape(projectID)), body)
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/internal-contacts", url.PathEscape(projectID)), body)
 }
 
 // ProjectIsInternal reports whether the project's account is internal (no Salesforce
@@ -512,15 +513,15 @@ func (c *CustomerEntityClient) ProjectIsInternal(ctx context.Context, projectID 
 	return account.IsInternal, nil
 }
 
-// RemoveProjectContact calls POST /projects/{id}/contacts/remove on the entity service,
-// which deactivates the contact. The email goes in the body so it stays out of URLs
+// RemoveProjectContact calls POST /projects/{id}/internal-contacts/remove on the entity service,
+// which deactivates the person. The email goes in the body so it stays out of URLs
 // and access logs. Returns 204 No Content on success.
 func (c *CustomerEntityClient) RemoveProjectContact(ctx context.Context, projectID, email string) error {
 	body, err := json.Marshal(map[string]string{"email": email})
 	if err != nil {
 		return fmt.Errorf("encode remove contact request: %w", err)
 	}
-	_, err = c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/contacts/remove", url.PathEscape(projectID)), body)
+	_, err = c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/internal-contacts/remove", url.PathEscape(projectID)), body)
 	return err
 }
 

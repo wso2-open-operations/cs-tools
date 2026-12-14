@@ -30,7 +30,7 @@ import (
 // InternalMembershipRepository adds people to projects that have no
 // Salesforce record (its account is_internal).
 type InternalMembershipRepository interface {
-	// IsInternalProject reports whether the project has no Salesforce record.
+	// IsInternalProject reports whether the project and its account have no Salesforce record.
 	// A NotFoundError when the project does not exist.
 	IsInternalProject(ctx context.Context, projectID string) (bool, error)
 	// AllowedInvitationDomains returns the email domains that may be invited
@@ -57,10 +57,21 @@ func NewInternalMembershipRepository(db *Scoped) InternalMembershipRepository {
 	return &internalMembershipRepo{db: db}
 }
 
+// isLocalOnlyTarget reports whether the project and its account have no
+// Salesforce record, the only kind these writes may touch. An internal account
+// whose project carries a Salesforce id is refused, so a local-only write can
+// never land on a project Salesforce also knows about.
+func isLocalOnlyTarget(t domain.MembershipWriteTarget) bool {
+	return t.AccountIsInternal && t.ProjectSfID == "" && t.AccountSfID == ""
+}
+
 func (r *internalMembershipRepo) IsInternalProject(ctx context.Context, projectID string) (bool, error) {
 	var internal bool
 	err := r.db.QueryRow(WithSystemIdentity(ctx),
-		`SELECT COALESCE(a.is_internal, FALSE) FROM project p LEFT JOIN account a ON a.id = p.account_id WHERE p.id = $1::uuid`,
+		`SELECT COALESCE(a.is_internal, FALSE)
+		   AND NULLIF(BTRIM(p.sf_id), '') IS NULL
+		   AND NULLIF(BTRIM(a.sf_id), '') IS NULL
+		 FROM project p LEFT JOIN account a ON a.id = p.account_id WHERE p.id = $1::uuid`,
 		projectID).Scan(&internal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, &apierror.NotFoundError{Msg: "project not found"}
@@ -100,7 +111,7 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		if err != nil {
 			return err
 		}
-		if !target.AccountIsInternal {
+		if !isLocalOnlyTarget(target) {
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
 
@@ -185,7 +196,7 @@ func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, em
 		if err != nil {
 			return err
 		}
-		if !target.AccountIsInternal {
+		if !isLocalOnlyTarget(target) {
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
 		row, err := membershipByEmail(ctx, tx, projectID, email)
