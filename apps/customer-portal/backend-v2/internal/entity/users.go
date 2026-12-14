@@ -41,7 +41,7 @@ func (c *Client) GetMe(ctx context.Context) (GetUserMeResponse, error) {
 // ingest on). Any other deployment 404s, which is why the only caller treats
 // a failure as nothing to act on.
 func (c *Client) RegisterInvitedMemberships(ctx context.Context) error {
-	_, err := c.do(ctx, http.MethodPost, "/users/me/memberships/register", nil)
+	_, err := c.do(WithoutViewAllReadOnly(ctx), http.MethodPost, "/users/me/memberships/register", nil)
 	return err
 }
 

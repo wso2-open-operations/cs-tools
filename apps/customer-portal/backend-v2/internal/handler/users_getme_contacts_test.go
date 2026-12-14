@@ -119,3 +119,22 @@ func (failingContacts) ContactProjectIDs(context.Context) ([]string, error) {
 func (failingContacts) IsInternalNonStaff(context.Context) (bool, error) { return false, nil }
 
 func (failingContacts) OwnsAccounts(context.Context) (bool, error) { return false, nil }
+
+// TestGetMe_InternalUserWithNoContactProjectsGetsAnEmptyList pins that the field
+// is present as [] (not dropped by omitempty), so the webapp can tell an
+// internal user with no contact project from a customer.
+func TestGetMe_InternalUserWithNoContactProjectsGetsAnEmptyList(t *testing.T) {
+	h := NewUserHandler(internalUserClient{entity.UserTypeInternal}, noopSCIMUserClient{}, false).WithContactProjects(fixedContacts{})
+	req := getMeRequest()
+	req = req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{UserID: "u"}))
+	rec := httptest.NewRecorder()
+	h.GetMe(rec, req)
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	ids, ok := body["contactProjectIds"].([]any)
+	if !ok || len(ids) != 0 {
+		t.Errorf("contactProjectIds = %v, want an empty list", body["contactProjectIds"])
+	}
+}

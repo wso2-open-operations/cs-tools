@@ -43,7 +43,7 @@ type UserMeResponse struct {
 	// ContactProjectIDs is set only for an internal user and lists the projects
 	// they are a registered contact of. The webapp treats the user as a customer
 	// on these projects.
-	ContactProjectIDs []string `json:"contactProjectIds,omitempty"`
+	ContactProjectIDs *[]string `json:"contactProjectIds,omitempty"`
 	// CanViewAllProjects is true for an internal user in the staff groups, who
 	// can see every project, and for an account owner outside them (read only),
 	// and so gets the "My projects" / "All projects" views.

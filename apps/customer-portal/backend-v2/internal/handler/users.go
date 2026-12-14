@@ -151,7 +151,13 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			// Best effort: without the list the close action stays disabled.
 			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
 		}
-		resp.ContactProjectIDs = ids
+		// A non-nil pointer, so an internal user with no contact project still
+		// gets "contactProjectIds": [] (omitempty would drop an empty slice) and
+		// the webapp can tell them from a customer, who never gets the field.
+		if ids == nil {
+			ids = []string{}
+		}
+		resp.ContactProjectIDs = &ids
 		nonStaff, nerr := h.contacts.IsInternalNonStaff(r.Context())
 		if nerr != nil {
 			// Best effort: without the answer the "All projects" tab stays hidden.
