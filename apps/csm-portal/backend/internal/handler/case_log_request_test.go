@@ -358,6 +358,24 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		}
 	})
 
+	t.Run("sends a component name from the form before migration 0348 as the component", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		answers := completeLogRequestAnswers()
+		answers[componentIDQuestionID] = "orders-api"
+		lt.create(t, logRequestBody(testLogItemID, answers))
+
+		if len(lt.disp.calls) != 1 {
+			t.Fatalf("dispatch calls = %d, want 1; notes = %q", len(lt.disp.calls), lt.notes)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(lt.disp.calls[0].body, &got); err != nil {
+			t.Fatalf("body %s: %v", lt.disp.calls[0].body, err)
+		}
+		if got["component"] != "orders-api" || got["componentId"] != nil {
+			t.Errorf("component = %v, componentId = %v; want the name as the component and no ID", got["component"], got["componentId"])
+		}
+	})
+
 	t.Run("still answers 201 when the dispatch fails, and notes the failure", func(t *testing.T) {
 		forbidden := &apierror.Error{StatusCode: http.StatusForbidden, Body: "token detail"}
 		lt := newLogCollectionTest(t, &mockPipelineDispatcher{errs: []error{forbidden}}, nil)

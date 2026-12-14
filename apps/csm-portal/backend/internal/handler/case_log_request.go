@@ -294,13 +294,14 @@ type logCollectionAnswers struct {
 	EndTime       string `json:"endTime"`
 	NamedEmails   string `json:"namedEmails"`
 	Namespace     string `json:"namespace,omitempty"`
+	Component     string `json:"component,omitempty"`
 	ComponentID   string `json:"componentId,omitempty"`
 	EnvironmentID string `json:"environmentId,omitempty"`
 	Query         string `json:"query,omitempty"`
 }
 
 func newLogCollectionAnswers(answerByQuestionID map[string]string) logCollectionAnswers {
-	return logCollectionAnswers{
+	answers := logCollectionAnswers{
 		Cluster:       answerByQuestionID[clusterQuestionID],
 		Environment:   answerByQuestionID[environmentQuestionID],
 		PodName:       answerByQuestionID[podNameQuestionID],
@@ -308,10 +309,17 @@ func newLogCollectionAnswers(answerByQuestionID map[string]string) logCollection
 		EndTime:       answerByQuestionID[endTimeQuestionID],
 		NamedEmails:   answerByQuestionID[namedEmailsQuestionID],
 		Namespace:     answerByQuestionID[namespaceQuestionID],
-		ComponentID:   answerByQuestionID[componentIDQuestionID],
 		EnvironmentID: answerByQuestionID[environmentIDQuestionID],
 		Query:         answerByQuestionID[searchTextQuestionID],
 	}
+	// Until migration 0348 runs, the same question asks for a component name,
+	// which only names the archive; sending it as the ID would be refused.
+	if component := answerByQuestionID[componentIDQuestionID]; uuidRe.MatchString(component) {
+		answers.ComponentID = component
+	} else {
+		answers.Component = component
+	}
+	return answers
 }
 
 func anyAnswered(answerByQuestionID map[string]string, questions []logRequestQuestion) bool {
