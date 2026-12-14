@@ -4006,7 +4006,11 @@ export interface BeProblemSearchView {
  * `problem_filters.go`) exactly. Notably smaller than incidents'/change
  * requests' own field sets — don't assume parity across resources.
  */
-export type BeProblemFieldFilterField = "state" | "assignmentGroupId" | "serviceId";
+export type BeProblemFieldFilterField =
+  | "state"
+  | "assignmentGroupId"
+  | "serviceId"
+  | "assignedUserId";
 
 /** `op` enum accepted by a problem search's generic `filters` array —
  * mirrors `problemFilterOpSet` in `problem_filters.go`; today every
