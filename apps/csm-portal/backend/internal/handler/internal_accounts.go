@@ -83,7 +83,7 @@ func (h *InternalAccountHandler) RemoveProjectContact(w http.ResponseWriter, r *
 		return
 	}
 	if err := h.entity.RemoveProjectContact(r.Context(), id, in.Email); err != nil {
-		slog.ErrorContext(r.Context(), "Failed to remove contact.", "userID", user.UserID, "id", id, "err", err)
+		slog.ErrorContext(r.Context(), "Failed to remove contact.", "userID", user.UserID, "id", id, "cause", scimFailureCause(err))
 		mapUpstreamError(w, err, "Failed to remove contact.")
 		return
 	}
@@ -108,7 +108,7 @@ func (h *InternalAccountHandler) UpdateProjectContactRoles(w http.ResponseWriter
 		return
 	}
 	if err := h.entity.UpdateProjectContactRoles(r.Context(), id, in.Email, in.Roles); err != nil {
-		slog.ErrorContext(r.Context(), "Failed to update contact roles.", "userID", user.UserID, "id", id, "err", err)
+		slog.ErrorContext(r.Context(), "Failed to update contact roles.", "userID", user.UserID, "id", id, "cause", scimFailureCause(err))
 		mapUpstreamError(w, err, "Failed to update contact roles.")
 		return
 	}
@@ -155,7 +155,7 @@ func (h *InternalAccountHandler) readContactChange(w http.ResponseWriter, r *htt
 func (h *InternalAccountHandler) requireInternalProject(w http.ResponseWriter, r *http.Request, userID, id, refusalMsg, failMsg string) bool {
 	internal, err := h.entity.ProjectIsInternal(r.Context(), id)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "Failed to read project.", "userID", userID, "id", id, "err", err)
+		slog.ErrorContext(r.Context(), "Failed to read project.", "userID", userID, "id", id, "cause", scimFailureCause(err))
 		mapUpstreamErrorGeneric(w, err, failMsg)
 		return false
 	}
