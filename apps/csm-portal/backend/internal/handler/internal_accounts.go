@@ -97,7 +97,9 @@ func (h *InternalAccountHandler) RemoveProjectContact(w http.ResponseWriter, r *
 		return
 	}
 	// Only an internal project: removing a customer's contact would go to Salesforce,
-	// and nothing in this portal does that from here.
+	// and nothing in this portal does that from here. This is a fast early refusal;
+	// entity-service re-checks in the same transaction as the delete and is the
+	// authoritative guard.
 	internal, err := h.entity.ProjectIsInternal(r.Context(), id)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "Failed to read project.", "userID", user.UserID, "id", id, "err", err)
