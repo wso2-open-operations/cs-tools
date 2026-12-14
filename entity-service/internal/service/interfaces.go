@@ -1663,4 +1663,7 @@ type InternalMemberService interface {
 	AddInternalMember(ctx context.Context, projectID string, req domain.CreateProjectMembershipRequest) (domain.ProjectMembership, error)
 	// RemoveInternalMember deactivates the person's membership.
 	RemoveInternalMember(ctx context.Context, projectID, email string) error
+	// UpdateInternalMemberRoles replaces the roles of an existing contact (at
+	// least one) in this database alone.
+	UpdateInternalMemberRoles(ctx context.Context, projectID string, req domain.UpdateInternalMembershipRolesRequest) (domain.ProjectMembership, error)
 }

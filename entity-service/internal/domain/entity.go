@@ -1340,6 +1340,14 @@ type RemoveProjectMembershipRequest struct {
 	Email string `json:"email"`
 }
 
+// UpdateInternalMembershipRolesRequest is the body of
+// POST /projects/{id}/internal-contacts/roles: replace the roles of an existing
+// contact of an internal project. The address is in the body, not the URL.
+type UpdateInternalMembershipRolesRequest struct {
+	Email string   `json:"email"`
+	Roles []string `json:"roles"`
+}
+
 // ProjectMembershipRow is an existing membership as read back by the write
 // path, keyed by (project, email). Roles are the raw Salesforce labels
 // reconstructed from the membership's project groups, so a role change can be

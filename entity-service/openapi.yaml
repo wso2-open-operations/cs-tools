@@ -5842,6 +5842,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /projects/{id}/internal-contacts/roles:
+    post:
+      summary: Change a person's roles on an internal project, with the e-mail in the body.
+      description: >
+        Replaces the roles of an existing contact of a project whose account is internal,
+        in this database alone. At least one role is required. The e-mail travels in the
+        request body, not the URL, so it stays out of access logs. A project that has a
+        Salesforce record is refused with 400. Needs neither
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED nor the Sales Entity settings.
+      operationId: updateInternalProjectContactRoles
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CSM project id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateInternalMembershipRolesRequest'
+      responses:
+        '200':
+          description: The roles are replaced.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMembership'
+        '400':
+          description: Bad request, such as a project that is not internal, an unknown role, no roles or a malformed e-mail address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The caller is not allowed to manage this project's contacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Project not found, or the person is not a contact on this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /projects/{id}/contacts/validate:
     post:
       summary: Check an invitation without making it.
@@ -26987,6 +27038,21 @@ components:
           type: string
           format: email
           description: The address of the person to remove.
+
+    UpdateInternalMembershipRolesRequest:
+      type: object
+      required: [email, roles]
+      properties:
+        email:
+          type: string
+          format: email
+          description: The address of the contact whose roles change.
+        roles:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: The full role list; it replaces the current one.
 
     ValidateProjectMembershipRequest:
       type: object

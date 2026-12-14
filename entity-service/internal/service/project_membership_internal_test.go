@@ -373,6 +373,33 @@ func TestInternalMemberService(t *testing.T) {
 		}
 	})
 
+	t.Run("changes a person's roles and refuses an empty list or a customer project", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true}
+		_, svc := newSvc(members)
+		got, err := svc.UpdateInternalMemberRoles(context.Background(), writeProjectID,
+			domain.UpdateInternalMembershipRolesRequest{Email: "Jane@Example.org", Roles: []string{"portal user", "admin"}})
+		if err != nil {
+			t.Fatalf("UpdateInternalMemberRoles: %v", err)
+		}
+		if !reflect.DeepEqual(members.regrouped, []string{"jane@example.org"}) || !reflect.DeepEqual(got.Roles, []string{"Portal user", "Admin"}) {
+			t.Errorf("regrouped = %v, roles = %v", members.regrouped, got.Roles)
+		}
+		var vErr *apierror.ValidationError
+		if _, err := svc.UpdateInternalMemberRoles(context.Background(), writeProjectID,
+			domain.UpdateInternalMembershipRolesRequest{Email: "a@example.org"}); !errors.As(err, &vErr) {
+			t.Errorf("empty roles err = %v, want a ValidationError", err)
+		}
+		customer := &fakeInternalMembers{internal: false}
+		_, svc = newSvc(customer)
+		if _, err := svc.UpdateInternalMemberRoles(context.Background(), writeProjectID,
+			domain.UpdateInternalMembershipRolesRequest{Email: "a@example.org", Roles: []string{"Admin"}}); !errors.As(err, &vErr) {
+			t.Errorf("customer project err = %v, want a ValidationError", err)
+		}
+		if len(customer.regrouped) != 0 {
+			t.Errorf("a customer project was changed: %v", customer.regrouped)
+		}
+	})
+
 	t.Run("removes a person", func(t *testing.T) {
 		members := &fakeInternalMembers{internal: true}
 		_, svc := newSvc(members)
