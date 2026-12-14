@@ -937,6 +937,10 @@ Tests: `TestGetMTTRReport` (`mttr_report_test.go`), `TestParseGenerated_MTTRBand
 `ParseGenerated`, same "catalogue can't teach a widget the save would refuse" contract as the
 time-card-totals test above).
 
+## Subscription downloads (`POST /usage-metrics/license-downloads/search`)
+
+`PermUsageMetricsViewer`, backs the Usage & Metrics "Subscription downloads" tab. It is entity-service's `POST /projects/search` with the licence-download filters (`licenseDownloaded`, `licenseDownloadedFrom`/`To`), returning `{id, name, key, downloadedOn}` per project. `downloadedOn` is `project.consumption_tracking_file_generated_on`, the last time the licence secrets were generated: nobody is recorded as the downloader and repeat downloads are not kept. A "not downloaded" filter cannot be combined with a date window (a project with no download date never falls inside one, so it matches nothing), so the webapp turns a window into `downloaded: true`.
+
 ## Health endpoints
 
 Two, registered directly on the mux in `cmd/server/main.go` (not through `route()`) and both exempt

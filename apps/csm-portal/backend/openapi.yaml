@@ -14166,6 +14166,56 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /usage-metrics/license-downloads/search:
+    post:
+      summary: Projects with the time their subscription file was last generated, filterable by download status and date.
+      operationId: searchUsageMetricsLicenseDownloads
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — the caller's roles do not grant PermUsageMetricsViewer (usage_metrics_viewer, cs_engineer or admin).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
   /usage-metrics/deployed-products/search:
     post:
       summary: Search deployed products.

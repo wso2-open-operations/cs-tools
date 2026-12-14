@@ -44,11 +44,10 @@ import {
   LinearProgress,
 } from "@wso2/oxygen-ui";
 import type { SelectChangeEvent } from "@mui/material";
-import { ArrowLeft, LockIcon, SearchIcon, CalendarIcon } from "@wso2/oxygen-ui-icons-react";
-import { useLocation, useSearchParams } from "react-router";
-import { useNavTransition } from "@hooks/useNavTransition";
+import { LockIcon, SearchIcon, CalendarIcon } from "@wso2/oxygen-ui-icons-react";
+import { useSearchParams } from "react-router";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
-import { readBackTarget, readUsageMetricsProject } from "@features/csm-usage-metrics/utils/usageMetricsLink";
+import { readUsageMetricsProject } from "@features/csm-usage-metrics/utils/usageMetricsLink";
 import { usePostApi, useParallelPostApi } from "@features/csm-usage-metrics/api/useUsageMetricsApi";
 import { type StatSummary, fmtNumber, computeStats, extractVersion } from "@features/csm-usage-metrics/utils/formatters";
 import { ProductBreakdownRow, type ProductBreakdownRowProps } from "@features/csm-usage-metrics/components/ProductBreakdownRow";
@@ -113,11 +112,6 @@ export default function UsageMetricsPage(): JSX.Element {
   // page with that project already selected; a malformed id is ignored.
   const [searchParams] = useSearchParams();
   const linkedProject = useMemo(() => readUsageMetricsProject(searchParams), [searchParams]);
-  // Back returns to the page that linked here (a dashboard's project list), with
-  // that page's own state restored; none when this page was opened directly.
-  const location = useLocation();
-  const navigate = useNavTransition();
-  const backTarget = readBackTarget(location.state);
   const [selectedProjectId, setSelectedProjectId] = useState(linkedProject?.id ?? "");
   const [selectedProjectLabel, setSelectedProjectLabel] = useState(linkedProject?.label ?? "");
 
@@ -449,17 +443,6 @@ export default function UsageMetricsPage(): JSX.Element {
 
   return (
     <Box sx={{ p: 3 }}>
-      {backTarget && (
-        <Button
-          variant="text"
-          size="small"
-          startIcon={<ArrowLeft size={16} />}
-          onClick={() => navigate(backTarget.from, { state: backTarget.parentState })}
-          sx={{ mb: 1 }}
-        >
-          Back
-        </Button>
-      )}
       <Typography variant="h5" sx={{ mb: 0.5 }}>
         Usage & Metrics
       </Typography>

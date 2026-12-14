@@ -65,6 +65,10 @@ func (m *mockUsageMetricsClient) SearchUsageMetricsProjects(ctx context.Context,
 	m.lastPayload = payload
 	return m.response, m.err
 }
+func (m *mockUsageMetricsClient) SearchLicenseDownloads(ctx context.Context, payload []byte) ([]byte, error) {
+	m.lastPayload = payload
+	return m.response, m.err
+}
 func (m *mockUsageMetricsClient) SearchUsageMetricsDeployedProducts(ctx context.Context, payload []byte) ([]byte, error) {
 	m.lastPayload = payload
 	return m.response, m.err
@@ -289,5 +293,83 @@ func TestValidateMetricsDateRange(t *testing.T) {
 				t.Errorf("validateMetricsDateRange(%q, %q) error = %v, wantErr %v", tt.startDate, tt.endDate, err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestUsageMetricsHandler_SearchLicenseDownloads_PlainViewerIsDenied(t *testing.T) {
+	client := &mockUsageMetricsClient{}
+	h := NewUsageMetricsHandler(client, viewerAccessGuard)
+
+	req := httptest.NewRequest(http.MethodPost, "/usage-metrics/license-downloads/search", strings.NewReader(`{}`))
+	req = req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{
+		Email: "viewer@example.com", UserID: "u-viewer", Roles: []string{"test-viewer"},
+	}))
+	w := httptest.NewRecorder()
+	h.SearchLicenseDownloads(w, req)
+
+	assertStatus(t, w, http.StatusForbidden)
+	if client.lastPayload != nil {
+		t.Error("upstream client should not have been called")
+	}
+}
+
+func TestUsageMetricsHandler_SearchLicenseDownloads_RejectsInvalidJSON(t *testing.T) {
+	client := &mockUsageMetricsClient{}
+	h := NewUsageMetricsHandler(client, viewerAccessGuard)
+
+	req := withUser(httptest.NewRequest(http.MethodPost, "/spl/usage-metrics/license-downloads/search", strings.NewReader("nope")))
+	w := httptest.NewRecorder()
+	h.SearchLicenseDownloads(w, req)
+
+	if w.Code == http.StatusOK {
+		t.Errorf("invalid JSON returned 200")
+	}
+	if client.lastPayload != nil {
+		t.Error("upstream client should not have been called for invalid JSON")
+	}
+}
+
+// fakeLicenseEntity returns a canned /projects/search response and records the body.
+type fakeLicenseEntity struct {
+	entityUsageMetricsClient
+	lastBody []byte
+}
+
+func (f *fakeLicenseEntity) SearchProjects(ctx context.Context, body []byte) ([]byte, error) {
+	f.lastBody = body
+	return []byte(`{"projects":[{"id":"p1","name":"Acme","key":"ACME","licenseDownloadedOn":"2026-12-01T10:00:00Z"},{"id":"p2","name":"Beta","key":"BETA"}],"total":2,"limit":10,"offset":0}`), nil
+}
+
+func TestPostgresUsageMetricsClient_SearchLicenseDownloads_MapsFiltersAndRows(t *testing.T) {
+	fake := &fakeLicenseEntity{}
+	c := NewPostgresUsageMetricsClient(fake)
+
+	out, err := c.SearchLicenseDownloads(context.Background(), []byte(`{"filters":{"searchQuery":"ac","downloaded":true,"from":"2026-12-01","to":"2026-12-31"},"pagination":{"limit":10,"offset":0}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"searchQuery":"ac"`, `"licenseDownloaded":true`, `"licenseDownloadedFrom":"2026-12-01"`, `"licenseDownloadedTo":"2026-12-31"`} {
+		if !strings.Contains(string(fake.lastBody), want) {
+			t.Errorf("entity body %s lacks %s", fake.lastBody, want)
+		}
+	}
+	for _, want := range []string{`"downloadedOn":"2026-12-01T10:00:00Z"`, `"downloadedOn":null`, `"totalRecords":2`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("response %s lacks %s", out, want)
+		}
+	}
+}
+
+func TestUsageMetricsHandler_SearchLicenseDownloads_RejectsWrongFieldTypes(t *testing.T) {
+	client := &mockUsageMetricsClient{}
+	h := NewUsageMetricsHandler(client, viewerAccessGuard)
+
+	req := withUser(httptest.NewRequest(http.MethodPost, "/spl/usage-metrics/license-downloads/search", strings.NewReader(`{"filters":{"downloaded":"yes"}}`)))
+	w := httptest.NewRecorder()
+	h.SearchLicenseDownloads(w, req)
+
+	assertStatus(t, w, http.StatusBadRequest)
+	if client.lastPayload != nil {
+		t.Error("upstream client should not have been called for a wrong field type")
 	}
 }
