@@ -115,12 +115,10 @@ write failed (USR-284).
 member routes, `POST /projects/{id}/internal-contacts` and
 `POST /projects/{id}/internal-contacts/remove`. Only internal callers may use them. They
 exist whenever Postgres is the main data source, with no feature flag and no Salesforce
-settings, and they never call Salesforce. Removing a member there deletes the project
-contact row (its groups go with it) instead of marking it deactivated, because there is
-no Salesforce record to sync; adding the person again makes a new row.
+settings, and they never call Salesforce.
 
 **USR-216** Adding a member there writes the account and project contact rows, grants the
-internal role and sends the invitation email. Removing one deletes the member (the project contact row and its groups). A project
+internal role and sends the invitation email. Removing one marks the member DEACTIVATED here and keeps their row and groups (nothing goes to Salesforce); adding them again reactivates it. A project
 that has a Salesforce record is refused as "not an internal project". The member's email is
 sent in the request body, never in the URL.
 
