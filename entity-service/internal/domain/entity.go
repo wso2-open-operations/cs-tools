@@ -1322,9 +1322,9 @@ type UpdateProjectMembershipRolesRequest struct {
 	Roles []string `json:"roles"`
 }
 
-// RemoveProjectMembershipRequest is the body of POST /projects/{id}/contacts/remove,
-// the same deactivation as DELETE /projects/{id}/contacts/{email} with the
-// address in the body instead of the URL, so it stays out of access logs.
+// RemoveProjectMembershipRequest is the body of
+// POST /projects/{id}/internal-contacts/remove: the address is in the body, not
+// the URL, so it stays out of access logs.
 type RemoveProjectMembershipRequest struct {
 	Email string `json:"email"`
 }

@@ -28,6 +28,7 @@ import {
   addDays,
   escalationGrid,
   escalationTurnOf,
+  specialDayStandIn,
   groupBy,
   initialsOf,
   isPeerRotation,
@@ -38,6 +39,7 @@ import {
 } from "../utils/rota";
 import { accentOf } from "../utils/rotaHues";
 import { useTeamColour } from "../utils/teamColourContext";
+import { useSpecialDay } from "../utils/specialDayContext";
 
 interface MyWeekStripProps {
   weekStart: Date;
@@ -290,6 +292,7 @@ function PeekRows({
   iso: string;
 }): JSX.Element {
   const teamColourOf = useTeamColour();
+  const specialDay = useSpecialDay();
 
   /** SRE escalation as a column per zone -- TZ1, TZ2, TZ3 across, and in
    *  each, L1, L2 and L3 support down -- so "who is L2 in TZ2" is read off
@@ -307,7 +310,7 @@ function PeekRows({
     const zoned = rows.map((r) => shifts.get(r.shiftCode)).find((sh) => sh?.zoneCode && sh.family !== "CRE");
     if (zoned) {
       const zonedShifts = [...shifts.values()].filter((sh) => sh.family === zoned.family);
-      for (const row of escalationGrid(zonedShifts, iso)) {
+      for (const row of escalationGrid(zonedShifts, iso, (zone) => specialDay(iso, zone))) {
         const tiers = row.tiers.map(({ tier }, ti) => {
           const g: Group = { key: `esc:${row.zoneCode}|${tier}`, label: `${tier} support`, token: tier, list: [], sort: ti };
           byTurn.set(g.key, g);
@@ -316,9 +319,23 @@ function PeekRows({
         zoneCols.push({ zoneCode: row.zoneCode, label: row.label, tiers });
       }
     }
+    // Only a turn whose window is worked on this kind of day fills the grid:
+    // a weekday turn the generator left on a special rotation day (set before
+    // it was switched on) sits in TZ1's zone too, and would otherwise be
+    // counted as the Day crew. It gets its own card below instead. A TZ1 or
+    // TZ2 turn a lead set by hand is the exception: the generator counts it as
+    // its team's Day turn for that tier, so it fills the Day slot here too.
+    const day = new Date(`${iso}T00:00:00`).getDay();
+    const crewDay = day === 0 || day === 6 || specialDay(iso);
+    const workedToday = (code: string): boolean => {
+      const scope = shifts.get(code)?.dayScope;
+      return scope === "ANY" || scope === undefined || (scope === "WEEKEND") === crewDay;
+    };
     const others: ScheduleAssignment[] = [];
     for (const r of rows) {
-      const turn = escalationTurnOf(r, shifts);
+      const turn = workedToday(r.shiftCode)
+        ? escalationTurnOf(r, shifts)
+        : specialDayStandIn(r, shifts, iso, specialDay(iso, r.zoneCode ?? shifts.get(r.shiftCode)?.zoneCode));
       const g = turn ? byTurn.get(`esc:${turn.zoneCode}|${turn.tier}`) : undefined;
       if (g) g.list.push(r);
       else others.push(r);
@@ -330,7 +347,7 @@ function PeekRows({
       })
       .sort((x, y) => x.sort - y.sort);
     return { zones: zoneCols, rest: restGroups };
-  }, [rows, shifts, iso]);
+  }, [rows, shifts, iso, specialDay]);
 
   if (rows.length === 0) {
     return <div className="offnone">Nobody is on the rota that day.</div>;

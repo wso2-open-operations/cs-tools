@@ -32,7 +32,7 @@ import type {
   RotaFamily,
   SchedulePublicHoliday,
 } from "../types";
-import { addDays, initialsOf, isRotationShift, kindsOfferedOn, mondayOf, movesOfferedOn, toIsoDate, weekendZoneTitle, zoneColumnOf, zoneLabelOn, type RosterSpan } from "../utils/rota";
+import { addDays, initialsOf, isRotationShift, kindsOfferedOn, mondayOf, movesOfferedOn, toIsoDate, weekendZoneTitle, zoneColumnOf, zoneDisplayName, zoneLabelOn, type RosterSpan } from "../utils/rota";
 import {
   ENGAGEMENTS_FAILED_NOTE,
   ENGAGEMENT_MARK_LEGEND_ITEM,
@@ -46,6 +46,7 @@ import {
 import { ordinaryDayCode, REGULAR_HOURS_CODE } from "../utils/standingDay";
 import { holidaysByPersonAndDay, PUBLIC_HOLIDAY_KIND, withHolidayNote } from "../utils/publicHolidays";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
+import { useSpecialDay } from "../utils/specialDayContext";
 import { OFF_TIMESHEET_NOTE, tagHoverText, tagSideText } from "../utils/tagHover";
 
 /** A tag's legend line: its name, and when its days take people off the
@@ -329,6 +330,7 @@ export default function MonthRoster({
   onEditCell,
 }: MonthRosterProps): JSX.Element {
   const teamColourOf = useTeamColour();
+  const specialDay = useSpecialDay();
   const teamNameOf = useTeamName();
   const [query, setQuery] = useState("");
   /** Fade everything that is not a turn on the rota.
@@ -821,6 +823,38 @@ export default function MonthRoster({
   // onto it sit under it for the move's months -- so it needs no group of its
   // own here.
   const rows = q ? grid.filter((r) => r.name.toLowerCase().includes(q) || r.teamKey.toLowerCase().includes(q)) : grid;
+
+  /** A special rotation day is split into the weekend's Day and Night. A
+   *  weekday zone (TZ2) that still holds somebody's turn on it -- set before
+   *  the rotation was switched on, or kept by hand through a regenerate --
+   *  keeps its own column there, so the turn stays visible and can be
+   *  cleared. Read from every row, not the filtered ones, so a search never
+   *  changes the columns. */
+  const leftoverZones = useMemo(() => {
+    const out = new Map<string, string[]>();
+    const weekdayOnly = zoneColumns.weekday.filter((z) => !zoneColumns.weekend.includes(z));
+    if (weekdayOnly.length === 0) return out;
+    for (const d of days) {
+      const iso = toIsoDate(d);
+      if (d.getDay() === 0 || d.getDay() === 6 || !specialDay(iso)) continue;
+      const held = weekdayOnly.filter((z) => grid.some((r) => r.zoned.has(`${iso}|${z}`)));
+      if (held.length > 0) out.set(iso, held);
+    }
+    return out;
+  }, [grid, days, zoneColumns, specialDay]);
+  /** The columns of one day: a weekday's zones, the weekend's, or a special
+   *  day's Day and Night plus any weekday zone still holding a turn. */
+  const zonesFor = (iso: string, weekend: boolean): string[] => {
+    if (weekend || !specialDay(iso)) return zonesOn(weekend);
+    const leftover = leftoverZones.get(iso);
+    if (!leftover) return zoneColumns.weekend;
+    // In the weekday order, so a leftover TZ2 sits between Day and Night.
+    const keep = new Set([...zoneColumns.weekend, ...leftover]);
+    return [
+      ...zoneColumns.weekday.filter((z) => keep.has(z)),
+      ...zoneColumns.weekend.filter((z) => !zoneColumns.weekday.includes(z)),
+    ];
+  };
 
   const todayIso = toIsoDate(new Date());
 
@@ -1454,14 +1488,16 @@ export default function MonthRoster({
             );
           }
 
-          const zones = zonesOn(weekend);
+          // A special rotation day has the weekend's Day and Night columns.
+          const crewDay = weekend || specialDay(iso);
+          const zones = zonesFor(iso, weekend);
 
           // Leave belongs to the day, not to a zone: somebody away is
           // away from all of them, so it spans rather than picking one
           // arbitrarily. So does an unmarked weekday -- a working day,
           // in no zone yet -- which reads as one LK, not three blanks.
           const unmarked =
-            !cell && !alloc && !weekend && zones.every((z) => !row.zoned.has(`${iso}|${z}`));
+            !cell && !alloc && !crewDay && zones.every((z) => !row.zoned.has(`${iso}|${z}`));
           const whole = cell ?? (unmarked ? defaultFor(row, iso) : undefined);
           if (whole) {
             const editable = canEdit(row, iso);
@@ -1693,7 +1729,7 @@ export default function MonthRoster({
                 return (
                   <th
                     key={iso}
-                    colSpan={split ? zonesOn(weekend).length : undefined}
+                    colSpan={split ? zonesFor(iso, weekend).length : undefined}
                     className={`day ${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""} ${
                       iso === selectedIso ? "sel" : ""
                     } ${d.getDay() === 1 ? "wkstart" : ""}${opensMonth(d) ? " mstart" : ""}${weekMarks(iso)}`}
@@ -1723,20 +1759,33 @@ export default function MonthRoster({
                 {days.map((d) => {
                   const iso = toIsoDate(d);
                   const weekend = d.getDay() === 0 || d.getDay() === 6;
-                  return zonesOn(weekend).map((z, i) => (
+                  const special = specialDay(iso);
+                  return zonesFor(iso, weekend).map((z, i) => {
+                    // A weekday zone kept on a special day for a turn still in it.
+                    const leftover = special && !weekend && !zoneColumns.weekend.includes(z);
+                    return (
                     <th
                       key={`${iso}|${z}`}
                       className={`zc ${i === 0 ? "zfirst" : ""} ${weekend ? "wknd" : ""}${
                         i === 0 && opensMonth(d) ? " mstart" : ""
                       }${toIsoDate(d) === todayIso ? " today" : ""}${toIsoDate(d) === selectedIso ? " sel" : ""}`}
                       scope="col"
-                      title={weekend ? weekendZoneTitle(shifts, z) : undefined}
+                      title={
+                        leftover
+                          ? `${zoneDisplayName(z)}: a turn set before the special rotation; clear it or regenerate the month`
+                          : special
+                            ? "Special rotation"
+                            : weekend
+                              ? weekendZoneTitle(shifts, z)
+                              : undefined
+                      }
                     >
-                      {/* "TZ1+2" at the weekend, when TZ1 and TZ2 are one crew;
+                      {/* "TZ1+2" at the weekend and on a special day, when TZ1 and TZ2 are one crew;
                           "Day" / "Night" once SaaS SRE's weekend is Day/Night. */}
-                      {zoneLabelOn(shifts, z, weekend)}
+                      {leftover ? zoneDisplayName(z) : zoneLabelOn(shifts, z, weekend, specialDay(iso, z))}
                     </th>
-                  ));
+                    );
+                  });
                 })}
               </tr>
             ) : null}

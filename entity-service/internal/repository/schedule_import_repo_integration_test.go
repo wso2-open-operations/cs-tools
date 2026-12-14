@@ -358,3 +358,84 @@ func TestScheduleIntegration_ImportRotaDryRunListsTheLeaveItWouldCut(t *testing.
 		t.Errorf("a dry run cut leave (%d left)", n)
 	}
 }
+
+// A special rotation day is a weekend for the rota's zoned windows, so a
+// replace import cuts leave only from the days the window is worked: applyRangeTx
+// skips the special days, and leave cut from them would be lost with nothing
+// put in its place.
+func TestScheduleIntegration_ImportRotaReplaceKeepsLeaveOnSpecialDays(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	setSpecial := func(from, to any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE team_schedule_rota SET special_starts_on = $1::date, special_ends_on = $2::date WHERE code = 'SRE_SAAS'`, from, to); err != nil {
+			t.Fatalf("special rotation: %v", err)
+		}
+	}
+	t.Cleanup(func() { setSpecial(nil, nil) })
+	setSpecial(schedMonday, "2026-09-22") // Monday and Tuesday
+
+	const friday = "2026-09-25"
+	if _, err := repo.ApplyAbsence(ctx, domain.ApplyScheduleAbsenceRequest{
+		UserID: schedMemberID, TeamKey: schedTeamKey, KindCode: "ANNUAL_LEAVE", From: schedMonday, To: friday,
+	}, schedLeadEmail); err != nil {
+		t.Fatalf("seed leave: %v", err)
+	}
+
+	w := importWeek("SRE_TZ1_REGULAR") // zoned (TZ1 of SRE_SAAS), weekdays only
+	w.Absences = nil
+	w.Assignments[0].To = friday
+	starts, ends := schedMonday, "2026-09-22"
+	w.SpecialStartsOn, w.SpecialEndsOn = &starts, &ends // as the file was checked
+	res, err := repo.ImportRota(ctx, w, schedLeadEmail)
+	if err != nil {
+		t.Fatalf("replace over leave: %v", err)
+	}
+	if len(res.LeaveCuts) != 1 || res.LeaveCuts[0].CutFrom != "2026-09-23" || res.LeaveCuts[0].CutTo != friday {
+		t.Fatalf("leave cuts %+v, want Wednesday to Friday only", res.LeaveCuts)
+	}
+	if n := countRows(t, pool, `
+		SELECT count(*) FROM team_schedule_absence
+		 WHERE user_id = $1::uuid AND starts_on = $2::date AND ends_on = $3::date`,
+		schedMemberID, schedMonday, "2026-09-22"); n != 1 {
+		t.Errorf("the leave on the special Monday and Tuesday was not kept (%d)", n)
+	}
+	if n := assignmentsOn(t, pool, schedMemberID, schedTeamKey, schedMonday, "2026-09-22"); n != 0 {
+		t.Errorf("%d assignments on the special days, want none", n)
+	}
+	if n := assignmentsOn(t, pool, schedMemberID, schedTeamKey, "2026-09-23", friday); n != 3 {
+		t.Errorf("%d assignments Wednesday to Friday, want 3", n)
+	}
+}
+
+// The overlap check ran against the span the file carries; if the stored span
+// has moved since, the import writes nothing rather than cutting leave and
+// placing turns by a span it was not checked against.
+func TestScheduleIntegration_ImportRotaRefusesWhenTheSpecialRotationChanged(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `UPDATE team_schedule_rota SET special_starts_on = NULL, special_ends_on = NULL WHERE code = 'SRE_SAAS'`)
+	})
+	if _, err := pool.Exec(ctx, `UPDATE team_schedule_rota SET special_starts_on = $1::date WHERE code = 'SRE_SAAS'`, schedMonday); err != nil {
+		t.Fatalf("special rotation: %v", err)
+	}
+
+	w := importWeek("SRE_TZ1_REGULAR")
+	w.Absences = nil // checked with the rotation off
+	_, err := repo.ImportRota(ctx, w, schedLeadEmail)
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) || !strings.Contains(conflict.Msg, "special rotation changed") {
+		t.Fatalf("want a ConflictError naming the special rotation, got %v", err)
+	}
+	if n := assignmentsOn(t, pool, schedMemberID, schedTeamKey, schedMonday, importSunday); n != 0 {
+		t.Errorf("%d assignments written by a refused import", n)
+	}
+
+	// Checked against the span as stored, the same file goes through.
+	starts := schedMonday
+	w.SpecialStartsOn = &starts
+	if _, err := repo.ImportRota(ctx, w, schedLeadEmail); err != nil {
+		t.Fatalf("import checked against the stored span: %v", err)
+	}
+}
