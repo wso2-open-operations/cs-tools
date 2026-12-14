@@ -5817,7 +5817,7 @@ paths:
         '204':
           description: The membership is deactivated.
         '400':
-          description: Bad request: not an internal project, or a malformed e-mail address.
+          description: Bad request, such as a project that is not internal or a malformed e-mail address.
           content:
             application/json:
               schema:
