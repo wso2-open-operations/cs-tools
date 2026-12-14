@@ -445,6 +445,21 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		}
 	})
 
+	t.Run("does not start with an ID that is not a UUID, and says which", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		answers := completeLogRequestAnswers()
+		answers[componentIDQuestion] = "orders-api"
+		answers[environmentIDQuestion] = "production"
+		lt.create(t, logRequestBody(testLogItemID, answers))
+
+		if len(lt.disp.calls) != 0 || len(lt.tags) != 0 {
+			t.Errorf("dispatch calls = %d, tags = %q; want none", len(lt.disp.calls), lt.tags)
+		}
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "must be UUIDs, as on the CRE case: Component ID, Environment ID") {
+			t.Errorf("work notes = %q, want one naming Component ID and Environment ID", lt.notes)
+		}
+	})
+
 	t.Run("does not start when the form's questions cannot be read, and says so", func(t *testing.T) {
 		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
 		lt.client.getCatalogItemVariablesFn = func(context.Context, string, string) ([]byte, error) {

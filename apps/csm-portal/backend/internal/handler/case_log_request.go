@@ -197,6 +197,12 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 			"Log collection was not started: these answers are missing: "+strings.Join(missingQuestions, ", ")+". Raise a new request with them filled in.")
 		return
 	}
+	if invalid := invalidIDQuestions(answers); len(invalid) > 0 {
+		slog.WarnContext(ctx, "log collection not started: an ID answer is not a UUID", "userID", user.UserID, "caseID", caseID, "invalid", invalid)
+		h.addLogCollectionWorkNote(ctx, user, caseID,
+			"Log collection was not started: these answers must be UUIDs, as on the CRE case: "+strings.Join(invalid, ", ")+". Raise a new request with them corrected.")
+		return
+	}
 
 	body, err := json.Marshal(answers)
 	if err != nil {
@@ -354,22 +360,34 @@ func newLogCollectionAnswers(answerByName map[string]string) logCollectionAnswer
 		EndTime:       answerByName[endTimeQuestion],
 		NamedEmails:   answerByName[namedEmailsQuestion],
 		Namespace:     answerByName[namespaceQuestion],
+		ComponentID:   answerByName[componentIDQuestion],
 		EnvironmentID: answerByName[environmentIDQuestion],
 		Query:         answerByName[searchTextQuestion],
 	}
 	// Until migration 0348 runs, the question is "component" and asks for a
 	// component name, which only names the archive; sending it as the ID would
 	// be refused.
-	component := answerByName[componentIDQuestion]
-	if component == "" {
-		component = answerByName[componentQuestion]
-	}
-	if uuidRe.MatchString(component) {
-		answers.ComponentID = component
+	if legacy := answerByName[componentQuestion]; uuidRe.MatchString(legacy) {
+		answers.ComponentID = legacy
 	} else {
-		answers.Component = component
+		answers.Component = legacy
 	}
 	return answers
+}
+
+// invalidIDQuestions names the ID questions whose answer is not a UUID. The
+// form checks them, but a request can be sent without the form.
+func invalidIDQuestions(answers logCollectionAnswers) []string {
+	var invalid []string
+	for _, q := range []struct{ text, value string }{
+		{"Component ID", answers.ComponentID},
+		{"Environment ID", answers.EnvironmentID},
+	} {
+		if q.value != "" && !uuidRe.MatchString(q.value) {
+			invalid = append(invalid, q.text)
+		}
+	}
+	return invalid
 }
 
 // dispatchWithRetry tries once plus once per entry in dispatchRetryDelays,
