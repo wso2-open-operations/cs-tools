@@ -43,9 +43,10 @@ type InternalMembershipRepository interface {
 	// SetInternalMemberGroups replaces the project groups of an existing
 	// contact. A NotFoundError when the address is not a contact of the project.
 	SetInternalMemberGroups(ctx context.Context, projectID, email string, groups []string, actor string) (domain.InternalMember, error)
-	// DeactivateInternalMember marks an existing contact DEACTIVATED, keeping
-	// their groups. A NotFoundError when the address is not a contact.
-	DeactivateInternalMember(ctx context.Context, projectID, email, actor string) (domain.InternalMember, error)
+	// RemoveInternalMember deletes an existing contact of the project, and its
+	// groups with it. Nothing is kept, because an internal project has no
+	// Salesforce record to sync. A NotFoundError when the address is not a contact.
+	RemoveInternalMember(ctx context.Context, projectID, email, actor string) (domain.InternalMember, error)
 }
 
 type internalMembershipRepo struct {
@@ -174,11 +175,10 @@ func (r *internalMembershipRepo) SetInternalMemberGroups(ctx context.Context, pr
 	})
 }
 
-func (r *internalMembershipRepo) DeactivateInternalMember(ctx context.Context, projectID, email, actor string) (domain.InternalMember, error) {
+func (r *internalMembershipRepo) RemoveInternalMember(ctx context.Context, projectID, email, actor string) (domain.InternalMember, error) {
 	return r.changeMember(ctx, projectID, email, actor, func(tx pgx.Tx, m *domain.InternalMember) error {
-		m.State = domain.MembershipStateDeactivated
-		_, err := tx.Exec(ctx, `UPDATE project_contact SET state = $2::project_contact_state_enum, updated_on = NOW(), updated_by = $3 WHERE id = $1`,
-			m.ProjectContactID, m.State, actor)
+		// project_contact_group rows go with it (ON DELETE CASCADE).
+		_, err := tx.Exec(ctx, `DELETE FROM project_contact WHERE id = $1`, m.ProjectContactID)
 		return err
 	})
 }

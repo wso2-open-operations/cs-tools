@@ -62,7 +62,7 @@ func (f *fakeInternalMembers) SetInternalMemberGroups(_ context.Context, _, emai
 	return domain.InternalMember{ProjectID: writeProjectID, ProjectContactID: "pc-1", UserID: "u-1", State: domain.MembershipStateRegistered}, nil
 }
 
-func (f *fakeInternalMembers) DeactivateInternalMember(_ context.Context, _, email, _ string) (domain.InternalMember, error) {
+func (f *fakeInternalMembers) RemoveInternalMember(_ context.Context, _, email, _ string) (domain.InternalMember, error) {
 	if f.changeErr != nil {
 		return domain.InternalMember{}, f.changeErr
 	}
