@@ -512,11 +512,15 @@ func (c *CustomerEntityClient) ProjectIsInternal(ctx context.Context, projectID 
 	return account.IsInternal, nil
 }
 
-// RemoveProjectContact calls DELETE /projects/{id}/contacts/{email} on the entity service,
-// which deactivates the contact. Returns 204 No Content on success.
+// RemoveProjectContact calls POST /projects/{id}/contacts/remove on the entity service,
+// which deactivates the contact. The email goes in the body so it stays out of URLs
+// and access logs. Returns 204 No Content on success.
 func (c *CustomerEntityClient) RemoveProjectContact(ctx context.Context, projectID, email string) error {
-	_, err := c.do(ctx, http.MethodDelete, fmt.Sprintf("/projects/%s/contacts/%s",
-		url.PathEscape(projectID), url.PathEscape(email)), nil)
+	body, err := json.Marshal(map[string]string{"email": email})
+	if err != nil {
+		return fmt.Errorf("encode remove contact request: %w", err)
+	}
+	_, err = c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/contacts/remove", url.PathEscape(projectID)), body)
 	return err
 }
 
