@@ -490,8 +490,15 @@ func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, 
 		State:            added.State,
 		Roles:            roles,
 	}
+	// Greet them by the name the user already has: an existing user's stored
+	// name is kept, so the typed one (often empty) would leave the email saying
+	// "Hi <email prefix>".
+	givenName, familyName := strings.TrimSpace(added.FirstName), strings.TrimSpace(added.LastName)
+	if givenName == "" && familyName == "" {
+		givenName, familyName = strings.TrimSpace(firstName), strings.TrimSpace(lastName)
+	}
 	s.publishInvited(ctx, membership, salesforceWriteRecord{
-		GivenName: strings.TrimSpace(firstName), FamilyName: strings.TrimSpace(lastName),
+		GivenName: givenName, FamilyName: familyName,
 		ProjectName: added.ProjectName, ProjectKey: added.ProjectKey, LastModifiedOn: time.Now(),
 	}, false, true)
 	return membership, nil

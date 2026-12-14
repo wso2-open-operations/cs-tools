@@ -149,7 +149,7 @@ import CsmKBAdminPage from "@features/csm-kb-articles/pages/CsmKBAdminPage";
 // (canViewCustomerHealth) their own flags — see each flag's own doc comment.
 import SlaReportUpcomingPage from "@features/csm-reports/pages/SlaReportUpcomingPage";
 import TimelogsReportPage from "@features/csm-reports/pages/TimelogsReportPage";
-import UsageMetricsPage from "@features/csm-usage-metrics/pages/UsageMetricsPage";
+import UsageMetricsTabsPage from "@features/csm-usage-metrics/pages/UsageMetricsTabsPage";
 import CustomerHealthDashboardPage from "@features/csm-customer-health/pages/CustomerHealthDashboardPage";
 import CustomerHealthDetailPage from "@features/csm-customer-health/pages/CustomerHealthDetailPage";
 import CsReportPage from "@features/csm-reports/pages/CsReportPage";
@@ -762,7 +762,7 @@ export default function App(): JSX.Element {
                       cs_engineer/admin as well as viewer
                       (canViewCustomerHealth) — see each flag's own doc
                       comment. */}
-                  <Route path="usage-metrics" element={<UsageMetricsPage />} />
+                  <Route path="usage-metrics" element={<UsageMetricsTabsPage />} />
 
                   <Route
                     path="customer-health"

@@ -117,6 +117,9 @@ type entityCaseClient interface {
 	CreateCaseGithubIssue(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	AddCaseTag(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	RemoveCaseTag(ctx context.Context, caseID, tagID string) ([]byte, error)
+	// GetCatalogItemVariables lists a catalog item's questions; a Component
+	// Log Request's answers are matched to them by name.
+	GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string) ([]byte, error)
 	SearchTags(ctx context.Context, body []byte) ([]byte, error)
 	// GetUserMe resolves the caller's own platform user record — the same
 	// call that backs GET /users/me. Needed by the public-comment ownership

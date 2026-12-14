@@ -953,7 +953,7 @@ Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE
 `POST /accounts` and `POST /accounts/{id}/projects` (CSM portal backend acting for a person only, `requireCSMPortalAdminCaller`) create an account and an `Internal App Support` project (with its `Production` `PRIMARY_PRODUCTION` deployment, written in the same statement) that exist only here. Products of the new `INTERNAL_APP` class (`product_category_enum`, migration 0327) have no product versions. Their `sf_id` is NULL and `account.is_internal` (migration 0343) is the one marker for "no Salesforce record" (a project is internal when its account is); the account number starts with `ACCT`; `created_by` is the caller's email. A project can only be added under an `is_internal` account. Internal account names are unique among live internal accounts (partial index `account_internal_name_uq`, migration 0343, backing the friendlier check in `createAccountQuery`; a race maps to the same 409), and Salesforce's link-by-number step skips `is_internal` rows.
 
 - **Own routes, no flag:** the CSM portal adds and removes internal people through `POST /projects/{id}/internal-contacts` and `.../internal-contacts/remove` (`InternalMemberService`, `InternalMemberHandler`). They are registered whenever there is a database, need neither `CSM_MIGRATION_PORTAL_WRITES_ENABLED` nor the Sales Entity settings, and refuse a project that has a Salesforce record with a 400, so customer onboarding is untouched. The `/contacts` routes keep their internal branch for the Customer Portal.
-- **Who can be invited:** `Invite` on such a project (`inviteInternalUser`, `InternalMembershipRepository`) accepts an address in one of the domains in `metadata` key `internal_invitation_allowed_domains` (comma-separated, migration 0329, audited; read per invite, so an admin changes it without a deploy); anything else is a 400. The user is created if needed (an existing one is left as it is, and an integration user is refused) and given the `internal` role at invite time, never removed when the membership is deactivated (it is the domain allow-list that vouches for the person, as for `CreateUser`), `account_contact` (no `sf_id`, the table needs one) and `project_contact` (+ groups) are written `REGISTERED` at once (the person already has an account, so there is no invitation to accept). A user who was deactivated on purpose (`is_active = FALSE`) is refused with a 400 until reactivated through user management: adding never reactivates anyone, and nothing goes to Salesforce. The `project_contact.invited` event is still published, now with `isInternalMember: true` (set by the internal-invite path, which runs only when `account.is_internal`) and `projectId`, so csm-notification-service skips the Asgardeo step and sends an "added to the project" email linking to the project in the Customer Portal; it is keyed by `domain.InternalMembershipKey` (`CSM_INTERNAL-<project_contact id>`) because the consumer needs a membership id and only checks it is non-empty and equals the entity id; the same key is used for its onboarding steps.
+- **Who can be invited:** `Invite` on such a project (`inviteInternalUser`, `InternalMembershipRepository`) accepts an address in one of the domains in `metadata` key `internal_invitation_allowed_domains` (comma-separated, migration 0329, audited; read per invite, so an admin changes it without a deploy); anything else is a 400. The user is created if needed (an existing one is left as it is, and an integration user is refused) and given the `internal` role at invite time, never removed when the membership is deactivated (it is the domain allow-list that vouches for the person, as for `CreateUser`), `account_contact` (no `sf_id`, the table needs one) and `project_contact` (+ groups) are written `REGISTERED` at once (the person already has an account, so there is no invitation to accept). A user who was deactivated on purpose (`is_active = FALSE`) is refused with a 400 until reactivated through user management: adding never reactivates anyone, and nothing goes to Salesforce. The `project_contact.invited` event is still published, now with `isInternalMember: true` (set by the internal-invite path, which runs only when `account.is_internal`) and `projectId`, with the user's stored first and last name (an existing user keeps their own, so the email greets them by name, not by the address prefix), so csm-notification-service skips the Asgardeo step and sends an "added to the project" email linking to the project in the Customer Portal; it is keyed by `domain.InternalMembershipKey` (`CSM_INTERNAL-<project_contact id>`) because the consumer needs a membership id and only checks it is non-empty and equals the entity id; the same key is used for its onboarding steps.
 - **Deployed products:** an Internal App Support project takes only `INTERNAL_APP` products and those go nowhere else; `versionId` is empty for them and required for every other product (`checkInternalAppRules`); a project counts as internal by its account's `is_internal`, not its type name. The type has both `has_deployment_*_access` flags off (migration 0328), so the Customer Portal hides them. The flags are only returned as project features; no write endpoint checks them.
 - **Registration and resend:** `POST /users/me/memberships/register` first runs `RegisterInternalMemberships`, one `UPDATE ... RETURNING` that now only catches contacts added before people were registered on being added: it moves the caller's INVITED / RE-INVITED contacts on such projects to `REGISTERED` (matched on email, case-insensitively), records the `REGISTRATION` step and publishes `project_contact.registered` (Welcome email), both keyed by `InternalMembershipKey` and best effort. It touches no Salesforce and runs even when the person has no Salesforce membership; the route's existing switches (`CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` and the Salesforce clients it is gated on) still decide whether it is registered at all. Resend publishes the invited event with the same key and skips the Salesforce-id checks.
 - **Update roles, deactivate and the dry run** (`UpdateRoles`, `Deactivate`, `ValidateInvitation`) take the same branch (`isInternalProject`): the groups are replaced or the contact row is deleted (its groups cascade) in this database (`SetInternalMemberGroups`, `RemoveInternalMember`), nothing goes to Salesforce, and an unknown address is a 404. Every internal write re-derives the account-level `customer_admin` from the person's groups (`syncInternalAdminRole`), so an `Admin` member holds it and losing the group or the membership takes it away. The dry run applies the domain and existing-contact rules and writes nothing.
@@ -11074,7 +11074,7 @@ below). `true` grants the `internal` role and revokes every `externalSideRoles` 
 `project_membership_repo.go`'s own `syncGlobalRoles` already established for a Salesforce-driven
 account reclassification — just invoked directly here instead of from inside a membership upsert.
 Combinable with `timeZone`/`phone` in the same call, or sent alone; `UpdateUser`'s own "at least one
-field" check now accepts any of the three.
+field" check now accepts any of the four (`timeZone`, `phone`, `makeInternal`, `active`).
 
 - **Restricted to a `@wso2.com` target**, the same `wso2EmailDomain` check `CreateUser`'s own
   `requestsInternalUserType` branch already enforces (see above) — an external/customer address
@@ -12036,3 +12036,37 @@ says it is one, so a plain query can never fail the cast). `searchQueryEmails` a
 It exists because the Asgardeo ID is not stored here: the CSM backend resolves it through
 SCIM and sends the user's email. Test: `user_search_id_integration_test.go`
 (`CASE_STATS_TEST_DSN`).
+
+## Activating / deactivating a user (`PATCH /users/{id}`'s `active` field)
+
+`req.Active` (`*bool`) sets `"user".is_active` through `UserRepository.SetUserActive`
+(`updated_on`/`updated_by` stamped with the signed-in admin's email). There is no role change: the
+access service already treats an explicit `is_active = FALSE` as "no scope" on the paths that resolve
+the caller from their user row (`scopeForUser` -> `userTypes` skips inactive rows; `UsersByEmail` is
+read per request, so no cache delay): the Customer Portal backend and direct user-token callers, once
+no other active row shares the email (`user.email` is not unique and `SetUserActive` flips one row, so
+another active row for the same address still grants access). **It
+does not cover the CSM Portal's own staff**: `ResolveScope`'s CSM-backend branch returns
+`Unrestricted` for a staff-domain email without reading `is_active`, so deactivating a staff member
+does not remove their CSM Portal data access. Closing that would be a change to `ResolveScope`
+(refusing only when the email has rows and all are inactive, since a staff member is provisioned on
+first sign-in and an older inactive row can sit beside an active one). The user search's `active`
+filter reads the column.
+
+- **Same gate as `makeInternal`**: `requireCSMPortalBackendCaller(ctx, action)` now takes the action
+  phrase for its refusal messages, and runs when either `makeInternal` or `active` is present, so a
+  plain timeZone/phone PATCH keeps the broader `RequireInternalCaller` gate. The admin decision is
+  the backend's `PermAdmin` check.
+- **No self-deactivation**: `active: false` looks the target up first (`GetUserDetail`) and refuses
+  (400) when its email equals the signed-in actor's, before anything is written, including a
+  combined timeZone/phone write in the same request. An admin who deactivated themselves could not
+  undo it from the portal. `active: true` needs no lookup, and a repeat of the current value
+  succeeds.
+- No `@wso2.com` restriction (customer contacts can be deactivated); no role or Asgardeo change, so
+  the person can still sign in, they are just refused data.
+- `cachedUserService.UpdateUser` invalidates the target's cached profile on an error as well as on
+  success: the request can make up to three separate writes (profile, role sync, `active`), so a
+  failure in a later one leaves an earlier one committed.
+- `PatchUserMeUpdated.Active` carries the resulting value, set only when the request had `active`.
+  Tests: `user_service_set_active_test.go`, `user_set_active_integration_test.go`
+  (`CASE_STATS_TEST_DSN`).

@@ -53,6 +53,9 @@ const (
 	// caseAssigneeTTL outlives any case worth paging about; an expired key
 	// only means the next chain waits for an assignment it already had.
 	caseAssigneeTTL = 180 * 24 * time.Hour
+	// caseAcknowledgedTTL keeps a case's acknowledgement as long as its
+	// assignee: a case can change type long after it was answered.
+	caseAcknowledgedTTL = caseAssigneeTTL
 )
 
 // LadderState is everything needed to resume a running ladder after a restart:
@@ -298,6 +301,31 @@ return 1
 func (s *Store) SetSeverityChangedAt(ctx context.Context, caseID string, at time.Time) error {
 	return setLaterScript.Run(ctx, s.rdb, []string{s.severityChangedKey(caseID)},
 		at.UnixNano(), stateTTL.Milliseconds()).Err()
+}
+
+// caseAcknowledgedKey is this ladder's record that a case was acknowledged,
+// beside its state keys: each ladder has its own acknowledgement rule.
+func (s *Store) caseAcknowledgedKey(caseID string) string {
+	return strings.TrimSuffix(s.state, "state:") + "case:acknowledged:" + caseID
+}
+
+// CaseAcknowledgedAt returns when this ladder first saw the case
+// acknowledged, or zero when it has not.
+func (s *Store) CaseAcknowledgedAt(ctx context.Context, caseID string) (time.Time, error) {
+	v, err := s.rdb.Get(ctx, s.caseAcknowledgedKey(caseID)).Int64()
+	if errors.Is(err, redis.Nil) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(0, v).UTC(), nil
+}
+
+// SetCaseAcknowledged records the case as acknowledged at at. The first
+// acknowledgement is kept (SET NX); one key, so no cross-slot call.
+func (s *Store) SetCaseAcknowledged(ctx context.Context, caseID string, at time.Time) error {
+	return s.rdb.SetNX(ctx, s.caseAcknowledgedKey(caseID), at.UnixNano(), caseAcknowledgedTTL).Err()
 }
 
 // severityLockKey serialises this ladder's handling of one case's severity

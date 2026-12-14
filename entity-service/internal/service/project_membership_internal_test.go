@@ -29,12 +29,13 @@ import (
 )
 
 type fakeInternalMembers struct {
-	internal               bool
-	domains                []string
-	addErr                 error
-	invites                []domain.InternalInvite
-	regrouped, deactivated []string
-	changeErr              error
+	internal                bool
+	domains                 []string
+	addErr                  error
+	invites                 []domain.InternalInvite
+	regrouped, deactivated  []string
+	changeErr               error
+	storedFirst, storedLast string // the existing user's own name, returned on an invite
 }
 
 func (f *fakeInternalMembers) IsInternalProject(context.Context, string) (bool, error) {
@@ -51,7 +52,8 @@ func (f *fakeInternalMembers) InviteInternalMember(_ context.Context, in domain.
 	}
 	f.invites = append(f.invites, in)
 	return domain.InternalMember{ProjectID: in.ProjectID, ProjectContactID: "pc-1", UserID: "u-1",
-		State: domain.MembershipStateInvited, ProjectName: "Platform", ProjectKey: "TST"}, nil
+		State: domain.MembershipStateInvited, ProjectName: "Platform", ProjectKey: "TST",
+		FirstName: f.storedFirst, LastName: f.storedLast}, nil
 }
 
 func (f *fakeInternalMembers) SetInternalMemberGroups(_ context.Context, _, email string, _ []string, _ string) (domain.InternalMember, error) {
@@ -130,6 +132,40 @@ func TestMembershipWrite_InviteToAnInternalProject(t *testing.T) {
 		}
 		if p.MembershipSfID != domain.InternalMembershipKey("pc-1") || p.ContactSfID != "" || p.Email != "new.person@example.org" || p.IsIntegrationUser {
 			t.Errorf("payload = %+v", p)
+		}
+	})
+
+	t.Run("the email greets an existing user by their stored name, not the typed one", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true, domains: allowed, storedFirst: "Alex", storedLast: "Perera"}
+		h, svc := newSvc(members)
+		req := inviteReq("portal user")
+		req.Email = "alex@example.org"
+		if _, err := svc.Invite(context.Background(), writeProjectID, req); err != nil {
+			t.Fatalf("Invite: %v", err)
+		}
+		var p events.ProjectContactInvitedPayload
+		if err := json.Unmarshal(h.pub.published[0].Payload, &p); err != nil {
+			t.Fatalf("payload: %v", err)
+		}
+		if p.GivenName != "Alex" || p.FamilyName != "Perera" {
+			t.Errorf("name = %q %q, want the stored name", p.GivenName, p.FamilyName)
+		}
+	})
+
+	t.Run("the email falls back to the typed name when the user has no stored name", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true, domains: allowed}
+		h, svc := newSvc(members)
+		req := inviteReq("portal user")
+		req.Email = "alex@example.org"
+		if _, err := svc.Invite(context.Background(), writeProjectID, req); err != nil {
+			t.Fatalf("Invite: %v", err)
+		}
+		var p events.ProjectContactInvitedPayload
+		if err := json.Unmarshal(h.pub.published[0].Payload, &p); err != nil {
+			t.Fatalf("payload: %v", err)
+		}
+		if p.GivenName != req.FirstName || p.FamilyName != req.LastName {
+			t.Errorf("name = %q %q, want the typed %q %q", p.GivenName, p.FamilyName, req.FirstName, req.LastName)
 		}
 	})
 

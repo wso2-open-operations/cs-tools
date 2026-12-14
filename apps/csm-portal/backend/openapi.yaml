@@ -2103,12 +2103,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
     patch:
-      summary: Update another user's profile (timezone and/or phone), or flip them to internal.
+      summary: Update another user's profile (timezone and/or phone), flip them to internal, or activate/deactivate them.
       description: >
         Restricted to cs_engineer or admin. Lets one of those roles update
         someone else's profile — unlike PATCH /users/me, which only ever
         resolves the caller's own id from their token. At least one of
-        timeZone, phone or makeInternal must be present. Needed when
+        timeZone, phone, makeInternal or active must be present. Needed when
         reassigning a team's lead (POST /teams/{id}/lead): the incident
         call-escalation ladder dials the lead's own phone number, so a newly
         assigned lead with none on file is a silent paging gap until this is
@@ -2124,6 +2124,16 @@ paths:
         way to actually change user_type, which is trigger-derived from role
         membership. Combinable with timeZone/phone in the same call, or sent
         alone.
+
+        active is admin-only the same way (403 for a cs_engineer the moment the
+        field is present): true activates and false deactivates the user. An
+        inactive user is refused by entity-service's access paths that read the
+        user's row (the Customer Portal and direct user-token callers), once no
+        other active row shares the user's email; a staff member signed in to the CSM Portal is resolved without reading the flag,
+        so deactivating staff does not remove their CSM Portal data access.
+        There is no @wso2.com restriction, but entity-service refuses (400) an admin
+        deactivating their own account. Setting the value the user already has
+        succeeds.
       operationId: updateUser
       parameters:
         - name: id
@@ -2146,7 +2156,7 @@ paths:
               schema:
                 type: object
         "400":
-          description: Bad request (malformed id, none of the three fields present, phone too long, or makeInternal on a non-@wso2.com target).
+          description: Bad request (malformed id, none of the four fields present, phone too long, makeInternal on a non-@wso2.com target, or active=false on the caller's own account).
           content:
             application/json:
               schema:
@@ -2158,7 +2168,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
-          description: Forbidden (cs_engineer or admin only; admin only for makeInternal).
+          description: Forbidden (cs_engineer or admin only; admin only for makeInternal and active).
           content:
             application/json:
               schema:
@@ -14239,6 +14249,56 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /usage-metrics/license-downloads/search:
+    post:
+      summary: Projects with the time their subscription file was last generated, filterable by download status and date.
+      operationId: searchUsageMetricsLicenseDownloads
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — the caller's roles do not grant PermUsageMetricsViewer (usage_metrics_viewer, cs_engineer or admin).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
   /usage-metrics/deployed-products/search:
     post:
       summary: Search deployed products.
@@ -19720,6 +19780,51 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /team-schedule/rotas/{code}/special-rotation:
+    put:
+      summary: Switch a rota's special rotation (Day/Night every day, as at a weekend) on or off.
+      description: >
+        Proxied to entity-service. The body replaces the stored span. A null
+        or missing startsOn switches it off (an endsOn without one is a 400);
+        with a startsOn, a null or missing endsOn keeps it on until switched
+        off. Turns already set are not changed: regenerate every coming month
+        the old span or the new one touches (switching it off needs the months
+        it covered). Only SRE_SAAS. Entity-service decides who may: a lead of
+        one of the rota's teams, or an SRE rota admin.
+      operationId: setTeamScheduleRotaSpecialRotation
+      parameters:
+        - name: code
+          in: path
+          required: true
+          description: Rota code
+          schema:
+            type: string
+            example: SRE_SAAS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                startsOn: { type: string, format: date, nullable: true, example: "2026-12-20" }
+                endsOn: { type: string, format: date, nullable: true, example: "2027-01-05" }
+      responses:
+        "200":
+          description: The rota as it now stands, with specialStartsOn and specialEndsOn.
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: A bad date, an end before the start, or an end with no start.
+        "403":
+          description: Not a lead of the rota's teams nor an SRE rota admin.
+        "404":
+          description: Not a rota with a special rotation.
+        "409":
+          description: The span was switched by someone else after this request read it; reload and try again.
   /team-schedule/rotas/{code}/generate:
     post:
       summary: Generate (or preview) a month of a rota from the availability marked on it.
@@ -19801,7 +19906,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "409":
-          description: The month is already generated; send regenerate.
+          description: >
+            The month is already generated (send regenerate), or the special
+            rotation changed while it was being generated (generate it again).
           content:
             application/json:
               schema:
@@ -26203,11 +26310,12 @@ components:
 
     BeUpdateUserRequest:
       type: object
-      description: At least one of timeZone, phone or makeInternal is required.
+      description: At least one of timeZone, phone, makeInternal or active is required.
       anyOf:
         - required: [timeZone]
         - required: [phone]
         - required: [makeInternal]
+        - required: [active]
       properties:
         timeZone:
           type: string
@@ -26224,6 +26332,11 @@ components:
             (external/customer/partner/customer_admin/partner_admin) -- the
             only way to actually change user_type. false/absent leave roles
             untouched; there is no "make external" via this field.
+        active:
+          type: boolean
+          description: >-
+            Admin-only. true activates and false deactivates the user
+            (user.is_active). An admin cannot deactivate their own account.
 
     UserGroupRef:
       type: object
@@ -31941,13 +32054,14 @@ components:
                 properties:
                   field:
                     type: string
-                    enum: [state, assignmentGroupId, serviceId]
+                    enum: [state, assignmentGroupId, serviceId, assignedUserId]
                     description: >-
                       `state` takes problem state values (NEW, ASSESS,
                       ROOT_CAUSE_ANALYSIS, FIX_IN_PROGRESS, RESOLVED, CLOSED);
                       `assignmentGroupId` takes group UUIDs; `serviceId` takes
                       service UUIDs and matches the problem's own service,
-                      else its primary incident's.
+                      else its primary incident's; `assignedUserId` takes
+                      assigned-engineer user UUIDs.
                   op:
                     type: string
                     enum: [in]

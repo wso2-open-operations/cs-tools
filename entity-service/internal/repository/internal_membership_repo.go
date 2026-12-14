@@ -163,6 +163,12 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 			return err
 		}
 		out = domain.InternalMember{ProjectID: in.ProjectID, ProjectContactID: projectContactID, UserID: userID, State: state}
+		// The name the email greets them by is the stored one, not the typed
+		// one: an existing user keeps their real name (see internalInviteUser).
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(first_name, ''), COALESCE(last_name, '') FROM "user" WHERE id = $1`,
+			userID).Scan(&out.FirstName, &out.LastName); err != nil {
+			return fmt.Errorf("invite internal member: read user name: %w", err)
+		}
 		return tx.QueryRow(ctx, `SELECT COALESCE(name, ''), COALESCE(key, '') FROM project WHERE id = $1::uuid`,
 			in.ProjectID).Scan(&out.ProjectName, &out.ProjectKey)
 	})

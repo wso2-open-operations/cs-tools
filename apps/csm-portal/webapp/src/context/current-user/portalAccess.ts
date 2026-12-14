@@ -179,6 +179,12 @@ export interface PortalAccess {
    */
   canMakeUserInternal: boolean;
   /**
+   * Activating or deactivating a user (`PATCH /users/{id}`'s `active` field).
+   * `admin` only — mirrors the backend's own in-handler `PermAdmin` check on
+   * that field, so a `cs_engineer`, who reaches the route, is refused.
+   */
+  canSetUserActive: boolean;
+  /**
    * Directly overriding a project's overall closure state (OPEN/READ_ONLY/
    * CLOSED/RESTRICTED/SUSPENDED) via `PATCH /projects/{id}`'s `closureState`
    * field. `admin` or the dedicated `project_state_manager` role (which
@@ -443,6 +449,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canAddWorkNotes: true,
       canCreateUser: true,
       canMakeUserInternal: true,
+      canSetUserActive: true,
       canUpdateProjectClosureState: true,
       canUpdateProjectSuspensionOverride: true,
       canEditProjectOnboarding: true,
@@ -488,6 +495,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canAddWorkNotes: full || has(PORTAL_ROLE.worknoteCreator),
     canCreateUser: isAdmin,
     canMakeUserInternal: isAdmin,
+    canSetUserActive: isAdmin,
     canUpdateProjectClosureState: isAdmin || has(PORTAL_ROLE.projectStateManager),
     canUpdateProjectSuspensionOverride: isAdmin || has(PORTAL_ROLE.projectStateManager),
     canEditProjectOnboarding: isAdmin || has(PORTAL_ROLE.onboardingLead),

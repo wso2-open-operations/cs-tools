@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -87,6 +88,11 @@ type UserRepository interface {
 	// enforces the @wso2.com restriction -- this method does not look at
 	// email at all.
 	MakeUserInternal(ctx context.Context, userID, actor string) (domain.UserType, error)
+	// SetUserActive sets "user".is_active for userID, stamping updated_by with
+	// actor, and returns the user's updated_on. Returns a NotFoundError if
+	// userID does not exist. Writing the value the row already has is not an
+	// error.
+	SetUserActive(ctx context.Context, userID string, active bool, actor string) (time.Time, error)
 }
 
 type userRepo struct {
@@ -698,6 +704,22 @@ func (r *userRepo) UpdateUserProfile(ctx context.Context, userID string, timezon
 		return domain.UserProfileUpdate{}, fmt.Errorf("update user profile: %w", err)
 	}
 	return out, nil
+}
+
+// SetUserActive implements UserRepository.
+func (r *userRepo) SetUserActive(ctx context.Context, userID string, active bool, actor string) (time.Time, error) {
+	var updatedOn time.Time
+	err := r.db.QueryRow(ctx,
+		`UPDATE "user" SET is_active = $1, updated_on = NOW(), updated_by = $2 WHERE id = $3 RETURNING updated_on`,
+		active, actor, userID,
+	).Scan(&updatedOn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, &apierror.NotFoundError{Msg: "no user found with id: " + userID}
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("set user active: %w", err)
+	}
+	return updatedOn, nil
 }
 
 // externalSideRoles are the role names migration 0011's recompute_user_type

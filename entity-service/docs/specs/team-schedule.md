@@ -516,6 +516,87 @@ leave a lead marks does, and regenerating without that lieu joins the move up
 again. The portal's Generate month dialog no longer picks TZ3 people: it lists
 who is on the Night cover that month.
 
+## Special rotation (0322)
+
+A lead (or the SRE rota admin) can switch `SRE_SAAS` to a special rotation for a
+span of days: every day then runs like a weekend, on whichever weekend shape
+the catalogue serves: **Day** (`SRE_WE_DAY`, 06:00–18:00) and **Night**
+(`SRE_WE_NIGHT`, 18:00–06:00) once the Day/Night weekend is switched on, else
+TZ1+2 (`SRE_WE_TZ1`, 06:00–21:00) and TZ3 (`SRE_TZ3`) -- instead of TZ1, TZ2 and
+TZ3. The portal's Special rotation dialog names them and their hours from the
+catalogue.
+
+- **Stored on the rota**, no new table: `team_schedule_rota.special_starts_on` /
+  `special_ends_on` (a NULL end runs until switched off). Served on the
+  catalogue as `specialStartsOn` / `specialEndsOn`; set with
+  `PUT /team-schedule/rotas/{code}/special-rotation {startsOn, endsOn}` (null
+  `startsOn` switches it off).
+- **Days already over are not re-read.** A new `startsOn` before today is
+  refused (a running span keeps its stored start), as is an `endsOn` moved
+  before yesterday; ending a running span yesterday is allowed. A span that
+  ended before yesterday cannot be extended under its own start, which would
+  make the ordinary days since its end special after the fact. Dates must be
+  between 2000 and 2100. Switching the span off is always allowed: it is how a
+  span is stopped, and the turns already set on its past days stay as stored.
+- **A special day is a weekend for the rota's zoned windows**: `ApplyRange`
+  skips a WEEKDAY window on it and accepts a WEEKEND one, the move
+  materialisation uses `team_schedule_shift_works_on(shift, day)`, and paging
+  readiness reads it the same way.
+- **Generate month** gives a special weekday each team's Day L1/L2 on the
+  weekend's day window (`SRE_WE_DAY`, or `SRE_WE_TZ1`), the shared night crew on
+  its night window (`SRE_WE_NIGHT`, or `SRE_TZ3`) and the L3s; no TZ1/TZ2 turns, no regular
+  hours and no lieu leave. A TZ1 or TZ2 turn set by hand on a special weekday
+  is kept, like every hand-set turn, and fills its team's Day slot for its tier
+  (`saasClashesWithHand`), so nobody is generated on top of it. Not on a
+  weekend, special or not: the weekend crew and the lieu its on-call earns are
+  generated as usual.
+- **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
+  the Day and Night windows are paged as they are at a weekend.
+- Switching does not change turns already set: regenerate every coming month
+  the old span or the new one touches (moving a December-January span to
+  February needs all three; switching it off needs the months it covered).
+- **Generate month plans against the span it read.** The write carries that
+  span and is refused (409, "generate it again") if the stored span differs
+  once it holds the rota's lock, as an import is.
+- **Everything that asks "is this window worked today" agrees**: the rota
+  import's overlap check (`worksOn`) and its leave cutting
+  (`cutLeaveUnderAssignment`) read a special day as a weekend too, so an import
+  never cuts leave for a turn `ApplyRange` then skips. A move's rows are
+  removed from a day its window stops being worked.
+- **The span cannot move under an import.** Switching it takes the rota's
+  generator lock (`RotaGeneratorOwner`), which an import and Generate month
+  hold for their whole write; an import also carries the span its file was
+  checked against and is refused (409) if the stored one differs once it holds
+  the lock. A switch does the same: it carries the span its checks read and is
+  refused (409) if another switch replaced it first.
+- **The portal names a special day's zones as at a weekend**, by the weekend
+  crew the catalogue serves: "Day" / "Night" once the Day/Night weekend is on
+  (`SRE_WE_DAY` / `SRE_WE_NIGHT`), "TZ1+2" / "TZ3" before it (`zoneLabelOn`,
+  `saasWeekendCrews`). Only the special rota's own zones change: IaaS's zones
+  (`IAAS_D`, `IAAS_N`), shown on the same SRE roster, keep their weekday, as
+  on the server, where a day is special only for a zone of the rota that has
+  the span.
+  This Week edits a special day the same way: the weekend crew's tiers get
+  rows (kept in an empty week while editing) and nobody is added to a weekday
+  zone there, though a weekday turn set before the span can still be taken
+  off. Taking someone off sends `emptyOtherDays`, as the roster's Clear does,
+  so a special day is emptied instead of skipped.
+- **Clear in the roster is decided per day**: over a span, a day its standing
+  window is worked on goes back to it and a special day for a zoned window is
+  emptied. It is one `ApplyRange` with the standing window and
+  `emptyOtherDays`, which empties the special days the window is not worked
+  instead of skipping them, so the server writes the whole span in one
+  transaction, all or nothing. A plain weekend is still skipped, so a Clear
+  over Mon-Sun leaves the weekend turns as `main` did, and a span that starts
+  on a weekend is still emptied with `""`.
+- **The daily worklog report is not changed**: it narrows to the weekend crew
+  on Saturday and Sunday only, not on a special weekday. The special rotation
+  is one rota's shape (`SRE_SAAS`), while the daily covers every team, and on a
+  weekday it lists the whole roster anyway, so the SaaS crew is in it.
+- **Deploy**: migration 0322 must run before this entity-service is deployed.
+  The catalogue query reads `special_starts_on` / `special_ends_on`, and without
+  them the Team Schedule page, Generate month, import and paging fail.
+
 ## Who may read and change each family
 
 There are three rota admins, one per family: `cre_rota_admin`, `sre_rota_admin`
