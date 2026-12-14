@@ -46,16 +46,16 @@ type internalNonStaffResolver interface {
 func ScopeInternalNonStaff(resolver RoleResolver) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ro, ok := resolver.(internalNonStaffResolver)
+			nonStaffResolver, ok := resolver.(internalNonStaffResolver)
 			if !ok || UserInfoFromContext(r.Context()) == nil {
 				next.ServeHTTP(w, r)
 				return
 			}
-			readOnly, err := ro.IsInternalNonStaff(r.Context())
+			nonStaff, err := nonStaffResolver.IsInternalNonStaff(r.Context())
 			if err != nil {
-				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is read-only; scoping to memberships", "err", summarizeRoleErr(err))
+				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is internal non-staff; scoping to memberships", "err", summarizeRoleErr(err))
 			}
-			if readOnly || err != nil {
+			if nonStaff || err != nil {
 				r = r.WithContext(entity.WithScopeToMemberships(r.Context()))
 			}
 			next.ServeHTTP(w, r)

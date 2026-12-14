@@ -736,27 +736,21 @@ func (f *fakeProjectSearcher) SearchProjects(ctx context.Context, req entity.Sea
 	return entity.SearchProjectsResponse{Projects: all}, nil
 }
 
-// TestScopeInternalNonStaff pins that only a read-only internal user's requests
-// are marked for membership scoping.
+// TestScopeInternalNonStaff pins that only an internal user outside the staff
+// groups has requests marked for membership scoping, for writes as well as
+// reads: entity-service then refuses a write to a project they are not a contact of.
 func TestScopeInternalNonStaff(t *testing.T) {
 	run := func(userType string, groups []string) bool {
-		client := &mockEntityUserClient{
-			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
-				return entity.GetUserMeResponse{ID: "usr-1", UserType: userType}, nil
-			},
-		}
-		resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
-		var marked bool
-		h := ScopeInternalNonStaff(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			marked = entity.ScopedToMemberships(r.Context())
-		}))
-		req := httptest.NewRequest(http.MethodGet, "/projects", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: groups}))
-		h.ServeHTTP(httptest.NewRecorder(), req)
-		return marked
+		return runMethod(t, http.MethodGet, userType, groups)
 	}
+	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		if !runMethod(t, method, entity.UserTypeInternal, []string{"other"}) {
+			t.Errorf("%s by a non-staff internal user must be marked", method)
+		}
+	}
+
 	if !run(entity.UserTypeInternal, []string{"other"}) {
-		t.Error("a read-only internal user must be marked")
+		t.Error("a non-staff internal user must be marked")
 	}
 	if run(entity.UserTypeInternal, []string{"writers"}) {
 		t.Error("an internal user in a write group must not be marked")
@@ -783,6 +777,24 @@ func TestScopeInternalNonStaff(t *testing.T) {
 			t.Error("expected the request to be marked when the caller cannot be resolved")
 		}
 	})
+}
+
+func runMethod(t *testing.T, method, userType string, groups []string) bool {
+	t.Helper()
+	client := &mockEntityUserClient{
+		getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
+			return entity.GetUserMeResponse{ID: "usr-1", UserType: userType}, nil
+		},
+	}
+	resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
+	var marked bool
+	h := ScopeInternalNonStaff(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		marked = entity.ScopedToMemberships(r.Context())
+	}))
+	req := httptest.NewRequest(method, "/projects", nil)
+	req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: groups}))
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	return marked
 }
 
 func TestContactProjectIDs(t *testing.T) {

@@ -43,6 +43,8 @@ type fixedContacts []string
 
 func (f fixedContacts) ContactProjectIDs(context.Context) ([]string, error) { return f, nil }
 
+func (fixedContacts) IsInternalNonStaff(context.Context) (bool, error) { return false, nil }
+
 // TestGetMe_ContactProjectIDs pins that only an internal user is told which
 // projects they are a contact of.
 func TestGetMe_ContactProjectIDs(t *testing.T) {
@@ -74,3 +76,5 @@ type failingContacts struct{}
 func (failingContacts) ContactProjectIDs(context.Context) ([]string, error) {
 	return nil, errors.New("search failed")
 }
+
+func (failingContacts) IsInternalNonStaff(context.Context) (bool, error) { return false, nil }

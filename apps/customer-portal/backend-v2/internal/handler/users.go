@@ -64,9 +64,11 @@ type UserHandler struct {
 }
 
 // contactProjectsProvider lists the projects the caller is a registered
-// contact of. middleware.CachedRoleResolver implements it.
+// contact of, and whether the caller is an internal user outside the staff groups.
+// middleware.CachedRoleResolver implements it.
 type contactProjectsProvider interface {
 	ContactProjectIDs(ctx context.Context) ([]string, error)
+	IsInternalNonStaff(ctx context.Context) (bool, error)
 }
 
 // WithContactProjects wires the provider behind GetMe's contactProjectIds.
@@ -149,12 +151,12 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
 		}
 		resp.ContactProjectIDs = ids
-		if ns, ok := h.contacts.(interface {
-			IsInternalNonStaff(ctx context.Context) (bool, error)
-		}); ok {
-			nonStaff, nerr := ns.IsInternalNonStaff(r.Context())
-			resp.CanViewAllProjects = nerr == nil && !nonStaff
+		nonStaff, nerr := h.contacts.IsInternalNonStaff(r.Context())
+		if nerr != nil {
+			// Best effort: without the answer the "All projects" tab stays hidden.
+			slog.ErrorContext(r.Context(), "could not tell whether the caller is internal non-staff", "userID", user.UserID, "err", summarizeErr(nerr))
 		}
+		resp.CanViewAllProjects = nerr == nil && !nonStaff
 	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup
