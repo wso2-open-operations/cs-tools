@@ -23,14 +23,18 @@ const STORAGE_KEY = "projects-view";
 const listeners = new Set<() => void>();
 
 // Storage is best effort (it can be blocked or full). The pick is also kept in
-// memory so a failed write never loses it; storage is read first, so a value
-// written by another page load of this tab still wins.
+// memory so a failed write never loses it. Storage is read first, so a value
+// written by another page load of this tab still wins, except the value that was
+// already there when a write failed: that one is stale, and the pick in memory
+// is newer.
 let memoryView: ProjectsView | null = null;
+let staleStored: string | null | undefined; // undefined: the last write succeeded
 
 /** The staff choice between "My projects" and "All projects"; null until they pick. */
 function readView(): ProjectsView | null {
   try {
     const stored = sessionStorage.getItem(STORAGE_KEY);
+    if (staleStored !== undefined && stored === staleStored) return memoryView;
     return stored === "mine" || stored === "all" ? stored : memoryView;
   } catch {
     return memoryView;
@@ -41,8 +45,15 @@ export function setProjectsView(view: ProjectsView): void {
   memoryView = view;
   try {
     sessionStorage.setItem(STORAGE_KEY, view);
+    staleStored = undefined;
   } catch {
-    // Kept in memory above, so the choice lasts until reload.
+    // Kept in memory above, so the choice lasts until reload. Remember what
+    // storage held, so that value does not override this pick.
+    try {
+      staleStored = sessionStorage.getItem(STORAGE_KEY);
+    } catch {
+      staleStored = null;
+    }
   }
   listeners.forEach((l) => l());
 }
@@ -50,6 +61,7 @@ export function setProjectsView(view: ProjectsView): void {
 /** Forgets the pick, so the next read falls back to the default view. */
 export function clearProjectsView(): void {
   memoryView = null;
+  staleStored = undefined;
   try {
     sessionStorage.removeItem(STORAGE_KEY);
   } catch {

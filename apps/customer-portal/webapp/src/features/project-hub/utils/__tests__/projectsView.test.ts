@@ -39,6 +39,22 @@ describe("useProjectsView", () => {
     spy.mockRestore();
   });
 
+  it("does not let a stale stored pick override a newer one whose write failed", () => {
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
+    const { result } = renderHook(() => useProjectsView());
+    act(() => setProjectsView("mine"));
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    act(() => setProjectsView("all"));
+    expect(result.current).toMatchObject({ view: "all", scope: undefined });
+    spy.mockRestore();
+    // A value another page load of this tab writes afterwards still wins.
+    sessionStorage.setItem("projects-view", "mine");
+    act(() => setProjectsView("mine"));
+    expect(result.current).toMatchObject({ view: "mine", scope: "mine" });
+  });
+
   it("starts staff who are a contact of a project on My projects", () => {
     userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
     const { result } = renderHook(() => useProjectsView());
