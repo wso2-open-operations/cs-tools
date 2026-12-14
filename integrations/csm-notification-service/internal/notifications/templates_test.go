@@ -973,3 +973,28 @@ func TestRenderSLABreachTeamEmail_OmitsPriorityRowWhenSeverityEmpty(t *testing.T
 		}
 	})
 }
+
+// TestRenderProjectContactAddedInternalEmail checks the internal-member email
+// carries the same details and footer as the customer invitations.
+func TestRenderProjectContactAddedInternalEmail(t *testing.T) {
+	body := RenderProjectContactAddedInternalEmail(ProjectContactInvitedEmailData{
+		DisplayName: "Alex P", ProjectName: "People Ops", ProjectKey: "PEOPLE-OPS",
+		Roles: []string{"Admin"}, ProjectURL: "https://portal.example.com/projects/p-1",
+	})
+	for _, want := range []string{
+		"Hi Alex P,", "People Ops", "PEOPLE-OPS", ">Your role<", "Admin",
+		`href="https://portal.example.com/projects/p-1"`, ">Access Customer Portal</a>",
+		"Button not working? Use this link:", "mailto:support@wso2.com", "Cheers!<br>The WSO2 Team",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("internal-member email is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<!-- [") {
+		t.Error("internal-member email carries an unfilled placeholder")
+	}
+	// No roles: the row is dropped rather than shown empty.
+	if strings.Contains(RenderProjectContactAddedInternalEmail(ProjectContactInvitedEmailData{ProjectName: "P"}), ">Your role<") {
+		t.Error("the role row should be omitted when there are no roles")
+	}
+}
