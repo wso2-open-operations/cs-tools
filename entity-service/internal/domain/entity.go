@@ -1167,6 +1167,10 @@ type InternalMember struct {
 	State            string
 	ProjectName      string
 	ProjectKey       string
+	// FirstName and LastName are the user's stored name (empty if none), which
+	// may differ from the name typed on the invitation.
+	FirstName string
+	LastName  string
 }
 
 // RegisteredInternalMembership is an invitation to a project with no
