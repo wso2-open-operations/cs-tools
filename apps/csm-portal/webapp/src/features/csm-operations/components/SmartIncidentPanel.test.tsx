@@ -18,7 +18,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MemoryRouter } from "react-router";
 import "@testing-library/jest-dom/vitest";
-import IncidentSmartIncidentPanel from "@features/csm-operations/components/IncidentSmartIncidentPanel";
+import SmartIncidentPanel from "@features/csm-operations/components/SmartIncidentPanel";
 import type { BeIncidentSmartIncident } from "@api/backend/types";
 
 const SELF = "11111111-1111-4111-8111-111111111111";
@@ -75,12 +75,12 @@ const SMART: BeIncidentSmartIncident = {
 function renderPanel(data: BeIncidentSmartIncident | null | undefined): ReturnType<typeof render> {
   const Wrapper = ({ children }: { children: ReactNode }): JSX.Element => <MemoryRouter>{children}</MemoryRouter>;
   return render(
-    <IncidentSmartIncidentPanel data={data} isFetching={false} dataUpdatedAt={0} onRefresh={() => {}} />,
+    <SmartIncidentPanel data={data} isFetching={false} dataUpdatedAt={0} onRefresh={() => {}} />,
     { wrapper: Wrapper },
   );
 }
 
-describe("IncidentSmartIncidentPanel", () => {
+describe("SmartIncidentPanel", () => {
   // G15 (RIA requirement BR 3, "mark AI incidents clearly"): a smart incident grouped without the AI (the analysis
   // failed or was too large) or the group the model left over is never labelled as AI output.
   it.each([

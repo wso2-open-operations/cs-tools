@@ -27,7 +27,7 @@ import (
 // Runs like smart_incident_repo_integration_test.go: only with ENTITY_TEST_DATABASE_URL, on it-smart-* rows.
 
 // openSmartWindow opens a window of service with the given alerts and returns its id.
-func openSmartWindow(t *testing.T, ctx context.Context, repo SmartIncidentRepository, service string, alerts ...string) string {
+func openSmartWindow(t *testing.T, ctx context.Context, repo SmartIncidentCreatorRepository, service string, alerts ...string) string {
 	t.Helper()
 	var id string
 	if _, err := repo.WithAssignLock(ctx, func(tx SmartAssignTx) error {
@@ -55,7 +55,7 @@ func TestSmartIncidentRepositoryIntegration_PlanInterruptAndFailure(t *testing.T
 	pool := newSmartIntegrationPool(t)
 	ctx := WithSystemIdentity(context.Background())
 	db := NewScoped(pool)
-	repo := NewSmartIncidentRepository(db)
+	repo := NewSmartIncidentCreatorRepository(db)
 	a1 := storeSmartAlert(t, ctx, db, "p1", "it-smart-plan", "prod", itSmartAt)
 	windowID := openSmartWindow(t, ctx, repo, "it-smart-plan", a1)
 
@@ -112,7 +112,7 @@ func TestSmartIncidentRepositoryIntegration_PlanInterruptAndFailure(t *testing.T
 
 // The purge refuses a cutoff less than a day ago, before it touches the database.
 func TestSmartIncidentRepository_PurgeRefusesARecentCutoff(t *testing.T) {
-	repo := NewSmartIncidentRepository(nil)
+	repo := NewSmartIncidentCreatorRepository(nil)
 	for _, before := range []time.Time{time.Now(), time.Now().Add(time.Hour), time.Now().Add(-23 * time.Hour)} {
 		if n, err := repo.PurgeClosedWindows(context.Background(), before, 10); err == nil || n != 0 {
 			t.Errorf("cutoff %v: deleted %d, err %v; want refused", before, n, err)
@@ -126,7 +126,7 @@ func TestSmartIncidentRepositoryIntegration_PurgeKeepsTheIncidentsRecords(t *tes
 	pool := newSmartIntegrationPool(t)
 	ctx := WithSystemIdentity(context.Background())
 	db := NewScoped(pool)
-	repo := NewSmartIncidentRepository(db)
+	repo := NewSmartIncidentCreatorRepository(db)
 	window := func(name string, closedDaysAgo int, withIncident bool) string {
 		a := storeSmartAlert(t, ctx, db, "g"+name, "it-smart-purge-"+name, "prod", itSmartAt)
 		id := openSmartWindow(t, ctx, repo, "it-smart-purge-"+name, a)

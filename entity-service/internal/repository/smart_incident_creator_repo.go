@@ -28,9 +28,9 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// SmartIncidentRepository is the smart incident flow's storage (migration 0323). Callers run it under the system
+// SmartIncidentCreatorRepository is the smart incident flow's storage (migration 0323). Callers run it under the system
 // identity: the tables, like alert, are internal only.
-type SmartIncidentRepository interface {
+type SmartIncidentCreatorRepository interface {
 	// WithAssignLock runs fn in one transaction holding the assignment lock; false, without running fn, when another
 	// replica holds it.
 	WithAssignLock(ctx context.Context, fn func(SmartAssignTx) error) (bool, error)
@@ -167,8 +167,8 @@ type smartIncidentRepository struct {
 	db *Scoped
 }
 
-// NewSmartIncidentRepository returns a SmartIncidentRepository.
-func NewSmartIncidentRepository(db *Scoped) SmartIncidentRepository {
+// NewSmartIncidentCreatorRepository returns a SmartIncidentCreatorRepository.
+func NewSmartIncidentCreatorRepository(db *Scoped) SmartIncidentCreatorRepository {
 	return &smartIncidentRepository{db: db}
 }
 

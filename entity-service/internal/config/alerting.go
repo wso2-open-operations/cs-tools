@@ -159,7 +159,7 @@ func loadAlertingConfig() AlertingConfig {
 	}
 }
 
-// SmartIncidentsEnabled reports whether the smart incident worker runs: a mode other than off, with the pipeline on.
+// SmartIncidentsEnabled reports whether the smart incident creator runs: a mode other than off, with the pipeline on.
 func (c *AlertingConfig) SmartIncidentsEnabled() bool {
 	return c.AlertConsumerEnabled() && (c.AlertSmartIncidentMode == SmartIncidentModeShadow || c.AlertSmartIncidentMode == SmartIncidentModeOn)
 }

@@ -551,14 +551,15 @@ from `routes.go` after the incident service is fully built, and stopped first in
   consumer, which retries and then gives the queue message back (see above); an alert that is not stored, or a create
   refused as invalid, is logged at ERROR and not retried. No mute rules yet.
 - **Not audited.** 0315 excludes `alert` from the audit log.
-- **Smart incidents** (`service/smart_incident_worker.go`, migrations 0323, 0324 and 100031, off unless
+- **Smart incidents** (`service/smart_incident_creator.go`, migrations 0323, 0324 and 100031, off unless
   `ALERT_SMART_INCIDENT_MODE`): beside the processor, never changing it. Alerts of one deployment are windowed
   (`ALERT_SMART_GROUP_WINDOW`); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
   (`[smart:<window>:<group>]`), paging only with `ALERT_SMART_INCIDENT_PAGE`. Resolving it resolves the open incidents
   its alerts raised (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry
-  raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/sre-alerts-v2.md`.
+  raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/smart-incident-creator.md`; the
+  flows and their naming convention (`smart_incident_<flow>` in every layer): `docs/specs/smart-incidents.md`.
 - **Deployment panel** (`GET /incidents/{id}/deployment-alerts`, `SreAlertRepository.DeploymentAlerts`): other alerts of
   the incident's first alert's service and environment (lower case, trimmed) within `ALERT_SMART_GROUP_WINDOW` of it.
   Read only; the deployment key is computed in that query alone. See `docs/specs/sre-alerts-v2.md`.

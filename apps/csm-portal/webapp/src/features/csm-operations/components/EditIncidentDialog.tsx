@@ -38,7 +38,7 @@ import { useSearchServiceOfferings } from "@api/useSearchServiceOfferings";
 import { useSearchConfigurationItems } from "@api/useSearchConfigurationItems";
 import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import AsyncEntitySelect from "@components/AsyncEntitySelect";
-import SmartIncidentResolveWarning from "@features/csm-operations/components/SmartIncidentResolveWarning";
+import SmartIncidentCascadeWarning from "@features/csm-operations/components/SmartIncidentCascadeWarning";
 import type { SmartLinkedIncident } from "@features/csm-operations/utils/smartIncidents";
 import { useSearchIncidentsExcludingSelf } from "@features/csm-operations/api/useSearchIncidentsForSelect";
 import { useSearchChangeRequestsForSelect } from "@features/csm-operations/api/useSearchChangeRequestsForSelect";
@@ -453,7 +453,7 @@ export default function EditIncidentDialog({
               )}
               {/* Only entering Resolved cascades, as in IncidentResolutionDialog. */}
               {isTransitioningToResolved && state.state === "RESOLVED" && (
-                <SmartIncidentResolveWarning linked={smartLinkedIncidents} />
+                <SmartIncidentCascadeWarning linked={smartLinkedIncidents} />
               )}
               {/* Required only when this save moves the incident INTO Resolved
                   or Closed (isTransitioningToResolved, same as isValid); an

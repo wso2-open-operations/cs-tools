@@ -16,7 +16,7 @@
 
 package service
 
-// The smart incident worker's retries, its two loops, the trust boundary at the AI service and the retention purge.
+// The smart incident creator's retries, its two loops, the trust boundary at the AI service and the retention purge.
 
 import (
 	"context"
@@ -44,7 +44,7 @@ func TestACreateThatKeepsFailingFailsTheWindowOnItsLastAttempt(t *testing.T) {
 	repo := newFakeSmartRepo()
 	ai := &fakeAnalyser{res: twoGroups()}
 	incidents := &fakeSmartIncidents{repo: repo, failOn: map[string]bool{}}
-	w := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents)
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents)
 	now := sw0.Add(10 * time.Minute)
 
 	for _, tc := range []struct {
@@ -122,7 +122,7 @@ func TestAGroupNeedsTwoFiringTypes(t *testing.T) {
 			repo.windowAll = window
 			incidents := &fakeSmartIncidents{repo: repo}
 			ai := &fakeAnalyser{res: smartincident.Result{Groups: tc.groups}}
-			if _, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+			if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			res := repo.completed[0]
@@ -159,7 +159,7 @@ func TestAShutdownGivesTheWindowBackUndecided(t *testing.T) {
 			repo.windowAll = fourTypes()
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			_, err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, tc.ai, &fakeSmartIncidents{repo: repo, failOn: tc.fail}).FlushOnce(ctx)
+			_, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, tc.ai, &fakeSmartIncidents{repo: repo, failOn: tc.fail}).FlushOnce(ctx)
 			if !errors.Is(err, errSmartInterrupted) {
 				t.Errorf("err %v, want errSmartInterrupted", err)
 			}
@@ -189,7 +189,7 @@ func TestModelTextIsCleanedAndCheckedBeforeItIsStored(t *testing.T) {
 		{Title: strings.Repeat("t", 300), AlertIDs: []string{"a2", "a3", "a4"}},
 		{Title: "\n\t", AlertIDs: []string{"a3", "a4"}},
 	}}}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	recs := repo.completed[0].Incidents
@@ -225,7 +225,7 @@ func TestModelTextIsCleanedAndCheckedBeforeItIsStored(t *testing.T) {
 	repo.due = dueWindow(1)
 	repo.windowAll = fourTypes()
 	ai = &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{{Title: "\n\t​", AlertIDs: []string{"a3", "a4"}}}}}
-	if _, err := newTestSmartWorker(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, ai, &fakeSmartIncidents{}).FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got := repo.completed[0].Incidents[0].Title; got != "checkout-api prod: 2 alerts" {
@@ -252,7 +252,7 @@ func TestAssignReadsBackToTheLastAssignment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newFakeSmartRepo()
 			repo.lastAssigned = tc.last
-			if err := newTestSmartWorker(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
+			if err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			if !repo.since.Equal(tc.want) {
@@ -278,7 +278,7 @@ func TestAssignmentRunsWhileAnAnalysisIsSlow(t *testing.T) {
 	repo.due = dueWindow(1)
 	repo.windowAll = threeTypes()
 	ai := &blockingAnalyser{started: make(chan struct{})}
-	w := NewSmartIncidentWorker(repo, ai, &fakeSmartIncidents{}, SmartIncidentConfig{Mode: domain.SmartIncidentModeOn,
+	w := NewSmartIncidentCreator(repo, ai, &fakeSmartIncidents{}, SmartIncidentCreatorConfig{Mode: domain.SmartIncidentModeOn,
 		Window: 2 * time.Minute, PollInterval: 5 * time.Millisecond, MaxAttempts: 3})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -306,7 +306,7 @@ func TestAssignmentRunsWhileAnAnalysisIsSlow(t *testing.T) {
 func TestOldWindowsArePurgedHourlyInBatches(t *testing.T) {
 	repo := newFakeSmartRepo()
 	repo.purged = []int64{smartIncidentPurgeBatch, 5}
-	w := newTestSmartWorker(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{})
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{})
 	now := sw0.Add(10 * time.Minute)
 	w.purgeIfDue(context.Background())
 	w.purgeIfDue(context.Background())

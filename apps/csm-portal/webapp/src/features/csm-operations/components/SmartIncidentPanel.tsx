@@ -44,7 +44,7 @@ import { smartConfidenceLabel } from "@features/csm-operations/utils/smartIncide
 const MEMBER_COLUMNS = ["Alert", "Gateway received", "Severity", "Metric", "Incident"];
 const TIME_ONLY: Intl.DateTimeFormatOptions = { timeStyle: "short" };
 
-interface IncidentSmartIncidentPanelProps {
+interface SmartIncidentPanelProps {
   /** `GET /incidents/{id}/smart-incident`, read by the page (it also needs it for the resolve warning). */
   data: BeIncidentSmartIncident | null | undefined;
   isFetching: boolean;
@@ -82,12 +82,12 @@ function StateChip({ state }: { state: string | undefined }): JSX.Element | null
  * with the incident it raised. For an incident whose alerts were grouped into a smart incident: a banner naming it.
  * Renders nothing otherwise.
  */
-export default function IncidentSmartIncidentPanel({
+export default function SmartIncidentPanel({
   data,
   isFetching,
   dataUpdatedAt,
   onRefresh,
-}: IncidentSmartIncidentPanelProps): JSX.Element | null {
+}: SmartIncidentPanelProps): JSX.Element | null {
   const location = useLocation();
   const navState: NavState = { from: `${location.pathname}${location.search}`, parentState: location.state ?? null };
   const partOf = data?.partOf ?? [];

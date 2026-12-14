@@ -1117,15 +1117,15 @@ content's comments and keeps a just-delivered one until the content carries its 
 
 ## Smart incidents (incident page and Incidents list)
 
-entity-service raises a smart incident for a group of alerts with one root cause (`docs/specs/sre-alerts-v2.md` there).
-`useGetIncidentSmartIncident` (`GET /incidents/{id}/smart-incident`) is read by `CsmIncidentDetailPage` for two things:
+entity-service raises a smart incident for a group of alerts with one root cause (`docs/specs/smart-incident-creator.md` there; naming: `smart-incidents.md`).
+`useGetIncidentSmartIncident` (`api/useSmartIncidents.ts`, `GET /incidents/{id}/smart-incident`) is read by `CsmIncidentDetailPage` for two things:
 
-- **Alerts tab:** `IncidentSmartIncidentPanel` shows a smart incident's AI analysis (summary, reasoning, root causes
+- **Alerts tab:** `SmartIncidentPanel` shows a smart incident's AI analysis (summary, reasoning, root causes
   ranked with confidence and evidence alerts, an "AI generated" chip and notice) and its grouped alerts with the
   incidents they raised; for another incident, a banner naming the smart incidents its alerts were grouped into.
   Nothing otherwise.
 - **The resolve warning:** resolving a smart incident resolves every open incident its alerts raised (entity-service's
-  child cascade). `openSmartLinkedIncidents` (`utils/smartIncidents.ts`) lists them and `SmartIncidentResolveWarning`
+  child cascade). `openSmartLinkedIncidents` (`utils/smartIncidents.ts`) lists them and `SmartIncidentCascadeWarning`
   names them in both places that can resolve: `IncidentResolutionDialog` and `EditIncidentDialog` (only when the
   target is Resolved; Closed does not cascade). A resolve invalidates the smart incident query
   (`refreshIncidentRecords`).
