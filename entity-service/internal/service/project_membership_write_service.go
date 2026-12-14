@@ -556,6 +556,30 @@ func (s *projectMembershipWriteService) RemoveInternalMember(ctx context.Context
 	return s.deactivateInternalMember(ctx, projectID, normalized)
 }
 
+// UpdateInternalMemberRoles implements InternalMemberService. Unlike the
+// Salesforce-backed UpdateRoles it needs at least one role, as an invitation
+// does: an empty list would strip every project group.
+func (s *projectMembershipWriteService) UpdateInternalMemberRoles(ctx context.Context, projectID string, req domain.UpdateInternalMembershipRolesRequest) (domain.ProjectMembership, error) {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	email, err := normalizeMembershipEmail(req.Email)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	roles, err := canonicalSalesforceRoles(req.Roles)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if len(roles) == 0 {
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "roles must contain at least one role"}
+	}
+	if err := s.requireInternalProject(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	return s.updateInternalRoles(ctx, projectID, email, roles)
+}
+
 // requireInternalProject refuses a project that has a Salesforce record.
 func (s *projectMembershipWriteService) requireInternalProject(ctx context.Context, projectID string) error {
 	internal, err := s.isInternalProject(ctx, projectID)

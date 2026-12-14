@@ -41,6 +41,7 @@ func TestProjectTypeRef_LabelsMatchTheFrontendEnum(t *testing.T) {
 		"subscription":               "Subscription",
 		"development_support":        "Development Support",
 		"professional_services":      "Professional Services",
+		"internal_app_support":       "Internal App Support",
 	} {
 		got := projectTypeRef(enum)
 		if got == nil {

@@ -112,8 +112,9 @@ write failed (USR-284).
 **USR-214** Writes for the same project and email shall be handled one at a time.
 
 **USR-215** Internal projects (those whose account has no Salesforce record) have their own
-member routes, `POST /projects/{id}/internal-contacts` and
-`POST /projects/{id}/internal-contacts/remove`. Only internal callers may use them. They
+member routes, `POST /projects/{id}/internal-contacts`,
+`POST /projects/{id}/internal-contacts/remove` and
+`POST /projects/{id}/internal-contacts/roles` (replace a member's roles; at least one). Only internal callers may use them. They
 exist whenever Postgres is the main data source, with no feature flag and no Salesforce
 settings, and they never call Salesforce.
 
@@ -373,6 +374,6 @@ default label for the onboarding service.
 | Deferred Salesforce write | `internal/service/project_membership_deferred_write.go` |
 | Roles, groups and states mapping | `internal/service/salesforce_membership_mapping.go` |
 | Onboarding steps | `internal/service/onboarding_step_service.go`, `internal/repository/onboarding_step_repo.go`, `internal/handler/onboarding_step_handler.go` |
-| Routes | `POST /users/me/memberships/register`; `POST /projects/{id}/internal-contacts`, `POST .../internal-contacts/remove`; `POST /projects/{id}/contacts`, `.../contacts/validate`, `PATCH`/`DELETE .../contacts/{email}`, `POST .../contacts/{email}/resend-invitation`; `PUT /onboarding-steps/{membershipSfId}/{step}`, `GET /onboarding-steps/{membershipSfId}`, `POST /onboarding-steps/search` |
+| Routes | `POST /users/me/memberships/register`; `POST /projects/{id}/internal-contacts`, `POST .../internal-contacts/remove`, `POST .../internal-contacts/roles`; `POST /projects/{id}/contacts`, `.../contacts/validate`, `PATCH`/`DELETE .../contacts/{email}`, `POST .../contacts/{email}/resend-invitation`; `PUT /onboarding-steps/{membershipSfId}/{step}`, `GET /onboarding-steps/{membershipSfId}`, `POST /onboarding-steps/search` |
 | Settings | `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED`, `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED`, `CSM_MIGRATION_PORTAL_WRITES_ENABLED`, `SALESFORCE_DEFERRED_WRITES_ENABLED`, the Salesforce connection settings, the event hub settings |
 | Tests | `membership_registration_*_test.go`, `project_membership_*_test.go`, `invitation_validator_test.go`, `onboarding_step_service_test.go` |

@@ -179,6 +179,30 @@ func (s *recordingInternalService) RemoveInternalMember(_ context.Context, proje
 	return nil
 }
 
+func (s *recordingInternalService) UpdateInternalMemberRoles(_ context.Context, projectID string, req domain.UpdateInternalMembershipRolesRequest) (domain.ProjectMembership, error) {
+	s.projectID, s.email = projectID, req.Email
+	return domain.ProjectMembership{ProjectID: projectID, Email: req.Email, Roles: req.Roles}, nil
+}
+
+// TestInternalMemberHandler_UpdateRolesReadsTheEmailFromTheBody: the address
+// comes from the body, not the URL, and the answer is 200 with the membership.
+func TestInternalMemberHandler_UpdateRolesReadsTheEmailFromTheBody(t *testing.T) {
+	svc := &recordingInternalService{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /projects/{id}/internal-contacts/roles", NewInternalMemberHandler(svc).UpdateInternalContactRoles)
+
+	req := httptest.NewRequest(http.MethodPost, "/projects/p-1/internal-contacts/roles", strings.NewReader(`{"email":"jane@wso2.com","roles":["Portal user","Admin"]}`))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body)
+	}
+	if svc.projectID != "p-1" || svc.email != "jane@wso2.com" || !strings.Contains(rec.Body.String(), "Admin") {
+		t.Errorf("updated (%q, %q), body %s", svc.projectID, svc.email, rec.Body)
+	}
+}
+
 func TestInternalMemberHandler_AddAnswers201(t *testing.T) {
 	svc := &recordingInternalService{}
 	mux := http.NewServeMux()

@@ -58,6 +58,43 @@ func (m *mockInternalAccountClient) RemoveProjectContact(_ context.Context, id, 
 	return m.err
 }
 
+func (m *mockInternalAccountClient) UpdateProjectContactRoles(_ context.Context, id, email string, roles []string) error {
+	m.gotID, m.gotBody = id, email+"|"+strings.Join(roles, ",")
+	return m.err
+}
+
+func TestUpdateProjectContactRoles(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	do := func(m *mockInternalAccountClient, body string) *httptest.ResponseRecorder {
+		r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(body)))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		NewInternalAccountHandler(m).UpdateProjectContactRoles(w, r)
+		return w
+	}
+	m := &mockInternalAccountClient{}
+	assertStatus(t, do(m, `{"email":"a@wso2.com","roles":["Portal user","Admin"]}`), http.StatusNoContent)
+	if m.gotID != id || m.gotBody != "a@wso2.com|Portal user,Admin" {
+		t.Fatalf("got %q %q", m.gotID, m.gotBody)
+	}
+	assertStatus(t, do(&mockInternalAccountClient{}, `{"email":"not-an-email","roles":["Admin"]}`), http.StatusBadRequest)
+	none := &mockInternalAccountClient{}
+	assertStatus(t, do(none, `{"email":"a@wso2.com","roles":[]}`), http.StatusBadRequest)
+	if none.gotBody != "" {
+		t.Errorf("an empty role list reached the entity service: %q", none.gotBody)
+	}
+	ext := &mockInternalAccountClient{external: true}
+	assertStatus(t, do(ext, `{"email":"a@wso2.com","roles":["Admin"]}`), http.StatusBadRequest)
+	if ext.gotBody != "" {
+		t.Errorf("a customer project reached the entity update: %q", ext.gotBody)
+	}
+	up := &mockInternalAccountClient{err: &apierror.Error{StatusCode: http.StatusNotFound, Body: `{"message":"contact not found on this project"}`}}
+	assertStatus(t, do(up, `{"email":"a@wso2.com","roles":["Admin"]}`), http.StatusNotFound)
+	w := httptest.NewRecorder()
+	NewInternalAccountHandler(&mockInternalAccountClient{}).UpdateProjectContactRoles(w, httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`)))
+	assertStatus(t, w, http.StatusUnauthorized)
+}
+
 func TestRemoveProjectContact(t *testing.T) {
 	const id = "11111111-1111-1111-1111-111111111111"
 	do := func(m *mockInternalAccountClient, email string) *httptest.ResponseRecorder {

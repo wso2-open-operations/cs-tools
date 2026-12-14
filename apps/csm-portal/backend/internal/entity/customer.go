@@ -525,6 +525,19 @@ func (c *CustomerEntityClient) RemoveProjectContact(ctx context.Context, project
 	return err
 }
 
+// UpdateProjectContactRoles calls POST /projects/{id}/internal-contacts/roles on the entity
+// service, which replaces the roles of a contact of an internal project in its own database
+// only. The email goes in the body so it stays out of URLs and access logs. The returned
+// membership is not needed here.
+func (c *CustomerEntityClient) UpdateProjectContactRoles(ctx context.Context, projectID, email string, roles []string) error {
+	body, err := json.Marshal(map[string]any{"email": email, "roles": roles})
+	if err != nil {
+		return fmt.Errorf("encode update contact roles request: %w", err)
+	}
+	_, err = c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/internal-contacts/roles", url.PathEscape(projectID)), body)
+	return err
+}
+
 // PostDeployment calls POST /deployments on the entity service to create a new deployment.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) PostDeployment(ctx context.Context, body []byte) ([]byte, error) {

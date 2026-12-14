@@ -184,6 +184,22 @@ func (h *InternalMemberHandler) RemoveInternalContact(w http.ResponseWriter, r *
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// UpdateInternalContactRoles handles POST /projects/{id}/internal-contacts/roles.
+// The email is in the body so it stays out of URLs and access logs.
+func (h *InternalMemberHandler) UpdateInternalContactRoles(w http.ResponseWriter, r *http.Request) {
+	var req domain.UpdateInternalMembershipRolesRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.UpdateInternalMemberRoles(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
 // pathEmail reads the {email} path segment.
 //
 // It deliberately does NOT call url.PathUnescape: net/http's own ServeMux

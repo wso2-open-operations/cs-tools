@@ -47,5 +47,43 @@ describe("AddUserModal", () => {
       expect.any(Object),
     );
   });
+  describe("Internal App Support project", () => {
+    const openRolesStep = (projectTypeLabel: string) => {
+      mutateMock.mockImplementation((_vars, opts) =>
+        opts.onSuccess({ isContactValid: true }),
+      );
+      render(
+        <AddUserModal
+          open
+          projectId="p-1"
+          projectTypeLabel={projectTypeLabel}
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText("Email Address *"), {
+        target: { value: "user@test.dev" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    };
+    const roleBox = (name: string) =>
+      screen.getByText(name).closest("label")!.querySelector("input")!;
+
+    it("accepts only Admin and Portal User, the rest are disabled", () => {
+      openRolesStep("Internal App Support");
+      expect(roleBox("Admin")).not.toBeDisabled();
+      expect(roleBox("Portal User")).not.toBeDisabled();
+      expect(roleBox("Lead")).toBeDisabled();
+      expect(roleBox("Security Contact")).toBeDisabled();
+      expect(roleBox("System User")).toBeDisabled();
+    });
+
+    it("keeps every role selectable on other project types", () => {
+      openRolesStep("Subscription");
+      expect(roleBox("Lead")).not.toBeDisabled();
+      expect(roleBox("Security Contact")).not.toBeDisabled();
+      expect(roleBox("System User")).not.toBeDisabled();
+    });
+  });
 });
 
