@@ -67,7 +67,7 @@ func (h *InternalAccountHandler) InviteProjectContact(w http.ResponseWriter, r *
 
 // RemoveProjectContact handles POST /projects/{id}/contacts/remove with {"email": ...}.
 // The address is in the body, not the URL, so it stays out of access logs and browser
-// history. The entity service deactivates the contact (it never deletes the row) and refuses a project
+// history. The entity service deletes the contact row and refuses a project
 // that is linked to Salesforce, so this route cannot touch a customer project.
 func (h *InternalAccountHandler) RemoveProjectContact(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
