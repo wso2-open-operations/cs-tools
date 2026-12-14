@@ -479,6 +479,9 @@ describe("RotaAccessTab", () => {
       render(<RotaAccessTab teams={teams} />);
       expect(screen.getByRole("list", { name: "Lyra members" })).toBeInTheDocument();
       expect(screen.queryByText("The SME teams could not be loaded.")).toBeNull();
+      const members = screen.getByRole("heading", { name: "Team members" }).closest("section") as HTMLElement;
+      fireEvent.click(within(members).getByRole("tab", { name: "SME" }));
+      expect(within(members).getByRole("alert")).toHaveTextContent("The SME teams could not be loaded.");
     });
 
     it("offers a CRE team's lead no member changes", () => {

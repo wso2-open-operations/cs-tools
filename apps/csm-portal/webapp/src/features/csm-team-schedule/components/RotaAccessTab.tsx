@@ -137,7 +137,11 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
 
   // The groups whose members the reader may change, in the usual order. A Rota Manager of an SME team who
   // runs no group still has their own team's members, and may hold other groups' rights besides.
-  const memberFamilyOptions = FAMILIES.filter((f) => memberFamilies.includes(f) || memberTeamsOf(f).length > 0);
+  // Built from the reader's rights alone, not from SME classification, so SME stays selectable (and can show
+  // its retry) when the Product SME teams fail to load.
+  const memberFamilyOptions = FAMILIES.filter(
+    (f) => memberFamilies.includes(f) || teams.some((t) => t.family === f && memberTeamKeys.has(t.key.toLowerCase())),
+  );
   const [memberChoice, setMemberChoice] = useState<RotaFamily | null>(null);
   // The Rota Managers tabs above already pick the group when both list the same ones; the members get their
   // own tabs only when the reader's groups differ from those.
@@ -296,6 +300,7 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
                       {canAdmins ? "" : ", and a team lead only by a CSM admin"}.
                     </p>
                     <MemberTable
+                      key={memberFamily}
                       teams={memberTeamsOf(memberFamily)}
                       canRemoveLeads={canAdmins}
                       busy={change.isPending}
