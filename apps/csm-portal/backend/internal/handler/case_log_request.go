@@ -42,27 +42,37 @@ import (
 const logRequestTag = "component-log-request"
 
 // Question ids of the "Component Log Request" catalog item. Entity-service
-// migration 0312 fixes them, so they are the same in every environment.
+// migrations 0312 and 0348 fix them, so they are the same in every
+// environment.
 const (
-	clusterQuestionID     = "f239e6be-0b03-49e9-8d66-4ea06858f161"
-	environmentQuestionID = "81f21d11-4ecd-43cb-ad44-256532137748"
-	namespaceQuestionID   = "dd6c260d-049b-4dd4-969e-0d9acce0fbb1"
-	podNameQuestionID     = "b7dcd5d4-2d62-4406-8dbd-1c7b4cd3bd78"
-	startTimeQuestionID   = "48bcac1b-0c37-4882-bc7e-6f5afc699e9d"
-	endTimeQuestionID     = "d3a37969-c277-4ab5-ba95-0df23a0f8478"
-	namedEmailsQuestionID = "1cae4e36-b64d-48e6-b196-8f62e0cfe044"
-	componentQuestionID   = "f8f732aa-42d6-4da6-8872-2f3bc5bd0217"
-	searchTextQuestionID  = "fccb11bc-8911-4245-bf0b-f406f4840821"
+	clusterQuestionID       = "f239e6be-0b03-49e9-8d66-4ea06858f161"
+	environmentQuestionID   = "81f21d11-4ecd-43cb-ad44-256532137748"
+	namespaceQuestionID     = "dd6c260d-049b-4dd4-969e-0d9acce0fbb1"
+	podNameQuestionID       = "b7dcd5d4-2d62-4406-8dbd-1c7b4cd3bd78"
+	startTimeQuestionID     = "48bcac1b-0c37-4882-bc7e-6f5afc699e9d"
+	endTimeQuestionID       = "d3a37969-c277-4ab5-ba95-0df23a0f8478"
+	namedEmailsQuestionID   = "1cae4e36-b64d-48e6-b196-8f62e0cfe044"
+	componentIDQuestionID   = "f8f732aa-42d6-4da6-8872-2f3bc5bd0217"
+	environmentIDQuestionID = "e16acd28-427e-4e4c-ac04-d4b6321a1767"
+	searchTextQuestionID    = "fccb11bc-8911-4245-bf0b-f406f4840821"
 )
 
+type logRequestQuestion struct{ id, text string }
+
 // The portal form marks these mandatory; nothing else enforces it.
-var requiredLogRequestQuestions = []struct{ id, text string }{
+var requiredLogRequestQuestions = []logRequestQuestion{
 	{clusterQuestionID, "Cluster"},
-	{environmentQuestionID, "Choreo Environment"},
-	{podNameQuestionID, "Pod Name"},
 	{startTimeQuestionID, "Start Time"},
 	{endTimeQuestionID, "End Time"},
 	{namedEmailsQuestionID, "People Who Need Access"},
+}
+
+// Each of these narrows the search on its own, so the form makes none of them
+// mandatory, but at least one must be answered.
+var oneOfLogRequestQuestions = []logRequestQuestion{
+	{podNameQuestionID, "Pod Name"},
+	{componentIDQuestionID, "Component ID"},
+	{namespaceQuestionID, "Namespace"},
 }
 
 // Variables so tests can shorten them.
@@ -176,6 +186,9 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 			missingQuestions = append(missingQuestions, q.text)
 		}
 	}
+	if !anyAnswered(answerByQuestionID, oneOfLogRequestQuestions) {
+		missingQuestions = append(missingQuestions, "one of Pod Name, Component ID or Namespace")
+	}
 	if len(missingQuestions) > 0 {
 		slog.WarnContext(ctx, "log collection not started: required answers missing", "userID", user.UserID, "caseID", caseID, "missing", missingQuestions)
 		h.addLogCollectionWorkNote(ctx, user, caseID,
@@ -274,29 +287,40 @@ func (h *CaseHandler) dispatchLogPurge(ctx context.Context, user *middleware.Use
 // POST /cases/{id}/log-collection. The entity service adds the case and the
 // requester (the signed-in user) itself.
 type logCollectionAnswers struct {
-	Cluster     string `json:"cluster"`
-	Environment string `json:"environment"`
-	PodName     string `json:"podName"`
-	StartTime   string `json:"startTime"`
-	EndTime     string `json:"endTime"`
-	NamedEmails string `json:"namedEmails"`
-	Namespace   string `json:"namespace,omitempty"`
-	Component   string `json:"component,omitempty"`
-	Query       string `json:"query,omitempty"`
+	Cluster       string `json:"cluster"`
+	Environment   string `json:"environment,omitempty"`
+	PodName       string `json:"podName,omitempty"`
+	StartTime     string `json:"startTime"`
+	EndTime       string `json:"endTime"`
+	NamedEmails   string `json:"namedEmails"`
+	Namespace     string `json:"namespace,omitempty"`
+	ComponentID   string `json:"componentId,omitempty"`
+	EnvironmentID string `json:"environmentId,omitempty"`
+	Query         string `json:"query,omitempty"`
 }
 
 func newLogCollectionAnswers(answerByQuestionID map[string]string) logCollectionAnswers {
 	return logCollectionAnswers{
-		Cluster:     answerByQuestionID[clusterQuestionID],
-		Environment: answerByQuestionID[environmentQuestionID],
-		PodName:     answerByQuestionID[podNameQuestionID],
-		StartTime:   answerByQuestionID[startTimeQuestionID],
-		EndTime:     answerByQuestionID[endTimeQuestionID],
-		NamedEmails: answerByQuestionID[namedEmailsQuestionID],
-		Namespace:   answerByQuestionID[namespaceQuestionID],
-		Component:   answerByQuestionID[componentQuestionID],
-		Query:       answerByQuestionID[searchTextQuestionID],
+		Cluster:       answerByQuestionID[clusterQuestionID],
+		Environment:   answerByQuestionID[environmentQuestionID],
+		PodName:       answerByQuestionID[podNameQuestionID],
+		StartTime:     answerByQuestionID[startTimeQuestionID],
+		EndTime:       answerByQuestionID[endTimeQuestionID],
+		NamedEmails:   answerByQuestionID[namedEmailsQuestionID],
+		Namespace:     answerByQuestionID[namespaceQuestionID],
+		ComponentID:   answerByQuestionID[componentIDQuestionID],
+		EnvironmentID: answerByQuestionID[environmentIDQuestionID],
+		Query:         answerByQuestionID[searchTextQuestionID],
 	}
+}
+
+func anyAnswered(answerByQuestionID map[string]string, questions []logRequestQuestion) bool {
+	for _, q := range questions {
+		if answerByQuestionID[q.id] != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // dispatchWithRetry tries once plus once per entry in dispatchRetryDelays,

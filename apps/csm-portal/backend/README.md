@@ -507,6 +507,8 @@ Notes:
 - When `LOG_COLLECTION_CATALOG_ITEM_ID` is set, a service request created from that item starts the
   log collection pipeline: after the create succeeds (the response does not wait), the backend calls
   the entity service's `POST /cases/{id}/log-collection` with the answers, matched by question id.
+  Cluster, Start Time, End Time and People Who Need Access are required, and so is at least one of
+  Pod Name, Component ID or Namespace; when one is missing, nothing is sent and a work note names it.
   The entity service adds the case and the signed-in user as the requester, and sends the
   `request_logs` repository dispatch. A network error, timeout, `429` or `5xx` is retried, up to 3
   attempts about 2s and 8s apart; a `4xx` is not. A work note on the case says whether the

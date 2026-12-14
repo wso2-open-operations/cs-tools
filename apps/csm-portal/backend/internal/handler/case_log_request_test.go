@@ -109,15 +109,16 @@ func logRequestBody(itemID string, answers map[string]string) string {
 
 func completeLogRequestAnswers() map[string]string {
 	return map[string]string{
-		clusterQuestionID:     "choreo-dev-cdp-log-collector",
-		environmentQuestionID: "production",
-		namespaceQuestionID:   "dp-a",
-		podNameQuestionID:     "orders-api",
-		startTimeQuestionID:   "2026-11-12T08:00:00.000Z",
-		endTimeQuestionID:     "2026-11-12T09:00:00.000Z",
-		namedEmailsQuestionID: "one@example.com, two@example.com",
-		componentQuestionID:   "orders",
-		searchTextQuestionID:  " ",
+		clusterQuestionID:       "choreo-dev-cdp-log-collector",
+		environmentQuestionID:   "production",
+		namespaceQuestionID:     "dp-a",
+		podNameQuestionID:       "orders-api",
+		startTimeQuestionID:     "2026-11-12T08:00:00.000Z",
+		endTimeQuestionID:       "2026-11-12T09:00:00.000Z",
+		namedEmailsQuestionID:   "one@example.com, two@example.com",
+		componentIDQuestionID:   "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+		environmentIDQuestionID: "9b6b4d1e-2c3a-4f5b-8d7e-1a2b3c4d5e6f",
+		searchTextQuestionID:    " ",
 	}
 }
 
@@ -205,14 +206,15 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		// The entity service adds the case and the requester itself; the
 		// blank search text is left out.
 		want := map[string]any{
-			"cluster":     "choreo-dev-cdp-log-collector",
-			"environment": "production",
-			"podName":     "orders-api",
-			"startTime":   "2026-11-12T08:00:00.000Z",
-			"endTime":     "2026-11-12T09:00:00.000Z",
-			"namedEmails": "one@example.com, two@example.com",
-			"namespace":   "dp-a",
-			"component":   "orders",
+			"cluster":       "choreo-dev-cdp-log-collector",
+			"environment":   "production",
+			"podName":       "orders-api",
+			"startTime":     "2026-11-12T08:00:00.000Z",
+			"endTime":       "2026-11-12T09:00:00.000Z",
+			"namedEmails":   "one@example.com, two@example.com",
+			"namespace":     "dp-a",
+			"componentId":   "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+			"environmentId": "9b6b4d1e-2c3a-4f5b-8d7e-1a2b3c4d5e6f",
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("body = %v\nwant   %v", got, want)
@@ -317,13 +319,42 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		answers := completeLogRequestAnswers()
 		delete(answers, clusterQuestionID)
 		answers[podNameQuestionID] = "  "
+		delete(answers, componentIDQuestionID)
+		delete(answers, namespaceQuestionID)
 		lt.create(t, logRequestBody(testLogItemID, answers))
 
 		if len(lt.disp.calls) != 0 || len(lt.tags) != 0 {
 			t.Errorf("dispatch calls = %d, tags = %q; want none", len(lt.disp.calls), lt.tags)
 		}
-		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "Cluster, Pod Name") {
-			t.Errorf("work notes = %q, want one naming Cluster and Pod Name", lt.notes)
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "Cluster, one of Pod Name, Component ID or Namespace") {
+			t.Errorf("work notes = %q, want one naming Cluster and the pod, component ID or namespace", lt.notes)
+		}
+	})
+
+	t.Run("starts the pipeline with a component ID alone", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		answers := completeLogRequestAnswers()
+		for _, id := range []string{environmentQuestionID, namespaceQuestionID, podNameQuestionID, environmentIDQuestionID} {
+			delete(answers, id)
+		}
+		lt.create(t, logRequestBody(testLogItemID, answers))
+
+		if len(lt.disp.calls) != 1 {
+			t.Fatalf("dispatch calls = %d, want 1; notes = %q", len(lt.disp.calls), lt.notes)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(lt.disp.calls[0].body, &got); err != nil {
+			t.Fatalf("body %s: %v", lt.disp.calls[0].body, err)
+		}
+		want := map[string]any{
+			"cluster":     "choreo-dev-cdp-log-collector",
+			"startTime":   "2026-11-12T08:00:00.000Z",
+			"endTime":     "2026-11-12T09:00:00.000Z",
+			"namedEmails": "one@example.com, two@example.com",
+			"componentId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("body = %v\nwant   %v", got, want)
 		}
 	})
 
