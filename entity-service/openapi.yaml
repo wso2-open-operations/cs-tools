@@ -43613,8 +43613,10 @@ components:
             age out.
     StartLogCollectionRequest:
       type: object
-      description: A Component Log Request's form answers.
-      required: [cluster, environment, podName, startTime, endTime, namedEmails]
+      description: >-
+        A Component Log Request's form answers. At least one of podName,
+        componentId or namespace is required.
+      required: [cluster, startTime, endTime, namedEmails]
       additionalProperties: false
       properties:
         cluster:
@@ -43622,10 +43624,8 @@ components:
           pattern: '\S'
         environment:
           type: string
-          pattern: '\S'
         podName:
           type: string
-          pattern: '\S'
         startTime:
           type: string
           pattern: '\S'
@@ -43640,6 +43640,14 @@ components:
           type: string
         component:
           type: string
+        componentId:
+          type: string
+          format: uuid
+          description: Choreo component UUID, as on a CRE case.
+        environmentId:
+          type: string
+          format: uuid
+          description: Choreo environment UUID, as on a CRE case.
         query:
           type: string
           description: The request's search text.

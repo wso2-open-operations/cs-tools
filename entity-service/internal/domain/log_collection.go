@@ -18,16 +18,20 @@ package domain
 
 // StartLogCollectionRequest is a Component Log Request's form answers, the
 // body of POST /cases/{id}/log-collection. The requester is not part of it:
-// it is the signed-in user the call is made for.
+// it is the signed-in user the call is made for. At least one of PodName,
+// ComponentID or Namespace says whose logs to collect.
 type StartLogCollectionRequest struct {
 	Cluster     string `json:"cluster"`
-	Environment string `json:"environment"`
-	PodName     string `json:"podName"`
+	Environment string `json:"environment,omitempty"`
+	PodName     string `json:"podName,omitempty"`
 	StartTime   string `json:"startTime"`
 	EndTime     string `json:"endTime"`
 	// NamedEmails is the comma-separated list of people given access to the logs.
 	NamedEmails string `json:"namedEmails"`
 	Namespace   string `json:"namespace,omitempty"`
 	Component   string `json:"component,omitempty"`
-	Query       string `json:"query,omitempty"`
+	// ComponentID and EnvironmentID are Choreo's UUIDs, as on a CRE case.
+	ComponentID   string `json:"componentId,omitempty"`
+	EnvironmentID string `json:"environmentId,omitempty"`
+	Query         string `json:"query,omitempty"`
 }
