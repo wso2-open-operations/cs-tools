@@ -1389,7 +1389,7 @@ func (s *caseService) ApplyCustomerAttachmentStateTransition(ctx context.Context
 // record is Awaiting Info or Solution Proposed, move it to Waiting on WSO2
 // through this service's own UpdateCase. activity ("customer reply" or "customer attachment") labels log lines only.
 func (s *caseService) moveToWaitingOnWSO2OnCustomerActivity(ctx context.Context, caseID, activity string) {
-	customer, staffContactCandidate := s.customerActivityKind(ctx)
+	customer, staffContactCandidate, scope := s.customerActivityKind(ctx)
 	if !customer && !staffContactCandidate {
 		return
 	}
@@ -1401,7 +1401,7 @@ func (s *caseService) moveToWaitingOnWSO2OnCustomerActivity(ctx context.Context,
 	}
 	// Staff on the customer portal count as the customer only on a project they
 	// are a contact of.
-	if !customer && !isContactOfCaseProject(s.resolvedScope(ctx), &cv) {
+	if !customer && !isContactOfCaseProject(scope, &cv) {
 		return
 	}
 	if derefState(cv.State) != domain.CaseStateAwaitingInfo && derefState(cv.State) != domain.CaseStateSolutionProposed {
@@ -1433,34 +1433,28 @@ func (s *caseService) moveToWaitingOnWSO2OnCustomerActivity(ctx context.Context,
 // scope that cannot be resolved therefore answers false: can't confirm, not
 // an error, the same posture as isSupportEngineerAuthor.
 func (s *caseService) isCustomerCommentAuthor(ctx context.Context) bool {
-	customer, _ := s.customerActivityKind(ctx)
+	customer, _, _ := s.customerActivityKind(ctx)
 	return customer
 }
 
 // customerActivityKind says whether the caller is a customer outright, and
 // whether they are WSO2 staff on the customer portal who are a contact of at
 // least one project, in which case they are a customer on those projects only
-// (the caller then checks the case's project). Neither is true when the scope
-// cannot be resolved.
-func (s *caseService) customerActivityKind(ctx context.Context) (customer, staffContactCandidate bool) {
+// (the caller then checks the case's project against the returned scope, so the
+// scope is resolved once). Neither is true, and the scope is the zero scope
+// (which matches no project), when it cannot be resolved.
+func (s *caseService) customerActivityKind(ctx context.Context) (customer, staffContactCandidate bool, scope AccessScope) {
 	if s.access == nil {
-		return false, false
+		return false, false, AccessScope{}
 	}
 	scope, err := s.access.ResolveScope(ctx)
 	if err != nil {
-		return false, false
+		return false, false, AccessScope{}
 	}
 	if !scope.Unrestricted && !scope.HasInternalAccess {
-		return true, false
+		return true, false, scope
 	}
-	return false, scope.ViaCustomerPortal && len(scope.ContactProjectIDs) > 0
-}
-
-// resolvedScope is the caller's scope, or the zero scope when it cannot be
-// resolved (which matches no project).
-func (s *caseService) resolvedScope(ctx context.Context) AccessScope {
-	scope, _ := s.access.ResolveScope(ctx)
-	return scope
+	return false, scope.ViaCustomerPortal && len(scope.ContactProjectIDs) > 0, scope
 }
 
 // SearchCaseComments implements CaseService.

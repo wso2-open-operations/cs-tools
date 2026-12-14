@@ -108,6 +108,7 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A SQL function that deletes data on a schedule (`audit_delete_expired_partitions`) refuses an argument that would
       delete everything (a retention of 0 or less put the cutoff in the future), and a test pins its boundary
       (a partition ending exactly at the cutoff goes, the next one stays).
+- [ ] A migration with several statements that must agree (a column, then data updates that depend on it) is wrapped in `BEGIN;`/`COMMIT;`: `make migrate` applies a file with plain `psql -f`, so a failure midway otherwise leaves part of it applied (0343, caught in review).
 - [ ] Renaming an already-applied migration file is never done — the filename is the identity; a
       rename makes it look new and re-run from scratch.
 

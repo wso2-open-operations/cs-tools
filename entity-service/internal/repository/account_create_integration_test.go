@@ -328,19 +328,26 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("second invite: err = %v, want ConflictError", err)
 	}
 
-	// After a deactivation the same person is added again, active even if their user was switched off.
+	// After a deactivation the same person is added again. A user switched off on
+	// purpose is refused until they are reactivated, and adding never reactivates.
 	if _, err := pool.Exec(ctx, `UPDATE project_contact SET state = 'DEACTIVATED' WHERE id = $1`, added.ProjectContactID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE "user" SET is_active = FALSE WHERE id = $1`, added.UserID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := invite(newEmail); !errors.As(err, &invalid) {
+		t.Errorf("re-add of a deactivated user: err = %v, want ValidationError", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT is_active FROM "user" WHERE id = $1`, added.UserID).Scan(&userActive); err != nil || userActive {
+		t.Errorf("user active = %v, %v, want still false", userActive, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET is_active = TRUE WHERE id = $1`, added.UserID); err != nil {
+		t.Fatal(err)
+	}
 	again, err := invite(newEmail)
 	if err != nil || again.State != domain.MembershipStateRegistered || again.ProjectContactID != added.ProjectContactID {
 		t.Errorf("re-add = %+v, %v, want the same contact REGISTERED", again, err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT is_active FROM "user" WHERE id = $1`, added.UserID).Scan(&userActive); err != nil || !userActive {
-		t.Errorf("user active = %v, %v, want true after being added again", userActive, err)
 	}
 
 	// Groups can be replaced; Admin carries the account-level admin role.

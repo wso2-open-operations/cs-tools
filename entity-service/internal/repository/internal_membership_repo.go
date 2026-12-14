@@ -124,9 +124,14 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		if err := syncGlobalRoles(ctx, tx, userID, []string{domain.InternalRoleName}, nil, in.Actor); err != nil {
 			return err
 		}
-		// Whoever is added is active: an earlier deactivation must not keep them out.
-		if _, err := tx.Exec(ctx, `UPDATE "user" SET is_active = TRUE, updated_on = NOW(), updated_by = $2 WHERE id = $1 AND is_active IS DISTINCT FROM TRUE`, userID, in.Actor); err != nil {
-			return fmt.Errorf("invite internal member: activate user: %w", err)
+		// A user switched off on purpose (an offboarded employee, say) is not
+		// brought back by adding them to a project: that goes through user management.
+		var userInactive bool
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(is_active, TRUE) = FALSE FROM "user" WHERE id = $1`, userID).Scan(&userInactive); err != nil {
+			return fmt.Errorf("invite internal member: read user status: %w", err)
+		}
+		if userInactive {
+			return &apierror.ValidationError{Msg: "this user's account is deactivated; reactivate it before adding them to a project"}
 		}
 
 		// project_contact needs an account_contact row, so one is made without a Salesforce id.

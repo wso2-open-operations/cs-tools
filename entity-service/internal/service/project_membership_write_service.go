@@ -430,7 +430,7 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	// that publishes. The Salesforce echo that follows finds the row already
 	// there and stays silent (see the ingest's echo suppression), which is
 	// what keeps one invitation to one email.
-	s.publishInvited(ctx, membership, written, false)
+	s.publishInvited(ctx, membership, written, false, false)
 	return membership, nil
 }
 
@@ -486,7 +486,7 @@ func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, 
 	s.publishInvited(ctx, membership, salesforceWriteRecord{
 		GivenName: strings.TrimSpace(firstName), FamilyName: strings.TrimSpace(lastName),
 		ProjectName: added.ProjectName, ProjectKey: added.ProjectKey, LastModifiedOn: time.Now(),
-	}, false)
+	}, false, true)
 	return membership, nil
 }
 
@@ -1262,10 +1262,11 @@ func membershipStep(in domain.SalesforceMembershipUpsert, rec salesforceWriteRec
 }
 
 // publishInvited emits project_contact.invited for a membership this service
-// just invited or re-invited. Failures are logged, never returned: both
+// just invited or re-invited. internalMember is true for a contact of an internal
+// account's project. Failures are logged, never returned: both
 // systems have already been written, and EventPublisherService records the
 // failure durably.
-func (s *projectMembershipWriteService) publishInvited(ctx context.Context, m domain.ProjectMembership, rec salesforceWriteRecord, resend bool) {
+func (s *projectMembershipWriteService) publishInvited(ctx context.Context, m domain.ProjectMembership, rec salesforceWriteRecord, resend, internalMember bool) {
 	if s.deps.Publisher == nil {
 		return
 	}
@@ -1293,9 +1294,10 @@ func (s *projectMembershipWriteService) publishInvited(ctx context.Context, m do
 		EventModifiedOn: rec.LastModifiedOn.UTC().Format(time.RFC3339Nano),
 		ProjectID:       m.ProjectID,
 		Resend:          resend,
-		// An internal membership is keyed by InternalMembershipKey; the consumer
-		// then skips identity provisioning and links to the project.
-		IsInternalMember: strings.HasPrefix(m.MembershipSfID, domain.InternalSfIDPrefix),
+		// Set by the one caller that adds a contact to a project whose account is
+		// internal (account.is_internal); the consumer then skips identity
+		// provisioning and links to the project.
+		IsInternalMember: internalMember,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "membership write: encode project_contact.invited payload", "membershipSfId", m.MembershipSfID, "err", err)

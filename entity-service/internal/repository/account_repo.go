@@ -364,9 +364,9 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 // 40-bit collision is not retried).
 //
 // It inserts nothing when another internal account already has this name
-// (ignoring case and surrounding spaces). The name is not unique in the
-// database on purpose, so this is a check in the statement, not a constraint:
-// two requests at the same instant could both pass it.
+// (ignoring case and surrounding spaces). That check gives the friendly path;
+// account_internal_name_uq (migration 0343) closes the race between two requests
+// at the same instant. The name is not unique among Salesforce accounts on purpose.
 const createAccountQuery = `
 	WITH new AS (SELECT gen_random_uuid() AS id)
 	INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, is_internal)
@@ -389,6 +389,9 @@ func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string)
 	var id string
 	err := r.db.QueryRow(ctx, createAccountQuery, createdBy, name).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
+		return AccountRow{}, &apierror.ConflictError{Msg: "an account with this name already exists"}
+	}
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "account_internal_name_uq" {
 		return AccountRow{}, &apierror.ConflictError{Msg: "an account with this name already exists"}
 	}
 	if err != nil {
@@ -502,7 +505,7 @@ func upsertAccountFromSalesforce(ctx context.Context, q querier, row domain.Sale
 	}
 	linked := int64(0)
 	if n == 0 && row.Number != "" {
-		tag, err := q.Exec(ctx, updateAccountFromSalesforceQuery+` WHERE number = $3 AND sf_id IS NULL`, args...)
+		tag, err := q.Exec(ctx, updateAccountFromSalesforceQuery+` WHERE number = $3 AND sf_id IS NULL AND NOT is_internal`, args...)
 		if err != nil {
 			return fmt.Errorf("upsert account from salesforce: link by number: %w", err)
 		}
