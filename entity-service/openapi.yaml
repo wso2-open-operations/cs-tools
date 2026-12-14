@@ -49355,9 +49355,11 @@ components:
           type: string
         componentId:
           type: string
+          format: uuid
           description: Choreo component UUID, as on a CRE case.
         environmentId:
           type: string
+          format: uuid
           description: Choreo environment UUID, as on a CRE case.
         query:
           type: string

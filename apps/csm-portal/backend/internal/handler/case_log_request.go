@@ -57,22 +57,12 @@ const (
 	searchTextQuestionID    = "fccb11bc-8911-4245-bf0b-f406f4840821"
 )
 
-type logRequestQuestion struct{ id, text string }
-
 // The portal form marks these mandatory; nothing else enforces it.
-var requiredLogRequestQuestions = []logRequestQuestion{
+var requiredLogRequestQuestions = []struct{ id, text string }{
 	{clusterQuestionID, "Cluster"},
 	{startTimeQuestionID, "Start Time"},
 	{endTimeQuestionID, "End Time"},
 	{namedEmailsQuestionID, "People Who Need Access"},
-}
-
-// Each of these narrows the search on its own, so the form makes none of them
-// mandatory, but at least one must be answered.
-var oneOfLogRequestQuestions = []logRequestQuestion{
-	{podNameQuestionID, "Pod Name"},
-	{componentIDQuestionID, "Component ID"},
-	{namespaceQuestionID, "Namespace"},
 }
 
 // Variables so tests can shorten them.
@@ -180,13 +170,17 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 		answerByQuestionID[v.ID] = strings.TrimSpace(v.Value)
 	}
 
+	answers := newLogCollectionAnswers(answerByQuestionID)
 	var missingQuestions []string
 	for _, q := range requiredLogRequestQuestions {
 		if answerByQuestionID[q.id] == "" {
 			missingQuestions = append(missingQuestions, q.text)
 		}
 	}
-	if !anyAnswered(answerByQuestionID, oneOfLogRequestQuestions) {
+	// Each of these narrows the search on its own, so the form makes none of
+	// them mandatory, but at least one is needed. A component name is not an
+	// ID, so it does not count.
+	if answers.PodName == "" && answers.ComponentID == "" && answers.Namespace == "" {
 		missingQuestions = append(missingQuestions, "one of Pod Name, Component ID or Namespace")
 	}
 	if len(missingQuestions) > 0 {
@@ -196,7 +190,7 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 		return
 	}
 
-	body, err := json.Marshal(newLogCollectionAnswers(answerByQuestionID))
+	body, err := json.Marshal(answers)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to build log collection request", "userID", user.UserID, "caseID", caseID, "err", err)
 		return
@@ -320,15 +314,6 @@ func newLogCollectionAnswers(answerByQuestionID map[string]string) logCollection
 		answers.Component = component
 	}
 	return answers
-}
-
-func anyAnswered(answerByQuestionID map[string]string, questions []logRequestQuestion) bool {
-	for _, q := range questions {
-		if answerByQuestionID[q.id] != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // dispatchWithRetry tries once plus once per entry in dispatchRetryDelays,

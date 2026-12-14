@@ -376,6 +376,22 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		}
 	})
 
+	t.Run("does not count a component name as the component ID", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		answers := completeLogRequestAnswers()
+		answers[componentIDQuestionID] = "orders-api"
+		delete(answers, podNameQuestionID)
+		delete(answers, namespaceQuestionID)
+		lt.create(t, logRequestBody(testLogItemID, answers))
+
+		if len(lt.disp.calls) != 0 {
+			t.Errorf("dispatch calls = %d, want 0", len(lt.disp.calls))
+		}
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "one of Pod Name, Component ID or Namespace") {
+			t.Errorf("work notes = %q, want one naming the pod, component ID or namespace", lt.notes)
+		}
+	})
+
 	t.Run("still answers 201 when the dispatch fails, and notes the failure", func(t *testing.T) {
 		forbidden := &apierror.Error{StatusCode: http.StatusForbidden, Body: "token detail"}
 		lt := newLogCollectionTest(t, &mockPipelineDispatcher{errs: []error{forbidden}}, nil)
