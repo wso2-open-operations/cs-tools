@@ -16,7 +16,7 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { setProjectsView, useProjectsView } from "@features/project-hub/utils/projectsView";
+import { clearProjectsView, setProjectsView, useProjectsView } from "@features/project-hub/utils/projectsView";
 
 const userDetails = vi.hoisted(() => ({ data: undefined as unknown }));
 vi.mock("@features/settings/api/useGetUserDetails", () => ({
@@ -25,9 +25,18 @@ vi.mock("@features/settings/api/useGetUserDetails", () => ({
 
 describe("useProjectsView", () => {
   beforeEach(() => {
-    sessionStorage.clear();
-    setProjectsView("all");
-    sessionStorage.clear();
+    clearProjectsView();
+  });
+
+  it("keeps the pick when session storage refuses the write", () => {
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    const { result } = renderHook(() => useProjectsView());
+    act(() => setProjectsView("all"));
+    expect(result.current).toMatchObject({ view: "all", scope: undefined });
+    spy.mockRestore();
   });
 
   it("starts staff who are a contact of a project on My projects", () => {

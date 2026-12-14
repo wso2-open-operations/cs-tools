@@ -22,21 +22,38 @@ export type ProjectsView = "mine" | "all";
 const STORAGE_KEY = "projects-view";
 const listeners = new Set<() => void>();
 
+// Storage is best effort (it can be blocked or full). The pick is also kept in
+// memory so a failed write never loses it; storage is read first, so a value
+// written by another page load of this tab still wins.
+let memoryView: ProjectsView | null = null;
+
 /** The staff choice between "My projects" and "All projects"; null until they pick. */
 function readView(): ProjectsView | null {
   try {
     const stored = sessionStorage.getItem(STORAGE_KEY);
-    return stored === "mine" || stored === "all" ? stored : null;
+    return stored === "mine" || stored === "all" ? stored : memoryView;
   } catch {
-    return null;
+    return memoryView;
   }
 }
 
 export function setProjectsView(view: ProjectsView): void {
+  memoryView = view;
   try {
     sessionStorage.setItem(STORAGE_KEY, view);
   } catch {
-    // storage unavailable: the choice then lasts only until reload
+    // Kept in memory above, so the choice lasts until reload.
+  }
+  listeners.forEach((l) => l());
+}
+
+/** Forgets the pick, so the next read falls back to the default view. */
+export function clearProjectsView(): void {
+  memoryView = null;
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // nothing stored to remove
   }
   listeners.forEach((l) => l());
 }
