@@ -61,6 +61,9 @@ type UserRepository interface {
 	// GetUserGroups returns every team userID belongs to via team_member
 	// (migration 0033), empty if none.
 	GetUserGroups(ctx context.Context, userID string) ([]domain.UserGroupRef, error)
+	// OwnsAccount reports whether the user is named in any owner column of an
+	// account that is not deleted (see accountOwnerMatch).
+	OwnsAccount(ctx context.Context, userID string) (bool, error)
 	// CreateUser inserts a new "user" row (user_name = lower(email), matching
 	// the Salesforce membership ingest's own convention) and, if req.Roles is
 	// non-empty, grants each role via user_role in the same transaction.
@@ -794,6 +797,19 @@ func grantRoles(ctx context.Context, tx pgx.Tx, userID string, names []domain.Us
 	}
 	sort.Strings(granted)
 	return granted, nil
+}
+
+// OwnsAccount implements UserRepository.
+func (r *userRepo) OwnsAccount(ctx context.Context, userID string) (bool, error) {
+	var owns bool
+	err := r.db.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM "user" u JOIN account a ON `+accountOwnerMatch+`
+		   WHERE u.id = $1 AND a.deleted_on IS NULL)`, userID).Scan(&owns)
+	if err != nil {
+		return false, fmt.Errorf("query account ownership: %w", err)
+	}
+	return owns, nil
 }
 
 // GetUserGroups implements UserRepository.

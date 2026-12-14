@@ -399,17 +399,29 @@ func (s *userService) GetMe(ctx context.Context) (domain.GetUserMeResponse, erro
 		groups = []domain.UserGroupRef{}
 	}
 
+	// Best effort, and only for an INTERNAL user: a failed lookup reads as "owns
+	// nothing", which can only take the read-only view away, never add one.
+	ownsAccounts := false
+	if user.UserType == domain.UserTypeInternal {
+		if owns, oerr := s.repo.OwnsAccount(ctx, user.ID); oerr != nil {
+			slog.WarnContext(ctx, "get me: could not tell whether the caller owns an account", "err", oerr)
+		} else {
+			ownsAccounts = owns
+		}
+	}
+
 	firstName := user.FirstName
 	return domain.GetUserMeResponse{
-		ID:        user.ID,
-		Email:     user.Email,
-		FirstName: &firstName,
-		LastName:  user.LastName,
-		TimeZone:  user.Timezone,
-		Phone:     user.Phone,
-		UserType:  user.UserType,
-		Roles:     roles,
-		Groups:    groups,
+		ID:           user.ID,
+		Email:        user.Email,
+		FirstName:    &firstName,
+		LastName:     user.LastName,
+		TimeZone:     user.Timezone,
+		Phone:        user.Phone,
+		UserType:     user.UserType,
+		Roles:        roles,
+		Groups:       groups,
+		OwnsAccounts: ownsAccounts,
 	}, nil
 }
 
