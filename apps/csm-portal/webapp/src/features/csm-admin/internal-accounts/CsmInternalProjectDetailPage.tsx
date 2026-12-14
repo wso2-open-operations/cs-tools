@@ -34,9 +34,10 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
-import { ArrowLeft, Plus } from "@wso2/oxygen-ui-icons-react";
+import { ArrowLeft, Pencil, Plus } from "@wso2/oxygen-ui-icons-react";
 import { useState, type FormEvent, type JSX } from "react";
 import { useNavigate, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
@@ -45,6 +46,7 @@ import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchPr
 import {
   useInviteInternalContact,
   useRemoveInternalContact,
+  useUpdateInternalContactRoles,
 } from "@features/csm-admin/internal-accounts/useInternalAccounts";
 import { isPlausibleEmail } from "@features/csm-users/utils/isPlausibleEmail";
 
@@ -120,6 +122,68 @@ function InviteDialog({
   );
 }
 
+/** Whether the roles a contact holds include Admin (the list shows them as ADMIN). */
+function holdsAdmin(roles: readonly string[] | undefined): boolean {
+  return (roles ?? []).some((role) => role.trim().toUpperCase() === "ADMIN");
+}
+
+/** Edit a person's roles. Portal user is always held; the only choice is Admin. */
+function EditDialog({
+  projectId,
+  email,
+  initiallyAdmin,
+  onClose,
+}: {
+  projectId: string;
+  email: string;
+  initiallyAdmin: boolean;
+  onClose: () => void;
+}): JSX.Element {
+  const [isAdmin, setIsAdmin] = useState(initiallyAdmin);
+  const { mutate, isPending, error } = useUpdateInternalContactRoles(projectId);
+  return (
+    <Dialog open onClose={isPending ? undefined : onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Edit user</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Typography variant="body2">
+            Roles for {email} on this project. Every user keeps the Portal user role. Nothing goes
+            to Salesforce.
+          </Typography>
+          {error && <Alert severity="error">{error.message || "Failed to update the roles."}</Alert>}
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={isAdmin}
+                onChange={(e) => setIsAdmin(e.target.checked)}
+                disabled={isPending}
+              />
+            }
+            label="Also an admin of this project"
+          />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={isPending}>
+          Cancel
+        </Button>
+        <Button
+          variant="contained"
+          disabled={isPending || isAdmin === initiallyAdmin}
+          onClick={() =>
+            mutate(
+              { email, roles: isAdmin ? ["Portal user", "Admin"] : ["Portal user"] },
+              { onSuccess: onClose },
+            )
+          }
+        >
+          Save
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 function RemoveDialog({
   projectId,
   email,
@@ -132,14 +196,14 @@ function RemoveDialog({
   const { mutate, isPending, error } = useRemoveInternalContact(projectId);
   return (
     <Dialog open onClose={isPending ? undefined : onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Remove user</DialogTitle>
+      <DialogTitle>Deactivate user</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
           <Typography variant="body2">
-            Remove {email} from this project? They lose access to its cases and details in the
+            Deactivate {email} on this project? They lose access to its cases and details in the
             Customer Portal. You can add them again later.
           </Typography>
-          {error && <Alert severity="error">{error.message || "Failed to remove the user."}</Alert>}
+          {error && <Alert severity="error">{error.message || "Failed to deactivate the user."}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -152,7 +216,7 @@ function RemoveDialog({
           disabled={isPending}
           onClick={() => mutate(email, { onSuccess: onClose })}
         >
-          Remove
+          Deactivate
         </Button>
       </DialogActions>
     </Dialog>
@@ -168,6 +232,7 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
   const navigate = useNavigate();
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ email: string; isAdmin: boolean } | null>(null);
   const project = useGetProject(projectId);
   const contacts = useSearchProjectContacts(projectId);
   const rows = contacts.data ?? [];
@@ -253,9 +318,26 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
                   </TableCell>
                   <TableCell align="right">
                     {contact.email && contact.registrationState !== "DEACTIVATED" && (
-                      <Button size="small" color="error" onClick={() => setRemoving(contact.email ?? null)}>
-                        Remove
-                      </Button>
+                      <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end">
+                        <Button
+                          size="small"
+                          startIcon={<Pencil size={14} />}
+                          onClick={() =>
+                            setEditing({ email: contact.email ?? "", isAdmin: holdsAdmin(contact.roles) })
+                          }
+                        >
+                          Edit
+                        </Button>
+                        <Tooltip title="Deactivate contact from this project">
+                          <Chip
+                            size="small"
+                            color="error"
+                            variant="outlined"
+                            label="Deactivate"
+                            onClick={() => setRemoving(contact.email ?? null)}
+                          />
+                        </Tooltip>
+                      </Stack>
                     )}
                   </TableCell>
                 </TableRow>
@@ -265,6 +347,14 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
         </TableContainer>
       )}
 
+      {editing && (
+        <EditDialog
+          projectId={projectId}
+          email={editing.email}
+          initiallyAdmin={editing.isAdmin}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {removing && (
         <RemoveDialog projectId={projectId} email={removing} onClose={() => setRemoving(null)} />
       )}

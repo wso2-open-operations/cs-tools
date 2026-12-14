@@ -29,6 +29,7 @@ import type {
   BeCreatedInternalProject,
   BeInternalAccount,
   BeInviteInternalContactPayload,
+  BeUpdateInternalContactRolesPayload,
 } from "@api/backend/types";
 import type {
   SearchAccountsRequest,
@@ -124,7 +125,29 @@ export function useInviteInternalContact(
 }
 
 /**
- * Remove a person from an Internal App Support project
+ * Replace a person's roles on an Internal App Support project
+ * (`POST /projects/{id}/contacts/roles`, email in the body, admin only).
+ */
+export function useUpdateInternalContactRoles(
+  projectId: string,
+): UseMutationResult<unknown, Error, BeUpdateInternalContactRolesPayload> {
+  const api = useBackendApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input) =>
+      api.post<BeUpdateInternalContactRolesPayload, unknown>(
+        `/projects/${encodeURIComponent(projectId)}/contacts/roles`,
+        input,
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: [ApiQueryKeys.PROJECT_CONTACTS, projectId],
+      }),
+  });
+}
+
+/**
+ * Deactivate a person on an Internal App Support project
  * (`POST /projects/{id}/contacts/remove` with the email in the body, admin only).
  * The contact is deactivated, not deleted, so adding them again later works.
  */

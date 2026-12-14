@@ -5656,3 +5656,9 @@ export interface BeInviteInternalContactPayload {
   email: string;
   roles: string[];
 }
+
+/** `POST /projects/{id}/contacts/roles`: replaces the person's roles (at least one). */
+export interface BeUpdateInternalContactRolesPayload {
+  email: string;
+  roles: string[];
+}

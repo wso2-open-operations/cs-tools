@@ -241,12 +241,53 @@ describe("internal accounts admin", () => {
       );
     });
 
-    it("removes a person by posting the address in the body, not the URL", async () => {
+    it("makes a person an admin by posting the roles and the address in the body", async () => {
       postMock.mockResolvedValue({});
       renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
 
-      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-      fireEvent.click(screen.getAllByRole("button", { name: "Remove" }).at(-1)!);
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const save = screen.getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
+      fireEvent.click(screen.getByLabelText(/also an admin/i));
+      fireEvent.click(save);
+
+      await waitFor(() =>
+        expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/contacts/roles`, {
+          email: "dev@example.com",
+          roles: ["Portal user", "Admin"],
+        }),
+      );
+    });
+
+    it("starts the edit with Admin ticked for an admin and can switch it off", async () => {
+      projectContactsMock.mockReturnValue({
+        data: [{ email: "boss@example.com", name: "Boss", registrationState: "REGISTERED", roles: ["PORTAL_USER", "ADMIN"] }],
+        isLoading: false,
+        isError: false,
+      });
+      postMock.mockResolvedValue({});
+      renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const admin = screen.getByLabelText(/also an admin/i) as HTMLInputElement;
+      expect(admin.checked).toBe(true);
+      fireEvent.click(admin);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/contacts/roles`, {
+          email: "boss@example.com",
+          roles: ["Portal user"],
+        }),
+      );
+    });
+
+    it("deactivates a person from a chip, posting the address in the body, not the URL", async () => {
+      postMock.mockResolvedValue({});
+      renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
+
+      fireEvent.click(screen.getByRole("button", { name: "Deactivate contact from this project" }));
+      fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
 
       await waitFor(() =>
         expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/contacts/remove`, {
