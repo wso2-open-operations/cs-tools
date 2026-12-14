@@ -114,6 +114,13 @@ type projectMembershipWriteService struct {
 	deps MembershipWriteDeps
 }
 
+// NewInternalMemberService constructs the service behind the internal-member
+// routes. It needs no Salesforce connection and no feature flag: it only
+// touches projects whose account is internal, and refuses every other.
+func NewInternalMemberService(deps MembershipWriteDeps) InternalMemberService {
+	return &projectMembershipWriteService{deps: deps}
+}
+
 // NewProjectMembershipWriteService constructs a ProjectMembershipWriteService.
 //
 // THE WRITE ORDERING, in one place, because every method below depends on it:
@@ -490,6 +497,70 @@ func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, 
 	return membership, nil
 }
 
+// deactivateInternalMember deactivates a contact of a project with no
+// Salesforce record, in this database alone.
+func (s *projectMembershipWriteService) deactivateInternalMember(ctx context.Context, projectID, email string) error {
+	changed, err := s.deps.InternalMembers.DeactivateInternalMember(ctx, projectID, email, internalActor(ctx))
+	if err != nil {
+		return err
+	}
+	invalidateUser(ctx, s.deps.UserCache, changed.UserID, email)
+	return nil
+}
+
+// msgNotInternalProject is the refusal when an internal-only call names a
+// project that has a Salesforce record.
+const msgNotInternalProject = "this project is not an internal project"
+
+// AddInternalMember implements InternalMemberService.
+func (s *projectMembershipWriteService) AddInternalMember(ctx context.Context, projectID string, req domain.CreateProjectMembershipRequest) (domain.ProjectMembership, error) {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	email, err := normalizeMembershipEmail(req.Email)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	roles, err := canonicalSalesforceRoles(req.Roles)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if err := s.requireInternalProject(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if req.IsCsIntegrationUser {
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
+	}
+	return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
+}
+
+// RemoveInternalMember implements InternalMemberService.
+func (s *projectMembershipWriteService) RemoveInternalMember(ctx context.Context, projectID, email string) error {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return err
+	}
+	normalized, err := normalizeMembershipEmail(email)
+	if err != nil {
+		return err
+	}
+	if err := s.requireInternalProject(ctx, projectID); err != nil {
+		return err
+	}
+	return s.deactivateInternalMember(ctx, projectID, normalized)
+}
+
+// requireInternalProject refuses a project that has a Salesforce record.
+func (s *projectMembershipWriteService) requireInternalProject(ctx context.Context, projectID string) error {
+	internal, err := s.isInternalProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if !internal {
+		return &apierror.ValidationError{Msg: msgNotInternalProject}
+	}
+	return nil
+}
+
 // updateInternalRoles changes the roles of a contact of a project with no
 // Salesforce record, in this database alone.
 func (s *projectMembershipWriteService) updateInternalRoles(ctx context.Context, projectID, email string, roles []string) (domain.ProjectMembership, error) {
@@ -754,12 +825,7 @@ func (s *projectMembershipWriteService) Deactivate(ctx context.Context, projectI
 	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
 		return err
 	} else if internal {
-		changed, err := s.deps.InternalMembers.DeactivateInternalMember(ctx, projectID, normalized, internalActor(ctx))
-		if err != nil {
-			return err
-		}
-		invalidateUser(ctx, s.deps.UserCache, changed.UserID, normalized)
-		return nil
+		return s.deactivateInternalMember(ctx, projectID, normalized)
 	}
 
 	var written salesforceWriteRecord

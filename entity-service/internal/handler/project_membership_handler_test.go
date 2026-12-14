@@ -164,32 +164,53 @@ func TestValidateProjectContact_RefusalIsA200(t *testing.T) {
 	}
 }
 
-// TestRemoveProjectContact_ReadsTheEmailFromTheBody: the POST form deactivates
-// the contact named in the body and answers 204, like the DELETE form.
-func TestRemoveProjectContact_ReadsTheEmailFromTheBody(t *testing.T) {
-	svc := &recordingDeactivateService{}
-	h := NewProjectMembershipHandler(svc)
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /projects/{id}/contacts/remove", h.RemoveProjectContact)
+// recordingInternalService records what the internal-member handler passes on.
+type recordingInternalService struct {
+	projectID, email string
+}
 
-	req := httptest.NewRequest(http.MethodPost, "/projects/p-1/contacts/remove", strings.NewReader(`{"email":"jane@acme.com"}`))
+func (s *recordingInternalService) AddInternalMember(_ context.Context, projectID string, req domain.CreateProjectMembershipRequest) (domain.ProjectMembership, error) {
+	s.projectID, s.email = projectID, req.Email
+	return domain.ProjectMembership{ProjectID: projectID, Email: req.Email, State: domain.MembershipStateRegistered}, nil
+}
+
+func (s *recordingInternalService) RemoveInternalMember(_ context.Context, projectID, email string) error {
+	s.projectID, s.email = projectID, email
+	return nil
+}
+
+func TestInternalMemberHandler_AddAnswers201(t *testing.T) {
+	svc := &recordingInternalService{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /projects/{id}/internal-contacts", NewInternalMemberHandler(svc).AddInternalContact)
+
+	req := httptest.NewRequest(http.MethodPost, "/projects/p-1/internal-contacts", strings.NewReader(`{"email":"jane@wso2.com","roles":["Portal user"]}`))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body %s", rec.Code, rec.Body)
+	}
+	if svc.projectID != "p-1" || svc.email != "jane@wso2.com" {
+		t.Errorf("added (%q, %q), want (p-1, jane@wso2.com)", svc.projectID, svc.email)
+	}
+}
+
+// TestInternalMemberHandler_RemoveReadsTheEmailFromTheBody: the address comes
+// from the body, not the URL, and the answer is 204.
+func TestInternalMemberHandler_RemoveReadsTheEmailFromTheBody(t *testing.T) {
+	svc := &recordingInternalService{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /projects/{id}/internal-contacts/remove", NewInternalMemberHandler(svc).RemoveInternalContact)
+
+	req := httptest.NewRequest(http.MethodPost, "/projects/p-1/internal-contacts/remove", strings.NewReader(`{"email":"jane@wso2.com"}`))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204; body %s", rec.Code, rec.Body)
 	}
-	if svc.projectID != "p-1" || svc.email != "jane@acme.com" {
-		t.Errorf("deactivated (%q, %q), want (p-1, jane@acme.com)", svc.projectID, svc.email)
+	if svc.projectID != "p-1" || svc.email != "jane@wso2.com" {
+		t.Errorf("removed (%q, %q), want (p-1, jane@wso2.com)", svc.projectID, svc.email)
 	}
-}
-
-type recordingDeactivateService struct {
-	slowMembershipService
-	projectID, email string
-}
-
-func (s *recordingDeactivateService) Deactivate(_ context.Context, projectID, email string) error {
-	s.projectID, s.email = projectID, email
-	return nil
 }

@@ -719,6 +719,19 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// never registered, so a portal built against them fails loudly with a
 	// 404 rather than writing one system and not the other.
 	var projectMembershipHandler *handler.ProjectMembershipHandler
+	// internalMemberHandler serves the internal-project member routes. It needs
+	// only the database, so it is not behind the Salesforce-backed flag below.
+	var internalMemberHandler *handler.InternalMemberHandler
+	if db != nil {
+		internalMemberHandler = handler.NewInternalMemberHandler(service.NewInternalMemberService(service.MembershipWriteDeps{
+			Publisher:       projectEventPublisher,
+			Failures:        eventPublishFailureSvc,
+			Access:          accessSvc,
+			Admins:          repository.NewAccountAdminRepository(db),
+			UserCache:       userCacheInvalidator,
+			InternalMembers: repository.NewInternalMembershipRepository(repository.NewScoped(db)),
+		}))
+	}
 	// The deferred Salesforce write ledger (migration 0249). Written by the
 	// membership writes below, read by the contact lists further down for
 	// the "syncing to Salesforce" status; nil without a database.
@@ -2030,6 +2043,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /projects/{id}/consumption", internalOnly(accessSvc, projectConsumptionHandler.UpdateProjectConsumption))
 	mux.HandleFunc("POST /projects/{id}/contacts/search", projectMemberOnly(accessSvc, projectContactHandler.SearchProjectContacts))
 	mux.HandleFunc("GET /projects/{id}/contacts/{contactId}", projectMemberOnly(accessSvc, projectContactHandler.GetProjectContact))
+	if internalMemberHandler != nil {
+		// Internal projects only; email in the body, never the URL.
+		mux.HandleFunc("POST /projects/{id}/internal-contacts", internalMemberHandler.AddInternalContact)
+		mux.HandleFunc("POST /projects/{id}/internal-contacts/remove", internalMemberHandler.RemoveInternalContact)
+	}
 	if projectMembershipHandler != nil {
 		// Beside the search and get above, in the same namespace. {email}
 		// keys a membership; {contactId} on the GET above is a user id, and
@@ -2038,8 +2056,6 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// The invitation's dry run. The literal "validate" segment wins over
 		// {email} by specificity, and no POST is registered on {email} anyway.
 		mux.HandleFunc("POST /projects/{id}/contacts/validate", projectMembershipHandler.ValidateProjectContact)
-		// Same deactivation as the DELETE below, email in the body.
-		mux.HandleFunc("POST /projects/{id}/contacts/remove", projectMembershipHandler.RemoveProjectContact)
 		mux.HandleFunc("PATCH /projects/{id}/contacts/{email}", projectMembershipHandler.UpdateProjectContactRoles)
 		mux.HandleFunc("DELETE /projects/{id}/contacts/{email}", projectMembershipHandler.DeactivateProjectContact)
 		mux.HandleFunc("POST /projects/{id}/contacts/{email}/resend-invitation", projectMembershipHandler.ResendProjectContactInvitation)
