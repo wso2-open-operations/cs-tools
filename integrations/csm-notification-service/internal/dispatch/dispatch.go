@@ -3186,7 +3186,13 @@ func (d *Dispatcher) handleProjectContactInvited(ctx context.Context, record eve
 		var subject, body string
 		switch {
 		case p.IsInternalMember:
-			data.ProjectURL = d.onboarding.PortalURL
+			// The button must open the portal: never send a relative or empty link.
+			data.ProjectURL = strings.TrimRight(d.onboarding.PortalURL, "/")
+			if data.ProjectURL == "" {
+				err := fmt.Errorf("dispatch: no portal URL configured (ONBOARD_PORTAL_URL); not sending a dead link to membership %s", p.MembershipSfID)
+				d.recordOnboardingStep(ctx, p, entity.OnboardingStepEmail, entity.OnboardingStepFailed, err)
+				return err
+			}
 			if p.ProjectID != "" {
 				data.ProjectURL += "/projects/" + url.PathEscape(p.ProjectID)
 			}
