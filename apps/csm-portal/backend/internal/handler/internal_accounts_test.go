@@ -61,9 +61,8 @@ func (m *mockInternalAccountClient) RemoveProjectContact(_ context.Context, id, 
 func TestRemoveProjectContact(t *testing.T) {
 	const id = "11111111-1111-1111-1111-111111111111"
 	do := func(m *mockInternalAccountClient, email string) *httptest.ResponseRecorder {
-		r := withUser(httptest.NewRequest(http.MethodDelete, "/x", nil))
+		r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"email":"`+email+`"}`)))
 		r.SetPathValue("id", id)
-		r.SetPathValue("email", email)
 		w := httptest.NewRecorder()
 		NewInternalAccountHandler(m).RemoveProjectContact(w, r)
 		return w
@@ -86,7 +85,7 @@ func TestRemoveProjectContact(t *testing.T) {
 		t.Errorf("body %q lacks the upstream reason", w.Body.String())
 	}
 	w = httptest.NewRecorder()
-	NewInternalAccountHandler(&mockInternalAccountClient{}).RemoveProjectContact(w, httptest.NewRequest(http.MethodDelete, "/x", nil))
+	NewInternalAccountHandler(&mockInternalAccountClient{}).RemoveProjectContact(w, httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`)))
 	assertStatus(t, w, http.StatusUnauthorized)
 }
 

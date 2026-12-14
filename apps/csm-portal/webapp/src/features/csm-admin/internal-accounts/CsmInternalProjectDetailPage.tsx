@@ -79,7 +79,7 @@ function InviteDialog({
             </Typography>
             {error && (
               <Alert severity="error">
-                {error.message || "Failed to send the invitation."}
+                {error.message || "Failed to add the user."}
               </Alert>
             )}
             <TextField
@@ -112,7 +112,7 @@ function InviteDialog({
             variant="contained"
             disabled={isPending || !isPlausibleEmail(email.trim())}
           >
-            Send invitation
+            Add user
           </Button>
         </DialogActions>
       </Box>
@@ -226,7 +226,7 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
                 <TableRow>
                   <TableCell colSpan={5}>
                     <Typography variant="body2" color="text.secondary">
-                      No users yet. Add one to invite them.
+                      No users yet. Add one to give them access.
                     </Typography>
                   </TableCell>
                 </TableRow>

@@ -231,12 +231,26 @@ describe("internal accounts admin", () => {
       fireEvent.click(screen.getByRole("button", { name: "Add user" }));
       type("email", "new@example.com");
       fireEvent.click(screen.getByLabelText(/also an admin/i));
-      fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add user", hidden: false }));
 
       await waitFor(() =>
         expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/contacts`, {
           email: "new@example.com",
           roles: ["Portal user", "Admin"],
+        }),
+      );
+    });
+
+    it("removes a person by posting the address in the body, not the URL", async () => {
+      postMock.mockResolvedValue({});
+      renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
+
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      fireEvent.click(screen.getAllByRole("button", { name: "Remove" }).at(-1)!);
+
+      await waitFor(() =>
+        expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/contacts/remove`, {
+          email: "dev@example.com",
         }),
       );
     });
@@ -247,7 +261,7 @@ describe("internal accounts admin", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Add user" }));
       type("email", "someone@other.org");
-      fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add user", hidden: false }));
 
       expect(await screen.findByText("this address is not in an allowed domain")).toBeInTheDocument();
     });

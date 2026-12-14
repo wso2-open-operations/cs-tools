@@ -184,7 +184,7 @@ export default function CsmInternalAccountDetailPage(): JSX.Element {
                 <TableRow>
                   <TableCell colSpan={3}>
                     <Typography variant="body2" color="text.secondary">
-                      No projects yet. Add one to invite people to it.
+                      No projects yet. Add one to give people access to it.
                     </Typography>
                   </TableCell>
                 </TableRow>

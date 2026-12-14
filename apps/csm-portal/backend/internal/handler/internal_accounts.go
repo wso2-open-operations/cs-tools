@@ -18,8 +18,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/mail"
 	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
@@ -63,8 +65,9 @@ func (h *InternalAccountHandler) InviteProjectContact(w http.ResponseWriter, r *
 	h.forward(w, r, "id", "Failed to invite contact.", h.entity.InviteProjectContact)
 }
 
-// RemoveProjectContact handles DELETE /projects/{id}/contacts/{email}. The entity
-// service deactivates the contact (it never deletes the row) and refuses a project
+// RemoveProjectContact handles POST /projects/{id}/contacts/remove with {"email": ...}.
+// The address is in the body, not the URL, so it stays out of access logs and browser
+// history. The entity service deactivates the contact (it never deletes the row) and refuses a project
 // that is linked to Salesforce, so this route cannot touch a customer project.
 func (h *InternalAccountHandler) RemoveProjectContact(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
@@ -77,8 +80,19 @@ func (h *InternalAccountHandler) RemoveProjectContact(w http.ResponseWriter, r *
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}
-	email := strings.TrimSpace(r.PathValue("email"))
-	if email == "" || !strings.Contains(email, "@") {
+	raw, ok := readJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Email string `json:"email"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "A valid contact email is required.")
+		return
+	}
+	email := strings.TrimSpace(in.Email)
+	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
 		writeError(w, http.StatusBadRequest, "A valid contact email is required.")
 		return
 	}
