@@ -393,7 +393,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var customerHealthHandler *handler.CustomerHealthHandler
 
 	accountRepo := repository.NewAccountRepository(repository.NewScoped(db))
-	accountHandler := handler.NewAccountHandler(service.NewAccountService(accountRepo, accessSvc))
+	accountHandler := handler.NewAccountHandler(service.WithAIToolUsageAdmin(service.NewAccountService(accountRepo, accessSvc), cfg.CSMPortalBackendClientID))
 
 	// teamHandler: see TeamService's own doc comment for why this is a new
 	// capability, not a migrated one. Gated on db != nil like every other
@@ -674,6 +674,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			salesEntityClient,
 			membershipIngestSvc,
 			repository.NewOnboardingStepRepository(db),
+			projectEventPublisher,
 		))
 	}
 
@@ -718,6 +719,19 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// never registered, so a portal built against them fails loudly with a
 	// 404 rather than writing one system and not the other.
 	var projectMembershipHandler *handler.ProjectMembershipHandler
+	// internalMemberHandler serves the internal-project member routes. It needs
+	// only the database, so it is not behind the Salesforce-backed flag below.
+	var internalMemberHandler *handler.InternalMemberHandler
+	if db != nil {
+		internalMemberHandler = handler.NewInternalMemberHandler(service.NewInternalMemberService(service.MembershipWriteDeps{
+			Publisher:       projectEventPublisher,
+			Failures:        eventPublishFailureSvc,
+			Access:          accessSvc,
+			Admins:          repository.NewAccountAdminRepository(db),
+			UserCache:       userCacheInvalidator,
+			InternalMembers: repository.NewInternalMembershipRepository(repository.NewScoped(db)),
+		}))
+	}
 	// The deferred Salesforce write ledger (migration 0249). Written by the
 	// membership writes below, read by the contact lists further down for
 	// the "syncing to Salesforce" status; nil without a database.
@@ -744,6 +758,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			Admins:      repository.NewAccountAdminRepository(db),
 			UserCache:   userCacheInvalidator,
 			Partners:    repository.NewAccountPartnerRepository(db),
+
+			InternalMembers: repository.NewInternalMembershipRepository(repository.NewScoped(db)),
 		}
 		switch {
 		case cfg.HasSalesforceDeferredWrites():
@@ -1145,12 +1161,15 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// sr_category_routing_rule (migrations 000067-000071) back the service
 	// request catalog.
 	catalogRepo := repository.NewCatalogRepository(repository.NewScoped(db))
-	activeCatalogSvc := service.NewCatalogService(catalogRepo)
+	activeCatalogSvc := service.NewCatalogService(catalogRepo, accessSvc)
 	catalogHandler := handler.NewCatalogHandler(activeCatalogSvc)
 	// After the switch above: a service request raised from the catalog form
 	// takes its subject and description from its answers. activeCaseSvc is the
 	// same *caseService the case handler already holds, so this reaches it.
 	activeCaseSvc = service.WithServiceRequestCatalog(activeCaseSvc, activeCatalogSvc)
+	// A service request raised from a catalog item marked csm_only (migration
+	// 0311) is refused for anyone but WSO2 staff in the CSM portal.
+	activeCaseSvc = service.WithCSMOnlyCatalogItemCheck(activeCaseSvc, catalogRepo)
 
 	// Case auto-closure (reminders and automatic closure of Awaiting Info /
 	// Solution Proposed tickets). Needs the Postgres case tables. It acts as the
@@ -1168,6 +1187,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// has that turned on.
 	service.WithPendingVerificationQueue(autoclosureSvc, repository.NewPendingVerificationRepository(repository.NewScoped(db)))
 	autoclosureHandler := handler.NewAutoclosureHandler(autoclosureSvc)
+
+	// Log collection for a Component Log Request. The router has no fallback
+	// token: only a token GITHUB_REPO_TOKENS lists for LOG_COLLECTION_REPO may
+	// send its dispatches (Config.Validate checks there is one).
+	logCollectionTokens, tokErr := github.ParseRepoTokens(cfg.GithubRepoTokens)
+	if tokErr != nil {
+		log.Fatalf("invalid GitHub tokens: %v", tokErr)
+	}
+	logCollectionHandler := handler.NewLogCollectionHandler(service.NewLogCollectionService(
+		activeCaseSvc, accessSvc,
+		github.NewRouter(github.Config{BaseURL: cfg.GithubBaseURL}, "", logCollectionTokens),
+		cfg.LogCollectionRepo, cfg.CSMPortalBackendClientID))
 
 	// Case feedback (CSAT submissions) is read from work_item_feedback
 	// (migration 0102).
@@ -1692,6 +1723,22 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("DELETE /team-schedule/paging-contacts/{userId}", pagingChainHandler.DeletePagingPhone)
 		mux.HandleFunc("POST /team-schedule/paging-contacts/{userId}/test", pagingChainHandler.RequestTestCall)
 		mux.HandleFunc("PUT /team-schedule/paging-contacts/{userId}/test-result", pagingChainHandler.RecordTestResult)
+		// Stopping a running call alert by hand (migration 0325). The stop
+		// goes out on the main shared topic, which every paging engine of
+		// csm-notification-service reads.
+		callAlertStops := handler.NewCallAlertStopHandler(service.NewCallAlertStopService(
+			repository.NewPagingChainRepository(db), repository.NewCallAlertStopRepository(db), accessSvc, eventPublisher,
+			cfg.AuthAdminRoles))
+		mux.HandleFunc("GET /call-alert-stops/permission", callAlertStops.GetPermission)
+		mux.HandleFunc("POST /call-alert-stops", callAlertStops.Stop)
+		// The Call alerts tab (migration 0326): csm-notification-service
+		// reports every case and incident chain change; the people who may
+		// stop calls read them.
+		callAlertChains := handler.NewCallAlertChainHandler(service.NewCallAlertChainService(
+			repository.NewPagingChainRepository(db), repository.NewCallAlertChainRepository(db), accessSvc,
+			cfg.AuthAdminRoles))
+		mux.HandleFunc("PUT /call-alert-chains/{chainId}", serviceOnly(accessSvc, callAlertChains.Put))
+		mux.HandleFunc("GET /call-alert-chains", callAlertChains.List)
 	}
 	if smeGitIssueAlertHandler != nil {
 		// The Alert Settings SME tab. Internal staff read it; an SME rota
@@ -1865,6 +1912,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// The TZ3 people each month was generated with: the Month roster lists
 		// them under the night cover instead of under their team.
 		mux.HandleFunc("GET /team-schedule/rotas/{code}/night-crew", rotaGenerateHandler.GetRotaNightCrew)
+		// Switches the rota to Day/Night every day (as at a weekend) for a span, or back.
+		mux.HandleFunc("PUT /team-schedule/rotas/{code}/special-rotation", rotaGenerateHandler.SetRotaSpecialRotation)
 	}
 	if announcementRequestHandler != nil {
 		mux.HandleFunc("POST /announcement-requests", announcementRequestHandler.CreateAnnouncementRequest)
@@ -1960,6 +2009,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("PATCH /users/{id}", userHandler.UpdateUser)
 	mux.HandleFunc("GET /accounts/{id}", internalOnly(accessSvc, accountHandler.GetAccount))
 	mux.HandleFunc("POST /accounts/search", internalOnly(accessSvc, accountHandler.SearchAccounts))
+	mux.HandleFunc("POST /accounts", internalOnly(accessSvc, accountHandler.CreateAccount))
+	mux.HandleFunc("POST /accounts/{id}/projects", internalOnly(accessSvc, accountHandler.CreateAccountProject))
 	mux.HandleFunc("PATCH /accounts/{id}", internalOnly(accessSvc, accountHandler.PatchAccountTeams))
 	mux.HandleFunc("GET /accounts/{id}/health-detail", internalOnly(accessSvc, accountHandler.GetAccountHealthDetail))
 	if teamHandler != nil {
@@ -1994,6 +2045,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /projects/{id}/consumption", internalOnly(accessSvc, projectConsumptionHandler.UpdateProjectConsumption))
 	mux.HandleFunc("POST /projects/{id}/contacts/search", projectMemberOnly(accessSvc, projectContactHandler.SearchProjectContacts))
 	mux.HandleFunc("GET /projects/{id}/contacts/{contactId}", projectMemberOnly(accessSvc, projectContactHandler.GetProjectContact))
+	if internalMemberHandler != nil {
+		// Internal projects only; email in the body, never the URL.
+		mux.HandleFunc("POST /projects/{id}/internal-contacts", internalMemberHandler.AddInternalContact)
+		mux.HandleFunc("POST /projects/{id}/internal-contacts/remove", internalMemberHandler.RemoveInternalContact)
+	}
 	if projectMembershipHandler != nil {
 		// Beside the search and get above, in the same namespace. {email}
 		// keys a membership; {contactId} on the GET above is a user id, and
@@ -2068,6 +2124,10 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /cases/{id}/feedback", caseHandler.SubmitCaseFeedback)
 	mux.HandleFunc("POST /cases/{id}/tags", caseHandler.AddCaseTag)
 	mux.HandleFunc("DELETE /cases/{id}/tags/{tagId}", caseHandler.RemoveCaseTag)
+	// Internal callers through the CSM portal backend only: checked by
+	// LogCollectionService, as CaseSLARecalcService does for its route.
+	mux.HandleFunc("POST /cases/{id}/log-collection", logCollectionHandler.Start)
+	mux.HandleFunc("DELETE /cases/{id}/log-collection", logCollectionHandler.Purge)
 	mux.HandleFunc("POST /tags/search", caseHandler.SearchTags)
 	// Deprecated: the query-parameter form of tag search, kept for one release
 	// so callers can be rolled out independently of this service. Remove it
@@ -2365,6 +2425,22 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		auditLogMaintenanceHandler := handler.NewAuditLogMaintenanceHandler(
 			service.NewAuditLogMaintenanceService(repository.NewAuditLogRepository(repository.NewScoped(db)), cfg.AuditLogMonthsAhead, cfg.AuditLogRetentionMonths))
 		mux.HandleFunc("POST /audit-log/maintenance", serviceOnly(accessSvc, auditLogMaintenanceHandler.Run))
+
+		// The CSM portal's audit log screen (migrations 0318, 0320): read the log, and ask
+		// for changes to which tables are audited. The service accepts only csm-portal-backend acting for a
+		// signed-in internal person, after its own admin check.
+		auditLogAdminHandler := handler.NewAuditLogAdminHandler(service.NewAuditLogAdminService(
+			repository.NewAuditLogAdminRepository(repository.NewScoped(db)),
+			repository.NewCaseEscalationAccessRepository(db), accessSvc, cfg.CSMPortalBackendClientID))
+		mux.HandleFunc("POST /audit-log/search", auditLogAdminHandler.Search)
+		mux.HandleFunc("GET /audit-log/tables", auditLogAdminHandler.ListTables)
+		mux.HandleFunc("GET /audit-log/tables/{table}/columns", auditLogAdminHandler.ListColumns)
+		// What is audited changes only through a request that a second admin approves.
+		mux.HandleFunc("POST /audit-log/requests", auditLogAdminHandler.CreateRequest)
+		mux.HandleFunc("GET /audit-log/requests", auditLogAdminHandler.ListRequests)
+		mux.HandleFunc("POST /audit-log/requests/{id}/approve", auditLogAdminHandler.Approve)
+		mux.HandleFunc("POST /audit-log/requests/{id}/reject", auditLogAdminHandler.Reject)
+		mux.HandleFunc("POST /audit-log/requests/{id}/cancel", auditLogAdminHandler.Cancel)
 	}
 
 	// PLG Customer Success Portal. Every repository, service, handler and route

@@ -8,6 +8,11 @@
  */
 
 export const RANGE_OPTIONS = [
+  // One day is today's own UTC day so far, not a rolling 24 hours and not
+  // yesterday: `isoDaysAgo` counts back whole UTC days, and the dashboard is
+  // asked for a `from` date with no `to`, the same shape every other option
+  // sends, so the window ends at the moment of the request.
+  { label: "Today", days: 1 },
   { label: "Last 7 days", days: 7 },
   { label: "Last 14 days", days: 14 },
   { label: "Last 30 days", days: 30 },

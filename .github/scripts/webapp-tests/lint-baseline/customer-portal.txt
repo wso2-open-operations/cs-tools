@@ -1,0 +1,288 @@
+# Lint errors on main (eslint, severity error): <file> | <rule id> | <message>.
+# Line numbers are not part of the identity; rules that print a source frame are keyed by message plus the flagged line's text.
+# One line per occurrence. Regenerate from main when errors are fixed (a fixed entry is only reported, never failed).
+src/api/__tests__/useGetProjectCases.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/api/__tests__/useGetProjectCases.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/error-banner/__tests__/ErrorBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/error-banner/__tests__/ErrorBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/filter-panel/ActiveFilters.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/filter-panel/ActiveFilters.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/filter-panel/__tests__/ActiveFilters.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/filter-panel/__tests__/ActiveFilters.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/filter-panel/__tests__/ActiveFilters.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/filter-panel/__tests__/ActiveFilters.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/filter-panel/__tests__/ActiveFilters.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/ProjectSwitcher.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/components/header/ProjectSwitcher.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/components/header/__tests__/Actions.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Actions.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Brand.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Brand.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Brand.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Brand.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/Header.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/header/__tests__/ProjectSwitcher.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/notification-banner/GlobalNotificationBanner.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/components/notification-banner/__tests__/GlobalNotificationBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/rich-text-editor/ImageNode.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Move your component(s) to a separate file.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SideBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SubscriptionWidget.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SubscriptionWidget.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SubscriptionWidget.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/side-nav-bar/__tests__/SubscriptionWidget.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/stat-grid/__tests__/SupportStatGrid.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/success-banner/__tests__/SuccessBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/success-banner/__tests__/SuccessBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/tab-bar/__tests__/TabBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/tab-bar/__tests__/TabBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/tab-bar/__tests__/TabBar.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/components/tab-bar/__tests__/TabBar.test.tsx | @typescript-eslint/no-unused-vars | 'component' is defined but never used.
+src/components/tab-bar/__tests__/TabBar.test.tsx | @typescript-eslint/no-unused-vars | 'variant' is defined but never used.
+src/context/error-banner/ErrorBannerContext.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/context/error-banner/__tests__/ErrorBannerContext.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/context/error-banner/__tests__/ErrorBannerContext.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/context/error-page/ErrorPageContext.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/context/font-size/FontSizeContext.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/context/font-size/FontSizeContext.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/context/linear-loader/LoaderContext.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/context/linear-loader/__tests__/LoaderContext.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/context/success-banner/SuccessBannerContext.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/context/success-banner/SuccessBannerContext.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/context/success-banner/__tests__/SuccessBannerContext.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/context/success-banner/__tests__/SuccessBannerContext.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/api/useGetProjectCasesStats.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/api/useGetProjectChangeRequestsStats.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-unused-vars | '_h' is defined but never used.
+src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-unused-vars | '_sx' is defined but never used.
+src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTableHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTableHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTableHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTableHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/cases-table/__tests__/CasesTableHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ActiveCasesChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/CasesTrendChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ChartLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ChartLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ChartLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ChartLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ChartLegend.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ChartLegend.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/ChartLegend.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/dashboard/components/charts/__tests__/OutstandingIncidentsChart.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/operations/utils/serviceRequestValidation.ts | @typescript-eslint/no-unused-vars | '_contextValues' is defined but never used.
+src/features/project-details/components/deployments/AddDeploymentModal.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/project-details/components/deployments/AddDeploymentWizardModal.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/project-details/components/deployments/DeleteDeploymentModal.tsx | @typescript-eslint/no-unused-vars | '_event' is defined but never used.
+src/features/project-details/components/deployments/DeleteDeploymentModal.tsx | @typescript-eslint/no-unused-vars | '_reason' is defined but never used.
+src/features/project-details/components/deployments/ManageProductModal.tsx | react-hooks/preserve-manual-memoization | Compilation Skipped: Existing memoization could not be preserved React Compiler has skipped optimizing this component because the existing manual memoization could not be preserved. The inferred dependencies did not match the manually specified dependencies, which could cause the value to change more or less frequently than expected. The inferred dependency was `product`, but the source dependencies were [product?.id, deploymentId, patchProduct, onSuccess, onError]. Inferred less specific property than source.
+src/features/project-details/components/deployments/ManageProductModal.tsx | react-hooks/preserve-manual-memoization | Compilation Skipped: Existing memoization could not be preserved React Compiler has skipped optimizing this component because the existing manual memoization could not be preserved. The inferred dependencies did not match the manually specified dependencies, which could cause the value to change more or less frequently than expected. The inferred dependency was `product`, but the source dependencies were [product?.id, product?.cores, product?.tps, product?.description, deploymentId, cores, tps, description, patchProduct, onSuccess, onError, onClose]. Inferred less specific property than source.
+src/features/project-details/components/deployments/ManageProductModal.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/project-details/components/deployments/__tests__/AddDeploymentModal.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/deployments/__tests__/AddDeploymentModal.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactInfoCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactInfoCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactInfoCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactInfoCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactInfoCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactInfoCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactInfoCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactRow.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/contact-info/__tests__/ContactRow.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectDescription.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectDescription.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectHeader.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectInformationCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectInformationCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectInformationCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectInformationCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectInformationCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectInformationCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectInformationCard.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectMetadata.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectMetadata.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectMetadata.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectMetadata.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectMetadata.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectName.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectName.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/ProjectName.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/SubscriptionDetails.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/SubscriptionDetails.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/SubscriptionDetails.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/components/project-overview/project-information/__tests__/SubscriptionDetails.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-details/utils/__tests__/projectDetails.test.ts | @typescript-eslint/ban-ts-comment | Use "@ts-expect-error" instead of "@ts-ignore", as "@ts-ignore" will do nothing if the following line is error-free.
+src/features/project-details/utils/__tests__/projectDetails.test.ts | @typescript-eslint/ban-ts-comment | Use "@ts-expect-error" instead of "@ts-ignore", as "@ts-ignore" will do nothing if the following line is error-free.
+src/features/project-details/utils/__tests__/projectDetails.test.ts | @typescript-eslint/ban-ts-comment | Use "@ts-expect-error" instead of "@ts-ignore", as "@ts-ignore" will do nothing if the following line is error-free.
+src/features/project-details/utils/usageMetrics.ts | @typescript-eslint/no-unused-vars | '_isSmallScreen' is assigned a value but never used.
+src/features/project-hub/components/project-card/__tests__/ProjectCardActions.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-hub/components/project-card/__tests__/ProjectCardActions.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-hub/components/project-card/__tests__/ProjectCardActions.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-hub/components/project-card/__tests__/ProjectCardBadges.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-hub/components/project-card/__tests__/ProjectCardBadges.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/project-hub/components/project-card/__tests__/ProjectCardBadges.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/settings/components/EditUserModal.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/settings/components/RemoveUserModal.tsx | @typescript-eslint/no-unused-vars | '_event' is defined but never used.
+src/features/settings/components/RemoveUserModal.tsx | @typescript-eslint/no-unused-vars | '_reason' is defined but never used.
+src/features/settings/components/__tests__/SettingsRegistryTokens.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/settings/components/__tests__/SettingsRegistryTokens.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/settings/pages/SettingsPage.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/settings/pages/__tests__/SettingsPage.test.tsx | react-hooks/rules-of-hooks | React Hook "useGetProjectDetailsMock" is called in function "default" that is neither a React function component nor a custom React Hook function. React component names must start with an uppercase letter. React Hook names must start with the word "use".
+src/features/settings/pages/__tests__/SettingsPage.test.tsx | react-hooks/rules-of-hooks | React Hook "useGetUserDetailsMock" is called in function "default" that is neither a React function component nor a custom React Hook function. React component names must start with an uppercase letter. React Hook names must start with the word "use".
+src/features/support/api/__tests__/useGetProjectSupportStats.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/api/useGetProjectSupportStats.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/all-cases/__tests__/AllCasesStatCards.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/all-cases/__tests__/AllCasesStatCards.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/case-creation-layout/form-sections/case-details-section/__tests__/CaseDetailsSection.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/case-creation-layout/form-sections/conversation-summary-section/__tests__/ConversationSummary.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/case-creation-layout/form-sections/conversation-summary-section/__tests__/ConversationSummary.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/case-details/attachments-tab/__tests__/CaseDetailsAttachmentsPanel.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/case-details/attachments-tab/__tests__/CaseDetailsAttachmentsPanel.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/case-details/attachments-tab/__tests__/CaseDetailsAttachmentsPanel.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/case-details/calls-tab/CallsPanel.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/support/components/case-details/calls-tab/DeleteCallRequestModal.tsx | @typescript-eslint/no-unused-vars | '_event' is defined but never used.
+src/features/support/components/case-details/calls-tab/DeleteCallRequestModal.tsx | @typescript-eslint/no-unused-vars | '_reason' is defined but never used.
+src/features/support/components/case-details/calls-tab/DeleteCallRequestModal.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/support/components/case-details/header/CaseDetailsHeader.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/features/support/components/case-details/header/__tests__/CaseDetailsTabPanels.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/case-details/header/__tests__/CaseDetailsTabPanels.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-banner/__tests__/NoveraChatBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-banner/__tests__/NoveraChatBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-banner/__tests__/NoveraChatBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-banner/__tests__/NoveraChatBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-page/__tests__/EscalationBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-page/__tests__/EscalationBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-page/__tests__/EscalationBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-page/__tests__/EscalationBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/components/novera-ai-assistant/novera-chat-page/__tests__/EscalationBanner.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/support/pages/AllConversationsPage.tsx | react-hooks/preserve-manual-memoization | Compilation Skipped: Existing memoization could not be preserved React Compiler has skipped optimizing this component because the existing manual memoization could not be preserved. The inferred dependencies did not match the manually specified dependencies, which could cause the value to change more or less frequently than expected. The inferred dependency was `filterMetadata.conversationStates`, but the source dependencies were [statusFilter, filterMetadata?.conversationStates]. Inferred different dependency than source.
+src/features/support/pages/AllConversationsPage.tsx | react-hooks/preserve-manual-memoization | Compilation Skipped: Existing memoization could not be preserved React Compiler has skipped optimizing this component because the existing manual memoization could not be preserved. The inferred dependencies did not match the manually specified dependencies, which could cause the value to change more or less frequently than expected. The inferred dependency was `filterMetadata.conversationStates`, but the source dependencies were [statusFilter, filterMetadata?.conversationStates]. Inferred different dependency than source.
+src/features/support/utils/markdown.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/features/support/utils/markdown.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/features/support/utils/markdown.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/features/updates/components/HtmlOrText.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/features/updates/components/HtmlOrText.tsx | react-refresh/only-export-components | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/features/updates/components/stat-card-row/__tests__/StatCard.test.tsx | @typescript-eslint/no-unused-vars | 'value' is assigned a value but never used.
+src/features/updates/utils/__tests__/updates.test.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/features/usage-metrics/components/UsageOverviewPanel.tsx | react-hooks/refs | Error: Cannot access refs during render React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+src/hooks/__tests__/logger.test.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/__tests__/logger.test.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/__tests__/logger.test.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/__tests__/logger.test.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/hooks/logger.ts | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/AppLayout.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/layouts/AppLayout.tsx | react-hooks/set-state-in-effect | Error: Calling setState synchronously within an effect can trigger cascading renders Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following: * Update external systems with the latest state from React. * Subscribe for updates from some external system, calling setState in a callback function when external state changes. Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
+src/layouts/__tests__/AppLayout.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.

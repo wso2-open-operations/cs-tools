@@ -59,22 +59,16 @@ type UserHandler struct {
 	// that day: off means GetMe behaves exactly as it always has, because
 	// the block guarded by it is never entered.
 	firstAccessEnabled bool
-	// internalWriteGroups is AUTH_INTERNAL_WRITE_GROUPS -- the JWT "groups"
-	// claim values that let an INTERNAL-type caller see write-path UI. See
-	// GetMe's own isReadOnly computation and
-	// middleware.CachedRoleResolver.IsInternalWriteBlocked, which enforces
-	// the same rule server-side on every write route.
-	internalWriteGroups []string
-	// writable backs GetMe's writableProjectIds; nil leaves it unset.
-	writable writableProjectsProvider
 	// contacts backs GetMe's contactProjectIds; nil leaves it unset.
 	contacts contactProjectsProvider
 }
 
 // contactProjectsProvider lists the projects the caller is a registered
-// contact of. middleware.CachedRoleResolver implements it.
+// contact of, and whether the caller is an internal user outside the staff groups.
+// middleware.CachedRoleResolver implements it.
 type contactProjectsProvider interface {
 	ContactProjectIDs(ctx context.Context) ([]string, error)
+	IsInternalNonStaff(ctx context.Context) (bool, error)
 }
 
 // WithContactProjects wires the provider behind GetMe's contactProjectIds.
@@ -84,25 +78,11 @@ func (h *UserHandler) WithContactProjects(p contactProjectsProvider) *UserHandle
 	return h
 }
 
-// writableProjectsProvider is the part of middleware.CachedRoleResolver that
-// lists the projects a read-only internal user may still write in.
-type writableProjectsProvider interface {
-	WritableProjects(ctx context.Context) ([]middleware.WritableProject, error)
-}
-
-// WithWritableProjects wires the provider behind GetMe's writableProjectIds.
-// Returns h for chaining.
-func (h *UserHandler) WithWritableProjects(p writableProjectsProvider) *UserHandler {
-	h.writable = p
-	return h
-}
-
 // NewUserHandler creates a UserHandler backed by the given entity and SCIM
 // clients. firstAccessEnabled turns on the post-sign-in onboarding call; see
-// UserHandler.firstAccessEnabled. internalWriteGroups backs the isReadOnly
-// field GetMe reports; see UserHandler.internalWriteGroups.
-func NewUserHandler(entity entityUserClient, scim scimUserClient, firstAccessEnabled bool, internalWriteGroups []string) *UserHandler {
-	return &UserHandler{entity: entity, scim: scim, firstAccessEnabled: firstAccessEnabled, internalWriteGroups: internalWriteGroups}
+// UserHandler.firstAccessEnabled.
+func NewUserHandler(entity entityUserClient, scim scimUserClient, firstAccessEnabled bool) *UserHandler {
+	return &UserHandler{entity: entity, scim: scim, firstAccessEnabled: firstAccessEnabled}
 }
 
 // firstAccessTimeout bounds the background onboarding call. It runs after the
@@ -160,18 +140,6 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := dto.MapUserMe(result)
-	resp.IsReadOnly = h.isReadOnly(result.UserType, user.Groups)
-	if resp.IsReadOnly && h.writable != nil {
-		projects, werr := h.writable.WritableProjects(r.Context())
-		if werr != nil {
-			// Best effort: without the list the user is simply read-only
-			// everywhere, which is the safe answer.
-			slog.ErrorContext(r.Context(), "could not resolve writable projects", "userID", user.UserID, "err", summarizeErr(werr))
-		}
-		for _, p := range projects {
-			resp.WritableProjectIDs = append(resp.WritableProjectIDs, p.ID)
-		}
-	}
 
 	// The frontend lets staff close cases only in projects they are a contact of.
 	if result.UserType == entity.UserTypeInternal && h.contacts != nil {
@@ -183,6 +151,12 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
 		}
 		resp.ContactProjectIDs = ids
+		nonStaff, nerr := h.contacts.IsInternalNonStaff(r.Context())
+		if nerr != nil {
+			// Best effort: without the answer the "All projects" tab stays hidden.
+			slog.ErrorContext(r.Context(), "could not tell whether the caller is internal non-staff", "userID", user.UserID, "err", summarizeErr(nerr))
+		}
+		resp.CanViewAllProjects = nerr == nil && !nonStaff
 	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup
@@ -199,28 +173,6 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSONValue(w, http.StatusOK, resp)
-}
-
-// isReadOnly reports the GetMe response's isReadOnly field: true only when
-// userType is entity-service's INTERNAL classification and tokenGroups (the
-// caller's own JWT "groups" claim) holds none of h.internalWriteGroups.
-// Matches middleware.CachedRoleResolver.IsInternalWriteBlocked exactly --
-// this is the same rule computed a second time here only because GetMe
-// already has the entity-service response in hand and this endpoint isn't
-// itself gated by that middleware (any authenticated caller may read their
-// own profile).
-func (h *UserHandler) isReadOnly(userType string, tokenGroups []string) bool {
-	if len(h.internalWriteGroups) == 0 || userType != entity.UserTypeInternal {
-		return false
-	}
-	for _, want := range h.internalWriteGroups {
-		for _, got := range tokenGroups {
-			if got == want {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // completeFirstAccess runs the onboarding call described in GetMe. It never

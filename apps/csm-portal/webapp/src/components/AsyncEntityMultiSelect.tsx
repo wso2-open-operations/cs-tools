@@ -24,6 +24,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { useMemo, useState, type HTMLAttributes, type JSX } from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
+import { useListboxLoadMore, type LoadMoreState } from "@components/listboxLoadMore";
 
 interface AsyncEntityMultiSelectOption {
   id: string;
@@ -45,12 +46,13 @@ export interface AsyncEntityMultiSelectProps<T> {
   disabled?: boolean;
   helperText?: string;
   /** Same shape as `AsyncEntitySelect`'s `useSearch` — see its doc comment for
-   * the stable-reference requirement (rules of hooks). */
+   * the stable-reference requirement (rules of hooks). A hook that also returns
+   * `fetchNextPage` has its next page loaded as the list is scrolled to its end. */
   useSearch: (query: string, enabled: boolean, extra?: string) => {
     data: T[] | undefined;
     isFetching: boolean;
     isError: boolean;
-  };
+  } & LoadMoreState;
   getId: (item: T) => string;
   getLabel: (item: T) => string;
   /** Labels for `values` that didn't come from a search this component ran
@@ -96,7 +98,7 @@ export default function AsyncEntityMultiSelect<T>({
   const debounced = useDebouncedValue(searchTerm, 300);
   const query = debounced.trim();
 
-  const { data, isFetching, isError } = useSearch(query, open);
+  const { data, isFetching, isError, hasNextPage, isFetchingNextPage, fetchNextPage } = useSearch(query, open);
   const items = useMemo(() => data ?? [], [data]);
 
   const [labelById, setLabelById] = useState<Record<string, string>>(() => knownLabels ?? {});
@@ -123,6 +125,8 @@ export default function AsyncEntityMultiSelect<T>({
     return [...missing, ...results];
   }, [items, selectedOptions, getId, getLabel]);
 
+  const listboxProps = useListboxLoadMore({ hasNextPage, isFetchingNextPage, fetchNextPage }, options.length, query);
+
   return (
     <Autocomplete<AsyncEntityMultiSelectOption, true>
       multiple
@@ -142,6 +146,7 @@ export default function AsyncEntityMultiSelect<T>({
       filterOptions={(opts) => opts}
       getOptionLabel={(opt) => opt.label}
       isOptionEqualToValue={(opt, val) => opt.id === val.id}
+      slotProps={{ listbox: listboxProps }}
       renderOption={(props, option, { selected }) => {
         const { key, ...liProps } = props as HTMLAttributes<HTMLLIElement> & { key: string };
         return (

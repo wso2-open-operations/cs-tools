@@ -25,6 +25,7 @@ import { ApiError } from "@utils/ApiError";
 import { CORRELATION_ID_HEADER, newCorrelationId } from "@utils/correlationId";
 import { useLogger } from "@hooks/useLogger";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
+import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import type {
   SearchProjectsResponse,
@@ -57,6 +58,7 @@ export default function useInfiniteProjects({
   const authFetch = useAuthApiClient();
   // /users/me completes a first sign-in's registration, so projects load after it.
   const { isSuccess: isUserLoaded } = useGetUserDetails();
+  const { scope } = useProjectsView();
 
   const normalizedSearchQuery = searchQuery?.trim() || undefined;
 
@@ -66,6 +68,7 @@ export default function useInfiniteProjects({
       "infinite",
       normalizedSearchQuery,
       pageSize,
+      scope,
     ],
     enabled: enabled && isSignedIn && !isAuthLoading && isUserLoaded,
     queryFn: async ({ pageParam = 0 }): Promise<SearchProjectsResponse> => {
@@ -85,8 +88,11 @@ export default function useInfiniteProjects({
           pagination: { offset: pageParam as number, limit: pageSize },
         };
 
-        if (normalizedSearchQuery) {
-          body.filters = { searchQuery: normalizedSearchQuery };
+        if (normalizedSearchQuery || scope) {
+          body.filters = {
+            ...(normalizedSearchQuery ? { searchQuery: normalizedSearchQuery } : {}),
+            ...(scope ? { scope } : {}),
+          };
         }
 
         const correlationId = newCorrelationId();

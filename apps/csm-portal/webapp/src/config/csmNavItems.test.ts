@@ -107,6 +107,8 @@ describe("product catalogue in Settings", () => {
       "admin.dashboards",
       "admin.banners",
       "admin.sla-engine",
+      "admin.audit-log",
+      "admin.internal-accounts",
       "admin.product-catalog",
     ]);
   });

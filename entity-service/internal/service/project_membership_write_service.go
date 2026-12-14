@@ -22,10 +22,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -103,10 +105,20 @@ type MembershipWriteDeps struct {
 	// deferral time so the command can carry the accounts an existing
 	// contact may be adopted from. Required when the two above are set.
 	Partners repository.AccountPartnerRepository
+	// InternalMembers adds people to projects with no Salesforce record. Nil
+	// refuses every invitation to such a project.
+	InternalMembers repository.InternalMembershipRepository
 }
 
 type projectMembershipWriteService struct {
 	deps MembershipWriteDeps
+}
+
+// NewInternalMemberService constructs the service behind the internal-member
+// routes. It needs no Salesforce connection and no feature flag: it only
+// touches projects whose account is internal, and refuses every other.
+func NewInternalMemberService(deps MembershipWriteDeps) InternalMemberService {
+	return &projectMembershipWriteService{deps: deps}
 }
 
 // NewProjectMembershipWriteService constructs a ProjectMembershipWriteService.
@@ -176,10 +188,10 @@ const (
 // table or the column would only leak how the system is put together. The
 // real cause is logged with the ids (see requireSalesforceLinks).
 var membershipNotLinkedMessages = map[string]string{
-	membershipOpInvite:      "This contact can't be added to the project right now. Please contact WSO2 support.",
-	membershipOpUpdateRoles: "This contact can't be updated right now. Please contact WSO2 support.",
-	membershipOpDeactivate:  "This contact can't be removed right now. Please contact WSO2 support.",
-	membershipOpResend:      "This invitation can't be re-sent right now. Please contact WSO2 support.",
+	membershipOpInvite:      "This contact can't be added to the project right now. Please contact Choreo Labs support.",
+	membershipOpUpdateRoles: "This contact can't be updated right now. Please contact Choreo Labs support.",
+	membershipOpDeactivate:  "This contact can't be removed right now. Please contact Choreo Labs support.",
+	membershipOpResend:      "This invitation can't be re-sent right now. Please contact Choreo Labs support.",
 }
 
 // membershipNotLinkedError logs why a membership write was refused for a
@@ -258,6 +270,16 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	roles, err := canonicalSalesforceRoles(req.Roles)
 	if err != nil {
 		return domain.ProjectMembership{}, err
+	}
+	internal, err := s.isInternalProject(ctx, projectID)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if internal {
+		if req.IsCsIntegrationUser {
+			return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
+		}
+		return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
 	}
 	if len(roles) == 0 && !req.IsCsIntegrationUser {
 		// Cheap early reject, before any Salesforce call: a roleless invite
@@ -415,9 +437,188 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	// that publishes. The Salesforce echo that follows finds the row already
 	// there and stays silent (see the ingest's echo suppression), which is
 	// what keeps one invitation to one email.
-	s.publishInvited(ctx, membership, written, false)
+	s.publishInvited(ctx, membership, written, false, false)
 	return membership, nil
 }
+
+// isInternalProject reports whether the project has no Salesforce record.
+func (s *projectMembershipWriteService) isInternalProject(ctx context.Context, projectID string) (bool, error) {
+	if s.deps.InternalMembers == nil {
+		return false, nil
+	}
+	return s.deps.InternalMembers.IsInternalProject(ctx, projectID)
+}
+
+// internalActor is who an internal-project write is recorded as.
+func internalActor(ctx context.Context) string {
+	if id := auth.IdentityFromContext(ctx); id.UserEmail != "" {
+		return id.UserEmail
+	}
+	return domain.PortalMembershipWriteActor
+}
+
+// inviteInternalUser invites someone to a project with no Salesforce record.
+// Only an address in an allowed domain is accepted. The invitation is stored
+// in this database alone and mailed through the usual project_contact.invited
+// event, keyed by the membership's own id since there is no Salesforce one.
+func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, projectID, email, firstName, lastName string, roles []string) (domain.ProjectMembership, error) {
+	if len(roles) == 0 {
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "roles must contain at least one role"}
+	}
+	allowed, err := s.deps.InternalMembers.AllowedInvitationDomains(ctx)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if !emailInDomains(email, allowed) {
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: msgInternalDomainNotAllowed}
+	}
+	groups, _ := mapProjectGroups(roles)
+	added, err := s.deps.InternalMembers.InviteInternalMember(ctx, domain.InternalInvite{
+		ProjectID: projectID, Email: email, FirstName: strings.TrimSpace(firstName), LastName: strings.TrimSpace(lastName),
+		Groups: groups, Actor: internalActor(ctx),
+	})
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	invalidateUser(ctx, s.deps.UserCache, added.UserID, email)
+	membership := domain.ProjectMembership{
+		ProjectID:        added.ProjectID,
+		ProjectContactID: added.ProjectContactID,
+		MembershipSfID:   domain.InternalMembershipKey(added.ProjectContactID),
+		UserID:           added.UserID,
+		Email:            email,
+		State:            added.State,
+		Roles:            roles,
+	}
+	s.publishInvited(ctx, membership, salesforceWriteRecord{
+		GivenName: strings.TrimSpace(firstName), FamilyName: strings.TrimSpace(lastName),
+		ProjectName: added.ProjectName, ProjectKey: added.ProjectKey, LastModifiedOn: time.Now(),
+	}, false, true)
+	return membership, nil
+}
+
+// deactivateInternalMember deactivates a contact of a project with no
+// Salesforce record, in this database alone.
+func (s *projectMembershipWriteService) deactivateInternalMember(ctx context.Context, projectID, email string) error {
+	changed, err := s.deps.InternalMembers.DeactivateInternalMember(ctx, projectID, email, internalActor(ctx))
+	if err != nil {
+		return err
+	}
+	invalidateUser(ctx, s.deps.UserCache, changed.UserID, email)
+	return nil
+}
+
+// msgNotInternalProject is the refusal when an internal-only call names a
+// project that has a Salesforce record.
+const msgNotInternalProject = "this project is not an internal project"
+
+// AddInternalMember implements InternalMemberService.
+func (s *projectMembershipWriteService) AddInternalMember(ctx context.Context, projectID string, req domain.CreateProjectMembershipRequest) (domain.ProjectMembership, error) {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	email, err := normalizeMembershipEmail(req.Email)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	roles, err := canonicalSalesforceRoles(req.Roles)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if err := s.requireInternalProject(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if req.IsCsIntegrationUser {
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
+	}
+	return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
+}
+
+// RemoveInternalMember implements InternalMemberService.
+func (s *projectMembershipWriteService) RemoveInternalMember(ctx context.Context, projectID, email string) error {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return err
+	}
+	normalized, err := normalizeMembershipEmail(email)
+	if err != nil {
+		return err
+	}
+	if err := s.requireInternalProject(ctx, projectID); err != nil {
+		return err
+	}
+	return s.deactivateInternalMember(ctx, projectID, normalized)
+}
+
+// requireInternalProject refuses a project that has a Salesforce record.
+func (s *projectMembershipWriteService) requireInternalProject(ctx context.Context, projectID string) error {
+	internal, err := s.isInternalProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if !internal {
+		return &apierror.ValidationError{Msg: msgNotInternalProject}
+	}
+	return nil
+}
+
+// updateInternalRoles changes the roles of a contact of a project with no
+// Salesforce record, in this database alone.
+func (s *projectMembershipWriteService) updateInternalRoles(ctx context.Context, projectID, email string, roles []string) (domain.ProjectMembership, error) {
+	groups, _ := mapProjectGroups(roles)
+	changed, err := s.deps.InternalMembers.SetInternalMemberGroups(ctx, projectID, email, groups, internalActor(ctx))
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	invalidateUser(ctx, s.deps.UserCache, changed.UserID, email)
+	return domain.ProjectMembership{
+		ProjectID:        changed.ProjectID,
+		ProjectContactID: changed.ProjectContactID,
+		MembershipSfID:   domain.InternalMembershipKey(changed.ProjectContactID),
+		UserID:           changed.UserID,
+		Email:            email,
+		State:            changed.State,
+		Roles:            roles,
+	}, nil
+}
+
+// validateInternalInvitation is the dry run of inviteInternalUser: the same
+// domain and existing-contact rules, with nothing written.
+func (s *projectMembershipWriteService) validateInternalInvitation(ctx context.Context, projectID, email string) (domain.ProjectMembershipValidation, error) {
+	allowed, err := s.deps.InternalMembers.AllowedInvitationDomains(ctx)
+	if err != nil {
+		return domain.ProjectMembershipValidation{}, err
+	}
+	if !emailInDomains(email, allowed) {
+		return refusedInvitation(&apierror.ValidationError{Msg: msgInternalDomainNotAllowed})
+	}
+	var result domain.ProjectMembershipValidation
+	existing, err := s.deps.Memberships.GetMembershipByEmail(ctx, projectID, email)
+	var notFound *apierror.NotFoundError
+	switch {
+	case errors.As(err, &notFound):
+	case err != nil:
+		return domain.ProjectMembershipValidation{}, err
+	case !strings.EqualFold(existing.State, domain.MembershipStateDeactivated):
+		return refusedInvitation(&apierror.ConflictError{Msg: msgAlreadyProjectContact})
+	default:
+		result.ExistingMembershipState = existing.State
+	}
+	result.Valid = true
+	return result, nil
+}
+
+// emailInDomains reports whether the address belongs to one of the domains.
+func emailInDomains(email string, domains []string) bool {
+	at := strings.LastIndex(email, "@")
+	if at < 0 {
+		return false
+	}
+	return slices.Contains(domains, strings.ToLower(email[at+1:]))
+}
+
+// msgInternalDomainNotAllowed is the refusal for an address outside the
+// domains an internal project may invite.
+const msgInternalDomainNotAllowed = "this email domain cannot be invited to an internal project"
 
 // msgAlreadyProjectContact is the refusal for inviting somebody who is
 // already an active contact on the project.
@@ -447,6 +648,12 @@ func (s *projectMembershipWriteService) ValidateInvitation(ctx context.Context, 
 	email, err := normalizeMembershipEmail(req.Email)
 	if err != nil {
 		return domain.ProjectMembershipValidation{}, err
+	}
+
+	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
+		return domain.ProjectMembershipValidation{}, err
+	} else if internal {
+		return s.validateInternalInvitation(ctx, projectID, email)
 	}
 
 	wc, err := s.deps.Memberships.ResolveWriteContext(ctx, projectID, email)
@@ -556,6 +763,11 @@ func (s *projectMembershipWriteService) UpdateRoles(ctx context.Context, project
 	if err != nil {
 		return domain.ProjectMembership{}, err
 	}
+	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	} else if internal {
+		return s.updateInternalRoles(ctx, projectID, normalized, roles)
+	}
 
 	var written salesforceWriteRecord
 	res, err := s.deps.Memberships.UpsertWithin(ctx, projectID, normalized, func(ctx context.Context, wc repository.MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
@@ -609,6 +821,11 @@ func (s *projectMembershipWriteService) Deactivate(ctx context.Context, projectI
 	normalized, err := normalizeMembershipEmail(email)
 	if err != nil {
 		return err
+	}
+	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
+		return err
+	} else if internal {
+		return s.deactivateInternalMember(ctx, projectID, normalized)
 	}
 
 	var written salesforceWriteRecord
@@ -697,26 +914,37 @@ func (s *projectMembershipWriteService) ResendInvitation(ctx context.Context, pr
 		!strings.EqualFold(row.State, domain.MembershipStateReInvited) {
 		return &apierror.ConflictError{Msg: "only a contact in state INVITED or RE-INVITED can have their invitation re-sent"}
 	}
-	// A deferred invitation has nothing to re-send yet: no invitation went
-	// out, and none will until its Salesforce write lands.
-	if err := s.refuseUnsynced(ctx, membershipOpResend, &row); err != nil {
+	// A project with no Salesforce record has no Salesforce ids; its
+	// membership is keyed by its own id, as at invitation.
+	membershipID := row.MembershipSfID
+	internal, err := s.isInternalProject(ctx, projectID)
+	if err != nil {
 		return err
 	}
-	// The membership id keys the event and the cooldown, and the contact id
-	// is what csm-notification-service provisions the identity against: a
-	// resend without either would queue an e-mail nobody can act on.
-	var missing []string
-	if strings.TrimSpace(row.MembershipSfID) == "" {
-		missing = append(missing, "project_contact.sf_id")
+	if internal {
+		membershipID = domain.InternalMembershipKey(row.ProjectContactID)
+	} else {
+		// A deferred invitation has nothing to re-send yet: no invitation went
+		// out, and none will until its Salesforce write lands.
+		if err := s.refuseUnsynced(ctx, membershipOpResend, &row); err != nil {
+			return err
+		}
+		// The membership id keys the event and the cooldown, and the contact id
+		// is what csm-notification-service provisions the identity against: a
+		// resend without either would queue an e-mail nobody can act on.
+		var missing []string
+		if strings.TrimSpace(row.MembershipSfID) == "" {
+			missing = append(missing, "project_contact.sf_id")
+		}
+		if strings.TrimSpace(row.ContactSfID) == "" {
+			missing = append(missing, "account_contact.sf_id")
+		}
+		if len(missing) > 0 {
+			return membershipNotLinkedError(ctx, membershipOpResend, projectID, missing,
+				"projectContactId", row.ProjectContactID, "membershipSfId", row.MembershipSfID, "contactSfId", row.ContactSfID)
+		}
 	}
-	if strings.TrimSpace(row.ContactSfID) == "" {
-		missing = append(missing, "account_contact.sf_id")
-	}
-	if len(missing) > 0 {
-		return membershipNotLinkedError(ctx, membershipOpResend, projectID, missing,
-			"projectContactId", row.ProjectContactID, "membershipSfId", row.MembershipSfID, "contactSfId", row.ContactSfID)
-	}
-	if err := s.enforceResendCooldown(ctx, row.MembershipSfID); err != nil {
+	if err := s.enforceResendCooldown(ctx, membershipID); err != nil {
 		return err
 	}
 	if s.deps.Publisher == nil {
@@ -727,7 +955,7 @@ func (s *projectMembershipWriteService) ResendInvitation(ctx context.Context, pr
 	}
 
 	payload, err := json.Marshal(events.ProjectContactInvitedPayload{
-		MembershipSfID:    row.MembershipSfID,
+		MembershipSfID:    membershipID,
 		ContactSfID:       row.ContactSfID,
 		Email:             row.Email,
 		GivenName:         row.FirstName,
@@ -744,8 +972,8 @@ func (s *projectMembershipWriteService) ResendInvitation(ctx context.Context, pr
 	}
 	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishInvitedTimeout)
 	defer cancel()
-	if err := s.deps.Publisher.Publish(pubCtx, events.TypeProjectContactInvited, row.MembershipSfID, payload); err != nil {
-		slog.ErrorContext(ctx, "membership write: re-publish project_contact.invited", "membershipSfId", row.MembershipSfID, "err", err)
+	if err := s.deps.Publisher.Publish(pubCtx, events.TypeProjectContactInvited, membershipID, payload); err != nil {
+		slog.ErrorContext(ctx, "membership write: re-publish project_contact.invited", "membershipSfId", membershipID, "err", err)
 		return &apierror.ServiceUnavailableError{Msg: "the invitation could not be queued; please try again"}
 	}
 	return nil
@@ -1100,10 +1328,11 @@ func membershipStep(in domain.SalesforceMembershipUpsert, rec salesforceWriteRec
 }
 
 // publishInvited emits project_contact.invited for a membership this service
-// just invited or re-invited. Failures are logged, never returned: both
+// just invited or re-invited. internalMember is true for a contact of an internal
+// account's project. Failures are logged, never returned: both
 // systems have already been written, and EventPublisherService records the
 // failure durably.
-func (s *projectMembershipWriteService) publishInvited(ctx context.Context, m domain.ProjectMembership, rec salesforceWriteRecord, resend bool) {
+func (s *projectMembershipWriteService) publishInvited(ctx context.Context, m domain.ProjectMembership, rec salesforceWriteRecord, resend, internalMember bool) {
 	if s.deps.Publisher == nil {
 		return
 	}
@@ -1129,7 +1358,12 @@ func (s *projectMembershipWriteService) publishInvited(ctx context.Context, m do
 		// without it a portal re-invitation of a contact who was invited
 		// once before is indistinguishable from a duplicate and is dropped.
 		EventModifiedOn: rec.LastModifiedOn.UTC().Format(time.RFC3339Nano),
+		ProjectID:       m.ProjectID,
 		Resend:          resend,
+		// Set by the one caller that adds a contact to a project whose account is
+		// internal (account.is_internal); the consumer then skips identity
+		// provisioning and links to the project.
+		IsInternalMember: internalMember,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "membership write: encode project_contact.invited payload", "membershipSfId", m.MembershipSfID, "err", err)

@@ -263,6 +263,12 @@ type IncidentLifecycleUpdate struct {
 	WorkNotes          *string
 	AdditionalComments *string
 
+	// CloseOutages are the incident's open outages the caller chose to close
+	// with this change. Read only when the state moves to RESOLVED, CLOSED or
+	// CANCELED: every open outage of the incident must then be listed (or the
+	// update is refused), and the listed ones are closed in the same transaction.
+	CloseOutages []IncidentOutageEnd
+
 	// The record's own fields, the rest of what the portal's edit dialog
 	// sends -- the same set ServiceNow's incident update accepts. Enum fields
 	// carry their Postgres label. Nil leaves the column unchanged, as on the
@@ -295,6 +301,13 @@ type IncidentLifecycleUpdate struct {
 	// Impact or Urgency is set, priority is recomputed from the new value and
 	// the one already on record, as ServiceNow's lookup does on every save.
 	PriorityFor func(impact, urgency string) string
+}
+
+// IncidentOutageEnd is one outage to close with an incident's state change. End
+// nil means now (the moment the transaction runs).
+type IncidentOutageEnd struct {
+	OutageID string
+	End      *time.Time
 }
 
 type incidentRepo struct {
@@ -402,6 +415,12 @@ func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, se
 	if len(serviceIDs) > 0 {
 		add("inc.service_id = ANY($%d::uuid[])", serviceIDs)
 	}
+	if len(f.ProductNames) > 0 {
+		// An incident has no product of its own: it belongs to a service, and the
+		// Product filter lists service names. The service table is small, so
+		// matching by name here is cheap.
+		add("inc.service_id IN (SELECT s.id FROM service s WHERE LOWER(BTRIM(s.name)) = ANY($%d::text[]))", f.ProductNames)
+	}
 	if len(assignedUserIDs) > 0 {
 		add("wi.assigned_to_id = ANY($%d::uuid[])", assignedUserIDs)
 	}
@@ -473,11 +492,11 @@ func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, se
 		}
 		where += " AND (" + strings.Join(branches, " OR ") + ")"
 	}
-	// productName has no confirmed product-to-incident mapping -- deliberately
-	// not applied here. businessServiceId IS applied above, mapped to
-	// inc.service_id -- "business service" is ServiceNow's own name for
-	// what this schema calls "service" (service_offering.parent_id in
-	// service_offering_repo.go already makes the same identification).
+	// businessServiceId is applied above, mapped to inc.service_id --
+	// "business service" is ServiceNow's own name for what this schema calls
+	// "service" (service_offering.parent_id in service_offering_repo.go already
+	// makes the same identification). productName is applied there too, by the
+	// service's name.
 
 	return where, args
 }
@@ -490,12 +509,15 @@ const incidentSelectColumns = `
 	parent_inc.id, parent_inc_wi.number,
 	ae.id, COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')),
 	wi.created_on, wi.created_by, wi.updated_on, wi.updated_by,
-	sag.id, sag.name`
+	sag.id, sag.name,
+	ssv.id, ssv.name`
 
 // incidentSearchGroupJoin resolves the assignment group the search list shows
-// (its own alias: GetIncidentByID joins "group" as ag after incidentFromJoins).
+// (its own alias: GetIncidentByID joins "group" as ag after incidentFromJoins),
+// and the service beside it. Both are LEFT JOINs: an incident can have neither.
 const incidentSearchGroupJoin = `
-	LEFT JOIN "group" sag ON sag.id = wi.assignment_group_id`
+	LEFT JOIN "group" sag ON sag.id = wi.assignment_group_id
+	LEFT JOIN service ssv ON ssv.id = inc.service_id`
 
 func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchIncidentView, error) {
 	var (
@@ -509,6 +531,7 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 		createdOn, updatedOn         time.Time
 		createdBy, updatedBy         string
 		agID, agName                 *string
+		svcID, svcName               *string
 	)
 	if err := row.Scan(
 		&id, &number, &subject, &openedOn,
@@ -519,6 +542,7 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 		&aeID, &aeName,
 		&createdOn, &createdBy, &updatedOn, &updatedBy,
 		&agID, &agName,
+		&svcID, &svcName,
 	); err != nil {
 		return domain.SearchIncidentView{}, err
 	}
@@ -546,6 +570,9 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 	}
 	if agID != nil {
 		v.AssignmentGroup = &domain.EntityRef{ID: *agID, Name: stringOrEmpty(agName)}
+	}
+	if svcID != nil {
+		v.Service = &domain.EntityRef{ID: *svcID, Name: stringOrEmpty(svcName)}
 	}
 	return v, nil
 }
@@ -1561,6 +1588,19 @@ func (r *incidentRepo) updateIncidentLifecycleTx(ctx context.Context, tx pgx.Tx,
 		}
 	}
 
+	if len(u.CloseOutages) > 0 && !(u.State != nil && incidentStateEnds(*u.State)) {
+		return &apierror.ValidationError{Msg: "closeOutages applies only when moving an incident to resolved, closed or cancelled"}
+	}
+	// A re-send of the state the incident is already in is not checked (an
+	// outage left open by an older version stays editable), but a list of
+	// outages to close is a request, not a re-send: it is acted on, never
+	// reported as saved and ignored.
+	if u.State != nil && incidentStateEnds(*u.State) && (*u.State != currentState || len(u.CloseOutages) > 0) {
+		if err := closeOutagesBeforeEnding(ctx, tx, id, *u.State, u.CloseOutages, actorEmail); err != nil {
+			return err
+		}
+	}
+
 	wiSets := []string{"updated_on = NOW()", "updated_by = $1"}
 	wiArgs := []any{actorEmail}
 	addWI := func(assignment string, val *string) {
@@ -1638,6 +1678,124 @@ func (r *incidentRepo) updateIncidentLifecycleTx(ctx context.Context, tx pgx.Tx,
 	// After the incident's own write, as ServiceNow's cascade is an after rule.
 	if u.State != nil && *u.State != currentState {
 		return cascadeIncidentTaskClosure(ctx, tx, id, number, *u.State, actorEmail)
+	}
+	return nil
+}
+
+// incidentStateEnds reports whether an incident in this state is over: no
+// outage may stay open under it. RESOLVED is included although the incident can
+// come back to IN_PROGRESS, because while it is resolved nobody is working it.
+func incidentStateEnds(state string) bool {
+	return state == "RESOLVED" || state == "CLOSED" || state == "CANCELED"
+}
+
+// incidentEndVerb is the word the refusal uses for the state being entered.
+func incidentEndVerb(state string) string {
+	switch state {
+	case "CLOSED":
+		return "closing"
+	case "CANCELED":
+		return "cancelling"
+	default:
+		return "resolving"
+	}
+}
+
+// closeOutagesBeforeEnding enforces "an open outage only ever exists under an
+// open incident" at the one place an incident's state is written. It runs
+// inside the incident's transaction, after the incident row is locked FOR
+// UPDATE, so it is serialized against an outage being created or reopened under
+// the same incident (outage writes lock the incident row first too, in
+// pinIncidentOpen, so the two paths never take the locks in opposite order).
+//
+// Every open outage of the incident must be named in closing, or the update is
+// refused with a 409 that names them. The named ones are closed here, each at
+// its own end time (now when none is given), with the duration set as an
+// outage's own update would. An id that is not an outage of this incident is a
+// 400; one that is already closed is skipped, so a dialog that went stale
+// because someone closed the outage meanwhile still saves.
+func closeOutagesBeforeEnding(ctx context.Context, tx pgx.Tx, incidentID, state string, closing []IncidentOutageEnd, actorEmail string) error {
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, COALESCE(number, id::text), start_on, end_on IS NULL
+		FROM outage
+		WHERE work_item_id = $1::uuid
+		ORDER BY number, id
+		FOR UPDATE`, incidentID)
+	if err != nil {
+		return fmt.Errorf("update incident: read outages: %w", err)
+	}
+	type outageRow struct {
+		id, number string
+		start      *time.Time
+		open       bool
+	}
+	byID := map[string]outageRow{}
+	var open []outageRow
+	for rows.Next() {
+		var o outageRow
+		if err := rows.Scan(&o.id, &o.number, &o.start, &o.open); err != nil {
+			rows.Close()
+			return fmt.Errorf("update incident: scan outage: %w", err)
+		}
+		byID[strings.ToLower(o.id)] = o
+		if o.open {
+			open = append(open, o)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("update incident: read outages: %w", err)
+	}
+
+	chosen := map[string]IncidentOutageEnd{}
+	for _, c := range closing {
+		key := strings.ToLower(c.OutageID)
+		if _, ok := byID[key]; !ok {
+			return &apierror.ValidationError{Msg: "outage " + c.OutageID + " does not belong to this incident"}
+		}
+		chosen[key] = c
+	}
+
+	var missing []string
+	for _, o := range open {
+		if _, ok := chosen[strings.ToLower(o.id)]; !ok {
+			missing = append(missing, o.number)
+		}
+	}
+	if len(missing) > 0 {
+		noun := "outage"
+		if len(missing) > 1 {
+			noun = "outages"
+		}
+		return &apierror.ConflictError{Msg: fmt.Sprintf("Close %s %s before %s this incident.",
+			noun, strings.Join(missing, ", "), incidentEndVerb(state))}
+	}
+
+	now := time.Now().UTC()
+	for _, o := range open {
+		c := chosen[strings.ToLower(o.id)]
+		// The end is settled here, before it is checked and stored, so the
+		// default (now) is held to the same rule as a given one: an open outage
+		// can start in the future, and an end before its start would store a
+		// negative duration.
+		end := now
+		if c.End != nil {
+			end = *c.End
+		}
+		if o.start != nil && end.Before(*o.start) {
+			return &apierror.ValidationError{Msg: "end must not be before begin for outage " + o.number}
+		}
+		// Same effect as the outage's own update: end_on, and the duration the
+		// resolution email reads. updated_* move so the outage change triggers
+		// (notice, outbox) fire exactly as for a close from the outage page.
+		if _, err := tx.Exec(ctx, `
+			UPDATE outage
+			SET end_on = $2::timestamptz,
+			    duration = $2::timestamptz - start_on,
+			    updated_by = $3, updated_on = NOW()
+			WHERE id = $1::uuid`, o.id, end, actorEmail); err != nil {
+			return fmt.Errorf("update incident: close outage %s: %w", o.number, err)
+		}
 	}
 	return nil
 }

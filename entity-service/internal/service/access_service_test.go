@@ -30,6 +30,7 @@ import (
 type fakeAccessRepo struct {
 	users    []repository.AccessUser
 	projects []string
+	owned    []string
 	// userLookups/projectCalls count calls, so tests can prove the internal
 	// path never touches the database at all.
 	userLookups  int
@@ -43,6 +44,10 @@ func (f *fakeAccessRepo) UsersByEmail(context.Context, string) ([]repository.Acc
 func (f *fakeAccessRepo) RegisteredProjectIDs(context.Context, string) ([]string, error) {
 	f.projectCalls++
 	return f.projects, nil
+}
+
+func (f *fakeAccessRepo) OwnedProjectIDs(context.Context, string, []string) ([]string, error) {
+	return f.owned, nil
 }
 
 func idCtx(id auth.Identity) context.Context { return auth.WithIdentity(context.Background(), id) }
@@ -463,8 +468,8 @@ func TestAccessService_ResolveScope_ScopeToMemberships(t *testing.T) {
 		if !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
 			t.Errorf("%s: ProjectIDs = %v, want %v", tt.name, scope.ProjectIDs, tt.wantProjects)
 		}
-		if tt.id.ScopeToMemberships && tt.id.ClientID == "customer-portal" && tt.users[0].UserType == "INTERNAL" && len(tt.users) == 1 && !scope.HasInternalAccess {
-			t.Errorf("%s: HasInternalAccess must stay true", tt.name)
+		if tt.id.ScopeToMemberships && tt.id.ClientID == "customer-portal" && tt.users[0].UserType == "INTERNAL" && len(tt.users) == 1 && scope.HasInternalAccess {
+			t.Errorf("%s: a staff user scoped to their projects is a customer there, so HasInternalAccess must be false", tt.name)
 		}
 	}
 }

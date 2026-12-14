@@ -428,7 +428,7 @@ var (
 
 	productFields = map[string]catalogField{
 		"name":         {column: "name", cast: "%s", kind: kindString, maxLen: 100, notNull: true, required: true},
-		"class":        {column: "category", cast: "upper(%s)::product_category_enum", kind: kindEnum, enum: []string{"software", "service"}, notNull: true, required: true},
+		"class":        {column: "category", cast: "upper(%s)::product_category_enum", kind: kindEnum, enum: []string{"software", "service", "internal_app"}, notNull: true, required: true},
 		"code":         {column: "code", cast: "%s", kind: kindString, maxLen: 64},
 		"unit":         {column: "unit", cast: "upper(%s)::product_unit_enum", kind: kindEnum, enum: []string{"integration", "iot", "iam", "choreo", "asgardeo", "apim", "analytics", "devant", "bijira"}},
 		"businessUnit": {column: "business_unit", cast: "upper(%s)::product_business_unit_enum", kind: kindEnum, enum: []string{"integration_software", "integration_cloud", "iam", "corporate"}},

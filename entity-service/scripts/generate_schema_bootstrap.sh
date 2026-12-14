@@ -22,20 +22,14 @@
 # directly comparable between the two.
 #
 # File order is NOT a plain alphabetical glob, for the same reason `make
-# migrate` isn't (see that target's own comment in the Makefile): three
+# migrate` isn't (see that target's own comment in the Makefile): two
 # phases, in order -
 #   1. Every 4-digit NNNN_*.sql file (the convention), ascending.
 #   2. Every 6-digit 1NNNNN_*.sql file numbered 100000+ (the RLS track) -
 #      written to the RLS file, not the schema file.
-#   3. The legacy 6-digit 0NNNNN_*.up.sql stragglers (000020-000105) that
-#      predate this whole scheme and still depend on tables the 4-digit
-#      files create. *.down.sql files are rollbacks and never run here.
-# A plain `migrations/*.sql` glob sorts every 6-digit file in the 000020-
-# 000105 range *before* 0001 (leading zeros) and would fail outright applied
-# against a from-scratch database - this script used to do exactly that,
-# silently, before this fix (it only ever LOOKED sorted because the 100000+
-# RLS files happen to sort after everything 4-digit by coincidence of
-# starting with "1"; the 000020-000105 legacy files got no such luck).
+# A plain `migrations/*.sql` glob only gives this order while every 4-digit
+# number still starts with 0 (the 100000+ RLS files sort after them by
+# coincidence of starting with "1"); from 1000 on it would not.
 #
 # Default output paths include a UTC timestamp (e.g.
 # dist/schema_bootstrap_20260924_153000.sql,
@@ -188,13 +182,12 @@ mode_comment() {
 	fi
 }
 
-# Three-phase file order - see this script's own header for why a plain
+# Two-phase file order - see this script's own header for why a plain
 # `migrations/*.sql` glob is wrong. Mirrors the Makefile's `migrate` target
 # exactly, so the two can never disagree about what order migrations apply
 # in.
 files=$( { ls migrations/[0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort; \
-            ls migrations/1[0-9][0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort; \
-            ls migrations/0[0-9][0-9][0-9][0-9][0-9]_*.up.sql 2>/dev/null | sort; } )
+            ls migrations/1[0-9][0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort; } )
 
 schema_body="$(mktemp)"
 rls_body="$(mktemp)"
@@ -202,11 +195,6 @@ trap 'rm -f "$schema_body" "$rls_body"' EXIT
 
 schema_count=0
 rls_count=0
-# Set the first time a legacy 0NNNNN_*.up.sql straggler is written to
-# schema_body, so that boundary gets one clear marker instead of the
-# 4-digit schema files and the legacy stragglers running together with
-# nothing in the file itself saying where one ends and the other begins.
-legacy_marker_written=0
 for f in $files; do
 	name="$(basename "$f")"
 	num=$(parse_num "$name")
@@ -232,28 +220,6 @@ for f in $files; do
 	1[0-9][0-9][0-9][0-9][0-9]_*.sql)
 		cat "$block" >>"$rls_body"
 		rls_count=$((rls_count + 1))
-		;;
-	0[0-9][0-9][0-9][0-9][0-9]_*.up.sql)
-		# The legacy stragglers (phase 3) still land in the schema file, not a
-		# third output file - there is no dependency between this cluster and
-		# the RLS track either way (confirmed: it covers KB tables,
-		# cloud_status_events and outage_communications, none of which any RLS
-		# migration touches), so which of the two files they end up in has no
-		# functional effect. This marker exists purely so a human reading the
-		# schema file can see where phase 1 (ordinary schema migrations) ends
-		# and phase 3 (the legacy, pre-NNNN_*.sql stragglers) begins, instead
-		# of the two running together indistinguishably.
-		if ((!legacy_marker_written)); then
-			{
-				echo "-- ===== legacy 6-digit stragglers below (000020-000105; predate the"
-				echo "-- NNNN_*.sql convention; see entity-service/CLAUDE.md's \"Database"
-				echo "-- migrations\" section) ====="
-				echo
-			} >>"$schema_body"
-			legacy_marker_written=1
-		fi
-		cat "$block" >>"$schema_body"
-		schema_count=$((schema_count + 1))
 		;;
 	*)
 		cat "$block" >>"$schema_body"

@@ -102,6 +102,11 @@ func (s *deployedProductService) CreateDeployedProduct(ctx context.Context, req 
 		{"projectId", req.ProjectID}, {"deploymentId", req.DeploymentID},
 		{"productId", req.ProductID}, {"versionId", req.VersionID},
 	} {
+		// versionId is empty for an INTERNAL_APP product; the repository
+		// decides whether it was required.
+		if f.name == "versionId" && f.id == "" {
+			continue
+		}
 		if err := validateUUIDs(f.name, []string{f.id}); err != nil {
 			return domain.CreateDeployedProductResponse{}, err
 		}

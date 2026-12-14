@@ -24,17 +24,18 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 )
 
-// readOnlyInternalResolver is the optional extension of RoleResolver that says
-// whether the caller is a read-only internal user (see
-// CachedRoleResolver.IsReadOnlyInternal).
-type readOnlyInternalResolver interface {
-	IsReadOnlyInternal(ctx context.Context) (bool, error)
+// internalNonStaffResolver is the optional extension of RoleResolver that says
+// whether the caller is an internal user outside the staff groups (see
+// CachedRoleResolver.IsInternalNonStaff).
+type internalNonStaffResolver interface {
+	IsInternalNonStaff(ctx context.Context) (bool, error)
 }
 
-// ScopeInternalReadOnly marks the request so every entity-service call made for
-// a read-only internal user carries the scope-to-memberships header: such a
-// user then sees only the projects they are a registered contact of, instead of
-// the unrestricted view an INTERNAL user otherwise gets.
+// ScopeInternalNonStaff marks the request so every entity-service call made for
+// an internal user outside the staff groups carries the scope-to-memberships
+// header: such a user is then a customer on the projects they are a registered
+// contact of and sees no others, instead of the unrestricted view an INTERNAL
+// user otherwise gets.
 //
 // It changes nothing for anyone else. A resolver that cannot answer the
 // question, the gate being unconfigured, a customer or partner, and an internal
@@ -42,19 +43,19 @@ type readOnlyInternalResolver interface {
 // resolved the request is marked too, so a failure can only narrow what a read
 // returns, never widen it (the scope is ignored for anyone it does not apply
 // to, and the caller's own profile is never scoped).
-func ScopeInternalReadOnly(resolver RoleResolver) func(http.Handler) http.Handler {
+func ScopeInternalNonStaff(resolver RoleResolver) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ro, ok := resolver.(readOnlyInternalResolver)
+			nonStaffResolver, ok := resolver.(internalNonStaffResolver)
 			if !ok || UserInfoFromContext(r.Context()) == nil {
 				next.ServeHTTP(w, r)
 				return
 			}
-			readOnly, err := ro.IsReadOnlyInternal(r.Context())
+			nonStaff, err := nonStaffResolver.IsInternalNonStaff(r.Context())
 			if err != nil {
-				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is read-only; scoping to memberships", "err", err)
+				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is internal non-staff; scoping to memberships", "err", summarizeRoleErr(err))
 			}
-			if readOnly || err != nil {
+			if nonStaff || err != nil {
 				r = r.WithContext(entity.WithScopeToMemberships(r.Context()))
 			}
 			next.ServeHTTP(w, r)

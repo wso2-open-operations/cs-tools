@@ -100,6 +100,9 @@ func (f *crFlow) addContact(projectID, userID, state, role string) {
 			f.t.Fatalf("read user %s: %v", userID, err)
 		}
 	}
+	if userID != "" {
+		f.makeExternal(userID)
+	}
 	var acID, pcID string
 	if err := f.scoped.QueryRow(f.sys,
 		`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
@@ -133,6 +136,7 @@ func (f *crFlow) standInContact(projectID string) (leave func()) {
 	f.execSQL(`INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, name, first_name, last_name, email, is_active, is_system_user, user_type)
 	           VALUES ($1, now(), now(), 'cr-flow-test', 'cr-flow-test', $2, 'Stand In', 'Stand', 'In', $2, true, false, 'EXTERNAL'::user_type_enum)
 	           ON CONFLICT (id) DO NOTHING`, crStandInUserID, email)
+	f.makeExternal(crStandInUserID)
 	var roleID, groupID, acID, pcID string
 	if err := f.scoped.QueryRow(f.sys, `SELECT id::text FROM project_role WHERE role = 'PORTAL_USER'::project_role_enum LIMIT 1`).Scan(&roleID); err != nil {
 		if err := f.scoped.QueryRow(f.sys,

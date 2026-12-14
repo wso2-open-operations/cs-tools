@@ -29,6 +29,7 @@ const NONE = {
   canAddWorkNotes: false,
   canCreateUser: false,
   canMakeUserInternal: false,
+  canSetUserActive: false,
   canUpdateProjectClosureState: false,
   canUpdateProjectSuspensionOverride: false,
   canEditProjectOnboarding: false,
@@ -202,6 +203,7 @@ describe("getPortalAccess", () => {
       ...all,
       canCreateUser: false,
       canMakeUserInternal: false,
+      canSetUserActive: false,
       canUpdateProjectClosureState: false,
       canUpdateProjectSuspensionOverride: false,
       canEditProjectOnboarding: false,
@@ -216,6 +218,7 @@ describe("getPortalAccess", () => {
       ...all,
       canCreateUser: true,
       canMakeUserInternal: true,
+      canSetUserActive: true,
       canUpdateProjectClosureState: true,
       canUpdateProjectSuspensionOverride: true,
       canEditProjectOnboarding: true,
@@ -273,6 +276,13 @@ describe("getPortalAccess", () => {
     }
   });
 
+  it("only admin can activate or deactivate a user -- CS engineer does not share this one", () => {
+    expect(getPortalAccess(["admin"]).canSetUserActive).toBe(true);
+    for (const role of ["cs_engineer", "viewer", "escalator", "timecard_approver", "dashboard_designer"]) {
+      expect(getPortalAccess([role]).canSetUserActive).toBe(false);
+    }
+  });
+
   it("only admin can make a user internal -- CS engineer does not share this one", () => {
     expect(getPortalAccess(["admin"]).canMakeUserInternal).toBe(true);
     for (const role of [
@@ -304,17 +314,18 @@ describe("getPortalAccess", () => {
     }
   });
 
-  it("project_state_manager alone grants no portal access and only the closure-state edit", () => {
+  it("project_state_manager alone grants no portal access and only the closure-state edit and automatic-closure switch", () => {
     const access = getPortalAccess(["project_state_manager"]);
     expect(access.hasAnyRole).toBe(false);
     expect(access.canUpdateProjectClosureState).toBe(true);
-    expect(access.canUpdateProjectSuspensionOverride).toBe(false);
+    expect(access.canUpdateProjectSuspensionOverride).toBe(true);
     expect(access.canWrite).toBe(false);
     expect(access.canViewPlgOverview).toBe(false);
   });
 
-  it("only admin can exclude a project from automatic closure -- CS engineer does not share this one", () => {
+  it("only admin and project_state_manager can exclude a project from automatic closure -- CS engineer does not share this one", () => {
     expect(getPortalAccess(["admin"]).canUpdateProjectSuspensionOverride).toBe(true);
+    expect(getPortalAccess(["project_state_manager"]).canUpdateProjectSuspensionOverride).toBe(true);
     for (const role of [
       "cs_engineer",
       "viewer",

@@ -421,6 +421,8 @@ Migration 0236 corrected both to Day 06:00–18:00 and Night 18:00–06:00 (from
 
 Migration 0235 does the same for the other seven SME rotations' teams (keys `asgardeo`, `choreo-runtime`, `bijira`, `devant`, `cloud-agent`, `cloud-core`, `moesif`, with the names and types the local seed uses). They never arrive from the ServiceNow sync, so without them a deployed SME rota has nobody to roster and an escalation to Special Ops pages nobody (the SME page finds no team for SPECIALIST_HANDOFF_CONFIG's `smeTeam`). It also adds IaaS's team (key `iaas`, type `sre-iaas`, as production has it), which a database that did not get it from production lacks, leaving the IaaS rota with no team. A key already held by a team of another type is left alone and named in a NOTICE.
 
+Migration 0325 adds five Choreo Cloud SME teams (keys `choreo-cloud-core`, `choreo-cloud-agent-manager`, `choreo-cloud-integration`, `choreo-cloud-api-management`, `choreo-cloud-identity`, type `sme-<key>`), each with a weekly rota (`SME_CC_CORE`, `SME_CC_AGENT`, `SME_CC_INTEG`, `SME_CC_APIM`, `SME_CC_IDP`), a Day 06:00–18:00 and a Night 18:00–06:00 zone and window (LK time, 5 min between tiers), and five alert-integration services (`choreocloud-*-alert-integration`) whose support group is Artemis. The services have fixed ids so `SPECIALIST_HANDOFF_CONFIG` can name them, one product entry per service with its one team keyed by the team key (no `groupId`), which is also its `smeTeam`. Where no active group is named Artemis the services are skipped with a NOTICE. The teams start with no members, so each rota has nobody on duty until the roster is filled.
+
 **How it hangs together:**
 - **Teams join a rota by type.** A team is on the rota whose `team_type` matches
   `team.type`, read the same way the family always has been
@@ -513,6 +515,87 @@ days. Lieu leave earned on the Night cover cuts the move for those days, as
 leave a lead marks does, and regenerating without that lieu joins the move up
 again. The portal's Generate month dialog no longer picks TZ3 people: it lists
 who is on the Night cover that month.
+
+## Special rotation (0322)
+
+A lead (or the SRE rota admin) can switch `SRE_SAAS` to a special rotation for a
+span of days: every day then runs like a weekend, on whichever weekend shape
+the catalogue serves: **Day** (`SRE_WE_DAY`, 06:00–18:00) and **Night**
+(`SRE_WE_NIGHT`, 18:00–06:00) once the Day/Night weekend is switched on, else
+TZ1+2 (`SRE_WE_TZ1`, 06:00–21:00) and TZ3 (`SRE_TZ3`) -- instead of TZ1, TZ2 and
+TZ3. The portal's Special rotation dialog names them and their hours from the
+catalogue.
+
+- **Stored on the rota**, no new table: `team_schedule_rota.special_starts_on` /
+  `special_ends_on` (a NULL end runs until switched off). Served on the
+  catalogue as `specialStartsOn` / `specialEndsOn`; set with
+  `PUT /team-schedule/rotas/{code}/special-rotation {startsOn, endsOn}` (null
+  `startsOn` switches it off).
+- **Days already over are not re-read.** A new `startsOn` before today is
+  refused (a running span keeps its stored start), as is an `endsOn` moved
+  before yesterday; ending a running span yesterday is allowed. A span that
+  ended before yesterday cannot be extended under its own start, which would
+  make the ordinary days since its end special after the fact. Dates must be
+  between 2000 and 2100. Switching the span off is always allowed: it is how a
+  span is stopped, and the turns already set on its past days stay as stored.
+- **A special day is a weekend for the rota's zoned windows**: `ApplyRange`
+  skips a WEEKDAY window on it and accepts a WEEKEND one, the move
+  materialisation uses `team_schedule_shift_works_on(shift, day)`, and paging
+  readiness reads it the same way.
+- **Generate month** gives a special weekday each team's Day L1/L2 on the
+  weekend's day window (`SRE_WE_DAY`, or `SRE_WE_TZ1`), the shared night crew on
+  its night window (`SRE_WE_NIGHT`, or `SRE_TZ3`) and the L3s; no TZ1/TZ2 turns, no regular
+  hours and no lieu leave. A TZ1 or TZ2 turn set by hand on a special weekday
+  is kept, like every hand-set turn, and fills its team's Day slot for its tier
+  (`saasClashesWithHand`), so nobody is generated on top of it. Not on a
+  weekend, special or not: the weekend crew and the lieu its on-call earns are
+  generated as usual.
+- **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
+  the Day and Night windows are paged as they are at a weekend.
+- Switching does not change turns already set: regenerate every coming month
+  the old span or the new one touches (moving a December-January span to
+  February needs all three; switching it off needs the months it covered).
+- **Generate month plans against the span it read.** The write carries that
+  span and is refused (409, "generate it again") if the stored span differs
+  once it holds the rota's lock, as an import is.
+- **Everything that asks "is this window worked today" agrees**: the rota
+  import's overlap check (`worksOn`) and its leave cutting
+  (`cutLeaveUnderAssignment`) read a special day as a weekend too, so an import
+  never cuts leave for a turn `ApplyRange` then skips. A move's rows are
+  removed from a day its window stops being worked.
+- **The span cannot move under an import.** Switching it takes the rota's
+  generator lock (`RotaGeneratorOwner`), which an import and Generate month
+  hold for their whole write; an import also carries the span its file was
+  checked against and is refused (409) if the stored one differs once it holds
+  the lock. A switch does the same: it carries the span its checks read and is
+  refused (409) if another switch replaced it first.
+- **The portal names a special day's zones as at a weekend**, by the weekend
+  crew the catalogue serves: "Day" / "Night" once the Day/Night weekend is on
+  (`SRE_WE_DAY` / `SRE_WE_NIGHT`), "TZ1+2" / "TZ3" before it (`zoneLabelOn`,
+  `saasWeekendCrews`). Only the special rota's own zones change: IaaS's zones
+  (`IAAS_D`, `IAAS_N`), shown on the same SRE roster, keep their weekday, as
+  on the server, where a day is special only for a zone of the rota that has
+  the span.
+  This Week edits a special day the same way: the weekend crew's tiers get
+  rows (kept in an empty week while editing) and nobody is added to a weekday
+  zone there, though a weekday turn set before the span can still be taken
+  off. Taking someone off sends `emptyOtherDays`, as the roster's Clear does,
+  so a special day is emptied instead of skipped.
+- **Clear in the roster is decided per day**: over a span, a day its standing
+  window is worked on goes back to it and a special day for a zoned window is
+  emptied. It is one `ApplyRange` with the standing window and
+  `emptyOtherDays`, which empties the special days the window is not worked
+  instead of skipping them, so the server writes the whole span in one
+  transaction, all or nothing. A plain weekend is still skipped, so a Clear
+  over Mon-Sun leaves the weekend turns as `main` did, and a span that starts
+  on a weekend is still emptied with `""`.
+- **The daily worklog report is not changed**: it narrows to the weekend crew
+  on Saturday and Sunday only, not on a special weekday. The special rotation
+  is one rota's shape (`SRE_SAAS`), while the daily covers every team, and on a
+  weekday it lists the whole roster anyway, so the SaaS crew is in it.
+- **Deploy**: migration 0322 must run before this entity-service is deployed.
+  The catalogue query reads `special_starts_on` / `special_ends_on`, and without
+  them the Team Schedule page, Generate month, import and paging fail.
 
 ## Who may read and change each family
 
@@ -854,9 +937,9 @@ SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
   entity-service reads the column by that name, so renaming it is a code
   change as well as a migration.
 
-## Rota import (SRE)
+## Rota import (SRE and SME)
 
-A whole SRE rota for a period, written from one JSON file:
+A whole SRE or SME rota for a period, written from one JSON file:
 `POST /team-schedule/rotas/{code}/import` (and the same path on the CSM portal
 backend, `PermWrite`). `?dryRun=true` runs the import and rolls it back, so the
 answer is exactly what it would do. No schema change: every entry goes through
@@ -864,7 +947,7 @@ the picker's own rules (`applyRangeTx` / `applyAbsenceTx`, the transaction-takin
 cores of `ApplyRange` / `ApplyAbsence`), all inside one transaction, so the file
 lands whole or not at all.
 
-In the CSM portal, the roster of an SRE rota offers **Import rota** (next to
+In the CSM portal, the roster of an SRE or SME rota offers **Import rota** (next to
 Generate month) to anyone who may edit one of its teams: choose the file, Preview
 (a dry run), then Import. The dialog checks the file is for the rota on screen and
 offers a template as a download, built from the catalogue for that rota: next month
@@ -903,13 +986,13 @@ The standard structure, schema version 1:
 | Field | Rule |
 |---|---|
 | `schemaVersion` | `1` |
-| `family`, `rotaCode` | `SRE` and a rota of that family (`SRE_SAAS`, `SRE_IAAS`); `rotaCode` must equal the path's `{code}` |
+| `family`, `rotaCode` | `SRE` or `SME` and a rota of that family (`SRE_SAAS`, `SRE_IAAS`; `SME_ASGARDEO`, `SME_CHOREO`, `SME_BIJIRA`, `SME_DEVANT`, `SME_CLOUD_AGENT`, `SME_CLOUD_CORE`, `SME_MOESIF`, `SME_U2`, `SME_B_CENTRAL`); `rotaCode` must equal the path's `{code}`. CRE has no importable rota |
 | `period` | `YYYY-MM-DD`, both ends inclusive, at most a year |
 | `mode` | `replace`: first remove every assignment of the rota's teams dated inside the period, except the shifts a move derives (`source` MOVE, e.g. the SaaS Night cover), and cut the time away of each person in the file on the days their entries are worked (`leaveWrittenOver`); a move is never cut. `merge`: keep them; each entry replaces only what the picker would |
 | `email` | resolved against the team schedule's members (case-insensitive); unknown, or shared by two users, is refused |
-| `teamKey` | a team on that rota (`apollo`, `artemis`, `saas-night-cover`; `iaas`) |
+| `teamKey` | a team on that rota (`apollo`, `artemis`, `saas-night-cover`; `iaas`; each SME rota's own team, e.g. `moesif`) |
 | `shiftCode` | a window of one of the rota's zones; `SRE_WE_TZ2` is retired and refused |
-| `tier` | on an escalation window that does not fix one (`SRE_TZ1`, `SRE_TZ2`, `SRE_TZ3`, the weekend `SRE_WE_TZ1`, `SRE_IAAS_DAY`, `SRE_IAAS_NIGHT`), required; none on regular hours; `SRE_TZ1_L1` / `SRE_TZ2_L1` take only L1. TZ3 is one crew for the whole SaaS rota |
+| `tier` | on an escalation window that does not fix one (`SRE_TZ1`, `SRE_TZ2`, `SRE_TZ3`, the weekend `SRE_WE_TZ1`, `SRE_IAAS_DAY`, `SRE_IAAS_NIGHT`, and each SME rota's Day and Night, e.g. `SME_MOE_DAY` / `SME_MOE_NIGHT`), required; none on regular hours; `SRE_TZ1_L1` / `SRE_TZ2_L1` take only L1. TZ3 is one crew for the whole SaaS rota |
 | assignment `from`..`to` | inside the period; days the window is not worked are skipped and reported |
 | `kindCode` | a kind offered on the family (leave, `ALLO_INT`, `ALLO_EXT`, `ALLO_BR`, `RND`, `SRE_NIGHT_COVER`, `EXCLUDED`); retired kinds refused |
 | absence `from`..`to` | must overlap the period; may run past it (a Night cover move of three months) |

@@ -53,10 +53,9 @@ type GetUserMeResponse struct {
 	LastName  string  `json:"lastName"`
 	TimeZone  *string `json:"timeZone,omitempty"`
 	// UserType is entity-service's own internal/customer/external/system
-	// classification (see UserTypeInternal). Used by
-	// middleware.CachedRoleResolver.IsInternalWriteBlocked and by
-	// UserHandler.GetMe to compute isReadOnly -- never shown to the frontend
-	// directly.
+	// classification (see UserTypeInternal). UserHandler.GetMe uses it to tell
+	// staff, who get their contact-project list, from customers; the role cache
+	// keeps it too. Never shown to the frontend directly.
 	UserType string   `json:"userType,omitempty"`
 	Roles    []string `json:"roles"`
 }

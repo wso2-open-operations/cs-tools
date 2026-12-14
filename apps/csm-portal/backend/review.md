@@ -66,6 +66,8 @@ failure class turns up during review that isn't on this list, add it here in the
       one — Go marshals map keys sorted and the upstream decoder lets the last case-insensitive
       match win, so a caller-sent `referenceid` sorted after the injected value and overrode it
       (caught in review on the incident-comment route).
+- [ ] A body rewrite or check keyed on an exact JSON key (`filters`, `searchQuery`) also covers the other casings the upstream decoder accepts, and a key spelled twice is refused: `{"Filters":{...}}` skipped the user-search email drop (caught in review on the Asgardeo ID search).
+- [ ] A failed SCIM call logs `scimFailureCause(err)`, never the raw `err`: its text carries up to 256 bytes of the response body (missed on the Asgardeo ID lookup, caught in review).
 
 ## Upstream passthrough
 

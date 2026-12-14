@@ -54,11 +54,11 @@ import (
 type ProblemRepository interface {
 	// SearchProblems returns a filtered, paginated slice of problems
 	// together with the total count of matching rows before pagination.
-	SearchProblems(ctx context.Context, req domain.SearchProblemsRequest, states, assignedUserIDs, assignmentGroupIDs []string) ([]domain.SearchProblemView, int, error)
+	SearchProblems(ctx context.Context, req domain.SearchProblemsRequest, states, assignedUserIDs, assignmentGroupIDs, serviceIDs []string) ([]domain.SearchProblemView, int, error)
 	// AggregateProblems returns server-side aggregated counts of problems
 	// per value of groupBy, capped to the top maxGroups buckets with the
 	// remainder folded into the returned OthersCount.
-	AggregateProblems(ctx context.Context, req domain.SearchProblemsRequest, states, assignedUserIDs, assignmentGroupIDs []string, groupBy string, maxGroups int) (domain.AggregateResponse, error)
+	AggregateProblems(ctx context.Context, req domain.SearchProblemsRequest, states, assignedUserIDs, assignmentGroupIDs, serviceIDs []string, groupBy string, maxGroups int) (domain.AggregateResponse, error)
 	// GetProblem returns the full detail of a single problem by its UUID,
 	// or a NotFoundError if no matching row exists.
 	GetProblem(ctx context.Context, id string) (domain.ProblemDetail, error)
@@ -157,9 +157,10 @@ const problemFromJoins = `
 	LEFT JOIN work_item origin_case ON origin_case.id = wi.parent_id
 	LEFT JOIN "user" ae ON ae.id = wi.assigned_to_id
 	LEFT JOIN "group" ag ON ag.id = wi.assignment_group_id
-	LEFT JOIN "user" rb ON rb.id = pr.resolved_by_id`
+	LEFT JOIN "user" rb ON rb.id = pr.resolved_by_id
+	LEFT JOIN service psv ON psv.id = COALESCE(pr.service_id, primary_inc.service_id)`
 
-func problemWhereClause(f domain.SearchProblemsFilters, states, assignedUserIDs, assignmentGroupIDs []string) (string, []any) {
+func problemWhereClause(f domain.SearchProblemsFilters, states, assignedUserIDs, assignmentGroupIDs, serviceIDs []string) (string, []any) {
 	where := "WHERE wi.type = 'PROBLEM'"
 	args := []any{}
 	argIdx := 1
@@ -189,6 +190,11 @@ func problemWhereClause(f domain.SearchProblemsFilters, states, assignedUserIDs,
 	if len(assignmentGroupIDs) > 0 {
 		add("wi.assignment_group_id = ANY($%d::uuid[])", assignmentGroupIDs)
 	}
+	if len(serviceIDs) > 0 {
+		// The problem's own service, else its primary incident's: most problems
+		// were loaded with no service of their own but hang off an incident that has one.
+		add("psv.id = ANY($%d::uuid[])", serviceIDs)
+	}
 
 	return where, args
 }
@@ -199,8 +205,9 @@ func scanSearchProblemView(row interface{ Scan(...any) error }) (domain.SearchPr
 		state               *string
 		aeID, aeName        *string
 		agID, agName        *string
+		svcID, svcName      *string
 	)
-	if err := row.Scan(&id, &number, &subject, &state, &aeID, &aeName, &agID, &agName); err != nil {
+	if err := row.Scan(&id, &number, &subject, &state, &aeID, &aeName, &agID, &agName, &svcID, &svcName); err != nil {
 		return domain.SearchProblemView{}, err
 	}
 	v := domain.SearchProblemView{ID: &id, Number: &number, Subject: &subject, State: state}
@@ -210,20 +217,23 @@ func scanSearchProblemView(row interface{ Scan(...any) error }) (domain.SearchPr
 	if agID != nil {
 		v.AssignmentGroup = &domain.EntityRef{ID: *agID, Name: stringOrEmpty(agName)}
 	}
+	if svcID != nil {
+		v.Service = &domain.EntityRef{ID: *svcID, Name: stringOrEmpty(svcName)}
+	}
 	return v, nil
 }
 
 // SearchProblems implements ProblemRepository.
 //
 // crvis: internal callers only: /problems routes are wrapped by internalOnly (server/routes.go); the change_request join only names the linked change request
-func (r *problemRepo) SearchProblems(ctx context.Context, req domain.SearchProblemsRequest, states, assignedUserIDs, assignmentGroupIDs []string) ([]domain.SearchProblemView, int, error) {
-	where, args := problemWhereClause(req.Filters, states, assignedUserIDs, assignmentGroupIDs)
+func (r *problemRepo) SearchProblems(ctx context.Context, req domain.SearchProblemsRequest, states, assignedUserIDs, assignmentGroupIDs, serviceIDs []string) ([]domain.SearchProblemView, int, error) {
+	where, args := problemWhereClause(req.Filters, states, assignedUserIDs, assignmentGroupIDs, serviceIDs)
 
 	countQuery := "SELECT COUNT(*) " + problemFromJoins + " " + where
 	dataQuery := fmt.Sprintf(
 		`SELECT wi.id, wi.number, wi.subject, pr.state::TEXT, ae.id,
 		        COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')),
-		        ag.id, ag.name
+		        ag.id, ag.name, psv.id, psv.name
 		 %s %s
 		 ORDER BY wi.created_on DESC, wi.id
 		 LIMIT $%d OFFSET $%d`,
@@ -302,13 +312,13 @@ func problemAggregateBucket(groupBy, key string, count int) domain.AggregateBuck
 // AggregateProblems implements ProblemRepository.
 //
 // crvis: internal callers only: /problems routes are wrapped by internalOnly (server/routes.go); the change_request join only names the linked change request
-func (r *problemRepo) AggregateProblems(ctx context.Context, req domain.SearchProblemsRequest, states, assignedUserIDs, assignmentGroupIDs []string, groupBy string, maxGroups int) (domain.AggregateResponse, error) {
+func (r *problemRepo) AggregateProblems(ctx context.Context, req domain.SearchProblemsRequest, states, assignedUserIDs, assignmentGroupIDs, serviceIDs []string, groupBy string, maxGroups int) (domain.AggregateResponse, error) {
 	col, ok := problemAggregateColumns[groupBy]
 	if !ok {
 		return domain.AggregateResponse{}, &apierror.ValidationError{Msg: "groupBy=" + groupBy + " is not supported on the PostgreSQL data source"}
 	}
 
-	where, args := problemWhereClause(req.Filters, states, assignedUserIDs, assignmentGroupIDs)
+	where, args := problemWhereClause(req.Filters, states, assignedUserIDs, assignmentGroupIDs, serviceIDs)
 
 	query := fmt.Sprintf(`
 		SELECT %s AS bucket, COUNT(*) AS bucket_count
@@ -492,9 +502,10 @@ const createProblemPortalQuery = `
 	),
 	inserted_problem AS (
 		INSERT INTO problem (
-			id, state, incident_id, opened_on, category, subcategory_id, priority, impact, urgency
+			id, state, incident_id, service_id, opened_on, category, subcategory_id, priority, impact, urgency
 		)
-		SELECT id, 'NEW'::problem_state_enum, $4::uuid, NOW(), $7::problem_category_enum,
+		-- The service is the incident's, so a problem is findable per service from the start.
+		SELECT id, 'NEW'::problem_state_enum, $4::uuid, (SELECT i.service_id FROM incident i WHERE i.id = $4::uuid), NOW(), $7::problem_category_enum,
 		       -- subcategory is matched on problem_subcategory.value (lower-case
 		       -- free text) within the chosen category; an unmatched value stays NULL.
 		       (SELECT psc.id FROM problem_subcategory psc WHERE psc.category = $7::problem_category_enum AND psc.value = LOWER($5::text)),

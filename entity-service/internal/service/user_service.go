@@ -285,6 +285,14 @@ func (s *userService) GetUser(ctx context.Context, id string) (domain.UserDetail
 }
 
 // SearchUsers implements UserService.
+// searchableUserTypes are the userTypes filter values: the types a Postgres
+// user can have (see userTypeToEnum).
+var searchableUserTypes = map[domain.UserType]bool{
+	domain.UserTypeInternal: true,
+	domain.UserTypeCustomer: true,
+	domain.UserTypeSystem:   true,
+}
+
 func (s *userService) SearchUsers(ctx context.Context, req domain.SearchUsersRequest) (domain.SearchUsersResponse, error) {
 	if err := normalizeUserPagination(&req.Pagination); err != nil {
 		return domain.SearchUsersResponse{}, err
@@ -316,8 +324,14 @@ func (s *userService) SearchUsers(ctx context.Context, req domain.SearchUsersReq
 	if len(req.Filters.Emails) > 50 {
 		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "emails cannot contain more than 50 values"}
 	}
+	if len(req.Filters.SearchQueryEmails) > 50 {
+		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "searchQueryEmails cannot contain more than 50 values"}
+	}
 	if len(req.Filters.RoleIDs) > 50 {
 		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "roleIds cannot contain more than 50 values"}
+	}
+	if err := validateEnums("userTypes", req.Filters.UserTypes, searchableUserTypes); err != nil {
+		return domain.SearchUsersResponse{}, err
 	}
 
 	users, total, err := s.repo.SearchUsers(ctx, req)
@@ -525,8 +539,12 @@ func (s *userService) UpdateUser(ctx context.Context, userID string, req domain.
 	makeInternal := req.MakeInternal != nil && *req.MakeInternal
 
 	var actor string
-	if makeInternal {
-		a, err := s.requireCSMPortalBackendCaller(ctx)
+	if makeInternal || req.Active != nil {
+		action := "making a user internal"
+		if !makeInternal {
+			action = "activating or deactivating a user"
+		}
+		a, err := s.requireCSMPortalBackendCaller(ctx, action)
 		if err != nil {
 			return domain.PatchUserMeResponse{}, err
 		}
@@ -551,8 +569,18 @@ func (s *userService) UpdateUser(ctx context.Context, userID string, req domain.
 		}
 		phone = &trimmed
 	}
-	if timezone == nil && phone == nil && !makeInternal {
-		return domain.PatchUserMeResponse{}, &apierror.ValidationError{Msg: "at least one of timeZone, phone or makeInternal is required"}
+	if timezone == nil && phone == nil && !makeInternal && req.Active == nil {
+		return domain.PatchUserMeResponse{}, &apierror.ValidationError{Msg: "at least one of timeZone, phone, makeInternal or active is required"}
+	}
+	// Checked before any write, so a refused combined request changes nothing.
+	if req.Active != nil && !*req.Active {
+		target, err := s.repo.GetUserDetail(ctx, userID)
+		if err != nil {
+			return domain.PatchUserMeResponse{}, err
+		}
+		if strings.EqualFold(target.Email, actor) {
+			return domain.PatchUserMeResponse{}, &apierror.ValidationError{Msg: "you cannot deactivate your own account"}
+		}
 	}
 
 	var updated domain.UserProfileUpdate
@@ -577,6 +605,17 @@ func (s *userService) UpdateUser(ctx context.Context, userID string, req domain.
 		if err != nil {
 			return domain.PatchUserMeResponse{}, err
 		}
+	}
+
+	var active *bool
+	if req.Active != nil {
+		on, err := s.repo.SetUserActive(ctx, userID, *req.Active, actor)
+		if err != nil {
+			return domain.PatchUserMeResponse{}, err
+		}
+		updated.UpdatedOn = on
+		a := *req.Active
+		active = &a
 	}
 
 	if actor == "" {
@@ -605,10 +644,11 @@ func (s *userService) UpdateUser(ctx context.Context, userID string, req domain.
 	if makeInternal {
 		resp.UserType = userType
 	}
+	resp.Active = active
 	return domain.PatchUserMeResponse{Message: "User updated successfully", User: resp}, nil
 }
 
-// requireCSMPortalBackendCaller gates req.MakeInternal (UpdateUser) on the
+// requireCSMPortalBackendCaller gates req.MakeInternal and req.Active (UpdateUser) on the
 // caller being apps/csm-portal/backend itself, mirroring
 // caseEscalationAccessService.requireCSMPortalBackendCaller/
 // portalBannerService.requireCSMPortalBackendCaller/
@@ -618,16 +658,17 @@ func (s *userService) UpdateUser(ctx context.Context, userID string, req domain.
 // not a second time here against an independently-configured role list that
 // can silently disagree with it. Returns the signed-in person's email for
 // the audit trail (user_role.created_by/updated_by).
-func (s *userService) requireCSMPortalBackendCaller(ctx context.Context) (string, error) {
-	if err := RequireInternalCaller(ctx, s.access, "making a user internal is only available to internal services"); err != nil {
+// action names the gated change for the refusal messages.
+func (s *userService) requireCSMPortalBackendCaller(ctx context.Context, action string) (string, error) {
+	if err := RequireInternalCaller(ctx, s.access, action+" is only available to internal services"); err != nil {
 		return "", err
 	}
 	id := auth.IdentityFromContext(ctx)
 	if id.UserEmail == "" {
-		return "", &apierror.ForbiddenError{Msg: "making a user internal needs a user token, not a service credential"}
+		return "", &apierror.ForbiddenError{Msg: action + " needs a user token, not a service credential"}
 	}
 	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
-		return "", &apierror.ForbiddenError{Msg: "a user can only be made internal through the CSM Portal"}
+		return "", &apierror.ForbiddenError{Msg: action + " is only available through the CSM Portal"}
 	}
 	return id.UserEmail, nil
 }

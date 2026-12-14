@@ -143,7 +143,10 @@ func Middleware(v *Validator) func(http.Handler) http.Handler {
 				return
 			}
 
-			id := Identity{Validated: true, ScopeToMemberships: r.Header.Get(ScopeToMembershipsHeader) == "true"}
+			id := Identity{
+				Validated:          true,
+				ScopeToMemberships: r.Header.Get(ScopeToMembershipsHeader) == "true",
+			}
 
 			if raw := strings.TrimSpace(r.Header.Get(clientAssertionHeader)); raw != "" {
 				cc, err := v.ExtractClientID(raw)

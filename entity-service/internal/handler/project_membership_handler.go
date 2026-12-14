@@ -142,6 +142,48 @@ func (h *ProjectMembershipHandler) ResendProjectContactInvitation(w http.Respons
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// InternalMemberHandler serves the internal-project member routes. Unlike
+// ProjectMembershipHandler it is registered without the Salesforce-backed
+// onboarding flag, because it never calls Salesforce.
+type InternalMemberHandler struct {
+	svc service.InternalMemberService
+}
+
+// NewInternalMemberHandler constructs an InternalMemberHandler.
+func NewInternalMemberHandler(svc service.InternalMemberService) *InternalMemberHandler {
+	return &InternalMemberHandler{svc: svc}
+}
+
+// AddInternalContact handles POST /projects/{id}/internal-contacts.
+func (h *InternalMemberHandler) AddInternalContact(w http.ResponseWriter, r *http.Request) {
+	var req domain.CreateProjectMembershipRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.AddInternalMember(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// RemoveInternalContact handles POST /projects/{id}/internal-contacts/remove.
+// The email is in the body so it stays out of URLs and access logs.
+func (h *InternalMemberHandler) RemoveInternalContact(w http.ResponseWriter, r *http.Request) {
+	var req domain.RemoveProjectMembershipRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	if err := h.svc.RemoveInternalMember(r.Context(), r.PathValue("id"), req.Email); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // pathEmail reads the {email} path segment.
 //
 // It deliberately does NOT call url.PathUnescape: net/http's own ServeMux

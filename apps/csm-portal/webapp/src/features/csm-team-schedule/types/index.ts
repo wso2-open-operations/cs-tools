@@ -44,6 +44,10 @@ export interface ScheduleRota {
   escalationMinutes?: number;
   sourceSheet?: string;
   sortOrder: number;
+  /** Special rotation (Day/Night every day, as at a weekend): its first day,
+   *  absent when off, and its last, absent until switched off. */
+  specialStartsOn?: string;
+  specialEndsOn?: string;
 }
 
 /**

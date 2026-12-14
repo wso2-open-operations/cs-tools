@@ -42,6 +42,12 @@ import {
 interface CreateDeployedProductDialogProps {
   /** The project this deployed product belongs to (required by the BE contract). */
   projectId: string;
+  /**
+   * Whether the project is an Internal App Support project: it takes only
+   * internal_app products and every other project takes none. Unknown
+   * (undefined) shows every product; the entity service still refuses a wrong one.
+   */
+  internalProject?: boolean;
   /** True while the POST is in flight; disables actions. */
   isSaving: boolean;
   onClose: () => void;
@@ -53,7 +59,8 @@ const DESCRIPTION_MAX = 4000;
 
 /**
  * Create a deployed product under the current deployment. Product and version
- * are required; cores, tps, category, and description are optional.
+ * are required (an internal_app product has no versions, so none is asked for);
+ * cores, tps, category, and description are optional.
  *
  * Product list comes from `POST /products/search` (full catalogue, bounded).
  * Version list is dependent on the selected product and comes from
@@ -63,6 +70,7 @@ const DESCRIPTION_MAX = 4000;
  */
 export default function CreateDeployedProductDialog({
   projectId,
+  internalProject,
   isSaving,
   onClose,
   onCreate,
@@ -75,12 +83,16 @@ export default function CreateDeployedProductDialog({
   const [category, setCategory] = useState("");
 
   const { data: products, isLoading: productsLoading } = useSearchProducts();
+  const pickable = (products ?? []).filter(
+    (p) => internalProject === undefined || (p.class === "internal_app") === internalProject,
+  );
+  const hasVersions = products?.find((p) => p.id === productId)?.class !== "internal_app";
   const { data: versions, isLoading: versionsLoading } = useSearchProductVersions(
-    productId || undefined,
+    hasVersions ? productId || undefined : undefined,
   );
 
   const productError = productId === "";
-  const versionError = versionId === "";
+  const versionError = hasVersions && versionId === "";
   // Validate optional numeric fields only when the user has typed something.
   const coresNum = cores.trim() === "" ? undefined : Number(cores);
   const tpsNum = tps.trim() === "" ? undefined : Number(tps);
@@ -99,8 +111,8 @@ export default function CreateDeployedProductDialog({
     const payload: BeDeployedProductCreatePayload = {
       projectId,
       productId,
-      versionId,
     };
+    if (hasVersions) payload.versionId = versionId;
     if (coresNum !== undefined) payload.cores = coresNum;
     if (tpsNum !== undefined) payload.tps = tpsNum;
     const trimmedDescription = description.trim();
@@ -139,7 +151,7 @@ export default function CreateDeployedProductDialog({
                 productsLoading ? <CircularProgress size={16} sx={{ mr: 1 }} /> : null
               }
             >
-              {(products ?? []).map((p) => (
+              {pickable.map((p) => (
                 <MenuItem key={p.id} value={p.id}>
                   {p.name ?? p.id}
                 </MenuItem>
@@ -151,50 +163,52 @@ export default function CreateDeployedProductDialog({
           </FormControl>
 
           {/* Version picker — disabled until a product is selected */}
-          <FormControl
-            size="small"
-            fullWidth
-            required
-            disabled={!productId}
-            error={productId !== "" && versionId === "" && description.length > 0}
-          >
-            <InputLabel
-              id="create-dp-version-label"
-              shrink={versionId !== ""}
-              sx={{ top: "0px !important" }}
+          {hasVersions && (
+            <FormControl
+              size="small"
+              fullWidth
+              required
+              disabled={!productId}
+              error={productId !== "" && versionId === "" && description.length > 0}
             >
-              Version
-            </InputLabel>
-            <Select
-              labelId="create-dp-version-label"
-              label="Version"
-              value={versionId}
-              onChange={(e) => setVersionId(e.target.value as string)}
-              notched={versionId !== ""}
-              startAdornment={
-                versionsLoading ? <CircularProgress size={16} sx={{ mr: 1 }} /> : null
-              }
-            >
-              {(versions ?? []).map((v) => (
-                <MenuItem key={v.id} value={v.id}>
-                  {v.version ?? v.id}
-                </MenuItem>
-              ))}
-            </Select>
-            {!productId && (
-              <FormHelperText>Select a product first.</FormHelperText>
-            )}
-            {productId !== "" && versionId === "" && description.length > 0 && (
-              <FormHelperText>Version is required.</FormHelperText>
-            )}
-            {productId !== "" && !versionsLoading && (versions ?? []).length === 0 && (
-              <FormHelperText>
-                <Typography variant="inherit" component="span" color="text.secondary">
-                  No versions available for this product.
-                </Typography>
-              </FormHelperText>
-            )}
-          </FormControl>
+              <InputLabel
+                id="create-dp-version-label"
+                shrink={versionId !== ""}
+                sx={{ top: "0px !important" }}
+              >
+                Version
+              </InputLabel>
+              <Select
+                labelId="create-dp-version-label"
+                label="Version"
+                value={versionId}
+                onChange={(e) => setVersionId(e.target.value as string)}
+                notched={versionId !== ""}
+                startAdornment={
+                  versionsLoading ? <CircularProgress size={16} sx={{ mr: 1 }} /> : null
+                }
+              >
+                {(versions ?? []).map((v) => (
+                  <MenuItem key={v.id} value={v.id}>
+                    {v.version ?? v.id}
+                  </MenuItem>
+                ))}
+              </Select>
+              {!productId && (
+                <FormHelperText>Select a product first.</FormHelperText>
+              )}
+              {productId !== "" && versionId === "" && description.length > 0 && (
+                <FormHelperText>Version is required.</FormHelperText>
+              )}
+              {productId !== "" && !versionsLoading && (versions ?? []).length === 0 && (
+                <FormHelperText>
+                  <Typography variant="inherit" component="span" color="text.secondary">
+                    No versions available for this product.
+                  </Typography>
+                </FormHelperText>
+              )}
+            </FormControl>
+          )}
 
           {/* Optional sizing fields */}
           <TextField

@@ -94,6 +94,7 @@ export const ApiQueryKeys = {
   GROUP_DETAILS: "group-details",
   IT_SERVICES_SEARCH: "it-services-search",
   IT_SERVICE_NAMES: "it-service-names",
+  IT_SERVICES_BY_IDS: "it-services-by-ids",
   SERVICE_OFFERINGS_SEARCH: "service-offerings-search",
   CONFIGURATION_ITEMS_SEARCH: "configuration-items-search",
   USERS_SEARCH_BY_NAME: "users-search-by-name",
@@ -174,6 +175,10 @@ export const ApiQueryKeys = {
   CSM_ADMIN_TEAM_MEMBERS: "csm-admin-team-members",
   CSM_ADMIN_PERMISSIONS: "csm-admin-permissions",
   CSM_ADMIN_CASE_DEESCALATORS: "csm-admin-case-deescalators",
+  CSM_ADMIN_AUDIT_LOG: "csm-admin-audit-log",
+  CSM_ADMIN_AUDIT_TABLES: "csm-admin-audit-tables",
+  CSM_ADMIN_AUDIT_TABLE_COLUMNS: "csm-admin-audit-table-columns",
+  CSM_ADMIN_AUDIT_REQUESTS: "csm-admin-audit-requests",
   CSM_PRODUCT_REPO_MAPPING: "csm-product-repo-mapping",
   SAVED_FILTER_VIEWS: "saved-filter-views",
   // Product catalogue (Products section). Each hook's key is

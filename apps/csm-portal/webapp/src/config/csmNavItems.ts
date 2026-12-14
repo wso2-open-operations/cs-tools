@@ -35,6 +35,7 @@ import {
   GitPullRequest,
   Headset,
   HeartPulse,
+  History,
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
@@ -526,6 +527,25 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         label: "SLA Engine",
         href: "/admin/sla-engine",
         icon: RefreshCw,
+        requires: "isAdmin",
+      },
+      // Admin only: the log holds old and new values of everything audited, and
+      // the screen changes which tables are audited. PermAdmin on every route,
+      // here and in entity-service (see apps/csm-portal/backend's own CLAUDE.md).
+      {
+        id: "admin.audit-log",
+        label: "Audit log",
+        href: "/admin/audit-log",
+        icon: History,
+        requires: "isAdmin",
+      },
+      // Admin only: creates accounts and projects with no Salesforce record and
+      // invites people to them (PermAdmin on every route).
+      {
+        id: "admin.internal-accounts",
+        label: "Internal accounts",
+        href: "/admin/internal-accounts",
+        icon: Building2,
         requires: "isAdmin",
       },
       // The product catalogue behind the public Support Matrix and Release

@@ -3466,7 +3466,9 @@ paths:
         records a REGISTRATION onboarding step per membership. A caller with no
         such membership - almost every call - does nothing at all. One membership
         failing does not stop the others; an error is reported only when every
-        membership failed. No request body, and no response body.
+        membership failed. Memberships of a project with no Salesforce record (Internal
+        App Support) are moved to REGISTERED in the database alone, with no Salesforce
+        call. No request body, and no response body.
       operationId: recordUserMembershipRegistration
       responses:
         "204":
@@ -4494,14 +4496,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
-      summary: Update another user's profile (timezone and/or phone), or flip them to internal.
+      summary: Update another user's profile (timezone and/or phone), flip them to internal, or activate/deactivate them.
       description: >-
         Internal callers only — unlike PATCH /users/me, the id comes from the
         path, not the caller's own token, so a trusted caller (e.g. an
         Asgardeo admin acting through apps/csm-portal/backend, when
         reassigning a team lead whose paging number needs to be set) can
-        update someone else's profile. At least one of timeZone, phone or
-        makeInternal must be present; phone has the same trim/E.164/length/clear
+        update someone else's profile. At least one of timeZone, phone,
+        makeInternal or active must be present; phone has the same trim/E.164/length/clear
         rules as PATCH /users/me. The incident call-escalation ladder dials this
         number for a team's lead, so fine-grained authorization beyond
         "internal service" (e.g. admin-only) is the caller's own job — except
@@ -4514,7 +4516,14 @@ paths:
         CSM admin (its own PermAdmin gate decides who may call this; a
         service credential with no forwarded user, or a client id other than
         csm-portal-backend's, is refused). Combinable with timeZone/phone in
-        the same call, or sent alone.
+        the same call, or sent alone. active is gated the same way: true/false
+        sets user.is_active. An inactive user is refused by the access paths that
+        read the user's row (the Customer Portal and direct user-token callers),
+        once no other active row shares the user's email (email is not unique and
+        this changes one row); a CSM Portal caller with a staff email is resolved without reading it, so
+        deactivating staff does not remove their CSM Portal data access. A caller
+        cannot deactivate their own account (400), and setting the value the user
+        already has succeeds.
       operationId: updateUser
       tags: [Users]
       parameters:
@@ -4538,13 +4547,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/PatchUserMeResponse'
         '400':
-          description: Bad request (malformed id, none of the three fields present, phone too long or not E.164, or makeInternal on a non-@wso2.com target).
+          description: Bad request (malformed id, none of the four fields present, phone too long or not E.164, makeInternal on a non-@wso2.com target, or active=false on the caller's own account).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: Caller is not an internal service (or, for makeInternal, not apps/csm-portal/backend acting on behalf of a signed-in person).
+          description: Caller is not an internal service (or, for makeInternal or active, not apps/csm-portal/backend acting on behalf of a signed-in person).
           content:
             application/json:
               schema:
@@ -4639,11 +4648,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
-      summary: Set an account's CRE and/or SRE team.
+      summary: Set an account's CRE and/or SRE team, or its AI tool setting.
       description: |
         Postgres data source only; there is no ServiceNow equivalent. Provide `creTeamId`,
-        `sreTeamId`, or both. A field left out of the request body leaves that team assignment
-        unchanged; there is currently no way to clear an assignment back to no team once set.
+        `sreTeamId`, `isAiUseEnabled`, or any combination. A field left out of the request
+        body leaves that value unchanged; there is currently no way to clear an assignment back
+        to no team once set. `isAiUseEnabled` is accepted only from the CSM portal backend
+        (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in internal person, and any other
+        caller that sends it is a 403; whether that person is an admin is the portal backend's
+        own check. A request with only team fields keeps its existing rule.
       operationId: patchAccountTeams
       parameters:
         - name: id
@@ -4974,6 +4987,115 @@ paths:
                 $ref: '#/components/schemas/ListTeamGroupEmailsResponse'
         "403":
           description: Caller is not an internal service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts:
+    post:
+      summary: Create an account that has no Salesforce record.
+      description: |
+        Only the CSM portal backend (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in
+        internal person may call it; whether that person is an admin is the portal backend's
+        own check. The `number` (`ACCT` plus ten characters) is generated, the `sf_id`
+        stays null, `isInternal` is true, and `createdBy` is the caller's email.
+      operationId: createAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountRequest'
+      responses:
+        "201":
+          description: Account created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDetail'
+        "400":
+          description: The name is missing or longer than 255 characters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller is not the CSM portal backend acting for an internal person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >-
+            Another account with no Salesforce record has this name (ignoring case and
+            surrounding spaces). The name is not unique in the database; this is checked on create.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts/{id}/projects:
+    post:
+      summary: Create an Internal App Support project under an account that has no Salesforce record.
+      description: |
+        Same caller rule as `POST /accounts`. The `sf_id` stays null, the project type is always `Internal App Support`, and `createdBy` is the caller's email.
+        A `Production` deployment (`PRIMARY_PRODUCTION`) is created with the project, in the same statement.
+        The key is upper-cased and must be 2 to 50 letters, digits or hyphens. Only an
+        account made by `POST /accounts` is accepted; any other account is a 404.
+      operationId: createAccountProject
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountProjectRequest'
+      responses:
+        "201":
+          description: Project created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedProject'
+        "400":
+          description: The name or key is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller is not the CSM portal backend acting for an internal person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such account, or it has a Salesforce record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: A project with this key already exists.
           content:
             application/json:
               schema:
@@ -5530,6 +5652,15 @@ paths:
         the membership yet.
 
 
+        On a project with no Salesforce record (Internal App Support) nothing goes to
+        Salesforce: the person is stored REGISTERED in the CSM database only (made active, marked
+        internal with the `internal` role; nothing to accept), and project_contact.invited is
+        published, with `isInternalMember` set so the consumer sends an "added to the project"
+        email and provisions no identity, keyed by
+        `CSM_INTERNAL-` plus the project contact id. The address must be in one of the
+        domains listed in `metadata` (`internal_invitation_allowed_domains`), else 400.
+
+
         Postgres data source only, and registered only when
         CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true" — the path 404s otherwise.
         A customer must be REGISTERED on the project (else 404) and hold customer_admin or
@@ -5583,7 +5714,7 @@ paths:
           description: >
             The address is already an active contact on this project, or the project,
             its account or the membership being re-invited has no Salesforce id yet (a
-            generic "please contact WSO2 support" message; the missing id is logged, not returned).
+            generic "please contact Choreo Labs support" message; the missing id is logged, not returned).
           content:
             application/json:
               schema:
@@ -5603,6 +5734,114 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /projects/{id}/internal-contacts:
+    post:
+      summary: Add a person to an internal project.
+      description: >
+        Adds the person to a project whose account is internal (no Salesforce record):
+        the address must be in an allowed domain (metadata key
+        internal_invitation_allowed_domains), the membership is written REGISTERED in
+        this database alone and a project_contact.invited event sends the "added to the
+        project" email. Nothing goes to Salesforce. A project that has a Salesforce record
+        is refused with 400. Unlike POST /projects/{id}/contacts this route does not depend on
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED or the Sales Entity settings. Same authorization
+        as POST /projects/{id}/contacts.
+      operationId: addInternalProjectContact
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CSM project id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProjectMembershipRequest'
+      responses:
+        '201':
+          description: The person is added.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMembership'
+        '400':
+          description: >
+            Bad request: not an internal project, an address outside the allowed domains,
+            no roles, or a deactivated user who must be reactivated first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The caller is not allowed to manage this project's contacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Project not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The address is already an active contact on the project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /projects/{id}/internal-contacts/remove:
+    post:
+      summary: Remove a person from an internal project, with the e-mail in the body.
+      description: >
+        Deactivates the person's membership of a project whose account is internal. The
+        e-mail travels in the request body, not the URL, so it stays out of access logs.
+        A project that has a Salesforce record is refused with 400. Needs neither
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED nor the Sales Entity settings.
+      operationId: removeInternalProjectContact
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CSM project id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoveProjectMembershipRequest'
+      responses:
+        '204':
+          description: The membership is deactivated.
+        '400':
+          description: Bad request, such as a project that is not internal or a malformed e-mail address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The caller is not allowed to manage this project's contacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Project not found, or the person is not a contact on this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /projects/{id}/contacts/validate:
     post:
       summary: Check an invitation without making it.
@@ -5615,7 +5854,8 @@ paths:
         published. A refused invitation is answered 200 with valid=false, a reason and a
         message safe to show the person inviting; error statuses mean the check itself
         could not be made. The answer is advice, not a reservation: the invitation
-        checks everything again.
+        checks everything again. On a project with no Salesforce record the checks are
+        the allowed-domain list in `metadata` and the existing-contact rule.
 
 
         Registered and gated exactly like the invitation: Postgres data source,
@@ -5683,7 +5923,8 @@ paths:
         neither the database nor Salesforce is touched. Valid only while an invitation
         is outstanding — state INVITED or RE-INVITED — and rate-limited to one send per
         membership every five minutes, measured from the EMAIL step's updatedOn in the
-        onboarding ledger.
+        onboarding ledger. On a project with no Salesforce record the event is keyed by
+        `CSM_INTERNAL-` plus the project contact id.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id — the
@@ -5732,7 +5973,7 @@ paths:
           description: >
             The membership is neither INVITED nor RE-INVITED, so there is no outstanding
             invitation to re-send; or the membership or its contact has no Salesforce id yet
-            (a generic "please contact WSO2 support" message; the missing id is logged, not returned).
+            (a generic "please contact Choreo Labs support" message; the missing id is logged, not returned).
             With deferred Salesforce writes, errorCode salesforce_sync_pending means the
             invitation's Salesforce write is still in progress (try again later) and
             salesforce_sync_failed means it failed or was never handed over (remove the
@@ -5820,7 +6061,8 @@ paths:
         call fails with 503 instead of overwriting them. The membership's state is
         untouched. An empty roles list is accepted and removes every portal-managed role
         and its project group; labels set only in Salesforce stay. The database transaction and the Salesforce write succeed together or
-        neither is applied; the database commits last.
+        neither is applied; the database commits last. On a project with no Salesforce
+        record only the CSM database changes, and the groups are replaced.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id —
@@ -5879,7 +6121,7 @@ paths:
         '409':
           description: >
             The project, its account, the membership or its contact has no Salesforce id
-            yet (a generic "please contact WSO2 support" message; the missing id is logged,
+            yet (a generic "please contact Choreo Labs support" message; the missing id is logged,
             not returned). Nothing is written to either system. With deferred Salesforce
             writes, errorCode salesforce_sync_pending means the invitation's Salesforce write
             is still in progress (try again later) and, for a role change, salesforce_sync_failed
@@ -5909,7 +6151,7 @@ paths:
         portal does today. The contact's roles are left as they are — the derived
         account-level admin role ignores deactivated memberships, so an admin losing
         their last active project loses the account-level role without anything being
-        erased.
+        erased. On a project with no Salesforce record only the CSM database changes.
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id.
@@ -5956,7 +6198,7 @@ paths:
         '409':
           description: >
             The project, its account, the membership or its contact has no Salesforce id
-            yet (a generic "please contact WSO2 support" message; the missing id is logged,
+            yet (a generic "please contact Choreo Labs support" message; the missing id is logged,
             not returned). Nothing is written to either system. With deferred Salesforce
             writes, errorCode salesforce_sync_pending means the invitation's Salesforce write
             is still in progress (try again later). A contact whose deferred write failed or
@@ -8468,6 +8710,120 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /cases/{id}/log-collection:
+    post:
+      summary: Start collecting the logs a Component Log Request asks for.
+      description: >-
+        Sends a request_logs repository dispatch to LOG_COLLECTION_REPO. The
+        pipeline runs after this returns and posts its result on the case as a
+        work note. The requester sent to the pipeline is the signed-in user.
+        Only the CSM portal backend, calling for a signed-in person, may use
+        this route, and only for an open service request created in the last
+        10 minutes.
+      operationId: startLogCollection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Service request UUID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartLogCollectionRequest'
+      responses:
+        "202":
+          description: Dispatch sent.
+        "400":
+          description: Bad request, or a required answer is missing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Caller is not the CSM portal backend calling for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Case not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >-
+            The case is not a service request, is closed, or was created more
+            than 10 minutes ago.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: >-
+            LOG_COLLECTION_REPO is not configured, or GitHub did not accept the
+            dispatch. Safe to retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Ask the log collection pipeline to delete a closed request's logs.
+      description: >-
+        Sends a purge_case repository dispatch to LOG_COLLECTION_REPO. The
+        pipeline keeps the logs for its grace period, then deletes them. Only
+        the CSM portal backend, calling for a signed-in person, may use this
+        route, and only for a case tagged component-log-request.
+      operationId: purgeLogCollection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Service request UUID.
+      responses:
+        "202":
+          description: Dispatch sent.
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Caller is not the CSM portal backend calling for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Case not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The case is not tagged component-log-request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: >-
+            LOG_COLLECTION_REPO is not configured, or GitHub did not accept the
+            dispatch. Safe to retry.
           content:
             application/json:
               schema:
@@ -11412,7 +11768,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
-          description: The month already has generated turns; send regenerate.
+          description: >
+            The month already has generated turns (send regenerate), or the
+            rota's special rotation changed while the month was being
+            generated (generate it again).
           content:
             application/json:
               schema:
@@ -11438,7 +11797,7 @@ paths:
         /absences/apply): one slot per person per day, one holder of an SRE tier, the
         window's day scope, a Night cover move filed under its team. Either the whole
         file lands or nothing does. People are named by email and resolved against the
-        team schedule's members. Only SRE rotas are accepted. Every entry needs a writer
+        team schedule's members. Only SRE and SME rotas are accepted. Every entry needs a writer
         of its team (a lead, the team's rota marker, or the family's rota admin), and a
         replace also needs a writer of every team of the rota. mode "replace" first
         removes every assignment of the rota's teams dated inside the period, except
@@ -11519,6 +11878,83 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /team-schedule/rotas/{code}/special-rotation:
+    put:
+      summary: Switch a rota's special rotation on or off.
+      description: >
+        While on, every day runs like a weekend, on the weekend shape the catalogue
+        serves: Day (SRE_WE_DAY, 06:00-18:00) and Night (SRE_WE_NIGHT,
+        18:00-06:00), or before that switch TZ1+2 (SRE_WE_TZ1) and TZ3 (SRE_TZ3),
+        instead of TZ1, TZ2 and TZ3. The body replaces the
+        stored span. A null or missing startsOn switches it off (an endsOn
+        without one is a 400); with a startsOn, a null or missing endsOn keeps
+        it on until switched off. Turns already set are not changed: regenerate
+        every coming month the old span or the new one touches (moving a span
+        from 2026-12-20..2027-01-05 to February needs December, January and
+        February; switching it off needs the months it covered). Only SRE_SAAS. A lead of one of its teams
+        or an SRE rota admin, with a user token.
+      operationId: setRotaSpecialRotation
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            example: SRE_SAAS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                startsOn: { type: string, format: date, nullable: true, example: "2026-12-20" }
+                endsOn: { type: string, format: date, nullable: true, example: "2027-01-05" }
+      responses:
+        "200":
+          description: The rota as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleRota'
+        "400":
+          description: >
+            A bad date, a date outside 2000-2100, an end before the start, an
+            end with no start, a new start before today, an end moved before
+            yesterday, or a span that ended before yesterday extended under its
+            own start (days already over are not re-read).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not a lead of the rota's teams nor an SRE rota admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not a rota with a special rotation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >
+            The stored span changed after this request read it (another switch
+            in between), so the checks above ran against a stale span; reload
+            and try again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /team-schedule/rotas/{code}/night-crew:
     get:
       summary: The TZ3 people each month of a rota was generated with.
@@ -14021,6 +14457,280 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /call-alert-stops/permission:
+    get:
+      summary: Whether the caller may stop a running call chain by hand.
+      description: >
+        The portal admin, the CRE head and the CS head may stop any target's
+        calls. A case's (CRE) calls also a CRE rota admin and the Americas
+        Team Lead; an incident's (SRE) calls also an SRE rota admin; a Git
+        issue's or an alert email's calls a CRE, SRE or SME rota admin; any
+        target, when targetType is left out, any of these people. No other
+        team lead may stop calls. The same answer decides who may read
+        GET /call-alert-chains for a case or an incident.
+      operationId: getCallAlertStopPermission
+      parameters:
+        - name: targetType
+          in: query
+          required: false
+          description: The kind of target asked about. Left out, the answer is whether the caller may stop any call alert.
+          schema:
+            type: string
+            enum: [case, incident, git_issue, mail_alert]
+      responses:
+        "200":
+          description: The caller's permission.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [canStop]
+                properties:
+                  canStop:
+                    type: boolean
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not internal staff, or a service credential with no signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: "Not found: the route is not registered on this deployment."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: The caller's rota roles could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /call-alert-stops:
+    post:
+      summary: Stop one running call chain by hand.
+      description: >
+        Saves the stop (target, reason, who, when) in call_alert_stop, then
+        publishes paging.stop_requested on the main event topic, keyed by the
+        target; csm-notification-service ends the chain running now (a case's,
+        an incident's with its SME pages, an SME Git issue's, or an alert email
+        rule's ladders). Only the running chain stops. The event names the
+        person by name, never by email.
+      operationId: stopCallAlerts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetType, targetId, reason]
+              properties:
+                targetType:
+                  type: string
+                  enum: [case, incident, git_issue, mail_alert]
+                targetId:
+                  type: string
+                  description: A case or incident UUID, owner/repo#number for a Git issue, or the alert email rule's name (at most 200 characters).
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 500
+      responses:
+        "202":
+          description: The stop is saved and sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  targetType:
+                    type: string
+                  targetId:
+                    type: string
+                  reason:
+                    type: string
+                  requestedOn:
+                    type: string
+                    format: date-time
+                  status:
+                    type: string
+                    enum: [sent]
+        "400":
+          description: "Bad request: an unknown target type, a malformed target or a reason outside 3 to 500 characters."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller may not stop call alerts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: "Not found: the route is not registered on this deployment."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: The stop could not be saved; nothing was sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: No event publisher, or the stop could not be sent (it stays saved).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /call-alert-chains:
+    get:
+      summary: A case's or an incident's call chains, newest first.
+      description: >
+        For the portal's Call alerts tab. Each chain is the last snapshot
+        csm-notification-service reported: its level, who each level calls
+        and how each call went, by name only. At most 10. Only the people
+        who may stop that target's calls may read them: the portal admin and
+        the CRE or CS head, plus a CRE rota admin and the Americas Team Lead
+        for a case and an SRE rota admin for an incident.
+      operationId: listCallAlertChains
+      parameters:
+        - name: targetType
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [case, incident]
+        - name: targetId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The chains.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chains]
+                properties:
+                  chains:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CallAlertChain'
+        "400":
+          description: An unknown target type or a target that is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The caller may not see call alerts, or is a service credential.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not served by this deployment (no database configured).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: The chains could not be read or stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /call-alert-chains/{chainId}:
+    put:
+      summary: Store a call chain's snapshot (csm-notification-service only).
+      description: >
+        Sent on every change to a case or incident chain. Only a running
+        chain takes a snapshot, and only one at least as new as the stored
+        one, so the first end reported is kept. A newer chain for the same
+        record and ladder marks an older running one replaced. A service
+        credential only.
+      operationId: putCallAlertChain
+      parameters:
+        - name: chainId
+          in: path
+          required: true
+          description: >-
+            <ladder>:<targetType>:<targetId>:<startedAt as Unix milliseconds> (whole seconds
+            are still accepted from an older sender).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallAlertChainReport'
+      responses:
+        "204":
+          description: Stored, or older than what is stored.
+        "400":
+          description: The snapshot or its id is not valid (an email as a name, an unknown status, ...).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: A user token, or a client that is not internal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not served by this deployment (no database configured).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: The chains could not be read or stored.
           content:
             application/json:
               schema:
@@ -19991,6 +20701,486 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /audit-log/search:
+    post:
+      summary: One page of the audit log, newest first (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. For the CSM portal's audit log screen: only the CSM portal
+        backend, acting for a signed-in internal person after its own admin check.
+
+        Every filter is an exact match and optional. The period searched is `from` to `to` (default: the 30 days
+        before `to`, which defaults to now) and may not be longer than 366 days, so a search skips every monthly
+        partition outside it. A page is `pagination.limit` rows (default 50, at most 200) and `nextCursor`
+        starts the next one; it is empty on the last page. A delete is one row with the field name `__row__`
+        and the whole old row as `oldValue`, or, in rows written before that shape, one row per column. A masked column's
+        value is `"[hidden]"`. The response is never cached.
+      operationId: searchAuditLog
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditLogSearchRequest'
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogSearchResponse'
+        "400":
+          description: An unknown action, a period that is empty or longer than 366 days, a limit out of range, or a cursor that is not one this endpoint gave.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/tables:
+    get:
+      summary: Every table of the audit schema and whether it is audited (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. `AUDITED` tables log updates and deletes; `NOT_AUDITED` were
+        registered and turned off (with the reason); `UNREGISTERED` were never registered. `triggerPresent` is false
+        for an audited table whose trigger is missing or disabled, which the weekly upkeep puts back.
+      operationId: listAuditTables
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      responses:
+        "200":
+          description: The tables, by name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditTablesResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/tables/{table}/columns:
+    get:
+      summary: The columns of one table, for choosing what to leave out or hide (CSM portal backend only).
+      description: Registered only when CSM_AUDIT_LOG_ENABLED=true.
+      operationId: listAuditTableColumns
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: table
+          in: path
+          required: true
+          schema:
+            type: string
+          description: A table of the audit schema, as GET /audit-log/tables lists it.
+      responses:
+        "200":
+          description: The columns in table order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditTableColumnsResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, or that person is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/requests:
+    post:
+      summary: Ask for a change to what is audited (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Nothing changes until another admin approves the request.
+        `action` fits the table's state: START for a table never audited, EDIT or STOP for an audited one, RESUME for a
+        stopped one. START and EDIT carry the columns to leave out (`excludedColumns`, never logged) and hide
+        (`maskedColumns`, logged as changed with the value hidden); neither may include a key column, and binary
+        columns are never logged. A logged value cannot be taken back, so choose the columns before asking. STOP needs a
+        `reason`. RESUME takes nothing: the table comes back with the settings it has when it is approved. A table has one
+        open request at a time, and an open request expires after 7 days.
+      operationId: createAuditChangeRequest
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAuditChangeRequest'
+      responses:
+        "201":
+          description: The request, waiting for approval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequest'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The table already has a request waiting, the request is already decided, or the table changed since it was made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    get:
+      summary: The requests to change what is audited, newest first (CSM portal backend only).
+      description: Registered only when CSM_AUDIT_LOG_ENABLED=true. At most 200. `status` filters by state; the default is every state.
+      operationId: listAuditChangeRequests
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ALL, PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED]
+          description: One state, or ALL.
+      responses:
+        "200":
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequestsResponse'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/requests/{id}/approve:
+    post:
+      summary: Approve a request, which makes the change (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Any admin except the person who asked. The table is checked again first:
+        if it changed since the request was made the answer is 409 and nothing is changed. The change and the approval commit
+        together. Creating or dropping the trigger locks the table against writes, so it gives up after 2 seconds with a 503;
+        the request stays open, try again. The change to the registry is logged under the approver.
+      operationId: approveAuditChangeRequest
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideAuditChangeRequest'
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequest'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer open (already decided or expired), or the table changed since it was made so the change no longer fits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: The table was busy; try again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/requests/{id}/reject:
+    post:
+      summary: Turn a request down (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Any admin except the person who asked, who cancels instead. A note is required.
+      operationId: rejectAuditChangeRequest
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectAuditChangeRequest'
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequest'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer open (already approved, rejected or cancelled, or expired).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit-log/requests/{id}/cancel:
+    post:
+      summary: Withdraw a request (CSM portal backend only).
+      description: |
+        Registered only when CSM_AUDIT_LOG_ENABLED=true. Only the person who asked.
+      operationId: cancelAuditChangeRequest
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The request.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideAuditChangeRequest'
+      responses:
+        "200":
+          description: The request as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditChangeRequest'
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not called through the CSM portal backend with a signed-in internal person, that person is deactivated, or they are the person who asked (or, for a cancel, are not).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: The audit log is switched off (CSM_AUDIT_LOG_ENABLED is not true), or the table or request does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer open (already approved, rejected or cancelled, or expired).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+
   /instances/usage-rollups/daily:
     post:
       summary: Recompute one UTC day's daily usage rows from the hourly rows (internal callers only).
@@ -23709,8 +24899,8 @@ components:
       description: >
         The admin-targeted counterpart to PatchUserMeRequest, for
         PATCH /users/{id} -- updating someone else's profile by id rather
-        than the caller's own, or flipping them to internal. All three
-        fields are optional pointers (unlike PatchUserMeRequest.timeZone,
+        than the caller's own, flipping them to internal, or activating/
+        deactivating them. All four fields are optional pointers (unlike PatchUserMeRequest.timeZone,
         which can never be cleared), but at least one must be present.
       properties:
         timeZone:
@@ -23732,10 +24922,17 @@ components:
             @wso2.com target and to apps/csm-portal/backend as the caller
             (see this operation's own description). false/absent leave roles
             untouched; there is no "make external" via this field.
+        active:
+          type: boolean
+          description: >
+            true activates and false deactivates the user (user.is_active).
+            Restricted to apps/csm-portal/backend as the caller, like
+            makeInternal; a caller may not deactivate their own account.
       anyOf:
         - required: [timeZone]
         - required: [phone]
         - required: [makeInternal]
+        - required: [active]
 
     PatchUserMeUpdated:
       type: object
@@ -23760,6 +24957,9 @@ components:
           description: >
             Set only when this request's makeInternal was true -- the
             resulting user_type. Omitted on every other PATCH /users/{id}.
+        active:
+          type: boolean
+          description: Set only when this request's active was present -- the user's resulting is_active.
 
     PatchUserMeResponse:
       type: object
@@ -23801,7 +25001,18 @@ components:
         searchQuery:
           type: string
           maxLength: 200
-          description: Case-insensitive match against username and email.
+          description: >-
+            Case-insensitive match against username and email. A query in UUID form
+            also matches the user whose id it is.
+        searchQueryEmails:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: >-
+            Emails the `searchQuery` also matches, exactly and case-insensitively.
+            For a caller that can map the query to a user this database cannot (an
+            Asgardeo ID). Ignored when `searchQuery` is empty.
         roleIds:
           type: array
           maxItems: 20
@@ -23860,6 +25071,13 @@ components:
             caller's team registry is keyed by group name: group ids differ between
             environments while the names do not, and a configured team may carry no id at
             all. ServiceNow data source only.
+        userTypes:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            enum: [internal, customer, system]
+          description: Filter by one or more user types. PostgreSQL data source only; refused with a 400 on ServiceNow.
         active:
           type: boolean
           nullable: true
@@ -24073,6 +25291,11 @@ components:
         phone:
           type: string
           description: The user's phone number. Omitted when none is stored.
+        sfId:
+          type: string
+          description: >
+            Id of the user's contact record in the external CRM (`user.sf_id`).
+            Omitted when the user has none.
         roles:
           type: array
           uniqueItems: true
@@ -24222,6 +25445,11 @@ components:
         hasProject:
           type: boolean
           description: When true, only accounts with at least one project. Postgres data source only.
+        internalOnly:
+          type: boolean
+          description: >-
+            When true, only the accounts made by `POST /accounts` (no Salesforce record).
+            Postgres data source only.
         risks:
           type: array
           items:
@@ -24565,6 +25793,9 @@ components:
           type: boolean
         hasKbReferences:
           type: boolean
+        isInternal:
+          type: boolean
+          description: True for an account made by `POST /accounts` (no Salesforce record; its `sf_id` is null).
         createdOn:
           type: string
         createdBy:
@@ -24667,6 +25898,9 @@ components:
           type: boolean
         hasKbReferences:
           type: boolean
+        isInternal:
+          type: boolean
+          description: True for an account made by `POST /accounts` (no Salesforce record; its `sf_id` is null).
         createdOn:
           type: string
         createdBy:
@@ -24691,6 +25925,14 @@ components:
           description: >-
             The account's life cycle (Salesforce account status), e.g. Customer, Prospect,
             Partner, Lost Customer, Lost Prospect. Always null on the ServiceNow data source.
+        isAiUseEnabled:
+          type: boolean
+          description: >-
+            Whether the AI tools may be used for the account (`account.ai_tool_use_enabled`,
+            default true). Internal callers only (internal staff and authorized internal
+            service clients): this route is internal-only and no customer-facing shape
+            carries it. Absent on the ServiceNow data source and when
+            the database does not have the column yet.
 
     SearchAccountsResponse:
       type: object
@@ -24873,6 +26115,7 @@ components:
               - subscription
               - cloud_evaluation_support
               - internal
+              - internal_app_support
               - platformer_subscription
               - cloud_support
               - professional_services
@@ -25081,6 +26324,13 @@ components:
           type: boolean
         kbReferencesEnabled:
           type: boolean
+        isAiUseEnabled:
+          type: boolean
+          description: >-
+            Whether the AI tools may be used for the account (`account.ai_tool_use_enabled`,
+            default true). Returned only to internal staff reading through an internal portal:
+            a customer, and the customer portal's backend, never get it. Absent when not
+            returned or when the database does not have the column yet.
         isPartner:
           type: boolean
           nullable: true
@@ -25166,6 +26416,7 @@ components:
             - subscription
             - cloud_evaluation_support
             - internal
+            - internal_app_support
             - platformer_subscription
             - cloud_support
             - professional_services
@@ -25266,6 +26517,7 @@ components:
             - subscription
             - cloud_evaluation_support
             - internal
+            - internal_app_support
             - platformer_subscription
             - cloud_support
             - professional_services
@@ -25720,6 +26972,15 @@ components:
             invitation email. Only honoured when this request creates the
             Salesforce contact; an existing contact keeps its own flag.
 
+    RemoveProjectMembershipRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          description: The address of the person to remove.
+
     ValidateProjectMembershipRequest:
       type: object
       required: [email]
@@ -25863,7 +27124,7 @@ components:
           description: Case-insensitive match against product name.
         class:
           type: string
-          enum: [software, service, product_model, software_model, service_model]
+          enum: [software, service, internal_app, product_model, software_model, service_model]
           description: >
             Optional filter restricting results to a single product class.
             Accepted values and default behavior depend on the active data
@@ -25888,7 +27149,7 @@ components:
           type: string
         class:
           type: string
-          enum: [software, service]
+          enum: [software, service, internal_app]
         createdOn:
           type: string
           format: date-time
@@ -26536,7 +27797,7 @@ components:
 
     CreateDeployedProductRequest:
       type: object
-      required: [projectId, deploymentId, productId, versionId]
+      required: [projectId, deploymentId, productId]
       properties:
         projectId:
           type: string
@@ -26553,7 +27814,10 @@ components:
         versionId:
           type: string
           format: uuid
-          description: UUID of the product version being deployed.
+          description: >-
+            UUID of the product version being deployed. Required, except for an INTERNAL_APP
+            product (no versions), where it must be empty. An Internal App Support project takes
+            only INTERNAL_APP products, and those can be deployed only there.
         cores:
           type: integer
           description: Number of cores allocated for the product.
@@ -26668,11 +27932,42 @@ components:
             $ref: '#/components/schemas/ProductUpdateEntry'
           description: The deployed product's update-history array as it stands after the write.
 
+    CreateAccountProjectRequest:
+      type: object
+      required: [name, key]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        key:
+          type: string
+          minLength: 2
+          maxLength: 50
+    CreatedProject:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key:
+          type: string
+    CreateAccountRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
     UpdateAccountTeamsRequest:
       type: object
       description: |
-        At least one of `creTeamId`/`sreTeamId` must be provided. A field left out of the
-        request body leaves that team assignment unchanged; there is currently no way to
+        At least one of `creTeamId`/`sreTeamId`/`isAiUseEnabled` must be provided. A field
+        left out of the request body leaves that value unchanged; there is currently no way to
         clear an assignment back to no team once set.
       properties:
         creTeamId:
@@ -26683,6 +27978,9 @@ components:
           type: string
           format: uuid
           description: References an existing team. Omit to leave the account's SRE team unchanged.
+        isAiUseEnabled:
+          type: boolean
+          description: Turns the AI tools on or off for the account. CSM portal backend only (403 otherwise).
       anyOf:
         - required:
             - creTeamId
@@ -26694,6 +27992,11 @@ components:
           properties:
             sreTeamId:
               type: string
+        - required:
+            - isAiUseEnabled
+          properties:
+            isAiUseEnabled:
+              type: boolean
 
     UpdateCaseRequest:
       type: object
@@ -28375,6 +29678,12 @@ components:
             Tags currently attached to the case, fetched via a best-effort lookup against the
             backing data source. null if that lookup failed; the rest of the case detail is
             still valid in that case, not an indication the case has no tags.
+        isInternal:
+          type: boolean
+          description: >-
+            True for an internal case (a service request raised from a staff-only catalog
+            item). Customers and the customer portal never see internal cases, so it is
+            always false for them; its events email WSO2 staff only.
 
     CaseSearchView:
       type: object
@@ -31705,6 +33014,14 @@ components:
             escalation ladder keeps its own timing.
         sourceSheet: { type: string }
         sortOrder: { type: integer }
+        specialStartsOn:
+          type: string
+          format: date
+          description: First day of the special rotation (Day/Night every day); absent when off.
+        specialEndsOn:
+          type: string
+          format: date
+          description: Last day of the special rotation; absent when it runs until switched off.
     ScheduleShift:
       type: object
       description: >
@@ -32101,6 +33418,14 @@ components:
             rest of the day. (An escalation turn only ever displaces what is in
             its own zone or overlaps it in time, so one engineer can hold turns
             in two zones on one day.)
+        emptyOtherDays:
+          type: boolean
+          description: >-
+            With a shiftCode, empties each special rotation day of the span
+            the window is not worked on instead of skipping it, in the same
+            transaction. A plain weekend is still skipped. The roster's Clear:
+            the days the standing window is worked go back to it and the
+            special days are emptied, all or nothing.
 
     ApplyScheduleRangeResponse:
       type: object
@@ -33967,6 +35292,13 @@ components:
             a page that starts past them continues in the source's own order, and the
             page that crosses the 250th match is completed from the rows after it, so
             pages are always full. A whitespace-only query is the same as no query.
+        ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+          description: "Restricts the result to the services with these ids, for a caller that holds only an id and needs its name (for example a filter restored from a URL). Combines with searchQuery: a service must match both. Omitted or empty means no id filter. At most 200 ids; more, or an id that is not a UUID, is rejected with a validation error. Ids that match no service are ignored. Applied on the PostgreSQL data source only; other data sources ignore it."
 
     SearchITServicesRequest:
       type: object
@@ -34335,7 +35667,7 @@ components:
       description: name and class are required on create.
       properties:
         name: {type: string, maxLength: 100}
-        class: {type: string, enum: [software, service]}
+        class: {type: string, enum: [software, service, internal_app]}
         code: {type: string, maxLength: 64, nullable: true}
         unit: {type: string, enum: [integration, iot, iam, choreo, asgardeo, apim, analytics, devant, bijira, null], nullable: true}
         businessUnit: {type: string, enum: [integration_software, integration_cloud, iam, corporate, null], nullable: true}
@@ -35734,6 +37066,138 @@ components:
         problem:
           type: string
 
+    AuditLogSearchRequest:
+      type: object
+      properties:
+        filters:
+          type: object
+          properties:
+            tableName: {type: string}
+            recordId: {type: string, description: The row's key; a composite key is a JSON array.}
+            fieldName: {type: string, description: "A column name, or __row__ for a delete."}
+            action: {type: string, enum: [UPDATE, DELETE]}
+            createdBy: {type: string, description: "Who made the change, as logged."}
+            from: {type: string, format: date-time}
+            to: {type: string, format: date-time}
+        pagination:
+          type: object
+          properties:
+            limit: {type: integer, minimum: 1, maximum: 200, default: 50}
+            cursor: {type: string, description: The nextCursor of the previous page.}
+
+    AuditLogEntry:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        createdOn: {type: string, format: date-time}
+        schemaName: {type: string}
+        tableName: {type: string}
+        recordId: {type: string}
+        fieldName: {type: string}
+        action: {type: string, enum: [INSERT, UPDATE, DELETE], description: INSERT only in rows written by an older trigger.}
+        oldValue: {description: "The value before, as JSON; null when there was none."}
+        newValue: {description: "The value after, as JSON; null for a delete."}
+        createdBy: {type: string}
+        transactionId: {type: integer, format: int64, description: Rows of one transaction share it.}
+        requestId: {type: string, nullable: true}
+
+    AuditLogSearchResponse:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+        nextCursor: {type: string, description: Empty on the last page.}
+        from: {type: string, format: date-time, description: The period that was searched.}
+        to: {type: string, format: date-time}
+
+    AuditTable:
+      type: object
+      properties:
+        schemaName: {type: string}
+        tableName: {type: string}
+        status: {type: string, enum: [AUDITED, NOT_AUDITED, UNREGISTERED]}
+        keyColumns: {type: array, items: {type: string}}
+        excludedColumns: {type: array, items: {type: string}}
+        maskedColumns: {type: array, items: {type: string}}
+        reason: {type: string, nullable: true, description: Why auditing was stopped.}
+        registeredOn: {type: string, format: date-time, nullable: true}
+        triggerPresent: {type: boolean, description: False for an audited table whose trigger is missing or disabled.}
+
+    AuditTablesResponse:
+      type: object
+      properties:
+        tables:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditTable'
+
+    AuditTableColumn:
+      type: object
+      properties:
+        columnName: {type: string}
+        dataType: {type: string}
+        isKey: {type: boolean}
+        isBinary: {type: boolean, description: "Never logged, whatever is chosen."}
+
+    AuditTableColumnsResponse:
+      type: object
+      properties:
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditTableColumn'
+
+    CreateAuditChangeRequest:
+      type: object
+      required: [tableName, action]
+      properties:
+        tableName: {type: string}
+        action: {type: string, enum: [START, EDIT, STOP, RESUME]}
+        keyColumns: {type: array, items: {type: string}, description: "START and EDIT: default is the primary key."}
+        excludedColumns: {type: array, items: {type: string}, description: "START and EDIT: never logged."}
+        maskedColumns: {type: array, items: {type: string}, description: "START and EDIT: logged as changed, value hidden."}
+        reason: {type: string, maxLength: 500, description: "STOP: why auditing is stopped. Required then."}
+
+    DecideAuditChangeRequest:
+      type: object
+      properties:
+        note: {type: string, maxLength: 500, description: An optional note.}
+
+    RejectAuditChangeRequest:
+      type: object
+      required: [note]
+      properties:
+        note: {type: string, minLength: 1, maxLength: 500, pattern: '\S', description: Why the request is turned down; not blank. Shown to the person who asked.}
+
+    AuditChangeRequest:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tableName: {type: string}
+        action: {type: string, enum: [START, EDIT, STOP, RESUME]}
+        keyColumns: {type: array, items: {type: string}}
+        excludedColumns: {type: array, items: {type: string}}
+        maskedColumns: {type: array, items: {type: string}}
+        reason: {type: string, nullable: true}
+        requestedBy: {type: string}
+        requestedOn: {type: string, format: date-time}
+        expiresOn: {type: string, format: date-time}
+        status: {type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED]}
+        decidedBy: {type: string, nullable: true}
+        decidedOn: {type: string, format: date-time, nullable: true}
+        decisionNote: {type: string, nullable: true}
+
+    AuditChangeRequestsResponse:
+      type: object
+      properties:
+        truncated: {type: boolean, description: "True when there were more than 200 requests and older ones were left out: choose a status to narrow the list."}
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditChangeRequest'
+
     AuditLogMaintenanceResponse:
       type: object
       properties:
@@ -35773,6 +37237,108 @@ components:
           items:
             type: string
 
+    CallAlertChainFields:
+      type: object
+      required: [targetType, targetId, ladder, startedAt, reportedAt, levels]
+      properties:
+        targetType:
+          type: string
+          enum: [case, incident]
+        targetId:
+          type: string
+          format: uuid
+        ladder:
+          type: string
+          enum: [CRE, SRE]
+        reference:
+          type: string
+          description: The case or incident number.
+        priority:
+          type: string
+        channel:
+          type: string
+          enum: [call, chat, both, log]
+        endReason:
+          type: string
+          maxLength: 600
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+        nextAt:
+          type: string
+          format: date-time
+          description: When the next call is due; running chains only.
+        reportedAt:
+          type: string
+          format: date-time
+        levels:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [level, role, at, calls]
+            properties:
+              level:
+                type: string
+                description: L0 to L9, as the ladder names its rungs (the CRE ladder from L0, the SRE one from L1).
+              role:
+                type: string
+              at:
+                type: string
+                format: date-time
+              calls:
+                type: array
+                maxItems: 200
+                items:
+                  type: object
+                  required: [name, attempt, at, outcome]
+                  properties:
+                    name:
+                      type: string
+                      description: The person's name, never an email.
+                    attempt:
+                      type: integer
+                    at:
+                      type: string
+                      format: date-time
+                    outcome:
+                      type: string
+                      enum: [scheduled, called, posted, failed, cancelled]
+                    held:
+                      type: boolean
+              issues:
+                type: array
+                maxItems: 50
+                description: "Why someone on this level cannot be called (e.g. NO_NUMBER), each code once; MORE_CALLS_NOT_SHOWN when the level had more than 200 calls."
+                items:
+                  type: string
+    CallAlertChainReport:
+      description: A chain snapshot as the notification service reports it.
+      allOf:
+        - $ref: '#/components/schemas/CallAlertChainFields'
+        - type: object
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [running, acknowledged, stopped, ended, finished]
+    CallAlertChain:
+      description: >-
+        A stored chain. Its status can also be replaced (a newer chain for the same
+        record and ladder took over), which a report never sends.
+      allOf:
+        - $ref: '#/components/schemas/CallAlertChainFields'
+        - type: object
+          required: [chainId, status]
+          properties:
+            chainId:
+              type: string
+            status:
+              type: string
+              enum: [running, acknowledged, stopped, ended, finished, replaced]
     ErrorResponse:
       type: object
       description: >-
@@ -36546,6 +38112,11 @@ components:
         assignedTo:
           $ref: '#/components/schemas/EntityRef'
           nullable: true
+        service:
+          nullable: true
+          description: The incident's service; null when it has none.
+          allOf:
+            - $ref: '#/components/schemas/EntityRef'
         createdOn:
           type: string
         createdBy:
@@ -37207,6 +38778,25 @@ components:
             Platform user UUIDs to remove from the incident watch list, applied as `addWatchers`
             is. Not watching is a no-op, and the last watcher may be removed. A user named in both
             lists is a 400.
+        closeOutages:
+          type: array
+          description: |
+            Open outages of this incident to close in the same transaction as a move to RESOLVED,
+            CLOSED or CANCELLED. Every open outage of the incident must be listed, or the update is
+            refused with a 409 naming the outage ("Close outage <number> before resolving this
+            incident."). Only valid with one of those states (400 otherwise); an id that is not an
+            outage of this incident is a 400. Ignored when the incident is already in that state.
+          items:
+            type: object
+            additionalProperties: false
+            required: [outageId]
+            properties:
+              outageId:
+                type: string
+                format: uuid
+              end:
+                type: string
+                description: When service recovered; `YYYY-MM-DD HH:mm:ss` or ISO-8601. Defaults to now.
         environment:
           type: string
           nullable: true
@@ -37345,6 +38935,7 @@ components:
             - state
             - assignmentGroupId
             - assignedUserId
+            - serviceId
         op:
           type: string
           enum: [in]
@@ -37364,6 +38955,9 @@ components:
           assignment group by.
         - **assignedUserId** (in): assignee UUIDs to filter the problem's
           assigned user by.
+        - **serviceId** (in): service UUIDs. Matches the problem's own
+          service, else its primary incident's (most problems have no service
+          of their own but hang off an incident that has one).
 
     SearchProblemsRequest:
       type: object
@@ -37443,6 +39037,16 @@ components:
         subject:
           type: string
           nullable: true
+        service:
+          type: object
+          nullable: true
+          description: The problem's own service, else its primary incident's.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
 
     SearchProblemsResponse:
       type: object
@@ -40907,6 +42511,15 @@ components:
             Total accumulated time (whole seconds) this clock has spent
             paused across every completed pause/resume cycle so far — NOT
             including any currently-open pause (see pausedOn for that).
+        businessPauseDurationSeconds:
+          type: integer
+          format: int64
+          description: >-
+            The part of pauseDurationSeconds that falls on business days
+            (sla.business_pause_duration). A consumer scheduling a 'WSO2
+            Business days' clock adds this, not pauseDurationSeconds (which
+            also counts the weekends the business arithmetic already skips),
+            to the policy duration. 0 for any other schedule.
         durationSeconds:
           type: integer
           format: int64
@@ -42174,6 +43787,46 @@ components:
             Tickets this stage left out because they failed it repeatedly (3
             FAILED events in 7 days). Due, but not retried until those failures
             age out.
+    StartLogCollectionRequest:
+      type: object
+      description: >-
+        A Component Log Request's form answers. At least one of podName,
+        componentId or namespace is required.
+      required: [cluster, startTime, endTime, namedEmails]
+      additionalProperties: false
+      properties:
+        cluster:
+          type: string
+          pattern: '\S'
+        environment:
+          type: string
+        podName:
+          type: string
+        startTime:
+          type: string
+          pattern: '\S'
+        endTime:
+          type: string
+          pattern: '\S'
+        namedEmails:
+          type: string
+          pattern: '\S'
+          description: Comma-separated emails of the people given access to the logs.
+        namespace:
+          type: string
+        component:
+          type: string
+        componentId:
+          type: string
+          format: uuid
+          description: Choreo component UUID, as on a CRE case.
+        environmentId:
+          type: string
+          format: uuid
+          description: Choreo environment UUID, as on a CRE case.
+        query:
+          type: string
+          description: The request's search text.
     AutoclosureAdvanceRequest:
       type: object
       required: [stage]

@@ -57,6 +57,70 @@ func TestCaseService_CreateCase_RejectsDeployedProductCategoryOutsideAllowList(t
 	}
 }
 
+// TestCaseService_CreateCase_StaffOnlyItemSkipsDeployedProductCategory: CSM
+// staff raising a staff-only item (a Component Log Request for a CDP customer)
+// on a "cl" product the project type does not allow is accepted, while the
+// same product is still refused for an ordinary item (the test above).
+func TestCaseService_CreateCase_StaffOnlyItemSkipsDeployedProductCategory(t *testing.T) {
+	referenceDataRepo := &fakeReferenceDataRepo{projectType: &repository.ProjectTypeRow{
+		SrProductCategories: []string{"PDP"},
+	}}
+	deployedProductRepo := &stubDeployedProductRepo{
+		getDeployedProductCategory: func(context.Context, string) (*string, error) {
+			t.Fatal("the category of a staff-only item's product should not be checked")
+			return nil, nil
+		},
+	}
+	repo := &stubCaseRepo{
+		createCase: func(_ context.Context, req domain.CreateCaseRequest) (domain.Case, error) {
+			return domain.Case{ID: "case-1", Number: "CS-PORTAL-000001", CreatedBy: req.CreatedBy}, nil
+		},
+	}
+	svc := WithProductCategoryEnforcement(
+		NewCaseService(repo, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil),
+		referenceDataRepo, deployedProductRepo,
+	)
+	svc = WithCSMOnlyCatalogItemCheck(svc, stubCSMOnlyItems{csmOnly: true})
+
+	req := validServiceRequestCreateCaseRequest()
+	req.CreatedBy = "system"
+	resp, err := svc.CreateCase(context.Background(), req)
+	if err != nil {
+		t.Fatalf("CreateCase: %v", err)
+	}
+	if resp.Case.ID != "case-1" {
+		t.Errorf("Case.ID = %q, want %q", resp.Case.ID, "case-1")
+	}
+}
+
+// TestCaseService_CreateCase_CustomerStaffOnlyItemKeepsCategoryCheck: for a
+// customer the category check still runs first, as before staff-only items
+// were exempt, so a customer gets the same answer as they always did.
+func TestCaseService_CreateCase_CustomerStaffOnlyItemKeepsCategoryCheck(t *testing.T) {
+	referenceDataRepo := &fakeReferenceDataRepo{projectType: &repository.ProjectTypeRow{
+		SrProductCategories: []string{"PDP"},
+	}}
+	deployedProductRepo := &stubDeployedProductRepo{
+		getDeployedProductCategory: func(context.Context, string) (*string, error) {
+			return categoryPtr("cl"), nil
+		},
+	}
+	svc := WithProductCategoryEnforcement(
+		NewCaseService(&stubCaseRepo{}, stubUserRepo{}, nil, stubAccess{scope: csmOnlyCustomerScope}, nil),
+		referenceDataRepo, deployedProductRepo,
+	)
+	svc = WithCSMOnlyCatalogItemCheck(svc, panickingCSMOnlyItems{t})
+
+	req := validServiceRequestCreateCaseRequest()
+	req.CreatedBy = "system"
+	_, err := svc.CreateCase(context.Background(), req)
+
+	var validationErr *apierror.ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatalf("CreateCase err = %v, want *apierror.ValidationError", err)
+	}
+}
+
 // TestCaseService_CreateCase_RejectsNilDeployedProductCategoryWhenRestricted
 // is the fail-closed case explicitly chosen over fail-open: a deployed
 // product with NO category set at all must still be rejected once its

@@ -32,7 +32,7 @@ interface ProjectSuspensionOverridePatchResponse {
 
 /**
  * Exclude a project from (or put it back into) the automatic closure process
- * via `PATCH /projects/{id}` `{suspensionProcessOverridden}` — admin only (the
+ * via `PATCH /projects/{id}` `{suspensionProcessOverridden}` — admin or project_state_manager (the
  * backend answers 403 otherwise; `usePortalAccess().canUpdateProjectSuspensionOverride`
  * only decides whether the control is editable). While the flag is true the
  * automatic process never evaluates the project. Mirrors

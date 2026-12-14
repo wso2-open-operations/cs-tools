@@ -314,12 +314,12 @@ const (
 	// a holder needs a viewing role separately to see the project at all.
 	PermManageOnboarding
 	// PermManageProjectClosureState is setting a project's overall closure
-	// state (suspend, reactivate and the other states) -- the closureState
-	// field of PATCH /projects/{id}. Held ONLY by the project_state_manager role
-	// and admin; the CS engineer does not hold it. Checked in-handler
+	// state (suspend, reactivate and the other states) and the automatic-closure
+	// switch -- the closureState and suspensionProcessOverridden fields of
+	// PATCH /projects/{id}. Held ONLY by the project_state_manager role and
+	// admin; the CS engineer does not hold it. Checked in-handler
 	// (ProjectHandler.UpdateProject), like PermManageOnboarding, and it grants
-	// no read access. The sibling admin-only field, suspensionProcessOverridden,
-	// stays on PermAdmin: this permission covers closureState and nothing else.
+	// no read access.
 	PermManageProjectClosureState
 	// PermUpdateProject is the route-level floor for PATCH /projects/{id} --
 	// CsEngineer ∪ Admin ∪ OnboardingLead ∪ ProjectStateManager, the same

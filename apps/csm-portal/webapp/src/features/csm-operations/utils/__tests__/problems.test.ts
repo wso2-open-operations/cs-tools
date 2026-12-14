@@ -125,7 +125,7 @@ describe("buildProblemSearchFilters", () => {
 
   it("merges state and SRE team into one filters array alongside searchQuery", () => {
     const out = buildProblemSearchFilters(
-      { search: "", states: ["NEW", "ASSESS"], sreTeamIds: ["team-apollo"] },
+      { search: "", states: ["NEW", "ASSESS"], sreTeamIds: ["team-apollo"], serviceIds: [] },
       "disk",
     );
     expect(out).toEqual({
@@ -136,6 +136,12 @@ describe("buildProblemSearchFilters", () => {
       ],
     });
     expect(out).not.toHaveProperty("states");
+  });
+
+  it("sends selected services as a serviceId/in generic filter entry", () => {
+    expect(
+      buildProblemSearchFilters({ ...DEFAULT_PROBLEM_FILTERS, serviceIds: ["svc-1", "svc-2"] }, ""),
+    ).toEqual({ filters: [{ field: "serviceId", op: "in", values: ["svc-1", "svc-2"] }] });
   });
 
   it("sends selected SRE teams as an assignmentGroupId/in generic filter entry", () => {

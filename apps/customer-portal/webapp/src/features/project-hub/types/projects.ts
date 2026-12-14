@@ -96,6 +96,8 @@ export type SearchProjectsResponse = PaginationResponse & {
 // Filter type for project search filters.
 export type ProjectSearchFilters = {
   searchQuery?: string;
+  // "mine" limits results to the projects the user is a contact of.
+  scope?: "mine" | "all";
 };
 
 // Request type for searching projects.

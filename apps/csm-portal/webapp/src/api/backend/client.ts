@@ -194,6 +194,10 @@ export function useBackendApi(): BackendApi {
           body: JSON.stringify(body),
         });
         if (!response.ok) throw await readError(response, correlationId);
+        // A PATCH that only records a change (stopping or restarting auditing
+        // for a table) answers 204 with no body, which response.json() would
+        // throw on after the change had already been made.
+        if (response.status === 204) return null as TResponse;
         return (await response.json()) as TResponse;
       },
       async delete(path: string, body?: unknown): Promise<void> {

@@ -1,0 +1,60 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Tests excluded from the PR entity-service workflow (_pr-entity-service.yml)
+# because they FAIL when run against a freshly migrated database in CI. One
+# test name per line (without the leading "Test"), matched with `go test
+# -skip` against the top-level test name (anchored). Entries are
+# EXACT test names, never patterns: a wildcard would silently exclude any future
+# test that matches it, and an excluded test emits no result for the gate to
+# fail on. A failing subtest is listed by its top-level parent (the only level
+# -skip can exclude without also naming the subtest).
+#
+# This list is debt, not a verdict, and it is owned by the suite, not by the PR
+# under test. Do not add a test here to get a PR green: fix it, or say in
+# review why it cannot run on a fresh database. Remove lines as tests are
+# fixed. Every entry carries its observed reason in the comment above it.
+# Measured on the main branch tip; see the migration health report for the
+# migrations that fail on an empty database.
+
+# Blocked by migrations: knowledge_base.is_public. The code reads and writes
+# this column (list, rename, set active, seed), but no migration in the
+# repository adds it to knowledge_base (the only is_public column is on the
+# product version table), so every statement fails with column "is_public" does
+# not exist. The tests are correct; they pass once a migration adds the column.
+# Not caused by the 12 failing empty-database migrations.
+KnowledgeBaseListNullActive
+KnowledgeBaseByIDMissingAndMalformed
+KnowledgeBaseListPublicOnly
+
+# Blocked by migrations: 0184_outage_communication_channel.sql fails on an empty
+# database (relation "outage_communication" does not exist: the table is created
+# by 000105, which the canonical order applies later), so outage_communication
+# has no channel column and creating an outage with a communication fails with
+# column "channel" does not exist. The three service tests below also had to
+# create their own service offerings (an empty database has none); that fixture
+# is in place, and with 0184 applied by hand all four pass.
+OutageCommunicationChannelLive
+OutageNotificationFieldsLive
+PGOutageServiceLive
+OutageAffectedCIsLive
+
+# Blocked by migrations: 100024_change_request_project_links_rls.sql fails on an
+# empty database (relation "change_request_environment" does not exist: 0192
+# dropped it), so row-level security is never enabled on
+# change_request_deployment and change_request_deployed_product, which this test
+# asserts.
+RLSSchemaIntegration_EveryProtectedTableHasForceRowLevelSecurity

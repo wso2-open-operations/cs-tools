@@ -21,6 +21,7 @@ import {
   Chip,
   IconButton,
   Skeleton,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -351,6 +352,9 @@ export default function CsmAccountDetailPage(): JSX.Element {
   const resolvedBackPath = fromListState?.from ?? "/customers/accounts";
   const { data, isLoading, isError } = useGetAccount(id);
   const patchAccountTeams = usePatchAccountTeams(id);
+  // Its own instance, so a failed switch is never shown as a teams-dialog error and
+  // the other way round.
+  const patchAiToolUsage = usePatchAccountTeams(id);
   const [editTeamsOpen, setEditTeamsOpen] = useState(false);
   // Client-side affordance only — the backend enforces the actual admin gate
   // on PATCH /accounts/{id}; hiding the control here just avoids offering an
@@ -517,6 +521,33 @@ export default function CsmAccountDetailPage(): JSX.Element {
               color={a.hasKbReferences ? "success" : "default"}
               label={a.hasKbReferences ? "Enabled" : "Disabled"}
             />
+          </MetaCell>
+          <MetaCell label="AI Tool Usage">
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <Chip
+                size="small"
+                variant="outlined"
+                color={a.isAiUseEnabled !== false ? "success" : "default"}
+                label={a.isAiUseEnabled !== false ? "Enabled" : "Disabled"}
+              />
+              {isAdmin && (
+                <Switch
+                  size="small"
+                  className="csm-print-hide"
+                  checked={a.isAiUseEnabled !== false}
+                  disabled={patchAiToolUsage.isPending}
+                  onChange={(e) => patchAiToolUsage.mutate({ isAiUseEnabled: e.target.checked })}
+                  slotProps={{ input: { "aria-label": "AI tool usage" } }}
+                />
+              )}
+            </Box>
+            {patchAiToolUsage.isError && (
+              <Typography variant="caption" color="error" role="alert">
+                {patchAiToolUsage.error instanceof BackendApiError && patchAiToolUsage.error.status === 403
+                  ? "Only an admin can change this."
+                  : "Could not update the AI tool setting. Try again."}
+              </Typography>
+            )}
           </MetaCell>
           <MetaCell label="Created on">
             <Typography variant="body2">{formatDate(a.createdOn)}</Typography>

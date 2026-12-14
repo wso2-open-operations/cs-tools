@@ -6650,33 +6650,25 @@ components:
           type: string
         isReadOnly:
           type: boolean
+          deprecated: true
           description: >-
-            True only for an INTERNAL-type user (entity-service's own
-            user_type) who holds none of this deployment's configured
-            AUTH_INTERNAL_WRITE_GROUPS on their own token. Always false for a
-            genuine customer/partner, and always false for every caller when
-            AUTH_INTERNAL_WRITE_GROUPS is unset (the gate is off by default).
-            The webapp hides write-path UI when this is true; the backend
-            also enforces it on every write route independently, so this is
-            a UI hint, not the security boundary.
-        writableProjectIds:
-          type: array
-          items:
-            type: string
-          description: >-
-            Present only when isReadOnly is true: the ids of the projects in
-            which this user may still write (they are a registered contact of
-            the project and its key is in AUTH_INTERNAL_WRITE_PROJECT_KEYS).
-            The webapp lifts its read-only restriction inside those projects
-            only.
+            Always false. It used to be true for an internal user outside
+            AUTH_INTERNAL_WRITE_GROUPS; such a user is now a customer on the
+            projects they are a contact of, and entity-service decides what they
+            may do there. Kept so older clients keep working.
         contactProjectIds:
           type: array
           items:
             type: string
           description: >-
             Present only for an internal user: the ids of the projects they are
-            a registered contact of. The webapps let staff close a case only in
-            these projects; entity-service checks it again on the close.
+            a registered contact of. On these projects the webapps give them the
+            customer's features; entity-service decides the same way per project.
+        canViewAllProjects:
+          type: boolean
+          description: >-
+            True for an internal user in the staff groups, who can see every
+            project and so may switch between My projects and All projects.
 
     UserUpdateRequest:
       type: object
@@ -6700,6 +6692,12 @@ components:
       properties:
         searchQuery:
           type: string
+        scope:
+          type: string
+          enum: [mine, all]
+          description: >-
+            "mine" narrows the search to the projects the caller is a registered
+            contact of; "all" or absent changes nothing. It can only narrow.
 
     SearchProjectsRequest:
       description: >
@@ -9635,6 +9633,13 @@ components:
               type: array
               items:
                 type: string
+            scope:
+              type: string
+              enum: [mine, all]
+            description: >-
+              "mine" narrows the search to the projects (and their cases) the
+              caller is a registered contact of; "all" or absent changes nothing.
+              It can only narrow.
         sortBy:
           type: object
           properties:
