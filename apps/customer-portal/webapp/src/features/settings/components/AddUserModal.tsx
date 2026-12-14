@@ -35,6 +35,7 @@ import {
   useTheme,
 } from "@wso2/oxygen-ui";
 import { Code, Crown, Monitor, Shield, Star, X } from "@wso2/oxygen-ui-icons-react";
+import { isInternalAppSupportProject } from "@utils/permission";
 import { useValidateProjectContact } from "@features/settings/api/useValidateProjectContact";
 import {
   ADD_USER_DETAILS_INTRO,
@@ -57,6 +58,8 @@ import {
   ADD_USER_MODAL_SEND_INVITATION,
   ADD_USER_MODAL_TITLE,
   ADD_USER_MODAL_VALIDATING,
+  INTERNAL_APP_ALLOWED_ROLE_IDS,
+  INTERNAL_APP_ROLES_HINT,
 } from "@features/settings/constants/settingsConstants";
 import {
   AddUserModalStep,
@@ -116,8 +119,12 @@ export default function AddUserModal({
   onClose,
   onSubmit,
   isSubmitting = false,
+  projectTypeLabel,
 }: AddUserModalProps): JSX.Element {
   const theme = useTheme();
+  const isInternalApp = isInternalAppSupportProject(projectTypeLabel);
+  const isRoleLocked = (roleId: string) =>
+    isInternalApp && !INTERNAL_APP_ALLOWED_ROLE_IDS.includes(roleId);
   const [step, setStep] = useState<AddUserModalStep>(AddUserModalStep.EMAIL);
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState("");
@@ -217,6 +224,7 @@ export default function AddUserModal({
   const handleRoleChange = useCallback(
     (roleId: (typeof ADD_USER_ROLES)[number]["id"]) => {
       if (isSubmitting) return;
+      if (isInternalApp && !INTERNAL_APP_ALLOWED_ROLE_IDS.includes(roleId)) return;
       if (roleId === "webuser") {
         const next = !isWebUser;
         setIsWebUser(next);
@@ -234,7 +242,7 @@ export default function AddUserModal({
         else setIsSecurityContact((p) => !p);
       }
     },
-    [isSubmitting, isWebUser],
+    [isSubmitting, isWebUser, isInternalApp],
   );
 
   const handleSubmit = useCallback(() => {
@@ -433,6 +441,11 @@ export default function AddUserModal({
                 <Typography variant="subtitle2" sx={{ mb: 1 }}>
                   Membership Roles
                 </Typography>
+                {isInternalApp && (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+                    {INTERNAL_APP_ROLES_HINT}
+                  </Typography>
+                )}
                 <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
                   {ADD_USER_ROLES.map((role, index) => {
                     const RoleIcon = role.Icon;
@@ -452,7 +465,7 @@ export default function AddUserModal({
                             : role.id === "portal"
                               ? isPortalUser
                               : isSecurityContact;
-                    const isDisabled = isSubmitting || (isOtherRole && isWebUser);
+                    const isDisabled = isSubmitting || isRoleLocked(role.id) || (isOtherRole && isWebUser);
 
                     return (
                       <Box key={role.id}>
