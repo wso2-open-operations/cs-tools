@@ -27,34 +27,55 @@
 --     cannot express that, so the CSM portal backend checks it and leaves a
 --     work note when none is given.
 --
+-- Ids may differ between environments, so the item is found by its name
+-- (staff-only) and its questions by their names, which the CSM portal backend
+-- also matches answers by. If there is not exactly one such item, nothing is
+-- changed and a NOTICE says so.
+--
 -- max_length is above 36 because the portal checks the length before trimming
 -- and the pattern after, so a pasted ID with a stray space still passes.
 --
--- Fixed ids, so the CSM portal backend knows the questions in every
--- environment. Safe to re-run.
+-- Safe to re-run.
 
-UPDATE catalog_variable
-SET is_mandatory = FALSE, updated_on = now(), updated_by = 'system'
-WHERE id IN ('b7dcd5d4-2d62-4406-8dbd-1c7b4cd3bd78',  -- Pod Name
-             '81f21d11-4ecd-43cb-ad44-256532137748')  -- Choreo Environment
-  AND is_mandatory IS DISTINCT FROM FALSE;
+DO $$
+DECLARE
+    item_ids UUID[];
+    item_id UUID;
+    uuid_pattern CONSTANT TEXT := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+BEGIN
+    SELECT array_agg(id) INTO item_ids
+    FROM catalog_item
+    WHERE name = 'Component Log Request' AND csm_only;
 
-UPDATE catalog_variable
-SET name = 'component_id', question_text = 'Component ID', max_length = 64,
-    validation_name = 'uuid',
-    validation_regex = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-    validation_message = 'A UUID, as on the CRE case',
-    updated_on = now(), updated_by = 'system'
-WHERE id = 'f8f732aa-42d6-4da6-8872-2f3bc5bd0217'
-  AND name IS DISTINCT FROM 'component_id';
+    IF coalesce(array_length(item_ids, 1), 0) <> 1 THEN
+        RAISE NOTICE 'Expected one staff-only "Component Log Request" catalog item, found %; its form is not changed',
+            coalesce(array_length(item_ids, 1), 0);
+        RETURN;
+    END IF;
+    item_id := item_ids[1];
 
-INSERT INTO catalog_variable (id, created_on, updated_on, created_by, updated_by, catalog_item_id,
-                              name, question_text, type, "order", is_mandatory, is_active,
-                              read_only, hidden, max_length,
-                              validation_name, validation_regex, validation_message)
-SELECT 'e16acd28-427e-4e4c-ac04-d4b6321a1767', now(), now(), 'system', 'system', '9d48f18f-0ae3-466b-b0ab-fdd14038864b',
-       'environment_id', 'Environment ID', 'Single Line Text', 850, FALSE, TRUE,
-       FALSE, FALSE, 64,
-       'uuid', '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', 'A UUID, as on the CRE case'
-WHERE EXISTS (SELECT 1 FROM catalog_item WHERE id = '9d48f18f-0ae3-466b-b0ab-fdd14038864b')
-ON CONFLICT (id) DO NOTHING;
+    UPDATE catalog_variable
+    SET is_mandatory = FALSE, updated_on = now(), updated_by = 'system'
+    WHERE catalog_item_id = item_id
+      AND name IN ('pod_name', 'choreo_environment')
+      AND is_mandatory IS DISTINCT FROM FALSE;
+
+    UPDATE catalog_variable
+    SET name = 'component_id', question_text = 'Component ID', max_length = 64,
+        validation_name = 'uuid', validation_regex = uuid_pattern,
+        validation_message = 'A UUID, as on the CRE case',
+        updated_on = now(), updated_by = 'system'
+    WHERE catalog_item_id = item_id
+      AND name = 'component';
+
+    INSERT INTO catalog_variable (created_on, updated_on, created_by, updated_by, catalog_item_id,
+                                  name, question_text, type, "order", is_mandatory, is_active,
+                                  read_only, hidden, max_length,
+                                  validation_name, validation_regex, validation_message)
+    SELECT now(), now(), 'system', 'system', item_id,
+           'environment_id', 'Environment ID', 'Single Line Text', 850, FALSE, TRUE,
+           FALSE, FALSE, 64,
+           'uuid', uuid_pattern, 'A UUID, as on the CRE case'
+    WHERE NOT EXISTS (SELECT 1 FROM catalog_variable
+                      WHERE catalog_item_id = item_id AND name = 'environment_id');
+END $$;

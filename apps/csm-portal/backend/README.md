@@ -506,7 +506,10 @@ Notes:
   added to the case best-effort.
 - When `LOG_COLLECTION_CATALOG_ITEM_ID` is set, a service request created from that item starts the
   log collection pipeline: after the create succeeds (the response does not wait), the backend calls
-  the entity service's `POST /cases/{id}/log-collection` with the answers, matched by question id.
+  the entity service's `POST /cases/{id}/log-collection` with the answers. The form submits answers
+  by question id, and ids may differ between environments, so the backend first reads the item's
+  questions (`GET /catalogs/{catalogId}/items/{catalogItemId}/variables`) and matches each answer to
+  its question's name.
   Cluster, Start Time, End Time and People Who Need Access are required, and so is at least one of
   Pod Name, Component ID or Namespace; when one is missing, nothing is sent and a work note names it.
   The entity service adds the case and the signed-in user as the requester, and sends the

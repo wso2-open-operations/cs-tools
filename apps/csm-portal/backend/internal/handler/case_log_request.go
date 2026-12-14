@@ -41,28 +41,32 @@ import (
 // warning on the same label.
 const logRequestTag = "component-log-request"
 
-// Question ids of the "Component Log Request" catalog item. Entity-service
-// migrations 0312 and 0348 fix them, so they are the same in every
-// environment.
+// Names (catalog_variable.name) of the "Component Log Request" questions.
+// The form submits answers by question id, and the ids may differ between
+// environments, so answers are matched to these names through the item's
+// questions.
 const (
-	clusterQuestionID       = "f239e6be-0b03-49e9-8d66-4ea06858f161"
-	environmentQuestionID   = "81f21d11-4ecd-43cb-ad44-256532137748"
-	namespaceQuestionID     = "dd6c260d-049b-4dd4-969e-0d9acce0fbb1"
-	podNameQuestionID       = "b7dcd5d4-2d62-4406-8dbd-1c7b4cd3bd78"
-	startTimeQuestionID     = "48bcac1b-0c37-4882-bc7e-6f5afc699e9d"
-	endTimeQuestionID       = "d3a37969-c277-4ab5-ba95-0df23a0f8478"
-	namedEmailsQuestionID   = "1cae4e36-b64d-48e6-b196-8f62e0cfe044"
-	componentIDQuestionID   = "f8f732aa-42d6-4da6-8872-2f3bc5bd0217"
-	environmentIDQuestionID = "e16acd28-427e-4e4c-ac04-d4b6321a1767"
-	searchTextQuestionID    = "fccb11bc-8911-4245-bf0b-f406f4840821"
+	clusterQuestion       = "cluster"
+	environmentQuestion   = "choreo_environment"
+	namespaceQuestion     = "namespace"
+	podNameQuestion       = "pod_name"
+	startTimeQuestion     = "start_time"
+	endTimeQuestion       = "end_time"
+	namedEmailsQuestion   = "people_who_need_access"
+	componentIDQuestion   = "component_id"
+	environmentIDQuestion = "environment_id"
+	searchTextQuestion    = "search_text"
+	// componentQuestion is componentIDQuestion's name until migration 0348
+	// renames it.
+	componentQuestion = "component"
 )
 
 // The portal form marks these mandatory; nothing else enforces it.
-var requiredLogRequestQuestions = []struct{ id, text string }{
-	{clusterQuestionID, "Cluster"},
-	{startTimeQuestionID, "Start Time"},
-	{endTimeQuestionID, "End Time"},
-	{namedEmailsQuestionID, "People Who Need Access"},
+var requiredLogRequestQuestions = []struct{ name, text string }{
+	{clusterQuestion, "Cluster"},
+	{startTimeQuestion, "Start Time"},
+	{endTimeQuestion, "End Time"},
+	{namedEmailsQuestion, "People Who Need Access"},
 }
 
 // Variables so tests can shorten them.
@@ -120,6 +124,7 @@ func (h *CaseHandler) WaitForLogCollection(ctx context.Context) bool {
 
 type logRequestForm struct {
 	Type          string `json:"type"`
+	CatalogID     string `json:"catalogId"`
 	CatalogItemID string `json:"catalogItemId"`
 	Variables     []struct {
 		ID    string `json:"id"`
@@ -165,15 +170,18 @@ func (h *CaseHandler) startLogCollection(ctx context.Context, user *middleware.U
 
 func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middleware.UserInfo, form logRequestForm, caseID, caseNumber string) {
 	lc := h.logCollection
-	answerByQuestionID := make(map[string]string, len(form.Variables))
-	for _, v := range form.Variables {
-		answerByQuestionID[v.ID] = strings.TrimSpace(v.Value)
+	answerByName, err := h.answersByQuestionName(ctx, user, form, caseID)
+	if err != nil {
+		slog.ErrorContext(ctx, "log collection not started: the catalog item's questions could not be read", "userID", user.UserID, "caseID", caseID, "err", logSafeError(err))
+		h.addLogCollectionWorkNote(ctx, user, caseID,
+			"Log collection could not be started (the form's questions could not be read). Raise the request again, or ask the SRE team to run it.")
+		return
 	}
 
-	answers := newLogCollectionAnswers(answerByQuestionID)
+	answers := newLogCollectionAnswers(answerByName)
 	var missingQuestions []string
 	for _, q := range requiredLogRequestQuestions {
-		if answerByQuestionID[q.id] == "" {
+		if answerByName[q.name] == "" {
 			missingQuestions = append(missingQuestions, q.text)
 		}
 	}
@@ -212,6 +220,49 @@ func (h *CaseHandler) dispatchLogCollection(ctx context.Context, user *middlewar
 	h.tagLogRequest(ctx, user, caseID)
 	h.addLogCollectionWorkNote(ctx, user, caseID,
 		"Log collection started. The result will be posted here when it finishes.")
+}
+
+type catalogItemQuestions struct {
+	Variables []struct {
+		ID   string  `json:"id"`
+		Name *string `json:"name"`
+	} `json:"variables"`
+}
+
+// answersByQuestionName keys the form's answers by question name, reading the
+// item's questions from the entity service. The read is retried like the
+// dispatch.
+func (h *CaseHandler) answersByQuestionName(ctx context.Context, user *middleware.UserInfo, form logRequestForm, caseID string) (map[string]string, error) {
+	var raw []byte
+	err := dispatchWithRetry(ctx,
+		func(ctx context.Context) error {
+			var err error
+			raw, err = h.entity.GetCatalogItemVariables(ctx, form.CatalogID, form.CatalogItemID)
+			return err
+		},
+		func(attempt int, err error) {
+			slog.WarnContext(ctx, "catalog item questions read attempt failed", "userID", user.UserID, "caseID", caseID, "attempt", attempt, "err", logSafeError(err))
+		})
+	if err != nil {
+		return nil, err
+	}
+	var questions catalogItemQuestions
+	if err := json.Unmarshal(raw, &questions); err != nil {
+		return nil, fmt.Errorf("parse catalog item questions: %w", err)
+	}
+	nameByID := make(map[string]string, len(questions.Variables))
+	for _, q := range questions.Variables {
+		if q.Name != nil {
+			nameByID[strings.ToLower(q.ID)] = *q.Name
+		}
+	}
+	answerByName := make(map[string]string, len(form.Variables))
+	for _, v := range form.Variables {
+		if name, ok := nameByID[strings.ToLower(v.ID)]; ok {
+			answerByName[name] = strings.TrimSpace(v.Value)
+		}
+	}
+	return answerByName, nil
 }
 
 // tagLogRequest is best-effort. Without the tag, closing the request does not
@@ -294,21 +345,26 @@ type logCollectionAnswers struct {
 	Query         string `json:"query,omitempty"`
 }
 
-func newLogCollectionAnswers(answerByQuestionID map[string]string) logCollectionAnswers {
+func newLogCollectionAnswers(answerByName map[string]string) logCollectionAnswers {
 	answers := logCollectionAnswers{
-		Cluster:       answerByQuestionID[clusterQuestionID],
-		Environment:   answerByQuestionID[environmentQuestionID],
-		PodName:       answerByQuestionID[podNameQuestionID],
-		StartTime:     answerByQuestionID[startTimeQuestionID],
-		EndTime:       answerByQuestionID[endTimeQuestionID],
-		NamedEmails:   answerByQuestionID[namedEmailsQuestionID],
-		Namespace:     answerByQuestionID[namespaceQuestionID],
-		EnvironmentID: answerByQuestionID[environmentIDQuestionID],
-		Query:         answerByQuestionID[searchTextQuestionID],
+		Cluster:       answerByName[clusterQuestion],
+		Environment:   answerByName[environmentQuestion],
+		PodName:       answerByName[podNameQuestion],
+		StartTime:     answerByName[startTimeQuestion],
+		EndTime:       answerByName[endTimeQuestion],
+		NamedEmails:   answerByName[namedEmailsQuestion],
+		Namespace:     answerByName[namespaceQuestion],
+		EnvironmentID: answerByName[environmentIDQuestion],
+		Query:         answerByName[searchTextQuestion],
 	}
-	// Until migration 0348 runs, the same question asks for a component name,
-	// which only names the archive; sending it as the ID would be refused.
-	if component := answerByQuestionID[componentIDQuestionID]; uuidRe.MatchString(component) {
+	// Until migration 0348 runs, the question is "component" and asks for a
+	// component name, which only names the archive; sending it as the ID would
+	// be refused.
+	component := answerByName[componentIDQuestion]
+	if component == "" {
+		component = answerByName[componentQuestion]
+	}
+	if uuidRe.MatchString(component) {
 		answers.ComponentID = component
 	} else {
 		answers.Component = component
