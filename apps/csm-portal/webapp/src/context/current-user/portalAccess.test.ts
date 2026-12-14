@@ -29,6 +29,7 @@ const NONE = {
   canAddWorkNotes: false,
   canCreateUser: false,
   canMakeUserInternal: false,
+  canSetUserActive: false,
   canUpdateProjectClosureState: false,
   canUpdateProjectSuspensionOverride: false,
   canEditProjectOnboarding: false,
@@ -202,6 +203,7 @@ describe("getPortalAccess", () => {
       ...all,
       canCreateUser: false,
       canMakeUserInternal: false,
+      canSetUserActive: false,
       canUpdateProjectClosureState: false,
       canUpdateProjectSuspensionOverride: false,
       canEditProjectOnboarding: false,
@@ -216,6 +218,7 @@ describe("getPortalAccess", () => {
       ...all,
       canCreateUser: true,
       canMakeUserInternal: true,
+      canSetUserActive: true,
       canUpdateProjectClosureState: true,
       canUpdateProjectSuspensionOverride: true,
       canEditProjectOnboarding: true,
@@ -270,6 +273,13 @@ describe("getPortalAccess", () => {
       "dashboard_designer",
     ]) {
       expect(getPortalAccess([role]).canCreateUser).toBe(false);
+    }
+  });
+
+  it("only admin can activate or deactivate a user -- CS engineer does not share this one", () => {
+    expect(getPortalAccess(["admin"]).canSetUserActive).toBe(true);
+    for (const role of ["cs_engineer", "viewer", "escalator", "timecard_approver", "dashboard_designer"]) {
+      expect(getPortalAccess([role]).canSetUserActive).toBe(false);
     }
   });
 

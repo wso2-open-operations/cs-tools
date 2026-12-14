@@ -11072,7 +11072,7 @@ below). `true` grants the `internal` role and revokes every `externalSideRoles` 
 `project_membership_repo.go`'s own `syncGlobalRoles` already established for a Salesforce-driven
 account reclassification — just invoked directly here instead of from inside a membership upsert.
 Combinable with `timeZone`/`phone` in the same call, or sent alone; `UpdateUser`'s own "at least one
-field" check now accepts any of the three.
+field" check now accepts any of the four (`timeZone`, `phone`, `makeInternal`, `active`).
 
 - **Restricted to a `@wso2.com` target**, the same `wso2EmailDomain` check `CreateUser`'s own
   `requestsInternalUserType` branch already enforces (see above) — an external/customer address
@@ -12034,3 +12034,26 @@ says it is one, so a plain query can never fail the cast). `searchQueryEmails` a
 It exists because the Asgardeo ID is not stored here: the CSM backend resolves it through
 SCIM and sends the user's email. Test: `user_search_id_integration_test.go`
 (`CASE_STATS_TEST_DSN`).
+
+## Activating / deactivating a user (`PATCH /users/{id}`'s `active` field)
+
+`req.Active` (`*bool`) sets `"user".is_active` through `UserRepository.SetUserActive`
+(`updated_on`/`updated_by` stamped with the signed-in admin's email). There is no role change: the
+access service already treats an explicit `is_active = FALSE` as "no scope" (`userTypes` skips inactive
+rows; `UsersByEmail` is read per request, so it takes effect on the next call, not after a cache
+TTL), and the user search's `active` filter already reads the column.
+
+- **Same gate as `makeInternal`**: `requireCSMPortalBackendCaller(ctx, action)` now takes the action
+  phrase for its refusal messages, and runs when either `makeInternal` or `active` is present, so a
+  plain timeZone/phone PATCH keeps the broader `RequireInternalCaller` gate. The admin decision is
+  the backend's `PermAdmin` check.
+- **No self-deactivation**: `active: false` looks the target up first (`GetUserDetail`) and refuses
+  (400) when its email equals the signed-in actor's, before anything is written, including a
+  combined timeZone/phone write in the same request. An admin who deactivated themselves could not
+  undo it from the portal. `active: true` needs no lookup, and a repeat of the current value
+  succeeds.
+- No `@wso2.com` restriction (customer contacts can be deactivated); no role or Asgardeo change, so
+  the person can still sign in, they are just refused data.
+- `PatchUserMeUpdated.Active` carries the resulting value, set only when the request had `active`.
+  Tests: `user_service_set_active_test.go`, `user_set_active_integration_test.go`
+  (`CASE_STATS_TEST_DSN`).

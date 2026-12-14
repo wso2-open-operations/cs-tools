@@ -376,6 +376,10 @@ The Service pickers (`useSearchItServices`, used by the incident, change-request
 
 The details card shows the user's Asgardeo UUID with a copy icon (`components/CopyableValue`: monospace value, icon turns into a tick after copying, "Couldn't copy" when the browser refuses, "Not available" and no icon when the profile carries no `asgardeoUserId`). The backend sends it for staff and for external contacts when the SCIM lookup found an account; it is absent otherwise, which is why the cell is always shown rather than hidden. The Users list search box also accepts a pasted Asgardeo ID or user ID (see the backend's "Searching users by Asgardeo ID"); the webapp sends it as the plain `searchQuery`, with no client-side UUID detection.
 
+## Activating / deactivating a user (Users > a user's profile)
+
+`ActiveToggle` (in `UserProfilePage.tsx`, keyed by `user.id` like the Asgardeo ID cell) puts a "Deactivate user" / "Activate user" button on the right of the header, opening `SetUserActiveDialog` (`PATCH /users/{id}` with `{active}` through `usePatchUser`, which also invalidates the users list). Admin only (`usePortalAccess().canSetUserActive`, same gate as the backend's `PermAdmin` check on that field), and not shown on the signed-in admin's own profile (`useSafeCurrentUserId`): the backend refuses self-deactivation, and hiding it avoids offering a button that can only fail. The button follows `user.active`; it is absent when the profile carries no `active` value.
+
 ## Routing (`src/App.tsx`)
 
 - Route page components are statically imported (eager), not `React.lazy`-loaded — deliberate, to ship as one JS bundle instead of one chunk per route. Per-route `React.lazy()` caused a real UX bug: navigating to a route not yet visited that session fetched a fresh chunk on the critical path, freezing the UI mid-navigation. See `index.html`'s boot loader (shown until the single bundle finishes loading) for the tradeoff this enables. One dynamic `import()` remains outside routing — the click-triggered PDF export in the Updates feature — since it's not on any navigation path and inlining it would grow the main bundle for a rarely-used feature.

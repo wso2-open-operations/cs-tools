@@ -36,7 +36,7 @@ import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import CopyableValue from "@components/CopyableValue";
 import SalesforceIdLink from "@components/SalesforceIdLink";
-import { usePortalAccess } from "@context/current-user/usePortalAccess";
+import { usePortalAccess, useSafeCurrentUserId } from "@context/current-user/usePortalAccess";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
@@ -50,6 +50,7 @@ import {
 import { grantableRoleLabel } from "@features/csm-users/utils/grantableRoleLabels";
 import EditUserRolesDialog from "@features/csm-users/components/EditUserRolesDialog";
 import MakeUserInternalDialog from "@features/csm-users/components/MakeUserInternalDialog";
+import SetUserActiveDialog from "@features/csm-users/components/SetUserActiveDialog";
 import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
 import {
   INTERNAL_USER_ROLES,
@@ -448,6 +449,45 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
 }
 
 /**
+ * The admin-only "Deactivate user" / "Activate user" button and its confirm
+ * dialog. Not offered on the signed-in admin's own profile: deactivating
+ * yourself would lock you out with no way to undo it from here (the backend
+ * refuses it regardless). Rendered keyed by `user.id` by the page, which stays
+ * mounted across a profile change, so one user's dialog state never carries
+ * over to the next.
+ */
+function ActiveToggle({ user }: { user: NormalizedUserDetail }): JSX.Element | null {
+  const [open, setOpen] = useState(false);
+  const access = usePortalAccess();
+  const currentUserId = useSafeCurrentUserId();
+
+  if (!access.canSetUserActive || user.active === undefined || user.id === currentUserId) return null;
+  const activate = !user.active;
+
+  return (
+    <>
+      <Button
+        size="small"
+        variant="outlined"
+        color={activate ? "primary" : "error"}
+        className="csm-print-hide"
+        sx={{ ml: "auto" }}
+        onClick={() => setOpen(true)}
+      >
+        {activate ? "Activate user" : "Deactivate user"}
+      </Button>
+      <SetUserActiveDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        userId={user.id}
+        userEmail={user.email}
+        activate={activate}
+      />
+    </>
+  );
+}
+
+/**
  * An external user's per-project access, as a data table matching the
  * platform's other project tables (see `ProjectContactsTab`): project name
  * linked to its detail page, the project's short key, the roles this contact
@@ -688,6 +728,7 @@ export default function UserProfilePage(): JSX.Element {
               />
             )
           )}
+          <ActiveToggle key={user.id} user={user} />
         </Box>
         <Typography variant="body2" color="text.secondary">
           {user.email}

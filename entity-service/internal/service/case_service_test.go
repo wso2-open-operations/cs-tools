@@ -414,6 +414,7 @@ type stubUserRepo struct {
 	createUser           func(ctx context.Context, req domain.CreateUserRequest, actor string) (domain.User, error)
 	updateUserProfile    func(ctx context.Context, userID string, timezone, phone *string) (domain.UserProfileUpdate, error)
 	makeUserInternal     func(ctx context.Context, userID, actor string) (domain.UserType, error)
+	setUserActive        func(ctx context.Context, userID string, active bool, actor string) (time.Time, error)
 }
 
 func (s stubUserRepo) CreateUser(ctx context.Context, req domain.CreateUserRequest, actor string) (domain.User, error) {
@@ -486,6 +487,15 @@ func (s stubUserRepo) MakeUserInternal(ctx context.Context, userID, actor string
 		return s.makeUserInternal(ctx, userID, actor)
 	}
 	return "", nil
+}
+
+// SetUserActive returns now rather than panicking by default, same reason as
+// MakeUserInternal above.
+func (s stubUserRepo) SetUserActive(ctx context.Context, userID string, active bool, actor string) (time.Time, error) {
+	if s.setUserActive != nil {
+		return s.setUserActive(ctx, userID, active, actor)
+	}
+	return time.Now(), nil
 }
 
 // TestCaseService_SearchCases_RejectsUnsupportedPostgresFields proves the

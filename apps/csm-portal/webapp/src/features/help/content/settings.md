@@ -16,9 +16,10 @@ The Users directory lists every account on the platform. Search by username or e
 Roles, Groups, Teams, and Status filters; they combine, so picking a role and a team returns only users who match both.
 
 Click any row to open that person's profile, which shows their full role list and other
-details the table truncates. There's no way to change a user's roles, deactivate an account,
-or edit any field from here: this view is for finding people and checking what they're
-assigned, not managing them.
+details the table truncates. Admins can activate or deactivate an account from the profile
+page (an inactive user is refused access to the platform's data until activated again; you
+can't deactivate your own account). Beyond that, this view is for finding people and checking
+what they're assigned.
 
 ## Roles
 

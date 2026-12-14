@@ -377,6 +377,14 @@ type UpdateUserRequest struct {
 	// UserService.UpdateUser's own doc comment. false/absent leave roles
 	// untouched; there is no "make external" via this field.
 	MakeInternal *bool `json:"makeInternal"`
+	// Active, when present, activates (true) or deactivates (false) the user by
+	// setting user.is_active. Unlike MakeInternal there is no role change: an
+	// inactive user simply stops resolving to any access scope (see
+	// AccessRepository.UsersByEmail). Restricted to apps/csm-portal/backend as the
+	// caller, and a caller may not deactivate their own account -- see
+	// UserService.UpdateUser's own doc comment. Setting the value it already has
+	// is a no-op success.
+	Active *bool `json:"active"`
 }
 
 // UserProfileUpdate is the row state UpdateUserProfile returns after the write.
@@ -400,6 +408,9 @@ type PatchUserMeUpdated struct {
 	// echoed back. Omitted on every other PATCH /users/{id}, same as
 	// TimeZone/Phone are omitted when this request didn't touch them.
 	UserType UserType `json:"userType,omitempty"`
+	// Active is set only when this request's active was present: the user's
+	// resulting is_active.
+	Active *bool `json:"active,omitempty"`
 }
 
 // PatchUserMeResponse is the response for PATCH /users/me.

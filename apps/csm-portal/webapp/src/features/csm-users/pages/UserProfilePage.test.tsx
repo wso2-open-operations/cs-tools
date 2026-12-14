@@ -54,8 +54,15 @@ vi.mock("@features/csm-users/api/useGetUserById", () => ({
 // mocks it for its own admin-only icons. Defaults to true so the existing
 // tests above, written before this gate existed, keep seeing the icon.
 let mockCanMakeUserInternal = true;
+// The "Deactivate user" button's admin gate and its own-profile exclusion.
+let mockCanSetUserActive = true;
+let mockCurrentUserId: string | undefined = "admin-1";
 vi.mock("@context/current-user/usePortalAccess", () => ({
-  usePortalAccess: () => ({ canMakeUserInternal: mockCanMakeUserInternal }),
+  usePortalAccess: () => ({
+    canMakeUserInternal: mockCanMakeUserInternal,
+    canSetUserActive: mockCanSetUserActive,
+  }),
+  useSafeCurrentUserId: () => mockCurrentUserId,
 }));
 
 // Imported after the mocks above so the module picks them up.
@@ -178,6 +185,8 @@ describe("UserProfilePage", () => {
     backendPatchMock.mockReset();
     backendPatchMock.mockResolvedValue({ id: "user-2", userType: "internal" });
     mockCanMakeUserInternal = true;
+    mockCanSetUserActive = true;
+    mockCurrentUserId = "admin-1";
   });
 
   it("renders a loading skeleton while the query is pending", () => {
@@ -329,6 +338,56 @@ describe("UserProfilePage", () => {
 
     expect(await screen.findByText(/is now internal/i)).toBeInTheDocument();
     expect(backendPatchMock).toHaveBeenCalledWith("/users/user-2", { makeInternal: true });
+  });
+
+  it("an admin deactivates an active user after confirming", async () => {
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate user" }));
+    expect(await screen.findByText(/will be refused access/i)).toBeInTheDocument();
+    expect(backendPatchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
+
+    expect(await screen.findByText(/is now inactive/i)).toBeInTheDocument();
+    expect(backendPatchMock).toHaveBeenCalledWith("/users/user-1", { active: false });
+  });
+
+  it("offers Activate for an inactive user and sends active: true", async () => {
+    mockQueryResult({ data: { ...INTERNAL_USER, active: false } });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Activate user" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Activate" }));
+
+    expect(await screen.findByText(/is now active/i)).toBeInTheDocument();
+    expect(backendPatchMock).toHaveBeenCalledWith("/users/user-1", { active: true });
+  });
+
+  it("shows the backend's reason when the change is refused", async () => {
+    backendPatchMock.mockRejectedValueOnce(new Error("you cannot deactivate your own account"));
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate user" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate" }));
+
+    expect(await screen.findByText("you cannot deactivate your own account")).toBeInTheDocument();
+  });
+
+  it("hides the activate/deactivate button from a non-admin", () => {
+    mockCanSetUserActive = false;
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+    expect(screen.queryByRole("button", { name: /(de)?activate user/i })).not.toBeInTheDocument();
+  });
+
+  it("hides the activate/deactivate button on the signed-in admin's own profile", () => {
+    mockCurrentUserId = INTERNAL_USER.id;
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+    expect(screen.queryByRole("button", { name: /(de)?activate user/i })).not.toBeInTheDocument();
   });
 
   it("shows the Asgardeo ID with a copy button for staff and external users, and Not available without one", () => {
