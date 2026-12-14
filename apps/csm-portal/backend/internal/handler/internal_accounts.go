@@ -35,6 +35,7 @@ type entityInternalAccountClient interface {
 	InviteProjectContact(ctx context.Context, projectID string, body []byte) ([]byte, error)
 	ProjectIsInternal(ctx context.Context, projectID string) (bool, error)
 	RemoveProjectContact(ctx context.Context, projectID, email string) error
+	UpdateProjectContactRoles(ctx context.Context, projectID, email string, roles []string) error
 }
 
 // InternalAccountHandler handles the admin routes for internal accounts: the
@@ -67,55 +68,102 @@ func (h *InternalAccountHandler) InviteProjectContact(w http.ResponseWriter, r *
 
 // RemoveProjectContact handles POST /projects/{id}/contacts/remove with {"email": ...}.
 // The address is in the body, not the URL, so it stays out of access logs and browser
-// history. The entity service deletes the contact row and refuses a project
-// that is linked to Salesforce, so this route cannot touch a customer project.
+// history. The entity service marks the contact DEACTIVATED (the row stays) and refuses a
+// project that is linked to Salesforce, so this route cannot touch a customer project.
 func (h *InternalAccountHandler) RemoveProjectContact(w http.ResponseWriter, r *http.Request) {
-	user := middleware.UserInfoFromContext(r.Context())
-	if user == nil {
-		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-	id := r.PathValue("id")
-	if !uuidRe.MatchString(id) {
-		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
-		return
-	}
-	raw, ok := readJSONBody(w, r)
+	user, id, in, ok := h.readContactChange(w, r)
 	if !ok {
-		return
-	}
-	var in struct {
-		Email string `json:"email"`
-	}
-	if err := json.Unmarshal(raw, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "A valid contact email is required.")
-		return
-	}
-	email := strings.TrimSpace(in.Email)
-	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
-		writeError(w, http.StatusBadRequest, "A valid contact email is required.")
 		return
 	}
 	// Only an internal project: removing a customer's contact would go to Salesforce,
 	// and nothing in this portal does that from here. This is a fast early refusal;
-	// entity-service re-checks in the same transaction as the delete and is the
+	// entity-service re-checks in the same transaction as the change and is the
 	// authoritative guard.
-	internal, err := h.entity.ProjectIsInternal(r.Context(), id)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "Failed to read project.", "userID", user.UserID, "id", id, "err", err)
-		mapUpstreamErrorGeneric(w, err, "Failed to remove contact.")
+	if !h.requireInternalProject(w, r, user.UserID, id, "Users can only be removed here from an internal project.", "Failed to remove contact.") {
 		return
 	}
-	if !internal {
-		writeError(w, http.StatusBadRequest, "Users can only be removed here from an internal project.")
-		return
-	}
-	if err := h.entity.RemoveProjectContact(r.Context(), id, email); err != nil {
+	if err := h.entity.RemoveProjectContact(r.Context(), id, in.Email); err != nil {
 		slog.ErrorContext(r.Context(), "Failed to remove contact.", "userID", user.UserID, "id", id, "err", err)
 		mapUpstreamError(w, err, "Failed to remove contact.")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// UpdateProjectContactRoles handles POST /projects/{id}/contacts/roles with
+// {"email": ..., "roles": [...]}: it replaces the person's roles on an internal project.
+// The address is in the body for the same reason as Remove. At least one role is
+// required, because entity-service reads an empty list as "no roles at all" and a
+// contact with none could not open the project; entity-service validates the names.
+func (h *InternalAccountHandler) UpdateProjectContactRoles(w http.ResponseWriter, r *http.Request) {
+	user, id, in, ok := h.readContactChange(w, r)
+	if !ok {
+		return
+	}
+	if len(in.Roles) == 0 {
+		writeError(w, http.StatusBadRequest, "At least one role is required.")
+		return
+	}
+	if !h.requireInternalProject(w, r, user.UserID, id, "Roles can only be changed here on an internal project.", "Failed to update contact roles.") {
+		return
+	}
+	if err := h.entity.UpdateProjectContactRoles(r.Context(), id, in.Email, in.Roles); err != nil {
+		slog.ErrorContext(r.Context(), "Failed to update contact roles.", "userID", user.UserID, "id", id, "err", err)
+		mapUpstreamError(w, err, "Failed to update contact roles.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// contactChange is the body of the remove and roles routes.
+type contactChange struct {
+	Email string   `json:"email"`
+	Roles []string `json:"roles"`
+}
+
+// readContactChange checks the caller, the project id and the body shared by the
+// remove and roles routes. It writes the error response itself and reports ok=false.
+func (h *InternalAccountHandler) readContactChange(w http.ResponseWriter, r *http.Request) (*middleware.UserInfo, string, contactChange, bool) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return nil, "", contactChange{}, false
+	}
+	id := r.PathValue("id")
+	if !uuidRe.MatchString(id) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return nil, "", contactChange{}, false
+	}
+	raw, ok := readJSONBody(w, r)
+	if !ok {
+		return nil, "", contactChange{}, false
+	}
+	var in contactChange
+	if err := json.Unmarshal(raw, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "A valid contact email is required.")
+		return nil, "", contactChange{}, false
+	}
+	in.Email = strings.TrimSpace(in.Email)
+	if addr, err := mail.ParseAddress(in.Email); err != nil || addr.Address != in.Email {
+		writeError(w, http.StatusBadRequest, "A valid contact email is required.")
+		return nil, "", contactChange{}, false
+	}
+	return user, id, in, true
+}
+
+// requireInternalProject answers 400 (refusalMsg) for a project with a Salesforce record.
+func (h *InternalAccountHandler) requireInternalProject(w http.ResponseWriter, r *http.Request, userID, id, refusalMsg, failMsg string) bool {
+	internal, err := h.entity.ProjectIsInternal(r.Context(), id)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "Failed to read project.", "userID", userID, "id", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, failMsg)
+		return false
+	}
+	if !internal {
+		writeError(w, http.StatusBadRequest, refusalMsg)
+		return false
+	}
+	return true
 }
 
 // forward reads the JSON body, checks the optional path id and relays the
