@@ -26,7 +26,9 @@ The deployment panel (`GET /incidents/{id}/deployment-alerts`) is part of the al
 - The layer comes after the flow: `smart_incident_creator.go` (service), `smart_incident_creator_repo.go`
   (repository), `smartincident/creator_client.go` (client).
 - Never renamed to follow this: settings (`ALERT_SMART_INCIDENT_*`, `SMART_INCIDENT_*`), routes, tables, migrations
-  and event payloads. Renaming them breaks deployed settings, callers or applied migrations.
+  and event payloads. Renaming them breaks deployed settings, callers or applied migrations. A setting renamed for
+  another reason says so in its own docs (`ALERT_SMART_INCIDENT_BY_CALL` replaced `ALERT_SMART_INCIDENT_PAGE`; the old
+  name is not read, so a deployment that set it must set the new one).
 - Not part of these flows: the ServiceNow "smart alerts" (`smart_alert_handler.go`, `sn_smart_alert_service.go`,
   `SmartAlertDetailModal.tsx`), a different feature.
 - Each flow's spec ends with a "Files" table covering every component, kept up to date in the same change.

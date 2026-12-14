@@ -552,7 +552,7 @@ type IncidentCreatedPayload struct {
 	Service     string `json:"service,omitempty"`
 	Environment string `json:"environment,omitempty"`
 	// SuppressPaging asks the consumer to place no call and start no call ladder for this incident, only its Chat
-	// card. Set for a smart incident while ALERT_SMART_INCIDENT_PAGE is off: its alerts' own incidents already paged.
+	// card. Set for a smart incident while ALERT_SMART_INCIDENT_BY_CALL is off: its alerts' own incidents already paged.
 	// Absent means page as usual, so older consumers keep working; deploy csm-notification-service, which honours
 	// it, before a smart incident is created.
 	SuppressPaging bool `json:"suppressPaging,omitempty"`

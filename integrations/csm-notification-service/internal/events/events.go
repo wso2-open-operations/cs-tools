@@ -633,7 +633,7 @@ type IncidentCreatedPayload struct {
 	Environment string `json:"environment,omitempty"`
 
 	// SuppressPaging is set by entity-service on a smart incident (one incident per root-cause group of a window of
-	// SRE alerts) while ALERT_SMART_INCIDENT_PAGE is off: its alerts' own incidents already paged. No call is placed
+	// SRE alerts) while ALERT_SMART_INCIDENT_BY_CALL is off: its alerts' own incidents already paged. No call is placed
 	// and no ladder starts; the Chat card and the SLA clocks are unchanged. A later priority elevation still pages.
 	SuppressPaging bool `json:"suppressPaging,omitempty"`
 }

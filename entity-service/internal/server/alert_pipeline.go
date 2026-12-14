@@ -73,7 +73,7 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 		smart := newSmartIncidentCreator(cfg, db, incidents)
 		wg.Go(func() { smart.Run(ctx) })
 		slog.Info("smart incidents running", "mode", cfg.AlertSmartIncidentMode, "window", cfg.AlertSmartGroupWindow,
-			"pollInterval", cfg.AlertSmartIncidentPollInterval, "page", cfg.AlertSmartIncidentPage,
+			"pollInterval", cfg.AlertSmartIncidentPollInterval, "byCall", cfg.SmartIncidentsByCall(),
 			"aiAuth", cfg.AlertSmartIncidentAITokenURL != "")
 	}
 	slog.Info("alert pipeline running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
@@ -105,7 +105,7 @@ func newSmartIncidentCreator(cfg *config.Config, db *pgxpool.Pool, incidents ser
 			Mode:               domain.SmartIncidentMode(cfg.AlertSmartIncidentMode),
 			Window:             cfg.AlertSmartGroupWindow,
 			PollInterval:       cfg.AlertSmartIncidentPollInterval,
-			Page:               cfg.AlertSmartIncidentPage,
+			ByCall:             cfg.SmartIncidentsByCall(),
 			CallerID:           cfg.AlertProcessorCallerID,
 			DefaultServiceID:   cfg.IncidentDefaultServiceID,
 			PortalBaseURL:      cfg.CSMPortalBaseURL,
