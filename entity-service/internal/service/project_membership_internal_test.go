@@ -152,6 +152,23 @@ func TestMembershipWrite_InviteToAnInternalProject(t *testing.T) {
 		}
 	})
 
+	t.Run("the email falls back to the typed name when the user has no stored name", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true, domains: allowed}
+		h, svc := newSvc(members)
+		req := inviteReq("portal user")
+		req.Email = "alex@example.org"
+		if _, err := svc.Invite(context.Background(), writeProjectID, req); err != nil {
+			t.Fatalf("Invite: %v", err)
+		}
+		var p events.ProjectContactInvitedPayload
+		if err := json.Unmarshal(h.pub.published[0].Payload, &p); err != nil {
+			t.Fatalf("payload: %v", err)
+		}
+		if p.GivenName != req.FirstName || p.FamilyName != req.LastName {
+			t.Errorf("name = %q %q, want the typed %q %q", p.GivenName, p.FamilyName, req.FirstName, req.LastName)
+		}
+	})
+
 	t.Run("refuses an address outside the allowed domains", func(t *testing.T) {
 		members := &fakeInternalMembers{internal: true, domains: allowed}
 		h, svc := newSvc(members)

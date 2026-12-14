@@ -297,6 +297,11 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("state %q contact sf_id %v user_type %q active %v, want REGISTERED, no Salesforce id, INTERNAL, active", state, contactSfID, userType, userActive)
 	}
 
+	// A new user is stored with the typed name, so that is what the member reports.
+	if added.FirstName != "Typed" {
+		t.Errorf("new user's reported first name = %q, want the typed one", added.FirstName)
+	}
+
 	// An existing external user is invited too, and becomes internal.
 	external, err := invite(externalEmail)
 	if err != nil {
@@ -310,6 +315,11 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	var firstName string
 	if err := pool.QueryRow(ctx, `SELECT first_name FROM "user" WHERE id = $1`, external.UserID).Scan(&firstName); err != nil || firstName != "Real" {
 		t.Errorf("existing user's first_name = %q, %v, want it left as Real", firstName, err)
+	}
+
+	// The member reports the stored name, not the typed one, so the invitation email greets them by it.
+	if external.FirstName != "Real" {
+		t.Errorf("existing user's reported first name = %q, want the stored one (Real)", external.FirstName)
 	}
 
 	// An integration user cannot be invited.
