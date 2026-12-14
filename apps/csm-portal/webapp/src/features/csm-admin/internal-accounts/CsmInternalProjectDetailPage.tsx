@@ -32,15 +32,17 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
-  TextField,
   Tooltip,
+  TextField,
   Typography,
 } from "@wso2/oxygen-ui";
 import { ArrowLeft, Pencil, Plus } from "@wso2/oxygen-ui-icons-react";
 import { useState, type FormEvent, type JSX } from "react";
 import { useNavigate, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
+import AuditIconAction from "@features/csm-admin/audit-log/AuditIconAction";
 import { useGetProject } from "@features/csm-projects/api/useGetProject";
 import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
 import {
@@ -49,6 +51,8 @@ import {
   useUpdateInternalContactRoles,
 } from "@features/csm-admin/internal-accounts/useInternalAccounts";
 import { isPlausibleEmail } from "@features/csm-users/utils/isPlausibleEmail";
+
+const ROWS_PER_PAGE_OPTIONS = [10, 20, 50];
 
 function InviteDialog({
   projectId,
@@ -235,7 +239,10 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
   const [editing, setEditing] = useState<{ email: string; isAdmin: boolean } | null>(null);
   const project = useGetProject(projectId);
   const contacts = useSearchProjectContacts(projectId);
-  const rows = contacts.data ?? [];
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(20);
+  const all = contacts.data ?? [];
+  const rows = all.slice(page * rowsPerPage, (page + 1) * rowsPerPage);
 
   return (
     <Stack spacing={2}>
@@ -318,16 +325,15 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
                   </TableCell>
                   <TableCell align="right">
                     {contact.email && contact.registrationState !== "DEACTIVATED" && (
-                      <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end">
-                        <Button
-                          size="small"
-                          startIcon={<Pencil size={14} />}
+                      <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                        <AuditIconAction
+                          label="Edit"
+                          ariaLabel={`Edit ${contact.email}`}
+                          icon={<Pencil size={16} />}
                           onClick={() =>
                             setEditing({ email: contact.email ?? "", isAdmin: holdsAdmin(contact.roles) })
                           }
-                        >
-                          Edit
-                        </Button>
+                        />
                         <Tooltip title="Deactivate contact from this project">
                           <Chip
                             size="small"
@@ -344,6 +350,18 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
               ))}
             </TableBody>
           </Table>
+          <TablePagination
+            component="div"
+            count={all.length}
+            page={page}
+            onPageChange={(_, next) => setPage(next)}
+            rowsPerPage={rowsPerPage}
+            rowsPerPageOptions={ROWS_PER_PAGE_OPTIONS}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPage(Number(e.target.value));
+              setPage(0);
+            }}
+          />
         </TableContainer>
       )}
 

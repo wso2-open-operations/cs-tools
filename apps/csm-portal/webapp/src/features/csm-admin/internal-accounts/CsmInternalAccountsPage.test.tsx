@@ -224,6 +224,25 @@ describe("internal accounts admin", () => {
       expect(screen.getByText("INVITED")).toBeInTheDocument();
     });
 
+    it("pages the people list, 20 to a page", () => {
+      projectContactsMock.mockReturnValue({
+        data: Array.from({ length: 25 }, (_, i) => ({
+          email: `user${i}@example.com`,
+          name: `User ${i}`,
+          registrationState: "REGISTERED",
+          roles: ["PORTAL_USER"],
+        })),
+        isLoading: false,
+        isError: false,
+      });
+      renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
+
+      expect(screen.getByText("user19@example.com")).toBeInTheDocument();
+      expect(screen.queryByText("user20@example.com")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+      expect(screen.getByText("user20@example.com")).toBeInTheDocument();
+    });
+
     it("invites a person as an admin", async () => {
       postMock.mockResolvedValue({});
       renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
@@ -245,7 +264,7 @@ describe("internal accounts admin", () => {
       postMock.mockResolvedValue({});
       renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
 
-      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
       const save = screen.getByRole("button", { name: "Save" });
       expect(save).toBeDisabled();
       fireEvent.click(screen.getByLabelText(/also an admin/i));
@@ -268,7 +287,7 @@ describe("internal accounts admin", () => {
       postMock.mockResolvedValue({});
       renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
 
-      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
       const admin = screen.getByLabelText(/also an admin/i) as HTMLInputElement;
       expect(admin.checked).toBe(true);
       fireEvent.click(admin);
