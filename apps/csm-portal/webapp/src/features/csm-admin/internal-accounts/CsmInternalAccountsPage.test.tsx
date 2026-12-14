@@ -301,6 +301,27 @@ describe("internal accounts admin", () => {
       );
     });
 
+    it("keeps a role the Admin toggle does not manage when saving", async () => {
+      projectContactsMock.mockReturnValue({
+        data: [{ email: "lead@example.com", name: "Lead", registrationState: "REGISTERED", roles: ["PORTAL_USER", "SECURITY_CONTACT"] }],
+        isLoading: false,
+        isError: false,
+      });
+      postMock.mockResolvedValue({});
+      renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);
+
+      fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
+      fireEvent.click(screen.getByLabelText(/also an admin/i));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/contacts/roles`, {
+          email: "lead@example.com",
+          roles: ["Portal user", "Security Contact", "Admin"],
+        }),
+      );
+    });
+
     it("deactivates a person from a chip, posting the address in the body, not the URL", async () => {
       postMock.mockResolvedValue({});
       renderAt(`/admin/internal-accounts/${ACCOUNT_ID}/projects/${PROJECT_ID}`);

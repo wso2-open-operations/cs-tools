@@ -126,23 +126,51 @@ function InviteDialog({
   );
 }
 
-/** Whether the roles a contact holds include Admin (the list shows them as ADMIN). */
+/** The list shows a role as PORTAL_USER, SECURITY_CONTACT, ADMIN; a write takes "Portal user", "Security Contact", "Admin". */
+const ROLE_WRITE_LABELS: Record<string, string> = {
+  PORTAL_USER: "Portal user",
+  SECURITY_CONTACT: "Security Contact",
+  LEAD: "Lead",
+  ADMIN: "Admin",
+};
+
+function normalizeRole(role: string): string {
+  return role.trim().toUpperCase().replace(/[\s-]+/g, "_");
+}
+
+/** Whether the roles a contact holds include Admin. */
 function holdsAdmin(roles: readonly string[] | undefined): boolean {
-  return (roles ?? []).some((role) => role.trim().toUpperCase() === "ADMIN");
+  return (roles ?? []).some((role) => normalizeRole(role) === "ADMIN");
+}
+
+/**
+ * The roles to send when Admin is switched on or off: everything the person
+ * already holds that the toggle does not manage (Security Contact, Lead) is kept,
+ * Portal user is always present and Admin follows the toggle.
+ */
+function rolesToSave(held: readonly string[] | undefined, isAdmin: boolean): string[] {
+  const out = new Set<string>(["PORTAL_USER"]);
+  for (const role of held ?? []) {
+    const key = normalizeRole(role);
+    if (key !== "ADMIN" && key in ROLE_WRITE_LABELS) out.add(key);
+  }
+  if (isAdmin) out.add("ADMIN");
+  return [...out].map((key) => ROLE_WRITE_LABELS[key]);
 }
 
 /** Edit a person's roles. Portal user is always held; the only choice is Admin. */
 function EditDialog({
   projectId,
   email,
-  initiallyAdmin,
+  heldRoles,
   onClose,
 }: {
   projectId: string;
   email: string;
-  initiallyAdmin: boolean;
+  heldRoles: readonly string[];
   onClose: () => void;
 }): JSX.Element {
+  const initiallyAdmin = holdsAdmin(heldRoles);
   const [isAdmin, setIsAdmin] = useState(initiallyAdmin);
   const { mutate, isPending, error } = useUpdateInternalContactRoles(projectId);
   return (
@@ -176,7 +204,7 @@ function EditDialog({
           disabled={isPending || isAdmin === initiallyAdmin}
           onClick={() =>
             mutate(
-              { email, roles: isAdmin ? ["Portal user", "Admin"] : ["Portal user"] },
+              { email, roles: rolesToSave(heldRoles, isAdmin) },
               { onSuccess: onClose },
             )
           }
@@ -236,7 +264,7 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
   const navigate = useNavigate();
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ email: string; isAdmin: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ email: string; roles: readonly string[] } | null>(null);
   const project = useGetProject(projectId);
   const contacts = useSearchProjectContacts(projectId);
   const [page, setPage] = useState(0);
@@ -290,66 +318,68 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
       ) : contacts.isLoading ? (
         <Skeleton variant="rounded" height={160} />
       ) : (
-        <TableContainer>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Name</TableCell>
-                <TableCell>Email</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell>Roles</TableCell>
-                <TableCell align="right" />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.length === 0 && (
+        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
                 <TableRow>
-                  <TableCell colSpan={5}>
-                    <Typography variant="body2" color="text.secondary">
-                      No users yet. Add one to give them access.
-                    </Typography>
-                  </TableCell>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Email</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Roles</TableCell>
+                  <TableCell align="right" />
                 </TableRow>
-              )}
-              {rows.map((contact) => (
-                <TableRow key={contact.email ?? contact.id}>
-                  <TableCell>{contact.name || "—"}</TableCell>
-                  <TableCell>{contact.email ?? "—"}</TableCell>
-                  <TableCell>{contact.registrationState ?? "—"}</TableCell>
-                  <TableCell>
-                    <Stack direction="row" spacing={0.5} flexWrap="wrap">
-                      {(contact.roles ?? []).map((role) => (
-                        <Chip key={role} size="small" variant="outlined" label={role} />
-                      ))}
-                    </Stack>
-                  </TableCell>
-                  <TableCell align="right">
-                    {contact.email && contact.registrationState !== "DEACTIVATED" && (
-                      <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
-                        <AuditIconAction
-                          label="Edit"
-                          ariaLabel={`Edit ${contact.email}`}
-                          icon={<Pencil size={16} />}
-                          onClick={() =>
-                            setEditing({ email: contact.email ?? "", isAdmin: holdsAdmin(contact.roles) })
-                          }
-                        />
-                        <Tooltip title="Deactivate contact from this project">
-                          <Chip
-                            size="small"
-                            color="error"
-                            variant="outlined"
-                            label="Deactivate"
-                            onClick={() => setRemoving(contact.email ?? null)}
-                          />
-                        </Tooltip>
+              </TableHead>
+              <TableBody>
+                {rows.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={5}>
+                      <Typography variant="body2" color="text.secondary">
+                        No users yet. Add one to give them access.
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                )}
+                {rows.map((contact) => (
+                  <TableRow key={contact.email ?? contact.id}>
+                    <TableCell>{contact.name || "—"}</TableCell>
+                    <TableCell>{contact.email ?? "—"}</TableCell>
+                    <TableCell>{contact.registrationState ?? "—"}</TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={0.5} flexWrap="wrap">
+                        {(contact.roles ?? []).map((role) => (
+                          <Chip key={role} size="small" variant="outlined" label={role} />
+                        ))}
                       </Stack>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                    </TableCell>
+                    <TableCell align="right">
+                      {contact.email && contact.registrationState !== "DEACTIVATED" && (
+                        <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                          <AuditIconAction
+                            label="Edit"
+                            ariaLabel={`Edit ${contact.email}`}
+                            icon={<Pencil size={16} />}
+                            onClick={() =>
+                              setEditing({ email: contact.email ?? "", roles: contact.roles ?? [] })
+                            }
+                          />
+                          <Tooltip title="Deactivate contact from this project">
+                            <Chip
+                              size="small"
+                              color="error"
+                              variant="outlined"
+                              label="Deactivate"
+                              onClick={() => setRemoving(contact.email ?? null)}
+                            />
+                          </Tooltip>
+                        </Stack>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
           <TablePagination
             component="div"
             count={all.length}
@@ -362,14 +392,14 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
               setPage(0);
             }}
           />
-        </TableContainer>
+        </Box>
       )}
 
       {editing && (
         <EditDialog
           projectId={projectId}
           email={editing.email}
-          initiallyAdmin={editing.isAdmin}
+          heldRoles={editing.roles}
           onClose={() => setEditing(null)}
         />
       )}
