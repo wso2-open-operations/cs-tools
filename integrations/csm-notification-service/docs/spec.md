@@ -97,8 +97,22 @@ A "security report analysis" case is also phoned, like a critical (S1)
 support case, because it has the same one-hour response target: the customer
 team's (CRE) call chain for the case's team, with S1's timing, and only while
 S1 cases are being phoned; a case with no team goes to the shift leads, as a
-support case does. A severity set on it later changes nothing: the chain
-carries on, and stops only as a support case's does. Its call cards, its call script and its reminder
+support case does. A support case that an engineer has already acknowledged
+and is then converted into a security report analysis is not phoned again:
+it was already acknowledged, and a new chain would start from the case's
+original creation time and ring every level at once. The same holds
+when its response SLA is already met (someone answered while no calls were
+running, for example after the calls were stopped by hand). Both checks page
+rather than silence a case: the acknowledgement is remembered for 180 days, and
+a record or response clock that cannot be read (or no entity-service client)
+counts as not answered, so a conversion is still phoned when neither check can
+say the case was answered. A case converted while its support
+chain is still running keeps that chain unchanged (the support case's timing; a
+later severity raise replaces it only when the team and shift settings allow a
+new chain, otherwise it carries on). A case converted
+before anyone answered and with no chain running is phoned as a security report:
+a severity set on that chain later changes nothing, and it stops only as a
+support case's does. Its call cards, its call script and its reminder
 emails name it "Security Report Analysis", never S1, and its cards go to the
 CRE chain's space like any other case's. Service requests, engagements and
 announcements are never phoned.

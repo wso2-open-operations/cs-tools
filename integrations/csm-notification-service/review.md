@@ -173,6 +173,15 @@ review catches it too.
 - [ ] Work that retires state under a key a newer run reuses (same key, same wake members) is
       serialised with that newer run, or checks it still holds the run it read before each write: an
       SME stop already under way deleted the replacement ladder and its calls.
+- [ ] A case event that can arrive again for a case already answered (a type change re-sends
+      `case.created`, a redelivery repeats it) checks what this ladder already knows about the case
+      before starting a chain: an acknowledged case converted to a security report got a new chain
+      timed from its creation and rang every level up to the heads. What this ladder knows is not
+      enough on its own: a case answered while no chain ran (stopped by hand, ran out) has no record,
+      so the case's response SLA is checked too.
+- [ ] A new early return in an event handler still reaches the repair a redelivery is there for:
+      the "already answered" checks on `case.created` returned before `resumeRunning`, so a chain
+      whose wake writes failed part way stayed short of calls once the case was answered.
 - [ ] A rung that selects people by a value entity-service filters on (team type, role) still
       resolves when entity-service matches it differently from this service — the ABT lead pool
       asked for `cre-abt` by type, an entity-service that compared type case-sensitively missed

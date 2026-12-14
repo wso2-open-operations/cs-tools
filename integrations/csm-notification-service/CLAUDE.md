@@ -1133,6 +1133,37 @@ is keyed by the case id, and `Trigger.Record` is `case`.
   announcement are never paged (`pagedCaseType`). S0 pages CRE and SRE, S1-S4
   CRE only; which severities CRE pages is `cre.trigger.priorities` (the local
   file leaves S4 out: paging S4 is optional).
+- **Once acknowledged, `case.created` starts no chain.** A ladder that stops a
+  case chain by acknowledgement (`stopAcknowledged`: CRE's assigned + assignee
+  comment, an engineer's comment on a severity chain, SRE's assignment or
+  assignee comment) records it per ladder (`incident:escalation:[sre:]case:acknowledged:<id>`,
+  SET NX, 180 days, one key), and a later `case.created` for that case is
+  skipped. entity-service sends one when a case is converted into a security
+  report analysis (for its Chat card) and a redelivery repeats the original:
+  on prod (8 Dec) a case answered at 12:05 and converted at 12:30 got a new
+  chain timed from its 11:59 creation, which rang every level already due up
+  to the heads. A severity raise still pages; a closed, exhausted or manually
+  stopped chain records nothing. The record is written before the stop, so a
+  failed write fails the event with the chain still running; a record that
+  cannot be read pages the case (WARN). Tests: `paging/case_acknowledged_test.go`,
+  `paging/case_acknowledged_store_test.go`.
+- **Response SLA already met: `case.created` starts no chain either.** The record
+  above misses a case answered while no chain ran (calls stopped by hand, or the
+  ladder ran out). So, when there is no record, `case.created` reads the case's
+  RESPONSE clock (`EntityClient.CaseResponseMet`, `GET /sla-status/clock-state?target=RESPONSE`,
+  the clients' shared credential) and starts no chain when its latest clock is
+  `ACHIEVED` or `COMPLETED` (an engineer replied, or the case was closed).
+  `CANCELLED` is not met: a conversion cancels only a clock still running, so an
+  unanswered converted case is still paged. No clock, a read that fails (WARN,
+  status or error kind only) or no entity client pages as before. A chain
+  already stored for the case is checked first and repaired (`resumeRunning`
+  re-seeds its missing wakes) before either check can return: both decide only
+  whether a new chain starts, and a redelivered `case.created` is what repairs a
+  chain whose wake writes failed part way (a CodeRabbit finding). Severity changes
+  and incidents never read the clock. Tests also: `paging/case_created_repair_test.go`. Wired
+  by `NewEngine` from the notes client, so no new setting. Any CS engineer's
+  qualifying reply meets the clock, not only the assignee's. Tests:
+  `paging/case_response_met_test.go`, `paging/case_response_met_client_test.go`.
 - **A security report** (decided 2026-12-04, workbook row T17) has no severity
   and a 1h response SLA, S1's. `triggerFromCaseCreated` gives it
   `securityReportPriority` (CRITICAL) and `Trigger.CaseType`, so it runs the S1
@@ -1143,7 +1174,10 @@ is keyed by the case id, and `Trigger.Record` is `case`.
   set on one, and `case.severity_changed` carries no case type, so `handleCase`
   checks the stored chain: on a security report the change is recorded and
   ignored, never replacing or stopping the chain (the first severity set, with an
-  empty `oldSeverity`, is already refused by `events.Validate`). Everything shown
+  empty `oldSeverity`, is already refused by `events.Validate`). A case converted
+  while its support chain still runs keeps that chain (the conversion's
+  `case.created` only repairs it), so a severity change there is a support case's.
+  Everything shown
   (`Trigger.shownPriority`: rung cards, unanswered and no-one-on-call cards, the
   stop reply, the call script, the rung emails' subject, rung line and colours)
   says `notifications.SecurityReportAnalysisLabel`, never S1 or CRITICAL; the
