@@ -53,12 +53,85 @@ func TestCreateAccountIntegration_GeneratesNumberAndSfID(t *testing.T) {
 	if first.Number == second.Number || first.ID == second.ID {
 		t.Errorf("two accounts share a number or id: %q / %q", first.Number, second.Number)
 	}
-	var sfID, createdBy string
-	if err := pool.QueryRow(ctx, `SELECT sf_id, created_by FROM account WHERE id = $1`, first.ID).Scan(&sfID, &createdBy); err != nil {
+	var sfID *string
+	var isInternal bool
+	var createdBy string
+	if err := pool.QueryRow(ctx, `SELECT sf_id, is_internal, created_by FROM account WHERE id = $1`, first.ID).Scan(&sfID, &isInternal, &createdBy); err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if !strings.HasPrefix(sfID, domain.InternalSfIDPrefix) || createdBy != creator {
-		t.Errorf("sf_id %q created_by %q, want the %s prefix and the creator", sfID, createdBy, domain.InternalSfIDPrefix)
+	if sfID != nil || !isInternal || createdBy != creator || !first.IsInternal {
+		t.Errorf("sf_id %v is_internal %v created_by %q, want NULL, true and the creator", sfID, isInternal, createdBy)
+	}
+}
+
+func TestCreateAccountIntegration_RefusesADuplicateName(t *testing.T) {
+	pool := caseStatsPool(t)
+	const creator = "create-account-dup-test@example.com"
+	cleanup := func() { _, _ = pool.Exec(context.Background(), `DELETE FROM account WHERE created_by = $1`, creator) }
+	cleanup()
+	t.Cleanup(cleanup)
+	repo := repository.NewAccountRepository(repository.NewScoped(pool))
+	ctx := repository.WithSystemIdentity(context.Background())
+
+	if _, err := repo.CreateAccount(ctx, "Digital Team", creator); err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	// Same name in another case and with spaces around it: still the same name.
+	_, err := repo.CreateAccount(ctx, "  digital TEAM ", creator)
+	var conflict *apierror.ConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("a repeated name returned %v, want a ConflictError", err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM account WHERE created_by = $1`, creator).Scan(&count); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("%d accounts stored, want 1", count)
+	}
+	if _, err := repo.CreateAccount(ctx, "Digital Team 2", creator); err != nil {
+		t.Errorf("a different name was refused: %v", err)
+	}
+}
+
+func TestSearchAccountsIntegration_InternalOnly(t *testing.T) {
+	pool := caseStatsPool(t)
+	const creator = "search-internal-test@example.com"
+	const marker = "InternalOnlyFilterTest"
+	cleanup := func() { _, _ = pool.Exec(context.Background(), `DELETE FROM account WHERE created_by = $1`, creator) }
+	cleanup()
+	t.Cleanup(cleanup)
+	repo := repository.NewAccountRepository(repository.NewScoped(pool))
+	ctx := repository.WithSystemIdentity(context.Background())
+
+	if _, err := repo.CreateAccount(ctx, marker+" internal", creator); err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, 'ACCT-SRCH-TEST', 'SF-SRCH-TEST')`, creator, marker+" salesforce"); err != nil {
+		t.Fatalf("seed account: %v", err)
+	}
+
+	search := func(internalOnly bool) []string {
+		req := domain.SearchAccountsRequest{
+			Pagination: domain.Pagination{Limit: 50},
+			Filters:    domain.SearchAccountsFilters{SearchQuery: marker, InternalOnly: internalOnly},
+		}
+		rows, _, err := repo.SearchAccounts(ctx, req)
+		if err != nil {
+			t.Fatalf("SearchAccounts: %v", err)
+		}
+		names := make([]string, 0, len(rows))
+		for _, r := range rows {
+			names = append(names, r.Name)
+		}
+		return names
+	}
+	if got := search(false); len(got) != 2 {
+		t.Errorf("without the filter got %v, want both accounts", got)
+	}
+	if got := search(true); !slices.Equal(got, []string{marker + " internal"}) {
+		t.Errorf("with internalOnly got %v, want only the internal account", got)
 	}
 }
 
@@ -96,14 +169,14 @@ func TestCreateProjectIntegration_OnlyUnderAnAccountWithoutSalesforce(t *testing
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
 	}
-	var sfID, typeName string
-	var accountID string
+	var sfID *string
+	var typeName, accountID string
 	if err := pool.QueryRow(ctx, `SELECT p.sf_id, p.account_id::text, pt.name FROM project p JOIN project_type pt ON pt.id = p.project_type_id WHERE p.id = $1`,
 		project.ID).Scan(&sfID, &accountID, &typeName); err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if !strings.HasPrefix(sfID, domain.InternalSfIDPrefix) || accountID != account.ID || typeName != domain.InternalProjectTypeName {
-		t.Errorf("sf_id %q account %q type %q, want the internal prefix, the account and the Internal App Support type", sfID, accountID, typeName)
+	if sfID != nil || accountID != account.ID || typeName != domain.InternalProjectTypeName {
+		t.Errorf("sf_id %v account %q type %q, want no sf_id, the account and the Internal App Support type", sfID, accountID, typeName)
 	}
 
 	var depName, depType string
@@ -214,13 +287,14 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	}
 	var state, userType string
 	var contactSfID *string
-	if err := pool.QueryRow(ctx, `SELECT pc.state::text, ac.sf_id, u.user_type::text
+	var userActive bool
+	if err := pool.QueryRow(ctx, `SELECT pc.state::text, ac.sf_id, u.user_type::text, u.is_active
 		FROM project_contact pc JOIN account_contact ac ON ac.id = pc.account_contact_id JOIN "user" u ON u.id = $2
-		WHERE pc.id = $1`, added.ProjectContactID, added.UserID).Scan(&state, &contactSfID, &userType); err != nil {
+		WHERE pc.id = $1`, added.ProjectContactID, added.UserID).Scan(&state, &contactSfID, &userType, &userActive); err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if state != domain.MembershipStateInvited || contactSfID != nil || userType != "INTERNAL" {
-		t.Errorf("state %q contact sf_id %v user_type %q, want INVITED, no Salesforce id, INTERNAL", state, contactSfID, userType)
+	if state != domain.MembershipStateRegistered || contactSfID != nil || userType != "INTERNAL" || !userActive {
+		t.Errorf("state %q contact sf_id %v user_type %q active %v, want REGISTERED, no Salesforce id, INTERNAL, active", state, contactSfID, userType, userActive)
 	}
 
 	// An existing external user is invited too, and becomes internal.
@@ -254,13 +328,26 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("second invite: err = %v, want ConflictError", err)
 	}
 
-	// After a deactivation the same person is re-invited.
+	// After a deactivation the same person is added again. A user switched off on
+	// purpose is refused until they are reactivated, and adding never reactivates.
 	if _, err := pool.Exec(ctx, `UPDATE project_contact SET state = 'DEACTIVATED' WHERE id = $1`, added.ProjectContactID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET is_active = FALSE WHERE id = $1`, added.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invite(newEmail); !errors.As(err, &invalid) {
+		t.Errorf("re-add of a deactivated user: err = %v, want ValidationError", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT is_active FROM "user" WHERE id = $1`, added.UserID).Scan(&userActive); err != nil || userActive {
+		t.Errorf("user active = %v, %v, want still false", userActive, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET is_active = TRUE WHERE id = $1`, added.UserID); err != nil {
+		t.Fatal(err)
+	}
 	again, err := invite(newEmail)
-	if err != nil || again.State != domain.MembershipStateReInvited || again.ProjectContactID != added.ProjectContactID {
-		t.Errorf("re-invite = %+v, %v, want the same contact RE-INVITED", again, err)
+	if err != nil || again.State != domain.MembershipStateRegistered || again.ProjectContactID != added.ProjectContactID {
+		t.Errorf("re-add = %+v, %v, want the same contact REGISTERED", again, err)
 	}
 
 	// Groups can be replaced; Admin carries the account-level admin role.
@@ -291,9 +378,13 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT state::text FROM project_contact WHERE id = $1`, added.ProjectContactID).Scan(&state); err != nil || state != domain.MembershipStateDeactivated {
 		t.Errorf("state = %q, %v, want DEACTIVATED", state, err)
 	}
-	// Brought back by a fresh invitation, which the registration below then accepts.
+	// Brought back, then left as a contact still INVITED (as one added before
+	// people were registered on being added), which the registration below accepts.
 	if _, err := invite(newEmail); err != nil {
-		t.Fatalf("re-invite after deactivation: %v", err)
+		t.Fatalf("re-add after deactivation: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE project_contact SET state = 'INVITED' WHERE id = $1`, added.ProjectContactID); err != nil {
+		t.Fatal(err)
 	}
 
 	// Signing in registers the outstanding invitations, and only those.

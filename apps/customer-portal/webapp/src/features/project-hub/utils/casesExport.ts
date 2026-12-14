@@ -14,7 +14,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { PORTAL_VIEW_HEADER, getStoredPortalView } from "@utils/portalView";
 import { buildCsvContent, downloadCsvFile } from "@utils/csv";
 import { downloadPdfFile, type PdfColumnStyle } from "@utils/pdf";
 import type { GlobalSearchCase, GlobalSearchResponse } from "@features/project-hub/types/globalSearch";
@@ -102,27 +101,26 @@ function mapCasesToRows(cases: GlobalSearchCase[]): string[][] {
 export async function fetchAllCasesForExport(
   authFetch: AuthFetchFn,
   searchQuery?: string,
+  scope?: "mine",
 ): Promise<GlobalSearchCase[]> {
   const baseUrl = window.config?.CUSTOMER_PORTAL_BACKEND_BASE_URL;
   if (!baseUrl) throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
 
   const allCases: GlobalSearchCase[] = [];
   let offset = 0;
-  const view = getStoredPortalView();
 
   for (;;) {
     const body = {
       filters: {
         types: ["cases"],
         ...(searchQuery?.trim() ? { searchQuery: searchQuery.trim() } : {}),
+        ...(scope ? { scope } : {}),
       },
       casesPagination: { offset, limit: EXPORT_ALL_PAGE_SIZE },
     };
 
     const response = await authFetch(`${baseUrl}/search`, {
       method: "POST",
-      // The view the export started in, on every page, even if the tab changes.
-      headers: view ? { [PORTAL_VIEW_HEADER]: view } : undefined,
       body: JSON.stringify(body),
     });
 

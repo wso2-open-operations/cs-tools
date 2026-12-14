@@ -28,7 +28,7 @@ import (
 )
 
 // InternalMembershipRepository adds people to projects that have no
-// Salesforce record (sf_id starts with domain.InternalSfIDPrefix).
+// Salesforce record (its account is_internal).
 type InternalMembershipRepository interface {
 	// IsInternalProject reports whether the project has no Salesforce record.
 	// A NotFoundError when the project does not exist.
@@ -60,8 +60,8 @@ func NewInternalMembershipRepository(db *Scoped) InternalMembershipRepository {
 func (r *internalMembershipRepo) IsInternalProject(ctx context.Context, projectID string) (bool, error) {
 	var internal bool
 	err := r.db.QueryRow(WithSystemIdentity(ctx),
-		`SELECT starts_with(COALESCE(sf_id, ''), $2) FROM project WHERE id = $1::uuid`,
-		projectID, domain.InternalSfIDPrefix).Scan(&internal)
+		`SELECT COALESCE(a.is_internal, FALSE) FROM project p LEFT JOIN account a ON a.id = p.account_id WHERE p.id = $1::uuid`,
+		projectID).Scan(&internal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, &apierror.NotFoundError{Msg: "project not found"}
 	}
@@ -100,11 +100,13 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		if err != nil {
 			return err
 		}
-		if !strings.HasPrefix(target.ProjectSfID, domain.InternalSfIDPrefix) {
+		if !target.AccountIsInternal {
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
 
-		state := domain.MembershipStateInvited
+		// An internal person already has an account, so they are added as
+		// REGISTERED at once: there is no invitation to accept.
+		state := domain.MembershipStateRegistered
 		existing, err := membershipByEmail(ctx, tx, in.ProjectID, in.Email)
 		if err != nil {
 			return err
@@ -113,7 +115,6 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 			if !strings.EqualFold(existing.State, domain.MembershipStateDeactivated) {
 				return &apierror.ConflictError{Msg: "this address is already a contact on the project; change their roles instead"}
 			}
-			state = domain.MembershipStateReInvited
 		}
 
 		userID, userName, err := internalInviteUser(ctx, tx, in, state)
@@ -122,6 +123,15 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		}
 		if err := syncGlobalRoles(ctx, tx, userID, []string{domain.InternalRoleName}, nil, in.Actor); err != nil {
 			return err
+		}
+		// A user switched off on purpose (an offboarded employee, say) is not
+		// brought back by adding them to a project: that goes through user management.
+		var userInactive bool
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(is_active, TRUE) = FALSE FROM "user" WHERE id = $1`, userID).Scan(&userInactive); err != nil {
+			return fmt.Errorf("invite internal member: read user status: %w", err)
+		}
+		if userInactive {
+			return &apierror.ValidationError{Msg: "this user's account is deactivated; reactivate it before adding them to a project"}
 		}
 
 		// project_contact needs an account_contact row, so one is made without a Salesforce id.
@@ -175,7 +185,7 @@ func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, em
 		if err != nil {
 			return err
 		}
-		if !strings.HasPrefix(target.ProjectSfID, domain.InternalSfIDPrefix) {
+		if !target.AccountIsInternal {
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
 		row, err := membershipByEmail(ctx, tx, projectID, email)

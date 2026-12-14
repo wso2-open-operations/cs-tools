@@ -1882,6 +1882,8 @@ export interface BeProjectMetadata {
      * service request against this project.
      */
     srProductCategories?: string[] | null;
+    /** The project's type; `name` is "Internal App Support" for an internal project. */
+    projectType?: { id: string; name: string };
   };
 }
 

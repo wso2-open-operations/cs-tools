@@ -4997,8 +4997,8 @@ paths:
       description: |
         Only the CSM portal backend (`CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in
         internal person may call it; whether that person is an admin is the portal backend's
-        own check. The `number` (`ACCT` plus ten characters) and the `sf_id`
-        (`CSM_INTERNAL-` plus the id) are generated, and `createdBy` is the caller's email.
+        own check. The `number` (`ACCT` plus ten characters) is generated, the `sf_id`
+        stays null, `isInternal` is true, and `createdBy` is the caller's email.
       operationId: createAccount
       requestBody:
         required: true
@@ -5025,6 +5025,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >-
+            Another account with no Salesforce record has this name (ignoring case and
+            surrounding spaces). The name is not unique in the database; this is checked on create.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -5036,8 +5044,7 @@ paths:
     post:
       summary: Create an Internal App Support project under an account that has no Salesforce record.
       description: |
-        Same caller rule as `POST /accounts`. The `sf_id` is generated (`CSM_INTERNAL-` plus
-        the id), the project type is always `Internal App Support`, and `createdBy` is the caller's email.
+        Same caller rule as `POST /accounts`. The `sf_id` stays null, the project type is always `Internal App Support`, and `createdBy` is the caller's email.
         A `Production` deployment (`PRIMARY_PRODUCTION`) is created with the project, in the same statement.
         The key is upper-cased and must be 2 to 50 letters, digits or hyphens. Only an
         account made by `POST /accounts` is accepted; any other account is a 404.
@@ -5639,8 +5646,10 @@ paths:
 
 
         On a project with no Salesforce record (Internal App Support) nothing goes to
-        Salesforce: the person is stored INVITED in the CSM database only, marked internal
-        (the `internal` role), and project_contact.invited is published keyed by
+        Salesforce: the person is stored REGISTERED in the CSM database only (made active, marked
+        internal with the `internal` role; nothing to accept), and project_contact.invited is
+        published, with `isInternalMember` set so the consumer sends an "added to the project"
+        email and provisions no identity, keyed by
         `CSM_INTERNAL-` plus the project contact id. The address must be in one of the
         domains listed in `metadata` (`internal_invitation_allowed_domains`), else 400.
 
@@ -5713,6 +5722,51 @@ paths:
           description: >
             Salesforce is unavailable (and the invitation could not be deferred: deferral is off,
             or this is a re-invitation), or the change could not be saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /projects/{id}/contacts/remove:
+    post:
+      summary: Remove a contact from a project, with the e-mail in the body.
+      description: >
+        The same deactivation as DELETE /projects/{id}/contacts/{contactId}, but the
+        e-mail address travels in the request body instead of the URL, so it stays out
+        of access logs. Same gating and authorization as that DELETE.
+      operationId: removeProjectContact
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CSM project id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoveProjectMembershipRequest'
+      responses:
+        '204':
+          description: The membership is deactivated.
+        '400':
+          description: Bad request — a malformed project id or e-mail address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The caller is not allowed to manage this project's contacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Project not found, or the contact is not a contact on this project.
           content:
             application/json:
               schema:
@@ -25231,6 +25285,11 @@ components:
         hasProject:
           type: boolean
           description: When true, only accounts with at least one project. Postgres data source only.
+        internalOnly:
+          type: boolean
+          description: >-
+            When true, only the accounts made by `POST /accounts` (no Salesforce record).
+            Postgres data source only.
         risks:
           type: array
           items:
@@ -25574,6 +25633,9 @@ components:
           type: boolean
         hasKbReferences:
           type: boolean
+        isInternal:
+          type: boolean
+          description: True for an account made by `POST /accounts` (no Salesforce record; its `sf_id` is null).
         createdOn:
           type: string
         createdBy:
@@ -25676,6 +25738,9 @@ components:
           type: boolean
         hasKbReferences:
           type: boolean
+        isInternal:
+          type: boolean
+          description: True for an account made by `POST /accounts` (no Salesforce record; its `sf_id` is null).
         createdOn:
           type: string
         createdBy:
@@ -26746,6 +26811,15 @@ components:
             records like anyone else, but no Asgardeo identity and no
             invitation email. Only honoured when this request creates the
             Salesforce contact; an existing contact keeps its own flag.
+
+    RemoveProjectMembershipRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          description: The address of the contact to remove.
 
     ValidateProjectMembershipRequest:
       type: object

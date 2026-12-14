@@ -36,15 +36,17 @@ import useGetMetadata from "@api/useGetMetadata";
 import { useLogger } from "@hooks/useLogger";
 import { useLoader } from "@context/linear-loader/LoaderContext";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
+import ProjectViewTabs from "@features/project-hub/components/ProjectViewTabs";
+import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import ProjectCard from "@features/project-hub/components/ProjectCard";
 import ProjectCardSkeleton from "@features/project-hub/components/project-card/ProjectCardSkeleton";
 import PartnerGlobalSearch from "@features/project-hub/components/PartnerGlobalSearch";
-import PortalViewTabs from "@features/project-hub/components/PortalViewTabs";
 import UserGlobalSearch from "@features/project-hub/components/UserGlobalSearch";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import { hasPartnerAccess } from "@features/settings/constants/settingsConstants";
 import { clearLastSelectedProject } from "@features/settings/utils/settingsStorage";
 import { ChevronUp, FolderOpen, Search, X } from "@wso2/oxygen-ui-icons-react";
+import { normalizeCustomerRoles } from "@hooks/useCustomerPermissions";
 import { useAsgardeo } from "@asgardeo/react";
 import EmptyIcon from "@components/empty-state/EmptyIcon";
 import SearchNoResultsIcon from "@components/empty-state/SearchNoResultsIcon";
@@ -53,6 +55,8 @@ import AccountSuspendedPage from "@/components/access-control/AccountSuspendedPa
 import {
   PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE,
   PROJECT_HUB_EMPTY_DEFAULT_TITLE,
+  PROJECT_HUB_EMPTY_INTERNAL_SUBTITLE,
+  PROJECT_HUB_EMPTY_INTERNAL_TITLE,
   PROJECT_HUB_EMPTY_SEARCH_SUBTITLE,
   PROJECT_HUB_EMPTY_SEARCH_TITLE,
   PROJECT_HUB_ERROR_SUBTITLE,
@@ -80,7 +84,6 @@ import {
 export default function ProjectHub(): JSX.Element {
   return (
     <>
-      <PortalViewTabs />
       <ProjectHubContent />
     </>
   );
@@ -96,6 +99,7 @@ function ProjectHubContent(): JSX.Element {
   const { isLoading: isAuthLoading } = useAsgardeo();
   useGetMetadata();
   const { data: userDetails, isLoading: isLoadingUserDetails } = useGetUserDetails();
+  const { canChoose: canChooseView } = useProjectsView();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const debouncedSearchQuery = useDebouncedValue(
     searchQuery,
@@ -185,6 +189,13 @@ function ProjectHubContent(): JSX.Element {
     }
   }, [isLoading, showLoader, hideLoader]);
 
+  // An internal user outside the staff groups sees only the projects they are
+  // a contact of, so an empty list means they have none: point them to the CSM Portal.
+  const isInternal =
+    !isLoadingUserDetails &&
+    !canChooseView &&
+    normalizeCustomerRoles(userDetails?.roles).some((r) => r === "internal" || r === "agent");
+
   const isPartner =
     !isLoadingUserDetails &&
     hasPartnerAccess(userDetails?.roles ?? []);
@@ -208,13 +219,10 @@ function ProjectHubContent(): JSX.Element {
     !isFetchingNextPage &&
     projects.every((p) => p.closureState === ProjectClosureState.SUSPENDED);
 
-  // Someone who can switch views must see the tabs, so one project in "My
-  // projects" must not send them straight into it.
-  const hasViewTabs = (userDetails?.portalViews?.length ?? 0) > 1;
-
+  // Staff pick between My and All projects, so they are never sent straight in.
   const isRedirectingToSingleProject =
     !isPartner &&
-    !hasViewTabs &&
+    !canChooseView &&
     !isLoading &&
     !isAuthLoading &&
     !isError &&
@@ -294,7 +302,12 @@ function ProjectHubContent(): JSX.Element {
     projects.length > 1;
 
   if (showUserGlobalSearch) {
-    return <UserGlobalSearch />;
+    return (
+      <Box sx={{ display: "flex", flex: 1, flexDirection: "column", minHeight: 0, width: "100%" }}>
+        <ProjectViewTabs />
+        <UserGlobalSearch />
+      </Box>
+    );
   }
 
   const showSearchBar = shouldShowProjectHubSearchBar(
@@ -467,12 +480,16 @@ function ProjectHubContent(): JSX.Element {
             <Typography variant={hasSearchQuery ? "subtitle2" : "h4"}>
               {hasSearchQuery
                 ? PROJECT_HUB_EMPTY_SEARCH_TITLE
-                : PROJECT_HUB_EMPTY_DEFAULT_TITLE}
+                : isInternal
+                  ? PROJECT_HUB_EMPTY_INTERNAL_TITLE
+                  : PROJECT_HUB_EMPTY_DEFAULT_TITLE}
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {hasSearchQuery
                 ? PROJECT_HUB_EMPTY_SEARCH_SUBTITLE
-                : PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE}
+                : isInternal
+                  ? PROJECT_HUB_EMPTY_INTERNAL_SUBTITLE
+                  : PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE}
             </Typography>
           </Box>
         );
@@ -534,6 +551,7 @@ function ProjectHubContent(): JSX.Element {
         justifyContent: isCenteredLayout ? "center" : "flex-start",
       }}
     >
+      <ProjectViewTabs />
       {/* Fixed header: title, subtitle, search bar */}
       {!hideHeaderBlock && (
         <Box

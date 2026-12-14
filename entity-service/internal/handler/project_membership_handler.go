@@ -131,6 +131,22 @@ func (h *ProjectMembershipHandler) DeactivateProjectContact(w http.ResponseWrite
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// RemoveProjectContact handles POST /projects/{id}/contacts/remove. It does
+// what DeactivateProjectContact does, but takes the email in the body so the
+// address is not written to URLs and access logs.
+func (h *ProjectMembershipHandler) RemoveProjectContact(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r)
+	var req domain.RemoveProjectMembershipRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	if err := h.svc.Deactivate(r.Context(), r.PathValue("id"), req.Email); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ResendProjectContactInvitation handles
 // POST /projects/{id}/contacts/{email}/resend-invitation.
 func (h *ProjectMembershipHandler) ResendProjectContactInvitation(w http.ResponseWriter, r *http.Request) {

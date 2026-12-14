@@ -42,6 +42,12 @@ import {
 interface CreateDeployedProductDialogProps {
   /** The project this deployed product belongs to (required by the BE contract). */
   projectId: string;
+  /**
+   * Whether the project is an Internal App Support project: it takes only
+   * internal_app products and every other project takes none. Unknown
+   * (undefined) shows every product; the entity service still refuses a wrong one.
+   */
+  internalProject?: boolean;
   /** True while the POST is in flight; disables actions. */
   isSaving: boolean;
   onClose: () => void;
@@ -64,6 +70,7 @@ const DESCRIPTION_MAX = 4000;
  */
 export default function CreateDeployedProductDialog({
   projectId,
+  internalProject,
   isSaving,
   onClose,
   onCreate,
@@ -76,6 +83,9 @@ export default function CreateDeployedProductDialog({
   const [category, setCategory] = useState("");
 
   const { data: products, isLoading: productsLoading } = useSearchProducts();
+  const pickable = (products ?? []).filter(
+    (p) => internalProject === undefined || (p.class === "internal_app") === internalProject,
+  );
   const hasVersions = products?.find((p) => p.id === productId)?.class !== "internal_app";
   const { data: versions, isLoading: versionsLoading } = useSearchProductVersions(
     hasVersions ? productId || undefined : undefined,
@@ -141,7 +151,7 @@ export default function CreateDeployedProductDialog({
                 productsLoading ? <CircularProgress size={16} sx={{ mr: 1 }} /> : null
               }
             >
-              {(products ?? []).map((p) => (
+              {pickable.map((p) => (
                 <MenuItem key={p.id} value={p.id}>
                   {p.name ?? p.id}
                 </MenuItem>

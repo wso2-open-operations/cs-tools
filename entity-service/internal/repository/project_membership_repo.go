@@ -447,11 +447,12 @@ func (r *projectMembershipRepo) ResolveWriteContext(ctx context.Context, project
 func resolveWriteTarget(ctx context.Context, q querier, projectID string) (domain.MembershipWriteTarget, error) {
 	var t domain.MembershipWriteTarget
 	var name, projectSfID, accountID, accountSfID *string
+	var accountIsInternal bool
 	err := q.QueryRow(ctx, `
-		SELECT p.id, p.key, p.name, p.sf_id, a.id, a.sf_id
+		SELECT p.id, p.key, p.name, p.sf_id, a.id, a.sf_id, COALESCE(a.is_internal, FALSE)
 		FROM project p
 		LEFT JOIN account a ON a.id = p.account_id
-		WHERE p.id = $1`, projectID).Scan(&t.ProjectID, &t.ProjectKey, &name, &projectSfID, &accountID, &accountSfID)
+		WHERE p.id = $1`, projectID).Scan(&t.ProjectID, &t.ProjectKey, &name, &projectSfID, &accountID, &accountSfID, &accountIsInternal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.MembershipWriteTarget{}, &apierror.NotFoundError{Msg: "project not found"}
 	}
@@ -467,6 +468,7 @@ func resolveWriteTarget(ctx context.Context, q querier, projectID string) (domai
 	if accountID != nil {
 		t.AccountID = *accountID
 	}
+	t.AccountIsInternal = accountIsInternal
 	if accountSfID != nil {
 		t.AccountSfID = strings.TrimSpace(*accountSfID)
 	}

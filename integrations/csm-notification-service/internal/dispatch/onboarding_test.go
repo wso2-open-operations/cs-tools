@@ -365,6 +365,27 @@ func TestDispatcher_Handle_ProjectContactInvited_NewUser(t *testing.T) {
 	}
 }
 
+func internalMemberRecord() eventbus.Record {
+	return eventbus.Record{Value: []byte(`{"type":"project_contact.invited","entityId":"` + invitedMembership + `","payload":{"membershipSfId":"` + invitedMembership + `","contactSfId":"","email":"jane@acme.com","givenName":"Jane","familyName":"Doe","projectName":"People Ops","projectKey":"POCL","roles":["Portal user"],"isIntegrationUser":false,"type":"","projectId":"11111111-1111-1111-1111-111111111111","isInternalMember":true}}`)}
+}
+
+// TestDispatcher_Handle_ProjectContactInvited_InternalMemberNoPortalURL: with no
+// portal URL the email is not sent (a relative link is dead in a mail client) and
+// the step is recorded as failed so the record is retried.
+func TestDispatcher_Handle_ProjectContactInvited_InternalMemberNoPortalURL(t *testing.T) {
+	email, steps := &mockEmailSender{}, &mockStepRecorder{}
+	d := newOnboardingDispatcher(&mockIdentityProvisioner{}, email, steps, true, true)
+	d.onboarding.PortalURL = ""
+
+	if err := d.Handle(context.Background(), internalMemberRecord()); err == nil {
+		t.Fatal("Handle() error = nil, want an error")
+	}
+	if len(email.calls) != 0 {
+		t.Errorf("sent %d emails, want none", len(email.calls))
+	}
+	assertSteps(t, steps, "IDENTITY=SKIPPED", "EMAIL=FAILED")
+}
+
 // TestDispatcher_Handle_ProjectContactInvited_ExistingUser: SCIM says the
 // account already existed, so the "project added to your account" wording
 // goes out instead of the welcome.
@@ -1162,4 +1183,28 @@ func TestDispatcher_Handle_ProjectContactInvited_ChangedAddressIsInvitedAgain(t 
 		t.Fatalf("emails = %+v, want one invitation to the new address", email.calls)
 	}
 	assertSteps(t, steps, "IDENTITY=SUCCEEDED", "EMAIL=SUCCEEDED")
+}
+
+// TestDispatcher_Handle_ProjectContactInvited_InternalMember: an internal
+// person already has an account, so no identity is provisioned and the email
+// only says they were added, with a link to the project.
+func TestDispatcher_Handle_ProjectContactInvited_InternalMember(t *testing.T) {
+	identity, email, steps := &mockIdentityProvisioner{}, &mockEmailSender{}, &mockStepRecorder{}
+	d := newOnboardingDispatcher(identity, email, steps, true, true)
+
+	record := eventbus.Record{Value: []byte(`{"type":"project_contact.invited","entityId":"` + invitedMembership + `","payload":{"membershipSfId":"` + invitedMembership + `","email":"jane@acme.com","givenName":"Jane","familyName":"Doe","projectName":"Acme Cloud","projectKey":"ACMECLOUD","projectId":"proj 1","roles":["Admin"],"isIntegrationUser":false,"isInternalMember":true}}`)}
+	if err := d.Handle(context.Background(), record); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	if len(identity.calls) != 0 {
+		t.Errorf("identity provisioned %d times, want 0 for an internal member", len(identity.calls))
+	}
+	assertSteps(t, steps, "IDENTITY=SKIPPED", "EMAIL=SUCCEEDED")
+	if len(email.calls) != 1 {
+		t.Fatalf("emails = %d, want 1", len(email.calls))
+	}
+	sent := email.calls[0]
+	if sent.subject != "You have been added to Acme Cloud" || !strings.Contains(sent.htmlBody, "https://support.wso2.com/projects/proj%201") {
+		t.Errorf("subject %q, body lacks the project link: %q", sent.subject, sent.htmlBody)
+	}
 }

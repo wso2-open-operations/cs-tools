@@ -1389,13 +1389,19 @@ func (s *caseService) ApplyCustomerAttachmentStateTransition(ctx context.Context
 // record is Awaiting Info or Solution Proposed, move it to Waiting on WSO2
 // through this service's own UpdateCase. activity ("customer reply" or "customer attachment") labels log lines only.
 func (s *caseService) moveToWaitingOnWSO2OnCustomerActivity(ctx context.Context, caseID, activity string) {
-	if !s.isCustomerCommentAuthor(ctx) {
+	customer, staffContactCandidate, scope := s.customerActivityKind(ctx)
+	if !customer && !staffContactCandidate {
 		return
 	}
 
 	cv, err := s.GetCaseByID(ctx, caseID)
 	if err != nil {
 		slog.ErrorContext(ctx, activity+" state transition not evaluated, get case failed", "caseId", caseID)
+		return
+	}
+	// Staff on the customer portal count as the customer only on a project they
+	// are a contact of.
+	if !customer && !isContactOfCaseProject(scope, &cv) {
 		return
 	}
 	if derefState(cv.State) != domain.CaseStateAwaitingInfo && derefState(cv.State) != domain.CaseStateSolutionProposed {
@@ -1427,14 +1433,28 @@ func (s *caseService) moveToWaitingOnWSO2OnCustomerActivity(ctx context.Context,
 // scope that cannot be resolved therefore answers false: can't confirm, not
 // an error, the same posture as isSupportEngineerAuthor.
 func (s *caseService) isCustomerCommentAuthor(ctx context.Context) bool {
+	customer, _, _ := s.customerActivityKind(ctx)
+	return customer
+}
+
+// customerActivityKind says whether the caller is a customer outright, and
+// whether they are WSO2 staff on the customer portal who are a contact of at
+// least one project, in which case they are a customer on those projects only
+// (the caller then checks the case's project against the returned scope, so the
+// scope is resolved once). Neither is true, and the scope is the zero scope
+// (which matches no project), when it cannot be resolved.
+func (s *caseService) customerActivityKind(ctx context.Context) (customer, staffContactCandidate bool, scope AccessScope) {
 	if s.access == nil {
-		return false
+		return false, false, AccessScope{}
 	}
 	scope, err := s.access.ResolveScope(ctx)
 	if err != nil {
-		return false
+		return false, false, AccessScope{}
 	}
-	return !scope.Unrestricted && !scope.HasInternalAccess
+	if !scope.Unrestricted && !scope.HasInternalAccess {
+		return true, false, scope
+	}
+	return false, scope.ViaCustomerPortal && len(scope.ContactProjectIDs) > 0, scope
 }
 
 // SearchCaseComments implements CaseService.
@@ -1677,16 +1697,17 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// directly: an external caller whose scope can't be resolved must not be
 	// silently checked against the more permissive internal transition table.
 	isInternalCaller := true
-	// Staff on the customer portal close as the customer only for their own
-	// projects; for any other project they close from the CSM portal.
+	// Staff on the customer portal act as the customer on the projects they are
+	// a contact of, and keep their staff rules everywhere else -- except
+	// closing, which they do from the CSM portal unless they are a contact.
 	staffNotContactViaPortal := false
 	if scope, err := s.access.ResolveScope(ctx); err == nil {
 		isInternalCaller = scope.Unrestricted || scope.HasInternalAccess
 		closing := req.State != nil && *req.State == domain.CaseStateClosed
-		if isInternalCaller && scope.ViaCustomerPortal && closing {
+		if isInternalCaller && scope.ViaCustomerPortal {
 			if isContactOfCaseProject(scope, before) {
 				isInternalCaller = false
-			} else {
+			} else if closing {
 				staffNotContactViaPortal = true
 			}
 		}

@@ -344,10 +344,6 @@ type GetUserMeResponse struct {
 	// membership lookup failed — it is best-effort and never fails the
 	// identity response.
 	Groups []UserGroupRef `json:"groups"`
-	// OwnsAccounts is true when an internal caller owns at least one account (see
-	// CUSTOMER_PORTAL_OWNER_COLUMNS), so the customer portal can offer the "owned"
-	// view. Only set while view modes are on; omitted otherwise.
-	OwnsAccounts bool `json:"ownsAccounts,omitempty"`
 }
 
 // PatchUserMeRequest is the request body for PATCH /users/me.
@@ -417,6 +413,9 @@ type SearchAccountsFilters struct {
 	SearchQuery string `json:"searchQuery,omitempty"`
 	Active      *bool  `json:"active,omitempty"`
 	Pod         string `json:"pod,omitempty"`
+	// InternalOnly, when true, keeps only the accounts made by POST /accounts
+	// (no Salesforce record, account.is_internal).
+	InternalOnly bool `json:"internalOnly,omitempty"`
 	// OwnerEmail filters to accounts where this email is the technical
 	// owner, account manager, or renewal account manager (any of the
 	// three) — a "my accounts" filter for whichever of those roles the
@@ -643,6 +642,7 @@ type AccountView struct {
 	DeactivationDate *string    `json:"deactivationDate"`
 	HasAgent         bool       `json:"hasAgent"`
 	HasKbReferences  bool       `json:"hasKbReferences"`
+	IsInternal       bool       `json:"isInternal"`
 	CreatedOn        string     `json:"createdOn"`
 	CreatedBy        *string    `json:"createdBy"`
 	UpdatedOn        string     `json:"updatedOn"`
@@ -712,6 +712,7 @@ type AccountDetail struct {
 	DeactivationDate *string    `json:"deactivationDate"`
 	HasAgent         bool       `json:"hasAgent"`
 	HasKbReferences  bool       `json:"hasKbReferences"`
+	IsInternal       bool       `json:"isInternal"`
 	CreatedOn        string     `json:"createdOn"`
 	CreatedBy        *string    `json:"createdBy"`
 	UpdatedOn        string     `json:"updatedOn"`
@@ -801,9 +802,9 @@ const (
 	SalesforceEntityOpportunity       = "Opportunity"
 	SalesforceEntityProject           = "Project__c"
 	SalesforceSyncActor               = "salesforce-sync"
-	// InternalSfIDPrefix starts the sf_id of every account and project created in
-	// the CSM portal. They have no Salesforce record, so nothing may send them
-	// to Salesforce; this prefix is how the code tells them apart.
+	// InternalSfIDPrefix starts the key of an internal membership (see
+	// InternalMembershipKey). Accounts and projects made in the CSM portal have
+	// no sf_id; account.is_internal is how the code tells them apart.
 	InternalSfIDPrefix = "CSM_INTERNAL-"
 
 	// MetadataInternalInvitationDomains is the metadata key holding the
@@ -1145,6 +1146,8 @@ type MembershipWriteTarget struct {
 	ProjectSfID string
 	AccountID   string
 	AccountSfID string
+	// AccountIsInternal is account.is_internal: no Salesforce record, so nothing goes to Salesforce.
+	AccountIsInternal bool
 }
 
 // InternalInvite is an invitation to a project that has no Salesforce record.
@@ -1304,6 +1307,13 @@ type ValidatedInvitee struct {
 // project group, it does not leave the current set alone.
 type UpdateProjectMembershipRolesRequest struct {
 	Roles []string `json:"roles"`
+}
+
+// RemoveProjectMembershipRequest is the body of POST /projects/{id}/contacts/remove,
+// the same deactivation as DELETE /projects/{id}/contacts/{email} with the
+// address in the body instead of the URL, so it stays out of access logs.
+type RemoveProjectMembershipRequest struct {
+	Email string `json:"email"`
 }
 
 // ProjectMembershipRow is an existing membership as read back by the write

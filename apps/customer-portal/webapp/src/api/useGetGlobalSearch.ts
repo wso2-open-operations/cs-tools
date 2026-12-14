@@ -18,6 +18,7 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useAsgardeo } from "@asgardeo/react";
 import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import { useLogger } from "@hooks/useLogger";
+import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import type {
   GlobalSearchPayload,
@@ -42,9 +43,10 @@ export function useGetGlobalSearch(
   const logger = useLogger();
   const { isSignedIn, isLoading: isAuthLoading } = useAsgardeo();
   const authFetch = useAuthApiClient();
+  const { scope } = useProjectsView();
 
   return useQuery<GlobalSearchResponse, Error>({
-    queryKey: [ApiQueryKeys.GLOBAL_SEARCH, payload],
+    queryKey: [ApiQueryKeys.GLOBAL_SEARCH, payload, scope],
     queryFn: async ({ signal }): Promise<GlobalSearchResponse> => {
       logger.debug("[useGetGlobalSearch] Executing global search", payload);
       const baseUrl = window.config?.CUSTOMER_PORTAL_BACKEND_BASE_URL;
@@ -54,7 +56,9 @@ export function useGetGlobalSearch(
       const response = await authFetch(`${baseUrl}/search`, {
         method: "POST",
         signal,
-        body: JSON.stringify(payload),
+        body: JSON.stringify(
+          scope ? { ...payload, filters: { ...payload.filters, scope } } : payload,
+        ),
       });
       if (!response.ok) {
         throw new Error(`Global search failed: ${response.statusText}`);

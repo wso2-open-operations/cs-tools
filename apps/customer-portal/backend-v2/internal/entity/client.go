@@ -55,7 +55,6 @@ type ctxKey string
 const userIDTokenKey ctxKey = "x-user-id-token"        // #nosec G101 -- context map key, not a credential
 const correlationIDKey ctxKey = "x-csm-correlation-id" // #nosec G101 -- context map key, not a credential
 const scopeToMembershipsKey ctxKey = "x-scope-to-memberships"
-const portalViewKey ctxKey = "x-portal-view"
 
 // scopeToMembershipsHeader asks entity-service to scope an INTERNAL user to
 // the projects they are a registered contact of, exactly like it already
@@ -77,34 +76,6 @@ func WithoutScopeToMemberships(ctx context.Context) context.Context {
 
 func scopeToMembershipsFromContext(ctx context.Context) bool {
 	v, _ := ctx.Value(scopeToMembershipsKey).(bool)
-	return v
-}
-
-// Portal views an internal user can ask for. entity-service reads the header
-// only when its own CUSTOMER_PORTAL_VIEW_MODES_ENABLED is on.
-const (
-	PortalViewMy  = "my"  // customer behaviour on the projects the user is a contact of
-	PortalViewAll = "all" // staff behaviour on every project
-	// PortalViewOwned is a read-only customer view of the projects of the accounts the user owns.
-	PortalViewOwned = "owned"
-)
-
-const portalViewHeader = "x-portal-view"
-
-// WithPortalView returns a copy of ctx that makes every outgoing
-// entity-service request carry portalViewHeader with view.
-func WithPortalView(ctx context.Context, view string) context.Context {
-	return context.WithValue(ctx, portalViewKey, view)
-}
-
-// WithoutPortalView returns a copy of ctx that no longer carries a view.
-func WithoutPortalView(ctx context.Context) context.Context {
-	return WithPortalView(ctx, "")
-}
-
-// PortalViewFromContext returns the view ctx carries, or "".
-func PortalViewFromContext(ctx context.Context) string {
-	v, _ := ctx.Value(portalViewKey).(string)
 	return v
 }
 
@@ -228,9 +199,6 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	}
 	if scopeToMembershipsFromContext(ctx) {
 		req.Header.Set(scopeToMembershipsHeader, "true")
-	}
-	if view := PortalViewFromContext(ctx); view != "" {
-		req.Header.Set(portalViewHeader, view)
 	}
 
 	resp, err := c.http.Do(req)

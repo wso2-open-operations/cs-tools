@@ -99,7 +99,12 @@ func (h *ProjectHandler) SearchProjects(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	result, err := h.entity.SearchProjects(r.Context(), dto.BuildEntitySearchProjectsRequest(req))
+	ctx, ok := scopedByFilter(w, r.Context(), req.Filters.Scope)
+	if !ok {
+		return
+	}
+
+	result, err := h.entity.SearchProjects(ctx, dto.BuildEntitySearchProjectsRequest(req))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity SearchProjects failed", "userID", user.UserID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to search projects.")

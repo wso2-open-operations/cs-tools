@@ -93,6 +93,9 @@ const globalSearchProjectsMaxLimit = 50
 type GlobalSearchFilters struct {
 	SearchQuery string   `json:"searchQuery,omitempty"`
 	Types       []string `json:"types,omitempty"`
+	// Scope is "mine" (only projects, and the cases in them, where the caller is
+	// a registered contact) or "all"/empty. It can only narrow.
+	Scope string `json:"scope,omitempty"`
 }
 
 // GlobalSearchSort specifies the sort field/order for POST /search.

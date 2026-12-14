@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -414,7 +415,8 @@ func caseRecipients(cv domain.CaseView, defaultWatchers []string) []string {
 // project (WatchListUser.IsProjectContact), whatever their user type, so an
 // internal user added as a contact is treated as a customer. A default watcher
 // is never one, even when also a contact, and a locked stakeholder row is a
-// default watcher by definition. Everyone else in recipients is sent the
+// default watcher by definition. Nor is the case's assigned engineer, even when
+// also a contact (see withAssignedEngineer). Everyone else in recipients is sent the
 // CSM-portal link. Never nil, so an empty answer reads "nobody is a contact"
 // on the wire, not "not classified".
 func caseCustomerRecipients(cv domain.CaseView, defaultWatchers, recipients []string) []string {
@@ -423,7 +425,20 @@ func caseCustomerRecipients(cv domain.CaseView, defaultWatchers, recipients []st
 		// so a customer link could not open it: everyone gets the CSM link.
 		return []string{}
 	}
-	return customerRecipientsAmong(contactEmails(cv.WatchList), defaultWatchers, recipients)
+	return customerRecipientsAmong(contactEmails(cv.WatchList), withAssignedEngineer(cv, defaultWatchers), recipients)
+}
+
+// withAssignedEngineer is emails plus the case's assigned engineer's address, for
+// customerRecipientsAmong's list of people who are never sent the customer link.
+// A staff member who is both the engineer on a case and a contact of its project
+// (an internal user acting as a customer) is sent the CSM link: the case's work
+// notes exist only there. Nothing changes for a case whose engineer is not a
+// contact, which is every case of a customer project. emails is not modified.
+func withAssignedEngineer(cv domain.CaseView, emails []string) []string {
+	if cv.AssignedEngineer == nil || strings.TrimSpace(cv.AssignedEngineer.Email) == "" {
+		return emails
+	}
+	return append(slices.Clone(emails), cv.AssignedEngineer.Email)
 }
 
 // contactEmails is the emails of the watchers who are REGISTERED, INVITED or RE-INVITED project
@@ -1499,7 +1514,7 @@ func publishCaseCreatedEvent(
 	// caseCustomerRecipients), so nobody on it gets a customer link.
 	createdCustomerRecipients := []string{}
 	if !cv.IsInternal {
-		createdCustomerRecipients = customerRecipientsAmong(contacts, defaultWatchers, recipients)
+		createdCustomerRecipients = customerRecipientsAmong(contacts, withAssignedEngineer(cv, defaultWatchers), recipients)
 	}
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "create case: case.created not published, case has no watchers to email", "caseId", caseID)

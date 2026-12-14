@@ -1,0 +1,59 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+import { useSyncExternalStore } from "react";
+import useGetUserDetails from "@features/settings/api/useGetUserDetails";
+
+export type ProjectsView = "mine" | "all";
+
+const STORAGE_KEY = "projects-view";
+const listeners = new Set<() => void>();
+
+/** The staff choice between "My projects" and "All projects"; "all" until they pick. */
+function readView(): ProjectsView {
+  try {
+    return sessionStorage.getItem(STORAGE_KEY) === "mine" ? "mine" : "all";
+  } catch {
+    return "all";
+  }
+}
+
+export function setProjectsView(view: ProjectsView): void {
+  try {
+    sessionStorage.setItem(STORAGE_KEY, view);
+  } catch {
+    // storage unavailable: the choice then lasts only until reload
+  }
+  listeners.forEach((l) => l());
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/**
+ * The view staff have picked, and whether they get the choice at all. Only an
+ * internal user in the staff groups can see every project, so only they do.
+ * Everyone else always sees what the server allows and gets "all".
+ */
+export function useProjectsView(): { view: ProjectsView; canChoose: boolean; scope: "mine" | undefined } {
+  const { data } = useGetUserDetails();
+  const stored = useSyncExternalStore(subscribe, readView, () => "all" as ProjectsView);
+  const canChoose = data?.canViewAllProjects === true;
+  const view = canChoose ? stored : "all";
+  return { view, canChoose, scope: view === "mine" ? "mine" : undefined };
+}

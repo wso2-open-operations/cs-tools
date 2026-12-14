@@ -47,6 +47,35 @@ func TestCaseCustomerRecipients(t *testing.T) {
 	}
 }
 
+// The engineer working a case is sent the CSM link even when also a contact of
+// its project, since work notes exist only in the CSM portal; another contact
+// keeps the customer link, and a case with no engineer is unchanged.
+func TestCaseCustomerRecipients_AssignedEngineerGetsCSMLink(t *testing.T) {
+	watch := []domain.WatchListUser{
+		{ID: "1", Email: "engineer@wso2.com", IsProjectContact: true},
+		{ID: "2", Email: "contact@wso2.com", IsProjectContact: true},
+	}
+	recipients := []string{"engineer@wso2.com", "contact@wso2.com"}
+
+	cv := domain.CaseView{WatchList: watch, AssignedEngineer: &domain.UserReference{Email: "Engineer@wso2.com"}}
+	if got, want := caseCustomerRecipients(cv, nil, recipients), []string{"contact@wso2.com"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("assigned: caseCustomerRecipients = %v, want %v", got, want)
+	}
+
+	cv.AssignedEngineer = nil
+	if got, want := caseCustomerRecipients(cv, nil, recipients), recipients; !reflect.DeepEqual(got, want) {
+		t.Errorf("unassigned: caseCustomerRecipients = %v, want %v", got, want)
+	}
+
+	// The defaults slice the caller passed is not changed.
+	defaults := make([]string, 0, 4)
+	cv.AssignedEngineer = &domain.UserReference{Email: "engineer@wso2.com"}
+	_ = caseCustomerRecipients(cv, defaults, recipients)
+	if len(defaults) != 0 || len(defaults[:1]) != 1 || defaults[:1][0] != "" {
+		t.Errorf("defaults modified: %v", defaults[:1])
+	}
+}
+
 // An internal case is hidden from the customer portal, staff sessions
 // included, so even a registered contact gets the CSM link.
 func TestCaseCustomerRecipients_InternalCaseHasNoCustomers(t *testing.T) {

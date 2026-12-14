@@ -163,3 +163,33 @@ func TestValidateProjectContact_RefusalIsA200(t *testing.T) {
 		})
 	}
 }
+
+// TestRemoveProjectContact_ReadsTheEmailFromTheBody: the POST form deactivates
+// the contact named in the body and answers 204, like the DELETE form.
+func TestRemoveProjectContact_ReadsTheEmailFromTheBody(t *testing.T) {
+	svc := &recordingDeactivateService{}
+	h := NewProjectMembershipHandler(svc)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /projects/{id}/contacts/remove", h.RemoveProjectContact)
+
+	req := httptest.NewRequest(http.MethodPost, "/projects/p-1/contacts/remove", strings.NewReader(`{"email":"jane@acme.com"}`))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body %s", rec.Code, rec.Body)
+	}
+	if svc.projectID != "p-1" || svc.email != "jane@acme.com" {
+		t.Errorf("deactivated (%q, %q), want (p-1, jane@acme.com)", svc.projectID, svc.email)
+	}
+}
+
+type recordingDeactivateService struct {
+	slowMembershipService
+	projectID, email string
+}
+
+func (s *recordingDeactivateService) Deactivate(_ context.Context, projectID, email string) error {
+	s.projectID, s.email = projectID, email
+	return nil
+}

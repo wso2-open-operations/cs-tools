@@ -641,6 +641,14 @@ type ProjectContactInvitedPayload struct {
 	// so the wire shape is unchanged for them. Mirror any change here in
 	// csm-notification-service's own copy of this struct.
 	Resend bool `json:"isResend,omitempty"`
+	// ProjectID is the project's id, so the email can link to it in the
+	// Customer Portal. Set only for an internal member.
+	ProjectID string `json:"projectId,omitempty"`
+	// IsInternalMember marks a person added to an internal project (one with no
+	// Salesforce record). They already have an account and are REGISTERED when
+	// added, so no identity is provisioned and the email only says they were
+	// added. Omitted on every other invitation.
+	IsInternalMember bool `json:"isInternalMember,omitempty"`
 }
 
 // ProjectContactRegisteredPayload is the payload of TypeProjectContactRegistered.

@@ -594,163 +594,6 @@ func TestPermissionMatrixOtherModulesUnchanged(t *testing.T) {
 	}
 }
 
-// TestIsInternalWriteBlocked pins CachedRoleResolver.IsInternalWriteBlocked:
-// it only ever restricts an INTERNAL-type caller (entity-service's own
-// user_type) who holds none of the configured write roles on their own
-// token, and never touches a non-INTERNAL caller or an unconfigured
-// resolver.
-func TestIsInternalWriteBlocked(t *testing.T) {
-	newResolver := func(userType string, writeGroups []string) (*CachedRoleResolver, context.Context) {
-		client := &mockEntityUserClient{
-			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
-				return entity.GetUserMeResponse{ID: "usr-1", UserType: userType}, nil
-			},
-		}
-		resolver := NewCachedRoleResolver(client, time.Minute)
-		if writeGroups != nil {
-			resolver = resolver.WithInternalWriteGroups(writeGroups)
-		}
-		return resolver, WithUserInfo(context.Background(), &UserInfo{UserID: "usr-1", Groups: []string{"cs_engineer"}})
-	}
-
-	t.Run("blocks an INTERNAL caller with none of the configured write groups", func(t *testing.T) {
-		resolver, ctx := newResolver(entity.UserTypeInternal, []string{"account_manager"})
-		blocked, err := resolver.IsInternalWriteBlocked(ctx)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !blocked {
-			t.Error("expected blocked=true")
-		}
-	})
-
-	t.Run("does not block an INTERNAL caller who belongs to a configured write group", func(t *testing.T) {
-		resolver, ctx := newResolver(entity.UserTypeInternal, []string{"cs_engineer"})
-		blocked, err := resolver.IsInternalWriteBlocked(ctx)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if blocked {
-			t.Error("expected blocked=false")
-		}
-	})
-
-	t.Run("never blocks a non-INTERNAL caller, whatever their token groups", func(t *testing.T) {
-		for _, userType := range []string{"customer", "external", "system", ""} {
-			resolver, ctx := newResolver(userType, []string{"account_manager"})
-			blocked, err := resolver.IsInternalWriteBlocked(ctx)
-			if err != nil {
-				t.Fatalf("userType=%q: unexpected error: %v", userType, err)
-			}
-			if blocked {
-				t.Errorf("userType=%q: expected blocked=false", userType)
-			}
-		}
-	})
-
-	t.Run("an unconfigured resolver never blocks (opt-in gate)", func(t *testing.T) {
-		resolver, ctx := newResolver(entity.UserTypeInternal, nil)
-		blocked, err := resolver.IsInternalWriteBlocked(ctx)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if blocked {
-			t.Error("expected blocked=false when no internalWriteGroups are configured")
-		}
-	})
-}
-
-// TestInternalWriteGateViaMiddleware proves the gate is actually enforced by
-// RequirePermission/RequirePermissionOneOf/RequireRoles for a caller backed
-// by a resolver implementing WriteAccessResolver, and that a plain
-// RoleResolver fake (every pre-existing test in this file) is unaffected.
-func TestInternalWriteGateViaMiddleware(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-
-	newBlockedResolver := func() *CachedRoleResolver {
-		client := &mockEntityUserClient{
-			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
-				return entity.GetUserMeResponse{ID: "usr-1", UserType: entity.UserTypeInternal, Roles: []string{"internal"}}, nil
-			},
-		}
-		return NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"account_manager"})
-	}
-
-	t.Run("RequirePermission: a write action 403s for a blocked INTERNAL caller", func(t *testing.T) {
-		resolver := newBlockedResolver()
-		ts := RequirePermission(resolver, ModuleCases, ActionCreate)(handler)
-		req := httptest.NewRequest(http.MethodPost, "/cases", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: []string{"not-the-write-group"}}))
-		rr := httptest.NewRecorder()
-		ts.ServeHTTP(rr, req)
-		if rr.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403", rr.Code)
-		}
-	})
-
-	t.Run("RequirePermission: a read action is never blocked by the gate", func(t *testing.T) {
-		resolver := newBlockedResolver()
-		ts := RequirePermission(resolver, ModuleCases, ActionRead)(handler)
-		req := httptest.NewRequest(http.MethodGet, "/cases/1", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: []string{"not-the-write-group"}}))
-		rr := httptest.NewRecorder()
-		ts.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rr.Code)
-		}
-	})
-
-	t.Run("RequirePermission: a write action succeeds once the caller's token carries the write group", func(t *testing.T) {
-		resolver := newBlockedResolver()
-		ts := RequirePermission(resolver, ModuleCases, ActionCreate)(handler)
-		req := httptest.NewRequest(http.MethodPost, "/cases", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: []string{"account_manager"}}))
-		rr := httptest.NewRecorder()
-		ts.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rr.Code)
-		}
-	})
-
-	t.Run("RequirePermissionOneOf: blocked for every non-read action in the list", func(t *testing.T) {
-		resolver := newBlockedResolver()
-		ts := RequirePermissionOneOf(resolver, ModuleChangeRequests, ActionUpdate, ActionDecide)(handler)
-		req := httptest.NewRequest(http.MethodPatch, "/change-requests/1", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: []string{"not-the-write-group"}}))
-		rr := httptest.NewRecorder()
-		ts.ServeHTTP(rr, req)
-		if rr.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403", rr.Code)
-		}
-	})
-
-	t.Run("RequireRoles: blocked for a write-only route", func(t *testing.T) {
-		resolver := newBlockedResolver()
-		ts := RequireRoles(resolver, RoleAdmin, RoleInternal)(handler)
-		req := httptest.NewRequest(http.MethodPost, "/projects/1/contacts", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: []string{"not-the-write-group"}}))
-		rr := httptest.NewRecorder()
-		ts.ServeHTTP(rr, req)
-		if rr.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403", rr.Code)
-		}
-	})
-
-	t.Run("a plain RoleResolver fake (no WriteAccessResolver) is never blocked", func(t *testing.T) {
-		resolver := &mockRoleResolver{roles: []CanonicalRole{RoleCustomerUser}}
-		ts := RequirePermission(resolver, ModuleCases, ActionCreate)(handler)
-		req := httptest.NewRequest(http.MethodPost, "/cases", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1"}))
-		rr := httptest.NewRecorder()
-		ts.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rr.Code)
-		}
-	})
-}
-
 func TestRequirePermissionOneOfMiddleware(t *testing.T) {
 	var gotAction Action
 	var gotOK bool
@@ -893,27 +736,21 @@ func (f *fakeProjectSearcher) SearchProjects(ctx context.Context, req entity.Sea
 	return entity.SearchProjectsResponse{Projects: all}, nil
 }
 
-// TestScopeInternalReadOnly pins that only a read-only internal user's requests
-// are marked for membership scoping.
-func TestScopeInternalReadOnly(t *testing.T) {
+// TestScopeInternalNonStaff pins that only an internal user outside the staff
+// groups has requests marked for membership scoping, for writes as well as
+// reads: entity-service then refuses a write to a project they are not a contact of.
+func TestScopeInternalNonStaff(t *testing.T) {
 	run := func(userType string, groups []string) bool {
-		client := &mockEntityUserClient{
-			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
-				return entity.GetUserMeResponse{ID: "usr-1", UserType: userType}, nil
-			},
-		}
-		resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
-		var marked bool
-		h := ScopeInternalReadOnly(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			marked = entity.ScopedToMemberships(r.Context())
-		}))
-		req := httptest.NewRequest(http.MethodGet, "/projects", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: groups}))
-		h.ServeHTTP(httptest.NewRecorder(), req)
-		return marked
+		return runMethod(t, http.MethodGet, userType, groups)
 	}
+	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		if !runMethod(t, method, entity.UserTypeInternal, []string{"other"}) {
+			t.Errorf("%s by a non-staff internal user must be marked", method)
+		}
+	}
+
 	if !run(entity.UserTypeInternal, []string{"other"}) {
-		t.Error("a read-only internal user must be marked")
+		t.Error("a non-staff internal user must be marked")
 	}
 	if run(entity.UserTypeInternal, []string{"writers"}) {
 		t.Error("an internal user in a write group must not be marked")
@@ -930,7 +767,7 @@ func TestScopeInternalReadOnly(t *testing.T) {
 		}
 		resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
 		var marked bool
-		h := ScopeInternalReadOnly(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		h := ScopeInternalNonStaff(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			marked = entity.ScopedToMemberships(r.Context())
 		}))
 		req := httptest.NewRequest(http.MethodGet, "/projects", nil)
@@ -942,49 +779,22 @@ func TestScopeInternalReadOnly(t *testing.T) {
 	})
 }
 
-// RequirePermissionDeferringInternalWrite lets a caller blocked by the gate through, marked as
-// blocked, so the handler decides; the role check and an unblocked caller are unchanged.
-func TestRequirePermissionDeferringInternalWrite(t *testing.T) {
-	var seenBlocked bool
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenBlocked = InternalWriteBlockedFromContext(r.Context())
-		w.WriteHeader(http.StatusOK)
-	})
-	resolverFor := func(roles []string) *CachedRoleResolver {
-		client := &mockEntityUserClient{
-			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
-				return entity.GetUserMeResponse{ID: "usr-1", UserType: entity.UserTypeInternal, Roles: roles}, nil
-			},
-		}
-		return NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"account_manager"})
+func runMethod(t *testing.T, method, userType string, groups []string) bool {
+	t.Helper()
+	client := &mockEntityUserClient{
+		getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
+			return entity.GetUserMeResponse{ID: "usr-1", UserType: userType}, nil
+		},
 	}
-	serve := func(resolver *CachedRoleResolver, groups []string) *httptest.ResponseRecorder {
-		seenBlocked = false
-		req := httptest.NewRequest(http.MethodPatch, "/cases/1", nil)
-		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: groups}))
-		rr := httptest.NewRecorder()
-		RequirePermissionDeferringInternalWrite(resolver, ModuleCases, ActionUpdate)(next).ServeHTTP(rr, req)
-		return rr
-	}
-
-	t.Run("a blocked caller reaches the handler, marked as blocked", func(t *testing.T) {
-		rr := serve(resolverFor([]string{"internal", "customer"}), []string{"not-the-write-group"})
-		if rr.Code != http.StatusOK || !seenBlocked {
-			t.Fatalf("status = %d, blocked = %v, want 200 and blocked", rr.Code, seenBlocked)
-		}
-	})
-	t.Run("a caller in the write group is not marked", func(t *testing.T) {
-		rr := serve(resolverFor([]string{"internal", "customer"}), []string{"account_manager"})
-		if rr.Code != http.StatusOK || seenBlocked {
-			t.Fatalf("status = %d, blocked = %v, want 200 and not blocked", rr.Code, seenBlocked)
-		}
-	})
-	t.Run("a caller without the role is refused", func(t *testing.T) {
-		rr := serve(resolverFor(nil), []string{"account_manager"})
-		if rr.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403", rr.Code)
-		}
-	})
+	resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
+	var marked bool
+	h := ScopeInternalNonStaff(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		marked = entity.ScopedToMemberships(r.Context())
+	}))
+	req := httptest.NewRequest(method, "/projects", nil)
+	req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: groups}))
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	return marked
 }
 
 func TestContactProjectIDs(t *testing.T) {

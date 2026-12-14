@@ -18,6 +18,7 @@ package entity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -478,6 +479,49 @@ func (c *CustomerEntityClient) CreateAccountProject(ctx context.Context, account
 // InviteProjectContact calls POST /projects/{id}/contacts on the entity service.
 func (c *CustomerEntityClient) InviteProjectContact(ctx context.Context, projectID string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/contacts", url.PathEscape(projectID)), body)
+}
+
+// ProjectIsInternal reports whether the project's account is internal (no Salesforce
+// record): it reads the project for its account id, then the account's isInternal flag.
+func (c *CustomerEntityClient) ProjectIsInternal(ctx context.Context, projectID string) (bool, error) {
+	raw, err := c.GetProject(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	var project struct {
+		Account struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(raw, &project); err != nil {
+		return false, fmt.Errorf("decode project: %w", err)
+	}
+	if project.Account.ID == "" {
+		return false, nil
+	}
+	raw, err = c.GetAccount(ctx, project.Account.ID)
+	if err != nil {
+		return false, err
+	}
+	var account struct {
+		IsInternal bool `json:"isInternal"`
+	}
+	if err := json.Unmarshal(raw, &account); err != nil {
+		return false, fmt.Errorf("decode account: %w", err)
+	}
+	return account.IsInternal, nil
+}
+
+// RemoveProjectContact calls POST /projects/{id}/contacts/remove on the entity service,
+// which deactivates the contact. The email goes in the body so it stays out of URLs
+// and access logs. Returns 204 No Content on success.
+func (c *CustomerEntityClient) RemoveProjectContact(ctx context.Context, projectID, email string) error {
+	body, err := json.Marshal(map[string]string{"email": email})
+	if err != nil {
+		return fmt.Errorf("encode remove contact request: %w", err)
+	}
+	_, err = c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/contacts/remove", url.PathEscape(projectID)), body)
+	return err
 }
 
 // PostDeployment calls POST /deployments on the entity service to create a new deployment.

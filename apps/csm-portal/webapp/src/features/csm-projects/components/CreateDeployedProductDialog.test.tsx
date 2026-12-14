@@ -40,7 +40,7 @@ function pickProduct(name: string): void {
 describe("CreateDeployedProductDialog", () => {
   it("asks for a version of a software product", () => {
     render(
-      <CreateDeployedProductDialog projectId="proj-1" isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
+      <CreateDeployedProductDialog projectId="proj-1" internalProject={false} isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
     );
     pickProduct("Identity Server");
     expect(screen.getByLabelText(/version/i, { selector: "div" })).toBeInTheDocument();
@@ -50,11 +50,26 @@ describe("CreateDeployedProductDialog", () => {
   it("adds an internal_app product without a version", () => {
     const onCreate = vi.fn();
     render(
-      <CreateDeployedProductDialog projectId="proj-1" isSaving={false} onClose={vi.fn()} onCreate={onCreate} />,
+      <CreateDeployedProductDialog projectId="proj-1" internalProject isSaving={false} onClose={vi.fn()} onCreate={onCreate} />,
     );
     pickProduct("Billing App");
     expect(screen.queryByLabelText(/version/i, { selector: "div" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add product" }));
     expect(onCreate).toHaveBeenCalledWith({ projectId: "proj-1", productId: "p-int" });
+  });
+
+  it("lists only internal_app products for an internal project, and none for another", () => {
+    const { unmount } = render(
+      <CreateDeployedProductDialog projectId="proj-1" internalProject isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
+    );
+    fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
+    expect(within(screen.getByRole("listbox")).queryByText("Identity Server")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("listbox")).getByText("Billing App")).toBeInTheDocument();
+    unmount();
+    render(
+      <CreateDeployedProductDialog projectId="proj-1" internalProject={false} isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
+    );
+    fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
+    expect(within(screen.getByRole("listbox")).queryByText("Billing App")).not.toBeInTheDocument();
   });
 });

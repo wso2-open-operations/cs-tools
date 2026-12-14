@@ -452,7 +452,7 @@ func (s *projectMembershipWriteService) CompleteDeferredSalesforceWrite(ctx cont
 	// concerned: nothing published project_contact.invited when the rows were
 	// committed (no membership id to key the ledger on), and the Salesforce
 	// echo stays silent for a row already in this state.
-	s.publishInvited(ctx, membership, rec, false)
+	s.publishInvited(ctx, membership, rec, false, false)
 	return nil
 }
 
