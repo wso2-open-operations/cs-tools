@@ -458,23 +458,30 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
  */
 function ActiveToggle({ user }: { user: NormalizedUserDetail }): JSX.Element | null {
   const [open, setOpen] = useState(false);
+  // The action the admin chose, fixed when the dialog opens. The profile
+  // refreshes after a successful change, so deriving it from `user.active`
+  // while the dialog is open would flip it and report the opposite result.
+  const [activate, setActivate] = useState(false);
   const access = usePortalAccess();
   const currentUserId = useSafeCurrentUserId();
 
   if (!access.canSetUserActive || user.active === undefined || user.id === currentUserId) return null;
-  const activate = !user.active;
+  const nextActivate = !user.active;
 
   return (
     <>
       <Button
         size="small"
         variant="outlined"
-        color={activate ? "primary" : "error"}
+        color={nextActivate ? "primary" : "error"}
         className="csm-print-hide"
         sx={{ ml: "auto" }}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setActivate(nextActivate);
+          setOpen(true);
+        }}
       >
-        {activate ? "Activate user" : "Deactivate user"}
+        {nextActivate ? "Activate user" : "Deactivate user"}
       </Button>
       <SetUserActiveDialog
         open={open}

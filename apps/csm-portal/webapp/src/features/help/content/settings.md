@@ -17,8 +17,9 @@ Roles, Groups, Teams, and Status filters; they combine, so picking a role and a 
 
 Click any row to open that person's profile, which shows their full role list and other
 details the table truncates. Admins can activate or deactivate an account from the profile
-page (an inactive user is refused access to the platform's data until activated again; you
-can't deactivate your own account). Beyond that, this view is for finding people and checking
+page. An inactive user is refused by the services that check the flag (for example the Customer
+Portal), but deactivating a staff member does not currently remove their CSM Portal access, and
+you can't deactivate your own account. Beyond that, this view is for finding people and checking
 what they're assigned.
 
 ## Roles

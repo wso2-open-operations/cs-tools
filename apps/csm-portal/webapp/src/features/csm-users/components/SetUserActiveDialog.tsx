@@ -31,14 +31,18 @@ export interface SetUserActiveDialogProps {
   onClose: () => void;
   userId: string;
   userEmail: string;
-  /** true to activate the user, false to deactivate them. */
+  /** true to activate the user, false to deactivate them. The caller fixes it
+   * when the dialog opens: the profile refreshes after a successful change, and
+   * an action derived from the refreshed profile would flip while this is open. */
   activate: boolean;
 }
 
 /**
  * Confirms, then activates or deactivates a user via `PATCH /users/{id}` with
- * `{active}` (`usePatchUser`) — the backend sets `user.is_active`, after
- * which an inactive user resolves to no access scope. Admin only
+ * `{active}` (`usePatchUser`) — the backend sets `user.is_active`. An inactive
+ * user is refused by the access paths that read that flag (Customer Portal,
+ * direct user-token callers), but a staff member's own CSM Portal calls are
+ * resolved without reading it, which the dialog says. Admin only
  * (`usePortalAccess().canSetUserActive`, the backend enforces the same
  * `PermAdmin` gate), and never offered on the signed-in admin's own profile
  * (`UserProfilePage.tsx`; the backend refuses it regardless). It changes the
@@ -93,9 +97,10 @@ export default function SetUserActiveDialog({
               </>
             ) : (
               <>
-                <strong>{userEmail}</strong> will be refused access to cases, projects and the rest of
-                the platform's data until they are activated again. Their roles and project
-                records are kept, and their sign-in account is not changed.
+                <strong>{userEmail}</strong> will be refused by the services that check this flag
+                (for example the Customer Portal) until they are activated again. This does not
+                remove a staff member's CSM Portal access. Their roles and project records are
+                kept, and their sign-in account is not changed.
               </>
             )}
           </Typography>

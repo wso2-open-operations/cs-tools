@@ -41,6 +41,9 @@ failure class turns up during review that isn't on this list, add it here in the
       cleanups, so every `t.Cleanup` DELETE then hits a closed pool (caught in review on the
       incident project-reference test).
 
+- [ ] A service method that makes several separate writes (profile, role sync, flag) clears its cache on the error path too, not only on success: a failure in a later write left an earlier one committed and the cached profile stale (caught in review on the user activation change).
+- [ ] A doc or UI line saying a flag "refuses access" names the access paths that actually read it: `ResolveScope` trusts a CSM Portal staff caller without reading `user.is_active`, so deactivating staff did not remove their CSM Portal data access (caught in review on the user activation change).
+
 ## API design and naming
 
 - [ ] New endpoint: name/shape checked against GitHub's REST API conventions

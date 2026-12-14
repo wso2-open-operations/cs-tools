@@ -378,9 +378,11 @@ type UpdateUserRequest struct {
 	// untouched; there is no "make external" via this field.
 	MakeInternal *bool `json:"makeInternal"`
 	// Active, when present, activates (true) or deactivates (false) the user by
-	// setting user.is_active. Unlike MakeInternal there is no role change: an
-	// inactive user simply stops resolving to any access scope (see
-	// AccessRepository.UsersByEmail). Restricted to apps/csm-portal/backend as the
+	// setting user.is_active. Unlike MakeInternal there is no role change. An
+	// inactive user is refused by the access paths that read the user's row
+	// (see AccessRepository.UsersByEmail), but a CSM Portal caller with a staff
+	// email is resolved without reading it -- see AccessService.ResolveScope.
+	// Restricted to apps/csm-portal/backend as the
 	// caller, and a caller may not deactivate their own account -- see
 	// UserService.UpdateUser's own doc comment. Setting the value it already has
 	// is a no-op success.

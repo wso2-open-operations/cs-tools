@@ -4517,9 +4517,12 @@ paths:
         service credential with no forwarded user, or a client id other than
         csm-portal-backend's, is refused). Combinable with timeZone/phone in
         the same call, or sent alone. active is gated the same way: true/false
-        sets user.is_active, after which an inactive user resolves to no access
-        scope; a caller cannot deactivate their own account (400), and setting
-        the value the user already has succeeds.
+        sets user.is_active. An inactive user is refused by the access paths that
+        read the user's row (the Customer Portal and direct user-token callers);
+        a CSM Portal caller with a staff email is resolved without reading it, so
+        deactivating staff does not remove their CSM Portal data access. A caller
+        cannot deactivate their own account (400), and setting the value the user
+        already has succeeds.
       operationId: updateUser
       tags: [Users]
       parameters:
