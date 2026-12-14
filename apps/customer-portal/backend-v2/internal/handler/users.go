@@ -69,6 +69,7 @@ type UserHandler struct {
 type contactProjectsProvider interface {
 	ContactProjectIDs(ctx context.Context) ([]string, error)
 	IsInternalNonStaff(ctx context.Context) (bool, error)
+	OwnsAccounts(ctx context.Context) (bool, error)
 }
 
 // WithContactProjects wires the provider behind GetMe's contactProjectIds.
@@ -150,13 +151,27 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			// Best effort: without the list the close action stays disabled.
 			slog.ErrorContext(r.Context(), "could not resolve contact projects", "userID", user.UserID, "err", summarizeErr(cerr))
 		}
-		resp.ContactProjectIDs = ids
+		// A non-nil pointer, so an internal user with no contact project still
+		// gets "contactProjectIds": [] (omitempty would drop an empty slice) and
+		// the webapp can tell them from a customer, who never gets the field.
+		if ids == nil {
+			ids = []string{}
+		}
+		resp.ContactProjectIDs = &ids
 		nonStaff, nerr := h.contacts.IsInternalNonStaff(r.Context())
 		if nerr != nil {
 			// Best effort: without the answer the "All projects" tab stays hidden.
 			slog.ErrorContext(r.Context(), "could not tell whether the caller is internal non-staff", "userID", user.UserID, "err", summarizeErr(nerr))
 		}
 		resp.CanViewAllProjects = nerr == nil && !nonStaff
+		// An account owner outside the staff groups sees every project too, but
+		// may change nothing: isReadOnly tells the webapp to hide the write UI.
+		if nerr == nil && nonStaff {
+			if owns, oerr := h.contacts.OwnsAccounts(r.Context()); oerr == nil && owns {
+				resp.CanViewAllProjects = true
+				resp.IsReadOnly = true
+			}
+		}
 	}
 
 	// Phone number is sourced from SCIM, not entity-service. A SCIM lookup

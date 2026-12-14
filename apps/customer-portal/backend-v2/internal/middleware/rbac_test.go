@@ -779,6 +779,41 @@ func TestScopeInternalNonStaff(t *testing.T) {
 	})
 }
 
+// TestScopeInternalNonStaff_AccountOwner pins that an account owner outside the
+// staff groups is marked to see every project read only (not scoped to their
+// contact projects), that everyone else is unchanged, and that a failed lookup
+// of ownership narrows rather than widens.
+func TestScopeInternalNonStaff_AccountOwner(t *testing.T) {
+	run := func(owns bool, groups []string, getMeErr error) (scoped, viewAll bool) {
+		client := &mockEntityUserClient{
+			getMeFn: func(context.Context) (entity.GetUserMeResponse, error) {
+				return entity.GetUserMeResponse{ID: "usr-1", UserType: entity.UserTypeInternal, OwnsAccounts: owns}, getMeErr
+			},
+		}
+		resolver := NewCachedRoleResolver(client, time.Minute).WithInternalWriteGroups([]string{"writers"})
+		h := ScopeInternalNonStaff(resolver)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			scoped = entity.ScopedToMemberships(r.Context())
+			viewAll = entity.ViewAllReadOnly(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/projects", nil)
+		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1", Groups: groups}))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return scoped, viewAll
+	}
+	if scoped, viewAll := run(true, []string{"other"}, nil); scoped || !viewAll {
+		t.Errorf("owner outside the staff groups: scoped=%v viewAll=%v, want false true", scoped, viewAll)
+	}
+	if scoped, viewAll := run(false, []string{"other"}, nil); !scoped || viewAll {
+		t.Errorf("non-owner outside the staff groups: scoped=%v viewAll=%v, want true false", scoped, viewAll)
+	}
+	if scoped, viewAll := run(true, []string{"writers"}, nil); scoped || viewAll {
+		t.Errorf("owner in a write group is staff: scoped=%v viewAll=%v, want false false", scoped, viewAll)
+	}
+	if scoped, viewAll := run(true, []string{"other"}, errors.New("boom")); !scoped || viewAll {
+		t.Errorf("unresolvable owner: scoped=%v viewAll=%v, want true false", scoped, viewAll)
+	}
+}
+
 func runMethod(t *testing.T, method, userType string, groups []string) bool {
 	t.Helper()
 	client := &mockEntityUserClient{

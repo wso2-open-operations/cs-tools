@@ -30,7 +30,8 @@ import (
 type fakeAccessRepo struct {
 	users    []repository.AccessUser
 	projects []string
-	owned    []string
+	owner    bool
+	ownerErr error
 	// userLookups/projectCalls count calls, so tests can prove the internal
 	// path never touches the database at all.
 	userLookups  int
@@ -46,8 +47,8 @@ func (f *fakeAccessRepo) RegisteredProjectIDs(context.Context, string) ([]string
 	return f.projects, nil
 }
 
-func (f *fakeAccessRepo) OwnedProjectIDs(context.Context, string, []string) ([]string, error) {
-	return f.owned, nil
+func (f *fakeAccessRepo) OwnsAccount(context.Context, string) (bool, error) {
+	return f.owner, f.ownerErr
 }
 
 func idCtx(id auth.Identity) context.Context { return auth.WithIdentity(context.Background(), id) }
@@ -471,5 +472,57 @@ func TestAccessService_ResolveScope_ScopeToMemberships(t *testing.T) {
 		if tt.id.ScopeToMemberships && tt.id.ClientID == "customer-portal" && tt.users[0].UserType == "INTERNAL" && len(tt.users) == 1 && scope.HasInternalAccess {
 			t.Errorf("%s: a staff user scoped to their projects is a customer there, so HasInternalAccess must be false", tt.name)
 		}
+	}
+}
+
+func TestAccessService_ResolveScope_ViewAllReadOnly(t *testing.T) {
+	portal := func(mod func(*auth.Identity)) auth.Identity {
+		id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ViewAllReadOnly: true}
+		if mod != nil {
+			mod(&id)
+		}
+		return id
+	}
+	tests := []struct {
+		name         string
+		id           auth.Identity
+		users        []repository.AccessUser
+		owner        bool
+		wantAll      bool
+		wantReadOnly bool
+		wantProjects []string
+	}{
+		{"an account owner sees every project, read only", portal(nil), []repository.AccessUser{userOf("INTERNAL", true)}, true, true, true, nil},
+		{"a non-owner stays a customer on their contact projects", portal(nil), []repository.AccessUser{userOf("INTERNAL", true)}, false, false, false, []string{"p1"}},
+		{"the memberships header wins, so the My projects filter still narrows an owner", portal(func(i *auth.Identity) { i.ScopeToMemberships = true }),
+			[]repository.AccessUser{userOf("INTERNAL", true)}, true, false, false, []string{"p1"}},
+		{"the header on another client is ignored", portal(func(i *auth.Identity) { i.ClientID = "csm-portal" }), nil, true, true, false, nil},
+		{"a customer is not widened", portal(nil), []repository.AccessUser{userOf("EXTERNAL", true)}, true, false, false, []string{"p1"}},
+		{"a mixed identity follows the external rule", portal(nil), []repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", true)}, true, false, false, []string{"p1"}},
+	}
+	for _, tt := range tests {
+		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}, owner: tt.owner}
+		scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(tt.id))
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+			continue
+		}
+		if scope.Unrestricted != tt.wantAll || scope.ReadOnly != tt.wantReadOnly || !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
+			t.Errorf("%s: Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want %v %v %v", tt.name, scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs, tt.wantAll, tt.wantReadOnly, tt.wantProjects)
+		}
+	}
+}
+
+// TestAccessService_ResolveScope_OwnerLookupFailureNarrows pins that a failed
+// ownership read grants nothing: the caller keeps their contact projects.
+func TestAccessService_ResolveScope_OwnerLookupFailureNarrows(t *testing.T) {
+	id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ViewAllReadOnly: true}
+	repo := &fakeAccessRepo{users: []repository.AccessUser{userOf("INTERNAL", true)}, projects: []string{"p1"}, owner: true, ownerErr: errors.New("boom")}
+	scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(id))
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if scope.Unrestricted || scope.ReadOnly || !slices.Equal(scope.ProjectIDs, []string{"p1"}) {
+		t.Errorf("Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want contact projects only", scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs)
 	}
 }

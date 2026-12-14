@@ -382,17 +382,21 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	if _, err := members.SetInternalMemberGroups(ctx, project.ID, "nobody@example.com", nil, creator); !errors.As(err, &notFound) {
 		t.Errorf("unknown contact: err = %v, want NotFoundError", err)
 	}
-	if _, err := members.DeactivateInternalMember(ctx, project.ID, newEmail, creator); err != nil {
-		t.Fatalf("DeactivateInternalMember: %v", err)
+	if _, err := members.RemoveInternalMember(ctx, project.ID, newEmail, creator); err != nil {
+		t.Fatalf("RemoveInternalMember: %v", err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT state::text FROM project_contact WHERE id = $1`, added.ProjectContactID).Scan(&state); err != nil || state != domain.MembershipStateDeactivated {
-		t.Errorf("state = %q, %v, want DEACTIVATED", state, err)
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM project_contact WHERE id = $1`, added.ProjectContactID).Scan(&remaining); err != nil || remaining != 0 {
+		t.Errorf("rows after remove = %d, %v, want the contact row deleted", remaining, err)
 	}
-	// Brought back, then left as a contact still INVITED (as one added before
-	// people were registered on being added), which the registration below accepts.
-	if _, err := invite(newEmail); err != nil {
-		t.Fatalf("re-add after deactivation: %v", err)
+	// Added again (a new row, since the old one is gone), then left as a contact
+	// still INVITED (as one added before people were registered on being added),
+	// which the registration below accepts.
+	readded, err := invite(newEmail)
+	if err != nil {
+		t.Fatalf("re-add after remove: %v", err)
 	}
+	added = readded
 	if _, err := pool.Exec(ctx, `UPDATE project_contact SET state = 'INVITED' WHERE id = $1`, added.ProjectContactID); err != nil {
 		t.Fatal(err)
 	}

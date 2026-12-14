@@ -56,8 +56,11 @@ type GetUserMeResponse struct {
 	// classification (see UserTypeInternal). UserHandler.GetMe uses it to tell
 	// staff, who get their contact-project list, from customers; the role cache
 	// keeps it too. Never shown to the frontend directly.
-	UserType string   `json:"userType,omitempty"`
-	Roles    []string `json:"roles"`
+	UserType string `json:"userType,omitempty"`
+	// OwnsAccounts is true for an internal user named in an owner column of an
+	// account: the portal shows them every project, read only.
+	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
+	Roles        []string `json:"roles"`
 }
 
 // SearchUsersFilters mirrors entity-service's own filter struct field-for-field,

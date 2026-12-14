@@ -338,7 +338,12 @@ type GetUserMeResponse struct {
 	// UserType distinguishes staff from customer/partner contacts -- a caller may need to tell them
 	// apart -- and also drives whether Groups below is populated.
 	UserType UserType `json:"userType,omitempty"`
-	Roles    []string `json:"roles"`
+	// OwnsAccounts is true for an INTERNAL user named in an owner column of any
+	// account (customer success manager, technical owner, secondary technical
+	// owner, account manager, renewal account manager). The customer portal
+	// shows such a user every project, read only.
+	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
+	Roles        []string `json:"roles"`
 	// Groups is every group the caller belongs to, which is what a caller
 	// holding the team registry needs to resolve their team. Empty when the
 	// membership lookup failed — it is best-effort and never fails the

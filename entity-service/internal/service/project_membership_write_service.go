@@ -504,10 +504,10 @@ func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, 
 	return membership, nil
 }
 
-// deactivateInternalMember deactivates a contact of a project with no
-// Salesforce record, in this database alone.
-func (s *projectMembershipWriteService) deactivateInternalMember(ctx context.Context, projectID, email string) error {
-	changed, err := s.deps.InternalMembers.DeactivateInternalMember(ctx, projectID, email, internalActor(ctx))
+// removeInternalMember deletes a contact of a project with no Salesforce
+// record, in this database alone.
+func (s *projectMembershipWriteService) removeInternalMember(ctx context.Context, projectID, email string) error {
+	changed, err := s.deps.InternalMembers.RemoveInternalMember(ctx, projectID, email, internalActor(ctx))
 	if err != nil {
 		return err
 	}
@@ -553,7 +553,7 @@ func (s *projectMembershipWriteService) RemoveInternalMember(ctx context.Context
 	if err := s.requireInternalProject(ctx, projectID); err != nil {
 		return err
 	}
-	return s.deactivateInternalMember(ctx, projectID, normalized)
+	return s.removeInternalMember(ctx, projectID, normalized)
 }
 
 // requireInternalProject refuses a project that has a Salesforce record.
@@ -832,7 +832,7 @@ func (s *projectMembershipWriteService) Deactivate(ctx context.Context, projectI
 	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
 		return err
 	} else if internal {
-		return s.deactivateInternalMember(ctx, projectID, normalized)
+		return s.removeInternalMember(ctx, projectID, normalized)
 	}
 
 	var written salesforceWriteRecord

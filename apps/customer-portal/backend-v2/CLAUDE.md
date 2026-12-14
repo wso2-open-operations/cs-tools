@@ -665,9 +665,15 @@ carrying the marker (`entity.ScopedToMemberships`), whatever the role grants.
 
 **Told to the webapps: `contactProjectIds`.** `GET /users/me` adds it for an internal user: the projects they
 are a registered contact of, from a member-scoped `POST /projects/search` (not cached; a failed lookup is logged
-and the field left empty). The webapps give them the customer's features on those projects only.
-`isReadOnly` is always false (kept for older clients). `canViewAllProjects` is true for staff (in the write
-groups): the webapp then offers "My projects" / "All projects". "My projects" sends `filters.scope: "mine"` on
+and the field left empty). It is always present for an internal user, as `[]` when they have none (`*[]string`, because `omitempty` drops an empty slice), and never sent to a customer, so the webapp can tell the two apart. The webapps give them the customer's features on those projects only.
+`isReadOnly` is true only for an **account owner** outside the staff groups: an internal user named in any of the
+five owner columns of `account` (customer success manager, technical owner, secondary technical owner, account manager,
+renewal account manager), which entity-service reports as `ownsAccounts` on `GET /users/me` (cached with the roles).
+`ScopeInternalNonStaff` then sends `x-view-all-read-only: true` instead of `x-scope-to-memberships`, and entity-service
+(which re-checks ownership in the data) gives them every project, read only: every write is refused (403), including on
+projects they are a contact of; their own `PATCH /users/me` still works (the backend drops the header for it). The
+memberships header wins when both are sent, so "My projects" still narrows. `canViewAllProjects` is true for staff (in
+the write groups) and for an account owner: the webapp then offers "My projects" / "All projects". "My projects" sends `filters.scope: "mine"` on
 `POST /projects/search` and `POST /search` (projects and cases); `handler.scopedByFilter` turns that into the
 same `x-scope-to-memberships` marker, so it can only narrow, whoever sends it. Any other value is a 400.
 
@@ -1156,3 +1162,5 @@ The portal deliberately does **not** write to Salesforce itself for this. entity
   `middleware.TokenValidator` instead (see "The AI chat agent"). It is still JWT-authenticated —
   do not add a second exception without the same browser-level justification.
 - **Run gosec on every change** — `gosec -fmt=text ./...` must report 0 issues before opening a PR.
+
+**An account owner's read-only session is refused here for writes entity-service never sees.** `entity.ViewAllReadOnly(ctx)` is set for an owner outside the staff groups; entity-service refuses their writes itself, but the registry token routes (create, delete, regenerate) and the product-consumption routes (license, usage import) are served by other upstreams, so those handlers call `refuseReadOnlyOwner` first (403). A new write handler that does not end in an entity-service write must do the same. Their first-access registration (`RegisterInvitedMemberships`) drops the marker, as it is the caller's own record.

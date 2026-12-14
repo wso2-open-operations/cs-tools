@@ -48,6 +48,10 @@ var setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALES
 // queueIdentity so the two paths cannot drift.
 func viewerProjectIDsStatement(scope SearchScope) (string, []any) {
 	switch {
+	case scope.Unrestricted && scope.ReadOnly:
+		// Sees every project but may change nothing: the same read-only
+		// transaction as below, with no project list to restrict by.
+		return "SELECT set_config('app.viewer_project_ids', '{}', true), set_config('transaction_read_only', 'on', true)", nil
 	case scope.Unrestricted:
 		return "SELECT set_config('app.viewer_project_ids', '{}', true)", nil
 	case scope.ReadOnly:

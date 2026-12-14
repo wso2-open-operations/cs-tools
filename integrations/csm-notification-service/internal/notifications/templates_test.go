@@ -982,9 +982,10 @@ func TestRenderProjectContactAddedInternalEmail(t *testing.T) {
 		Roles: []string{"Admin"}, ProjectURL: "https://portal.example.com/projects/p-1",
 	})
 	for _, want := range []string{
-		"Hi Alex P,", "People Ops", "PEOPLE-OPS", ">Your role<", "Admin",
-		`href="https://portal.example.com/projects/p-1"`, ">Access Customer Portal</a>",
-		"Button not working? Use this link:", "mailto:support@wso2.com", "Cheers!<br>The WSO2 Team",
+		"Welcome to Choreo Labs Support", "Hi Alex P,", "You can now access <b>People Ops</b> and create and manage cases.",
+		"PEOPLE-OPS", "Watch the getting-started video",
+		`href="https://portal.example.com/projects/p-1"`, ">Go to Support Portal</a>",
+		"mailto:support@wso2.com", "Cheers!<br>The Choreo Labs Team",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("internal-member email is missing %q", want)
@@ -993,8 +994,8 @@ func TestRenderProjectContactAddedInternalEmail(t *testing.T) {
 	if strings.Contains(body, "<!-- [") {
 		t.Error("internal-member email carries an unfilled placeholder")
 	}
-	// No roles: the row is dropped rather than shown empty.
-	if strings.Contains(RenderProjectContactAddedInternalEmail(ProjectContactInvitedEmailData{ProjectName: "P"}), ">Your role<") {
-		t.Error("the role row should be omitted when there are no roles")
+	// Internal projects carry no role: it is never shown, even when sent.
+	if strings.Contains(body, ">Your role<") || strings.Contains(body, "Admin") {
+		t.Error("the internal-member email should not show a role")
 	}
 }

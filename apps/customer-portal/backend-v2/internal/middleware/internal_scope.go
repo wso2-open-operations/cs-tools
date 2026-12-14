@@ -31,6 +31,12 @@ type internalNonStaffResolver interface {
 	IsInternalNonStaff(ctx context.Context) (bool, error)
 }
 
+// ownsAccountsResolver is the optional extension of RoleResolver that says
+// whether the caller is an account owner (see CachedRoleResolver.OwnsAccounts).
+type ownsAccountsResolver interface {
+	OwnsAccounts(ctx context.Context) (bool, error)
+}
+
 // ScopeInternalNonStaff marks the request so every entity-service call made for
 // an internal user outside the staff groups carries the scope-to-memberships
 // header: such a user is then a customer on the projects they are a registered
@@ -55,10 +61,27 @@ func ScopeInternalNonStaff(resolver RoleResolver) func(http.Handler) http.Handle
 			if err != nil {
 				slog.WarnContext(r.Context(), "rbac: could not tell whether the caller is internal non-staff; scoping to memberships", "err", summarizeRoleErr(err))
 			}
-			if nonStaff || err != nil {
+			switch {
+			case nonStaff && err == nil && ownsAccounts(r.Context(), resolver):
+				// An account owner sees every project, read only. entity-service
+				// checks the ownership itself, and the My projects filter still
+				// narrows because the memberships header wins over this one.
+				r = r.WithContext(entity.WithViewAllReadOnly(r.Context()))
+			case nonStaff || err != nil:
 				r = r.WithContext(entity.WithScopeToMemberships(r.Context()))
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// ownsAccounts is false whenever the resolver cannot say, so a failed lookup
+// can only leave the user scoped to their own projects.
+func ownsAccounts(ctx context.Context, resolver RoleResolver) bool {
+	r, ok := resolver.(ownsAccountsResolver)
+	if !ok {
+		return false
+	}
+	owns, err := r.OwnsAccounts(ctx)
+	return err == nil && owns
 }

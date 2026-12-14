@@ -25,7 +25,7 @@ import (
 func (c *Client) GetMe(ctx context.Context) (GetUserMeResponse, error) {
 	var out GetUserMeResponse
 	// The caller's own profile is never member-scoped or view-scoped.
-	err := c.getJSON(WithoutScopeToMemberships(ctx), "/users/me", &out)
+	err := c.getJSON(WithoutViewAllReadOnly(WithoutScopeToMemberships(ctx)), "/users/me", &out)
 	return out, err
 }
 
@@ -41,7 +41,7 @@ func (c *Client) GetMe(ctx context.Context) (GetUserMeResponse, error) {
 // ingest on). Any other deployment 404s, which is why the only caller treats
 // a failure as nothing to act on.
 func (c *Client) RegisterInvitedMemberships(ctx context.Context) error {
-	_, err := c.do(ctx, http.MethodPost, "/users/me/memberships/register", nil)
+	_, err := c.do(WithoutViewAllReadOnly(ctx), http.MethodPost, "/users/me/memberships/register", nil)
 	return err
 }
 
@@ -49,7 +49,8 @@ func (c *Client) RegisterInvitedMemberships(ctx context.Context) error {
 // and/or phone number). Fields left nil in req are not sent.
 func (c *Client) PatchMe(ctx context.Context, req PatchUserMeRequest) (PatchUserMeResponse, error) {
 	var out PatchUserMeResponse
-	err := c.patchJSON(ctx, "/users/me", req, &out)
+	// Your own time zone and phone number stay editable in the read-only view.
+	err := c.patchJSON(WithoutViewAllReadOnly(ctx), "/users/me", req, &out)
 	return out, err
 }
 
