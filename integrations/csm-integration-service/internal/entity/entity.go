@@ -148,6 +148,19 @@ func (c *Client) GetOpportunity(ctx context.Context, id string) ([]byte, error) 
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/opportunities/%s", url.PathEscape(id)), nil)
 }
 
+// SearchOutages calls POST /outages/search on the entity service. Read-only,
+// Postgres-backed, and needs no forwarded end-user identity, so it works over
+// M2M. Raw JSON passthrough.
+func (c *Client) SearchOutages(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/outages/search", body)
+}
+
+// GetOutage calls GET /outages/{id} on the entity service. Same M2M posture as
+// SearchOutages. Raw JSON passthrough.
+func (c *Client) GetOutage(ctx context.Context, id string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/outages/%s", url.PathEscape(id)), nil)
+}
+
 // SearchInvoices calls POST /invoices/search on the entity service.
 // M2M-safe on both data sources (Postgres reads sf_invoice). Raw JSON passthrough.
 func (c *Client) SearchInvoices(ctx context.Context, body []byte) ([]byte, error) {
