@@ -49,6 +49,11 @@ func (f *fakeRotaGenerateClient) ImportRota(_ context.Context, code string, dryR
 	return f.resp, f.err
 }
 
+func (f *fakeRotaGenerateClient) SetRotaSpecialRotation(_ context.Context, code string, body []byte) ([]byte, error) {
+	f.gotCode, f.gotBody = code, string(body)
+	return f.resp, f.err
+}
+
 func generateRequest(body string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, "/team-schedule/rotas/SRE_SAAS/generate", strings.NewReader(body))
 	r.SetPathValue("code", "SRE_SAAS")
@@ -227,5 +232,80 @@ func TestImportRota_KeepsTheRefusalReason(t *testing.T) {
 		if c.status == http.StatusInternalServerError && strings.Contains(w.Body.String(), "relation") {
 			t.Fatal("upstream internals leaked")
 		}
+	}
+}
+
+func specialRotationRequest(body string) *http.Request {
+	r := httptest.NewRequest(http.MethodPut, "/team-schedule/rotas/SRE_SAAS/special-rotation", strings.NewReader(body))
+	r.SetPathValue("code", "SRE_SAAS")
+	return r
+}
+
+func TestSetRotaSpecialRotation_ForwardsTheRequestUntouched(t *testing.T) {
+	body := `{"startsOn":"2026-12-20","endsOn":null}`
+	fake := &fakeRotaGenerateClient{resp: []byte(`{"code":"SRE_SAAS","specialStartsOn":"2026-12-20"}`)}
+	w := httptest.NewRecorder()
+	NewRotaGenerateHandler(fake).SetRotaSpecialRotation(w, withUser(specialRotationRequest(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if fake.gotCode != "SRE_SAAS" || fake.gotBody != body {
+		t.Fatalf("forwarded %q %q", fake.gotCode, fake.gotBody)
+	}
+}
+
+func TestSetRotaSpecialRotation_NeedsAUser(t *testing.T) {
+	fake := &fakeRotaGenerateClient{}
+	w := httptest.NewRecorder()
+	NewRotaGenerateHandler(fake).SetRotaSpecialRotation(w, specialRotationRequest(`{"startsOn":null}`))
+	if w.Code != http.StatusUnauthorized || fake.gotCode != "" {
+		t.Fatalf("status %d, forwarded %q", w.Code, fake.gotCode)
+	}
+}
+
+// A refusal keeps entity-service's words; a failure inside keeps them out.
+func TestSetRotaSpecialRotation_KeepsTheRefusalReason(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		msg    string
+		want   string
+	}{
+		{http.StatusBadRequest, "endsOn is before startsOn", "endsOn is before startsOn"},
+		{http.StatusForbidden, "switching needs a lead of one of its teams, or an SRE rota admin", "needs a lead"},
+		{http.StatusNotFound, `rota "CRE" has no special rotation; only SRE_SAAS has`, "no special rotation"},
+		{http.StatusConflict, "the SRE_SAAS special rotation changed while it was being switched; reload and try again", "reload and try again"},
+		{http.StatusInternalServerError, "pq: column does not exist", "Failed to switch the special rotation."},
+	} {
+		fake := &fakeRotaGenerateClient{err: &apierror.Error{StatusCode: c.status, Body: `{"code":1,"message":"` + strings.ReplaceAll(c.msg, `"`, `\"`) + `"}`}}
+		w := httptest.NewRecorder()
+		NewRotaGenerateHandler(fake).SetRotaSpecialRotation(w, withUser(specialRotationRequest(`{"startsOn":"2026-12-20"}`)))
+		if w.Code != c.status {
+			t.Fatalf("status %d, want %d", w.Code, c.status)
+		}
+		if !strings.Contains(w.Body.String(), c.want) {
+			t.Fatalf("body %s, want it to carry %q", w.Body.String(), c.want)
+		}
+		if c.status == http.StatusInternalServerError && strings.Contains(w.Body.String(), "column") {
+			t.Fatal("upstream internals leaked")
+		}
+	}
+}
+
+// A body that is not an object would reach entity-service as "no dates" and
+// switch the span off, so it is refused here; {} still switches it off.
+func TestSetRotaSpecialRotation_RefusesABodyThatIsNotAnObject(t *testing.T) {
+	for _, body := range []string{`null`, `[]`, `"2026-12-20"`, `1`} {
+		fake := &fakeRotaGenerateClient{}
+		w := httptest.NewRecorder()
+		NewRotaGenerateHandler(fake).SetRotaSpecialRotation(w, withUser(specialRotationRequest(body)))
+		if w.Code != http.StatusBadRequest || fake.gotCode != "" {
+			t.Fatalf("%s: status %d, forwarded %q", body, w.Code, fake.gotCode)
+		}
+	}
+	fake := &fakeRotaGenerateClient{resp: []byte(`{"code":"SRE_SAAS"}`)}
+	w := httptest.NewRecorder()
+	NewRotaGenerateHandler(fake).SetRotaSpecialRotation(w, withUser(specialRotationRequest(` {} `)))
+	if w.Code != http.StatusOK || fake.gotCode != "SRE_SAAS" {
+		t.Fatalf("{}: status %d, forwarded %q", w.Code, fake.gotCode)
 	}
 }

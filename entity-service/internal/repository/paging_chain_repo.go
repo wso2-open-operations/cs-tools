@@ -384,9 +384,11 @@ type PagingReadinessMember struct {
 
 // PagingReadinessRota is one active rota.
 type PagingReadinessRota struct {
-	Code   string
-	Label  string
-	Family string
+	Code            string
+	Label           string
+	Family          string
+	SpecialStartsOn string
+	SpecialEndsOn   string
 }
 
 // PagingReadinessWindow is one escalation window. Tier is the window's fixed
@@ -455,9 +457,10 @@ func (r *pagingChainRepository) ReadinessFacts(ctx context.Context, from, to str
 	}
 
 	if err := collectPagingRows(ctx, r.db, &f.Rotas, func(row pgx.Rows, ro *PagingReadinessRota) error {
-		return row.Scan(&ro.Code, &ro.Label, &ro.Family)
+		return row.Scan(&ro.Code, &ro.Label, &ro.Family, &ro.SpecialStartsOn, &ro.SpecialEndsOn)
 	}, `
-		SELECT code, label, family::text FROM team_schedule_rota
+		SELECT code, label, family::text, COALESCE(to_char(special_starts_on, 'YYYY-MM-DD'), ''), COALESCE(to_char(special_ends_on, 'YYYY-MM-DD'), '')
+		  FROM team_schedule_rota
 		 WHERE is_active ORDER BY family, sort_order, code`); err != nil {
 		return f, fmt.Errorf("query paging readiness rotas: %w", err)
 	}

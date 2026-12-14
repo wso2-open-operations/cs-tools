@@ -20,6 +20,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import CellPicker, { type CellEngagement, type CellPickerTarget } from "./CellPicker";
+import { SpecialDayContext } from "../utils/specialDayContext";
 import type { CellAbsence } from "../types";
 import type { ScheduleAbsenceKind } from "../types";
 import { ANNUAL_LEAVE, EVENING, LIEU_LEAVE, REGULAR, REGULAR_IND, RND, TZ1, TZ1_L1, TZ2, TZ3, WEEKEND, shift } from "../test/fixtures";
@@ -256,6 +257,67 @@ describe("CellPicker: what clearing means here", () => {
     const clear = screen.getByRole("button", { name: /Clear/ });
     expect(clear).toHaveTextContent("back on the rota");
     fireEvent.click(clear);
+    expect(onClear).toHaveBeenCalledWith(REGULAR.code, "2026-09-23", "2026-09-23");
+  });
+});
+
+describe("CellPicker: clearing a special rotation day", () => {
+  // SRE's regular hours sit in a zone, so the server skips them on a special
+  // day; naming them as the fallback would leave the turn in place.
+  const SRE_REGULAR = shift({ code: "SRE_TZ1_REGULAR", label: "TZ1 regular hours", family: "SRE", zoneCode: "TZ1", isRotation: false });
+  function renderSpecial(baseShiftCode: string) {
+    const onClear = vi.fn();
+    render(
+      <SpecialDayContext.Provider value={(iso) => iso === "2026-09-23"}>
+        <CellPicker
+          target={target({ shiftCode: TZ1_L1.code, baseShiftCode })}
+          shifts={[REGULAR, SRE_REGULAR, TZ1_L1, WEEKEND]}
+          awayKinds={[ANNUAL_LEAVE]}
+          onApply={vi.fn()}
+          onMarkAway={vi.fn()}
+          onClear={onClear}
+          onClose={vi.fn()}
+        />
+      </SpecialDayContext.Provider>,
+    );
+    return onClear;
+  }
+
+  it("empties the day when the standing window is zoned, which a special day does not work", () => {
+    const onClear = renderSpecial(SRE_REGULAR.code);
+    const clear = screen.getByRole("button", { name: /Clear/ });
+    expect(clear).not.toHaveTextContent("TZ1 regular hours");
+    fireEvent.click(clear);
+    expect(onClear).toHaveBeenCalledWith("", "2026-09-23", "2026-09-23");
+  });
+
+  it("names the days that go back to the standing window when a span has both kinds", () => {
+    const onClear = vi.fn();
+    render(
+      <SpecialDayContext.Provider value={(iso) => iso === "2026-09-23"}>
+        <CellPicker
+          // Tuesday, with the span typed on to Thursday: Wednesday is special.
+          target={target({ rotaDate: "2026-09-22", shiftCode: TZ1_L1.code, baseShiftCode: SRE_REGULAR.code })}
+          shifts={[REGULAR, SRE_REGULAR, TZ1_L1, WEEKEND]}
+          awayKinds={[ANNUAL_LEAVE]}
+          onApply={vi.fn()}
+          onMarkAway={vi.fn()}
+          onClear={onClear}
+          onClose={vi.fn()}
+        />
+      </SpecialDayContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText("Mark until"), { target: { value: "2026-09-24" } });
+    const clear = screen.getByRole("button", { name: /Clear/ });
+    expect(clear).toHaveTextContent("back to TZ1 regular hours on the days it is worked");
+    fireEvent.click(clear);
+    // The page splits the span; the picker names the standing window.
+    expect(onClear).toHaveBeenCalledWith(SRE_REGULAR.code, "2026-09-22", "2026-09-24");
+  });
+
+  it("still falls back to a standing window with no zone, which still applies", () => {
+    const onClear = renderSpecial(REGULAR.code);
+    fireEvent.click(screen.getByRole("button", { name: /Clear/ }));
     expect(onClear).toHaveBeenCalledWith(REGULAR.code, "2026-09-23", "2026-09-23");
   });
 });

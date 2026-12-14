@@ -401,6 +401,9 @@ export interface ApplyRangePayload {
   tier?: ScheduleTier;
   /** With an empty shiftCode, clears only this zone's turn that day. */
   zoneCode?: string;
+  /** With a shiftCode, empties the days of the span the window is not worked
+   *  on instead of skipping them, in the same transaction (the roster's Clear). */
+  emptyOtherDays?: boolean;
 }
 
 export interface ApplyRangeResult {
