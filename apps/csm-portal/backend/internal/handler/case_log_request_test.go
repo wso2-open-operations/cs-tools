@@ -794,15 +794,16 @@ func TestLogSafeError(t *testing.T) {
 	}
 }
 
-// Question ids sent in upper case are matched like the lower-case ones.
+// Question ids sent in upper case, or padded, are matched like the lower-case
+// ones the entity service lists.
 func TestCreateCase_LogCollectionMatchesUpperCaseQuestionIDs(t *testing.T) {
 	noDispatchRetryWait(t)
-	answers := map[string]string{}
-	for id, v := range completeLogRequestAnswers() {
-		answers[strings.ToUpper(id)] = v
+	body := logRequestBody(testLogItemID, completeLogRequestAnswers())
+	for _, id := range testLogQuestionIDs {
+		body = strings.ReplaceAll(body, `"`+id+`"`, `" `+strings.ToUpper(id)+` "`)
 	}
 	lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
-	w := lt.create(t, logRequestBody(testLogItemID, answers))
+	w := lt.create(t, body)
 
 	assertStatus(t, w, http.StatusCreated)
 	if len(lt.disp.calls) != 1 {
