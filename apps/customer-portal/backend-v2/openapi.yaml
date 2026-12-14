@@ -9636,10 +9636,10 @@ components:
             scope:
               type: string
               enum: [mine, all]
-            description: >-
-              "mine" narrows the search to the projects (and their cases) the
-              caller is a registered contact of; "all" or absent changes nothing.
-              It can only narrow.
+              description: >-
+                "mine" narrows the search to the projects (and their cases) the
+                caller is a registered contact of; "all" or absent changes nothing.
+                It can only narrow.
         sortBy:
           type: object
           properties:
