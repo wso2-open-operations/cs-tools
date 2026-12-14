@@ -22,12 +22,13 @@ export type ProjectsView = "mine" | "all";
 const STORAGE_KEY = "projects-view";
 const listeners = new Set<() => void>();
 
-/** The staff choice between "My projects" and "All projects"; "all" until they pick. */
-function readView(): ProjectsView {
+/** The staff choice between "My projects" and "All projects"; null until they pick. */
+function readView(): ProjectsView | null {
   try {
-    return sessionStorage.getItem(STORAGE_KEY) === "mine" ? "mine" : "all";
+    const stored = sessionStorage.getItem(STORAGE_KEY);
+    return stored === "mine" || stored === "all" ? stored : null;
   } catch {
-    return "all";
+    return null;
   }
 }
 
@@ -48,12 +49,15 @@ function subscribe(listener: () => void): () => void {
 /**
  * The view staff have picked, and whether they get the choice at all. Only an
  * internal user in the staff groups can see every project, so only they do.
- * Everyone else always sees what the server allows and gets "all".
+ * Everyone else always sees what the server allows and gets "all". Until staff
+ * pick, they start on "mine" when they are a contact of any project, else on
+ * "all" so the list is not empty.
  */
 export function useProjectsView(): { view: ProjectsView; canChoose: boolean; scope: "mine" | undefined } {
   const { data } = useGetUserDetails();
-  const stored = useSyncExternalStore(subscribe, readView, () => "all" as ProjectsView);
+  const stored = useSyncExternalStore(subscribe, readView, () => null);
   const canChoose = data?.canViewAllProjects === true;
-  const view = canChoose ? stored : "all";
+  const fallback: ProjectsView = (data?.contactProjectIds?.length ?? 0) > 0 ? "mine" : "all";
+  const view = canChoose ? (stored ?? fallback) : "all";
   return { view, canChoose, scope: view === "mine" ? "mine" : undefined };
 }

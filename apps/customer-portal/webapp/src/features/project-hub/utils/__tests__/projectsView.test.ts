@@ -27,11 +27,27 @@ describe("useProjectsView", () => {
   beforeEach(() => {
     sessionStorage.clear();
     setProjectsView("all");
+    sessionStorage.clear();
+  });
+
+  it("starts staff who are a contact of a project on My projects", () => {
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
+    const { result } = renderHook(() => useProjectsView());
+    expect(result.current).toMatchObject({ canChoose: true, view: "mine", scope: "mine" });
+    act(() => setProjectsView("all"));
+    expect(result.current).toMatchObject({ view: "all", scope: undefined });
+  });
+
+  it("starts staff with no contact project on All projects, not an empty list", () => {
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: [] };
+    const { result } = renderHook(() => useProjectsView());
+    expect(result.current).toMatchObject({ view: "all", scope: undefined });
   });
 
   it("gives staff the choice and scopes the requests once they pick My projects", () => {
-    userDetails.data = { canViewAllProjects: true };
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
     const { result } = renderHook(() => useProjectsView());
+    act(() => setProjectsView("all"));
     expect(result.current).toMatchObject({ canChoose: true, view: "all", scope: undefined });
     act(() => setProjectsView("mine"));
     expect(result.current).toMatchObject({ view: "mine", scope: "mine" });
