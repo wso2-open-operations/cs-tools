@@ -59,6 +59,8 @@ export function UsageProjectSelect({ value, label, onChange }: UsageProjectSelec
   const [input, setInput] = useState("");
   const [items, setItems] = useState<ProjectItem[]>([]);
   const [total, setTotal] = useState(0);
+  // The query the loaded list belongs to; paging is only allowed within it.
+  const [itemsQuery, setItemsQuery] = useState("");
   // One character is too broad to be a useful search; the list stays on the first page.
   const query = useDebouncedValue(input.trim().length >= 2 ? input.trim() : "", 300);
 
@@ -76,14 +78,19 @@ export function UsageProjectSelect({ value, label, onChange }: UsageProjectSelec
   if (data && data !== seen) {
     setSeen(data);
     setTotal(data.totalRecords);
-    setItems(data.offset === 0 ? data.projects : data.offset === items.length ? [...items, ...data.projects] : items);
+    if (data.offset === 0) {
+      setItemsQuery(query);
+      setItems(data.projects);
+    } else if (data.offset === items.length && itemsQuery === query) {
+      setItems([...items, ...data.projects]);
+    }
   }
 
   const selected = useMemo<Option | null>(() => {
     if (!value) return null;
-    const hit = items.find((p) => p.id === value);
-    return hit ? toOption(hit) : { id: value, label: label || value };
-  }, [value, label, items]);
+    // Depends on value/label only, so the reference stays stable while pages load.
+    return { id: value, label: label || value };
+  }, [value, label]);
 
   const options = useMemo<Option[]>(() => {
     const list = items.map(toOption);
@@ -93,7 +100,7 @@ export function UsageProjectSelect({ value, label, onChange }: UsageProjectSelec
 
   const onScroll = (event: UIEvent<HTMLElement>): void => {
     const el = event.currentTarget;
-    if (!loading && items.length < total && el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
+    if (!loading && itemsQuery === query && items.length < total && el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
       void postApiData(
         { filters: query ? { searchQuery: query } : {}, pagination: { offset: items.length, limit: PAGE_SIZE } },
         URL,

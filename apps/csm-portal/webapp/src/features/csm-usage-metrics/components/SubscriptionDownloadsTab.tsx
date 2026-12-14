@@ -209,10 +209,11 @@ export function SubscriptionDownloadsTab(): JSX.Element {
       {invalidRange && <Alert severity="warning" sx={{ mb: 2 }}>"From" must not be after "to".</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error.message}</Alert>}
 
+      <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
       <TableContainer>
-      <Table size="small">
+      <Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
         <TableHead>
-          <TableRow>
+          <TableRow sx={{ bgcolor: "action.hover" }}>
             <TableCell>Project name</TableCell>
             <TableCell>Key</TableCell>
             <TableCell>Status</TableCell>
@@ -265,7 +266,17 @@ export function SubscriptionDownloadsTab(): JSX.Element {
         rowsPerPageOptions={ROWS_PER_PAGE_OPTIONS}
         showFirstButton
         showLastButton
+        // No paging while a request is pending: the count belongs to the previous filter.
+        slotProps={{
+          actions: {
+            firstButton: { disabled: loading || page === 0 },
+            previousButton: { disabled: loading || page === 0 },
+            nextButton: { disabled: loading || (page + 1) * rowsPerPage >= total },
+            lastButton: { disabled: loading || (page + 1) * rowsPerPage >= total },
+          },
+        }}
       />
+      </Box>
     </Box>
   );
 }
