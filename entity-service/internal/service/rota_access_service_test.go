@@ -139,6 +139,7 @@ type rotaAdminOf struct {
 	fakeScheduleRepo
 	families []string
 	led      []string // teams the caller leads
+	marked   []string // teams the caller is a Rota Manager (marker) of
 	member   bool
 }
 
@@ -151,6 +152,13 @@ func (r *rotaAdminOf) LeadTeamsFor(context.Context, string) ([]string, error) {
 		return []string{}, nil
 	}
 	return r.led, nil
+}
+
+func (r *rotaAdminOf) RotaMarkerTeamsFor(context.Context, string) ([]string, error) {
+	if r.marked == nil {
+		return []string{}, nil
+	}
+	return r.marked, nil
 }
 
 func (r *rotaAdminOf) RotaAdminFamilies(context.Context, string) ([]string, error) {
