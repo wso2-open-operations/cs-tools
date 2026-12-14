@@ -193,6 +193,18 @@ internal shall be refused. A user id that is not valid is refused; an id with no
 **USR-071** The response shall name who made the change: the caller's email when it is
 available, otherwise "internal".
 
+**USR-072** The CSM portal backend, acting for a signed-in person, may also activate or
+deactivate another person (`active` true/false). Any other caller shall be refused, as for
+making a person internal. A person cannot deactivate their own account. Setting the value
+a person already has succeeds. A deactivated person is then refused by the data endpoints
+that look the caller up by their user row (USR-014; access-control.md), from the next
+request on, provided no other active user row shares the same email (email is not unique,
+and only the one row is changed). That does not include the CSM portal's own staff: the portal backend acting
+for a staff-domain email is trusted without reading the flag. The answer includes the
+resulting `active` value.
+*Check:* deactivate a user, then search active = false: they appear; active = true: they
+do not.
+
 ## 10. Teams and groups
 
 A **team** is a group of staff with roles inside it (for example lead or engineer). A

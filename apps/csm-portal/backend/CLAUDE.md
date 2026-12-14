@@ -352,6 +352,19 @@ The response is passed through untouched — `userType` rides along inside the s
 `PatchUserMeResponse` shape (`{"id", "updatedBy", "updatedOn", "userType": "internal", ...}`), set
 only when this request's `makeInternal` was true.
 
+## Activating / deactivating a user (`PATCH /users/{id}`'s `active` field)
+
+`updateUserRequest.Active` (`*bool`) on the same `UsersHandler.UpdateUser` as `makeInternal`, narrowed to
+admin in-handler the same way (`h.access.Permits(PermAdmin, ...)`, checked when `makeInternal` or
+`active` is present; a `cs_engineer` gets 403). It is forwarded as `{"active": bool}` and the
+entity-service response (`active` echoed back) is passed through. There is no `@wso2.com` pre-check
+(unlike `makeInternal`) and no self-check here: entity-service refuses an admin deactivating their own
+account with a 400 whose message `mapUpstreamError` passes on. The effect is entity-service's, and
+partial: an inactive user is refused on the paths that read the user's row (Customer Portal, direct
+user-token callers) once no other active row shares the email, but a staff member's own CSM Portal calls are resolved without reading the flag
+(`ResolveScope`'s CSM-backend branch), so deactivating staff does not remove their CSM Portal data
+access. Nothing changes in Asgardeo, so the person can still sign in.
+
 ## `product_team`: viewing incidents and commenting, except on restricted projects
 
 A role for internal product-team members who need to see Incidents and comment on them, but
