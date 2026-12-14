@@ -25,6 +25,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 )
 
 // The event types and client_payload field names below are read by the log
@@ -167,7 +168,8 @@ func (s *logCollectionService) dispatch(ctx context.Context, eventType string, p
 func trimLogCollectionRequest(req domain.StartLogCollectionRequest) domain.StartLogCollectionRequest {
 	for _, field := range []*string{
 		&req.Cluster, &req.Environment, &req.PodName, &req.StartTime, &req.EndTime,
-		&req.NamedEmails, &req.Namespace, &req.Component, &req.Query,
+		&req.NamedEmails, &req.Namespace, &req.Component, &req.ComponentID,
+		&req.EnvironmentID, &req.Query,
 	} {
 		*field = strings.TrimSpace(*field)
 	}
@@ -178,8 +180,6 @@ func validateLogCollectionRequest(req domain.StartLogCollectionRequest) error {
 	var missing []string
 	for _, f := range []struct{ name, value string }{
 		{"cluster", req.Cluster},
-		{"environment", req.Environment},
-		{"podName", req.PodName},
 		{"startTime", req.StartTime},
 		{"endTime", req.EndTime},
 		{"namedEmails", req.NamedEmails},
@@ -190,6 +190,19 @@ func validateLogCollectionRequest(req domain.StartLogCollectionRequest) error {
 	}
 	if len(missing) > 0 {
 		return &apierror.ValidationError{Msg: "missing required fields: " + strings.Join(missing, ", ")}
+	}
+	// Each of these narrows the search on its own; without one, it would cover
+	// a whole environment or cluster.
+	if req.PodName == "" && req.ComponentID == "" && req.Namespace == "" {
+		return &apierror.ValidationError{Msg: "one of podName, componentId or namespace is required"}
+	}
+	for _, f := range []struct{ name, value string }{
+		{"componentId", req.ComponentID},
+		{"environmentId", req.EnvironmentID},
+	} {
+		if f.value != "" && !validate.IsUUID(f.value) {
+			return &apierror.ValidationError{Msg: f.name + " must be a UUID"}
+		}
 	}
 	return nil
 }
@@ -207,11 +220,14 @@ func logCollectionPayload(c domain.CaseView, requestedBy string, req domain.Star
 		"end_time":     req.EndTime,
 		"named_emails": req.NamedEmails,
 	}
-	options := map[string]any{"environment": req.Environment}
+	options := map[string]any{}
 	for key, value := range map[string]string{
-		"namespace": req.Namespace,
-		"component": req.Component,
-		"query":     req.Query,
+		"environment":    req.Environment,
+		"namespace":      req.Namespace,
+		"component":      req.Component,
+		"component_id":   req.ComponentID,
+		"environment_id": req.EnvironmentID,
+		"query":          req.Query,
 	} {
 		if value != "" {
 			options[key] = value
