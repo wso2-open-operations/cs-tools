@@ -16,7 +16,8 @@
 
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@utils/ApiError";
 import ProjectGuard from "@layouts/ProjectGuard";
 import { ErrorPageProvider } from "@context/error-page/ErrorPageContext";
 
@@ -24,6 +25,12 @@ const mockUseGetProjectDetails = vi.fn();
 
 vi.mock("@api/useGetProjectDetails", () => ({
   default: () => mockUseGetProjectDetails(),
+}));
+
+const mockUseGetUserDetails = vi.fn();
+
+vi.mock("@features/settings/api/useGetUserDetails", () => ({
+  default: () => mockUseGetUserDetails(),
 }));
 
 vi.mock("react-router", async (importOriginal) => {
@@ -35,6 +42,44 @@ vi.mock("react-router", async (importOriginal) => {
 });
 
 describe("ProjectGuard", () => {
+  beforeEach(() => {
+    mockUseGetUserDetails.mockReturnValue({ data: undefined });
+  });
+
+  const renderGuard = (): void => {
+    render(
+      <MemoryRouter initialEntries={["/projects/proj/dashboard"]}>
+        <ErrorPageProvider>
+          <Routes>
+            <Route path="/projects/:projectId/*" element={<ProjectGuard />} />
+          </Routes>
+        </ErrorPageProvider>
+      </MemoryRouter>,
+    );
+  };
+
+  it("tells an internal user a 404 project is one they are not a contact of", () => {
+    mockUseGetUserDetails.mockReturnValue({ data: { contactProjectIds: [] } });
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(404, "Not Found", "project not found"),
+      isLoading: false,
+    });
+    renderGuard();
+    expect(screen.getByText(/not a contact of this project/i)).toBeInTheDocument();
+    expect(screen.getByText(/use the CSM Portal/i)).toBeInTheDocument();
+  });
+
+  it("keeps the generic message for a customer on a 404 project", () => {
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(404, "Not Found", "project not found"),
+      isLoading: false,
+    });
+    renderGuard();
+    expect(screen.queryByText(/CSM Portal/i)).not.toBeInTheDocument();
+  });
+
   it("renders outlet when project loads successfully and is active", () => {
     mockUseGetProjectDetails.mockReturnValue({
       data: { id: "proj", name: "Project", closureState: "Active" },
