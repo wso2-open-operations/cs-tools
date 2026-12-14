@@ -5875,7 +5875,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProjectMembership'
         '400':
-          description: Bad request, such as a project that is not internal, an unknown role, no roles or a malformed e-mail address.
+          description: Bad request, such as a project that is not internal, an unknown role, no roles, a role other than Portal user or Admin, or a malformed e-mail address.
           content:
             application/json:
               schema:

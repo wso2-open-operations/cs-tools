@@ -279,6 +279,9 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 		if req.IsCsIntegrationUser {
 			return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
 		}
+		if err := checkInternalProjectRoles(roles); err != nil {
+			return domain.ProjectMembership{}, err
+		}
 		return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
 	}
 	if len(roles) == 0 && !req.IsCsIntegrationUser {
@@ -538,6 +541,9 @@ func (s *projectMembershipWriteService) AddInternalMember(ctx context.Context, p
 	if req.IsCsIntegrationUser {
 		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
 	}
+	if err := checkInternalProjectRoles(roles); err != nil {
+		return domain.ProjectMembership{}, err
+	}
 	return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
 }
 
@@ -577,7 +583,23 @@ func (s *projectMembershipWriteService) UpdateInternalMemberRoles(ctx context.Co
 	if err := s.requireInternalProject(ctx, projectID); err != nil {
 		return domain.ProjectMembership{}, err
 	}
+	if err := checkInternalProjectRoles(roles); err != nil {
+		return domain.ProjectMembership{}, err
+	}
 	return s.updateInternalRoles(ctx, projectID, email, roles)
+}
+
+// checkInternalProjectRoles refuses any role but Portal user and Admin on an
+// internal project. The Customer Portal only offers those two; this is the same
+// rule on the server so a direct API call cannot give a person Security Contact
+// or Lead there. roles are already in Salesforce's own spelling.
+func checkInternalProjectRoles(roles []string) error {
+	for _, r := range roles {
+		if r != sfRoleLabelPortalUser && r != sfRoleLabelAdmin {
+			return &apierror.ValidationError{Msg: fmt.Sprintf("role %q is not available on an internal project; use %q or %q", r, sfRoleLabelPortalUser, sfRoleLabelAdmin)}
+		}
+	}
+	return nil
 }
 
 // requireInternalProject refuses a project that has a Salesforce record.
@@ -797,6 +819,9 @@ func (s *projectMembershipWriteService) UpdateRoles(ctx context.Context, project
 	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
 		return domain.ProjectMembership{}, err
 	} else if internal {
+		if err := checkInternalProjectRoles(roles); err != nil {
+			return domain.ProjectMembership{}, err
+		}
 		return s.updateInternalRoles(ctx, projectID, normalized, roles)
 	}
 

@@ -400,6 +400,24 @@ func TestInternalMemberService(t *testing.T) {
 		}
 	})
 
+	t.Run("offers only Portal user and Admin on an internal project", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true, domains: []string{"example.org"}}
+		_, svc := newSvc(members)
+		var vErr *apierror.ValidationError
+		bad := inviteReq("portal user", "security contact")
+		bad.Email = "new.person@example.org"
+		if _, err := svc.AddInternalMember(context.Background(), writeProjectID, bad); !errors.As(err, &vErr) {
+			t.Errorf("add err = %v, want a ValidationError", err)
+		}
+		if _, err := svc.UpdateInternalMemberRoles(context.Background(), writeProjectID,
+			domain.UpdateInternalMembershipRolesRequest{Email: "a@example.org", Roles: []string{"Portal user", "Lead"}}); !errors.As(err, &vErr) {
+			t.Errorf("update err = %v, want a ValidationError", err)
+		}
+		if len(members.invites) != 0 || len(members.regrouped) != 0 {
+			t.Errorf("a refused role was written: %+v", members)
+		}
+	})
+
 	t.Run("removes a person", func(t *testing.T) {
 		members := &fakeInternalMembers{internal: true}
 		_, svc := newSvc(members)
