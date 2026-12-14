@@ -982,10 +982,10 @@ func TestRenderProjectContactAddedInternalEmail(t *testing.T) {
 		Roles: []string{"Admin"}, ProjectURL: "https://portal.example.com/projects/p-1",
 	})
 	for _, want := range []string{
-		"Welcome to WSO2 Support", "Hi Alex P,", "You can now access <b>People Ops</b> and create and manage cases.",
+		"Welcome to Choreo Labs Support", "Hi Alex P,", "You can now access <b>People Ops</b> and create and manage cases.",
 		"PEOPLE-OPS", "Watch the getting-started video",
 		`href="https://portal.example.com/projects/p-1"`, ">Go to Support Portal</a>",
-		"mailto:support@wso2.com", "Cheers!<br>The WSO2 Team",
+		"mailto:support@wso2.com", "Cheers!<br>The Choreo Labs Team",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("internal-member email is missing %q", want)
