@@ -12043,7 +12043,9 @@ SCIM and sends the user's email. Test: `user_search_id_integration_test.go`
 (`updated_on`/`updated_by` stamped with the signed-in admin's email). There is no role change: the
 access service already treats an explicit `is_active = FALSE` as "no scope" on the paths that resolve
 the caller from their user row (`scopeForUser` -> `userTypes` skips inactive rows; `UsersByEmail` is
-read per request, so no cache delay): the Customer Portal backend and direct user-token callers. **It
+read per request, so no cache delay): the Customer Portal backend and direct user-token callers, once
+no other active row shares the email (`user.email` is not unique and `SetUserActive` flips one row, so
+another active row for the same address still grants access). **It
 does not cover the CSM Portal's own staff**: `ResolveScope`'s CSM-backend branch returns
 `Unrestricted` for a staff-domain email without reading `is_active`, so deactivating a staff member
 does not remove their CSM Portal data access. Closing that would be a change to `ResolveScope`

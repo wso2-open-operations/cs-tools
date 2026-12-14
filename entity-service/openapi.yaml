@@ -4518,8 +4518,9 @@ paths:
         csm-portal-backend's, is refused). Combinable with timeZone/phone in
         the same call, or sent alone. active is gated the same way: true/false
         sets user.is_active. An inactive user is refused by the access paths that
-        read the user's row (the Customer Portal and direct user-token callers);
-        a CSM Portal caller with a staff email is resolved without reading it, so
+        read the user's row (the Customer Portal and direct user-token callers),
+        once no other active row shares the user's email (email is not unique and
+        this changes one row); a CSM Portal caller with a staff email is resolved without reading it, so
         deactivating staff does not remove their CSM Portal data access. A caller
         cannot deactivate their own account (400), and setting the value the user
         already has succeeds.

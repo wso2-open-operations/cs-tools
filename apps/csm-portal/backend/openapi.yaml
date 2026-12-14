@@ -2128,8 +2128,8 @@ paths:
         active is admin-only the same way (403 for a cs_engineer the moment the
         field is present): true activates and false deactivates the user. An
         inactive user is refused by entity-service's access paths that read the
-        user's row (the Customer Portal and direct user-token callers); a staff
-        member signed in to the CSM Portal is resolved without reading the flag,
+        user's row (the Customer Portal and direct user-token callers), once no
+        other active row shares the user's email; a staff member signed in to the CSM Portal is resolved without reading the flag,
         so deactivating staff does not remove their CSM Portal data access.
         There is no @wso2.com restriction, but entity-service refuses (400) an admin
         deactivating their own account. Setting the value the user already has

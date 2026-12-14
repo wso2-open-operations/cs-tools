@@ -198,7 +198,8 @@ deactivate another person (`active` true/false). Any other caller shall be refus
 making a person internal. A person cannot deactivate their own account. Setting the value
 a person already has succeeds. A deactivated person is then refused by the data endpoints
 that look the caller up by their user row (USR-014; access-control.md), from the next
-request on. That does not include the CSM portal's own staff: the portal backend acting
+request on, provided no other active user row shares the same email (email is not unique,
+and only the one row is changed). That does not include the CSM portal's own staff: the portal backend acting
 for a staff-domain email is trusted without reading the flag. The answer includes the
 resulting `active` value.
 *Check:* deactivate a user, then search active = false: they appear; active = true: they

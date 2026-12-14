@@ -380,8 +380,10 @@ type UpdateUserRequest struct {
 	// Active, when present, activates (true) or deactivates (false) the user by
 	// setting user.is_active. Unlike MakeInternal there is no role change. An
 	// inactive user is refused by the access paths that read the user's row
-	// (see AccessRepository.UsersByEmail), but a CSM Portal caller with a staff
-	// email is resolved without reading it -- see AccessService.ResolveScope.
+	// (see AccessRepository.UsersByEmail) once no other active row shares the
+	// email -- user.email is not unique, and this flips one row only -- but a
+	// CSM Portal caller with a staff email is resolved without reading it; see
+	// AccessService.ResolveScope.
 	// Restricted to apps/csm-portal/backend as the
 	// caller, and a caller may not deactivate their own account -- see
 	// UserService.UpdateUser's own doc comment. Setting the value it already has

@@ -361,7 +361,7 @@ entity-service response (`active` echoed back) is passed through. There is no `@
 (unlike `makeInternal`) and no self-check here: entity-service refuses an admin deactivating their own
 account with a 400 whose message `mapUpstreamError` passes on. The effect is entity-service's, and
 partial: an inactive user is refused on the paths that read the user's row (Customer Portal, direct
-user-token callers), but a staff member's own CSM Portal calls are resolved without reading the flag
+user-token callers) once no other active row shares the email, but a staff member's own CSM Portal calls are resolved without reading the flag
 (`ResolveScope`'s CSM-backend branch), so deactivating staff does not remove their CSM Portal data
 access. Nothing changes in Asgardeo, so the person can still sign in.
 
