@@ -54,7 +54,7 @@ describe("UsageMetricsPage — project from the link", () => {
   it("opens with the linked project selected and loads its deployments", async () => {
     renderAt(`/usage-metrics?projectId=${ID}&projectName=${encodeURIComponent("SPT – Support Platform")}`);
 
-    expect(screen.getByText("SPT – Support Platform")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("SPT – Support Platform")).toBeInTheDocument();
     expect(screen.queryByText("Select a project to view usage and metrics.")).not.toBeInTheDocument();
     await waitFor(() =>
       expect(postApiData).toHaveBeenCalledWith(
@@ -66,7 +66,7 @@ describe("UsageMetricsPage — project from the link", () => {
 
   it("shows the id until a name is known, when the link carries none", () => {
     renderAt(`/usage-metrics?projectId=${ID}`);
-    expect(screen.getByText(ID)).toBeInTheDocument();
+    expect(screen.getByDisplayValue(ID)).toBeInTheDocument();
   });
 
   it("starts with no project for no link or a malformed id, and sends nothing on", () => {

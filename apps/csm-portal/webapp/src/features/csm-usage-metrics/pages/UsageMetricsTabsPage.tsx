@@ -52,7 +52,7 @@ export default function UsageMetricsTabsPage(): JSX.Element {
         sx={{ px: 3, borderBottom: 1, borderColor: "divider" }}
       >
         <Tab label="Usage" value="usage" sx={{ textTransform: "none" }} />
-        <Tab label="Subscription downloads" value="downloads" sx={{ textTransform: "none" }} />
+        <Tab label="License Download Status" value="downloads" sx={{ textTransform: "none" }} />
       </Tabs>
       {tab === "usage" ? (
         <UsageMetricsPage />
