@@ -2038,6 +2038,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// The invitation's dry run. The literal "validate" segment wins over
 		// {email} by specificity, and no POST is registered on {email} anyway.
 		mux.HandleFunc("POST /projects/{id}/contacts/validate", projectMembershipHandler.ValidateProjectContact)
+		// Same deactivation as the DELETE below, email in the body.
+		mux.HandleFunc("POST /projects/{id}/contacts/remove", projectMembershipHandler.RemoveProjectContact)
 		mux.HandleFunc("PATCH /projects/{id}/contacts/{email}", projectMembershipHandler.UpdateProjectContactRoles)
 		mux.HandleFunc("DELETE /projects/{id}/contacts/{email}", projectMembershipHandler.DeactivateProjectContact)
 		mux.HandleFunc("POST /projects/{id}/contacts/{email}/resend-invitation", projectMembershipHandler.ResendProjectContactInvitation)

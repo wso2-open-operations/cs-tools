@@ -5727,6 +5727,51 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /projects/{id}/contacts/remove:
+    post:
+      summary: Remove a contact from a project, with the e-mail in the body.
+      description: >
+        The same deactivation as DELETE /projects/{id}/contacts/{contactId}, but the
+        e-mail address travels in the request body instead of the URL, so it stays out
+        of access logs. Same gating and authorization as that DELETE.
+      operationId: removeProjectContact
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CSM project id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoveProjectMembershipRequest'
+      responses:
+        '204':
+          description: The membership is deactivated.
+        '400':
+          description: Bad request — a malformed project id or e-mail address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The caller is not allowed to manage this project's contacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Project not found, or the contact is not a contact on this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /projects/{id}/contacts/validate:
     post:
       summary: Check an invitation without making it.
@@ -26766,6 +26811,15 @@ components:
             records like anyone else, but no Asgardeo identity and no
             invitation email. Only honoured when this request creates the
             Salesforce contact; an existing contact keeps its own flag.
+
+    RemoveProjectMembershipRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          description: The address of the contact to remove.
 
     ValidateProjectMembershipRequest:
       type: object

@@ -1309,6 +1309,13 @@ type UpdateProjectMembershipRolesRequest struct {
 	Roles []string `json:"roles"`
 }
 
+// RemoveProjectMembershipRequest is the body of POST /projects/{id}/contacts/remove,
+// the same deactivation as DELETE /projects/{id}/contacts/{email} with the
+// address in the body instead of the URL, so it stays out of access logs.
+type RemoveProjectMembershipRequest struct {
+	Email string `json:"email"`
+}
+
 // ProjectMembershipRow is an existing membership as read back by the write
 // path, keyed by (project, email). Roles are the raw Salesforce labels
 // reconstructed from the membership's project groups, so a role change can be
