@@ -31,6 +31,7 @@ type fakeAccessRepo struct {
 	users    []repository.AccessUser
 	projects []string
 	owner    bool
+	ownerErr error
 	// userLookups/projectCalls count calls, so tests can prove the internal
 	// path never touches the database at all.
 	userLookups  int
@@ -47,7 +48,7 @@ func (f *fakeAccessRepo) RegisteredProjectIDs(context.Context, string) ([]string
 }
 
 func (f *fakeAccessRepo) OwnsAccount(context.Context, string) (bool, error) {
-	return f.owner, nil
+	return f.owner, f.ownerErr
 }
 
 func idCtx(id auth.Identity) context.Context { return auth.WithIdentity(context.Background(), id) }
@@ -509,5 +510,19 @@ func TestAccessService_ResolveScope_ViewAllReadOnly(t *testing.T) {
 		if scope.Unrestricted != tt.wantAll || scope.ReadOnly != tt.wantReadOnly || !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
 			t.Errorf("%s: Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want %v %v %v", tt.name, scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs, tt.wantAll, tt.wantReadOnly, tt.wantProjects)
 		}
+	}
+}
+
+// TestAccessService_ResolveScope_OwnerLookupFailureNarrows pins that a failed
+// ownership read grants nothing: the caller keeps their contact projects.
+func TestAccessService_ResolveScope_OwnerLookupFailureNarrows(t *testing.T) {
+	id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ViewAllReadOnly: true}
+	repo := &fakeAccessRepo{users: []repository.AccessUser{userOf("INTERNAL", true)}, projects: []string{"p1"}, owner: true, ownerErr: errors.New("boom")}
+	scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(id))
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if scope.Unrestricted || scope.ReadOnly || !slices.Equal(scope.ProjectIDs, []string{"p1"}) {
+		t.Errorf("Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want contact projects only", scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs)
 	}
 }

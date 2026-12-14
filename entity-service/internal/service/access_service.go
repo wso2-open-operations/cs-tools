@@ -264,11 +264,10 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 		// account), so it cannot drift from a role. An owner sees every project
 		// and may change nothing; anyone else outside the staff groups is a
 		// customer on their contact projects, exactly as without the header.
-		owns, err := s.repo.OwnsAccount(ctx, email)
-		if err != nil {
-			return AccessScope{}, err
-		}
-		if owns {
+		// A failed ownership read grants nothing: fall through to the contact
+		// projects, so an outage only narrows what the caller sees.
+		owns, oerr := s.repo.OwnsAccount(ctx, email)
+		if oerr == nil && owns {
 			return AccessScope{Unrestricted: true, ReadOnly: true, HasInternalAccess: true, AuditActor: email}, nil
 		}
 		ids, err := s.repo.RegisteredProjectIDs(ctx, email)

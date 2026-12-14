@@ -120,7 +120,7 @@ contact row (its groups go with it) instead of marking it deactivated, because t
 no Salesforce record to sync; adding the person again makes a new row.
 
 **USR-216** Adding a member there writes the account and project contact rows, grants the
-internal role and sends the invitation email. Removing one deactivates the member. A project
+internal role and sends the invitation email. Removing one deletes the member (the project contact row and its groups). A project
 that has a Salesforce record is refused as "not an internal project". The member's email is
 sent in the request body, never in the URL.
 

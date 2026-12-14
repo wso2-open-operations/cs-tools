@@ -730,7 +730,7 @@ depends only on the `service.UserCache`/`service.UserCacheInvalidator`
 interfaces in `interfaces.go`. `rdb.Close()` runs from `closePublishers` at
 shutdown.
 
-Keys (all under `entity:v1:user:`; bump `v1` when a cached shape changes):
+Keys (all under `entity:v2:user:`; bump `v2` when a cached shape changes):
 
 | Key | Value |
 |---|---|
