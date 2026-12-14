@@ -45,6 +45,45 @@ func (f fixedContacts) ContactProjectIDs(context.Context) ([]string, error) { re
 
 func (fixedContacts) IsInternalNonStaff(context.Context) (bool, error) { return false, nil }
 
+func (fixedContacts) OwnsAccounts(context.Context) (bool, error) { return false, nil }
+
+// ownerContacts is a user outside the staff groups, optionally an account owner.
+type ownerContacts struct{ owns bool }
+
+func (ownerContacts) ContactProjectIDs(context.Context) ([]string, error) { return nil, nil }
+func (ownerContacts) IsInternalNonStaff(context.Context) (bool, error)    { return true, nil }
+func (o ownerContacts) OwnsAccounts(context.Context) (bool, error)        { return o.owns, nil }
+
+// TestGetMe_AccountOwnerIsReadOnly pins that an account owner outside the staff
+// groups may see every project and may change nothing, and that nobody else is
+// affected.
+func TestGetMe_AccountOwnerIsReadOnly(t *testing.T) {
+	read := func(p contactProjectsProvider) map[string]any {
+		h := NewUserHandler(internalUserClient{entity.UserTypeInternal}, noopSCIMUserClient{}, false).WithContactProjects(p)
+		req := getMeRequest()
+		req = req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{UserID: "u"}))
+		rec := httptest.NewRecorder()
+		h.GetMe(rec, req)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return body
+	}
+	owner := read(ownerContacts{owns: true})
+	if owner["isReadOnly"] != true || owner["canViewAllProjects"] != true {
+		t.Errorf("owner: isReadOnly=%v canViewAllProjects=%v, want true true", owner["isReadOnly"], owner["canViewAllProjects"])
+	}
+	other := read(ownerContacts{owns: false})
+	if other["isReadOnly"] != false || other["canViewAllProjects"] == true {
+		t.Errorf("non-owner: isReadOnly=%v canViewAllProjects=%v, want false and unset", other["isReadOnly"], other["canViewAllProjects"])
+	}
+	staff := read(fixedContacts{})
+	if staff["isReadOnly"] != false || staff["canViewAllProjects"] != true {
+		t.Errorf("staff: isReadOnly=%v canViewAllProjects=%v, want false true", staff["isReadOnly"], staff["canViewAllProjects"])
+	}
+}
+
 // TestGetMe_ContactProjectIDs pins that only an internal user is told which
 // projects they are a contact of.
 func TestGetMe_ContactProjectIDs(t *testing.T) {
@@ -78,3 +117,5 @@ func (failingContacts) ContactProjectIDs(context.Context) ([]string, error) {
 }
 
 func (failingContacts) IsInternalNonStaff(context.Context) (bool, error) { return false, nil }
+
+func (failingContacts) OwnsAccounts(context.Context) (bool, error) { return false, nil }

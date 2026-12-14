@@ -240,9 +240,12 @@ type RoleResolver interface {
 
 // cachedRoleEntry holds cached user roles alongside an expiration timestamp.
 type cachedRoleEntry struct {
-	roles     []CanonicalRole
-	userType  string
-	expiresAt time.Time
+	roles    []CanonicalRole
+	userType string
+	// ownsAccounts is GetMe's OwnsAccounts, cached with the roles so the
+	// read-only view costs no extra call.
+	ownsAccounts bool
+	expiresAt    time.Time
 }
 
 // CachedRoleResolver implements RoleResolver with an in-memory TTL cache.
@@ -322,8 +325,9 @@ func (r *CachedRoleResolver) resolve(ctx context.Context) (cachedRoleEntry, erro
 	}
 
 	entry = cachedRoleEntry{
-		roles:    NormalizeRoles(resp.Roles),
-		userType: resp.UserType,
+		roles:        NormalizeRoles(resp.Roles),
+		userType:     resp.UserType,
+		ownsAccounts: resp.OwnsAccounts,
 	}
 
 	// Sweeping the whole map under the write lock is O(n), but it runs only on
@@ -388,6 +392,17 @@ func (r *CachedRoleResolver) IsInternalNonStaff(ctx context.Context) (bool, erro
 		}
 	}
 	return true, nil
+}
+
+// OwnsAccounts reports whether the caller is an INTERNAL-type user who is named
+// in an owner column of an account. Such a user outside the staff groups sees
+// every project, read only.
+func (r *CachedRoleResolver) OwnsAccounts(ctx context.Context) (bool, error) {
+	entry, err := r.resolve(ctx)
+	if err != nil {
+		return false, err
+	}
+	return entry.userType == entity.UserTypeInternal && entry.ownsAccounts, nil
 }
 
 // ContactProjectIDs returns the ids of the projects the caller is a registered

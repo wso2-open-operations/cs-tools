@@ -6650,12 +6650,12 @@ components:
           type: string
         isReadOnly:
           type: boolean
-          deprecated: true
           description: >-
-            Always false. It used to be true for an internal user outside
-            AUTH_INTERNAL_WRITE_GROUPS; such a user is now a customer on the
-            projects they are a contact of, and entity-service decides what they
-            may do there. Kept so older clients keep working.
+            True only for an internal user outside AUTH_INTERNAL_WRITE_GROUPS who
+            owns an account (is the customer success manager, technical owner,
+            secondary technical owner, account manager or renewal account manager
+            of any account). They see every project and may change nothing; the
+            webapp hides its write actions. False for everyone else.
         contactProjectIds:
           type: array
           items:
@@ -6667,7 +6667,8 @@ components:
         canViewAllProjects:
           type: boolean
           description: >-
-            True for an internal user in the staff groups, who can see every
+            True for an internal user in the staff groups, and for an account
+            owner outside them (read only, see isReadOnly), who can see every
             project and so may switch between My projects and All projects.
 
     UserUpdateRequest:
