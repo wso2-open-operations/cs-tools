@@ -37,8 +37,19 @@ vi.mock("@context/current-user/CurrentUserContext", () => ({
 }));
 // useSearchRoles (for role display names) goes through this client; give
 // `post` a real resolved value so react-query doesn't warn about an
-// undefined query result.
-const backendPostMock = vi.fn().mockResolvedValue({ roles: [], total: 0, limit: 50, offset: 0 });
+// undefined query result. TeamMembersPage also resolves its URL segment
+// against the team registry (POST /teams/search) before it filters members,
+// so that path answers with a one-team registry whose key is `alpha`.
+const backendPostMock = vi.fn().mockImplementation(async (path: string) =>
+  path === "/teams/search"
+    ? {
+        teams: [{ id: "alpha", creGroupId: "22222222-2222-2222-2222-222222222222" }],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      }
+    : { roles: [], total: 0, limit: 50, offset: 0 },
+);
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class BackendApiError extends Error {
     status: number;
