@@ -56,9 +56,9 @@ one clears it. The identity provider is neither read nor
 written for the phone. A user whose record has no phone shows none until they set one.
 Tests: `TestGetMe`, `TestPatchMe`.
 
-## Internal accounts (POST /accounts, POST /accounts/{id}/projects, POST /projects/{id}/contacts, POST /projects/{id}/contacts/remove)
+## Internal accounts (POST /accounts, POST /accounts/{id}/projects, POST /projects/{id}/contacts, POST /projects/{id}/contacts/remove; the last two call entity-service's internal-contacts routes)
 
-Admin-only (`PermAdmin`) pass-throughs to entity-service, which validates and owns the rules (null `sf_id` and `isInternal` on the account, the Internal App Support type, allowed invitation domains). The body goes through unchanged, so nothing here duplicates those checks. The contacts route exists upstream only when `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is `"true"`; otherwise it is a 404. The contacts route is not limited to internal projects here: for a Salesforce-backed project entity-service takes its usual Salesforce invitation path, so a CSM admin can invite to a customer project through it. That is intended (the admin gate is the control). `POST /projects/{id}/contacts/remove` with `{"email"}` in the body (`RemoveProjectContact`; the address is kept out of the URL) is the same: it deactivates the contact upstream but it first checks the project's account is internal (`ProjectIsInternal`) and refuses a customer project with a 400, so nothing here reaches Salesforce.
+Admin-only (`PermAdmin`) pass-throughs to entity-service, which validates and owns the rules (null `sf_id` and `isInternal` on the account, the Internal App Support type, allowed invitation domains). The body goes through unchanged, so nothing here duplicates those checks. Adding a person calls entity-service `POST /projects/{id}/internal-contacts`, and `POST /projects/{id}/contacts/remove` with `{"email"}` in the body (`RemoveProjectContact`; the address is kept out of the URL) calls `.../internal-contacts/remove`. Those upstream routes need no feature flag, never reach Salesforce and answer 400 for a project that has a Salesforce record, so an admin cannot add to a customer project here. Remove also checks the project's account is internal first (`ProjectIsInternal`) and refuses a customer project with a 400.
 
 ## Creating a user (POST /users)
 
