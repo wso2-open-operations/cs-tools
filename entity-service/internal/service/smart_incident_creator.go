@@ -584,21 +584,16 @@ func (w *SmartIncidentCreator) complete(ctx context.Context, win domain.SmartWin
 }
 
 // analyse asks the AI service to group the window. A failure a retry can fix is retried (retry true) until the
-// window's last attempt; then, or at once for a permanent failure, the window falls back to one group of every
-// firing type, so the grouping is never lost. A failure because ctx was cancelled (a shutdown) is errSmartInterrupted:
-// neither retried nor a fallback.
+// window's last attempt; then, or at once for a permanent failure or a window too large to send, the analysis is
+// unavailable: no groups, analysis FALLBACK, so the window closes NO_GROUP and raises nothing. Every alert already has
+// the incident the processor raised for it, so that default flow covers the window; a guessed grouping would only add
+// an incident whose resolve cascades to unrelated ones. A failure because ctx was cancelled (a shutdown) is
+// errSmartInterrupted: neither retried nor closed.
 func (w *SmartIncidentCreator) analyse(ctx context.Context, win domain.SmartWindow, types, firing []*smartAlertType) ([]smartincident.Group, string, bool, error) {
-	fallback := func() ([]smartincident.Group, string, bool, error) {
-		ids := make([]string, len(firing))
-		for i, t := range firing {
-			ids[i] = t.first.ID
-		}
-		title := fmt.Sprintf("%s %s: %d alerts (analysis unavailable)", win.Service, win.Environment, len(firing))
-		return []smartincident.Group{{Title: title, AlertIDs: ids}}, domain.SmartAnalysisFallback, false, nil
-	}
 	if len(types) > smartIncidentMaxTypes {
-		slog.WarnContext(ctx, "smart incident: too many alert types for one analysis, falling back", "windowId", win.ID, "alertTypes", len(types))
-		return fallback()
+		slog.WarnContext(ctx, "smart incident: too many alert types for one analysis, left to the default incident flow",
+			"windowId", win.ID, "alertTypes", len(types), "firingTypes", len(firing))
+		return nil, domain.SmartAnalysisFallback, false, nil
 	}
 	req := smartincident.Request{Service: win.Service, Environment: win.Environment, WindowStart: win.OpenedOn, WindowEnd: win.ClosesOn}
 	for _, t := range types {
@@ -624,8 +619,9 @@ func (w *SmartIncidentCreator) analyse(ctx context.Context, win domain.SmartWind
 	if !permanent && win.Attempts < w.cfg.MaxAttempts {
 		return nil, "", true, err
 	}
-	slog.WarnContext(ctx, "smart incident: analysis unavailable, one smart incident for the window", "windowId", win.ID, "err", err)
-	return fallback()
+	slog.WarnContext(ctx, "smart incident: analysis unavailable, left to the default incident flow", "windowId", win.ID,
+		"attempt", win.Attempts, "permanent", permanent, "firingTypes", len(firing), "err", err)
+	return nil, domain.SmartAnalysisFallback, false, nil
 }
 
 // createIncident raises the smart incident, or finds the one an earlier attempt raised by its correlation tag. Its

@@ -209,3 +209,6 @@ failure class turns up during review that isn't on this list, add it here in the
       incident flush (an AI call of up to 120 s per window) shared one goroutine with a 4.5-minute assignment look-back.
 - [ ] A value another service returns is checked against what the table allows (a CHECK, a primary key, a column length)
       before it is stored: one duplicate rank or confidence of 150 from the model would fail the window's write on every retry.
+- [ ] When an optional analysis (an AI call) fails beside a flow that already covers its input, it records the failure and
+      raises nothing: the smart incident fallback raised one incident of every firing type on top of the alerts' own
+      incidents, and resolving it would have resolved unrelated ones.

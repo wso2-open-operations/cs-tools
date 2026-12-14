@@ -43,7 +43,8 @@ const (
 	SmartOutcomeFailed = "FAILED"
 )
 
-// Smart window analysis statuses.
+// Smart window analysis statuses. FALLBACK is an analysis that was unavailable (the AI service failed, refused, or
+// the window had too many alert types): the window raises no smart incident and is left to the default flow.
 const (
 	SmartAnalysisOK       = "OK"
 	SmartAnalysisFallback = "FALLBACK"
@@ -159,7 +160,8 @@ type IncidentSmartIncident struct {
 }
 
 // SmartIncidentDetail is a smart incident's analysis. Summary, Reasoning and the root cause descriptions are the
-// AI's words when AIGenerated; a fallback group (analysis unavailable) has none.
+// AI's words when AIGenerated; a leftover group, or a fallback group raised before an unavailable analysis stopped
+// raising one, has none.
 type SmartIncidentDetail struct {
 	Title          string                   `json:"title"`
 	Summary        string                   `json:"summary"`
