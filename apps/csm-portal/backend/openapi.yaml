@@ -31987,13 +31987,14 @@ components:
                 properties:
                   field:
                     type: string
-                    enum: [state, assignmentGroupId, serviceId]
+                    enum: [state, assignmentGroupId, serviceId, assignedUserId]
                     description: >-
                       `state` takes problem state values (NEW, ASSESS,
                       ROOT_CAUSE_ANALYSIS, FIX_IN_PROGRESS, RESOLVED, CLOSED);
                       `assignmentGroupId` takes group UUIDs; `serviceId` takes
                       service UUIDs and matches the problem's own service,
-                      else its primary incident's.
+                      else its primary incident's; `assignedUserId` takes
+                      assigned-engineer user UUIDs.
                   op:
                     type: string
                     enum: [in]
