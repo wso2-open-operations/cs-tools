@@ -22,20 +22,50 @@ export type ProjectsView = "mine" | "all";
 const STORAGE_KEY = "projects-view";
 const listeners = new Set<() => void>();
 
-/** The staff choice between "My projects" and "All projects"; "all" until they pick. */
-function readView(): ProjectsView {
+// Storage is best effort (it can be blocked or full). The pick is also kept in
+// memory so a failed write never loses it. Storage is read first, so a value
+// written by another page load of this tab still wins, except the value that was
+// already there when a write failed: that one is stale, and the pick in memory
+// is newer.
+let memoryView: ProjectsView | null = null;
+let staleStored: string | null | undefined; // undefined: the last write succeeded
+
+/** The staff choice between "My projects" and "All projects"; null until they pick. */
+function readView(): ProjectsView | null {
   try {
-    return sessionStorage.getItem(STORAGE_KEY) === "mine" ? "mine" : "all";
+    const stored = sessionStorage.getItem(STORAGE_KEY);
+    if (staleStored !== undefined && stored === staleStored) return memoryView;
+    return stored === "mine" || stored === "all" ? stored : memoryView;
   } catch {
-    return "all";
+    return memoryView;
   }
 }
 
 export function setProjectsView(view: ProjectsView): void {
+  memoryView = view;
   try {
     sessionStorage.setItem(STORAGE_KEY, view);
+    staleStored = undefined;
   } catch {
-    // storage unavailable: the choice then lasts only until reload
+    // Kept in memory above, so the choice lasts until reload. Remember what
+    // storage held, so that value does not override this pick.
+    try {
+      staleStored = sessionStorage.getItem(STORAGE_KEY);
+    } catch {
+      staleStored = null;
+    }
+  }
+  listeners.forEach((l) => l());
+}
+
+/** Forgets the pick, so the next read falls back to the default view. */
+export function clearProjectsView(): void {
+  memoryView = null;
+  staleStored = undefined;
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // nothing stored to remove
   }
   listeners.forEach((l) => l());
 }
@@ -48,12 +78,15 @@ function subscribe(listener: () => void): () => void {
 /**
  * The view staff have picked, and whether they get the choice at all. Only an
  * internal user in the staff groups can see every project, so only they do.
- * Everyone else always sees what the server allows and gets "all".
+ * Everyone else always sees what the server allows and gets "all". Until staff
+ * pick, they start on "mine" when they are a contact of any project, else on
+ * "all" so the list is not empty.
  */
 export function useProjectsView(): { view: ProjectsView; canChoose: boolean; scope: "mine" | undefined } {
   const { data } = useGetUserDetails();
-  const stored = useSyncExternalStore(subscribe, readView, () => "all" as ProjectsView);
+  const stored = useSyncExternalStore(subscribe, readView, () => null);
   const canChoose = data?.canViewAllProjects === true;
-  const view = canChoose ? stored : "all";
+  const fallback: ProjectsView = (data?.contactProjectIds?.length ?? 0) > 0 ? "mine" : "all";
+  const view = canChoose ? (stored ?? fallback) : "all";
   return { view, canChoose, scope: view === "mine" ? "mine" : undefined };
 }

@@ -16,7 +16,7 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { setProjectsView, useProjectsView } from "@features/project-hub/utils/projectsView";
+import { clearProjectsView, setProjectsView, useProjectsView } from "@features/project-hub/utils/projectsView";
 
 const userDetails = vi.hoisted(() => ({ data: undefined as unknown }));
 vi.mock("@features/settings/api/useGetUserDetails", () => ({
@@ -25,13 +25,54 @@ vi.mock("@features/settings/api/useGetUserDetails", () => ({
 
 describe("useProjectsView", () => {
   beforeEach(() => {
-    sessionStorage.clear();
-    setProjectsView("all");
+    clearProjectsView();
+  });
+
+  it("keeps the pick when session storage refuses the write", () => {
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    const { result } = renderHook(() => useProjectsView());
+    act(() => setProjectsView("all"));
+    expect(result.current).toMatchObject({ view: "all", scope: undefined });
+    spy.mockRestore();
+  });
+
+  it("does not let a stale stored pick override a newer one whose write failed", () => {
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
+    const { result } = renderHook(() => useProjectsView());
+    act(() => setProjectsView("mine"));
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    act(() => setProjectsView("all"));
+    expect(result.current).toMatchObject({ view: "all", scope: undefined });
+    spy.mockRestore();
+    // A value another page load of this tab writes afterwards still wins.
+    sessionStorage.setItem("projects-view", "mine");
+    act(() => setProjectsView("mine"));
+    expect(result.current).toMatchObject({ view: "mine", scope: "mine" });
+  });
+
+  it("starts staff who are a contact of a project on My projects", () => {
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
+    const { result } = renderHook(() => useProjectsView());
+    expect(result.current).toMatchObject({ canChoose: true, view: "mine", scope: "mine" });
+    act(() => setProjectsView("all"));
+    expect(result.current).toMatchObject({ view: "all", scope: undefined });
+  });
+
+  it("starts staff with no contact project on All projects, not an empty list", () => {
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: [] };
+    const { result } = renderHook(() => useProjectsView());
+    expect(result.current).toMatchObject({ view: "all", scope: undefined });
   });
 
   it("gives staff the choice and scopes the requests once they pick My projects", () => {
-    userDetails.data = { canViewAllProjects: true };
+    userDetails.data = { canViewAllProjects: true, contactProjectIds: ["p1"] };
     const { result } = renderHook(() => useProjectsView());
+    act(() => setProjectsView("all"));
     expect(result.current).toMatchObject({ canChoose: true, view: "all", scope: undefined });
     act(() => setProjectsView("mine"));
     expect(result.current).toMatchObject({ view: "mine", scope: "mine" });

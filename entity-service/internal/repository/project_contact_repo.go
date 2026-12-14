@@ -71,6 +71,21 @@ type ProjectContactRow struct {
 // on a staff account from ever appearing in a customer-facing contact list.
 const accountLevelRoleNames = `ARRAY['external','customer','partner','customer_admin','partner_admin']::text[]`
 
+// internalProjectHidesAdminRole drops the derived account-level admin roles from
+// a contact of an internal project (an internal account, and neither it nor the
+// project has a Salesforce id). customer_admin is granted to anyone who is an
+// admin on any one project, so on an internal project it made every member who
+// administers some other project look like an admin of this one. There the
+// admin shown is the project role only. Salesforce-linked projects are unchanged.
+const internalProjectHidesAdminRole = `
+		  AND NOT (r.name IN ('customer_admin', 'partner_admin') AND EXISTS (
+		      SELECT 1 FROM project ip
+		      JOIN account ia ON ia.id = ip.account_id
+		      WHERE ip.id = pc.project_id
+		        AND ia.is_internal
+		        AND NULLIF(BTRIM(ip.sf_id), '') IS NULL
+		        AND NULLIF(BTRIM(ia.sf_id), '') IS NULL))`
+
 // ProjectContactRepository defines the read operations for the
 // project_contact table and its associated group-role tables.
 type ProjectContactRepository interface {
@@ -115,7 +130,7 @@ const projectContactColumns = `
 		SELECT array_agg(r.name ORDER BY r.name)
 		FROM user_role ur
 		JOIN role r ON r.id = ur.role_id
-		WHERE ur.user_id = u.id AND r.name = ANY(` + accountLevelRoleNames + `)
+		WHERE ur.user_id = u.id AND r.name = ANY(` + accountLevelRoleNames + `)` + internalProjectHidesAdminRole + `
 	), ARRAY[]::text[])`
 
 const projectContactFromJoins = `

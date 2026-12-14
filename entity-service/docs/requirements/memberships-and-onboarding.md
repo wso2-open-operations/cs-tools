@@ -125,6 +125,10 @@ sent in the request body, never in the URL.
 **USR-217** The customer routes above are unchanged. Their own handling of internal projects
 stays for internal admins managing users in the Customer Portal.
 
+**USR-218** The contact list of an internal project shall show a person as an admin only when they
+hold the ADMIN project role there. The account-level admin role, which anyone who administers
+some other project holds, shall not be returned for an internal project's contacts.
+
 ## 6. Inviting someone
 
 **USR-220** The service shall invite a person to a project given their email, optional
