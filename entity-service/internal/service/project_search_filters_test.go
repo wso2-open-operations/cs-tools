@@ -36,7 +36,7 @@ func TestSearchProjects_ValidationMessagesNameTheValue(t *testing.T) {
 		{"closureStatus", domain.SearchProjectsRequest{ClosureStatus: "Closed"},
 			`closureStatus: "Closed" is not a valid closure state; use one of Open, Restricted, Suspended`},
 		{"sortBy", domain.SearchProjectsRequest{SortBy: "name"},
-			`sortBy: "name" is not a valid sort field; use one of endDate, goLivePlanDate, goLiveDate, onboardingExpiryDate, productionReadinessCompletionDate`},
+			`sortBy: "name" is not a valid sort field; use one of endDate, goLivePlanDate, goLiveDate, onboardingExpiryDate, productionReadinessCompletionDate, licenseDownloadedOn`},
 		{"closureStates", domain.SearchProjectsRequest{ClosureStates: []string{"Open", "closed"}},
 			`closureStates: "closed" is not a valid closure state; use one of Open, Restricted, Suspended`},
 		{"goLivePlanDateFrom malformed", domain.SearchProjectsRequest{GoLivePlanDateFrom: "2026/01/01"},

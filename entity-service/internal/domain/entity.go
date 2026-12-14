@@ -1844,7 +1844,8 @@ type SearchProjectsRequest struct {
 	EndDateTo string `json:"endDateTo"`
 	// SortBy is the field to sort results by: "endDate" on every data source;
 	// "goLivePlanDate", "goLiveDate", "onboardingExpiryDate" and
-	// "productionReadinessCompletionDate" on Postgres data sources only (nulls
+	// "productionReadinessCompletionDate" and "licenseDownloadedOn" (when the
+	// licence file was last generated) on Postgres data sources only (nulls
 	// last).
 	SortBy string `json:"sortBy"`
 	// SortOrder is the sort direction ("asc" or "desc").

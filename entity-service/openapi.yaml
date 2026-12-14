@@ -25806,7 +25806,7 @@ components:
           description: Only projects with this overall closure state.
         sortBy:
           type: string
-          enum: [endDate, goLivePlanDate, goLiveDate, onboardingExpiryDate, productionReadinessCompletionDate]
+          enum: [endDate, goLivePlanDate, goLiveDate, onboardingExpiryDate, productionReadinessCompletionDate, licenseDownloadedOn]
           description: >-
             Sort field. Projects with no value for it are last. Only endDate is
             supported on every data source; the others are Postgres only and a 400

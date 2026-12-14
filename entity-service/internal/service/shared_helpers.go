@@ -1620,7 +1620,7 @@ func projectDateRanges(req domain.SearchProjectsRequest) []projectDateRange {
 }
 
 // projectSortFieldNames lists validProjectSortFields for error messages.
-var projectSortFieldNames = []string{"endDate", "goLivePlanDate", "goLiveDate", "onboardingExpiryDate", "productionReadinessCompletionDate"}
+var projectSortFieldNames = []string{"endDate", "goLivePlanDate", "goLiveDate", "onboardingExpiryDate", "productionReadinessCompletionDate", "licenseDownloadedOn"}
 
 // publishCaseCreatedTimeout bounds publishCaseCreated's enrichment
 // (GetCaseByID) + publish, so a slow ServiceNow or Event Hub round trip
@@ -1836,6 +1836,7 @@ var validProjectSortFields = map[string]struct{}{
 	"goLiveDate":                        {},
 	"onboardingExpiryDate":              {},
 	"productionReadinessCompletionDate": {},
+	"licenseDownloadedOn":               {},
 }
 
 // validSortOrders is the set of accepted SortOrder values.
