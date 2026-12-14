@@ -174,6 +174,7 @@ type mockEntityCaseClient struct {
 	addCaseTagFn                func(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	removeCaseTagFn             func(ctx context.Context, caseID, tagID string) ([]byte, error)
 	searchTagsFn                func(ctx context.Context, body []byte) ([]byte, error)
+	getCatalogItemVariablesFn   func(ctx context.Context, catalogID, catalogItemID string) ([]byte, error)
 	getUserMeFn                 func(ctx context.Context) ([]byte, error)
 	createUserFn                func(ctx context.Context, body []byte) ([]byte, error)
 	createPendingVerificationFn func(ctx context.Context, body []byte) ([]byte, error)
@@ -395,6 +396,13 @@ func (m *mockEntityCaseClient) SearchTags(ctx context.Context, body []byte) ([]b
 		return m.searchTagsFn(ctx, body)
 	}
 	return []byte(`{"tags":[]}`), nil
+}
+
+func (m *mockEntityCaseClient) GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string) ([]byte, error) {
+	if m.getCatalogItemVariablesFn != nil {
+		return m.getCatalogItemVariablesFn(ctx, catalogID, catalogItemID)
+	}
+	return []byte(`{"variables":[]}`), nil
 }
 
 // ----- mock updates client -----
