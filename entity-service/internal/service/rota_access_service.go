@@ -95,6 +95,7 @@ type rotaAccessCaller struct {
 	csmAdmin       bool // a CSM admin or a portal admin
 	markerFamilies []string
 	markerTeams    []string // teams the caller leads
+	markedTeams    []string // teams the caller is a Rota Manager (marker) of
 }
 
 // whoIsAsking resolves the caller's rights. Internal first, so somebody
@@ -130,6 +131,11 @@ func (s *rotaAccessService) whoIsAsking(ctx context.Context) (rotaAccessCaller, 
 		return rotaAccessCaller{}, err
 	}
 	c.markerTeams = led
+	marked, err := s.schedule.RotaMarkerTeamsFor(ctx, id.UserEmail)
+	if err != nil {
+		return rotaAccessCaller{}, err
+	}
+	c.markedTeams = marked
 	return c, nil
 }
 
@@ -176,16 +182,23 @@ func (s *rotaAccessService) Get(ctx context.Context) (domain.RotaAccess, error) 
 		out.CanManage.MarkerTeams = []string{}
 	}
 	out.CanManage.MemberTeams = []string{}
-	for _, key := range c.markerTeams {
+	for _, key := range memberTeamCandidates(c) {
 		family, ok, err := s.repo.RosteredTeamFamily(ctx, key)
 		if err != nil {
 			return domain.RotaAccess{}, err
 		}
-		if ok && containsFold(memberLeadFamilies, family) && !containsFold(c.markerFamilies, family) {
+		if !ok || !containsFold(memberLeadFamilies, family) || containsFold(c.markerFamilies, family) {
+			continue
+		}
+		// A Product SME team's people are kept elsewhere; AddTeamMember refuses it.
+		if product, err := s.repo.IsSMEGitIssueTeam(ctx, key); err != nil {
+			return domain.RotaAccess{}, err
+		} else if !product {
 			out.CanManage.MemberTeams = append(out.CanManage.MemberTeams, key)
 		}
 	}
 	if !c.csmAdmin && len(c.markerFamilies) == 0 && len(c.markerTeams) == 0 {
+		// A Rota Manager only: their member teams (above) are all they get.
 		return out, nil
 	}
 	if out.RotaAdmins, err = s.repo.ListRotaAdmins(ctx); err != nil {
@@ -277,6 +290,13 @@ func (s *rotaAccessService) requireMarkerManager(ctx context.Context, teamKey st
 // 403's message, with the team key and the family to fill in. It returns the
 // caller.
 func (s *rotaAccessService) requireFamilyManager(ctx context.Context, teamKey, refusal string, leadFamilies []string) (rotaAccessCaller, error) {
+	return s.requireTeamManager(ctx, teamKey, refusal, leadFamilies, false)
+}
+
+// requireTeamManager is requireFamilyManager that, with markersToo, also lets
+// one of the team's Rota Managers (markers) through when the team's family is
+// one of leadFamilies: the gate for changing a team's members.
+func (s *rotaAccessService) requireTeamManager(ctx context.Context, teamKey, refusal string, leadFamilies []string, markersToo bool) (rotaAccessCaller, error) {
 	c, err := s.whoIsAsking(ctx)
 	if err != nil {
 		return c, err
@@ -288,7 +308,8 @@ func (s *rotaAccessService) requireFamilyManager(ctx context.Context, teamKey, r
 	if !ok {
 		return c, &apierror.NotFoundError{Msg: fmt.Sprintf("%s is not a team on the schedule", teamKey)}
 	}
-	leads := containsFold(leadFamilies, family) && containsFold(c.markerTeams, teamKey)
+	leads := containsFold(leadFamilies, family) &&
+		(containsFold(c.markerTeams, teamKey) || (markersToo && containsFold(c.markedTeams, teamKey)))
 	if !c.csmAdmin && !containsFold(c.markerFamilies, family) && !leads {
 		return c, &apierror.ForbiddenError{Msg: fmt.Sprintf(refusal, teamKey, family)}
 	}
@@ -351,7 +372,7 @@ func (s *rotaAccessService) AddTeamMember(ctx context.Context, teamKey, userID s
 	if err := requireGrantUserID(userID); err != nil {
 		return err
 	}
-	c, err := s.requireFamilyManager(ctx, teamKey, teamMemberRefusal, memberLeadFamilies)
+	c, err := s.requireTeamManager(ctx, teamKey, teamMemberRefusal, memberLeadFamilies, true)
 	if err != nil {
 		return err
 	}
@@ -378,7 +399,7 @@ func (s *rotaAccessService) RemoveTeamMember(ctx context.Context, teamKey, userI
 	if err := requireGrantUserID(userID); err != nil {
 		return err
 	}
-	c, err := s.requireFamilyManager(ctx, teamKey, teamMemberRefusal, memberLeadFamilies)
+	c, err := s.requireTeamManager(ctx, teamKey, teamMemberRefusal, memberLeadFamilies, true)
 	if err != nil {
 		return err
 	}
@@ -531,10 +552,22 @@ func (s *rotaAccessService) requireTeamMemberInternal(ctx context.Context, userI
 
 // teamMemberRefusal is the 403 for changing the members of a team the caller
 // does not manage.
-const teamMemberRefusal = "the members of %s are changed by a CSM admin, the %s rota admin or, for an SME team, its lead"
+const teamMemberRefusal = "the members of %s are changed by a CSM admin, the %s rota admin or, for an SME team, its lead or a rota manager of it"
 
-// memberLeadFamilies are the families whose team lead may add and remove the
-// members of their own team. A CRE or SRE lead may not: their rotas are run
+// memberTeamCandidates is every team the caller leads or is a Rota Manager of,
+// each once: the teams whose members they may change when it is an SME team.
+func memberTeamCandidates(c rotaAccessCaller) []string {
+	out := make([]string, 0, len(c.markerTeams)+len(c.markedTeams))
+	for _, k := range append(append([]string{}, c.markerTeams...), c.markedTeams...) {
+		if !containsFold(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// memberLeadFamilies are the families whose team lead, or a Rota Manager of
+// the team, may add and remove the members of their own team. A CRE or SRE lead may not: their rotas are run
 // by the family's rota admin.
 var memberLeadFamilies = []string{familySME}
 
