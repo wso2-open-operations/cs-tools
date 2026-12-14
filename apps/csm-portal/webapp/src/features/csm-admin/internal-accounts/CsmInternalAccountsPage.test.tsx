@@ -301,7 +301,7 @@ describe("internal accounts admin", () => {
       );
     });
 
-    it("keeps a role the Admin toggle does not manage when saving", async () => {
+    it("sends only Portal user and Admin, dropping any other role it held", async () => {
       projectContactsMock.mockReturnValue({
         data: [{ email: "lead@example.com", name: "Lead", registrationState: "REGISTERED", roles: ["PORTAL_USER", "SECURITY_CONTACT"] }],
         isLoading: false,
@@ -317,7 +317,7 @@ describe("internal accounts admin", () => {
       await waitFor(() =>
         expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/contacts/roles`, {
           email: "lead@example.com",
-          roles: ["Portal user", "Security Contact", "Admin"],
+          roles: ["Portal user", "Admin"],
         }),
       );
     });

@@ -126,14 +126,6 @@ function InviteDialog({
   );
 }
 
-/** The list shows a role as PORTAL_USER, SECURITY_CONTACT, ADMIN; a write takes "Portal user", "Security Contact", "Admin". */
-const ROLE_WRITE_LABELS: Record<string, string> = {
-  PORTAL_USER: "Portal user",
-  SECURITY_CONTACT: "Security Contact",
-  LEAD: "Lead",
-  ADMIN: "Admin",
-};
-
 function normalizeRole(role: string): string {
   return role.trim().toUpperCase().replace(/[\s-]+/g, "_");
 }
@@ -144,18 +136,12 @@ function holdsAdmin(roles: readonly string[] | undefined): boolean {
 }
 
 /**
- * The roles to send when Admin is switched on or off: everything the person
- * already holds that the toggle does not manage (Security Contact, Lead) is kept,
- * Portal user is always present and Admin follows the toggle.
+ * The roles to send: an internal project allows only Portal user and Admin (the
+ * entity service refuses any other), so Portal user is always sent and Admin
+ * follows the toggle.
  */
-function rolesToSave(held: readonly string[] | undefined, isAdmin: boolean): string[] {
-  const out = new Set<string>(["PORTAL_USER"]);
-  for (const role of held ?? []) {
-    const key = normalizeRole(role);
-    if (key !== "ADMIN" && key in ROLE_WRITE_LABELS) out.add(key);
-  }
-  if (isAdmin) out.add("ADMIN");
-  return [...out].map((key) => ROLE_WRITE_LABELS[key]);
+function rolesToSave(isAdmin: boolean): string[] {
+  return isAdmin ? ["Portal user", "Admin"] : ["Portal user"];
 }
 
 /** Edit a person's roles. Portal user is always held; the only choice is Admin. */
@@ -204,7 +190,7 @@ function EditDialog({
           disabled={isPending || isAdmin === initiallyAdmin}
           onClick={() =>
             mutate(
-              { email, roles: rolesToSave(heldRoles, isAdmin) },
+              { email, roles: rolesToSave(isAdmin) },
               { onSuccess: onClose },
             )
           }
