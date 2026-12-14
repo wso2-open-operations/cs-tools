@@ -187,7 +187,13 @@ func (s *rotaAccessService) Get(ctx context.Context) (domain.RotaAccess, error) 
 		if err != nil {
 			return domain.RotaAccess{}, err
 		}
-		if ok && containsFold(memberLeadFamilies, family) && !containsFold(c.markerFamilies, family) {
+		if !ok || !containsFold(memberLeadFamilies, family) || containsFold(c.markerFamilies, family) {
+			continue
+		}
+		// A Product SME team's people are kept elsewhere; AddTeamMember refuses it.
+		if product, err := s.repo.IsSMEGitIssueTeam(ctx, key); err != nil {
+			return domain.RotaAccess{}, err
+		} else if !product {
 			out.CanManage.MemberTeams = append(out.CanManage.MemberTeams, key)
 		}
 	}

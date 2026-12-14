@@ -446,6 +446,41 @@ describe("RotaAccessTab", () => {
       expect(screen.queryByRole("heading", { name: "Rota admins" })).toBeNull();
     });
 
+    it("lets a CRE rota admin who also marks an SME team reach that team's members", () => {
+      const teams: ScheduleTeam[] = [
+        { key: "lyra", name: "Lyra", family: "CRE", sortOrder: 1, members: [member(ANA, "Ana")] },
+        { key: "nova", name: "Nova", family: "SME", sortOrder: 2, members: [member(BEN, "Ben")] },
+      ];
+      smeGit.data = { teams: [], canEdit: false };
+      access.data = {
+        canManage: { rotaAdmins: false, markerFamilies: ["CRE"], markerTeams: [], memberFamilies: ["CRE"], memberTeams: ["nova"] },
+        rotaAdmins: [],
+        markers: [],
+      };
+      render(<RotaAccessTab teams={teams} />);
+      expect(screen.getByRole("list", { name: "Lyra members" })).toBeInTheDocument();
+      const members = screen.getByRole("heading", { name: "Team members" }).closest("section") as HTMLElement;
+      fireEvent.click(within(members).getByRole("tab", { name: "SME" }));
+      expect(screen.getByRole("list", { name: "Nova members" })).toBeInTheDocument();
+    });
+
+    it("keeps a CRE admin's member controls while the SME teams fail to load", () => {
+      const teams: ScheduleTeam[] = [
+        { key: "lyra", name: "Lyra", family: "CRE", sortOrder: 1, members: [member(ANA, "Ana")] },
+        { key: "nova", name: "Nova", family: "SME", sortOrder: 2, members: [member(BEN, "Ben")] },
+      ];
+      smeGit.data = undefined;
+      smeGit.isError = true;
+      access.data = {
+        canManage: { rotaAdmins: false, markerFamilies: ["CRE"], markerTeams: [], memberFamilies: ["CRE"], memberTeams: ["nova"] },
+        rotaAdmins: [],
+        markers: [],
+      };
+      render(<RotaAccessTab teams={teams} />);
+      expect(screen.getByRole("list", { name: "Lyra members" })).toBeInTheDocument();
+      expect(screen.queryByText("The SME teams could not be loaded.")).toBeNull();
+    });
+
     it("offers a CRE team's lead no member changes", () => {
       access.data = {
         canManage: { rotaAdmins: false, markerFamilies: [], markerTeams: ["lyra"], memberFamilies: [], memberTeams: [] },

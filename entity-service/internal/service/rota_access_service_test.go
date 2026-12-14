@@ -39,6 +39,7 @@ type fakeRotaAccessRepo struct {
 	internal     bool
 	portalAdmin  bool              // the caller holds the global admin role
 	teamFamily   map[string]string // rostered team -> family
+	productTeams map[string]bool   // Product SME (Git issue) teams
 	listedFamily []string
 	listedTeams  []string
 	listed       bool
@@ -132,6 +133,10 @@ func (f *fakeRotaAccessRepo) UserIsInternal(context.Context, string) (bool, erro
 func (f *fakeRotaAccessRepo) RosteredTeamFamily(_ context.Context, team string) (string, bool, error) {
 	fam, ok := f.teamFamily[team]
 	return fam, ok, nil
+}
+
+func (f *fakeRotaAccessRepo) IsSMEGitIssueTeam(_ context.Context, team string) (bool, error) {
+	return f.productTeams[team], nil
 }
 
 // rotaAdminOf is a schedule repository whose caller runs the given families.

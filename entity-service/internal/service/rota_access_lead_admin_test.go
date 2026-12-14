@@ -178,6 +178,23 @@ func TestRotaAccess_NobodyStillGetsAnEmptyTab(t *testing.T) {
 // A Rota Manager (marker) of an SME team, who leads nothing and runs no family,
 // gets that team's members to change and nothing else: not another SME team,
 // not a CRE or SRE team they also mark, no marker grants and no rota admin.
+func TestRotaAccess_ProductSMEMarkerIsNotOfferedMemberEditing(t *testing.T) {
+	repo := &fakeRotaAccessRepo{
+		internal:     true,
+		teamFamily:   map[string]string{"nova": "SME", "sme-iam": "SME"},
+		productTeams: map[string]bool{"sme-iam": true},
+	}
+	svc, sched := newRotaAccess(repo)
+	sched.marked = []string{"nova", "sme-iam"}
+	got, err := svc.Get(callerWithRoles("m@example.com", "cs_engineer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.CanManage.MemberTeams, []string{"nova"}) {
+		t.Fatalf("memberTeams = %v, want only the Cloud SME team", got.CanManage.MemberTeams)
+	}
+}
+
 func TestRotaAccess_SMERotaManagerChangesTheirOwnTeamsMembers(t *testing.T) {
 	repo := &fakeRotaAccessRepo{
 		internal:   true,
