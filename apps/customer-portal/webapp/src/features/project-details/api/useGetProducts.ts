@@ -23,7 +23,10 @@ import { PRODUCT_CLASS } from "@features/project-details/constants/productConsta
 import type { ProductsResponse } from "@features/project-details/types/products";
 
 /**
- * Fetches products list (GET /products).
+ * Fetches the products list (POST /products/search).
+ *
+ * The server filters to customer-visible products before paginating, so
+ * every page is full until the last and totalRecords is the filtered total.
  *
  * @param {object} params - offset and limit.
  * @returns {UseQueryResult<ProductsResponse, Error>} The query result.
@@ -48,13 +51,13 @@ export function useGetProducts(params?: {
           throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
         }
 
-        const searchParams = new URLSearchParams();
-        searchParams.set("class", PRODUCT_CLASS.PRODUCT_MODEL);
-        searchParams.set("offset", String(offset));
-        searchParams.set("limit", String(limit));
-        const requestUrl = `${baseUrl}/products?${searchParams.toString()}`;
+        const requestUrl = `${baseUrl}/products/search`;
         const response = await authFetch(requestUrl, {
-          method: "GET",
+          method: "POST",
+          body: JSON.stringify({
+            pagination: { offset, limit },
+            class: PRODUCT_CLASS.PRODUCT_MODEL,
+          }),
         });
 
         logger.debug(`[useGetProducts] Response status: ${response.status}`);

@@ -1,0 +1,367 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/dto"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/entity"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/middleware"
+)
+
+// fakeProductEntity serves a fixed catalogue with entity-service's own paging
+// (offset/limit, total, hasMore, searchQuery name match) and records calls.
+type fakeProductEntity struct {
+	catalogue []entity.ProductView
+	maxLimit  int
+	calls     []entity.SearchProductsRequest
+}
+
+func (f *fakeProductEntity) SearchProducts(_ context.Context, req entity.SearchProductsRequest) (entity.SearchProductsResponse, error) {
+	f.calls = append(f.calls, req)
+	var matched []entity.ProductView
+	for _, p := range f.catalogue {
+		if req.SearchQuery == "" || strings.Contains(strings.ToLower(p.Name), strings.ToLower(req.SearchQuery)) {
+			matched = append(matched, p)
+		}
+	}
+	limit := req.Pagination.Limit
+	if f.maxLimit > 0 && limit > f.maxLimit {
+		limit = f.maxLimit
+	}
+	start := req.Pagination.Offset
+	if start > len(matched) {
+		start = len(matched)
+	}
+	end := start + limit
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return entity.SearchProductsResponse{
+		Products: matched[start:end],
+		Total:    len(matched),
+		Limit:    limit,
+		Offset:   start,
+		HasMore:  end < len(matched),
+	}, nil
+}
+
+func (f *fakeProductEntity) SearchProductVersions(_ context.Context, _ string, _ entity.SearchProductVersionsRequest) (entity.SearchProductVersionsResponse, error) {
+	return entity.SearchProductVersionsResponse{}, nil
+}
+
+func prodView(id, name, class string) entity.ProductView {
+	return entity.ProductView{ID: id, Name: name, Class: &class}
+}
+
+// mixedCatalogue interleaves internal_app rows among software/service rows:
+// 3 of every 4 products are customer-visible, internal_app is every 4th.
+func mixedCatalogue(n int) []entity.ProductView {
+	out := make([]entity.ProductView, 0, n)
+	for i := 0; i < n; i++ {
+		switch i % 4 {
+		case 0, 2:
+			out = append(out, prodView(fmt.Sprintf("p%03d", i), fmt.Sprintf("Product %03d", i), "software"))
+		case 1:
+			out = append(out, prodView(fmt.Sprintf("p%03d", i), fmt.Sprintf("Product %03d", i), "service"))
+		default:
+			out = append(out, prodView(fmt.Sprintf("p%03d", i), fmt.Sprintf("Secret Tool %03d", i), "internal_app"))
+		}
+	}
+	return out
+}
+
+func doProducts(t *testing.T, h http.HandlerFunc, method, target, body string, authed bool) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if authed {
+		req = req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{UserID: "00000000-0000-0000-0000-000000000000"}))
+	}
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	return rec
+}
+
+func decodeProducts(t *testing.T, rec *httptest.ResponseRecorder) dto.SearchProductsResponse {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var out dto.SearchProductsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return out
+}
+
+func assertNoInternalApp(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	b := strings.ToLower(rec.Body.String())
+	if strings.Contains(b, "internal_app") || strings.Contains(b, "secret tool") {
+		t.Fatalf("internal_app product leaked: %s", rec.Body.String())
+	}
+}
+
+// Raw JSON keys of the compatibility response shape.
+func TestProducts_ResponseShapeUnchanged(t *testing.T) {
+	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(8)})
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"GET":  doProducts(t, h.GetProducts, "GET", "/products?class=product_model", "", true),
+		"POST": doProducts(t, h.SearchProducts, "POST", "/products/search", `{"pagination":{"offset":0,"limit":10},"class":"product_model"}`, true),
+	} {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, k := range []string{"products", "totalRecords", "limit", "offset", "hasMore"} {
+			if _, ok := raw[k]; !ok {
+				t.Errorf("%s: response is missing %q", name, k)
+			}
+		}
+		if len(raw) != 5 {
+			t.Errorf("%s: response has %d keys, want 5", name, len(raw))
+		}
+	}
+}
+
+func TestGetProducts_ClassFiltersBeforePagination(t *testing.T) {
+	f := &fakeProductEntity{catalogue: mixedCatalogue(80)} // 60 visible
+	h := NewProductHandler(f)
+
+	// Walk every page the way the dropdown does: each full page must be
+	// full (10), only the last may be short, and nothing is lost.
+	seen := map[string]bool{}
+	for offset := 0; ; offset += 10 {
+		rec := doProducts(t, h.GetProducts, "GET", fmt.Sprintf("/products?class=product_model&offset=%d&limit=10", offset), "", true)
+		assertNoInternalApp(t, rec)
+		got := decodeProducts(t, rec)
+		if got.TotalRecords != 60 {
+			t.Fatalf("totalRecords = %d, want 60 (filtered)", got.TotalRecords)
+		}
+		if got.Offset != offset || got.Limit != 10 {
+			t.Fatalf("offset/limit = %d/%d", got.Offset, got.Limit)
+		}
+		for _, p := range got.Products {
+			seen[p.ID] = true
+		}
+		if offset+10 < 60 && (len(got.Products) != 10 || !got.HasMore) {
+			t.Fatalf("offset %d: len=%d hasMore=%v, want a full page with hasMore", offset, len(got.Products), got.HasMore)
+		}
+		if !got.HasMore {
+			break
+		}
+	}
+	if len(seen) != 60 {
+		t.Fatalf("saw %d distinct products, want 60", len(seen))
+	}
+}
+
+func TestGetProducts_NoClassStillExcludesInternalApp(t *testing.T) {
+	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(8)})
+	rec := doProducts(t, h.GetProducts, "GET", "/products", "", true)
+	assertNoInternalApp(t, rec)
+	if got := decodeProducts(t, rec); len(got.Products) != 6 || got.TotalRecords != 6 {
+		t.Fatalf("got %d products / total %d, want 6 / 6", len(got.Products), got.TotalRecords)
+	}
+}
+
+func TestGetProducts_TamperedQuery(t *testing.T) {
+	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(40)})
+	for _, class := range []string{"internal_app", "INTERNAL_APP", "Internal%20App", "%20internal_app%20", "nonsense", "software%2Cinternal_app"} {
+		rec := doProducts(t, h.GetProducts, "GET", "/products?class="+class, "", true)
+		assertNoInternalApp(t, rec)
+		if got := decodeProducts(t, rec); len(got.Products) != 0 {
+			t.Errorf("class=%s: got %d products, want 0", class, len(got.Products))
+		}
+	}
+	for _, q := range []string{"offset=-1", "limit=0", "limit=-5", "offset=abc", "limit=99999999999999999999"} {
+		if rec := doProducts(t, h.GetProducts, "GET", "/products?"+q, "", true); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", q, rec.Code)
+		}
+	}
+	// An oversized limit is capped, not honoured.
+	if got := decodeProducts(t, doProducts(t, h.GetProducts, "GET", "/products?limit=100000", "", true)); got.Limit != 100 {
+		t.Errorf("limit = %d, want capped to 100", got.Limit)
+	}
+	if rec := doProducts(t, h.GetProducts, "GET", "/products", "", false); rec.Code != http.StatusUnauthorized {
+		t.Errorf("unauthenticated status = %d", rec.Code)
+	}
+}
+
+func TestSearchProducts_FilteredPaginationBoundaries(t *testing.T) {
+	// 80 products, 60 visible, upstream page size forced small to prove the loop.
+	cases := []struct {
+		offset, limit, wantLen int
+		wantMore               bool
+	}{
+		{0, 10, 10, true},
+		{50, 10, 10, false},                  // exact last page
+		{55, 10, 5, false},                   // short last page
+		{60, 10, 0, false},                   // offset at the end
+		{500, 10, 0, false},                  // far past the end
+		{9223372036854775807, 100, 0, false}, // max int64 offset must not overflow
+	}
+	for _, c := range cases {
+		body := fmt.Sprintf(`{"pagination":{"offset":%d,"limit":%d},"class":"product_model"}`, c.offset, c.limit)
+		rec := doProducts(t, NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(80), maxLimit: 25}).SearchProducts, "POST", "/products/search", body, true)
+		assertNoInternalApp(t, rec)
+		got := decodeProducts(t, rec)
+		if len(got.Products) != c.wantLen || got.HasMore != c.wantMore || got.TotalRecords != 60 {
+			t.Errorf("offset=%d limit=%d: len=%d more=%v total=%d", c.offset, c.limit, len(got.Products), got.HasMore, got.TotalRecords)
+		}
+	}
+}
+
+func TestSearchProducts_CatalogueLargerThanUpstreamMax(t *testing.T) {
+	f := &fakeProductEntity{catalogue: mixedCatalogue(1200), maxLimit: 500}
+	h := NewProductHandler(f)
+	rec := doProducts(t, h.SearchProducts, "POST", "/products/search", `{"pagination":{"offset":890,"limit":10},"class":"product_model"}`, true)
+	assertNoInternalApp(t, rec)
+	got := decodeProducts(t, rec)
+	if got.TotalRecords != 900 || len(got.Products) != 10 || got.HasMore {
+		t.Fatalf("total=%d len=%d more=%v, want 900/10/false", got.TotalRecords, len(got.Products), got.HasMore)
+	}
+	if len(f.calls) != 3 {
+		t.Errorf("upstream calls = %d, want 3 pages for 1200 products", len(f.calls))
+	}
+}
+
+func TestSearchProducts_ClassVariantsAllYieldVisibleSet(t *testing.T) {
+	for _, body := range []string{
+		`{}`,
+		`{"class":""}`,
+		`{"class":"product_model"}`,
+		`{"class":"Product Model"}`,
+		`{"class":" PRODUCT_MODEL "}`,
+		`{"pagination":{"offset":0,"limit":100}}`,
+	} {
+		h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(40)})
+		rec := doProducts(t, h.SearchProducts, "POST", "/products/search", body, true)
+		assertNoInternalApp(t, rec)
+		if got := decodeProducts(t, rec); got.TotalRecords != 30 {
+			t.Errorf("%s: total = %d, want 30", body, got.TotalRecords)
+		}
+	}
+	// software/service narrow, never widen.
+	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(40)})
+	if got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{"class":"service"}`, true)); got.TotalRecords != 10 {
+		t.Errorf("service total = %d, want 10", got.TotalRecords)
+	}
+}
+
+func TestSearchProducts_DefaultsWhenPaginationAbsent(t *testing.T) {
+	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(40)})
+	got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true))
+	if got.Limit != 10 || got.Offset != 0 || len(got.Products) != 10 || !got.HasMore {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestSearchProducts_TamperedBodies(t *testing.T) {
+	f := &fakeProductEntity{catalogue: mixedCatalogue(40)}
+	h := NewProductHandler(f)
+
+	// class variants that must never widen the result: all rejected with 400.
+	for _, class := range []string{"internal_app", "INTERNAL_APP", "Internal App", " internal_app ", "internal-app", "nonsense", "software,internal_app", "*", "all"} {
+		body, _ := json.Marshal(map[string]any{"class": class})
+		rec := doProducts(t, h.SearchProducts, "POST", "/products/search", string(body), true)
+		assertNoInternalApp(t, rec)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("class %q: status = %d, want 400", class, rec.Code)
+		}
+	}
+
+	// searchQuery matching an internal_app name only finds nothing.
+	for _, q := range []string{"Secret Tool", "secret", "SECRET TOOL 003"} {
+		body, _ := json.Marshal(map[string]any{"searchQuery": q})
+		rec := doProducts(t, h.SearchProducts, "POST", "/products/search", string(body), true)
+		assertNoInternalApp(t, rec)
+		if got := decodeProducts(t, rec); len(got.Products) != 0 || got.TotalRecords != 0 {
+			t.Errorf("searchQuery %q: %+v", q, got)
+		}
+	}
+	// ...and a query matching both kinds returns only the visible ones.
+	rec := doProducts(t, h.SearchProducts, "POST", "/products/search", `{"searchQuery":"003"}`, true)
+	assertNoInternalApp(t, rec)
+
+	bad := map[string]string{
+		"negative offset":    `{"pagination":{"offset":-1,"limit":10}}`,
+		"negative limit":     `{"pagination":{"offset":0,"limit":-1}}`,
+		"limit over cap":     `{"pagination":{"offset":0,"limit":101}}`,
+		"huge limit":         `{"pagination":{"offset":0,"limit":99999999999999999999}}`,
+		"huge offset":        `{"pagination":{"offset":99999999999999999999,"limit":10}}`,
+		"float limit":        `{"pagination":{"offset":0,"limit":1.5}}`,
+		"string limit":       `{"pagination":{"offset":0,"limit":"10"}}`,
+		"class number":       `{"class":5}`,
+		"class array":        `{"class":["software"]}`,
+		"class null object":  `{"class":{"a":1}}`,
+		"searchQuery number": `{"searchQuery":5}`,
+		"pagination string":  `{"pagination":"x"}`,
+		"extra field":        `{"class":"software","includeInternal":true}`,
+		"extra pagination":   `{"pagination":{"offset":0,"limit":10,"all":true}}`,
+		"not an object":      `[]`,
+		"trailing document":  `{} {}`,
+		"not json":           `nope`,
+		"long searchQuery":   `{"searchQuery":"` + strings.Repeat("a", 201) + `"}`,
+	}
+	for name, body := range bad {
+		rec := doProducts(t, h.SearchProducts, "POST", "/products/search", body, true)
+		assertNoInternalApp(t, rec)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", name, rec.Code)
+		}
+	}
+
+	// Oversized body is refused outright.
+	rec = doProducts(t, h.SearchProducts, "POST", "/products/search", `{"searchQuery":"`+strings.Repeat("a", maxRequestBodyBytes+1)+`"}`, true)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized body: status = %d, want 413", rec.Code)
+	}
+
+	if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, false); rec.Code != http.StatusUnauthorized {
+		t.Errorf("unauthenticated status = %d", rec.Code)
+	}
+}
+
+func TestSearchProducts_NilAndUnknownClassUpstreamRowsExcluded(t *testing.T) {
+	cat := mixedCatalogue(4)
+	cat = append(cat, entity.ProductView{ID: "nil", Name: "No Class"}, prodView("odd", "Odd", "mystery"))
+	h := NewProductHandler(&fakeProductEntity{catalogue: cat})
+	got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true))
+	if got.TotalRecords != 3 {
+		t.Fatalf("total = %d, want 3 (software, service, software)", got.TotalRecords)
+	}
+}
+
+func TestProductRoutesDoNotConflictOnServeMux(t *testing.T) {
+	mux := http.NewServeMux()
+	h := NewProductHandler(&fakeProductEntity{})
+	ok := func(http.ResponseWriter, *http.Request) {}
+	mux.HandleFunc("GET /products", h.GetProducts)
+	mux.HandleFunc("POST /products/search", h.SearchProducts)
+	mux.HandleFunc("POST /products/{id}/versions/search", h.SearchProductVersions)
+	mux.HandleFunc("POST /products/vulnerabilities/search", ok)
+	mux.HandleFunc("GET /products/vulnerabilities/{id}", ok)
+	mux.HandleFunc("GET /products/vulnerabilities/meta", ok)
+}

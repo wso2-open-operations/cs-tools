@@ -63,25 +63,6 @@ func MapSearchProducts(r entity.SearchProductsResponse) SearchProductsResponse {
 	}
 }
 
-// GetProductsRequest is the portal's translated request for GET /products —
-// built from the class/offset/limit query params by the handler.
-// entity-service's SearchProductsRequest has no class filter parameter at
-// all (unlike the old Ballerina backend's target service, which accepted
-// filters.class server-side), so Class can't be forwarded upstream — see
-// FilterProductsByClass, which applies it after the fact instead of
-// silently dropping it.
-type GetProductsRequest struct {
-	Pagination entity.Pagination
-	Class      string
-}
-
-// BuildEntitySearchProductsRequestFromQuery translates GET /products' query
-// params into entity-service's POST /products/search request shape. Class
-// is intentionally not forwarded — entity-service has nowhere to put it.
-func BuildEntitySearchProductsRequestFromQuery(req GetProductsRequest) entity.SearchProductsRequest {
-	return entity.SearchProductsRequest{Pagination: req.Pagination}
-}
-
 // normalizeProductClass folds a product class value into one comparable
 // form: trimmed, lowercased, with spaces rewritten as underscores.
 //
@@ -146,20 +127,105 @@ func FilterProductsByClass(r SearchProductsResponse, want string) SearchProducts
 	normalizedWant := normalizeProductClass(want)
 	filtered := make([]ProductSummary, 0, len(r.Products))
 	for _, p := range r.Products {
-		if p.Class == nil {
-			continue
-		}
-		normalizedClass := normalizeProductClass(*p.Class)
-		if normalizedClass == normalizedWant {
-			filtered = append(filtered, p)
-			continue
-		}
-		if normalizedWant == "product_model" && postgresProductClasses[normalizedClass] {
+		if productClassMatches(p.Class, normalizedWant) {
 			filtered = append(filtered, p)
 		}
 	}
 	r.Products = filtered
 	return r
+}
+
+// productClassMatches is FilterProductsByClass' per-item rule: a nil class
+// never matches; otherwise the normalized class equals normalizedWant, or
+// normalizedWant is "product_model" and the class is a Postgres class.
+func productClassMatches(class *string, normalizedWant string) bool {
+	if class == nil {
+		return false
+	}
+	normalizedClass := normalizeProductClass(*class)
+	if normalizedClass == normalizedWant {
+		return true
+	}
+	return normalizedWant == "product_model" && postgresProductClasses[normalizedClass]
+}
+
+// customerVisibleProductClasses is the closed set of product classes a
+// customer may ever see or pick: the Postgres "software"/"service" classes
+// plus "product_model" (the portal's own enum, also the display label
+// some data sources use for the same row granularity). Anything else, in particular
+// "internal_app" (internal applications, which carry no versions), is
+// excluded server-side no matter what the client asks for.
+var customerVisibleProductClasses = map[string]bool{
+	"product_model": true,
+	"software":      true,
+	"service":       true,
+}
+
+// IsCustomerVisibleProductClass reports whether a product with this class
+// may be shown to a customer. A nil class is not visible.
+func IsCustomerVisibleProductClass(class *string) bool {
+	return class != nil && customerVisibleProductClasses[normalizeProductClass(*class)]
+}
+
+// ValidateRequestedProductClass checks a client-supplied class hint. It
+// accepts "" (no hint) or any spelling of a customer-visible class and
+// rejects everything else, including "internal_app", so a tampered value can
+// never widen the result.
+func ValidateRequestedProductClass(want string) bool {
+	n := normalizeProductClass(want)
+	return n == "" || customerVisibleProductClasses[n]
+}
+
+// FilterCustomerVisibleProducts keeps only customer-visible products and, when
+// want is non-empty, only those matching the requested class (same matching
+// rule as FilterProductsByClass, so "product_model" covers every Postgres
+// class). The visibility check always applies; want only narrows it. Callers
+// must run this on the complete upstream result, before pagination.
+func FilterCustomerVisibleProducts(items []ProductSummary, want string) []ProductSummary {
+	normalizedWant := normalizeProductClass(want)
+	out := make([]ProductSummary, 0, len(items))
+	for _, p := range items {
+		if !IsCustomerVisibleProductClass(p.Class) {
+			continue
+		}
+		if normalizedWant != "" && !productClassMatches(p.Class, normalizedWant) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// PageProducts slices a complete, already-filtered list into one page and
+// builds the response envelope: TotalRecords and HasMore describe the filtered
+// list, not the upstream catalogue.
+func PageProducts(items []ProductSummary, offset, limit int) SearchProductsResponse {
+	total := len(items)
+	start := offset
+	if start > total {
+		start = total
+	}
+	end := start + limit
+	if end > total || end < start {
+		end = total
+	}
+	page := make([]ProductSummary, end-start)
+	copy(page, items[start:end])
+	return SearchProductsResponse{
+		Products:     page,
+		TotalRecords: total,
+		Limit:        limit,
+		Offset:       offset,
+		HasMore:      end < total,
+	}
+}
+
+// SearchProductsRequestBody is the portal's request for POST /products/search.
+// Class is an optional hint that can only narrow the customer-visible set.
+type SearchProductsRequestBody struct {
+	Pagination  *entity.Pagination `json:"pagination"`
+	SearchQuery string             `json:"searchQuery"`
+	Class       string             `json:"class"`
 }
 
 // ProductVersionSummary is one item of the portal's response for

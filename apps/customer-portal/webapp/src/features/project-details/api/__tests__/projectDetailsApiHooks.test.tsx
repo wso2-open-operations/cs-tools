@@ -71,10 +71,14 @@ describe("project-details API hooks", () => {
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(mockAuthFetch).toHaveBeenCalledWith(
-      expect.stringContaining("/products?"),
-      expect.any(Object),
-    );
+    expect(mockAuthFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockAuthFetch.mock.calls[0];
+    expect(url).toBe("https://api.test/products/search");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({
+      pagination: { offset: 0, limit: 10 },
+      class: "product_model",
+    });
   });
 
   it("useGetProjectUsageStats fetches usage stats", async () => {
