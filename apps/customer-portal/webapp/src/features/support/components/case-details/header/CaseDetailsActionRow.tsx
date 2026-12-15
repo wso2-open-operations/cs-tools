@@ -41,7 +41,10 @@ import {
   type CaseStatusPaletteIntent,
 } from "@features/support/constants/supportConstants";
 import useGetProjectFilters from "@api/useGetProjectFilters";
-import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
+import {
+  hasCustomerPermission,
+  useCustomerPermissions,
+} from "@hooks/useCustomerPermissions";
 import { usePatchCase } from "@features/support/api/usePatchCase";
 import { usePostComment } from "@features/support/api/usePostComment";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
@@ -121,6 +124,7 @@ export default function CaseDetailsActionRow({
     isInternalUser,
     isReadOnly,
     isContactOfProject,
+    roles,
     canCreateCase,
     canUpdateCase,
   } = useCustomerPermissions();
@@ -130,7 +134,9 @@ export default function CaseDetailsActionRow({
 
   const patchCase = usePatchCase(projectId, caseId);
   const postComment = usePostComment();
-  const [pendingActionLabel, setPendingActionLabel] = useState<string | null>(null);
+  const [pendingActionLabel, setPendingActionLabel] = useState<string | null>(
+    null,
+  );
   const [confirmAction, setConfirmAction] = useState<{
     label: string;
     stateKey: number;
@@ -141,18 +147,34 @@ export default function CaseDetailsActionRow({
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [isRejectSubmitting, setIsRejectSubmitting] = useState(false);
 
-  const resolvedEscalationLevelId = escalationLevelId != null ? String(escalationLevelId) : null;
-  const escalationLevelInfo = resolvedEscalationLevelId != null ? ESCALATION_NEXT_LEVEL[resolvedEscalationLevelId ?? "0"] : null;
-  const needsLead = resolvedEscalationLevelId != null && ESCALATION_LEAD_REQUIRED_FROM_LEVEL.has(resolvedEscalationLevelId);
+  const resolvedEscalationLevelId =
+    escalationLevelId != null ? String(escalationLevelId) : null;
+  const escalationLevelInfo =
+    resolvedEscalationLevelId != null
+      ? ESCALATION_NEXT_LEVEL[resolvedEscalationLevelId ?? "0"]
+      : null;
+  const needsLead =
+    resolvedEscalationLevelId != null &&
+    ESCALATION_LEAD_REQUIRED_FROM_LEVEL.has(resolvedEscalationLevelId);
   // Every write action below ends in PATCH /cases/{id} (create+update of a
   // state) or POST /cases/{caseId}/escalations (create) -- the matrix grants
   // cases.create and cases.update to the identical role set today, so
   // combining them is both correct and conservative if that ever changes.
-  const canManageCase = canCreateCase && canUpdateCase;
+  // An account owner's view-all access is read only, except on a project they
+  // are a contact of: there they act as a customer, so the role matrix decides.
+  const readOnlyHere = isReadOnly && !isContactOfProject(projectId);
+  const canManageCase = readOnlyHere
+    ? false
+    : isReadOnly
+      ? hasCustomerPermission(roles, "cases", "create") &&
+        hasCustomerPermission(roles, "cases", "update")
+      : canCreateCase && canUpdateCase;
   // Staff who are a contact of this project act as the customer there: the
   // customer's actions, and closing. The backend checks the project again.
   const actsAsCustomer = isInternalUser && isContactOfProject(projectId);
-  const canCloseAsCustomer = isExternalUser || actsAsCustomer;
+  // Read only on this project: nothing to close, whatever the roles say.
+  const canCloseAsCustomer =
+    !readOnlyHere && (isExternalUser || actsAsCustomer);
   const canOnlyClose = !canManageCase && isReadOnly && canCloseAsCustomer;
   const showEscalateButton =
     canManageCase &&
@@ -216,7 +238,9 @@ export default function CaseDetailsActionRow({
         onError: (err) => {
           // Never attempt the state PATCH if the comment failed — the case must
           // stay in Solution Proposed rather than silently flip with no context.
-          showError(err?.message ?? "Failed to submit feedback. Please try again.");
+          showError(
+            err?.message ?? "Failed to submit feedback. Please try again.",
+          );
           setIsRejectSubmitting(false);
           setPendingActionLabel(null);
           // Keep the dialog open so the customer doesn't lose their typed reason.
@@ -225,15 +249,16 @@ export default function CaseDetailsActionRow({
     );
   };
 
-  const availableActions = getAvailableCaseActions(statusLabel, isInternalUser && !actsAsCustomer).filter(
-    (label) => {
-      if (label === "Open Related Case") {
-        if (!onOpenRelatedCase) return false;
-        if (!isWithinOpenRelatedCaseWindow(closedOn)) return false;
-      }
-      return true;
-    },
-  );
+  const availableActions = getAvailableCaseActions(
+    statusLabel,
+    isInternalUser && !actsAsCustomer,
+  ).filter((label) => {
+    if (label === "Open Related Case") {
+      if (!onOpenRelatedCase) return false;
+      if (!isWithinOpenRelatedCaseWindow(closedOn)) return false;
+    }
+    return true;
+  });
 
   let statusActions: typeof CASE_STATUS_ACTIONS = [];
   if (canManageCase) {
@@ -254,69 +279,78 @@ export default function CaseDetailsActionRow({
         justifyContent: "flex-end",
       }}
     >
-      {statusActions.filter((action) =>
-        availableActions.includes(action.label),
-      ).map(({ label, Icon, paletteIntent }) => {
-        const stateKey = resolveActionStateKey(label, caseStates);
-        const isOpenRelatedCase = label === "Open Related Case";
-        const isRejectSolution = label === REJECT_SOLUTION_LABEL;
-        const canPatch = !isOpenRelatedCase && stateKey != null && !!caseId;
-        const isThisPending = isOpenRelatedCase
-          ? false
-          : isRejectSolution
-            ? isRejectSubmitting
-            : patchCase.isPending && pendingActionLabel === label;
-        const isAnyActionPending = patchCase.isPending || isRejectSubmitting;
-        // Fails closed: until the signed-in user is known to be a customer or a
-        // contact of this project, closing is blocked.
-        const isBlockedForInternal =
-          !canCloseAsCustomer && INTERNAL_CLOSE_BLOCKED_LABELS.has(label);
+      {statusActions
+        .filter((action) => availableActions.includes(action.label))
+        .map(({ label, Icon, paletteIntent }) => {
+          const stateKey = resolveActionStateKey(label, caseStates);
+          const isOpenRelatedCase = label === "Open Related Case";
+          const isRejectSolution = label === REJECT_SOLUTION_LABEL;
+          const canPatch = !isOpenRelatedCase && stateKey != null && !!caseId;
+          const isThisPending = isOpenRelatedCase
+            ? false
+            : isRejectSolution
+              ? isRejectSubmitting
+              : patchCase.isPending && pendingActionLabel === label;
+          const isAnyActionPending = patchCase.isPending || isRejectSubmitting;
+          // Fails closed: until the signed-in user is known to be a customer or a
+          // contact of this project, closing is blocked.
+          const isBlockedForInternal =
+            !canCloseAsCustomer && INTERNAL_CLOSE_BLOCKED_LABELS.has(label);
 
-        const actionButton = (
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={
-              isThisPending ? (
-                <CircularProgress
-                  size={ACTION_BUTTON_ICON_SIZE}
-                  color="inherit"
-                  sx={{ display: "block" }}
-                />
-              ) : (
-                <Icon size={ACTION_BUTTON_ICON_SIZE} />
-              )
-            }
-            disabled={
-              isBlockedForInternal ||
-              (!isOpenRelatedCase && (isAnyActionPending || !canPatch))
-            }
-            onClick={
-              isOpenRelatedCase
-                ? onOpenRelatedCase
-                : canPatch
-                  ? () =>
-                      isRejectSolution
-                        ? setRejectDialogOpen(true)
-                        : setConfirmAction({ label, stateKey: stateKey! })
-                  : undefined
-            }
-            sx={getActionButtonSx(theme, paletteIntent) as Record<string, unknown>}
-          >
-            {isThisPending
-              ? toPresentContinuousActionLabel(label)
-              : toPresentTenseActionLabel(label)}
-          </Button>
-        );
+          const actionButton = (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={
+                isThisPending ? (
+                  <CircularProgress
+                    size={ACTION_BUTTON_ICON_SIZE}
+                    color="inherit"
+                    sx={{ display: "block" }}
+                  />
+                ) : (
+                  <Icon size={ACTION_BUTTON_ICON_SIZE} />
+                )
+              }
+              disabled={
+                isBlockedForInternal ||
+                (!isOpenRelatedCase && (isAnyActionPending || !canPatch))
+              }
+              onClick={
+                isOpenRelatedCase
+                  ? onOpenRelatedCase
+                  : canPatch
+                    ? () =>
+                        isRejectSolution
+                          ? setRejectDialogOpen(true)
+                          : setConfirmAction({ label, stateKey: stateKey! })
+                    : undefined
+              }
+              sx={
+                getActionButtonSx(theme, paletteIntent) as Record<
+                  string,
+                  unknown
+                >
+              }
+            >
+              {isThisPending
+                ? toPresentContinuousActionLabel(label)
+                : toPresentTenseActionLabel(label)}
+            </Button>
+          );
 
-        return isBlockedForInternal ? (
-          <Tooltip key={label} title={INTERNAL_CLOSE_BLOCKED_TOOLTIP} describeChild>
-            <Box component="span">{actionButton}</Box>
-          </Tooltip>
-        ) : (
-          <Fragment key={label}>{actionButton}</Fragment>
-        );
-      })}
+          return isBlockedForInternal ? (
+            <Tooltip
+              key={label}
+              title={INTERNAL_CLOSE_BLOCKED_TOOLTIP}
+              describeChild
+            >
+              <Box component="span">{actionButton}</Box>
+            </Tooltip>
+          ) : (
+            <Fragment key={label}>{actionButton}</Fragment>
+          );
+        })}
       {showEscalateButton && (
         <Button
           variant="outlined"
@@ -353,7 +387,9 @@ export default function CaseDetailsActionRow({
               disabled={!canDeescalateCase}
               startIcon={<TriangleAlert size={ACTION_BUTTON_ICON_SIZE} />}
               onClick={() => setDeescalateModalOpen(true)}
-              sx={getActionButtonSx(theme, "success") as Record<string, unknown>}
+              sx={
+                getActionButtonSx(theme, "success") as Record<string, unknown>
+              }
             >
               De-escalate Case
             </Button>
@@ -372,7 +408,9 @@ export default function CaseDetailsActionRow({
       />
       <CaseStateConfirmDialog
         open={!!confirmAction}
-        actionLabel={confirmAction ? toPresentTenseActionLabel(confirmAction.label) : ""}
+        actionLabel={
+          confirmAction ? toPresentTenseActionLabel(confirmAction.label) : ""
+        }
         isPending={patchCase.isPending}
         onClose={() => setConfirmAction(null)}
         onConfirm={() => {
@@ -386,13 +424,18 @@ export default function CaseDetailsActionRow({
                 showSuccess("State updated successfully.");
                 // Prompt for feedback when accepting a solution or closing the case.
                 // Read-only staff cannot submit feedback.
-                if ((label === "Accept Solution" || label === "Closed") && caseId && !isReadOnly) {
+                if (
+                  (label === "Accept Solution" || label === "Closed") &&
+                  caseId &&
+                  !isReadOnly
+                ) {
                   setFeedbackModalOpen(true);
                 }
               },
               onError: (err) => {
                 showError(
-                  err?.message ?? "Failed to update case status. Please try again.",
+                  err?.message ??
+                    "Failed to update case status. Please try again.",
                 );
               },
               onSettled: () => {
