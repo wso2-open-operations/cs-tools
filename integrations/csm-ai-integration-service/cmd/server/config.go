@@ -26,9 +26,9 @@ import (
 const (
 	defaultClaudeModel      = "claude-sonnet-5-5"
 	defaultEmailDomainModel = "claude-haiku-5-5"
-	// defaultSmartIncidentModel is the most capable model: a smart incident's
-	// grouping and root cause ranking are what an engineer acts on.
-	defaultSmartIncidentModel = "claude-opus-5-5"
+	// defaultSmartIncidentModel is Claude Haiku 5.5, chosen for its cost per
+	// window (2026-12-15); SMART_INCIDENT_MODEL picks another.
+	defaultSmartIncidentModel = "claude-haiku-5-5"
 	defaultClaudeTimeout      = 45 * time.Second
 	// defaultSmartIncidentTimeout is longer than defaultClaudeTimeout: the
 	// smart incident call runs the most capable model with up to 8192 output

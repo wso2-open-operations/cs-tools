@@ -86,4 +86,14 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
 | csm-portal backend | `internal/handler/sre_alerts.go` (`GetIncidentSmartIncident`), `internal/entity/customer.go` | proxy of the read API |
 | csm-portal webapp | `features/csm-operations/api/useSmartIncidents.ts`, `components/SmartIncidentPanel.tsx`, `components/SmartIncidentCascadeWarning.tsx`, `utils/smartIncidents.ts` | the incident page's panel and the resolve warning |
 
-Tests sit beside each file (`*_test.go`, `*.test.tsx`).
+Tests sit beside each file (`*_test.go`, `*.test.tsx`). End to end with the real model: scenario S16
+(`internal/server/alert_e2e_smart_test.go`, `scripts/csm-compose/alert-e2e.sh smart`, see `sre-alerts-v2-e2e.md`).
+
+## Deploying it
+
+Each hop holds only its own credential. The model key and base URL (`ANTHROPIC_API_KEY`, `CLAUDE_BASE_URL`) are set on
+csm-ai-integration-service, and on nothing else. entity-service needs the AI service's URL
+(`ALERT_SMART_INCIDENT_AI_URL`) and, through the Choreo connection to it, `_TOKEN_URL`, `_CLIENT_ID` and
+`_CLIENT_SECRET`; `ALERTING_VERSION=v2`; migrations 0323, 0324 and 100031; then `ALERT_SMART_INCIDENT_MODE=on`.
+Deploy an AI service build that has `POST /ai/smart-incidents/analyse` first: against one without it every window
+fails its analysis (404, permanent) and is left to the default flow, so nothing smart is ever raised.

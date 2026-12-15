@@ -44,6 +44,18 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 }
 
+// TestTheSmartIncidentModelDefaultsToHaiku pins the smart incident analysis to Claude Haiku 5.5 when
+// SMART_INCIDENT_MODEL is unset (the user's choice, 2026-12-15: cost per window over the most capable model).
+func TestTheSmartIncidentModelDefaultsToHaiku(t *testing.T) {
+	c, err := loadConfig(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SmartIncidentModel != "claude-haiku-5-5" {
+		t.Errorf("SmartIncidentModel = %q, want claude-haiku-5-5", c.SmartIncidentModel)
+	}
+}
+
 // TestLoadConfigReadsAndTrimsEveryVariable checks that every variable is read
 // and trimmed.
 func TestLoadConfigReadsAndTrimsEveryVariable(t *testing.T) {
