@@ -776,6 +776,13 @@ type CreatedProject struct {
 // portal gets.
 const InternalProjectTypeName = "Internal App Support"
 
+// CloudProjectTypeNames are the project_type.name values of the cloud project
+// types, matched exactly: "Cloud Support" and "Cloud Evaluation Support". A
+// SERVICE product (a cloud product) is deployed without a version in them.
+// Other types with "Cloud" in the name ("Managed Cloud Subscription", "Cloud
+// Support - Platformer") are not in this set.
+var CloudProjectTypeNames = []string{"Cloud Support", "Cloud Evaluation Support"}
+
 // InternalProjectDeploymentName names the PRIMARY_PRODUCTION deployment every
 // such project is created with.
 const InternalProjectDeploymentName = "Production"
@@ -2956,7 +2963,10 @@ type SearchProjectsByProductVersionResponse struct {
 }
 
 // CreateDeployedProductRequest is the input for POST /deployed-products.
-// ProjectID, DeploymentID, ProductID, and VersionID are required.
+// ProjectID, DeploymentID and ProductID are required. VersionID is required
+// except for an INTERNAL_APP product (empty) and a SERVICE product in a Cloud
+// Support or Cloud Evaluation Support project (optional: empty, or a version of
+// the product).
 type CreateDeployedProductRequest struct {
 	ProjectID    string   `json:"projectId"`
 	DeploymentID string   `json:"deploymentId"`
