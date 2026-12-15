@@ -73,13 +73,16 @@ export default function SettingsPage(): JSX.Element {
       )
     );
   }, [isInternalApp, projectContacts, userDetails?.email]);
-  // Partner admins manage contacts too; the backend already allows them.
+  // Partner admins manage contacts too; the backend already allows them. On an
+  // Internal App Support project the account-wide admin roles do not count:
+  // only the project's own Admin manages its users.
   const canManageUsers = useMemo(
     () =>
-      isCustomerAdmin ||
-      isInternalProjectAdmin ||
-      normalizeCustomerRoles(userDetails?.roles).includes("partner_admin"),
-    [isCustomerAdmin, isInternalProjectAdmin, userDetails?.roles],
+      isInternalApp
+        ? isInternalProjectAdmin
+        : isCustomerAdmin ||
+          normalizeCustomerRoles(userDetails?.roles).includes("partner_admin"),
+    [isInternalApp, isCustomerAdmin, isInternalProjectAdmin, userDetails?.roles],
   );
 
   // The AI Assistant settings save through PATCH /projects/{id}, which the
