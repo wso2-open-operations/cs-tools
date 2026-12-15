@@ -75,7 +75,7 @@ export default function CreateDeployedProductDialog({
   onClose,
   onCreate,
 }: CreateDeployedProductDialogProps): JSX.Element {
-  const [productId, setProductId] = useState("");
+  const [pickedProductId, setProductId] = useState("");
   const [versionId, setVersionId] = useState("");
   const [cores, setCores] = useState("");
   const [tps, setTps] = useState("");
@@ -88,6 +88,12 @@ export default function CreateDeployedProductDialog({
       internalProject === undefined ||
       (p.class === "internal_app") === internalProject,
   );
+  // A selection the project's type no longer allows (the type resolved after it
+  // was picked) reads as nothing selected, so it can neither show nor save.
+  const productId =
+    products && !pickable.some((p) => p.id === pickedProductId)
+      ? ""
+      : pickedProductId;
   // An internal app has no versions, cores, TPS or category: only the product
   // (and an optional description) is recorded.
   const isApp =

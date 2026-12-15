@@ -14,7 +14,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-
 import { Box, Button } from "@wso2/oxygen-ui";
 import { Plus } from "@wso2/oxygen-ui-icons-react";
 import { type JSX, Suspense, useMemo, useState } from "react";
@@ -48,12 +47,22 @@ export default function ProductsLayout(): JSX.Element {
   const [addingVersion, setAddingVersion] = useState(false);
   const products = useGetCatalogProducts();
   // A version can only be added to a listed (on-premise, not end-of-life) product.
-  const versionTargets = useMemo(() => (products.data ?? []).filter(isListedProduct), [products.data]);
+  const versionTargets = useMemo(
+    () => (products.data ?? []).filter(isListedProduct),
+    [products.data],
+  );
   // Add product opens on the class of the tab that is open.
-  const initialClass = pathname.endsWith("/services") ? "service" : pathname.endsWith("/apps") ? "internal_app" : undefined;
+  const path = pathname.replace(/\/+$/, "");
+  const initialClass = path.endsWith("/services")
+    ? "service"
+    : path.endsWith("/apps")
+      ? "internal_app"
+      : undefined;
   const allTabs = useRouteTabs("admin.product-catalog");
   const tabs = useMemo(() => {
-    const visible = allTabs.tabs.filter((tab) => isFeatureVisible(tab.node.id, access));
+    const visible = allTabs.tabs.filter((tab) =>
+      isFeatureVisible(tab.node.id, access),
+    );
     const activeKey = visible.some((tab) => tab.key === allTabs.activeKey)
       ? allTabs.activeKey
       : (visible[0]?.key ?? "");
@@ -70,26 +79,48 @@ export default function ProductsLayout(): JSX.Element {
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
       {canManage && (
         <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
-          <Button variant="outlined" size="small" startIcon={<Plus size={16} />} onClick={() => setAddingProduct(true)}>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<Plus size={16} />}
+            onClick={() => setAddingProduct(true)}
+          >
             Add product
           </Button>
-          <Button variant="contained" size="small" startIcon={<Plus size={16} />} onClick={() => setAddingVersion(true)}>
+          <Button
+            variant="contained"
+            size="small"
+            startIcon={<Plus size={16} />}
+            onClick={() => setAddingVersion(true)}
+          >
             Add product version
           </Button>
         </Box>
       )}
 
-      <SectionTabs {...tabs} ariaLabel="Product catalogue tabs" variant="secondary" />
+      <SectionTabs
+        {...tabs}
+        ariaLabel="Product catalogue tabs"
+        variant="secondary"
+      />
 
       <Suspense fallback={<RouteSuspenseFallback />}>
         <Outlet />
       </Suspense>
 
       {addingProduct && (
-        <AddProductDialog initialClass={initialClass} onClose={() => setAddingProduct(false)} onSaved={saved} />
+        <AddProductDialog
+          initialClass={initialClass}
+          onClose={() => setAddingProduct(false)}
+          onSaved={saved}
+        />
       )}
       {addingVersion && (
-        <AddVersionDialog products={versionTargets} onClose={() => setAddingVersion(false)} onSaved={saved} />
+        <AddVersionDialog
+          products={versionTargets}
+          onClose={() => setAddingVersion(false)}
+          onSaved={saved}
+        />
       )}
     </Box>
   );

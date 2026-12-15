@@ -33,7 +33,10 @@ import type { CatalogProduct } from "@features/csm-products/types/productCatalog
 const SKELETON_ROWS = 6;
 
 /** What each tab lists, and the words its empty state uses. */
-const COPY: Record<CatalogProduct["class"], { heading: string; empty: string }> = {
+const COPY: Record<
+  CatalogProduct["class"],
+  { heading: string; empty: string }
+> = {
   software: { heading: "Product", empty: "No products." },
   service: { heading: "Service", empty: "No services." },
   internal_app: { heading: "App", empty: "No apps." },
@@ -52,7 +55,8 @@ export default function CatalogProductNamesPage({
 }): JSX.Element {
   const products = useGetCatalogProducts();
   const rows = useMemo(
-    () => (products.data ?? []).filter((product) => product.class === productClass),
+    () =>
+      (products.data ?? []).filter((product) => product.class === productClass),
     [products.data, productClass],
   );
   const copy = COPY[productClass];
@@ -68,9 +72,20 @@ export default function CatalogProductNamesPage({
   }
 
   return (
-    <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
+    <Box
+      sx={{
+        border: 1,
+        borderColor: "divider",
+        borderRadius: 1,
+        overflow: "hidden",
+      }}
+    >
       <TableContainer sx={{ maxHeight: "calc(100vh - 280px)" }}>
-        <Table size="small" stickyHeader sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
+        <Table
+          size="small"
+          stickyHeader
+          sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}
+        >
           <TableHead>
             <TableRow>
               <TableCell>{copy.heading}</TableCell>
@@ -97,7 +112,15 @@ export default function CatalogProductNamesPage({
             {!products.isLoading &&
               rows.map((product) => (
                 <TableRow key={product.id}>
-                  <TableCell sx={{ fontWeight: 600 }}>{product.name}</TableCell>
+                  <TableCell
+                    sx={{
+                      fontWeight: 600,
+                      maxWidth: 480,
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {product.name}
+                  </TableCell>
                 </TableRow>
               ))}
           </TableBody>
