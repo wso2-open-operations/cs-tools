@@ -3,7 +3,7 @@
 Rewrite of the existing backend at `apps/customer-portal/backend`. It is a backend-for-frontend
 (BFF) for the customer portal: it authenticates callers, forwards requests to
 [`entity-service`](../../../entity-service) (this repo's `cs-tools/entity-service`, not the
-`digiops-cs/entity-service` the existing backend targets), and shapes the responses for the frontend.
+separate, earlier entity-service the existing backend targets), and shapes the responses for the frontend.
 
 This is a work in progress — only the 104 routes listed below are implemented so far, across
 entity-service, the WSO2 Updates service, SCIM, the AI chat agent, the product-consumption
