@@ -60,10 +60,10 @@ func NewProductHandler(entity entityProductClient) *ProductHandler {
 // GetProducts handles GET /products?class=&offset=&limit= (the old frontend's
 // product-browsing call, kept for compatibility). entity-service has no GET
 // /products route, so the handler calls POST /products/search with the
-// customer-visible class set; entity-service filters before paginating, so
-// totalRecords/hasMore describe the filtered set. internal_app and anything
-// outside software/service/product_model is never requested, with or without
-// class.
+// customer-visible class set (software only); entity-service filters before
+// paginating, so totalRecords/hasMore describe the filtered set. Anything
+// outside software/product_model (service and internal_app included) is never
+// requested, with or without class.
 func (h *ProductHandler) GetProducts(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -99,10 +99,10 @@ func (h *ProductHandler) GetProducts(w http.ResponseWriter, r *http.Request) {
 }
 
 // SearchProducts handles POST /products/search. The body's class is only a
-// hint that narrows the customer-visible set (software, service,
-// product_model); an unrecognized value, internal_app included, is a 400.
-// Only customer-visible classes are ever requested from entity-service, so no
-// body content can surface a customer-invisible product.
+// hint (product_model or software, both meaning software); any other value,
+// service and internal_app included, is a 400. Only the software class is ever
+// requested from entity-service, so no body content can surface a
+// customer-invisible product.
 func (h *ProductHandler) SearchProducts(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -146,7 +146,7 @@ func (h *ProductHandler) SearchProducts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !dto.ValidateRequestedProductClass(req.Class) {
-		writeError(w, http.StatusBadRequest, "class must be one of product_model, software or service.")
+		writeError(w, http.StatusBadRequest, "class must be product_model or software.")
 		return
 	}
 

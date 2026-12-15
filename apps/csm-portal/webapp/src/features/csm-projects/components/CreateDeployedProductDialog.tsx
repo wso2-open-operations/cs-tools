@@ -37,17 +37,20 @@ import { useSearchProductVersions } from "@features/csm-projects/api/useSearchPr
 import {
   DEPLOYED_PRODUCT_CATEGORY_OPTIONS,
   deployedProductCategoryLabel,
+  deployedProductProjectKind,
 } from "@features/csm-projects/utils/deployments";
 
 interface CreateDeployedProductDialogProps {
   /** The project this deployed product belongs to (required by the BE contract). */
   projectId: string;
   /**
-   * Whether the project is an Internal App Support project: it takes only
-   * internal_app products and every other project takes none. Unknown
-   * (undefined) shows every product; the entity service still refuses a wrong one.
+   * The project's type name. It decides what is offered: Internal App Support
+   * takes internal_app products only (no version), Cloud Support and Cloud
+   * Evaluation Support take cloud (service) products (no version), every other
+   * type takes software products (with a version). Unknown (undefined) shows
+   * every product; the entity service still refuses a wrong one.
    */
-  internalProject?: boolean;
+  projectTypeName?: string;
   /**
    * Products already deployed in this deployment. An internal app can be
    * deployed once per deployment, so those are not offered again (the entity
@@ -63,10 +66,18 @@ interface CreateDeployedProductDialogProps {
 
 const DESCRIPTION_MAX = 4000;
 
+/** The product class each kind of project takes. */
+const PRODUCT_CLASS_BY_PROJECT_KIND = {
+  internal: "internal_app",
+  cloud: "service",
+  software: "software",
+} as const;
+
 /**
  * Create a deployed product under the current deployment. Product and version
- * are required (an internal_app product has no versions, so none is asked for);
- * cores, tps, category, and description are optional.
+ * are required (an internal_app product and a cloud product in a cloud project
+ * have no versions, so none is asked for); cores, tps, category, and
+ * description are optional.
  *
  * Product list comes from `POST /products/search` (full catalogue, bounded).
  * Version list is dependent on the selected product and comes from
@@ -76,7 +87,7 @@ const DESCRIPTION_MAX = 4000;
  */
 export default function CreateDeployedProductDialog({
   projectId,
-  internalProject,
+  projectTypeName,
   takenProductIds,
   isSaving,
   onClose,
@@ -89,11 +100,12 @@ export default function CreateDeployedProductDialog({
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("");
 
+  const projectKind = deployedProductProjectKind(projectTypeName);
   const { data: products, isLoading: productsLoading } = useSearchProducts();
   const pickable = (products ?? []).filter(
     (p) =>
-      (internalProject === undefined ||
-        (p.class === "internal_app") === internalProject) &&
+      (projectKind === undefined ||
+        p.class === PRODUCT_CLASS_BY_PROJECT_KIND[projectKind]) &&
       !(p.class === "internal_app" && takenProductIds?.includes(p.id)),
   );
   // A selection the project's type no longer allows (the type resolved after it
@@ -105,9 +117,11 @@ export default function CreateDeployedProductDialog({
   // An internal app has no versions, cores, TPS or category: only the product
   // (and an optional description) is recorded.
   const isApp =
-    internalProject === true ||
+    projectKind === "internal" ||
     products?.find((p) => p.id === productId)?.class === "internal_app";
-  const hasVersions = !isApp;
+  // A cloud project takes cloud products, which have no version either (the
+  // sizing fields stay), so no version field is shown before a product is picked.
+  const hasVersions = !isApp && projectKind !== "cloud";
   const { data: versions, isLoading: versionsLoading } =
     useSearchProductVersions(hasVersions ? productId || undefined : undefined);
 

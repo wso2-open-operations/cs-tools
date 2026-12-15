@@ -325,7 +325,7 @@ export default function DeployedProductsPanel({
         <CreateDeployedProductDialog
           projectId={projectId}
           takenProductIds={products.flatMap((p) => (p.product?.id ? [p.product.id] : []))}
-          internalProject={projectTypeName === undefined ? undefined : projectTypeName === "Internal App Support"}
+          projectTypeName={projectTypeName}
           isSaving={createDeployedProduct.isPending}
           onClose={() => setCreating(false)}
           onCreate={handleCreate}

@@ -1983,13 +1983,13 @@ paths:
       summary: List products.
       description: >
         Kept for compatibility; new callers should use POST /products/search.
-        Returns only software and service products. Internal applications
-        and any other class are never returned, with or without class.
-        product_model is a request hint, not a returned class: it selects
-        both software and service, as does omitting class. The optional
-        class filter narrows that set, and the filter applies before offset
-        and limit. A page is therefore full whenever more matching products
-        exist, and totalRecords and hasMore describe the filtered set. An unrecognized class returns
+        Returns only software products. Service (cloud) products, internal
+        applications and any other class are never returned, with or without
+        class. product_model is a request hint, not a returned class: it
+        selects software, as do software and omitting class. The filter
+        applies before offset and limit. A page is therefore full whenever
+        more matching products exist, and totalRecords and hasMore describe
+        the filtered set. Any other class value, service included, returns
         an empty page. limit is capped at 100.
       operationId: getProducts
       parameters:
@@ -2047,13 +2047,13 @@ paths:
       summary: Search products.
       description: >
         Searches the product catalogue visible to customers. The server
-        returns only software and service products, filtered before
-        paginating, whatever the body contains. Internal applications and
-        any other class are never returned. class is an optional hint that
-        can only narrow that set: product_model is a request hint, not a
-        returned class, and omitting class, an empty value and product_model
-        all select both software and service.
-        Any other class value, internal_app included, is rejected with 400.
+        returns only software products, filtered before paginating,
+        whatever the body contains. Service (cloud) products, internal
+        applications and any other class are never returned. class is an
+        optional hint: product_model is a request hint, not a returned class,
+        and omitting class, an empty value, product_model and software all
+        select software. Any other class value, service and internal_app
+        included, is rejected with 400.
         totalRecords and hasMore describe the filtered set. Unknown body
         fields are rejected with 400.
       operationId: postProductsSearch
@@ -7897,14 +7897,15 @@ components:
         class:
           type: string
           description: >
-            Optional narrowing hint: product_model (default), software or
-            service, in any casing. Any other value is rejected.
+            Optional hint: product_model (default) or software, in any
+            casing; both select software, the only product class returned.
+            Any other value, service included, is rejected.
 
     SearchProductsResponse:
       description: >
         totalRecords (not total) to match the frontend's shared pagination
         envelope. totalRecords and hasMore describe the filtered,
-        customer-visible set. Used by GET /products and POST /products/search.
+        customer-visible (software only) set. Used by GET /products and POST /products/search.
       type: object
       properties:
         products:

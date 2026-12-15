@@ -670,6 +670,30 @@ func TestPostDeployedProduct(t *testing.T) {
 		}
 	})
 
+	t.Run("forwards a body with no versionId (a cloud product has none)", func(t *testing.T) {
+		var capturedBody []byte
+		client := &mockEntityDeploymentClient{
+			postDeployedProductFn: func(_ context.Context, body []byte) ([]byte, error) {
+				capturedBody = body
+				return []byte(`{"message":"Deployed product created"}`), nil
+			},
+		}
+		r := withUser(httptest.NewRequest(http.MethodPost, "/deployments/"+validDeploymentID+"/products",
+			strings.NewReader(`{"projectId":"22222222-2222-2222-2222-222222222222","productId":"33333333-3333-3333-3333-333333333333"}`)))
+		r.SetPathValue("id", validDeploymentID)
+		w := httptest.NewRecorder()
+		NewDeploymentHandler(client).PostDeployedProduct(w, r)
+
+		assertStatus(t, w, http.StatusCreated)
+		var sent map[string]json.RawMessage
+		if err := json.Unmarshal(capturedBody, &sent); err != nil {
+			t.Fatalf("upstream received invalid JSON: %v", err)
+		}
+		if _, ok := sent["versionId"]; ok {
+			t.Errorf("upstream body carries a versionId the caller did not send: %s", capturedBody)
+		}
+	})
+
 	t.Run("upstream errors are mapped correctly", func(t *testing.T) {
 		for _, tc := range upstreamErrorsGeneric("Failed to create deployed product.") {
 			t.Run(tc.name, func(t *testing.T) {
