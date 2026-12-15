@@ -118,8 +118,8 @@ Setting the value it already has still records who confirmed it and when.
 ### 4.1 Creating a deployed product
 
 **PRJ-260** The service shall let a caller add a product to a deployment by giving the
-project, the deployment, the product and the product version (not needed for a cloud
-product in a cloud project, PRJ-265). Optionally: the number of
+project, the deployment, the product and the product version (not given for an internal
+app or, optionally, for a cloud product in a cloud project, PRJ-265). Optionally: the number of
 cores, the transactions per second, a description and a category.
 
 **PRJ-261** The deployment shall belong to the project given, and the version shall be a
@@ -140,8 +140,10 @@ field named.
 
 **PRJ-265** A cloud product (class `service`) added to a project of type "Cloud Support" or
 "Cloud Evaluation Support" does not need a version: the version may be left out or empty,
-and when given it shall still be a version of the product. Every other product keeps
-requiring a version, as does a cloud product in any other project type. A software product
+and when given it shall still be a version of the product. An internal app (class
+`internal_app`, Internal App Support projects only) has no version, and a version is refused.
+Every other product keeps requiring a version, as does a cloud product in any other project
+type. A software product
 in a cloud project and a cloud product in another project type are not refused for their
 class: both exist in synced data.
 *Check:* add a cloud product to a "Cloud Support" project with no version; created, with no
