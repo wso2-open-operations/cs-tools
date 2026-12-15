@@ -84,27 +84,35 @@ export default function CreateDeployedProductDialog({
 
   const { data: products, isLoading: productsLoading } = useSearchProducts();
   const pickable = (products ?? []).filter(
-    (p) => internalProject === undefined || (p.class === "internal_app") === internalProject,
+    (p) =>
+      internalProject === undefined ||
+      (p.class === "internal_app") === internalProject,
   );
-  const hasVersions = products?.find((p) => p.id === productId)?.class !== "internal_app";
-  const { data: versions, isLoading: versionsLoading } = useSearchProductVersions(
-    hasVersions ? productId || undefined : undefined,
-  );
+  // An internal app has no versions, cores, TPS or category: only the product
+  // (and an optional description) is recorded.
+  const isApp =
+    internalProject === true ||
+    products?.find((p) => p.id === productId)?.class === "internal_app";
+  const hasVersions = !isApp;
+  const { data: versions, isLoading: versionsLoading } =
+    useSearchProductVersions(hasVersions ? productId || undefined : undefined);
 
   const productError = productId === "";
   const versionError = hasVersions && versionId === "";
   // Validate optional numeric fields only when the user has typed something.
   const coresNum = cores.trim() === "" ? undefined : Number(cores);
   const tpsNum = tps.trim() === "" ? undefined : Number(tps);
-  const coresError = cores.trim() !== "" && (!Number.isInteger(coresNum) || (coresNum as number) < 0);
-  const tpsError = tps.trim() !== "" && (isNaN(tpsNum as number) || (tpsNum as number) < 0);
+  const coresError =
+    !isApp &&
+    cores.trim() !== "" &&
+    (!Number.isInteger(coresNum) || (coresNum as number) < 0);
+  const tpsError =
+    !isApp &&
+    tps.trim() !== "" &&
+    (isNaN(tpsNum as number) || (tpsNum as number) < 0);
 
   const canSave =
-    !isSaving &&
-    !productError &&
-    !versionError &&
-    !coresError &&
-    !tpsError;
+    !isSaving && !productError && !versionError && !coresError && !tpsError;
 
   const handleCreate = (): void => {
     if (!canSave) return;
@@ -113,11 +121,11 @@ export default function CreateDeployedProductDialog({
       productId,
     };
     if (hasVersions) payload.versionId = versionId;
-    if (coresNum !== undefined) payload.cores = coresNum;
-    if (tpsNum !== undefined) payload.tps = tpsNum;
+    if (!isApp && coresNum !== undefined) payload.cores = coresNum;
+    if (!isApp && tpsNum !== undefined) payload.tps = tpsNum;
     const trimmedDescription = description.trim();
     if (trimmedDescription) payload.description = trimmedDescription;
-    if (category) payload.category = category;
+    if (!isApp && category) payload.category = category;
     onCreate(payload);
   };
 
@@ -133,7 +141,12 @@ export default function CreateDeployedProductDialog({
       <DialogContent dividers>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 0.5 }}>
           {/* Product picker */}
-          <FormControl size="small" fullWidth required error={productId === "" && tps.length > 0}>
+          <FormControl
+            size="small"
+            fullWidth
+            required
+            error={productId === "" && tps.length > 0}
+          >
             <InputLabel
               id="create-dp-product-label"
               shrink={productId !== ""}
@@ -148,7 +161,9 @@ export default function CreateDeployedProductDialog({
               onChange={(e) => handleProductChange(e.target.value as string)}
               notched={productId !== ""}
               startAdornment={
-                productsLoading ? <CircularProgress size={16} sx={{ mr: 1 }} /> : null
+                productsLoading ? (
+                  <CircularProgress size={16} sx={{ mr: 1 }} />
+                ) : null
               }
             >
               {pickable.map((p) => (
@@ -169,7 +184,9 @@ export default function CreateDeployedProductDialog({
               fullWidth
               required
               disabled={!productId}
-              error={productId !== "" && versionId === "" && description.length > 0}
+              error={
+                productId !== "" && versionId === "" && description.length > 0
+              }
             >
               <InputLabel
                 id="create-dp-version-label"
@@ -185,7 +202,9 @@ export default function CreateDeployedProductDialog({
                 onChange={(e) => setVersionId(e.target.value as string)}
                 notched={versionId !== ""}
                 startAdornment={
-                  versionsLoading ? <CircularProgress size={16} sx={{ mr: 1 }} /> : null
+                  versionsLoading ? (
+                    <CircularProgress size={16} sx={{ mr: 1 }} />
+                  ) : null
                 }
               >
                 {(versions ?? []).map((v) => (
@@ -197,71 +216,89 @@ export default function CreateDeployedProductDialog({
               {!productId && (
                 <FormHelperText>Select a product first.</FormHelperText>
               )}
-              {productId !== "" && versionId === "" && description.length > 0 && (
-                <FormHelperText>Version is required.</FormHelperText>
-              )}
-              {productId !== "" && !versionsLoading && (versions ?? []).length === 0 && (
-                <FormHelperText>
-                  <Typography variant="inherit" component="span" color="text.secondary">
-                    No versions available for this product.
-                  </Typography>
-                </FormHelperText>
-              )}
+              {productId !== "" &&
+                versionId === "" &&
+                description.length > 0 && (
+                  <FormHelperText>Version is required.</FormHelperText>
+                )}
+              {productId !== "" &&
+                !versionsLoading &&
+                (versions ?? []).length === 0 && (
+                  <FormHelperText>
+                    <Typography
+                      variant="inherit"
+                      component="span"
+                      color="text.secondary"
+                    >
+                      No versions available for this product.
+                    </Typography>
+                  </FormHelperText>
+                )}
             </FormControl>
           )}
 
-          {/* Optional sizing fields */}
-          <TextField
-            label="Cores"
-            value={cores}
-            onChange={(e) => setCores(e.target.value)}
-            size="small"
-            fullWidth
-            type="number"
-            slotProps={{ htmlInput: { min: 0, step: 1 } }}
-            error={coresError}
-            helperText={coresError ? "Must be a non-negative integer." : " "}
-          />
+          {!isApp && (
+            <>
+              {/* Optional sizing fields */}
+              <TextField
+                label="Cores"
+                value={cores}
+                onChange={(e) => setCores(e.target.value)}
+                size="small"
+                fullWidth
+                type="number"
+                slotProps={{ htmlInput: { min: 0, step: 1 } }}
+                error={coresError}
+                helperText={
+                  coresError ? "Must be a non-negative integer." : " "
+                }
+              />
 
-          <TextField
-            label="TPS"
-            value={tps}
-            onChange={(e) => setTps(e.target.value)}
-            size="small"
-            fullWidth
-            type="number"
-            slotProps={{ htmlInput: { min: 0, step: 0.1 } }}
-            error={tpsError}
-            helperText={tpsError ? "Must be a non-negative number." : " "}
-          />
+              <TextField
+                label="TPS"
+                value={tps}
+                onChange={(e) => setTps(e.target.value)}
+                size="small"
+                fullWidth
+                type="number"
+                slotProps={{ htmlInput: { min: 0, step: 0.1 } }}
+                error={tpsError}
+                helperText={tpsError ? "Must be a non-negative number." : " "}
+              />
 
-          {/* Category — optional; only MS/PC-categorized deployed products
+              {/* Category — optional; only MS/PC-categorized deployed products
               support service request creation, so this is what lets staff
               make a deployed product SR-eligible. */}
-          <FormControl size="small" fullWidth>
-            <InputLabel id="create-dp-category-label" shrink={category !== ""}>
-              Category
-            </InputLabel>
-            <Select
-              labelId="create-dp-category-label"
-              label="Category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value as string)}
-              notched={category !== ""}
-              displayEmpty
-            >
-              <MenuItem value="">
-                <Typography variant="inherit" component="span" color="text.secondary">
-                  Not set
-                </Typography>
-              </MenuItem>
-              {DEPLOYED_PRODUCT_CATEGORY_OPTIONS.map((c) => (
-                <MenuItem key={c} value={c}>
-                  {deployedProductCategoryLabel(c)}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+              <FormControl size="small" fullWidth>
+                <InputLabel id="create-dp-category-label" shrink>
+                  Category
+                </InputLabel>
+                <Select
+                  labelId="create-dp-category-label"
+                  label="Category"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as string)}
+                  notched
+                  displayEmpty
+                >
+                  <MenuItem value="">
+                    <Typography
+                      variant="inherit"
+                      component="span"
+                      color="text.secondary"
+                    >
+                      Not set
+                    </Typography>
+                  </MenuItem>
+                  {DEPLOYED_PRODUCT_CATEGORY_OPTIONS.map((c) => (
+                    <MenuItem key={c} value={c}>
+                      {deployedProductCategoryLabel(c)}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </>
+          )}
 
           <TextField
             label="Description"
