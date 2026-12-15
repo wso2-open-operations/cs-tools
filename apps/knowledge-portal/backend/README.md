@@ -1,6 +1,6 @@
 # Knowledge Portal Backend
 
-The Go backend of the public Knowledge Portal, the standalone site that serves WSO2's published
+The Go backend of the public Knowledge Portal, the standalone site that serves Choreo Labs' published
 knowledge base articles. It replaces the legacy knowledge site. It is public, read-only and
 **unauthenticated by design**: no token is required or accepted, so there is no identity or
 authorization middleware here.
@@ -13,7 +13,7 @@ authenticated as a service (OAuth2 client credentials), never as an end user.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | Liveness probe |
-| GET | `/public/knowledge-bases` | Active knowledge bases |
+| GET | `/public/knowledge-bases` | Active knowledge bases, minus any entity-service marks non-public |
 | POST | `/public/kb-articles/search` | Search published articles, newest first |
 | GET | `/public/kb-articles/{id}` | One published article |
 | GET | `/public/kb-articles/{id}/related` | Related published articles |

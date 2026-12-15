@@ -999,7 +999,6 @@ export default function CsmTimeCardsPage(): JSX.Element {
           caseId={editingCard.caseId}
           caseNumber={editingCard.caseNumber}
           caseType={editingCase.data?.caseType}
-          engagementPaymentType={editingCase.data?.engagementPaymentType}
           projectId={editingCard.projectId}
           projectName={editingCard.projectName}
           editingCard={editingCard}

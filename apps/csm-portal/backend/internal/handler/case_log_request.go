@@ -69,7 +69,8 @@ var requiredLogRequestQuestions = []struct{ name, text string }{
 	{namedEmailsQuestion, "People Who Need Access"},
 }
 
-// Variables so tests can shorten them.
+// Variables so tests can shorten them. logCollectionStartTimeout bounds every
+// dispatch to the entity service, the purge on close as well as the start.
 var (
 	dispatchRetryDelays       = []time.Duration{2 * time.Second, 8 * time.Second}
 	logCollectionStartTimeout = 2 * time.Minute
@@ -102,8 +103,8 @@ func (h *CaseHandler) WithLogCollection(pipeline pipelineDispatcher, cfg LogColl
 	return h
 }
 
-// WaitForLogCollection lets dispatches still retrying finish before shutdown,
-// up to ctx's deadline. It reports whether they all finished.
+// WaitForLogCollection lets dispatches still retrying (starts and purges) finish
+// before shutdown, up to ctx's deadline. It reports whether they all finished.
 func (h *CaseHandler) WaitForLogCollection(ctx context.Context) bool {
 	if h.logCollection == nil {
 		return true
@@ -264,7 +265,7 @@ func (h *CaseHandler) answersByQuestionName(ctx context.Context, user *middlewar
 	}
 	answerByName := make(map[string]string, len(form.Variables))
 	for _, v := range form.Variables {
-		if name, ok := nameByID[strings.ToLower(v.ID)]; ok {
+		if name, ok := nameByID[strings.ToLower(strings.TrimSpace(v.ID))]; ok {
 			answerByName[name] = strings.TrimSpace(v.Value)
 		}
 	}
@@ -405,7 +406,7 @@ func dispatchWithRetry(ctx context.Context, dispatch func(context.Context) error
 		}
 		wait := dispatchRetryDelays[attempt-1]
 		if wait > 0 {
-			wait += rand.N(wait/4 + 1)
+			wait += rand.N(wait/4 + 1) // #nosec G404 -- retry jitter, not a security value
 		}
 		select {
 		case <-time.After(wait):

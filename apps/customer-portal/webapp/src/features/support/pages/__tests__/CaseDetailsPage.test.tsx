@@ -33,6 +33,14 @@ vi.mock("react-router", () => ({
   useParams: () => mockUseParams(),
 }));
 
+// The live activity stream needs a query client and the API config (which
+// throws on import without a backend URL); it is covered by its own tests.
+const mockUseCaseActivityStream = vi.fn();
+vi.mock("@features/support/api/useCaseActivityStream", () => ({
+  useCaseActivityStream: (caseId: string | undefined) =>
+    mockUseCaseActivityStream(caseId),
+}));
+
 vi.mock("@context/linear-loader/LoaderContext", () => ({
   useLoader: () => ({ showLoader: mockShowLoader, hideLoader: mockHideLoader }),
 }));
@@ -43,10 +51,6 @@ vi.mock("@context/error-banner/ErrorBannerContext", () => ({
 
 vi.mock("@features/support/api/useGetCaseDetails", () => ({
   default: () => mockUseGetCaseDetails(),
-}));
-
-vi.mock("@features/support/api/useCaseActivityStream", () => ({
-  useCaseActivityStream: vi.fn(),
 }));
 
 vi.mock("@case-details-details/CaseDetailsContent", () => ({
@@ -91,6 +95,7 @@ describe("CaseDetailsPage", () => {
 
     render(<CaseDetailsPage />);
 
+    expect(mockUseCaseActivityStream).toHaveBeenCalledWith("case-1");
     expect(screen.getByTestId("loading")).toHaveTextContent("true");
     expect(mockShowLoader).toHaveBeenCalled();
   });

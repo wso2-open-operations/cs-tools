@@ -24,6 +24,11 @@ import { DEFAULT_CR_FILTERS } from "@features/csm-operations/utils/changeRequest
 import { useTeams } from "@features/csm-dashboard/api/useTeams";
 
 const postMock = vi.fn();
+const authFetchMock = vi.fn();
+
+vi.mock("@hooks/useAuthApiClient", () => ({
+  useAuthApiClient: () => authFetchMock,
+}));
 
 vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ post: postMock, get: vi.fn() }),
@@ -64,6 +69,8 @@ vi.mock("@features/saved-filter-views/useSavedFilterViews", () => ({
 const mockedUseTeams = vi.mocked(useTeams);
 
 beforeEach(() => {
+  authFetchMock.mockReset();
+  authFetchMock.mockResolvedValue({ ok: false, status: 404, statusText: "Not Found", text: async () => "" });
   postMock.mockReset();
   postMock.mockResolvedValue({ projects: [] });
   mockedUseTeams.mockReturnValue({
@@ -112,6 +119,20 @@ describe("ChangeRequestsFilterBar — Project filter", () => {
   it("shows a Clear filters action once a project is selected", () => {
     renderBar({ ...DEFAULT_CR_FILTERS, projectIds: ["proj-1"] });
     expect(screen.getByRole("button", { name: /Clear filters/i })).toBeInTheDocument();
+  });
+});
+
+describe("ChangeRequestsFilterBar — restored Project filter", () => {
+  it("shows a project restored from the URL by name, not id, without searching for it", async () => {
+    const id = "00000000-0000-0000-0000-000000000000";
+    authFetchMock.mockImplementation(async (url: string) =>
+      url.endsWith(`/projects/${id}`)
+        ? { ok: true, status: 200, json: async () => ({ id, name: "Acme Corp" }) }
+        : { ok: false, status: 404, statusText: "Not Found", text: async () => "" },
+    );
+    renderBar({ ...DEFAULT_CR_FILTERS, projectIds: [id] });
+    expect(await screen.findByText("Acme Corp")).toBeInTheDocument();
+    expect(screen.queryByText(id)).not.toBeInTheDocument();
   });
 });
 

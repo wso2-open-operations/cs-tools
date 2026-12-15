@@ -152,7 +152,7 @@ func TestAcceptBlock(t *testing.T) {
 		}
 	}
 	// Words the pages and the contract show, so a reworded refusal is a deliberate act.
-	for _, want := range []string{"nobody is recorded as having proposed this time", "written by someone at WSO2", "left over from an earlier cycle", `"Propose a different time"`} {
+	for _, want := range []string{"nobody is recorded as having proposed this time", "written by someone at Choreo Labs", "left over from an earlier cycle", `"Propose a different time"`} {
 		if !strings.Contains(msgAcceptProposerNotRecorded, want) {
 			t.Errorf("the refusal for an unrecorded proposer lacks %q: %s", want, msgAcceptProposerNotRecorded)
 		}

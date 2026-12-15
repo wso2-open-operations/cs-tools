@@ -83,6 +83,7 @@ const (
 //
 //	customer case S0        -> CRE + SRE
 //	customer case S1-S4     -> CRE only (S4 only if cre.trigger.priorities lists it)
+//	security report         -> CRE only, paged as S1 (see securityReportPriority)
 //	SRE incident            -> SRE only, any priority
 //	incident on a CRE team  -> nobody: CRE pages from cases only
 var DefaultRouting = Routing{Rules: []RouteRule{

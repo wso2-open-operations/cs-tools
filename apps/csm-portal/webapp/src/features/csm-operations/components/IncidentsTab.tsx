@@ -63,7 +63,6 @@ import {
   type IncidentFilters,
 } from "@features/csm-operations/utils/incidents";
 import {
-  mapWithConcurrency,
   runBulkUpdate,
   type BulkFailure,
   type BulkResult,
@@ -71,11 +70,9 @@ import {
 import {
   assignIncidentToMePlan,
   bulkIncidentPlan,
-  bulkWatchListNeedsCurrent,
   type BulkIncidentPlan,
 } from "@features/csm-operations/utils/bulkIncidentEdit";
 import { refreshIncidentRecords } from "@features/csm-operations/api/usePatchIncident";
-import { incidentDetailQuery } from "@features/csm-operations/api/useGetIncident";
 import { useRowSelection } from "@features/csm-operations/hooks/useRowSelection";
 import BulkSelectionBar from "@features/csm-operations/components/BulkSelectionBar";
 import BulkResultAlert from "@features/csm-operations/components/BulkResultAlert";
@@ -121,6 +118,13 @@ function formatDate(value?: string | null): string {
     }) ?? "—"
   );
 }
+
+/**
+ * A fixed px cap on the cell itself for the free-text columns: a long unbroken
+ * value would otherwise widen its column, and so the whole table, far past what
+ * the column count justifies (`noWrap` only clips what is painted).
+ */
+const CELL_MAX_WIDTH: Partial<Record<IncidentColumnId, number>> = { subject: 360, service: 260 };
 
 /** The cell of one column (see `INCIDENT_COLUMNS`) for an incident row; "—" when the value is missing. */
 function renderCell(id: IncidentColumnId, incident: BeIncident): JSX.Element {
@@ -171,6 +175,12 @@ function renderCell(id: IncidentColumnId, incident: BeIncident): JSX.Element {
       ) : (
         <>—</>
       );
+    case "service":
+      return (
+        <Typography variant="body2" noWrap title={incident.service?.name ?? undefined}>
+          {incident.service?.name || "—"}
+        </Typography>
+      );
     case "category":
       return <>{incident.category || "—"}</>;
     case "assignmentGroup":
@@ -205,6 +215,8 @@ function cellText(id: IncidentColumnId, incident: BeIncident): string {
       return incidentStateLabel(incident.state);
     case "priority":
       return incidentPriorityLabel(incident.priority);
+    case "service":
+      return incident.service?.name ?? "";
     case "category":
       return incident.category ?? "";
     case "assignmentGroup":
@@ -306,7 +318,7 @@ export default function IncidentsTab(): JSX.Element {
   });
   const visibleColumns = columnPrefs.visibleColumns.map((c) => c.id as IncidentColumnId);
   // Bulk actions (Edit, Assign to me) on the selected rows, for those who may write.
-  const { canWrite } = usePortalAccess();
+  const { canWrite, canAssignIncidentToSelf } = usePortalAccess();
   const queryClient = useQueryClient();
   const selection = useRowSelection<BeIncident>(incidentId, incidentSelectable, incidents);
   const { clear: clearSelection, remove: removeFromSelection } = selection;
@@ -318,32 +330,24 @@ export default function IncidentsTab(): JSX.Element {
    * One bulk action over the selection, from each incident as the list shows
    * it now (a selected incident on the current page is its refetched row). One
    * closed or cancelled since it was picked is skipped with the reason. Adding
-   * people to (or removing them from) the watch list needs each incident's own
-   * list, so its detail is read first (`readWatchers`). After the run the dialog
-   * is closed first, then the run's incidents are refreshed together the way a
-   * single edit refreshes one (detail, tasks, the flows' follow-up), so a bulk
-   * resolve refreshes every incident's records once, not once per incident.
+   * people to (or removing them from) the watch list is sent as a delta, so no
+   * incident's list is read first. After the run the dialog is closed first,
+   * then the run's incidents are refreshed together the way a single edit
+   * refreshes one (detail, tasks, the flows' follow-up), so a bulk resolve
+   * refreshes every incident's records once, not once per incident.
    */
   const runBulk = async (
-    planFor: (incident: BeIncident, currentWatchers?: string[]) => BulkIncidentPlan,
+    planFor: (incident: BeIncident) => BulkIncidentPlan,
     verb: string,
-    readWatchers = false,
   ): Promise<void> => {
     setBulkBusy(true);
     const rows = selection.selected;
     try {
-      const watchers = readWatchers
-        ? await mapWithConcurrency(rows, async (row) => {
-            // Read now, never from the cache: the list sent back replaces the whole watch list.
-            const detail = await queryClient.fetchQuery({ ...incidentDetailQuery(api, row.id!), staleTime: 0 });
-            return detail ? (detail.watchList ?? []).map((w) => w.id) : undefined;
-          })
-        : [];
       const skipped: BulkFailure[] = [];
       const toSend: Array<{ id: string; number?: string; patch: BeUpdateIncidentPayload }> = [];
-      rows.forEach((row, i) => {
+      rows.forEach((row) => {
         const number = row.number || row.id!;
-        const plan = planFor(row, readWatchers ? watchers[i] : undefined);
+        const plan = planFor(row);
         if ("skip" in plan) skipped.push({ id: row.id!, number, message: plan.skip });
         else toSend.push({ id: row.id!, number: row.number ?? undefined, patch: plan.patch });
       });
@@ -371,7 +375,7 @@ export default function IncidentsTab(): JSX.Element {
     selectAllRef.current?.focus();
   };
 
-  const columnCount = (canWrite ? 1 : 0) + visibleColumns.length; // [select,] + the chosen columns
+  const columnCount = (canAssignIncidentToSelf ? 1 : 0) + visibleColumns.length; // [select,] + the chosen columns
 
   const setFilters = useCallback(
     (next: IncidentFilters) => {
@@ -451,6 +455,7 @@ export default function IncidentsTab(): JSX.Element {
           fetchPage={fetchIncidentsPage}
           disabled={isError}
         />
+        {canWrite && (
         <Button
           variant="contained"
           color="primary"
@@ -460,6 +465,7 @@ export default function IncidentsTab(): JSX.Element {
         >
           Create incident
         </Button>
+        )}
       </Box>
 
       <IncidentsFilterBar
@@ -478,12 +484,12 @@ export default function IncidentsTab(): JSX.Element {
           onClose={() => setBulkResult(null)}
         />
       )}
-      {canWrite && (
+      {canAssignIncidentToSelf && (
         <BulkSelectionBar
           count={selection.count}
           noun="incident"
           busy={bulkBusy}
-          onEdit={() => setBulkEditOpen(true)}
+          onEdit={canWrite ? () => setBulkEditOpen(true) : undefined}
           onAssignToMe={() => {
             if (currentUserId) void runBulk((incident) => assignIncidentToMePlan(incident, currentUserId), "Assigned to you");
           }}
@@ -491,17 +497,13 @@ export default function IncidentsTab(): JSX.Element {
           onClear={clearAndRefocus}
         />
       )}
-      {bulkEditOpen && (
+      {canWrite && bulkEditOpen && (
         <BulkEditIncidentsDialog
           incidents={selection.selected}
           isApplying={bulkBusy}
           onClose={() => setBulkEditOpen(false)}
           onApply={(edit) =>
-            void runBulk(
-              (incident, currentWatchers) => bulkIncidentPlan(incident, edit, currentWatchers),
-              "Updated",
-              bulkWatchListNeedsCurrent(edit),
-            )
+            void runBulk((incident) => bulkIncidentPlan(incident, edit), "Updated")
           }
         />
       )}
@@ -523,7 +525,7 @@ export default function IncidentsTab(): JSX.Element {
           <Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
             <TableHead>
               <TableRow sx={{ bgcolor: "action.hover" }}>
-                {canWrite && (
+                {canAssignIncidentToSelf && (
                   <TableCell padding="checkbox">
                     <Checkbox
                       size="small"
@@ -557,7 +559,7 @@ export default function IncidentsTab(): JSX.Element {
               {isLoading || isFetching ? (
                 Array.from({ length: rowsPerPage }).map((_, i) => (
                   <TableRow key={i}>
-                    {canWrite && <TableCell padding="checkbox" />}
+                    {canAssignIncidentToSelf && <TableCell padding="checkbox" />}
                     {visibleColumns.map((id) => (
                       <TableCell key={id}><Skeleton variant="rounded" width="80%" height={18} /></TableCell>
                     ))}
@@ -602,7 +604,7 @@ export default function IncidentsTab(): JSX.Element {
                     selected={selection.isSelected(incident)}
                     sx={{ cursor: "pointer" }}
                   >
-                    {canWrite && (
+                    {canAssignIncidentToSelf && (
                       <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
                         {incidentSelectable(incident) || selection.isSelected(incident) ? (
                           <Checkbox
@@ -633,7 +635,7 @@ export default function IncidentsTab(): JSX.Element {
                       </TableCell>
                     )}
                     {visibleColumns.map((id) => (
-                      <TableCell key={id} sx={id === "subject" ? { maxWidth: 360 } : undefined}>
+                      <TableCell key={id} sx={CELL_MAX_WIDTH[id] ? { maxWidth: CELL_MAX_WIDTH[id] } : undefined}>
                         {renderCell(id, incident)}
                       </TableCell>
                     ))}

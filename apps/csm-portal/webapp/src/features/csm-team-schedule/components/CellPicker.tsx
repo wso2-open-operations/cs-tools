@@ -192,9 +192,6 @@ function shortDate(iso: string): string {
   return new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
-/** Is this window worked on this day at all? `day_scope` already knows. */
-const allowedOn = windowWorkedOn;
-
 /** Why a window is greyed out, in the words the grid already uses. */
 function notWorked(shift: ScheduleShift): string {
   return shift.dayScope === "WEEKEND" ? "weekends only" : "weekdays only";
@@ -422,9 +419,10 @@ export default function CellPicker({
   const heldMove = heldKind?.movesToTeamKey ? heldKind : undefined;
   const offRota = Boolean(heldMove && !heldMove.worksRotaThere);
   const offRotaWhy = heldMove ? `on ${heldMove.label}, not rota work` : "";
-  const specialFirstDay = useSpecialDay()(firstDay);
   /** Read again for every day of the span Clear covers. */
   const specialDayOf = useSpecialDay();
+  /** The span's first day, per zone: special only for the special rota's own zones. */
+  const specialFirstDay = useCallback((zoneCode: string) => specialDayOf(firstDay, zoneCode), [specialDayOf, firstDay]);
 
   /** Rotations first under their own heading, then the standing windows,
    *  each marked with whether it is worked on the day the picker opened on. */
@@ -432,7 +430,7 @@ export default function CellPicker({
     const decorate = (list: ScheduleShift[]) =>
       [...list]
         .sort((a, b) => a.sortOrder - b.sortOrder)
-        .map((s) => ({ shift: s, ok: allowedOn(s, firstDay, specialFirstDay) && !(offRota && s.isRotation) }));
+        .map((s) => ({ shift: s, ok: windowWorkedOn(s, firstDay, specialFirstDay) && !(offRota && s.isRotation) }));
     // Escalation windows are picked from the grid below, by zone and tier,
     // rather than listed here a second time.
     return [
@@ -491,9 +489,9 @@ export default function CellPicker({
   }, [target.anchor]);
 
   /** What clearing means here, day by day: a day the standing window is
-   *  worked on goes back to it, and any other day -- a weekend, or a special
-   *  rotation day for a zoned window such as SRE regular hours -- is emptied
-   *  (`clearRuns`; the page writes one run at a time). `backTo` is the
+   *  worked on goes back to it, a special rotation day for a zoned window
+   *  such as SRE regular hours is emptied, and a plain weekend is left alone
+   *  (`clearRuns`; a span starting on a weekend is emptied, as before). `backTo` is the
    *  standing window when at least one day of the span goes back to it. */
   const clearPlan = useMemo(() => {
     const baseShift = target.baseShiftCode ? shifts.find((s) => s.code === target.baseShiftCode) : undefined;
@@ -953,7 +951,7 @@ export default function CellPicker({
                         For the dates above: {span === 1 ? spanLabel : `${shortDate(firstDay)} – ${shortDate(lastDay)} · ${span} days`}
                       </p>
                       {windowMoves.map(({ kind, shift }) => {
-                        const ok = allowedOn(shift, firstDay, specialFirstDay);
+                        const ok = windowWorkedOn(shift, firstDay, specialFirstDay);
                         const to = windowMoveTeam(kind, shift);
                         return (
                           <button

@@ -76,10 +76,12 @@ paths:
     post:
       summary: Classify one email domain.
       description: >
-        Rules first (WSO2 domains, the disposable list, free providers, a
+        Rules first (WSO2 and Choreo Labs domains, the disposable list, free providers, a
         domain that does not exist), then one model call for the rest. Model
         answers other than UNKNOWN are cached for 24 hours. Send the domain
-        only, never an email address.
+        only, never an email address. At most 8 classifications run at once;
+        beyond that the answer is 429 `busy` (with Retry-After), and no DNS
+        lookup or model call is made. A 429 `usage_limit` is the AI side's.
       operationId: classifyEmailDomain
       requestBody:
         required: true
@@ -108,56 +110,12 @@ paths:
           $ref: '#/components/responses/Error'
         "504":
           $ref: '#/components/responses/Error'
-  /ai/smart-incidents/analyse:
-    post:
-      summary: Group one window of SRE alerts by root cause.
-      description: >
-        Called by entity-service's smart incident flow with the alerts of one
-        service and environment received inside one window: cleaned fields
-        only, never raw bodies, identifiers or URLs. One model call groups the
-        alerts by root cause and ranks each group's root causes (rank 1 is the
-        most likely). Every firing alert is in exactly one group; firing
-        alerts the model placed nowhere are returned in one group with
-        leftover true. Every group holds at least one firing alert: a group
-        of resolving alerts only is dropped, and a resolving alert placed in
-        no group is not returned at all. Every root cause has at least one
-        evidence alert of its own group. Alert ids in the reply are always
-        ids from the request. The call has its own timeout,
-        SMART_INCIDENT_TIMEOUT (504 when it runs out).
-      operationId: analyseSmartIncident
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AnalyseSmartIncidentRequest'
-      responses:
-        "200":
-          description: The window's groups.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AnalyseSmartIncidentResponse'
-        "400":
-          $ref: '#/components/responses/Error'
-        "422":
-          $ref: '#/components/responses/Error'
-        "429":
-          $ref: '#/components/responses/Error'
-        "500":
-          $ref: '#/components/responses/Error'
-        "502":
-          $ref: '#/components/responses/Error'
-        "503":
-          $ref: '#/components/responses/Error'
-        "504":
-          $ref: '#/components/responses/Error'
 components:
   responses:
     Error:
       description: >
         The request could not be answered; code says why (invalid_request,
-        not_configured, refused, truncated, unusable, usage_limit, timeout,
+        not_configured, refused, truncated, unusable, usage_limit, busy, timeout,
         model_call_failed, internal). usage_limit (429) is the AI side's
         request, token or spend limit, not the caller's.
       content:
@@ -165,114 +123,6 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
-    AnalyseSmartIncidentRequest:
-      type: object
-      required: [service, environment, windowStart, windowEnd, alerts]
-      additionalProperties: false
-      properties:
-        service:
-          type: string
-        environment:
-          type: string
-        windowStart:
-          type: string
-          format: date-time
-        windowEnd:
-          type: string
-          format: date-time
-          description: Not before windowStart.
-        alerts:
-          type: array
-          minItems: 2
-          maxItems: 50
-          description: One entry per alert type (fingerprint), ids unique, at least one firing.
-          items:
-            $ref: '#/components/schemas/SmartIncidentAlert'
-    SmartIncidentAlert:
-      type: object
-      required: [id, state]
-      additionalProperties: false
-      properties:
-        id:
-          type: string
-          maxLength: 64
-          description: The caller's id for the alert type; the reply refers to alerts by it.
-        number:
-          type: string
-          example: ALT0000123
-        source:
-          type: string
-        metricName:
-          type: string
-        severity:
-          type: string
-        category:
-          type: string
-        state:
-          type: string
-          enum: [firing, resolving]
-        firstReceivedOn:
-          type: string
-          format: date-time
-        lastReceivedOn:
-          type: string
-          format: date-time
-        fireCount:
-          type: integer
-          minimum: 1
-    AnalyseSmartIncidentResponse:
-      type: object
-      required: [groups, usage]
-      properties:
-        groups:
-          type: array
-          items:
-            $ref: '#/components/schemas/SmartIncidentGroup'
-        usage:
-          $ref: '#/components/schemas/Usage'
-    SmartIncidentGroup:
-      type: object
-      required: [title, summary, reasoning, alertIds, rootCauses, leftover]
-      properties:
-        title:
-          type: string
-          maxLength: 160
-        summary:
-          type: string
-        reasoning:
-          type: string
-        alertIds:
-          type: array
-          items:
-            type: string
-        rootCauses:
-          type: array
-          maxItems: 20
-          items:
-            $ref: '#/components/schemas/SmartIncidentRootCause'
-        leftover:
-          type: boolean
-          description: True for the group of firing alerts the model placed in no group; it has no root causes.
-    SmartIncidentRootCause:
-      type: object
-      required: [rank, description, confidenceScore, evidence]
-      properties:
-        rank:
-          type: integer
-          minimum: 1
-          description: 1 is the most likely; by confidence, then evidence count, then the earliest evidence alert (alerts with no first-received time left out).
-        description:
-          type: string
-        confidenceScore:
-          type: integer
-          minimum: 0
-          maximum: 100
-        evidence:
-          type: array
-          minItems: 1
-          description: Alert ids of the same group; a cause none of them backs is not returned.
-          items:
-            type: string
     ClassifyEmailDomainRequest:
       type: object
       required: [domain]
@@ -288,7 +138,7 @@ components:
       properties:
         domain:
           type: string
-          description: The domain, lower-cased.
+          description: The domain, lower-cased and in punycode if it was internationalised.
         classification:
           type: string
           enum: [CORPORATE, PERSONAL, DISPOSABLE, INTERNAL, UNKNOWN]

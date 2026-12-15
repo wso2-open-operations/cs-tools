@@ -28,6 +28,13 @@ import { ApiQueryKeys } from "@constants/apiConstants";
  * `useCaseFeedbackTrendData`), `[KEY, "mttr-report", widgetId, ...]` for the
  * mttr severity-band bar (see `useMttrReportData`).
  *
+ * A refresh also drops the cached Cases list pages (`CSM_CASES`). A tile's
+ * click-through opens a list whose pages `useGetCsmCases` keeps for the whole
+ * session (`gcTime: Infinity`, `refetchOnMount: false`), so without this a
+ * tile refreshed to a new count still opened the rows fetched before it.
+ * Pages nobody is showing are removed (the next open fetches them fresh);
+ * one on screen is refetched in place.
+ *
  * Shared between `DashboardWidgetGrid` (a whole section's worth of widget
  * ids at once) and `DashboardWidgetTile` (its own single widget id) so this
  * query-key-shape knowledge lives in exactly one place.
@@ -36,7 +43,7 @@ export function invalidateWidgetQueries(
   queryClient: QueryClient,
   widgetIds: Set<string>,
 ): Promise<void> {
-  return queryClient.invalidateQueries({
+  const widgetsRefreshed = queryClient.invalidateQueries({
     predicate: (query) => {
       const key = query.queryKey;
       if (key[0] !== ApiQueryKeys.CSM_DASHBOARD_WIDGET_DATA) return false;
@@ -50,6 +57,9 @@ export function invalidateWidgetQueries(
       return typeof widgetId === "string" && widgetIds.has(widgetId);
     },
   });
+  queryClient.removeQueries({ queryKey: [ApiQueryKeys.CSM_CASES], type: "inactive" });
+  void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.CSM_CASES] });
+  return widgetsRefreshed;
 }
 
 /**

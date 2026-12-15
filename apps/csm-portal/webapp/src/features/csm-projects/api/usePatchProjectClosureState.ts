@@ -44,9 +44,9 @@ interface ProjectClosureStatePatchResponse {
 
 /**
  * Directly override a project's overall closure state via
- * `PATCH /projects/{id}` `{closureState}` — admin only (see
- * `apps/csm-portal/backend`'s own CLAUDE.md, "PATCH /projects/{id}:
- * closureState requires PermAdmin"; `usePortalAccess().canUpdateProjectClosureState`
+ * `PATCH /projects/{id}` `{closureState}` — admin or `project_state_manager`
+ * only (see `apps/csm-portal/backend`'s own CLAUDE.md, "PATCH /projects/{id}:
+ * closureState requires PermManageProjectClosureState"; `usePortalAccess().canUpdateProjectClosureState`
  * is this app's own mirror of that gate). Bypasses the usual derivation from
  * the project's three closure sub-state fields — a later edit that touches
  * any of those recomputes over this value again, with nothing recording that

@@ -32,8 +32,6 @@ import (
 //     parser (one parser, one error-message set);
 //  2. building its Postgres predicate with the repository package's shared
 //     SLA predicate builders, keyed by its work-item id expression;
-//  3. embedding slaDelegate in its service and implementing setSLADelegate,
-//     so WithSLASearchDelegate (SLA_DATA_SOURCE routing) works unchanged.
 
 // SLA filter wire field names, identical for every work-item type.
 const (
@@ -117,50 +115,4 @@ func parseBoolFilterValue(field, op, value string) (bool, error) {
 	default:
 		return false, &apierror.ValidationError{Msg: fmt.Sprintf("filters: field %q op %q value %q must be a boolean", field, op, value)}
 	}
-}
-
-// slaDelegate is the work-item-agnostic SLA_DATA_SOURCE routing state: a
-// backing-system service of the same type S as the owning service, that a
-// search is forwarded to wholesale (there is no narrower endpoint answering
-// "which ids match this SLA condition alone") whenever it carries an
-// SLA-shaped filter and the caller is internal. The zero value delegates
-// nothing, so a service behaves exactly as before when SLA_DATA_SOURCE is
-// postgres.
-type slaDelegate[S any] struct {
-	backend S
-	set     bool
-}
-
-// route returns the delegate and true when the search should be forwarded.
-// internalCaller is false for a customer-portal-scoped caller, which keeps the
-// owning data source's own row-level security regardless of the toggle.
-func (d *slaDelegate[S]) route(internalCaller, slaShaped bool) (S, bool) {
-	if d.set && internalCaller && slaShaped {
-		return d.backend, true
-	}
-	var zero S
-	return zero, false
-}
-
-// slaDelegateAcceptor is implemented by every service type that supports SLA
-// delegation; S is the service interface (CaseService, IncidentService, ...).
-type slaDelegateAcceptor[S any] interface {
-	setSLADelegate(delegate S)
-}
-
-// WithSLASearchDelegate attaches the backing-system service that SLA-filtered
-// searches are forwarded to (wired only when config.SLADataSource is
-// servicenow). Works for any work-item service implementing
-// slaDelegateAcceptor; a no-op otherwise -- defensive, every real
-// construction path is one. D is separate from S only so callers may pass a
-// concrete delegate type.
-func WithSLASearchDelegate[S any, D any](svc S, delegate D) S {
-	acceptor, ok := any(svc).(slaDelegateAcceptor[S])
-	if !ok {
-		return svc
-	}
-	if d, ok := any(delegate).(S); ok {
-		acceptor.setSLADelegate(d)
-	}
-	return svc
 }

@@ -83,35 +83,23 @@ type DeployedProductRepository interface {
 	// display here, only the owning project. excludeClosureStates/
 	// excludeSubscriptionTypes are the caller's fixed, non-optional
 	// exclusion policy (mandatoryExcludeClosureStates/
-	// mandatoryExcludeSubscriptionTypes in sn_deployed_product_service.go,
-	// mirrored here for parity with that data source) -- not a
+	// mandatoryExcludeSubscriptionTypes) -- not a
 	// caller-supplied filter, so they're separate parameters rather than
 	// part of domain.SearchProjectsByProductVersionRequest. COUNT and SELECT
 	// are executed concurrently on separate pool connections, same as
 	// SearchProjects/SearchDeployedProducts.
 	SearchProjectsByProductVersion(ctx context.Context, req domain.SearchProjectsByProductVersionRequest, excludeClosureStates []string, excludeSubscriptionTypes []domain.SubscriptionType) ([]domain.EntityRef, int, error)
 
-	// CreateDeployedProductFromServiceNow inserts a deployed_product row
-	// using identity (id/number) ServiceNow has already assigned -- see
-	// deployedProductService.createDeployedProductSNFirst's own doc comment
-	// for why: deployed_product.number is NOT NULL UNIQUE and Postgres has no
-	// generator for it, the same unresolved problem deployment.number had
-	// before CreateDeploymentFromServiceNow.
-	CreateDeployedProductFromServiceNow(ctx context.Context, req domain.CreateDeployedProductRequest, id, number, createdBy string, createdOn time.Time) (domain.CreatedDeployedProduct, error)
-
 	// CreateDeployedProduct inserts a deployed product on the plain PostgreSQL
 	// data source, numbered from the IBITM series (ServiceNow's own format)
 	// and checked against its deployment's project and its version's product.
 	CreateDeployedProduct(ctx context.Context, req domain.CreateDeployedProductRequest, createdBy string) (domain.CreatedDeployedProduct, error)
 
-	// UpdateDeployedProductFields applies a Postgres-side update for the same
+	// UpdateDeployedProductFields applies an update for the same
 	// field group UpdateDeployedProductRequest itself enforces (detail
-	// fields XOR Active=false) -- called on the dual-write data source's
-	// Postgres-first leg; the ServiceNow mirror runs separately and
-	// asynchronously. When req.DeploymentID is set, the update is
-	// additionally scoped to a row whose deployment_id matches it (the same
-	// IDOR guard snDeployedProductService.UpdateDeployedProduct enforces via
-	// a live search) -- a mismatch is indistinguishable from "not found" and
+	// fields XOR Active=false). When req.DeploymentID is set, the update is
+	// additionally scoped to a row whose deployment_id matches it (an IDOR
+	// guard) -- a mismatch is indistinguishable from "not found" and
 	// returns the same NotFoundError.
 	UpdateDeployedProductFields(ctx context.Context, req domain.UpdateDeployedProductRequest, updatedBy string) (domain.UpdatedDeployedProduct, error)
 
@@ -713,8 +701,7 @@ func (r *deployedProductRepo) SearchProjectsByProductVersion(ctx context.Context
 	// DATE column (no time-of-day); the cutoff is the last millisecond of
 	// that day (end_date + 1 day - 1ms), not simply "the next UTC day",
 	// so this matches apps/customer-portal/webapp/src/utils/permission.ts's
-	// own isProjectContractEnded (end-of-day UTC, strictly after) and
-	// isProjectContractEnded in sn_project_service.go to the millisecond —
+	// own isProjectContractEnded (end-of-day UTC, strictly after) to the millisecond —
 	// a plain date-vs-date comparison here would exclude the project one
 	// millisecond later than both of those (only at the next day's exact
 	// midnight instead of 23:59:59.999 on end_date's own day), a real,
@@ -821,7 +808,7 @@ func (r *deployedProductRepo) SearchProjectsByProductVersion(ctx context.Context
 // deployedProductCreateFKField maps deployed_product's own foreign-key
 // constraint names (migration 0019's auto-generated
 // "<table>_<column>_fkey" names) to the request field that referenced the
-// missing row, for CreateDeployedProductFromServiceNow's 23503 handling --
+// missing row, for CreateDeployedProduct's 23503 handling --
 // same map-based convention as change_request_repo.go's
 // changeRequestPatchFKField/changeRequestPatchCRFKField.
 var deployedProductCreateFKField = map[string]string{
@@ -829,74 +816,6 @@ var deployedProductCreateFKField = map[string]string{
 	"deployed_product_deployment_id_fkey": "deploymentId",
 	"deployed_product_product_id_fkey":    "productId",
 	"deployed_product_version_id_fkey":    "versionId",
-}
-
-const createDeployedProductFromServiceNowQuery = `
-	INSERT INTO deployed_product (
-		id, created_on, updated_on, created_by, updated_by,
-		number, description, active,
-		core_count, tps_count,
-		project_id, deployment_id, product_id, version_id,
-		product_category
-	)
-	VALUES (
-		$1, $2, $2, $3, $3,
-		$4, $5, TRUE,
-		$6, $7,
-		$8::uuid, $9::uuid, $10::uuid, $11::uuid,
-		COALESCE($12::text::deployed_product_category_enum, (` + projectTypeDefaultCategorySQL + `$8::uuid))
-	)
-	RETURNING id, created_on, created_by`
-
-// projectTypeDefaultCategorySQL, followed by the project id and a closing
-// parenthesis, is the default category of a project's type (migration 0291),
-// or NULL when the type has none or the project has no type. The create uses
-// it as the category when the request names none.
-const projectTypeDefaultCategorySQL = `SELECT pt.default_deployed_product_category
-		FROM project p JOIN project_type pt ON pt.id = p.project_type_id
-		WHERE p.id = `
-
-// CreateDeployedProductFromServiceNow implements DeployedProductRepository.
-// name/life_cycle_stage/life_cycle_stage_status/update_level_info are left
-// NULL -- CreateDeployedProductRequest carries no fields for them (SN's own
-// create payload doesn't send them either, see
-// snCreateDeployedProductPayload), matching parity between the two data
-// sources rather than inventing values ServiceNow itself doesn't set on
-// create. product_category is the one exception: see
-// domain.CreateDeployedProductRequest.Category's own doc comment for why
-// it's written here despite having no SN-side equivalent. Without a category
-// in the request it is the project type's default.
-func (r *deployedProductRepo) CreateDeployedProductFromServiceNow(ctx context.Context, req domain.CreateDeployedProductRequest, id, number, createdBy string, createdOn time.Time) (domain.CreatedDeployedProduct, error) {
-	var category *string
-	if req.Category != nil {
-		c := strings.ToUpper(*req.Category)
-		category = &c
-	}
-
-	var created domain.CreatedDeployedProduct
-	err := r.db.QueryRow(ctx, createDeployedProductFromServiceNowQuery,
-		id, createdOn, createdBy,
-		number, req.Description,
-		req.Cores, req.TPS,
-		req.ProjectID, req.DeploymentID, req.ProductID, req.VersionID,
-		category,
-	).Scan(&created.ID, &created.CreatedOn, &created.CreatedBy)
-	if err != nil {
-		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
-			switch pgErr.Code {
-			case "23505": // unique_violation -- number or id already exists
-				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: "a deployed product with this identity already exists"}
-			case "23503": // foreign_key_violation -- one of the referenced ids does not exist
-				field := deployedProductCreateFKField[pgErr.ConstraintName]
-				if field == "" {
-					field = "one or more referenced fields"
-				}
-				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: field + " does not refer to an existing record"}
-			}
-		}
-		return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product from servicenow: %w", err)
-	}
-	return created, nil
 }
 
 // advanceDeployedProductNumberSeqQuery moves ibitm_number_seq (migration
@@ -918,11 +837,17 @@ const advanceDeployedProductNumberSeqQuery = `
 
 // deployedProductCreateRefsQuery reads, under the caller's row-level security,
 // the project of the deployment and whether the version belongs to the
-// product. A deployment the caller may not see reads as absent.
+// product, plus the product's class and whether the project's account is internal
+// (is_internal; the Internal App Support rules). A deployment the caller may not see reads as
+// absent. $2 is NULL for a product with no versions. The product row is locked
+// FOR SHARE until the insert commits, so a catalogue save changing its class
+// (which takes FOR UPDATE) waits instead of slipping between check and insert.
 const deployedProductCreateRefsQuery = `
 	SELECT
 		(SELECT d.project_id::text FROM deployment d WHERE d.id = $1::uuid),
-		EXISTS (SELECT 1 FROM product_version v WHERE v.id = $2::uuid AND v.product_id = $3::uuid)`
+		EXISTS (SELECT 1 FROM product_version v WHERE v.id = $2::uuid AND v.product_id = $3::uuid),
+		(SELECT p.category::text FROM product p WHERE p.id = $3::uuid FOR SHARE OF p),
+		(SELECT COALESCE(a.is_internal, FALSE) FROM project pr LEFT JOIN account a ON a.id = pr.account_id WHERE pr.id = $4::uuid)`
 
 const createDeployedProductQuery = `
 	INSERT INTO deployed_product (
@@ -937,9 +862,17 @@ const createDeployedProductQuery = `
 		next_series_number('IBITM'), $2, TRUE,
 		$3, $4,
 		$5::uuid, $6::uuid, $7::uuid, $8::uuid,
-		$9::text::deployed_product_category_enum
+		COALESCE($9::text::deployed_product_category_enum, (` + projectTypeDefaultCategorySQL + `$5::uuid))
 	)
 	RETURNING id, created_on, created_by`
+
+// projectTypeDefaultCategorySQL, followed by the project id and a closing
+// parenthesis, is the default category of a project's type (migration 0375),
+// or NULL when the type has none or the project has no type. The create uses
+// it as the category when the request names none.
+const projectTypeDefaultCategorySQL = `SELECT pt.default_deployed_product_category
+		FROM project p JOIN project_type pt ON pt.id = p.project_type_id
+		WHERE p.id = `
 
 // CreateDeployedProduct implements DeployedProductRepository for the plain
 // PostgreSQL data source. The deployment must belong to the request's project
@@ -955,6 +888,12 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 		category = &c
 	}
 
+	// An INTERNAL_APP product has no versions, so versionId is empty for it.
+	var versionID *string
+	if req.VersionID != "" {
+		versionID = &req.VersionID
+	}
+
 	for attempt := 0; ; attempt++ {
 		if _, err := r.db.Exec(WithSystemIdentity(ctx), advanceDeployedProductNumberSeqQuery); err != nil {
 			return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: advance number sequence: %w", err)
@@ -962,8 +901,10 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 		created, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (domain.CreatedDeployedProduct, error) {
 			var deploymentProjectID *string
 			var versionOfProduct bool
-			if err := tx.QueryRow(ctx, deployedProductCreateRefsQuery, req.DeploymentID, req.VersionID, req.ProductID).
-				Scan(&deploymentProjectID, &versionOfProduct); err != nil {
+			var productClass *string
+			var isInternalProject *bool
+			if err := tx.QueryRow(ctx, deployedProductCreateRefsQuery, req.DeploymentID, versionID, req.ProductID, req.ProjectID).
+				Scan(&deploymentProjectID, &versionOfProduct, &productClass, &isInternalProject); err != nil {
 				return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: read references: %w", err)
 			}
 			if deploymentProjectID == nil {
@@ -972,8 +913,8 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			if !strings.EqualFold(*deploymentProjectID, req.ProjectID) {
 				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: "deploymentId does not belong to projectId"}
 			}
-			if !versionOfProduct {
-				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: "versionId is not a version of productId"}
+			if err := checkInternalAppRules(productClass, isInternalProject != nil && *isInternalProject, versionID != nil, versionOfProduct); err != nil {
+				return domain.CreatedDeployedProduct{}, err
 			}
 			if beforeDeployedProductInsert != nil {
 				beforeDeployedProductInsert(ctx)
@@ -983,7 +924,7 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			err := tx.QueryRow(ctx, createDeployedProductQuery,
 				createdBy, req.Description,
 				req.Cores, req.TPS,
-				req.ProjectID, req.DeploymentID, req.ProductID, req.VersionID,
+				req.ProjectID, req.DeploymentID, req.ProductID, versionID,
 				category,
 			).Scan(&c.ID, &c.CreatedOn, &c.CreatedBy)
 			return c, err
@@ -1020,6 +961,31 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 		}
 		return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: %w", err)
 	}
+}
+
+// internalAppProductClass is product.category for an INTERNAL_APP product.
+var internalAppProductClass = strings.ToUpper(string(domain.ProductClassInternalApp))
+
+// checkInternalAppRules keeps INTERNAL_APP products and Internal App Support
+// projects together, so other project types behave as before: that type takes
+// only INTERNAL_APP products, which have no versions, and no other project
+// takes them. A project is internal when its account is (account.is_internal),
+// not by the name of its type.
+func checkInternalAppRules(productClass *string, isInternalProject, hasVersion, versionOfProduct bool) error {
+	isInternalApp := productClass != nil && *productClass == internalAppProductClass
+	switch {
+	case isInternalProject && !isInternalApp:
+		return &apierror.ValidationError{Msg: "only INTERNAL_APP products can be deployed in an Internal App Support project"}
+	case isInternalApp && !isInternalProject:
+		return &apierror.ValidationError{Msg: "INTERNAL_APP products can only be deployed in an Internal App Support project"}
+	case isInternalApp && hasVersion:
+		return &apierror.ValidationError{Msg: "versionId must be empty for an INTERNAL_APP product"}
+	case !isInternalApp && !hasVersion:
+		return &apierror.ValidationError{Msg: "versionId is required"}
+	case !isInternalApp && !versionOfProduct:
+		return &apierror.ValidationError{Msg: "versionId is not a version of productId"}
+	}
+	return nil
 }
 
 // isRowSecurityRefusal reports whether an insufficient_privilege (42501) error

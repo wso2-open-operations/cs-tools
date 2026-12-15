@@ -52,13 +52,12 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 		repository.NewAlertProcessorRepository(repository.NewScoped(db)),
 		incidents,
 		service.AlertProcessorConfig{
-			Live:             cfg.AlertProcessorLive(),
-			CallerID:         cfg.AlertProcessorCallerID,
-			DefaultServiceID: cfg.IncidentDefaultServiceID,
-			MaxIncidentAge:   cfg.AlertProcessorMaxIncidentAge,
-			PortalBaseURL:    cfg.CSMPortalBaseURL,
-			// A note mirrored to ServiceNow must not carry a portal path ServiceNow would resolve against itself.
-			RelativeAlertLinks:    cfg.DataSource != config.DataSourcePostgresServiceNowDualWrite,
+			Live:                  cfg.AlertProcessorLive(),
+			CallerID:              cfg.AlertProcessorCallerID,
+			DefaultServiceID:      cfg.IncidentDefaultServiceID,
+			MaxIncidentAge:        cfg.AlertProcessorMaxIncidentAge,
+			PortalBaseURL:         cfg.CSMPortalBaseURL,
+			RelativeAlertLinks:    true,
 			RelatedIncidentWindow: cfg.AlertRelatedIncidentWindow,
 		},
 	)
@@ -109,7 +108,7 @@ func newSmartIncidentCreator(cfg *config.Config, db *pgxpool.Pool, incidents ser
 			CallerID:           cfg.AlertProcessorCallerID,
 			DefaultServiceID:   cfg.IncidentDefaultServiceID,
 			PortalBaseURL:      cfg.CSMPortalBaseURL,
-			RelativeAlertLinks: cfg.DataSource != config.DataSourcePostgresServiceNowDualWrite,
+			RelativeAlertLinks: true,
 		},
 	)
 }

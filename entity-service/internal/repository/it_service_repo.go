@@ -33,8 +33,10 @@ import (
 // reference "group"; this repository only reads it.
 type ITServiceRepository interface {
 	// SearchITServices returns a filtered, paginated slice of services
-	// together with the total count of matching rows before pagination.
-	SearchITServices(ctx context.Context, searchQuery string, limit, offset int) ([]domain.ITService, int, error)
+	// together with the total count of matching rows before pagination. A
+	// non-empty ids restricts the result to those service ids; an empty or nil
+	// ids applies no id filter.
+	SearchITServices(ctx context.Context, searchQuery string, ids []string, limit, offset int) ([]domain.ITService, int, error)
 }
 
 type itServiceRepo struct {
@@ -64,7 +66,7 @@ var itServiceBusinessCriticalityFromEnum = map[string]domain.BusinessCriticality
 // for product.category -> domain.Product.Class, for the same reason: no
 // column named "class" exists, and category is the closest real analogue.
 // ServiceClassification (business_service/technology_management_service/
-// application_service on the ServiceNow data source) has no corresponding
+// application_service in ServiceNow) has no corresponding
 // column anywhere on service -- category/subcategory are free text, not
 // drawn from that three-value set -- so it is always left nil rather than
 // guessed at from category's contents.
@@ -80,7 +82,7 @@ var itServiceBusinessCriticalityFromEnum = map[string]domain.BusinessCriticality
 // and is deliberately not used for this. managed_by_group_id/
 // approval_group_id/user_group_id from the same migration stay unselected:
 // domain.ITService has no field for them.
-func (r *itServiceRepo) SearchITServices(ctx context.Context, searchQuery string, limit, offset int) ([]domain.ITService, int, error) {
+func (r *itServiceRepo) SearchITServices(ctx context.Context, searchQuery string, ids []string, limit, offset int) ([]domain.ITService, int, error) {
 	// Trimmed here so a padded query (" choreo") matches like the bare one for
 	// every caller, not only the ones that trim first.
 	searchQuery = strings.TrimSpace(searchQuery)
@@ -96,6 +98,10 @@ func (r *itServiceRepo) SearchITServices(ctx context.Context, searchQuery string
 	// references.
 	rank := ""
 	var rankArgs []any
+	if len(ids) > 0 {
+		args = append(args, ids)
+		where += fmt.Sprintf(" AND s.id = ANY($%d::uuid[])", len(args))
+	}
 	if searchQuery != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(searchQuery)
 		args = append(args, "%"+escaped+"%")

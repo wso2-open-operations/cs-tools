@@ -19,7 +19,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -32,63 +31,12 @@ import (
 type callRequestService struct {
 	repo     repository.CallRequestRepository
 	userRepo repository.UserRepository
-	// snWriteback/snMirror back CreateCallRequest's and UpdateCallRequest's
-	// ServiceNow mirror writes under DATA_SOURCE=postgres-servicenow-dual-write
-	// -- both nil in every other mode. Set only via
-	// NewCallRequestServiceWithSNWriteback.
-	//
-	// CreateCallRequest is ServiceNow-FIRST and SYNCHRONOUS under this data
-	// source -- see createCallRequestSNFirst's own doc comment -- exactly
-	// like case/deployment/deployed_product/incident/problem/change_request's
-	// own CREATE paths, for the same orphan-avoidance reason. customer_call.id
-	// is therefore the real ServiceNow sys_id (round-tripped through
-	// sysidToUUID) from the moment the Postgres row exists, recoverable at any
-	// time via uuidToSysid(id) -- no separate id-mapping column is needed for
-	// a freshly created row.
-	//
-	// customer_call.sn_sys_id (migration 0135) and
-	// Set/GetCallRequestSNSysID still exist and are still read by
-	// UpdateCallRequest's mirror below, purely for backward compatibility
-	// with rows created before this change under the old Postgres-first
-	// behavior: those rows' id is a plain Postgres-generated UUID with no
-	// ServiceNow counterpart, and sn_sys_id is the only record of the
-	// mapping CreateCallRequest's old async mirror once persisted for them.
-	snWriteback *SNWritebackDispatcher
-	snMirror    CallRequestService
 }
 
 // NewCallRequestService constructs a CallRequestService backed by Postgres
 // (customer_call, migration 0073).
 func NewCallRequestService(repo repository.CallRequestRepository, userRepo repository.UserRepository) CallRequestService {
 	return &callRequestService{repo: repo, userRepo: userRepo}
-}
-
-// NewCallRequestServiceWithSNWriteback is NewCallRequestService plus the
-// wiring DATA_SOURCE=postgres-servicenow-dual-write needs: CreateCallRequest
-// becomes ServiceNow-first/synchronous (createCallRequestSNFirst) and
-// UpdateCallRequest dispatches a best-effort, asynchronous ServiceNow mirror
-// write onto mirror after the Postgres write commits -- see each method's own
-// doc comment. A separate constructor rather than extending
-// NewCallRequestService's own signature, same reasoning as
-// NewCaseServiceWithSNWriteback's own doc comment.
-func NewCallRequestServiceWithSNWriteback(repo repository.CallRequestRepository, userRepo repository.UserRepository, dispatcher *SNWritebackDispatcher, mirror CallRequestService) CallRequestService {
-	return &callRequestService{repo: repo, userRepo: userRepo, snWriteback: dispatcher, snMirror: mirror}
-}
-
-// callRequestSNCreator is implemented by *snCallRequestService
-// (createCallRequestSNFirstDetails, sn_call_request_service.go). A narrow
-// interface -- rather than adding this to the full CallRequestService
-// interface, which every implementer (including the plain, Postgres-backed
-// callRequestService itself) would then have to satisfy -- named for exactly
-// what createCallRequestSNFirst needs: the raw id/createdBy/createdOn
-// ServiceNow assigned. Unlike deploymentSNCreator there is no number field:
-// the SN integration service's call-request create response carries no
-// number at all (confirmed against its response shape), so customer_call.number
-// legitimately stays NULL for an SN-first-created row too, same as it already
-// is today -- this is a pre-existing, separately tracked gap, not something
-// this change fixes or regresses.
-type callRequestSNCreator interface {
-	createCallRequestSNFirstDetails(ctx context.Context, req domain.CreateCallRequestRequest) (id, createdBy string, createdOn time.Time, err error)
 }
 
 // callerEmail resolves the caller's email from their x-user-id-token -- the
@@ -155,59 +103,7 @@ func (s *callRequestService) CreateCallRequest(ctx context.Context, req domain.C
 		return domain.CreateCallRequestResponse{}, err
 	}
 
-	if s.snMirror != nil {
-		return s.createCallRequestSNFirst(ctx, req, user.ID, email)
-	}
-
 	return s.repo.CreateCallRequest(ctx, req, user.ID, email)
-}
-
-// createCallRequestSNFirst implements CreateCallRequest's
-// DATA_SOURCE=postgres-servicenow-dual-write path: ServiceNow-FIRST and
-// SYNCHRONOUS, exactly like deploymentService.createDeploymentSNFirst (and
-// case/deployed_product/incident/problem/change_request's own CREATE paths)
-// and for the same reason -- a Postgres-first create could leave a Postgres
-// row with no ServiceNow counterpart if an async mirror write then failed, a
-// PERMANENT orphan. Calling ServiceNow first, and only writing to Postgres
-// once that succeeds, makes that orphan impossible.
-//
-// On success, id/createdBy/createdOn come from ServiceNow's own response and
-// are used AS-IS for the Postgres insert
-// (CallRequestRepository.CreateCallRequestFromServiceNow) rather than
-// generated -- callerID/callerEmail are still the resolved caller's own
-// identity (used for customer_call.opened_by_id/created_by, matching the
-// plain-Postgres insert's own attribution), not anything ServiceNow returns.
-func (s *callRequestService) createCallRequestSNFirst(ctx context.Context, req domain.CreateCallRequestRequest, callerID, callerEmail string) (domain.CreateCallRequestResponse, error) {
-	creator, ok := s.snMirror.(callRequestSNCreator)
-	if !ok {
-		// Cannot happen with the real constructor (routes.go always passes a
-		// *snCallRequestService as mirror), but a fake mirror in a test that
-		// doesn't implement this would otherwise panic on the type assertion
-		// below instead of failing cleanly.
-		return domain.CreateCallRequestResponse{}, fmt.Errorf("call request SN mirror does not support create")
-	}
-
-	id, createdBy, createdOn, err := creator.createCallRequestSNFirstDetails(ctx, req)
-	if err != nil {
-		// ServiceNow never accepted the call request -- nothing is written to
-		// Postgres at all, by construction (s.repo.CreateCallRequestFromServiceNow
-		// is simply never called on this path). No orphan gets created.
-		return domain.CreateCallRequestResponse{}, err
-	}
-
-	resp, err := s.repo.CreateCallRequestFromServiceNow(ctx, req, id, createdBy, createdOn, callerID)
-	if err != nil {
-		// ServiceNow already has the call request at this point -- this is
-		// now real drift (ServiceNow has it, Postgres doesn't) needing
-		// operator attention, not a safely-rejected request. Logged loudly
-		// rather than only returned, same as createDeploymentSNFirst's
-		// equivalent Postgres-insert-failure path.
-		slog.ErrorContext(ctx, "sn create call request: ServiceNow call request created but the Postgres insert failed",
-			"callRequestId", id, "caseId", req.CaseID, "error", err)
-		return domain.CreateCallRequestResponse{}, err
-	}
-
-	return resp, nil
 }
 
 // SearchCallRequests implements CallRequestService.
@@ -296,9 +192,8 @@ func (s *callRequestService) SearchAllCallRequests(ctx context.Context, req doma
 	}, nil
 }
 
-// UpdateCallRequest implements CallRequestService. The input rules mirror the
-// ServiceNow implementation's (per-state required fields, except that a conclude
-// needs no notes -- see below); req.Assignee is
+// UpdateCallRequest implements CallRequestService. Input rules: per-state
+// required fields (a conclude needs no notes -- see below); req.Assignee is
 // interpreted as the assignee's email, resolved to a user id.
 // CancellationReason is stored in customer_call.reject_reason -- a distinct
 // column from the request's own "reason" (migration 0073, set once at
@@ -336,7 +231,7 @@ func (s *callRequestService) UpdateCallRequest(ctx context.Context, req domain.U
 	}
 	// A conclude with blank notes is a conclude with none: dropping them here (rather
 	// than storing "   ") keeps "Mark as completed" from overwriting the call's real
-	// notes, in Postgres and in the mirror, which both see this req.
+	// notes.
 	if req.State == domain.CallRequestStateConcluded && req.Notes != nil && strings.TrimSpace(*req.Notes) == "" {
 		req.Notes = nil
 	}
@@ -367,54 +262,6 @@ func (s *callRequestService) UpdateCallRequest(ctx context.Context, req domain.U
 	resp, err := s.repo.UpdateCallRequest(ctx, req, assigneeID, email)
 	if err != nil {
 		return domain.UpdateCallRequestResponse{}, err
-	}
-
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only. Postgres has already committed by this point. The SN sys_id
-	// resolution happens inside the dispatched closure (not here), since a
-	// stored sn_sys_id lookup must run after any earlier queued job for this
-	// same call request (e.g. a pre-this-change CREATE mirror that persists
-	// it) has already applied -- the dispatcher serializes jobs per entity
-	// key precisely so this ordering holds.
-	if s.snWriteback != nil {
-		mirrorReq := req
-		s.snWriteback.Dispatch(ctx, "call_request", req.ID, "update",
-			map[string]any{"id": req.ID, "state": req.State},
-			func(writeCtx context.Context) error {
-				// sn_sys_id first: authoritative for a row CREATE originally
-				// wrote it for (the old Postgres-first behavior -- see
-				// callRequestService's own doc comment). Falling back to
-				// deriving it from req.ID via uuidToSysid covers every row
-				// CreateCallRequest creates now (SN-first: req.ID already IS
-				// the real sys_id round-tripped through sysidToUUID, so no
-				// sn_sys_id column value is ever stored for it) -- without
-				// this fallback, a freshly created row's update mirror would
-				// skip forever, since GetCallRequestSNSysID never has
-				// anything to return for it.
-				snSysID, lookupErr := s.repo.GetCallRequestSNSysID(writeCtx, req.ID)
-				if lookupErr != nil {
-					return lookupErr
-				}
-				var resolvedSysID string
-				if snSysID != nil && *snSysID != "" {
-					resolvedSysID = *snSysID
-				} else {
-					resolvedSysID = uuidToSysid(req.ID)
-				}
-				// mirrorReq.ID is replaced with the mapped ServiceNow sys_id
-				// (as a UUID, since snMirror.UpdateCallRequest converts it
-				// back via uuidToSysid). CaseID is cleared: when set, the SN
-				// mirror does an extra GET-before-write
-				// (verifyCallRequestBelongsToCase, paging through ServiceNow
-				// search results) that this background mirror does not need
-				// -- the case linkage was already established at CREATE
-				// time and never changes on update.
-				mirrorReq.ID = sysidToUUID(resolvedSysID)
-				mirrorReq.CaseID = ""
-				_, err := s.snMirror.UpdateCallRequest(writeCtx, mirrorReq)
-				return err
-			},
-		)
 	}
 
 	return resp, nil

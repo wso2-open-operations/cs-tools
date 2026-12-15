@@ -18,11 +18,8 @@ package service
 
 import (
 	"context"
-	"errors"
-	"net/http"
 	"testing"
 
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
@@ -45,22 +42,5 @@ func TestCaseService_AggregateCases_ByProject(t *testing.T) {
 	}
 	if len(resp.Groups) != 2 || resp.Groups[0].Key != "p-1" || resp.Groups[0].Label != "Example Corp Production" || resp.TotalRecords != 6 {
 		t.Errorf("got %+v, want the two project buckets and a total of 6", resp)
-	}
-}
-
-// TestSNCaseService_AggregateCases_RefusesProject: the ServiceNow data
-// source has no project grouping, so it refuses one before any call.
-func TestSNCaseService_AggregateCases_RefusesProject(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
-		t.Fatalf("ServiceNow must not be called")
-	})
-	svc := NewServiceNowCaseService(newTestSNClient(t, mux), nil, nil, nil, nil, "", nil)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-	_, err := svc.AggregateCases(ctx, domain.AggregateCasesRequest{GroupBy: "project"})
-	var ve *apierror.ValidationError
-	if !errors.As(err, &ve) || ve.Msg != `groupBy "project" is not supported by this data source` {
-		t.Errorf("err = %v, want the project grouping refusal", err)
 	}
 }

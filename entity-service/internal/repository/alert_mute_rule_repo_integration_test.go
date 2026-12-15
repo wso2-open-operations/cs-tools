@@ -85,7 +85,7 @@ func alertMuteRuleTestPool(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply 0180's %q: %v", part.from, err)
 		}
 	}
-	for _, file := range []string{"0278_alert_mute_rule.sql", "0278_alert_mute_rule.sql", "100028_alert_mute_rule_rls.sql", "100028_alert_mute_rule_rls.sql"} {
+	for _, file := range []string{"0369_alert_mute_rule.sql", "0369_alert_mute_rule.sql", "100035_alert_mute_rule_rls.sql", "100035_alert_mute_rule_rls.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)

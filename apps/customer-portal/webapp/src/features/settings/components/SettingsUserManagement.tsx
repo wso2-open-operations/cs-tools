@@ -118,6 +118,7 @@ import { joinStaffName } from "@utils/staffNameMarker";
 export default function SettingsUserManagement({
   projectId,
   canAddOrRemoveUsers = true,
+  projectTypeLabel,
 }: SettingsUserManagementProps): JSX.Element {
   const theme = useTheme();
   const [searchQuery, setSearchQuery] = useState("");
@@ -626,6 +627,7 @@ export default function SettingsUserManagement({
       <AddUserModal
         open={isAddModalOpen}
         projectId={projectId}
+        projectTypeLabel={projectTypeLabel}
         onClose={() => setIsAddModalOpen(false)}
         onSubmit={handleAddUser}
       />
@@ -633,6 +635,7 @@ export default function SettingsUserManagement({
       <EditUserModal
         open={editTarget !== null}
         contact={editTarget}
+        projectTypeLabel={projectTypeLabel}
         isSubmitting={patchContact.isPending}
         onClose={() => setEditTarget(null)}
         onSubmit={handleEditUser}

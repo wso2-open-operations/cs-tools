@@ -112,23 +112,6 @@ func TestExtractTemplateFields_WithoutTemplatesSplitsOnEveryHeading(t *testing.T
 	}
 }
 
-func TestExtractSNIssueFields_OnlyTemplateHeadingsSplit(t *testing.T) {
-	f := extractSNIssueFields(nestedHeadingsBody, nestedHeadings())
-	var keys []string
-	for _, e := range f.order {
-		keys = append(keys, e.key)
-	}
-	if got, want := strings.Join(keys, ","), "u_change_request_type,priority,u_short_description,description,u_implementation_plan,u_test_plan,u_customer_reference"; got != want {
-		t.Fatalf("keys = %s\nwant   %s", got, want)
-	}
-	if got, _ := f.get("description"); !strings.Contains(got, "Add the property to vault.") || !strings.Contains(got, "Never in Git.") {
-		t.Errorf("description = %q, want the text under its nested headings", got)
-	}
-	if got, _ := f.get("priority"); got != "2 - High" {
-		t.Errorf("priority = %q, want the field's own value, not the Test Plan's repeat", got)
-	}
-}
-
 const sampleIssueForm = `name: SR Change
 body:
   - type: markdown

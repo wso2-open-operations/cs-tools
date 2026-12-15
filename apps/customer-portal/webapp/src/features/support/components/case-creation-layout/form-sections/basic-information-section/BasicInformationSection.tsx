@@ -39,7 +39,7 @@ import {
   isProductDropdownEmpty,
 } from "@features/support/utils/caseCreation";
 import { paginatedSelectMenuListProps } from "@utils/common";
-import { isCloudSupportProject } from "@utils/permission";
+import { isCloudSupportProject, isInternalAppSupportProject } from "@utils/permission";
 
 // Sentinel values for the "add new" row appended to each dropdown's menu, so
 // it stays reachable while the menu is open instead of living in a button
@@ -81,6 +81,13 @@ export function BasicInformationSection({
   onAddProduct,
   children,
 }: BasicInformationSectionProps & { projectTypeLabel?: string | null }): JSX.Element {
+  // An internal application's deployed products have no versions, so the
+  // field is the app itself.
+  const productFieldLabel = isInternalAppSupportProject(projectTypeLabel)
+    ? "App"
+    : isCloudSupportProject(projectTypeLabel)
+      ? "Product"
+      : "Product Version";
   const handleDeploymentsMenuScroll = (e: UIEvent<HTMLElement>) => {
     if (
       !onLoadMoreDeployments ||
@@ -306,7 +313,7 @@ export function BasicInformationSection({
           {/* product field label container */}
           <Box sx={{ mb: 1, display: "flex", alignItems: "center", gap: 1 }}>
             <Typography variant="caption">
-              {isCloudSupportProject(projectTypeLabel) ? "Product" : "Product Version"}{" "}
+              {productFieldLabel}{" "}
               <Box component="span" sx={{ color: "warning.main" }}>
                 *
               </Box>
@@ -354,8 +361,7 @@ export function BasicInformationSection({
                     if (showNoProductsHint) {
                       return EMPTY_DROPDOWN_PLACEHOLDER;
                     }
-                    const productLabel = isCloudSupportProject(projectTypeLabel) ? "Product" : "Product Version";
-                    return `Select ${productLabel}...`;
+                    return `Select ${productFieldLabel}...`;
                   }
                   if (listedOption) {
                     return listedOption.label;
@@ -376,7 +382,7 @@ export function BasicInformationSection({
                       : "Select deployment first"
                     : showNoProductsHint
                       ? EMPTY_DROPDOWN_PLACEHOLDER
-                      : `Select ${isCloudSupportProject(projectTypeLabel) ? "Product" : "Product Version"}...`}
+                      : `Select ${productFieldLabel}...`}
                 </MenuItem>
                 {useProductOptionList
                   ? productOptionList!.map((p) => (

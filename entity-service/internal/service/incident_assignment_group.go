@@ -28,8 +28,7 @@ import (
 )
 
 // assignmentGroupLookups is how resolveAssignmentGroup reads one data source:
-// Postgres (incidentService) or ServiceNow (snIncidentService). The decision
-// itself is the same code for both.
+// Postgres (incidentService).
 type assignmentGroupLookups struct {
 	// supportGroupOf returns the service's name and support group; Found is
 	// false when no service has the id.
@@ -56,7 +55,7 @@ const errAssignmentGroupNotAllowed = "assignmentGroupId must be an active group 
 //
 // *** THE ONLY PLACE THE GROUP IS CHOSEN. *** Every caller -- the portal, the
 // microapp, alert-born incidents from sre-alert-core-service, any M2M client --
-// and every DATA_SOURCE goes through it, once, before any write:
+// goes through it, once, before any write:
 //
 //  1. assignmentGroupId sent: used if it is in the support-group set, else a
 //     400 (a value that is not a UUID is a 400 too). A blank value is not sent.
@@ -67,9 +66,6 @@ const errAssignmentGroupNotAllowed = "assignmentGroupId must be an active group 
 //     unassigned, logged as an error (a misconfiguration, not a bad request).
 //  5. a lookup that fails returns its error: the incident is not created,
 //     rather than created unassigned.
-//
-// In dual-write mode it runs on Postgres before the ServiceNow create, so both
-// stores get the same group and a refused group never reaches ServiceNow.
 //
 // An invalid serviceId is left for request validation to reject.
 func resolveAssignmentGroup(ctx context.Context, req domain.CreateIncidentRequest, defaultServiceID string, l assignmentGroupLookups) (assignmentGroupDecision, error) {
@@ -181,26 +177,11 @@ func nameOrID(name, id string) string {
 
 // WithIncidentDefaultService sets the default service (INCIDENT_DEFAULT_SERVICE_ID)
 // whose support group an incident gets when its own service has none. Applies
-// to the Postgres and the ServiceNow incident services; the dual-write
-// ServiceNow mirror never decides a group, so it needs none.
+// to the Postgres incident service.
 func WithIncidentDefaultService(svc IncidentService, serviceID string) IncidentService {
 	switch s := svc.(type) {
 	case *incidentService:
 		s.defaultServiceID = strings.TrimSpace(serviceID)
-	case *snIncidentService:
-		s.defaultServiceID = strings.TrimSpace(serviceID)
-	}
-	return svc
-}
-
-// WithIncidentExtraAssignmentGroups sets the groups an incident may be created
-// in although they support no service (INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS).
-// Only the ServiceNow incident service needs it: the Postgres service reads
-// the allowlist through its repository (repository.NewIncidentRepository), and
-// the dual-write ServiceNow mirror never decides a group.
-func WithIncidentExtraAssignmentGroups(svc IncidentService, groupIDs []string) IncidentService {
-	if s, ok := svc.(*snIncidentService); ok {
-		s.extraGroupIDs = append([]string(nil), groupIDs...)
 	}
 	return svc
 }

@@ -310,6 +310,39 @@ export interface SchedulePublicHolidaysResponse {
   count: number;
 }
 
+/** One stored holiday day, as the holiday editor lists it. */
+export interface StoredPublicHoliday {
+  country: string;
+  /** YYYY-MM-DD. */
+  date: string;
+  title: string;
+  /** CALENDAR: the daily refresh; MANUAL: added in the portal. */
+  source: "CALENDAR" | "MANUAL";
+  /** Who added or last changed a manual day. */
+  updatedBy?: string;
+}
+
+/** GET /team-schedule/public-holidays. */
+export interface PublicHolidaysList {
+  holidays: StoredPublicHoliday[];
+  /** Every stored country plus Sri Lanka and India. */
+  countries: string[];
+  /** Whether the reader may add or remove holidays (a portal or rota admin). */
+  canEdit: boolean;
+}
+
+/** One day of an add. */
+export interface ManualPublicHoliday {
+  date: string;
+  title: string;
+}
+
+/** POST /team-schedule/public-holidays. */
+export interface AddPublicHolidaysPayload {
+  country: string;
+  holidays: ManualPublicHoliday[];
+}
+
 export interface SearchSchedulePublicHolidaysPayload {
   userIds: string[];
   from: string;
@@ -479,7 +512,7 @@ export interface PagingReadinessResponse {
 }
 
 /**
- * The Rota access tab: who may change the rotas beyond the team leads.
+ * The Rota Settings tab: who may change the rotas beyond the team leads.
  *
  * A rota admin edits every team in one family. A rota marker edits one team's
  * rota -- rotations, leave and allocations -- and nothing else. canManage is
@@ -497,6 +530,10 @@ export interface RotaAccess {
     /** The families whose teams' members the reader may add and remove (the
      *  same rule as markerFamilies). Absent from an older server. */
     memberFamilies?: RotaFamily[];
+    /** The teams whose members the reader may add and remove as their lead
+     *  (the SME teams they lead), beyond memberFamilies. Absent from an older
+     *  server. */
+    memberTeams?: string[];
   };
   rotaAdmins: RotaAdminGrant[];
   markers: RotaMarkerGrant[];
@@ -780,6 +817,12 @@ export type SaveRotaReminderSettings = {
    * before it existed.
    */
   inviteCopyTo?: string[];
+  /**
+   * Copied (Cc) on the rota-mark warning only: the "weekday rota is not
+   * complete" email to the rota admins. Absent on settings saved before it
+   * existed.
+   */
+  markCheckCopyTo?: string[];
 };
 
 /** The saved settings of one group, with who last changed them. */
@@ -823,54 +866,3 @@ export type RotaReminderRequest = {
  * recorded as a real reminder.
  */
 export type SendRotaReminder = { kind: RotaReminderKind; test: boolean };
-
-/** A CRE member a Public holiday tag was placed for, on that day. */
-export interface HolidayAvailabilityMember {
-  userId: string;
-  name: string;
-  email?: string;
-  /** TAGGED: off for the holiday. AVAILABLE: the tag was removed; works.
-   *  AWAY: another tag (leave) that day. */
-  status: "TAGGED" | "AVAILABLE" | "AWAY";
-  /** The Public holiday tag, while TAGGED. */
-  absenceId?: string;
-  awayKind?: string;
-}
-
-/** A rota turn that day with nobody available on it. */
-export interface HolidayAvailabilityTurn {
-  shiftCode: string;
-  shiftLabel: string;
-  userId: string;
-  name: string;
-}
-
-export type HolidayAvailabilityStatus =
-  | "NEEDS_MARKING"
-  | "AWAITING_CONFIRMATION"
-  | "CONFIRMED"
-  | "NEEDS_ATTENTION";
-
-/** One CRE team's availability on one public holiday. */
-export interface HolidayAvailability {
-  teamKey: string;
-  teamName: string;
-  date: string;
-  titles: string[];
-  countries: string[];
-  status: HolidayAvailabilityStatus;
-  /** Every turn covered and confirmed: the reminders stop. */
-  fullyMarked: boolean;
-  members: HolidayAvailabilityMember[];
-  turns: number;
-  uncovered: HolidayAvailabilityTurn[];
-  confirmedBy?: string;
-  confirmedOn?: string;
-  /** Whether the reader may confirm or withdraw (and make members available). */
-  canConfirm: boolean;
-}
-
-export interface HolidayAvailabilityResponse {
-  holidays: HolidayAvailability[];
-  count: number;
-}

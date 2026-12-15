@@ -29,8 +29,8 @@ import (
 //go:embed disposable_domains.txt
 var disposableList string
 
-// internalDomains are WSO2's own; their subdomains count too.
-var internalDomains = []string{"wso2.com"}
+// internalDomains are WSO2's own (Choreo Labs included); their subdomains count too.
+var internalDomains = []string{"wso2.com", "choreolabs.com"}
 
 // freeProviders are consumer mail providers.
 var freeProviders = setOf(
@@ -38,6 +38,12 @@ var freeProviders = setOf(
 	"hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "aol.com",
 	"proton.me", "protonmail.com", "gmx.com", "zoho.com", "yandex.com", "mail.com",
 	"21cn.com",
+	"hotmail.co.uk", "hotmail.fr", "hotmail.de", "hotmail.it", "hotmail.es",
+	"yahoo.co.uk", "yahoo.co.jp", "yahoo.co.in", "yahoo.fr", "yahoo.de", "yahoo.ca", "yahoo.com.au",
+	"outlook.de", "outlook.fr", "live.co.uk", "live.fr", "live.de",
+	"gmx.de", "gmx.net", "gmx.at", "gmx.ch", "web.de", "mail.ru", "yandex.ru",
+	"qq.com", "163.com", "126.com", "naver.com", "daum.net", "rediffmail.com",
+	"hey.com", "fastmail.com", "tutanota.com", "pm.me",
 )
 
 // notDisposable are on the upstream list but are real mail providers. They are
@@ -66,10 +72,20 @@ func NewLists() *Lists {
 	return &Lists{disposable: set}
 }
 
-// Disposable reports whether domain is on the disposable list.
+// Disposable reports whether domain, or any parent domain of it, is on the
+// disposable list (foo.mailinator.com counts when mailinator.com is listed).
 func (l *Lists) Disposable(domain string) bool {
-	_, ok := l.disposable[domain]
-	return ok
+	for d := domain; d != ""; {
+		if _, ok := l.disposable[d]; ok {
+			return true
+		}
+		_, rest, found := strings.Cut(d, ".")
+		if !found {
+			break
+		}
+		d = rest
+	}
+	return false
 }
 
 // Size is how many disposable domains are loaded.

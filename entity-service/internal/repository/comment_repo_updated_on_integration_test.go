@@ -79,6 +79,7 @@ func seedCommentUpdatedOnFixture(t *testing.T) (context.Context, *repository.Sco
 		_, _ = pool.Exec(internal, `DELETE FROM project WHERE id = $1`, cuProjectID)
 		_, _ = pool.Exec(internal, `DELETE FROM account_contact WHERE id = $1`, cuContactID)
 		_, _ = pool.Exec(internal, `DELETE FROM account WHERE id = $1`, cuAccountID)
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(internal, q, a...); return err }, cuContactID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -99,8 +100,7 @@ func seedCommentUpdatedOnFixture(t *testing.T) (context.Context, *repository.Sco
 	now := time.Now().UTC()
 	mustPool(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'CU Test Account', 'CU-ACC-1', 'sf-cu-acc-1')`, cuAccountID, now)
-	mustPool(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'CU Test Contact', $3)`, cuContactID, now, cuAccountID)
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := pool.Exec(internal, q, a...); return err }, cuContactID, cuAccountID, cuMember, now)
 	mustPool(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'CUTEST', 'sf-cutest', $3)`, cuProjectID, now, cuAccountID)
 	mustPool(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)

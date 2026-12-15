@@ -42,6 +42,14 @@ type entityAccountClient interface {
 // entity service for data access.
 type AccountHandler struct {
 	entity entityAccountClient
+	sf     salesforceLinks
+}
+
+// WithSalesforceBaseURL turns on the salesforceUrl field on account responses.
+// An empty base leaves the feature off.
+func (h *AccountHandler) WithSalesforceBaseURL(base string) *AccountHandler {
+	h.sf = newSalesforceLinks(base)
+	return h
 }
 
 // NewAccountHandler creates an AccountHandler backed by the given entity client.
@@ -70,7 +78,7 @@ func (h *AccountHandler) GetAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, h.sf.annotateObject(result, salesforceAccountObject))
 }
 
 // SearchAccounts handles POST /accounts/search.
@@ -104,7 +112,7 @@ func (h *AccountHandler) SearchAccounts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, h.sf.annotateList(result, "accounts", salesforceAccountObject))
 }
 
 // SearchAccountContacts handles POST /accounts/{id}/contacts/search.
@@ -150,7 +158,9 @@ func (h *AccountHandler) SearchAccountContacts(w http.ResponseWriter, r *http.Re
 }
 
 // UpdateAccountTeams handles PATCH /accounts/{id}: updates an account's CRE
-// team and/or SRE team assignment. The endpoint is path-scoped, so the
+// team and/or SRE team assignment, or turns the AI tools on or off for it
+// (isAiUseEnabled; entity-service admits that field only from this backend
+// acting for a signed-in person). The endpoint is path-scoped, so the
 // request body is capped and forwarded to the entity service as-is (no
 // fields are injected) and the response is returned verbatim. Restricted to
 // callers holding the "admin" role — enforced by the PermAdmin permission

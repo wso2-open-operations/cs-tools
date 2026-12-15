@@ -24,8 +24,8 @@ import (
 
 // CaseActivityEvent is one work_item_activity row -- a field's value
 // changing at a point in time. See SLAEngineRepository.ListCaseActivityEvents'
-// own doc comment for what this backs and its real, known gap (the
-// ServiceNow-backed write path never populates this table at all).
+// own doc comment for what this backs and its known gap (a case only synced
+// from ServiceNow has no rows).
 type CaseActivityEvent struct {
 	FieldName string
 	OldValue  string

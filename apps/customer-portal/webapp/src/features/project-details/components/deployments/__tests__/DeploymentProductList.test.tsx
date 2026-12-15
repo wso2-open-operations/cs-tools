@@ -26,6 +26,14 @@ import { usePostDeploymentProduct } from "@features/project-details/api/usePostD
 import { usePatchDeploymentProduct } from "@features/project-details/api/usePatchDeploymentProduct";
 import type { DeploymentProductItem } from "@features/project-details/types/deployments";
 
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => true,
+    canCreateCase: true,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@features/project-details/api/usePostDeploymentProductsSearch");
 vi.mock("@features/project-details/api/useGetProducts");
 vi.mock("@features/project-details/api/useSearchProductVersions");

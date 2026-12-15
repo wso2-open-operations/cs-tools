@@ -58,7 +58,8 @@ func TestProjectStatsIntegration_TimeCardReportVisibility(t *testing.T) {
 		_, _ = scoped.Exec(sys, `DELETE FROM work_item WHERE created_by = 'tcv-test'`)
 		_, _ = pool.Exec(sys, `DELETE FROM project_contact WHERE created_by = 'tcv-test'`)
 		_, _ = pool.Exec(sys, `DELETE FROM project_group WHERE created_by = 'tcv-test'`)
-		_, _ = pool.Exec(sys, `DELETE FROM account_contact WHERE id = $1`, tcvAccountContactID)
+		_, _ = pool.Exec(sys, `DELETE FROM account_contact WHERE id = $1 OR created_by = 'tcv-test'`, tcvAccountContactID)
+		_, _ = pool.Exec(sys, `DELETE FROM "user" WHERE user_name LIKE 'tcv-contact-%'`)
 		_, _ = pool.Exec(sys, `DELETE FROM "user" WHERE user_name = 'tcv-test@example.com'`)
 		_, _ = pool.Exec(sys, `DELETE FROM project WHERE id = $1`, tcvProjectID)
 		_, _ = pool.Exec(sys, `DELETE FROM account WHERE id = $1`, tcvAccountID)
@@ -93,9 +94,20 @@ func TestProjectStatsIntegration_TimeCardReportVisibility(t *testing.T) {
 		mustExec(`INSERT INTO project_group_role (id, created_on, updated_on, created_by, updated_by, project_group_id, project_role_id)
 		          VALUES (gen_random_uuid(), now(), now(), 'tcv-test', 'tcv-test', $1::uuid, $2::uuid)`,
 			"53333333-0000-0000-0000-00000000000"+group[len(group)-1:], roleID)
+		// Each membership has its own account_contact linked to an active EXTERNAL
+		// user holding the same email (user_type is recomputed on insert, hence the UPDATE).
+		suffix := group[len(group)-1:]
+		contactUserID := "58888888-0000-0000-0000-00000000000" + suffix
+		contactAccountContactID := "57777777-0000-0000-0000-00000000000" + suffix
+		mustExec(`INSERT INTO "user" (id, created_on, updated_on, user_name, email, is_active)
+		          VALUES ($1::uuid, now(), now(), $2, $3, true)`, contactUserID, "tcv-contact-"+email, email)
+		mustExec(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1::uuid`, contactUserID)
+		mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+		          VALUES ($1::uuid, now(), now(), 'tcv-test', 'tcv-test', $2, $3, $4::uuid)`,
+			contactAccountContactID, "tcv-contact-"+email, tcvAccountID, contactUserID)
 		mustExec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
-		          VALUES ($1::uuid, now(), now(), 'tcv-test', 'tcv-test', $2, $3, $4, 'REGISTERED')`,
-			"54444444-0000-0000-0000-00000000000"+group[len(group)-1:], email, tcvAccountContactID, tcvProjectID)
+		          VALUES ($1::uuid, now(), now(), 'tcv-test', 'tcv-test', $2, $3::uuid, $4, 'REGISTERED')`,
+			"54444444-0000-0000-0000-00000000000"+suffix, email, contactAccountContactID, tcvProjectID)
 		mustExec(`INSERT INTO project_contact_group (id, created_on, updated_on, created_by, updated_by, project_contact_id, project_group_id)
 		          VALUES (gen_random_uuid(), now(), now(), 'tcv-test', 'tcv-test', $1::uuid, $2::uuid)`,
 			"54444444-0000-0000-0000-00000000000"+group[len(group)-1:], "53333333-0000-0000-0000-00000000000"+group[len(group)-1:])
