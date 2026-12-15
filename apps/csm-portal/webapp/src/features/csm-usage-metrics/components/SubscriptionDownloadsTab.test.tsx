@@ -54,8 +54,8 @@ describe("SubscriptionDownloadsTab", () => {
   it("lists projects with a status chip per row", () => {
     render(<SubscriptionDownloadsTab />);
     expect(screen.getByText("ACME")).toBeInTheDocument();
-    expect(screen.getByText("Not downloaded", { selector: "tbody *" })).toBeInTheDocument();
-    expect(screen.getByText("Downloaded", { selector: "tbody *" })).toBeInTheDocument();
+    expect(screen.getByText("Pending", { selector: "tbody *" })).toBeInTheDocument();
+    expect(screen.getByText("Completed", { selector: "tbody *" })).toBeInTheDocument();
     expect(screen.getByText("1–2 of 2")).toBeInTheDocument();
   });
 
@@ -100,7 +100,7 @@ describe("SubscriptionDownloadsTab", () => {
   it("sends the date window and keeps Completed while one is set", () => {
     render(<SubscriptionDownloadsTab />);
     pickState("All");
-    fireEvent.change(pickerInput("Downloaded from (UTC)"), { target: { value: "12/01/2025" } });
+    fireEvent.change(pickerInput("From"), { target: { value: "12/01/2025" } });
     expect(postApiData).toHaveBeenLastCalledWith(
       { filters: { searchQuery: "", downloaded: true, from: "2025-12-01" }, pagination: { limit: 20, offset: 0 } },
       URL,
@@ -110,7 +110,7 @@ describe("SubscriptionDownloadsTab", () => {
 
   it("refuses a date typed after today", () => {
     render(<SubscriptionDownloadsTab />);
-    fireEvent.change(pickerInput("Downloaded to (UTC)"), { target: { value: "01/01/2999" } });
+    fireEvent.change(pickerInput("To"), { target: { value: "01/01/2999" } });
     expect(postApiData).not.toHaveBeenCalledWith(
       expect.objectContaining({ filters: expect.objectContaining({ to: expect.anything() }) }),
       URL,
