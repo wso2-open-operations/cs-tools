@@ -134,6 +134,7 @@ import HelpPage from "@features/help/pages/HelpPage";
 import CsmKBArticlesLayout from "@features/csm-kb-articles/pages/CsmKBArticlesLayout";
 import ProductsLayout from "@features/csm-products/pages/ProductsLayout";
 import ProductCatalogPage from "@features/csm-products/pages/ProductCatalogPage";
+import CatalogProductNamesPage from "@features/csm-products/pages/CatalogProductNamesPage";
 import ReleaseLinesPage from "@features/csm-products/pages/ReleaseLinesPage";
 import CsmKBArticlesAllPage from "@features/csm-kb-articles/pages/CsmKBArticlesAllPage";
 import CsmKBArticlesListPage from "@features/csm-kb-articles/pages/CsmKBArticlesListPage";
@@ -445,6 +446,8 @@ export default function App(): JSX.Element {
                             Products and keep Release lines through feature overrides. */}
                         <Route index element={<SectionIndexRedirect sectionId="admin.product-catalog" />} />
                         <Route path="products" element={<ProductCatalogPage />} />
+                        <Route path="services" element={<CatalogProductNamesPage productClass="service" />} />
+                        <Route path="apps" element={<CatalogProductNamesPage productClass="internal_app" />} />
                         <Route path="release-lines" element={<ReleaseLinesPage />} />
                       </Route>
                     </Route>

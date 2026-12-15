@@ -114,7 +114,7 @@ write failed (USR-284).
 **USR-215** Internal projects (those whose account has no Salesforce record) have their own
 member routes, `POST /projects/{id}/internal-contacts`,
 `POST /projects/{id}/internal-contacts/remove` and
-`POST /projects/{id}/internal-contacts/roles` (replace a member's roles; at least one). Only internal callers may use them. They
+`POST /projects/{id}/internal-contacts/roles` (replace a member's roles; at least one, and only Portal user or Admin, as on every internal-project write). Only internal callers may use them. They
 exist whenever Postgres is the main data source, with no feature flag and no Salesforce
 settings, and they never call Salesforce.
 

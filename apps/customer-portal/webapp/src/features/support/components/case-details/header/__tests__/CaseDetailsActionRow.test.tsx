@@ -63,6 +63,7 @@ const useCustomerPermissionsMock = vi.fn(
     isInternalUser?: boolean;
     isReadOnly?: boolean;
     isContactOfProject?: (projectId: string) => boolean;
+    roles?: string[];
     canCreateCase: boolean;
     canUpdateCase: boolean;
   } => ({
@@ -83,9 +84,12 @@ vi.mock("@hooks/useLogger", () => ({
   }),
 }));
 
+// A role matrix reduced to "customer_admin may write cases".
 vi.mock("@hooks/useCustomerPermissions", () => ({
+  hasCustomerPermission: (roles: string[]) => roles.includes("customer_admin"),
   useCustomerPermissions: () => ({
     isContactOfProject: () => false,
+    roles: [],
     ...useCustomerPermissionsMock(),
   }),
 }));
@@ -211,7 +215,9 @@ describe("CaseDetailsActionRow", () => {
       expect(close).toBeDisabled();
       fireEvent.click(close);
 
-      expect(screen.queryByText("Confirm State Change")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Confirm State Change"),
+      ).not.toBeInTheDocument();
       expect(mutateMock).not.toHaveBeenCalled();
     });
 
@@ -222,7 +228,9 @@ describe("CaseDetailsActionRow", () => {
       expect(accept).toBeDisabled();
       fireEvent.click(accept);
 
-      expect(screen.queryByText("Confirm State Change")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Confirm State Change"),
+      ).not.toBeInTheDocument();
       expect(mutateMock).not.toHaveBeenCalled();
       expect(
         screen.getByRole("button", { name: "Reject Solution" }),
@@ -232,7 +240,9 @@ describe("CaseDetailsActionRow", () => {
     it("explains why Close is unavailable via a tooltip", async () => {
       renderActionRow({ statusLabel: "Open" });
 
-      fireEvent.mouseOver(screen.getByRole("button", { name: "Close" }).parentElement!);
+      fireEvent.mouseOver(
+        screen.getByRole("button", { name: "Close" }).parentElement!,
+      );
 
       expect(
         await screen.findByText(
@@ -284,7 +294,9 @@ describe("CaseDetailsActionRow", () => {
     expect(
       screen.getByRole("button", { name: "Open Related Case" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Close" }),
+    ).not.toBeInTheDocument();
   });
 
   it("should hide Open Related Case when closed more than 2 months ago", () => {
@@ -456,7 +468,35 @@ describe("CaseDetailsActionRow", () => {
       });
       renderActionRow({ statusLabel: "Awaiting Info" });
 
-      expect(screen.queryByRole("button", { name: "Wait on WSO2" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Wait on WSO2" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("an account owner with a customer role (read only everywhere but their contact projects)", () => {
+    const owner = (isContact: boolean) => ({
+      isExternalUser: true,
+      isInternalUser: true,
+      isContactOfProject: () => isContact,
+      isReadOnly: true,
+      roles: ["customer_admin", "internal"],
+      canCreateCase: false,
+      canUpdateCase: false,
+    });
+
+    it("is offered no state action on a project they are not a contact of", () => {
+      useCustomerPermissionsMock.mockReturnValue(owner(false));
+      renderActionRow({ statusLabel: "Open" });
+      expect(
+        screen.queryByRole("button", { name: "Close" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("acts as a customer on a project they are a contact of", () => {
+      useCustomerPermissionsMock.mockReturnValue(owner(true));
+      renderActionRow({ statusLabel: "Open" });
+      expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
     });
   });
 
@@ -499,8 +539,12 @@ describe("CaseDetailsActionRow", () => {
         escalationLevelId: "0",
         isCurrentUserLead: true,
       });
-      expect(screen.queryByRole("button", { name: "Wait on WSO2" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Escalate Case" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Wait on WSO2" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Escalate Case" }),
+      ).not.toBeInTheDocument();
     });
   });
 
@@ -532,7 +576,11 @@ describe("CaseDetailsActionRow", () => {
     });
 
     it("never shows the De-escalate button even when escalated", () => {
-      renderActionRow({ statusLabel: "Open", isEscalated: true, canDeescalate: true });
+      renderActionRow({
+        statusLabel: "Open",
+        isEscalated: true,
+        canDeescalate: true,
+      });
       expect(
         screen.queryByRole("button", { name: "De-escalate Case" }),
       ).not.toBeInTheDocument();

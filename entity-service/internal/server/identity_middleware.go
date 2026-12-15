@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
@@ -56,6 +57,15 @@ func callerIdentityMiddleware(access service.AccessService) func(http.Handler) h
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
+			// An account owner sees every project read only, but on a project
+			// they are a contact of they act as a customer. So a write is resolved
+			// as a customer scoped to their contact projects (writable there,
+			// refused everywhere else); only a read keeps the view-all scope.
+			if id := auth.IdentityFromContext(ctx); id.ViewAllReadOnly && !isReadRequest(r) {
+				id.ViewAllReadOnly = false
+				id.ScopeToMemberships = true
+				ctx = auth.WithIdentity(ctx, id)
+			}
 			if scope, err := access.ResolveScope(ctx); err == nil {
 				if scope.ReadOnly && !isReadRequest(r) {
 					apierror.WriteJSON(w, http.StatusForbidden, "this view is read only")

@@ -24,6 +24,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
@@ -149,4 +150,41 @@ func TestCallerIdentityMiddleware_OtherCallersMayWrite(t *testing.T) {
 			t.Errorf("%s: POST /cases = %d, handler called = %v, want it to pass", name, rec.Code, called)
 		}
 	}
+}
+
+// An account owner's view-all header applies to reads only: a write is resolved
+// as a customer scoped to the caller's contact projects, so they can act on a
+// project they are a contact of and nowhere else.
+func TestCallerIdentityMiddleware_OwnerWriteResolvesAsCustomer(t *testing.T) {
+	for _, tc := range []struct {
+		method, path               string
+		wantReadOnly, wantMemberOf bool
+	}{
+		{http.MethodGet, "/cases/1", true, false},
+		{http.MethodPost, "/cases/search", true, false},
+		{http.MethodPatch, "/cases/1", false, true},
+		{http.MethodPost, "/cases/1/comments", false, true},
+	} {
+		var got auth.Identity
+		access := identityEchoAccess{got: &got}
+		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req = req.WithContext(auth.WithIdentity(req.Context(), auth.Identity{ViewAllReadOnly: true}))
+		callerIdentityMiddleware(access)(next).ServeHTTP(httptest.NewRecorder(), req)
+		if got.ViewAllReadOnly != tc.wantReadOnly || got.ScopeToMemberships != tc.wantMemberOf {
+			t.Errorf("%s %s: identity viewAllReadOnly=%v scopeToMemberships=%v, want %v/%v",
+				tc.method, tc.path, got.ViewAllReadOnly, got.ScopeToMemberships, tc.wantReadOnly, tc.wantMemberOf)
+		}
+	}
+}
+
+// identityEchoAccess records the identity ResolveScope was asked about.
+type identityEchoAccess struct {
+	service.AccessService
+	got *auth.Identity
+}
+
+func (s identityEchoAccess) ResolveScope(ctx context.Context) (service.AccessScope, error) {
+	*s.got = auth.IdentityFromContext(ctx)
+	return service.AccessScope{}, nil
 }

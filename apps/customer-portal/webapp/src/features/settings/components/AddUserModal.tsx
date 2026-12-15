@@ -209,6 +209,15 @@ export default function AddUserModal({
     );
   }, [email, validateContact]);
 
+  // The project type can arrive after a role was ticked: drop any role an
+  // Internal App Support project does not allow, so none is submitted.
+  useEffect(() => {
+    if (!isInternalApp) return;
+    if (!INTERNAL_APP_ALLOWED_ROLE_IDS.includes("lead")) setIsLead(false);
+    if (!INTERNAL_APP_ALLOWED_ROLE_IDS.includes("security")) setIsSecurityContact(false);
+    if (!INTERNAL_APP_ALLOWED_ROLE_IDS.includes("webuser")) setIsWebUser(false);
+  }, [isInternalApp]);
+
   const handleBackToEmail = useCallback(() => {
     setStep(AddUserModalStep.EMAIL);
     setFirstName("");
