@@ -149,49 +149,42 @@ func productClassMatches(class *string, normalizedWant string) bool {
 	return normalizedWant == "product_model" && postgresProductClasses[normalizedClass]
 }
 
-// customerVisibleProductClasses is the closed set of product classes a
-// customer may ever see or pick: the Postgres "software"/"service" classes
-// plus "product_model" (the portal's own enum, also the display label
-// some data sources use for the same row granularity). Anything else, in particular
-// "internal_app" (internal applications, which carry no versions), is
-// excluded server-side no matter what the client asks for.
-var customerVisibleProductClasses = map[string]bool{
-	"product_model": true,
-	"software":      true,
-	"service":       true,
-}
+// customerProductClassSoftware is the only product class a customer may see
+// or pick. Cloud/service products are added by the support team, never by a
+// customer, so "service" is not customer-visible; neither is "internal_app"
+// (internal applications, which carry no versions).
+const customerProductClassSoftware = "software"
 
 // IsCustomerVisibleProductClass reports whether a product with this class may
-// be shown to a customer. A nil class is not visible.
+// be shown to a customer: only a software product. A nil class is not visible.
 func IsCustomerVisibleProductClass(class *string) bool {
-	return class != nil && customerVisibleProductClasses[normalizeProductClass(*class)]
+	return class != nil && normalizeProductClass(*class) == customerProductClassSoftware
 }
 
 // ValidateRequestedProductClass checks a client-supplied class hint. It
-// accepts "" (no hint) or any spelling of a customer-visible class and
-// rejects everything else, including "internal_app", so a tampered value can
-// never widen the result.
+// accepts "" (no hint), "product_model" (the portal's own hint, meaning
+// software) or "software", in any casing, and rejects everything else,
+// including "service" and "internal_app", so a tampered value can never widen
+// the result.
 func ValidateRequestedProductClass(want string) bool {
-	n := normalizeProductClass(want)
-	return n == "" || customerVisibleProductClasses[n]
+	return CustomerProductClasses(want) != nil
 }
 
 // CustomerProductClasses maps a client class hint to the entity-service
-// classes to request. An empty hint or "product_model" is every
-// customer-visible class; "software" or "service" narrows to that one; any
-// other value yields nil (nothing visible matches).
+// classes to request. An empty hint, "product_model" and "software" all mean
+// software, the only customer-visible class; any other value (service and
+// internal_app included) yields nil, meaning nothing visible matches.
 func CustomerProductClasses(want string) []string {
-	switch n := normalizeProductClass(want); n {
-	case "", "product_model":
-		return []string{"software", "service"}
-	case "software", "service":
-		return []string{n}
+	switch normalizeProductClass(want) {
+	case "", "product_model", customerProductClassSoftware:
+		return []string{customerProductClassSoftware}
 	}
 	return nil
 }
 
 // SearchProductsRequestBody is the portal's request for POST /products/search.
-// Class is an optional hint that can only narrow the customer-visible set.
+// Class is an optional hint: product_model and software both mean software,
+// the only customer-visible class; any other value is rejected.
 type SearchProductsRequestBody struct {
 	Pagination  *entity.Pagination `json:"pagination"`
 	SearchQuery string             `json:"searchQuery"`
