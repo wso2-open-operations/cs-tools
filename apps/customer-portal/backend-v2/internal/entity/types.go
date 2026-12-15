@@ -1625,6 +1625,8 @@ type ProductView struct {
 type SearchProductsRequest struct {
 	Pagination  Pagination `json:"pagination"`
 	SearchQuery string     `json:"searchQuery,omitempty"`
+	// Classes restricts results to these product classes before pagination.
+	Classes []string `json:"classes,omitempty"`
 }
 
 // SearchProductsResponse is entity-service's response for POST /products/search.

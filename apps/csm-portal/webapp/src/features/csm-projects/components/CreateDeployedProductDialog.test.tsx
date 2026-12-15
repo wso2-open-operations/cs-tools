@@ -23,6 +23,7 @@ vi.mock("@features/csm-projects/api/useSearchProducts", () => ({
   useSearchProducts: () => ({
     data: [
       { id: "p-sw", name: "Identity Server", class: "software" },
+      { id: "p-cloud", name: "Sample Cloud Service", class: "service" },
       { id: "p-int", name: "Billing App", class: "internal_app" },
     ],
     isLoading: false,
@@ -37,46 +38,83 @@ function pickProduct(name: string): void {
   fireEvent.click(within(screen.getByRole("listbox")).getByText(name));
 }
 
+function renderDialog(
+  projectTypeName: string | undefined,
+  extra: { takenProductIds?: string[]; onCreate?: () => void } = {},
+): ReturnType<typeof render> {
+  return render(
+    <CreateDeployedProductDialog
+      projectId="proj-1"
+      projectTypeName={projectTypeName}
+      takenProductIds={extra.takenProductIds}
+      isSaving={false}
+      onClose={vi.fn()}
+      onCreate={extra.onCreate ?? vi.fn()}
+    />,
+  );
+}
+
+function offered(): string[] {
+  fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
+  return within(screen.getByRole("listbox"))
+    .getAllByRole("option")
+    .map((o) => o.textContent ?? "");
+}
+
 describe("CreateDeployedProductDialog", () => {
   it("asks for a version of a software product", () => {
-    render(
-      <CreateDeployedProductDialog projectId="proj-1" internalProject={false} isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
-    );
+    renderDialog("Subscription");
     pickProduct("Identity Server");
     expect(screen.getByLabelText(/version/i, { selector: "div" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add product" })).toBeDisabled();
   });
 
+  it("offers software products only in a project of any other type", () => {
+    renderDialog("Managed Cloud Subscription");
+    expect(offered()).toEqual(["Identity Server"]);
+  });
+
+  it.each(["Cloud Support", "Cloud Evaluation Support"])(
+    "offers cloud products only in a %s project, and adds one without a version",
+    (typeName) => {
+      const onCreate = vi.fn();
+      renderDialog(typeName, { onCreate });
+      expect(offered()).toEqual(["Sample Cloud Service"]);
+      fireEvent.click(within(screen.getByRole("listbox")).getByText("Sample Cloud Service"));
+      expect(screen.queryByLabelText(/version/i, { selector: "div" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Add product" }));
+      expect(onCreate).toHaveBeenCalledWith({ projectId: "proj-1", productId: "p-cloud" });
+    },
+  );
+
+  it("keeps the sizing fields for a cloud product", () => {
+    renderDialog("Cloud Support");
+    pickProduct("Sample Cloud Service");
+    expect(screen.getByLabelText("Cores")).toBeInTheDocument();
+    expect(screen.getByLabelText("TPS")).toBeInTheDocument();
+  });
+
   it("adds an internal_app product without a version", () => {
     const onCreate = vi.fn();
-    render(
-      <CreateDeployedProductDialog projectId="proj-1" internalProject isSaving={false} onClose={vi.fn()} onCreate={onCreate} />,
-    );
+    renderDialog("Internal App Support", { onCreate });
     pickProduct("Billing App");
     expect(screen.queryByLabelText(/version/i, { selector: "div" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add product" }));
     expect(onCreate).toHaveBeenCalledWith({ projectId: "proj-1", productId: "p-int" });
   });
 
-  it("lists only internal_app products for an internal project, and none for another", () => {
-    const { unmount } = render(
-      <CreateDeployedProductDialog projectId="proj-1" internalProject isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
-    );
-    fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
-    expect(within(screen.getByRole("listbox")).queryByText("Identity Server")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("listbox")).getByText("Billing App")).toBeInTheDocument();
-    unmount();
-    render(
-      <CreateDeployedProductDialog projectId="proj-1" internalProject={false} isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
-    );
-    fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
-    expect(within(screen.getByRole("listbox")).queryByText("Billing App")).not.toBeInTheDocument();
+  it("lists only internal_app products for an internal project", () => {
+    renderDialog("Internal App Support");
+    expect(offered()).toEqual(["Billing App"]);
+  });
+
+  it("offers every product while the project type is unknown", () => {
+    renderDialog(undefined);
+    expect(offered()).toEqual(["Identity Server", "Sample Cloud Service", "Billing App"]);
   });
 
   it("lists an internal app already deployed in this deployment last, disabled", () => {
-    render(
-      <CreateDeployedProductDialog projectId="proj-1" internalProject takenProductIds={["p-int"]} isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
-    );
+    renderDialog("Internal App Support", { takenProductIds: ["p-int"] });
     fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
     const item = within(screen.getByRole("listbox")).getByText("Billing App");
     expect(item.closest("li")).toHaveAttribute("aria-disabled", "true");

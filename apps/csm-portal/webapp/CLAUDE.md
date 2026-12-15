@@ -947,6 +947,10 @@ the stack of cursors it came through). A delete is one `__row__` entry holding t
   of everything audited, so nothing from them is stored in the browser or logged.
 - Entity-service serves it only with `CSM_AUDIT_LOG_ENABLED=true`; without it the page shows "not available" on the tables call and an error on the log.
 
+## Add deployed product: what the project's type decides
+
+`CreateDeployedProductDialog` (Deployments, a deployment's products) reads the project type's name from the project metadata (`deployedProductProjectKind` in `csm-projects/utils/deployments.ts`, exact match on the name) and offers by class: Internal App Support takes `internal_app` products only, with no version; Cloud Support and Cloud Evaluation Support take `service` (cloud) products only, with no version (the payload has no `versionId`; cores, TPS and category stay); every other type takes `software` products only, with a required version. While the type is unknown every product is listed and the entity service is the guard. The picker narrows what is offered; the entity service decides what is accepted, and it still accepts a version for a cloud product and a cloud product elsewhere when sent with one, so do not read the picker as the rule.
+
 ## Testing
 
 - Runner: Vitest (`jsdom` environment), configured inline in `vite.config.ts` — no separate `vitest.config.ts`.
