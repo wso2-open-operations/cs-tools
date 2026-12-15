@@ -202,26 +202,31 @@ export default function CreateDeployedProductDialog({
                 ) : null
               }
             >
-              {listed.map((p) =>
-                isTaken(p) ? (
-                  <Tooltip
-                    key={p.id}
-                    title="This product is already added to this deployment."
-                    placement="right"
-                  >
-                    {/* A disabled item takes no pointer events; the span carries the tooltip. */}
-                    <span>
-                      <MenuItem value={p.id} disabled>
+              {listed.map((p) => (
+                <MenuItem key={p.id} value={p.id} disabled={isTaken(p)}>
+                  {isTaken(p) ? (
+                    // A disabled item takes no pointer events, so the tooltip
+                    // target turns them back on. The item stays the Select's
+                    // direct child (so it is never selectable), and
+                    // describeChild keeps the product name as its accessible
+                    // name with the reason as its description.
+                    <Tooltip
+                      title="This product is already added to this deployment."
+                      placement="right"
+                      describeChild
+                    >
+                      <Box
+                        component="span"
+                        sx={{ display: "block", width: "100%", pointerEvents: "auto" }}
+                      >
                         {p.name ?? p.id}
-                      </MenuItem>
-                    </span>
-                  </Tooltip>
-                ) : (
-                  <MenuItem key={p.id} value={p.id}>
-                    {p.name ?? p.id}
-                  </MenuItem>
-                ),
-              )}
+                      </Box>
+                    </Tooltip>
+                  ) : (
+                    (p.name ?? p.id)
+                  )}
+                </MenuItem>
+              ))}
             </Select>
             {productId === "" && tps.length > 0 && (
               <FormHelperText>Product is required.</FormHelperText>
