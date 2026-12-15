@@ -23,7 +23,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/entity"
@@ -364,4 +366,157 @@ func TestProductRoutesDoNotConflictOnServeMux(t *testing.T) {
 	mux.HandleFunc("POST /products/vulnerabilities/search", ok)
 	mux.HandleFunc("GET /products/vulnerabilities/{id}", ok)
 	mux.HandleFunc("GET /products/vulnerabilities/meta", ok)
+}
+
+func TestListProducts_FetchBoundIsAnErrorNotATruncation(t *testing.T) {
+	f := &fakeProductEntity{catalogue: mixedCatalogue(2001), maxLimit: 500} // needs 5 pages, bound is 4
+	h := NewProductHandler(f)
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"POST": doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true),
+		"GET":  doProducts(t, h.GetProducts, "GET", "/products", "", true),
+	} {
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: status = %d, want 500", name, rec.Code)
+		}
+	}
+	if len(f.calls) != 2*maxUpstreamProductPages {
+		t.Errorf("upstream calls = %d, want %d (bounded, and failures are not cached)", len(f.calls), 2*maxUpstreamProductPages)
+	}
+	// Exactly at the bound still works.
+	ok := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(2000), maxLimit: 500})
+	if got := decodeProducts(t, doProducts(t, ok.SearchProducts, "POST", "/products/search", `{}`, true)); got.TotalRecords != 1500 {
+		t.Errorf("total = %d, want 1500", got.TotalRecords)
+	}
+}
+
+func TestSearchProducts_SearchQueryLengthCap(t *testing.T) {
+	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(8)})
+	atCap := `{"searchQuery":"` + strings.Repeat("a", maxProductsSearchQueryLen) + `"}`
+	if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", atCap, true); rec.Code != http.StatusOK {
+		t.Errorf("at cap: status = %d", rec.Code)
+	}
+	over := `{"searchQuery":"` + strings.Repeat("a", maxProductsSearchQueryLen+1) + `"}`
+	if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", over, true); rec.Code != http.StatusBadRequest {
+		t.Errorf("over cap: status = %d, want 400", rec.Code)
+	}
+}
+
+func TestProductCatalogueCache_HitExpiryAndFilterStillApplied(t *testing.T) {
+	f := &fakeProductEntity{catalogue: mixedCatalogue(40)}
+	h := NewProductHandler(f)
+	clock := time.Unix(1_700_000_000, 0)
+	h.cache.now = func() time.Time { return clock }
+
+	// First request warms the cache with the UNFILTERED catalogue.
+	assertNoInternalApp(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true))
+	if len(f.calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(f.calls))
+	}
+	// Later requests, whatever their body, are served from cache but still
+	// filtered per request: no internal_app, and tampered classes still 400.
+	for _, body := range []string{`{}`, `{"class":"software"}`, `{"class":"product_model"}`, `{"pagination":{"offset":5,"limit":50}}`} {
+		rec := doProducts(t, h.SearchProducts, "POST", "/products/search", body, true)
+		assertNoInternalApp(t, rec)
+		decodeProducts(t, rec)
+	}
+	assertNoInternalApp(t, doProducts(t, h.GetProducts, "GET", "/products?class=internal_app", "", true))
+	if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", `{"class":"internal_app"}`, true); rec.Code != http.StatusBadRequest {
+		t.Errorf("tampered class after warm cache: status = %d, want 400", rec.Code)
+	}
+	if len(f.calls) != 1 {
+		t.Fatalf("calls after hits = %d, want still 1", len(f.calls))
+	}
+	// A searchQuery is its own key, and still cannot surface internal_app.
+	rec := doProducts(t, h.SearchProducts, "POST", "/products/search", `{"searchQuery":"Secret"}`, true)
+	if got := decodeProducts(t, rec); got.TotalRecords != 0 || len(f.calls) != 2 {
+		t.Errorf("total=%d calls=%d", got.TotalRecords, len(f.calls))
+	}
+	// Past the TTL the next request refetches.
+	clock = clock.Add(productCatalogueCacheTTL + time.Second)
+	doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true)
+	if len(f.calls) != 3 {
+		t.Errorf("calls after expiry = %d, want 3", len(f.calls))
+	}
+}
+
+func TestProductCatalogueCache_BoundedKeys(t *testing.T) {
+	f := &fakeProductEntity{catalogue: mixedCatalogue(8)}
+	h := NewProductHandler(f)
+	for i := 0; i < productCatalogueCacheMaxKeys+10; i++ {
+		body := fmt.Sprintf(`{"searchQuery":"q%d"}`, i)
+		doProducts(t, h.SearchProducts, "POST", "/products/search", body, true)
+	}
+	if n := len(h.cache.entries); n > productCatalogueCacheMaxKeys {
+		t.Fatalf("cache holds %d keys, max %d", n, productCatalogueCacheMaxKeys)
+	}
+}
+
+type blockingProductEntity struct {
+	fakeProductEntity
+	mu      sync.Mutex
+	release chan struct{}
+	started chan struct{}
+	n       int
+}
+
+func (b *blockingProductEntity) SearchProducts(ctx context.Context, req entity.SearchProductsRequest) (entity.SearchProductsResponse, error) {
+	b.mu.Lock()
+	b.n++
+	first := b.n == 1
+	b.mu.Unlock()
+	if first {
+		close(b.started)
+	}
+	<-b.release
+	return b.fakeProductEntity.SearchProducts(ctx, req)
+}
+
+func TestProductCatalogueCache_ConcurrentRequestsShareOneFetch(t *testing.T) {
+	b := &blockingProductEntity{
+		fakeProductEntity: fakeProductEntity{catalogue: mixedCatalogue(40)},
+		release:           make(chan struct{}),
+		started:           make(chan struct{}),
+	}
+	h := NewProductHandler(b)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true)
+			if rec.Code != http.StatusOK {
+				t.Errorf("status = %d", rec.Code)
+			}
+		}()
+	}
+	<-b.started
+	time.Sleep(50 * time.Millisecond) // let the others queue behind the in-flight call
+	close(b.release)
+	wg.Wait()
+	if b.n != 1 {
+		t.Errorf("upstream calls = %d, want 1 shared fetch", b.n)
+	}
+}
+
+type failingProductEntity struct{ n int }
+
+func (f *failingProductEntity) SearchProducts(context.Context, entity.SearchProductsRequest) (entity.SearchProductsResponse, error) {
+	f.n++
+	return entity.SearchProductsResponse{}, fmt.Errorf("upstream down")
+}
+func (f *failingProductEntity) SearchProductVersions(context.Context, string, entity.SearchProductVersionsRequest) (entity.SearchProductVersionsResponse, error) {
+	return entity.SearchProductVersionsResponse{}, nil
+}
+
+func TestProductCatalogueCache_ErrorsAreNotCached(t *testing.T) {
+	f := &failingProductEntity{}
+	h := NewProductHandler(f)
+	for i := 0; i < 2; i++ {
+		if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true); rec.Code < 500 {
+			t.Errorf("status = %d, want 5xx", rec.Code)
+		}
+	}
+	if f.n != 2 {
+		t.Errorf("upstream calls = %d, want 2", f.n)
+	}
 }

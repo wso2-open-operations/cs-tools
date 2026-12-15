@@ -102,7 +102,11 @@ whole catalogue from entity-service, keeps only customer-visible classes (`softw
 client's `class` is a hint that can only narrow the visible set; POST rejects any other value
 (`internal_app` included) with 400, GET returns an empty page for it. Never paginate upstream and
 filter afterwards: that is what left the add-product dropdown with short pages. `POST /products/search`
-was unregistered once as an unscoped route and is registered again with these rules.
+was unregistered once as an unscoped route and is registered again with these rules. The unfiltered
+catalogue is cached in-process for 45s per `searchQuery` (max 32 keys, concurrent loads share one
+fetch); the visibility/class filter runs on every request after the cache read, never before it. The
+upstream fetch is bounded to 4 pages of 500 and fails with a 500 rather than truncating. There is no
+rate limiting on these routes.
 
 ## Other upstream services
 

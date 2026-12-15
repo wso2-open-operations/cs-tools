@@ -20,9 +20,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/entity"
@@ -39,10 +42,21 @@ const (
 	maxProductsSearchQueryLen = 200
 
 	// upstreamProductsPageSize is entity-service's maximum page size, and
-	// maxUpstreamProductPages bounds the fetch loop (500 x 40 products).
+	// maxUpstreamProductPages bounds the fetch loop to 2000 products, far
+	// above the real catalogue (about 80). Hitting it is an error, never a
+	// silent truncation.
 	upstreamProductsPageSize = 500
-	maxUpstreamProductPages  = 40
+	maxUpstreamProductPages  = 4
+
+	// The unfiltered upstream catalogue is cached briefly per searchQuery.
+	// Read-performance only: entity-service stays the source of truth.
+	productCatalogueCacheTTL     = 45 * time.Second
+	productCatalogueCacheMaxKeys = 32
+	productCatalogueFetchTimeout = 30 * time.Second
 )
+
+// errProductCatalogueTooLarge means the catalogue outgrew the fetch bound.
+var errProductCatalogueTooLarge = errors.New("product catalogue exceeds the upstream fetch bound")
 
 // entityProductClient abstracts the entity-service product operations used by ProductHandler.
 type entityProductClient interface {
@@ -53,11 +67,12 @@ type entityProductClient interface {
 // ProductHandler handles HTTP requests for product operations.
 type ProductHandler struct {
 	entity entityProductClient
+	cache  *productCatalogueCache
 }
 
 // NewProductHandler creates a ProductHandler backed by the given entity client.
 func NewProductHandler(entity entityProductClient) *ProductHandler {
-	return &ProductHandler{entity: entity}
+	return &ProductHandler{entity: entity, cache: newProductCatalogueCache(time.Now)}
 }
 
 // GetProducts handles GET /products?class=&offset=&limit= (the old frontend's
@@ -102,7 +117,7 @@ func (h *ProductHandler) GetProducts(w http.ResponseWriter, r *http.Request) {
 	items, err := h.listCustomerProducts(r.Context(), r.URL.Query().Get("class"), "")
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity SearchProducts failed", "userID", user.UserID, "err", summarizeErr(err))
-		mapUpstreamError(w, err, "Failed to retrieve products.")
+		writeProductsListError(w, err, "Failed to retrieve products.")
 		return
 	}
 
@@ -161,19 +176,40 @@ func (h *ProductHandler) SearchProducts(w http.ResponseWriter, r *http.Request) 
 	items, err := h.listCustomerProducts(r.Context(), req.Class, req.SearchQuery)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity SearchProducts failed", "userID", user.UserID, "err", summarizeErr(err))
-		mapUpstreamError(w, err, "Failed to search products.")
+		writeProductsListError(w, err, "Failed to search products.")
 		return
 	}
 
 	writeJSONValue(w, http.StatusOK, dto.PageProducts(items, offset, limit))
 }
 
+// writeProductsListError maps a catalogue-load failure: the fetch bound being
+// hit is a server-side fault (500), anything else goes through mapUpstreamError.
+func writeProductsListError(w http.ResponseWriter, err error, msg string) {
+	if errors.Is(err, errProductCatalogueTooLarge) {
+		writeError(w, http.StatusInternalServerError, msg)
+		return
+	}
+	mapUpstreamError(w, err, msg)
+}
+
 // listCustomerProducts is the shared helper behind both routes. It reads the
-// whole catalogue from entity-service (pages of upstreamProductsPageSize,
-// looping until the reported total is reached), then keeps only
-// customer-visible products matching class. Filtering must happen on the
-// complete list, before the caller paginates.
+// whole unfiltered catalogue (from the short-lived cache or entity-service),
+// then, on every request, keeps only customer-visible products matching class.
+// The visibility filter runs after the cache read and never touches the cached
+// slice, so no request body can reach cached internal_app rows. Filtering
+// must happen on the complete list, before the caller paginates.
 func (h *ProductHandler) listCustomerProducts(ctx context.Context, class, searchQuery string) ([]dto.ProductSummary, error) {
+	all, err := h.cache.get(ctx, searchQuery, h.fetchCatalogue)
+	if err != nil {
+		return nil, err
+	}
+	return dto.FilterCustomerVisibleProducts(all, class), nil
+}
+
+// fetchCatalogue reads every product matching searchQuery from entity-service
+// in pages of upstreamProductsPageSize, failing if the bound is hit.
+func (h *ProductHandler) fetchCatalogue(ctx context.Context, searchQuery string) ([]dto.ProductSummary, error) {
 	var all []dto.ProductSummary
 	offset := 0
 	for page := 0; page < maxUpstreamProductPages; page++ {
@@ -187,10 +223,95 @@ func (h *ProductHandler) listCustomerProducts(ctx context.Context, class, search
 		all = append(all, dto.MapSearchProducts(res).Products...)
 		offset += len(res.Products)
 		if len(res.Products) == 0 || offset >= res.Total {
-			break
+			return all, nil
 		}
 	}
-	return dto.FilterCustomerVisibleProducts(all, class), nil
+	return nil, errProductCatalogueTooLarge
+}
+
+// productCatalogueCache holds the unfiltered catalogue per searchQuery for a
+// short TTL, bounded to productCatalogueCacheMaxKeys, and collapses
+// concurrent loads of one key into a single upstream fetch (a minimal
+// singleflight, since this backend avoids extra dependencies). Errors are
+// never cached.
+type productCatalogueCache struct {
+	now      func() time.Time
+	mu       sync.Mutex
+	entries  map[string]productCatalogueEntry
+	inflight map[string]*productCatalogueCall
+}
+
+type productCatalogueEntry struct {
+	items   []dto.ProductSummary
+	expires time.Time
+}
+
+type productCatalogueCall struct {
+	done  chan struct{}
+	items []dto.ProductSummary
+	err   error
+}
+
+func newProductCatalogueCache(now func() time.Time) *productCatalogueCache {
+	return &productCatalogueCache{
+		now:      now,
+		entries:  map[string]productCatalogueEntry{},
+		inflight: map[string]*productCatalogueCall{},
+	}
+}
+
+// get returns a cached catalogue for key or loads it. The returned slice is
+// shared and must be treated as read-only.
+func (c *productCatalogueCache) get(ctx context.Context, key string, load func(context.Context, string) ([]dto.ProductSummary, error)) ([]dto.ProductSummary, error) {
+	c.mu.Lock()
+	if e, ok := c.entries[key]; ok && c.now().Before(e.expires) {
+		c.mu.Unlock()
+		return e.items, nil
+	}
+	if call, ok := c.inflight[key]; ok {
+		c.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.items, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &productCatalogueCall{done: make(chan struct{})}
+	c.inflight[key] = call
+	c.mu.Unlock()
+
+	// The load is shared, so it must not die with the first caller's request.
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), productCatalogueFetchTimeout)
+	defer cancel()
+	items, err := load(loadCtx, key)
+
+	c.mu.Lock()
+	delete(c.inflight, key)
+	if err == nil {
+		c.store(key, items)
+	}
+	call.items, call.err = items, err
+	c.mu.Unlock()
+	close(call.done)
+	return items, err
+}
+
+// store records items, evicting expired entries first; when the cache is still
+// full the new entry is simply not cached. Caller holds c.mu.
+func (c *productCatalogueCache) store(key string, items []dto.ProductSummary) {
+	now := c.now()
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= productCatalogueCacheMaxKeys {
+		for k, e := range c.entries {
+			if !now.Before(e.expires) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= productCatalogueCacheMaxKeys {
+			return
+		}
+	}
+	c.entries[key] = productCatalogueEntry{items: items, expires: now.Add(productCatalogueCacheTTL)}
 }
 
 // SearchProductVersions handles POST /products/{id}/versions/search.
