@@ -2,6 +2,10 @@ package service
 
 import (
 	"context"
+	"strings"
+	"time"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -11,6 +15,7 @@ import (
 type AnalyticsService interface {
 	Dashboard(ctx context.Context, rng domain.AnalyticsRange) (*domain.DashboardAnalytics, error)
 	WorkQueue(ctx context.Context, req domain.SearchWorkQueueRequest) (*domain.WorkQueueResponse, error)
+	DashboardDrilldown(ctx context.Context, req domain.DashboardDrilldownRequest) (*domain.DashboardDrilldownResponse, error)
 }
 
 type analyticsService struct {
@@ -56,4 +61,70 @@ func (s *analyticsService) WorkQueue(ctx context.Context, req domain.SearchWorkQ
 		return nil, err
 	}
 	return s.repo.WorkQueue(ctx, f.ToFilters())
+}
+
+// drilldownDimensions are the chart segments a drill-down can open.
+var drilldownDimensions = map[string]bool{
+	domain.DrilldownRegion: true, domain.DrilldownEntryProduct: true, domain.DrilldownUTMSource: true,
+	domain.DrilldownEmailClass: true, domain.DrilldownQualification: true,
+	domain.DrilldownQualifiedByUTM: true, domain.DrilldownTrend: true,
+}
+
+var drilldownOutcomes = map[string]bool{"ELIGIBLE": true, "MONITOR": true, "EXCLUDED": true, "NOT_ASSESSED": true}
+
+// DashboardDrilldown lists the registrations behind one chart segment.
+func (s *analyticsService) DashboardDrilldown(ctx context.Context, req domain.DashboardDrilldownRequest) (*domain.DashboardDrilldownResponse, error) {
+	if !drilldownDimensions[req.Dimension] {
+		return nil, &apierror.ValidationError{Msg: "dimension is not a clickable chart"}
+	}
+	req.Label = strings.TrimSpace(req.Label)
+	if req.Label == "" || len(req.Label) > 200 {
+		return nil, &apierror.ValidationError{Msg: "label is required and at most 200 characters"}
+	}
+	if req.Outcome != "" && (req.Dimension != domain.DrilldownQualifiedByUTM || !drilldownOutcomes[req.Outcome]) {
+		return nil, &apierror.ValidationError{Msg: "outcome applies only to qualifiedByUtm: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED"}
+	}
+	if req.Series != "" && (req.Dimension != domain.DrilldownTrend || len(req.Series) > 200) {
+		return nil, &apierror.ValidationError{Msg: "series applies only to registrationTrend, at most 200 characters"}
+	}
+	if req.Dimension == domain.DrilldownTrend {
+		if _, err := time.Parse("2006-01-02", req.Label); err != nil {
+			return nil, &apierror.ValidationError{Msg: "label must be a YYYY-MM-DD day for registrationTrend"}
+		}
+	}
+	rng, err := parseRangeStrings(req.From, req.To)
+	if err != nil {
+		return nil, err
+	}
+	plgNormalizePagination(&req.Pagination)
+	rows, total, err := s.repo.DashboardDrilldown(ctx, req, rng)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.DashboardDrilldownResponse{Registrations: rows, Total: total,
+		Limit: req.Pagination.Limit, Offset: req.Pagination.Offset}, nil
+}
+
+// parseRangeStrings reads the optional YYYY-MM-DD from/to, as the dashboard's
+// own query string does, and refuses a malformed or inverted range.
+func parseRangeStrings(from, to string) (domain.AnalyticsRange, error) {
+	var rng domain.AnalyticsRange
+	if from != "" {
+		t, err := time.Parse("2006-01-02", from)
+		if err != nil {
+			return rng, &apierror.ValidationError{Msg: "from must be YYYY-MM-DD"}
+		}
+		rng.From = &t
+	}
+	if to != "" {
+		t, err := time.Parse("2006-01-02", to)
+		if err != nil {
+			return rng, &apierror.ValidationError{Msg: "to must be YYYY-MM-DD"}
+		}
+		rng.To = &t
+	}
+	if rng.From != nil && rng.To != nil && rng.To.Before(*rng.From) {
+		return rng, &apierror.ValidationError{Msg: "to must not be earlier than from"}
+	}
+	return rng, nil
 }

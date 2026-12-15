@@ -1,0 +1,31 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+)
+
+func TestDashboardDrilldownRefusesWhatNoChartCanSend(t *testing.T) {
+	s := &analyticsService{}
+	cases := map[string]domain.DashboardDrilldownRequest{
+		"dimension":     {Dimension: "nope", Label: "x"},
+		"label":         {Dimension: domain.DrilldownRegion, Label: "  "},
+		"outcome":       {Dimension: domain.DrilldownRegion, Label: "us", Outcome: "ELIGIBLE"},
+		"outcome value": {Dimension: domain.DrilldownQualifiedByUTM, Label: "google", Outcome: "WON"},
+		"series":        {Dimension: domain.DrilldownRegion, Label: "us", Series: "eu"},
+		"day":           {Dimension: domain.DrilldownTrend, Label: "yesterday"},
+		"series length": {Dimension: domain.DrilldownTrend, Label: "2026-01-01", Series: strings.Repeat("x", 201)},
+		"range":         {Dimension: domain.DrilldownRegion, Label: "us", From: "2026-02-01", To: "2026-01-01"},
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := s.DashboardDrilldown(context.Background(), req)
+			if err == nil || strings.Contains(err.Error(), "nil pointer") {
+				t.Fatalf("expected a validation error, got %v", err)
+			}
+		})
+	}
+}
