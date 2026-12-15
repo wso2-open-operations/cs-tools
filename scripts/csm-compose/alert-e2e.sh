@@ -246,8 +246,12 @@ smart() {
   # shellcheck disable=SC1091
   set -a; . "$WORK/ids.env"; set +a
   local ai=(docker compose --env-file "$ALERT_E2E_AI_ENV_FILE" -f docker-compose.yml -f scripts/csm-compose/alert-e2e.compose.yml)
-  if ! "${COMPOSE[@]}" ps --status running --services | grep -qx csm-ai-integration-service; then
-    touch "$WORK/started-ai-service" # down stops it again; a stack that already ran it keeps it
+  # down stops an AI service this run started, and puts back the stack's own configuration (no model key from the
+  # file) on one that was already running, so the run never leaves the test's key and gateway behind.
+  if "${COMPOSE[@]}" ps --status running --services | grep -qx csm-ai-integration-service; then
+    touch "$WORK/replaced-ai-service"
+  else
+    touch "$WORK/started-ai-service"
   fi
   log "starting csm-ai-integration-service with the model key from ALERT_E2E_AI_ENV_FILE"
   "${ai[@]}" up -d --build --force-recreate --no-deps csm-ai-integration-service >/dev/null
@@ -319,6 +323,10 @@ down() {
   "${COMPOSE[@]}" rm -sfv alert-entity-service alert-servicebus alert-sqledge alert-localstack >/dev/null 2>&1 || true
   if [ -f "$WORK/started-ai-service" ]; then
     "${COMPOSE[@]}" rm -sfv csm-ai-integration-service >/dev/null 2>&1 || true
+  elif [ -f "$WORK/replaced-ai-service" ]; then
+    # Recreated from docker-compose.yml alone: its settings come from the shell and the stack's .env again, not from
+    # ALERT_E2E_AI_ENV_FILE.
+    docker compose -f docker-compose.yml up -d --force-recreate --no-deps csm-ai-integration-service >/dev/null 2>&1 || true
   fi
   psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" >/dev/null 2>&1 || true
   rm -rf "$WORK"

@@ -97,4 +97,5 @@ header its provider's Security tab names, `API-Key` by default), or every call i
 (`ALERT_SMART_INCIDENT_AI_URL`) and, through the Choreo connection to it, `_TOKEN_URL`, `_CLIENT_ID` and
 `_CLIENT_SECRET`; `ALERTING_VERSION=v2`; migrations 0387, 0388 and 100038; then `ALERT_SMART_INCIDENT_MODE=on`.
 Deploy an AI service build that has `POST /ai/smart-incidents/analyse` first: against one without it every window
-fails its analysis (404, permanent) and is left to the default flow, so nothing smart is ever raised.
+fails its analysis (404, permanent) and falls back at once, so each window of two or more firing types raises one smart
+incident of all of them with no AI grouping or root causes (`analysis_status` `FALLBACK`).
