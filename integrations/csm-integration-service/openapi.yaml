@@ -753,9 +753,11 @@ paths:
       summary: Search outages.
       description: >
         Read-only, served from the CSM database. The request body is optional
-        and is forwarded to the entity service as-is. When no filters.beginFrom
-        is given, the entity service searches the last six months and reports
-        the bound it used in appliedBeginFrom / beginFromDefaulted.
+        and is forwarded to the entity service as-is, so filters, sorting and
+        paging are entity-service's. When no filters.beginFrom is given, the
+        entity service searches the last six months and reports the bound it
+        used in appliedBeginFrom / beginFromDefaulted. The response is an
+        allow-listed view that omits entity-service's internal fields.
       operationId: searchOutages
       requestBody:
         required: false
@@ -817,8 +819,8 @@ paths:
     get:
       summary: Get an outage by ID.
       description: >
-        Read-only, served from the CSM database. Returns the outage with the
-        number of communications recorded against it.
+        Read-only, served from the CSM database. Returns the same allow-listed
+        view as POST /outages/search.
       operationId: getOutage
       parameters:
         - name: id
@@ -833,7 +835,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/OutageDetail'
+                $ref: '#/components/schemas/Outage'
         "400":
           description: BadRequest
           content:
@@ -2954,116 +2956,6 @@ components:
           type: string
           nullable: true
 
-    OutageConfigurationItemRef:
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        className:
-          type: string
-
-    OutageIncidentRef:
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        number:
-          type: string
-        shortDescription:
-          type: string
-        state:
-          type: string
-          nullable: true
-
-    Outage:
-      type: object
-      description: >-
-        publishesToStatusPage/statusPageCloud are computed by the backing data
-        source, never stored, and are the only signal that an outage is
-        publicly visible on the status page.
-      properties:
-        id:
-          type: string
-          format: uuid
-        number:
-          type: string
-        type:
-          type: string
-          enum: [outage, degradation, planned, null]
-          nullable: true
-        status:
-          type: string
-          enum: [in_progress, resolved, null]
-          nullable: true
-          description: Derived from whether the outage has an end time; never stored or accepted as input.
-        begin:
-          type: string
-        end:
-          type: string
-          nullable: true
-        duration:
-          type: string
-          nullable: true
-        shortDescription:
-          type: string
-        configurationItem:
-          nullable: true
-          allOf:
-            - $ref: '#/components/schemas/OutageConfigurationItemRef'
-        incident:
-          nullable: true
-          allOf:
-            - $ref: '#/components/schemas/OutageIncidentRef'
-        affectedConfigurationItems:
-          type: array
-          items:
-            $ref: '#/components/schemas/OutageConfigurationItemRef'
-        publishesToStatusPage:
-          type: boolean
-        statusPageCloud:
-          type: string
-          nullable: true
-        notifyInternalStakeholders:
-          type: boolean
-        outageCommunication:
-          type: boolean
-        impact:
-          type: string
-          nullable: true
-        state:
-          type: string
-          nullable: true
-        createdOn:
-          type: string
-        createdBy:
-          type: string
-        updatedOn:
-          type: string
-        updatedBy:
-          type: string
-
-    OutageCommunicationCounts:
-      type: object
-      properties:
-        external:
-          type: integer
-        internal:
-          type: integer
-        additional:
-          type: integer
-
-    OutageDetail:
-      allOf:
-        - $ref: '#/components/schemas/Outage'
-        - type: object
-          properties:
-            communicationCounts:
-              $ref: '#/components/schemas/OutageCommunicationCounts'
-
     SearchOutagesFilters:
       type: object
       properties:
@@ -3119,6 +3011,94 @@ components:
           $ref: '#/components/schemas/OutageSort'
         pagination:
           $ref: '#/components/schemas/Pagination'
+
+    OutageServiceOffering:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    OutageWorkItem:
+      type: object
+      description: The linked incident, by number only; its subject is internal.
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+
+    OutagePublicMessage:
+      type: object
+      description: The newest customer-facing (external) communication.
+      properties:
+        body:
+          type: string
+        createdOn:
+          type: string
+
+    Outage:
+      type: object
+      description: >
+        An allow-listed view of an outage, safe to show to tenants. It carries
+        none of the internal fields entity-service holds (who created or changed
+        it, notification flags, internal and additional communications, the
+        linked incident's subject).
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+        type:
+          type: string
+          enum: [outage, degradation, planned, null]
+          nullable: true
+        impact:
+          type: string
+          nullable: true
+          description: Free text as stored on the outage; null when none was set.
+        status:
+          type: string
+          enum: [in_progress, resolved, null]
+          nullable: true
+          description: Derived from whether the outage has an end time.
+        begin:
+          type: string
+        end:
+          type: string
+          nullable: true
+        updatedOn:
+          type: string
+          description: Poll on this to detect changes.
+        name:
+          type: string
+          description: The outage's short description.
+        public:
+          type: boolean
+          description: True when the outage is published to the status page.
+        publicMessage:
+          nullable: true
+          description: >
+            Newest external communication. Looked up only for a public outage;
+            null for a non-public one or one with no external update.
+          allOf:
+            - $ref: '#/components/schemas/OutagePublicMessage'
+        serviceOffering:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OutageServiceOffering'
+        affectedServiceOfferings:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutageServiceOffering'
+        workItem:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OutageWorkItem'
 
     SearchOutagesResponse:
       type: object
