@@ -84,7 +84,9 @@ non-blocking, matching that service's existing failure-tolerance conventions.
 **`PATCH /cases/{id}` (`PatchCase`)** does not always need a forwarded token. A
 pure M2M caller is resolved to its own client id for the plain-field bundle
 (subject, description, deploymentId, deployedProductId, the fix-ETA group,
-relatedCaseId, workaroundProvided) and for `markFixIssued` with an `actorEmail`
+relatedCaseId, and `workaroundProvided` set to `false`; `true` is a 400, as the
+resolver has no user id to attribute it to and this service cannot forward a
+user token) and for `markFixIssued` with an `actorEmail`
 (trusted M2M clients only). The watch-list, assignee and acknowledge actions
 need a real end-user token and get a mapped 401 without one.
 

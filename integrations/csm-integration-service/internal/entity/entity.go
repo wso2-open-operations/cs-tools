@@ -76,8 +76,9 @@ func (c *Client) UpdateProject(ctx context.Context, id string, body []byte) ([]b
 // Unlike UpdateProject, this entity-service operation does NOT unconditionally
 // require a forwarded end-user identity token: a pure M2M caller is resolved to
 // its own client id for the plain-field bundle (subject, description,
-// deploymentId, deployedProductId, the fix-ETA group, relatedCaseId,
-// workaroundProvided) and for markFixIssued with an actorEmail (trusted M2M
+// deploymentId, deployedProductId, the fix-ETA group, relatedCaseId, and
+// workaroundProvided set to false; true is a 400, since the resolver has no
+// user id to attribute it to and this service cannot forward a user token) and for markFixIssued with an actorEmail (trusted M2M
 // clients only). The watch-list, assignee and acknowledge actions need a real
 // end-user token (401 without one).
 //

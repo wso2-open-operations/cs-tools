@@ -54,7 +54,7 @@ failure class turns up during review that isn't on this list, add it here in the
       checking that specific operation.
 - [ ] A new endpoint that proxies a entity-service operation requiring a forwarded user token is
       flagged explicitly as such in `CLAUDE.md` — "kept for API-shape completeness, every call
-      401s today" is a legitimate, documented state here (see `UpdateProject`), not a bug to hide.
+      401s today" is a legitimate, documented state here, not a bug to hide.
 - [ ] A new write endpoint that needs an attributed actor (like `AddCaseTag`/`CreateCaseComment`'s
       `UMT_INTEGRATION_ACTOR_EMAIL` injection) never takes the actor from the caller's request body
       — it's injected server-side from this service's own configured identity and entity-service
