@@ -14,11 +14,23 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { Box, MenuItem, Skeleton, TextField } from "@wso2/oxygen-ui";
-import type { JSX } from "react";
+import {
+  Autocomplete,
+  Box,
+  MenuItem,
+  Skeleton,
+  TextField,
+} from "@wso2/oxygen-ui";
+import { useCallback, useMemo, type JSX, type SyntheticEvent } from "react";
+import type { ProductItem } from "@features/project-details/types/products";
 import { SelectMenuLoadMoreRow } from "@components/select-menu-load-more-row/SelectMenuLoadMoreRow";
 import { paginatedSelectMenuListProps } from "@utils/common";
 import type { UseProductFormResult } from "@features/project-details/components/deployments/useProductForm";
+
+/** Label shown for a product option. */
+function productLabel(p: ProductItem): string {
+  return p.label ?? p.name ?? p.id;
+}
 
 export type ProductFormFieldsProps = Pick<
   UseProductFormResult,
@@ -35,7 +47,9 @@ export type ProductFormFieldsProps = Pick<
   | "isFetchingMoreVersions"
   | "handleProductsScroll"
   | "handleVersionsScroll"
-  | "handleProductChange"
+  | "handleProductSelect"
+  | "handleProductSearchChange"
+  | "clearProductSearch"
   | "handleVersionChange"
   | "handleTextChange"
 > & {
@@ -59,17 +73,35 @@ export function ProductFormFields({
   isFetchingProducts,
   isLoadingVersions,
   isFetchingVersions,
-  canLoadMoreProducts,
   canLoadMoreVersions,
-  isFetchingMoreProducts,
   isFetchingMoreVersions,
   handleProductsScroll,
   handleVersionsScroll,
-  handleProductChange,
+  handleProductSelect,
+  handleProductSearchChange,
+  clearProductSearch,
   handleVersionChange,
   handleTextChange,
   isSubmitting,
 }: ProductFormFieldsProps): JSX.Element {
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === form.productId) ?? null,
+    [products, form.productId],
+  );
+
+  // Must keep one identity across renders: the Autocomplete re-syncs its text
+  // whenever this callback changes.
+  const handleProductInputChange = useCallback(
+    (_event: SyntheticEvent, value: string, reason: string) => {
+      // An emptied box (typed away or cleared) lifts the filter at once. A
+      // "reset" with text is the box being set to the picked product's name,
+      // which is not a search.
+      if (value === "") clearProductSearch();
+      else if (reason === "input") handleProductSearchChange(value);
+    },
+    [clearProductSearch, handleProductSearchChange],
+  );
+
   return (
     <>
       <Box
@@ -81,45 +113,32 @@ export function ProductFormFields({
           mb: 2,
         }}
       >
-        <TextField
-          select
+        <Autocomplete<ProductItem>
           fullWidth
           size="small"
           id="product-name"
-          label="Product Name *"
-          value={form.productId}
-          onChange={handleProductChange}
+          options={products}
+          value={selectedProduct}
           disabled={isSubmitting || isLoadingProducts}
-          sx={{
-            "& .MuiSelect-select": {
-              color: !form.productId ? "text.secondary" : undefined,
-            },
+          getOptionLabel={productLabel}
+          isOptionEqualToValue={(option, val) => option.id === val.id}
+          // The server does the matching (the list is paginated), so the
+          // loaded options are shown as they are.
+          filterOptions={(options) => options}
+          loading={isLoadingProducts || isFetchingProducts}
+          loadingText="Loading..."
+          noOptionsText="No products found"
+          onChange={(_event, option) => handleProductSelect(option?.id ?? "")}
+          onInputChange={handleProductInputChange}
+          onClose={clearProductSearch}
+          slotProps={{
+            popper: { sx: { zIndex: 1400 } },
+            listbox: paginatedSelectMenuListProps(handleProductsScroll),
           }}
-          SelectProps={{
-            MenuProps: {
-              MenuListProps: paginatedSelectMenuListProps(handleProductsScroll),
-              PaperProps: {
-                sx: { zIndex: 1400 },
-              },
-            },
-          }}
-        >
-          <MenuItem value="">Select</MenuItem>
-          {products.map((p) => (
-            <MenuItem key={p.id} value={p.id}>
-              {p.label ?? p.name ?? p.id}
-            </MenuItem>
-          ))}
-          <SelectMenuLoadMoreRow
-            visible={Boolean(canLoadMoreProducts && isFetchingMoreProducts)}
-          />
-          {(isLoadingProducts || isFetchingProducts) &&
-            products.length === 0 && (
-              <MenuItem disabled>
-                <Skeleton variant="text" width="100%" />
-              </MenuItem>
-            )}
-        </TextField>
+          renderInput={(params) => (
+            <TextField {...params} label="Product Name *" placeholder="Select" />
+          )}
+        />
         <TextField
           select
           fullWidth

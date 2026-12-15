@@ -19,7 +19,10 @@ import { useAsgardeo } from "@asgardeo/react";
 import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import { useLogger } from "@hooks/useLogger";
 import { ApiQueryKeys } from "@constants/apiConstants";
-import { PRODUCT_CLASS } from "@features/project-details/constants/productConstants";
+import {
+  PRODUCT_CLASS,
+  PRODUCT_SEARCH_QUERY_MAX_LENGTH,
+} from "@features/project-details/constants/productConstants";
 import type { ProductsResponse } from "@features/project-details/types/products";
 
 /**
@@ -28,20 +31,25 @@ import type { ProductsResponse } from "@features/project-details/types/products"
  * The server filters to customer-visible products before paginating, so
  * every page is full until the last and totalRecords is the filtered total.
  *
- * @param {object} params - offset and limit.
+ * @param {object} params - offset, limit and an optional name search term. The
+ * term is trimmed and matched server-side; an empty term lists everything.
  * @returns {UseQueryResult<ProductsResponse, Error>} The query result.
  */
 export function useGetProducts(params?: {
   offset?: number;
   limit?: number;
+  searchQuery?: string;
 }): UseQueryResult<ProductsResponse, Error> {
   const { offset = 0, limit = 10 } = params ?? {};
+  const searchQuery = (params?.searchQuery ?? "")
+    .trim()
+    .slice(0, PRODUCT_SEARCH_QUERY_MAX_LENGTH);
   const logger = useLogger();
   const { isSignedIn, isLoading: isAuthLoading } = useAsgardeo();
   const authFetch = useAuthApiClient();
 
   return useQuery<ProductsResponse, Error>({
-    queryKey: [ApiQueryKeys.PRODUCTS, offset, limit],
+    queryKey: [ApiQueryKeys.PRODUCTS, offset, limit, searchQuery],
     queryFn: async (): Promise<ProductsResponse> => {
       logger.debug(`Fetching products offset=${offset} limit=${limit}`);
 
@@ -57,6 +65,7 @@ export function useGetProducts(params?: {
           body: JSON.stringify({
             pagination: { offset, limit },
             class: PRODUCT_CLASS.PRODUCT_MODEL,
+            ...(searchQuery ? { searchQuery } : {}),
           }),
         });
 

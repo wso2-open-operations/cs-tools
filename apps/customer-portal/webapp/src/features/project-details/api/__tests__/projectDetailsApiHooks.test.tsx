@@ -81,6 +81,84 @@ describe("project-details API hooks", () => {
     });
   });
 
+  it("useGetProducts sends a trimmed searchQuery only when there is one", async () => {
+    mockAuthFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ products: [], totalRecords: 0, offset: 0, limit: 10 }),
+    });
+
+    const { result } = renderHook(
+      () => useGetProducts({ offset: 0, limit: 10, searchQuery: "  ident  " }),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(JSON.parse(mockAuthFetch.mock.calls[0][1].body)).toEqual({
+      pagination: { offset: 0, limit: 10 },
+      class: "product_model",
+      searchQuery: "ident",
+    });
+
+    mockAuthFetch.mockClear();
+    const blank = renderHook(
+      () => useGetProducts({ offset: 0, limit: 10, searchQuery: "   " }),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(blank.result.current.isSuccess).toBe(true));
+    expect(JSON.parse(mockAuthFetch.mock.calls[0][1].body)).not.toHaveProperty(
+      "searchQuery",
+    );
+  });
+
+  it("useGetProducts caps the searchQuery at 200 characters", async () => {
+    mockAuthFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ products: [], totalRecords: 0, offset: 0, limit: 10 }),
+    });
+    const { result } = renderHook(
+      () => useGetProducts({ searchQuery: "a".repeat(500) }),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(
+      JSON.parse(mockAuthFetch.mock.calls[0][1].body).searchQuery,
+    ).toHaveLength(200);
+  });
+
+  it("useGetProducts ignores a slow response for an older searchQuery", async () => {
+    let resolveOld: (v: unknown) => void = () => {};
+    const page = (name: string) => ({
+      ok: true,
+      json: async () => ({
+        products: [{ id: name, name }],
+        totalRecords: 1,
+        offset: 0,
+        limit: 10,
+      }),
+    });
+    mockAuthFetch.mockImplementation((_url: string, init: { body: string }) => {
+      const q = JSON.parse(init.body).searchQuery;
+      if (q === "old") {
+        return new Promise((resolve) => {
+          resolveOld = resolve;
+        });
+      }
+      return Promise.resolve(page("new-result"));
+    });
+
+    const { result, rerender } = renderHook(
+      ({ q }: { q: string }) => useGetProducts({ searchQuery: q }),
+      { wrapper: createWrapper(), initialProps: { q: "old" } },
+    );
+    rerender({ q: "new" });
+    await waitFor(() =>
+      expect(result.current.data?.products[0].id).toBe("new-result"),
+    );
+
+    resolveOld(page("old-result"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(result.current.data?.products[0].id).toBe("new-result");
+  });
+
   it("useGetProjectUsageStats fetches usage stats", async () => {
     mockAuthFetch.mockResolvedValueOnce({
       ok: true,

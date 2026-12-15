@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -164,6 +165,9 @@ func (h *ProductHandler) SearchProducts(w http.ResponseWriter, r *http.Request) 
 			limit = req.Pagination.Limit
 		}
 	}
+	// Surrounding whitespace is never part of a name match, and would also
+	// split the cache key, so it is dropped before the length cap.
+	req.SearchQuery = strings.TrimSpace(req.SearchQuery)
 	if len(req.SearchQuery) > maxProductsSearchQueryLen {
 		writeError(w, http.StatusBadRequest, "searchQuery is too long.")
 		return

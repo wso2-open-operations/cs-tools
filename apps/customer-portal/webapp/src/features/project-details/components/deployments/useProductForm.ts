@@ -18,11 +18,17 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type UIEvent,
 } from "react";
+import { useDebouncedValue } from "@hooks/useDebouncedValue";
+import {
+  PRODUCT_SEARCH_DEBOUNCE_MS,
+  PRODUCT_SEARCH_QUERY_MAX_LENGTH,
+} from "@features/project-details/constants/productConstants";
 import { useGetProducts } from "@features/project-details/api/useGetProducts";
 import { useSearchProductVersions } from "@features/project-details/api/useSearchProductVersions";
 import { usePostDeploymentProduct } from "@features/project-details/api/usePostDeploymentProduct";
@@ -57,7 +63,12 @@ export type UseProductFormResult = {
   isFetchingMoreVersions: boolean;
   handleProductsScroll: (event: UIEvent<HTMLElement>) => void;
   handleVersionsScroll: (event: UIEvent<HTMLElement>) => void;
-  handleProductChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  /** Updates the product-name search term (debounced before it reaches the server). */
+  handleProductSearchChange: (value: string) => void;
+  /** Drops the search term at once, restoring the unfiltered list. */
+  clearProductSearch: () => void;
+  /** Selects a product by id ("" clears the selection). */
+  handleProductSelect: (productId: string) => void;
   handleVersionChange: (event: ChangeEvent<HTMLInputElement>) => void;
   handleTextChange: (
     field: "cores" | "tps" | "description",
@@ -94,6 +105,18 @@ export function useProductForm(
     ...ADD_PRODUCT_MODAL_INITIAL_FORM,
   }));
   const [productOffset, setProductOffset] = useState(0);
+  const [productSearchInput, setProductSearchInput] = useState("");
+  const [productSearchQuery, setProductSearchQuery] = useState("");
+  const productSearchQueryRef = useRef("");
+  const debouncedProductSearch = useDebouncedValue(
+    productSearchInput.trim().slice(0, PRODUCT_SEARCH_QUERY_MAX_LENGTH),
+    PRODUCT_SEARCH_DEBOUNCE_MS,
+  );
+  // The product the user picked, kept apart from the searched list so it stays
+  // an option (and its label stays known for submit) while a search hides it.
+  const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(
+    null,
+  );
   const [versionOffset, setVersionOffset] = useState(0);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [versions, setVersions] = useState<ProductVersionItem[]>([]);
@@ -123,6 +146,20 @@ export function useProductForm(
     accumulatedVersionsLengthRef.current = versions.length;
   }, [versions]);
 
+  // A new term starts a new list: offset, rows and cached total all reset in
+  // one batch, so the request key is never (new term, old offset). The query
+  // key carries the term, so a slower response for an older term belongs to a
+  // different cache entry and never reaches `productsPage`.
+  const applyProductSearchQuery = useCallback((next: string) => {
+    if (productSearchQueryRef.current === next) return;
+    productSearchQueryRef.current = next;
+    setProductSearchQuery(next);
+    setProductOffset(0);
+    setProducts([]);
+    setCachedProductsTotalRecords(null);
+    setProductsLoadMorePending(false);
+  }, []);
+
   // Only clears form values and version state (versions genuinely depend on
   // which product is selected, so they're stale once the form resets). The
   // product catalog itself (products/productOffset/its cached total) is NOT
@@ -134,12 +171,15 @@ export function useProductForm(
   // list, because the catalog got wiped without a matching refetch).
   const resetForm = useCallback(() => {
     setForm({ ...ADD_PRODUCT_MODAL_INITIAL_FORM });
+    setSelectedProduct(null);
+    setProductSearchInput("");
+    applyProductSearchQuery("");
     setVersionOffset(0);
     setVersions([]);
     previousProductIdRef.current = "";
     setVersionsLoadMorePending(false);
     setCachedVersionsTotalRecords(null);
-  }, []);
+  }, [applyProductSearchQuery]);
 
   const {
     data: productsPage,
@@ -148,7 +188,22 @@ export function useProductForm(
   } = useGetProducts({
     offset: productOffset,
     limit: 10,
+    searchQuery: productSearchQuery,
   });
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- debounced term drives a list reset
+    applyProductSearchQuery(debouncedProductSearch);
+  }, [debouncedProductSearch, applyProductSearchQuery]);
+
+  const handleProductSearchChange = useCallback((value: string) => {
+    setProductSearchInput(value);
+  }, []);
+
+  const clearProductSearch = useCallback(() => {
+    setProductSearchInput("");
+    applyProductSearchQuery("");
+  }, [applyProductSearchQuery]);
 
   /* eslint-disable react-hooks/set-state-in-effect -- paginated Select: load-more flags + merged list rows */
   useEffect(() => {
@@ -404,17 +459,16 @@ export function useProductForm(
     !!projectId &&
     deploymentId.length > 0;
 
-  const handleProductChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const productId = event.target.value;
-      setForm((prev) => ({
-        ...prev,
-        productId,
-        versionId: "",
-      }));
-    },
-    [],
-  );
+  const handleProductSelect = useCallback((productId: string) => {
+    setSelectedProduct(
+      productsRef.current.find((p) => p.id === productId) ?? null,
+    );
+    setForm((prev) => ({
+      ...prev,
+      productId,
+      versionId: "",
+    }));
+  }, []);
 
   const handleVersionChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -436,7 +490,10 @@ export function useProductForm(
       throw new Error("Product and version are required.");
     }
 
-    const selectedProduct = products.find((p) => p.id === form.productId);
+    const pickedProduct =
+      selectedProduct?.id === form.productId
+        ? selectedProduct
+        : products.find((p) => p.id === form.productId);
     const selectedVersion = versions.find((v) => v.id === form.versionId);
 
     await postProduct.mutateAsync({
@@ -454,15 +511,37 @@ export function useProductForm(
     return {
       productId: form.productId,
       productLabel:
-        selectedProduct?.label ?? selectedProduct?.name ?? form.productId,
+        pickedProduct?.label ?? pickedProduct?.name ?? form.productId,
       versionId: form.versionId,
       versionLabel: selectedVersion?.version ?? form.versionId,
     };
-  }, [isValid, products, versions, form, postProduct, deploymentId, projectId]);
+  }, [
+    isValid,
+    products,
+    selectedProduct,
+    versions,
+    form,
+    postProduct,
+    deploymentId,
+    projectId,
+  ]);
+
+  // While a search narrows the list, keep the chosen product selectable.
+  const productOptions = useMemo(() => {
+    if (
+      !selectedProduct ||
+      !form.productId ||
+      selectedProduct.id !== form.productId ||
+      products.some((p) => p.id === selectedProduct.id)
+    ) {
+      return products;
+    }
+    return [selectedProduct, ...products];
+  }, [products, selectedProduct, form.productId]);
 
   return {
     form,
-    products,
+    products: productOptions,
     versions,
     isLoadingProducts,
     isFetchingProducts,
@@ -474,7 +553,9 @@ export function useProductForm(
     isFetchingMoreVersions,
     handleProductsScroll,
     handleVersionsScroll,
-    handleProductChange,
+    handleProductSearchChange,
+    clearProductSearch,
+    handleProductSelect,
     handleVersionChange,
     handleTextChange,
     isValid,

@@ -520,3 +520,19 @@ func TestProductCatalogueCache_ErrorsAreNotCached(t *testing.T) {
 		t.Errorf("upstream calls = %d, want 2", f.n)
 	}
 }
+
+func TestSearchProducts_SearchQueryIsTrimmedAndNameMatched(t *testing.T) {
+	f := &fakeProductEntity{catalogue: mixedCatalogue(40)}
+	h := NewProductHandler(f)
+	got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{"searchQuery":"  product 00  "}`, true))
+	if got.TotalRecords != 8 { // Product 000 to 009 match; 003 and 007 are internal_app
+		t.Fatalf("total = %d, want 8", got.TotalRecords)
+	}
+	if len(f.calls) != 1 || f.calls[0].SearchQuery != "product 00" {
+		t.Errorf("upstream query = %+v, want the trimmed term", f.calls)
+	}
+	// Whitespace-only is the same as no search.
+	if got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{"searchQuery":"   "}`, true)); got.TotalRecords != 30 {
+		t.Errorf("blank query total = %d, want 30", got.TotalRecords)
+	}
+}
