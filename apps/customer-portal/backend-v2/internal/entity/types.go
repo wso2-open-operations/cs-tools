@@ -1547,10 +1547,12 @@ type CreateCommentRequest struct {
 const CreatedByAgent = "agent"
 
 // CommentCreated carries the fields returned after creating a comment.
+// CreatedBy is a plain string (the author's email) here, unlike the
+// UserReference object CommentView carries on the search path.
 type CommentCreated struct {
-	ID        string         `json:"id"`
-	CreatedOn time.Time      `json:"createdOn"`
-	CreatedBy *UserReference `json:"createdBy"`
+	ID        string    `json:"id"`
+	CreatedOn time.Time `json:"createdOn"`
+	CreatedBy string    `json:"createdBy"`
 }
 
 // CreateCommentResponse is entity-service's response for POST /comments.
