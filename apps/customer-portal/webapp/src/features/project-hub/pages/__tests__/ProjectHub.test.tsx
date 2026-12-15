@@ -18,6 +18,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import ProjectHub from "@features/project-hub/pages/ProjectHub";
+import { TestProviders } from "@utils/test-utils/TestProviders";
 
 vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router")>();
@@ -76,9 +77,9 @@ vi.mock("@hooks/useDebouncedValue", () => ({
 describe("ProjectHub", () => {
   it("renders project hub title with count", () => {
     render(
-      <MemoryRouter>
+      <TestProviders><MemoryRouter>
         <ProjectHub />
-      </MemoryRouter>,
+      </MemoryRouter></TestProviders>,
     );
     expect(screen.getByText("Your Projects (1)")).toBeInTheDocument();
   });

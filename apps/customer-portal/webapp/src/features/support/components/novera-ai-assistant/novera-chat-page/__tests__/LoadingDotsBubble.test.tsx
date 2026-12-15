@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ThemeProvider, createTheme } from "@wso2/oxygen-ui";
 import LoadingDotsBubble from "@features/support/components/novera-ai-assistant/novera-chat-page/LoadingDotsBubble";
@@ -26,7 +26,13 @@ describe("LoadingDotsBubble", () => {
         <LoadingDotsBubble />
       </ThemeProvider>,
     );
-    expect(container.querySelector(".MuiPaper-root")).toBeTruthy();
+    // The dots sit under the Novera header with no Paper bubble around them
+    // (the component documents this); the status role is what screen readers get.
+    expect(
+      screen.getByRole("status", { name: "Novera is preparing a response" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Novera")).toBeInTheDocument();
+    expect(container.querySelector(".MuiPaper-root")).toBeNull();
     expect(container.querySelector("svg")).toBeTruthy();
   });
 });

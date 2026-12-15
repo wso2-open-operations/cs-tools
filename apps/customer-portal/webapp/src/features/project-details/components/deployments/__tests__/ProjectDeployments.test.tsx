@@ -22,7 +22,7 @@ import { MemoryRouter } from "react-router";
 import LoggerProvider from "@context/logger/LoggerProvider";
 import { ErrorBannerProvider } from "@context/error-banner/ErrorBannerContext";
 import ProjectDeployments from "@features/project-details/components/deployments/ProjectDeployments";
-import { usePostProjectDeploymentsSearchAll } from "@api/usePostProjectDeploymentsSearch";
+import { usePostProjectDeploymentsSearchInfinite } from "@api/usePostProjectDeploymentsSearch";
 
 const mockDeployments = {
   deployments: [
@@ -39,7 +39,26 @@ const mockDeployments = {
   ],
 };
 
+// The page lists deployments through the infinite (paged) search.
 vi.mock("@api/usePostProjectDeploymentsSearch");
+
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => true,
+    canCreateCase: true,
+    isLoading: false,
+  }),
+}));
+
+vi.mock("@api/useGetProjectDetails", () => ({
+  default: () => ({
+    data: { type: { label: "Managed Cloud Subscription" }, closureState: null },
+  }),
+}));
+
+vi.mock("@api/useGetProjectFeatures", () => ({
+  default: () => ({ data: { srProductCategories: null } }),
+}));
 vi.mock("@features/project-details/api/usePostDeploymentProductsSearch", () => ({
   usePostDeploymentProductsSearchAll: () => ({
     data: [],
@@ -131,9 +150,6 @@ vi.mock(
     default: () => <div data-testid="deployment-skeleton" />,
   }),
 );
-vi.mock("@components/error/Error500Page", () => ({
-  default: () => <div data-testid="error-state-icon" />,
-}));
 vi.mock("@components/empty-state/EmptyState", () => ({
   default: () => <div data-testid="empty-state" />,
 }));
@@ -154,21 +170,41 @@ vi.mock("@components/error-banner/ErrorBanner", () => ({
   ),
 }));
 
+type DeploymentsQueryState = {
+  data?: { pages: { deployments: unknown[]; totalRecords: number }[] };
+  isLoading?: boolean;
+  isPending?: boolean;
+  isError?: boolean;
+  error?: Error | null;
+};
+
+function mockDeploymentsQuery(state: DeploymentsQueryState) {
+  vi.mocked(usePostProjectDeploymentsSearchInfinite).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isPending: false,
+    isError: false,
+    error: null,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+    ...state,
+  } as unknown as ReturnType<typeof usePostProjectDeploymentsSearchInfinite>);
+}
+
+const pageOf = (deployments: unknown[]) => ({
+  pages: [{ deployments, totalRecords: deployments.length }],
+});
+
 describe("ProjectDeployments", () => {
   beforeEach(() => {
-    vi.mocked(usePostProjectDeploymentsSearchAll).mockReturnValue({
-      data: mockDeployments.deployments,
-      isLoading: false,
-      isPending: false,
-      isError: false,
-      error: null,
-    } as unknown as ReturnType<typeof usePostProjectDeploymentsSearchAll>);
+    mockDeploymentsQuery({ data: pageOf(mockDeployments.deployments) });
   });
 
   it("should render deployment cards when data is loaded", () => {
     renderWithProviders(<ProjectDeployments projectId="project-123" />);
 
-    expect(screen.getByText("1 deployment environment")).toBeInTheDocument();
+    expect(screen.getByText(/1 deployment environment/)).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Production" }),
     ).toBeInTheDocument();
@@ -184,13 +220,7 @@ describe("ProjectDeployments", () => {
   });
 
   it("should show loading skeletons when isLoading is true", () => {
-    vi.mocked(usePostProjectDeploymentsSearchAll).mockReturnValue({
-      data: undefined,
-      isLoading: true,
-      isPending: true,
-      isError: false,
-      error: null,
-    } as unknown as ReturnType<typeof usePostProjectDeploymentsSearchAll>);
+    mockDeploymentsQuery({ isLoading: true, isPending: true });
 
     renderWithProviders(<ProjectDeployments projectId="project-123" />);
 
@@ -198,13 +228,7 @@ describe("ProjectDeployments", () => {
   });
 
   it("should show loading skeletons when isPending is true and isLoading is false", () => {
-    vi.mocked(usePostProjectDeploymentsSearchAll).mockReturnValue({
-      data: null,
-      isLoading: false,
-      isPending: true,
-      isError: false,
-      error: null,
-    } as unknown as ReturnType<typeof usePostProjectDeploymentsSearchAll>);
+    mockDeploymentsQuery({ isPending: true });
 
     renderWithProviders(<ProjectDeployments projectId="project-123" />);
 
@@ -212,13 +236,7 @@ describe("ProjectDeployments", () => {
   });
 
   it("should show empty state when data is undefined and not loading (initial state)", () => {
-    vi.mocked(usePostProjectDeploymentsSearchAll).mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isPending: false,
-      isError: false,
-      error: null,
-    } as unknown as ReturnType<typeof usePostProjectDeploymentsSearchAll>);
+    mockDeploymentsQuery({});
 
     renderWithProviders(<ProjectDeployments projectId="project-123" />);
 
@@ -227,27 +245,17 @@ describe("ProjectDeployments", () => {
   });
 
   it("should show error state when isError is true", () => {
-    vi.mocked(usePostProjectDeploymentsSearchAll).mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isPending: false,
-      isError: true,
-      error: new Error("Network error"),
-    } as unknown as ReturnType<typeof usePostProjectDeploymentsSearchAll>);
+    mockDeploymentsQuery({ isError: true, error: new Error("Network error") });
 
     renderWithProviders(<ProjectDeployments projectId="project-123" />);
 
-    expect(screen.getByTestId("error-state-icon")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Failed to load deployments. Please try again.",
+    );
   });
 
   it("should show empty state when deployments are empty", () => {
-    vi.mocked(usePostProjectDeploymentsSearchAll).mockReturnValue({
-      data: [],
-      isLoading: false,
-      isPending: false,
-      isError: false,
-      error: null,
-    } as unknown as ReturnType<typeof usePostProjectDeploymentsSearchAll>);
+    mockDeploymentsQuery({ data: pageOf([]) });
 
     renderWithProviders(<ProjectDeployments projectId="project-123" />);
 

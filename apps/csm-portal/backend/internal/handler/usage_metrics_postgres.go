@@ -247,6 +247,8 @@ type entityLicenseDownloadsRequest struct {
 	LicenseDownloaded     *bool            `json:"licenseDownloaded,omitempty"`
 	LicenseDownloadedFrom string           `json:"licenseDownloadedFrom,omitempty"`
 	LicenseDownloadedTo   string           `json:"licenseDownloadedTo,omitempty"`
+	SortBy                string           `json:"sortBy"`
+	SortOrder             string           `json:"sortOrder"`
 }
 
 type licenseDownloadItem struct {
@@ -277,6 +279,9 @@ func (c *postgresUsageMetricsClient) SearchLicenseDownloads(ctx context.Context,
 		LicenseDownloaded:     in.Filters.Downloaded,
 		LicenseDownloadedFrom: in.Filters.From,
 		LicenseDownloadedTo:   in.Filters.To,
+		// Latest download first; projects never downloaded come last.
+		SortBy:    "licenseDownloadedOn",
+		SortOrder: "desc",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal entity-service license-downloads request: %w", err)

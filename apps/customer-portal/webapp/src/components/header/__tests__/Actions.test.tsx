@@ -16,10 +16,13 @@
 
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router";
 import Actions from "@components/header/Actions";
+import { TestProviders } from "@utils/test-utils/TestProviders";
 
 // Mock @wso2/oxygen-ui
-vi.mock("@wso2/oxygen-ui", () => ({
+vi.mock("@wso2/oxygen-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@wso2/oxygen-ui")>()),
   Button: ({
     children,
     href,
@@ -45,9 +48,12 @@ vi.mock("@wso2/oxygen-ui", () => ({
 }));
 
 // Mock icons
-vi.mock("@wso2/oxygen-ui-icons-react", () => {
+// Spread the real module so icons the component tree adds later keep resolving.
+vi.mock("@wso2/oxygen-ui-icons-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@wso2/oxygen-ui-icons-react")>();
   const mockIcon = (name: string) => () => <svg data-testid={`icon-${name}`} />;
   return {
+    ...actual,
     Briefcase: mockIcon("Briefcase"),
     FileText: mockIcon("FileText"),
     FolderOpen: mockIcon("FolderOpen"),
@@ -68,7 +74,13 @@ vi.mock("../UserProfile", () => ({
 
 describe("Actions", () => {
   it("should render theme toggle and user profile", () => {
-    render(<Actions />);
+    render(
+      <TestProviders>
+        <MemoryRouter initialEntries={["/projects/proj-1"]}>
+          <Actions />
+        </MemoryRouter>
+      </TestProviders>,
+    );
 
     expect(screen.getByTestId("theme-toggle")).toBeInTheDocument();
     expect(screen.getByTestId("user-profile")).toBeInTheDocument();

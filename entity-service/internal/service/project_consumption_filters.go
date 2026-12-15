@@ -25,7 +25,7 @@ import (
 // and used a licence-download or usage filter or grouping. Whether a project
 // has downloaded its licence or published usage is product-consumption data,
 // internal like the consumption routes themselves.
-const errProjectConsumptionInternalOnly = "the licence download and usage filters are only available to internal callers"
+const errProjectConsumptionInternalOnly = "the licence download and usage filters, and sorting by licenseDownloadedOn, are only available to internal callers"
 
 // usesProjectConsumptionFilters reports whether req sets any licence-download
 // or usage filter. The repository joins the usage tables only for these.
