@@ -23,6 +23,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 )
 
 func TestPostDeployment(t *testing.T) {
@@ -688,6 +690,28 @@ func TestPostDeployedProduct(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestPostDeployedProduct_DuplicateInternalApp(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	mk := func(msg string) *httptest.ResponseRecorder {
+		client := &mockEntityDeploymentClient{
+			postDeployedProductFn: func(_ context.Context, _ []byte) ([]byte, error) {
+				return nil, &apierror.Error{StatusCode: http.StatusConflict, Body: `{"message":"` + msg + `"}`}
+			},
+		}
+		r := withUser(httptest.NewRequest(http.MethodPost, "/deployments/"+id+"/products", strings.NewReader(`{"projectId":"x"}`)))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		NewDeploymentHandler(client).PostDeployedProduct(w, r)
+		return w
+	}
+	w := mk("this internal app is already deployed in this deployment")
+	assertStatus(t, w, http.StatusConflict)
+	assertErrorMessage(t, w, ErrMsgInternalAppAlreadyDeployed)
+	w = mk("the deployed product could not be numbered; please try again")
+	assertStatus(t, w, http.StatusConflict)
+	assertErrorMessage(t, w, "Failed to create deployed product.")
 }
 
 func TestPatchDeployedProduct(t *testing.T) {

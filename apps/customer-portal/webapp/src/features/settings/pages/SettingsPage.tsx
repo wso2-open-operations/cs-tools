@@ -19,6 +19,7 @@ import { useParams } from "react-router";
 import { useState, useMemo, useEffect, type JSX } from "react";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import useGetProjectDetails from "@api/useGetProjectDetails";
+import useGetProjectContacts from "@features/settings/api/useGetProjectContacts";
 import useCustomerPermissions, { normalizeCustomerRoles } from "@hooks/useCustomerPermissions";
 import { isPendingVerificationSettingsEnabled } from "@config/pendingVerificationSettingsConfig";
 import TabBar from "@components/tab-bar/TabBar";
@@ -35,7 +36,7 @@ import { SettingsPageTabId } from "@features/settings/types/settings";
 import { resolveSettingsPageTabId } from "@features/settings/utils/settingsPage";
 import { consumePendingSettingsTab } from "@features/settings/utils/settingsStorage";
 import { ProjectType } from "@/types/permission";
-import { isProjectRestricted } from "@utils/permission";
+import { isInternalAppSupportProject, isProjectRestricted } from "@utils/permission";
 import { hasCustomerAdminRole } from "@features/settings/utils/settings";
 
 /**
@@ -58,10 +59,27 @@ export default function SettingsPage(): JSX.Element {
     () => hasCustomerAdminRole(userDetails?.roles),
     [userDetails?.roles],
   );
+  // An Internal App Support project has no account-wide admin role: whoever
+  // holds the project's own Admin group there manages its users, and only there.
+  const isInternalApp = isInternalAppSupportProject(projectDetails?.type?.label);
+  const { data: projectContacts } = useGetProjectContacts(projectId || "");
+  const isInternalProjectAdmin = useMemo(() => {
+    const me = userDetails?.email?.trim().toLowerCase();
+    return (
+      isInternalApp &&
+      !!me &&
+      (projectContacts ?? []).some(
+        (c) => c.isCsAdmin && c.email?.trim().toLowerCase() === me,
+      )
+    );
+  }, [isInternalApp, projectContacts, userDetails?.email]);
   // Partner admins manage contacts too; the backend already allows them.
   const canManageUsers = useMemo(
-    () => isCustomerAdmin || normalizeCustomerRoles(userDetails?.roles).includes("partner_admin"),
-    [isCustomerAdmin, userDetails?.roles],
+    () =>
+      isCustomerAdmin ||
+      isInternalProjectAdmin ||
+      normalizeCustomerRoles(userDetails?.roles).includes("partner_admin"),
+    [isCustomerAdmin, isInternalProjectAdmin, userDetails?.roles],
   );
 
   // The AI Assistant settings save through PATCH /projects/{id}, which the

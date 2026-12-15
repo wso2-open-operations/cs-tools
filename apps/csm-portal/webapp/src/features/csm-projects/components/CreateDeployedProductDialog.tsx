@@ -48,6 +48,12 @@ interface CreateDeployedProductDialogProps {
    * (undefined) shows every product; the entity service still refuses a wrong one.
    */
   internalProject?: boolean;
+  /**
+   * Products already deployed in this deployment. An internal app can be
+   * deployed once per deployment, so those are not offered again (the entity
+   * service refuses a repeat too).
+   */
+  takenProductIds?: string[];
   /** True while the POST is in flight; disables actions. */
   isSaving: boolean;
   onClose: () => void;
@@ -71,6 +77,7 @@ const DESCRIPTION_MAX = 4000;
 export default function CreateDeployedProductDialog({
   projectId,
   internalProject,
+  takenProductIds,
   isSaving,
   onClose,
   onCreate,
@@ -85,8 +92,9 @@ export default function CreateDeployedProductDialog({
   const { data: products, isLoading: productsLoading } = useSearchProducts();
   const pickable = (products ?? []).filter(
     (p) =>
-      internalProject === undefined ||
-      (p.class === "internal_app") === internalProject,
+      (internalProject === undefined ||
+        (p.class === "internal_app") === internalProject) &&
+      !(p.class === "internal_app" && takenProductIds?.includes(p.id)),
   );
   // A selection the project's type no longer allows (the type resolved after it
   // was picked) reads as nothing selected, so it can neither show nor save.

@@ -360,7 +360,7 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("re-add = %+v, %v, want the same contact REGISTERED", again, err)
 	}
 
-	// Groups can be replaced; Admin carries the account-level admin role.
+	// Groups can be replaced; Admin is the project's ADMIN role and never an account-level role.
 	roleHeld := func(role string) bool {
 		var held bool
 		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_role ur JOIN role r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.name = $2)`,
@@ -372,11 +372,20 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	if _, err := members.SetInternalMemberGroups(ctx, project.ID, newEmail, []string{"General Access", "Admin"}, creator); err != nil {
 		t.Fatalf("SetInternalMemberGroups: %v", err)
 	}
-	if !roleHeld("customer_admin") {
-		t.Error("an Admin member should hold customer_admin")
+	if admin, err := members.IsProjectAdmin(ctx, project.ID, strings.ToUpper(newEmail)); err != nil || !admin {
+		t.Errorf("an Admin member: IsProjectAdmin = %v, %v, want true", admin, err)
 	}
-	if _, err := members.SetInternalMemberGroups(ctx, project.ID, newEmail, []string{"General Access"}, creator); err != nil || roleHeld("customer_admin") {
-		t.Errorf("dropping Admin: err = %v, customer_admin still held = %v", err, roleHeld("customer_admin"))
+	if roleHeld("customer_admin") || roleHeld("partner_admin") {
+		t.Error("an Admin member of an internal project must not hold an account-level admin role")
+	}
+	if _, err := members.SetInternalMemberGroups(ctx, project.ID, newEmail, []string{"General Access"}, creator); err != nil {
+		t.Fatalf("dropping Admin: %v", err)
+	}
+	if admin, err := members.IsProjectAdmin(ctx, project.ID, newEmail); err != nil || admin {
+		t.Errorf("after dropping Admin: IsProjectAdmin = %v, %v, want false", admin, err)
+	}
+	if roleHeld("customer_admin") || roleHeld("partner_admin") {
+		t.Error("account-level admin roles must stay unchanged")
 	}
 	var notFound *apierror.NotFoundError
 	if _, err := members.SetInternalMemberGroups(ctx, project.ID, "nobody@example.com", nil, creator); !errors.As(err, &notFound) {

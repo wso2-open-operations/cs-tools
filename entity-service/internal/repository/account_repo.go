@@ -359,7 +359,7 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 }
 
 // createAccountQuery builds the number from the new id, so it is unique without
-// a counter. sf_id stays NULL and is_internal is TRUE. The number is not guaranteed free of a Salesforce
+// a counter. sf_id stays NULL, is_internal is TRUE and activation_date is today (created and activated together). The number is not guaranteed free of a Salesforce
 // one; the UNIQUE constraint refuses a clash, which then surfaces as a 500 (a
 // 40-bit collision is not retried).
 //
@@ -369,10 +369,10 @@ func (r *accountRepo) UpdateAccountTeams(ctx context.Context, accountID string, 
 // at the same instant. The name is not unique among Salesforce accounts on purpose.
 const createAccountQuery = `
 	WITH new AS (SELECT gen_random_uuid() AS id)
-	INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, is_internal)
+	INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, is_internal, activation_date)
 	SELECT id, now(), now(), $1, $1, $2::text,
 	       'ACCT' || upper(left(replace(id::text, '-', ''), 10)),
-	       TRUE
+	       TRUE, CURRENT_DATE
 	FROM new
 	WHERE NOT EXISTS (
 		SELECT 1 FROM account
@@ -406,8 +406,8 @@ func (r *accountRepo) CreateAccount(ctx context.Context, name, createdBy string)
 const createProjectQuery = `
 	WITH new AS (SELECT gen_random_uuid() AS id),
 	p AS (
-		INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, account_id, is_active, project_type_id)
-		SELECT new.id, now(), now(), $1, $1, $2, $3, a.id, TRUE, $5::uuid
+		INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, account_id, is_active, project_type_id, start_date)
+		SELECT new.id, now(), now(), $1, $1, $2, $3, a.id, TRUE, $5::uuid, CURRENT_DATE
 		FROM new, account a
 		WHERE a.id = $4::uuid AND a.is_internal AND a.deleted_on IS NULL
 		RETURNING id
