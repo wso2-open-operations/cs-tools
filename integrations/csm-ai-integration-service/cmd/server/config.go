@@ -66,6 +66,20 @@ type config struct {
 	EmailDomainModel     string
 	SmartIncidentModel   string
 	SmartIncidentTimeout time.Duration
+	APIKeyHeader         string
+}
+
+// defaultKeyHeader is the header the key goes in when CLAUDE_API_KEY_HEADER is
+// unset: the Anthropic API's own.
+const defaultKeyHeader = "x-api-key"
+
+// KeyHeader is the header the key is sent in, for the startup log line (the
+// name only, never the key).
+func (c config) KeyHeader() string {
+	if c.APIKeyHeader == "" {
+		return defaultKeyHeader
+	}
+	return c.APIKeyHeader
 }
 
 // LongestTimeout is the longest a model call may run, for the server's write
@@ -97,7 +111,9 @@ func (c config) Enabled() bool { return c.APIKey != "" }
 // https URL; required when ANTHROPIC_API_KEY is set), EMAIL_DOMAIN_MODEL
 // (default defaultEmailDomainModel), SMART_INCIDENT_MODEL (default
 // defaultSmartIncidentModel) and SMART_INCIDENT_TIMEOUT (a Go duration,
-// default defaultSmartIncidentTimeout, must be > 0), and notes CATALOGUE_DIR and
+// default defaultSmartIncidentTimeout, must be > 0), CLAUDE_API_KEY_HEADER (an
+// HTTP header name, default x-api-key: the header the gateway reads the key
+// from), and notes CATALOGUE_DIR and
 // CATALOGUE_FILE when set, which are no longer read.
 // Values are trimmed, so a key pasted with a trailing newline still works.
 // Pure, so tests pass their own getenv.
@@ -121,6 +137,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if apiKey != "" && baseURL == "" {
 		return config{}, fmt.Errorf("CLAUDE_BASE_URL is required when ANTHROPIC_API_KEY is set: the URL of the CSM AI gateway the key belongs to")
 	}
+	keyHeader := strings.TrimSpace(getenv("CLAUDE_API_KEY_HEADER"))
+	if keyHeader != "" && !isHeaderName(keyHeader) {
+		return config{}, fmt.Errorf("CLAUDE_API_KEY_HEADER must be an HTTP header name, such as API-Key")
+	}
 	var ignored []string
 	for _, name := range []string{"CATALOGUE_DIR", "CATALOGUE_FILE"} {
 		if strings.TrimSpace(getenv(name)) != "" {
@@ -136,7 +156,22 @@ func loadConfig(getenv func(string) string) (config, error) {
 		EmailDomainModel:     orDefault(getenv("EMAIL_DOMAIN_MODEL"), defaultEmailDomainModel),
 		SmartIncidentModel:   orDefault(getenv("SMART_INCIDENT_MODEL"), defaultSmartIncidentModel),
 		SmartIncidentTimeout: smartIncidentTimeout,
+		APIKeyHeader:         keyHeader,
 	}, nil
+}
+
+// isHeaderName reports whether s is a valid HTTP header name (an RFC 9110
+// token): no space, colon or line break can split it into another header.
+func isHeaderName(s string) bool {
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("!#$%&'*+-.^_`|~", r):
+		default:
+			return false
+		}
+	}
+	return s != ""
 }
 
 // positiveDuration reads name as a Go duration greater than zero, or def when

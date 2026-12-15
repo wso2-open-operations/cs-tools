@@ -92,7 +92,8 @@ Tests sit beside each file (`*_test.go`, `*.test.tsx`). End to end with the real
 ## Deploying it
 
 Each hop holds only its own credential. The model key and base URL (`ANTHROPIC_API_KEY`, `CLAUDE_BASE_URL`) are set on
-csm-ai-integration-service, and on nothing else. entity-service needs the AI service's URL
+csm-ai-integration-service, and on nothing else; behind an Agent Manager AI gateway also `CLAUDE_API_KEY_HEADER` (the
+header its provider's Security tab names, `API-Key` by default), or every call is a 401. entity-service needs the AI service's URL
 (`ALERT_SMART_INCIDENT_AI_URL`) and, through the Choreo connection to it, `_TOKEN_URL`, `_CLIENT_ID` and
 `_CLIENT_SECRET`; `ALERTING_VERSION=v2`; migrations 0387, 0388 and 100038; then `ALERT_SMART_INCIDENT_MODE=on`.
 Deploy an AI service build that has `POST /ai/smart-incidents/analyse` first: against one without it every window

@@ -183,7 +183,10 @@ of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
 
 `ANTHROPIC_API_KEY` (a secret) and `CLAUDE_BASE_URL` go together: the key is the CSM AI gateway's, so
 **`CLAUDE_BASE_URL` is required whenever the key is set**, and a key without it fails the start
-(`loadConfig`). There is deliberately no fallback to the Anthropic API's own address: with the gateway's
+(`loadConfig`). `CLAUDE_API_KEY_HEADER` names the header the gateway reads the key from (default `x-api-key`,
+the SDK's): an Agent Manager AI gateway reads the one its provider's Security tab names, `API-Key` by default,
+and answers 401 "Valid API key required" to a key in `x-api-key`. When it is set, `x-api-key` is not sent
+(`claude.NewClient`), so the key goes no further than the gateway. There is deliberately no fallback to the Anthropic API's own address: with the gateway's
 key it would start looking healthy and fail every call. Without a key the service still starts with model
 calls off (the AI routes answer 503 `not_configured`), so a local stack needs no secrets. In Choreo both
 are set per environment in Configs & Secrets (the key as a secret).
