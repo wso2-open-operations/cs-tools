@@ -52,7 +52,9 @@ function serve(params?: {
   const limit = params?.limit ?? 10;
   const result = {
     data: {
-      products: matched.slice(offset, offset + limit),
+      // Fresh objects per response, as a real fetch returns, so a lookup by id
+      // in a new response yields a different object than the picked one.
+      products: matched.slice(offset, offset + limit).map((p) => ({ ...p })),
       totalRecords: matched.length,
       offset,
       limit,
@@ -241,5 +243,90 @@ describe("Product Name search", () => {
     expect(
       await screen.findByText("No products found", {}, { timeout: 2000 }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the typed text when a response brings a fresh object for the picked product", async () => {
+    renderModal();
+    openProducts();
+    fireEvent.click(
+      await screen.findByRole("option", { name: "WSO2 API Manager", hidden: true }),
+    );
+    expect(productInput()).toHaveValue("WSO2 API Manager");
+
+    productInput().focus();
+    fireEvent.change(productInput(), { target: { value: "api" } });
+    await waitFor(() => expect(searchCalls()).toContain("api"), {
+      timeout: 2000,
+    });
+    // The "api" response holds a new object for the same product id.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(productInput()).toHaveValue("api");
+    expect(productInput()).toHaveAttribute("aria-expanded", "true");
+
+    // Picking a different product still updates the label.
+    fireEvent.change(productInput(), { target: { value: "ident" } });
+    fireEvent.click(
+      await screen.findByRole(
+        "option",
+        { name: "WSO2 Identity Server", hidden: true },
+        { timeout: 2000 },
+      ),
+    );
+    expect(productInput()).toHaveValue("WSO2 Identity Server");
+  });
+
+  it("keeps the search when the popup closes with Escape", async () => {
+    renderModal();
+    openProducts();
+    fireEvent.change(productInput(), { target: { value: "ident" } });
+    await waitFor(() => expect(optionNames()).toEqual(["WSO2 Identity Server"]), {
+      timeout: 2000,
+    });
+
+    fireEvent.keyDown(productInput(), { key: "Escape" });
+    await waitFor(() => expect(optionNames()).toHaveLength(0));
+    expect(productInput()).toHaveValue("ident");
+    expect(searchCalls().at(-1)).toBe("ident");
+
+    // Reopening shows the list for the text that is still in the box.
+    fireEvent.keyDown(productInput(), { key: "ArrowDown" });
+    await waitFor(() =>
+      expect(optionNames()).toEqual(["WSO2 Identity Server"]),
+    );
+  });
+
+  it("does not present older rows as matches when a search fails", async () => {
+    vi.mocked(useGetProducts).mockImplementation((params) =>
+      params?.searchQuery === "api"
+        ? ({
+            data: undefined,
+            isLoading: false,
+            isFetching: false,
+            isError: true,
+          } as unknown as ReturnType<typeof useGetProducts>)
+        : serve(params),
+    );
+    renderModal();
+    openProducts();
+    fireEvent.change(productInput(), { target: { value: "ident" } });
+    await waitFor(() => expect(optionNames()).toEqual(["WSO2 Identity Server"]), {
+      timeout: 2000,
+    });
+
+    fireEvent.change(productInput(), { target: { value: "api" } });
+    expect(
+      await screen.findByText(
+        "Could not search products. Try again.",
+        {},
+        { timeout: 2000 },
+      ),
+    ).toBeInTheDocument();
+    expect(optionNames()).toHaveLength(0);
+
+    // A later successful search replaces the list.
+    fireEvent.change(productInput(), { target: { value: "micro" } });
+    await waitFor(() => expect(optionNames()).toEqual(["WSO2 Micro Integrator"]), {
+      timeout: 2000,
+    });
   });
 });

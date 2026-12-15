@@ -36,6 +36,8 @@ export type ProductFormFieldsProps = Pick<
   UseProductFormResult,
   | "form"
   | "products"
+  | "selectedProduct"
+  | "productsSearchFailed"
   | "versions"
   | "isLoadingProducts"
   | "isFetchingProducts"
@@ -68,6 +70,8 @@ export type ProductFormFieldsProps = Pick<
 export function ProductFormFields({
   form,
   products,
+  selectedProduct: pickedProduct,
+  productsSearchFailed,
   versions,
   isLoadingProducts,
   isFetchingProducts,
@@ -84,9 +88,24 @@ export function ProductFormFields({
   handleTextChange,
   isSubmitting,
 }: ProductFormFieldsProps): JSX.Element {
+  // The picked object from the hook, not a lookup in the freshly fetched
+  // list: a new response holds new objects, and a changed `value` identity
+  // makes the Autocomplete replace the typed text with the label.
   const selectedProduct = useMemo(
-    () => products.find((p) => p.id === form.productId) ?? null,
-    [products, form.productId],
+    () =>
+      pickedProduct?.id === form.productId
+        ? pickedProduct
+        : (products.find((p) => p.id === form.productId) ?? null),
+    [pickedProduct, products, form.productId],
+  );
+
+  // Popup closes that must not touch the search: Escape and the popup
+  // indicator leave the typed text in place, so the term has to stay with it.
+  const handleProductClose = useCallback(
+    (_event: SyntheticEvent, reason: string) => {
+      if (reason === "selectOption" || reason === "blur") clearProductSearch();
+    },
+    [clearProductSearch],
   );
 
   // Must keep one identity across renders: the Autocomplete re-syncs its text
@@ -129,10 +148,14 @@ export function ProductFormFields({
           filterOptions={(options) => options}
           loading={isLoadingProducts || isFetchingProducts}
           loadingText="Loading..."
-          noOptionsText="No products found"
+          noOptionsText={
+            productsSearchFailed
+              ? "Could not search products. Try again."
+              : "No products found"
+          }
           onChange={(_event, option) => handleProductSelect(option?.id ?? "")}
           onInputChange={handleProductInputChange}
-          onClose={clearProductSearch}
+          onClose={handleProductClose}
           slotProps={{
             popper: { sx: { zIndex: 1400 } },
             listbox: paginatedSelectMenuListProps(handleProductsScroll),
