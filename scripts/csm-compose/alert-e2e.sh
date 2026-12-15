@@ -36,8 +36,9 @@
 #                           30m), ALERT_E2E_OBSERVE_FOLLOW=10m keeps watching while you fire a test alert at a source
 #   alert-e2e.sh smart      local: up, then S16 against the real model: the smart incident flow on, csm-ai-integration-service
 #                           calling Claude with the key in ALERT_E2E_AI_ENV_FILE (a file outside the repository holding
-#                           ANTHROPIC_API_KEY and CLAUDE_BASE_URL; passed to compose, never printed). Billed: one model
-#                           call per run. ALERT_E2E_KEEP=1 keeps everything afterwards
+#                           ANTHROPIC_API_KEY and CLAUDE_BASE_URL; passed to compose, never printed). Billed: normally one
+#                           model call per run; a retried call (the SDK's one retry, or entity-service retrying a failed
+#                           window) is billed again. ALERT_E2E_KEEP=1 keeps everything afterwards
 #   alert-e2e.sh up | run | down   the local steps one at a time
 #
 # Local needs the base stack's postgres (docker compose up -d postgres); with its kafka running too, incident.created
@@ -230,18 +231,27 @@ run() {
   log "all scenarios passed"
 }
 
+# check_ai_env_file stops unless ALERT_E2E_AI_ENV_FILE is a readable file outside the repository. Both paths are
+# resolved first (realpath), so a symlink outside the repository to a file inside it, a symlinked directory into it, or
+# the repository reached through a symlink is still refused.
+check_ai_env_file() {
+  : "${ALERT_E2E_AI_ENV_FILE:?set ALERT_E2E_AI_ENV_FILE to a file outside the repository holding ANTHROPIC_API_KEY and CLAUDE_BASE_URL}"
+  if [ ! -f "$ALERT_E2E_AI_ENV_FILE" ] || [ ! -r "$ALERT_E2E_AI_ENV_FILE" ]; then
+    echo "ALERT_E2E_AI_ENV_FILE ($ALERT_E2E_AI_ENV_FILE) is not a readable file" >&2
+    exit 2
+  fi
+  local file root
+  file="$(realpath "$ALERT_E2E_AI_ENV_FILE")" && root="$(realpath "$ROOT")" || exit 2
+  case "$file" in
+    "$root"/*) echo "ALERT_E2E_AI_ENV_FILE is inside the repository; keep the model key outside it" >&2; exit 2 ;;
+  esac
+}
+
 # smart runs S16: the smart incident flow end to end with the real model. The e2e entity-service is restarted with the
 # smart overlay (mode on, a short window, the AI service's URL), and csm-ai-integration-service gets the model key from
 # ALERT_E2E_AI_ENV_FILE through compose's --env-file, so the key is never on a command line or in a log.
 smart() {
-  : "${ALERT_E2E_AI_ENV_FILE:?set ALERT_E2E_AI_ENV_FILE to a file outside the repository holding ANTHROPIC_API_KEY and CLAUDE_BASE_URL}"
-  if [ ! -r "$ALERT_E2E_AI_ENV_FILE" ]; then
-    echo "ALERT_E2E_AI_ENV_FILE ($ALERT_E2E_AI_ENV_FILE) is not a readable file" >&2
-    exit 2
-  fi
-  case "$(cd "$(dirname "$ALERT_E2E_AI_ENV_FILE")" && pwd)/" in
-    "$ROOT"/*) echo "ALERT_E2E_AI_ENV_FILE is inside the repository; keep the model key outside it" >&2; exit 2 ;;
-  esac
+  check_ai_env_file
   require_base
   # shellcheck disable=SC1091
   set -a; . "$WORK/ids.env"; set +a
@@ -341,6 +351,7 @@ case "${1:-all}" in
   observe) observe ;;
   ci) ci ;;
   smart)
+    check_ai_env_file
     if [ "${ALERT_E2E_KEEP:-}" != 1 ]; then trap down EXIT; fi
     up
     smart
