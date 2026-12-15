@@ -309,6 +309,7 @@ components:
         appliedBeginFrom:
           type: string
         beginFromDefaulted:
+          type: boolean
 
     ErrorResponse:
       type: object
