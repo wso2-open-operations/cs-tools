@@ -1,0 +1,327 @@
+openapi: 3.0.1
+info:
+  title: CSM Outages API
+  version: 1.0.0
+  description: Read-only outage search and get-by-id. Returns a tenant-safe, allow-listed view of an
+    outage. Fronted by Choreo's API Manager gateway (subscription + client credentials).
+security:
+- oauth2ClientCredentials: []
+servers:
+- url: http://localhost:8080
+  description: Local
+paths:
+  /outages/search:
+    post:
+      summary: Search outages.
+      description: >
+        Read-only, served from the CSM database. The request body is optional
+        and is forwarded to the entity service as-is, so filters, sorting and
+        paging are entity-service's. When no filters.beginFrom is given, the
+        entity service searches the last six months and reports the bound it
+        used in appliedBeginFrom / beginFromDefaulted. The response is an
+        allow-listed view that omits entity-service's internal fields.
+      operationId: searchOutages
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchOutagesRequest'
+      responses:
+        "200":
+          description: Paginated list of outages matching the filters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchOutagesResponse'
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (the upstream entity service is unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /outages/{id}:
+    get:
+      summary: Get an outage by ID.
+      description: >
+        Read-only, served from the CSM database. Returns the same allow-listed
+        view as POST /outages/search.
+      operationId: getOutage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The outage with the given ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Outage'
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (upstream reported an authorization failure)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: ServiceUnavailable (the upstream entity service is unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    oauth2ClientCredentials:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: <token_url>
+          scopes: {}
+  schemas:
+    SearchOutagesFilters:
+      type: object
+      properties:
+        types:
+          type: array
+          items:
+            type: string
+            enum: [outage, degradation, planned]
+        statuses:
+          type: array
+          items:
+            type: string
+            enum: [in_progress, resolved]
+        configurationItemIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        incidentIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        beginFrom:
+          type: string
+          nullable: true
+          description: Defaults to six months back when omitted; the response reports the bound actually applied.
+        beginTo:
+          type: string
+          nullable: true
+        publishedOnly:
+          type: boolean
+          nullable: true
+        searchTerm:
+          type: string
+
+    OutageSort:
+      type: object
+      properties:
+        field:
+          type: string
+          enum: [begin, end, number, createdOn, updatedOn]
+        order:
+          type: string
+          enum: [asc, desc]
+
+    SearchOutagesRequest:
+      type: object
+      properties:
+        filters:
+          $ref: '#/components/schemas/SearchOutagesFilters'
+        sortBy:
+          $ref: '#/components/schemas/OutageSort'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    OutageServiceOffering:
+      type: object
+      nullable: true
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    OutageWorkItem:
+      type: object
+      nullable: true
+      description: The linked incident, by number only; its subject is internal.
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+
+    OutagePublicMessage:
+      type: object
+      nullable: true
+      description: The newest customer-facing (external) communication.
+      properties:
+        body:
+          type: string
+        createdOn:
+          type: string
+
+    Outage:
+      type: object
+      description: >
+        An allow-listed view of an outage, safe to show to tenants. It carries
+        none of the internal fields entity-service holds (who created or changed
+        it, notification flags, internal and additional communications, the
+        linked incident's subject).
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+        type:
+          type: string
+          enum: [outage, degradation, planned, null]
+          nullable: true
+        impact:
+          type: string
+          nullable: true
+          description: Free text as stored on the outage; null when none was set.
+        status:
+          type: string
+          enum: [in_progress, resolved, null]
+          nullable: true
+          description: Derived from whether the outage has an end time.
+        begin:
+          type: string
+        end:
+          type: string
+          nullable: true
+        updatedOn:
+          type: string
+          description: >
+            Last change to the outage record itself. A new public message does not
+            change it, so compare publicMessage as well when polling.
+        name:
+          type: string
+          description: The outage's short description.
+        public:
+          type: boolean
+          description: True when the outage is published to the status page.
+        publicMessage:
+          nullable: true
+          description: >
+            Newest external communication. Looked up only for a public outage;
+            null for a non-public one or one with no external update.
+          allOf:
+            - $ref: '#/components/schemas/OutagePublicMessage'
+        serviceOffering:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OutageServiceOffering'
+        affectedServiceOfferings:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutageServiceOffering'
+        workItem:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OutageWorkItem'
+
+    SearchOutagesResponse:
+      type: object
+      properties:
+        outages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Outage'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+        appliedBeginFrom:
+          type: string
+        beginFromDefaulted:
+
+    ErrorResponse:
+      type: object
+      properties:
+        message:
+          type: string
+
+    Pagination:
+      type: object
+      properties:
+        limit:
+          type: integer
+          description: Number of results per page.
+        offset:
+          type: integer
+          description: Zero-based offset into the result set.
