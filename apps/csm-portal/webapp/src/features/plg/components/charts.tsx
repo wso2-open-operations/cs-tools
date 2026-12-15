@@ -1,6 +1,6 @@
 import { Box } from "@wso2/oxygen-ui";
 import { BarChart, LineChart, PieChart } from "@wso2/oxygen-ui-charts-react";
-import type { JSX } from "react";
+import { useRef, type JSX } from "react";
 
 import type { CountByLabel, TimeSeries } from "@features/plg/api/types";
 import { EmptyState } from "@features/plg/components/common";
@@ -17,6 +17,14 @@ import { humanizeEnum } from "@features/plg/utils/format";
  */
 
 /**
+ * Makes the marks of a clickable chart read as clickable: Recharts draws bars
+ * and ring slices as plain SVG with no cursor of their own.
+ */
+const CLICKABLE_SX = {
+  "& .recharts-bar-rectangle, & .recharts-pie-sector, & .recharts-sector": { cursor: "pointer" },
+} as const;
+
+/**
  * Labelled proportions. Zero-count slices are dropped so the ring stays readable.
  *
  * The legend sits underneath rather than to the right. A right-aligned legend is
@@ -26,13 +34,16 @@ import { humanizeEnum } from "@features/plg/utils/format";
  * what is left. It also suits these narrow cards, where a label like
  * "Identity & Access Management" is wider than the ring itself.
  */
-export function DonutChart({
+export function DonutChart<T extends CountByLabel = CountByLabel>({
   data,
   humanize,
   keepEmptyLabels,
   solid,
+  onSelect,
 }: {
-  data: CountByLabel[];
+  data: T[];
+  /** Called with the clicked row, as it was passed in. */
+  onSelect?: (row: T) => void;
   humanize?: boolean;
   /** A full pie instead of a ring. */
   solid?: boolean;
@@ -44,7 +55,7 @@ export function DonutChart({
   if (!rows.some((d) => d.count > 0)) return <EmptyState message="Nothing to show for this period" />;
 
   return (
-    <Box height={280}>
+    <Box height={280} sx={onSelect ? CLICKABLE_SX : undefined}>
       <PieChart
         height="100%"
         data={rows.map((r) => ({
@@ -59,7 +70,20 @@ export function DonutChart({
         // Off, so the ring is there the moment the card paints and does not
         // re-animate every time the period changes.
         isAnimationActive={false}
-        pies={[{ dataKey: "value", nameKey: "name" }]}
+        pies={[
+          {
+            dataKey: "value",
+            nameKey: "name",
+            ...(onSelect
+              ? {
+                  onClick: (_slice: unknown, index: number) => {
+                    const row = rows[index];
+                    if (row) onSelect(row);
+                  },
+                }
+              : {}),
+          },
+        ]}
         margin={{ top: 4, right: 4, bottom: 0, left: 4 }}
         legend={{ show: true, align: "center", verticalAlign: "bottom" }}
         tooltip={{ show: true }}
@@ -98,12 +122,21 @@ export function MultiLineChart({
   data,
   humanize,
   height = 300,
+  onSelect,
 }: {
   data: TimeSeries;
   humanize?: boolean;
   height?: number;
+  /**
+   * Called with a clicked day and the line the pointer was last over: its raw
+   * label, or null for the first (total) line and when none was.
+   */
+  onSelect?: (bucket: string, series: string | null) => void;
 }): JSX.Element {
   const colors = useChartColors();
+  // The line the pointer is on. A click on the chart reports the day only, so
+  // the line comes from the hover that preceded it.
+  const hovered = useRef<string | null>(null);
   if (!data.buckets.length) return <EmptyState message="Nothing to show for this period" />;
 
   const label = (raw: string) => (humanize ? humanizeEnum(raw) : raw);
@@ -119,17 +152,32 @@ export function MultiLineChart({
   });
 
   return (
-    <Box height={height}>
+    <Box height={height} sx={onSelect ? { cursor: "pointer" } : undefined}>
       <LineChart
         height="100%"
         data={rows}
+        onClick={
+          onSelect
+            ? (state: { activeLabel?: string | number } | undefined) => {
+                const bucket = state?.activeLabel;
+                if (bucket !== undefined) onSelect(String(bucket), hovered.current);
+              }
+            : undefined
+        }
         colors={colors}
         xAxisDataKey="bucket"
-        lines={data.series.map((s) => ({
+        lines={data.series.map((s, i) => ({
           dataKey: label(s.label),
           type: "monotone",
           strokeWidth: 2,
           dot: false,
+          // The first line is the day's total, which is not a region.
+          onMouseEnter: () => {
+            hovered.current = i === 0 ? null : s.label;
+          },
+          onMouseLeave: () => {
+            hovered.current = null;
+          },
         }))}
         // Off for the same reason as the ring below: Recharts draws an
         // animating line by growing its stroke-dasharray from zero, so an
@@ -147,14 +195,17 @@ export function MultiLineChart({
 }
 
 /** One bar per label, for free-text labels such as UTM sources. Zero rows are dropped. */
-export function CountBarChart({
+export function CountBarChart<T extends CountByLabel = CountByLabel>({
   data,
   humanize,
   height = 280,
+  onSelect,
 }: {
-  data: CountByLabel[];
+  data: T[];
   humanize?: boolean;
   height?: number;
+  /** Called with the clicked row, as it was passed in. */
+  onSelect?: (row: T) => void;
 }): JSX.Element {
   const colors = useChartColors();
   const rows = data.filter((d) => d.count > 0);
@@ -162,12 +213,27 @@ export function CountBarChart({
   const peak = Math.max(...rows.map((r) => r.count));
 
   return (
-    <Box height={height}>
+    <Box height={height} sx={onSelect ? CLICKABLE_SX : undefined}>
       <BarChart
         height="100%"
         data={rows.map((r) => ({ name: humanize ? humanizeEnum(r.label) : r.label, Registrations: r.count }))}
         xAxisDataKey="name"
-        bars={[{ dataKey: "Registrations", fill: colors[0], radius: [4, 4, 0, 0], isAnimationActive: false }]}
+        bars={[
+          {
+            dataKey: "Registrations",
+            fill: colors[0],
+            radius: [4, 4, 0, 0],
+            isAnimationActive: false,
+            ...(onSelect
+              ? {
+                  onClick: (_bar: unknown, index: number) => {
+                    const row = rows[index];
+                    if (row) onSelect(row);
+                  },
+                }
+              : {}),
+          },
+        ]}
         margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
         grid={{ show: true, strokeDasharray: "3 3" }}
         yAxis={{ show: true, ...integerAxis(peak) }}
@@ -190,16 +256,19 @@ export function StackedBarChart<K extends string, R extends { label: string } & 
   rows,
   segments,
   height = 280,
+  onSelect,
 }: {
   rows: R[];
   segments: Array<StackSegment<K>>;
   height?: number;
+  /** Called with the clicked bar's row and the segment that was clicked. */
+  onSelect?: (row: R, segment: StackSegment<K>) => void;
 }): JSX.Element {
   if (!rows.length) return <EmptyState message="Nothing to show for this period" />;
   const peak = Math.max(...rows.map((r) => segments.reduce((sum, seg) => sum + r[seg.key], 0)));
 
   return (
-    <Box height={height}>
+    <Box height={height} sx={onSelect ? CLICKABLE_SX : undefined}>
       <BarChart
         height="100%"
         data={rows.map((r) => {
@@ -215,6 +284,14 @@ export function StackedBarChart<K extends string, R extends { label: string } & 
           stackId: "outcome",
           fill: seg.color,
           isAnimationActive: false,
+          ...(onSelect
+            ? {
+                onClick: (_bar: unknown, index: number) => {
+                  const row = rows[index];
+                  if (row) onSelect(row, seg);
+                },
+              }
+            : {}),
         }))}
         margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
         grid={{ show: true, strokeDasharray: "3 3" }}

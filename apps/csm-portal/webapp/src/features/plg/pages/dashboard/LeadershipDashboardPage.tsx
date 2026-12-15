@@ -1,16 +1,25 @@
 import { Box } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
+import { useSearchParams } from "react-router";
 
+import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { useDashboard } from "@features/plg/api/hooks";
 import { DashboardCharts } from "@features/plg/components/DashboardCharts";
 import { ErrorBlock, PageHeader } from "@features/plg/components/common";
 import { PeriodSelect } from "@features/plg/components/PeriodSelect";
-import { DEFAULT_RANGE_DAYS, isoDaysAgo } from "@features/plg/components/period";
+import { isoDaysAgo } from "@features/plg/components/period";
+import { validDays } from "@features/plg/utils/drilldownRoute";
 
 /** The PLG overview: the portfolio's charts (DashboardCharts), no tiles or queue counts. */
 export default function LeadershipDashboardPage(): JSX.Element {
-  const [days, setDays] = useState(DEFAULT_RANGE_DAYS);
-  const { data, error } = useDashboard(isoDaysAgo(days));
+  // Opens on the period a drill-down's Back left it on (`?days=`), else the default.
+  const [params] = useSearchParams();
+  const [days, setDays] = useState(() => validDays(params.get("days")));
+  const from = isoDaysAgo(days);
+  const { data, error } = useDashboard(from);
+  // The charts are counts for every internal role; the rows behind them are the
+  // worklist's, so only someone who may use PLG can open them.
+  const { canUsePlg } = usePortalAccess();
 
   if (error) return <ErrorBlock error={error} />;
 
@@ -26,7 +35,7 @@ export default function LeadershipDashboardPage(): JSX.Element {
         actions={<PeriodSelect value={days} onChange={setDays} />}
       />
 
-      <DashboardCharts data={data} />
+      <DashboardCharts data={data} drilldown={canUsePlg ? { days } : undefined} />
     </Box>
   );
 }

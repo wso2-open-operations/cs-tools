@@ -21,7 +21,11 @@ import { DEFAULT_RANGE_DAYS } from "@features/plg/components/period";
 
 import LeadershipDashboardPage from "./LeadershipDashboardPage";
 
-const seen = vi.hoisted(() => ({ from: [] as string[] }));
+const seen = vi.hoisted(() => ({ from: [] as string[], drilldown: [] as unknown[], canUsePlg: true, search: "" }));
+
+vi.mock("react-router", () => ({ useSearchParams: () => [new URLSearchParams(seen.search)] }));
+
+vi.mock("@context/current-user/usePortalAccess", () => ({ usePortalAccess: () => ({ canUsePlg: seen.canUsePlg }) }));
 
 vi.mock("@features/plg/api/hooks", () => ({
   useDashboard: (from: string) => {
@@ -29,7 +33,12 @@ vi.mock("@features/plg/api/hooks", () => ({
     return { data: undefined, error: null };
   },
 }));
-vi.mock("@features/plg/components/DashboardCharts", () => ({ DashboardCharts: () => <div>charts</div> }));
+vi.mock("@features/plg/components/DashboardCharts", () => ({
+  DashboardCharts: ({ drilldown }: { drilldown?: unknown }) => {
+    seen.drilldown.push(drilldown);
+    return <div>charts</div>;
+  },
+}));
 vi.mock("@features/plg/components/PeriodSelect", () => ({ PeriodSelect: () => <div>period</div> }));
 
 describe("LeadershipDashboardPage", () => {
@@ -37,6 +46,9 @@ describe("LeadershipDashboardPage", () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 10, 29, 12, 0));
     seen.from.length = 0;
+    seen.drilldown.length = 0;
+    seen.canUsePlg = true;
+    seen.search = "";
   });
   afterEach(() => vi.useRealTimers());
 
@@ -45,5 +57,30 @@ describe("LeadershipDashboardPage", () => {
     render(<LeadershipDashboardPage />);
     // Today plus the six UTC days before it.
     expect(seen.from[0]).toBe("2026-11-23");
+  });
+
+  it("lets someone who may use PLG open the rows behind a chart, on the period it shows", () => {
+    render(<LeadershipDashboardPage />);
+    expect(seen.drilldown.at(-1)).toEqual({ days: 7 });
+  });
+
+  it("opens on the period a drill-down's Back left it on", () => {
+    seen.search = "days=30";
+    render(<LeadershipDashboardPage />);
+    // Today plus the twenty-nine UTC days before it.
+    expect(seen.from[0]).toBe("2026-10-31");
+    expect(seen.drilldown.at(-1)).toEqual({ days: 30 });
+  });
+
+  it("ignores a period the overview does not offer", () => {
+    seen.search = "days=999";
+    render(<LeadershipDashboardPage />);
+    expect(seen.from[0]).toBe("2026-11-23");
+  });
+
+  it("leaves the charts as counts for a role that may only read the overview", () => {
+    seen.canUsePlg = false;
+    render(<LeadershipDashboardPage />);
+    expect(seen.drilldown.at(-1)).toBeUndefined();
   });
 });
