@@ -21,8 +21,10 @@ runner claim, retry and clear periodic jobs safely.
 
 ## 2. Data source
 
-**INT-300** The CSM database shall be the system of record for every read and write. No legacy
-system is called for them.
+**INT-300** The CSM database shall be the system of record for every read and write of the
+entities the service owns. No legacy case system is called for them. This does not cover external
+integrations: the Salesforce ingest still reads from Salesforce (through the sales entity service)
+before it writes to the database.
 
 **INT-301** The database settings (user, password and name) are required. If any is missing the
 service shall refuse to start, naming it.
