@@ -44,11 +44,14 @@ const (
 
 // fakeProjectResolver resolves the project's Salesforce Id, which only the
 // pre-cutover path needs.
-type fakeProjectResolver struct{ calls int }
+type fakeProjectResolver struct {
+	calls            int
+	subscriptionType string
+}
 
 func (f *fakeProjectResolver) GetProject(context.Context, string) (entity.ProjectDetailsView, error) {
 	f.calls++
-	return entity.ProjectDetailsView{ID: testProjectUUID, SfID: testProjectSfID}, nil
+	return entity.ProjectDetailsView{ID: testProjectUUID, SfID: testProjectSfID, SubscriptionType: f.subscriptionType}, nil
 }
 
 // fakeLegacyContacts is the pre-cutover onboarding service. It records every
@@ -272,8 +275,8 @@ func TestCreateProjectContact_PortalContactsOnUsesEntityService(t *testing.T) {
 	if !reflect.DeepEqual(f.memberships.create, want) {
 		t.Errorf("create body = %+v, want %+v", f.memberships.create, want)
 	}
-	if len(f.legacy.calls) != 0 || f.resolver.calls != 0 {
-		t.Errorf("legacy calls = %v, GetProject calls = %d; want none", f.legacy.calls, f.resolver.calls)
+	if len(f.legacy.calls) != 0 || f.resolver.calls > 1 {
+		t.Errorf("legacy calls = %v, GetProject calls = %d; want no legacy call and at most the one project-type read", f.legacy.calls, f.resolver.calls)
 	}
 
 	var got dto.Membership
@@ -349,8 +352,8 @@ func TestUpdateProjectContactRole_PortalContactsOnUsesEntityService(t *testing.T
 	if !reflect.DeepEqual(f.memberships.update.Roles, []string{"Lead"}) {
 		t.Errorf("roles = %q, want [Lead]", f.memberships.update.Roles)
 	}
-	if len(f.legacy.calls) != 0 || f.resolver.calls != 0 {
-		t.Errorf("legacy calls = %v, GetProject calls = %d; want none", f.legacy.calls, f.resolver.calls)
+	if len(f.legacy.calls) != 0 || f.resolver.calls > 1 {
+		t.Errorf("legacy calls = %v, GetProject calls = %d; want no legacy call and at most the one project-type read", f.legacy.calls, f.resolver.calls)
 	}
 }
 
@@ -381,8 +384,8 @@ func TestRemoveProjectContact_PortalContactsOnDeactivates(t *testing.T) {
 	if f.memberships.projectID != testProjectUUID || f.memberships.email != testInvitee {
 		t.Errorf("target = %q/%q, want %q/%q", f.memberships.projectID, f.memberships.email, testProjectUUID, testInvitee)
 	}
-	if len(f.legacy.calls) != 0 || f.resolver.calls != 0 {
-		t.Errorf("legacy calls = %v, GetProject calls = %d; want none", f.legacy.calls, f.resolver.calls)
+	if len(f.legacy.calls) != 0 || f.resolver.calls > 1 {
+		t.Errorf("legacy calls = %v, GetProject calls = %d; want no legacy call and at most the one project-type read", f.legacy.calls, f.resolver.calls)
 	}
 }
 
@@ -675,8 +678,8 @@ func TestGetProjectContacts_PortalContactsOnReadsDatabase(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body)
 	}
-	if len(f.legacy.calls) != 0 || f.resolver.calls != 0 {
-		t.Errorf("legacy calls = %v, GetProject calls = %d; want none", f.legacy.calls, f.resolver.calls)
+	if len(f.legacy.calls) != 0 || f.resolver.calls > 1 {
+		t.Errorf("legacy calls = %v, GetProject calls = %d; want no legacy call and at most the one project-type read", f.legacy.calls, f.resolver.calls)
 	}
 	var got []dto.Contact
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -845,6 +848,38 @@ func TestCreateProjectContact_LostAnswerAnswers202(t *testing.T) {
 
 			if rec.Code != tt.want {
 				t.Fatalf("status = %d, want %d; body %s", rec.Code, tt.want, rec.Body)
+			}
+		})
+	}
+}
+
+// TestPortalContacts_InternalAppSupportNeedsProjectAdmin: on an Internal App Support
+// project the account admin role is not enough, only the project's own ADMIN is;
+// every other project type is unchanged.
+func TestPortalContacts_InternalAppSupportNeedsProjectAdmin(t *testing.T) {
+	for _, rq := range portalWriteRequests {
+		t.Run(rq.name, func(t *testing.T) {
+			mux, f := newContactMux(true, true)
+			f.resolver.subscriptionType = "internal_app_support"
+			rec := serveContact(mux, rq.method, rq.path, rq.body)
+			if rec.Code != http.StatusForbidden || len(f.memberships.calls) != 0 {
+				t.Fatalf("account admin only: status = %d, writes = %v, want 403 and none", rec.Code, f.memberships.calls)
+			}
+
+			mux, f = newContactMux(true, true)
+			f.resolver.subscriptionType = "internal_app_support"
+			f.memberships.contacts = []entity.ProjectContact{
+				{Email: testCaller, RegistrationState: "REGISTERED", Roles: []string{"ADMIN"}},
+			}
+			rec = serveContact(mux, rq.method, rq.path, rq.body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("project ADMIN: status = %d, want 200; body %s", rec.Code, rec.Body)
+			}
+
+			mux, f = newContactMux(true, true)
+			f.resolver.subscriptionType = "subscription"
+			if rec = serveContact(mux, rq.method, rq.path, rq.body); rec.Code != http.StatusOK {
+				t.Fatalf("other project type, account admin: status = %d, want 200", rec.Code)
 			}
 		})
 	}
