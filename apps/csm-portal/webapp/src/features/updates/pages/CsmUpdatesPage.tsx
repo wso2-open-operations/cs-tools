@@ -57,6 +57,7 @@ import type {
 } from "@features/updates/types/updates";
 import {
   buildReportData,
+  formatReleasedDate,
   parseJsonStringArray,
   type ReportData,
   type ReportRow,
@@ -213,7 +214,7 @@ interface UpdateDetailsDialogProps {
   descriptions: UpdateDescription[];
 }
 
-function UpdateDetailsDialog({
+export function UpdateDetailsDialog({
   open,
   onClose,
   levelKey,
@@ -265,9 +266,24 @@ function UpdateDetailsDialog({
 
             return (
               <Box key={desc.updateNumber}>
-                <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1.5 }}>
-                  Update Number: {desc.updateNumber}
-                </Typography>
+                <Stack
+                  direction="row"
+                  alignItems="baseline"
+                  justifyContent="space-between"
+                  spacing={2}
+                  sx={{ mb: 1.5 }}
+                >
+                  <Typography variant="subtitle1" fontWeight={600}>
+                    Update Number: {desc.updateNumber}
+                  </Typography>
+                  <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    data-testid={`update-released-${desc.updateNumber}`}
+                  >
+                    Released: {formatReleasedDate(desc.timestamp)}
+                  </Typography>
+                </Stack>
                 <Stack spacing={2}>
                   {desc.description && (
                     <UpdateSection title="Description" content={desc.description} />

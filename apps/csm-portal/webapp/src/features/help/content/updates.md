@@ -26,9 +26,13 @@ The results table lists every update level in the range, its type (**Security**,
 ## Viewing update details
 
 Select **View** on a row to open the full release notes for that update level:
-one block per update number, each with its description, install instructions
-(when there's more than "N/A"), bug fixes, added/modified/removed files, and any
-security advisories with their severity and overview. Descriptions and advisory
+one block per update number, each with its release date, description, install
+instructions (when there's more than "N/A"), bug fixes, added/modified/removed
+files, and any security advisories with their severity and overview.
+
+The **Released** date beside each update number is the date the updates service
+gives for that update, shown in your browser's time zone, the same date the
+report preview and PDF show. It reads "—" when the service sends none. Descriptions and advisory
 overviews may contain formatted (HTML) release-note text; the portal renders
 that formatting and sanitizes it, or falls back to plain text if the content
 isn't HTML.

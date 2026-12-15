@@ -83,7 +83,9 @@ function isMeaningful(text: string): boolean {
   return t !== "" && t !== "n/a" && t !== "na";
 }
 
-function formatReleasedDate(timestamp: number): string {
+// The updates service's `timestamp` for one update number, as a day (local time zone).
+// Shared by the report and the Update Level details dialog so both read the same.
+export function formatReleasedDate(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
   const d = new Date(timestamp);
   return d.toLocaleDateString(undefined, {
