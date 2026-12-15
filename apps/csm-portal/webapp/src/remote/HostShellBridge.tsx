@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type JSX } from "react";
 import { createPortal } from "react-dom";
 import { useLocation } from "react-router";
 import { Bug, FlaskConical, Settings, User } from "@wso2/oxygen-ui-icons-react";
@@ -102,12 +102,10 @@ function LocationBridge({ shell }: { shell: HostShell }): null {
   // A recorded entry carries the richer title (a case's subject); any other
   // page is named from the menu, as "Pin this page" does on its own.
   const title = recents.find((e) => e.href === href)?.title ?? currentPageEntry(location.pathname, location.search).title;
-  const first = useRef(true);
+  // Also on mount: a page reached while this bridge was still loading, or
+  // between a remount, would otherwise never be reported. Reporting a page the
+  // host is already on is harmless; it reads the same address and stays put.
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
     shell.locationChanged();
   }, [shell, location.key]);
   useEffect(() => shell.setPageTitle(title), [shell, title]);

@@ -64,6 +64,11 @@ interface ThemePreferenceContextValue {
   setThemeKey: (next: ThemeKey) => void;
   /** Theme keys + labels for rendering the picker. */
   options: typeof THEME_OPTIONS;
+  /**
+   * True while a host application sets the theme (see useHostThemeKey): the
+   * portal's own choice does not apply, so the picker should not offer one.
+   */
+  hostControlsTheme: boolean;
 }
 
 const ThemePreferenceContext =
@@ -114,9 +119,10 @@ export function ThemePreferenceProvider({
     }
   }, []);
 
+  const hostControlsTheme = hostThemeKey !== undefined;
   const value = useMemo<ThemePreferenceContextValue>(
-    () => ({ themeKey, setThemeKey, options: THEME_OPTIONS }),
-    [themeKey, setThemeKey],
+    () => ({ themeKey, setThemeKey, options: THEME_OPTIONS, hostControlsTheme }),
+    [themeKey, setThemeKey, hostControlsTheme],
   );
 
   return (
