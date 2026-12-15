@@ -1153,12 +1153,12 @@ func syncDerivedAdminRole(ctx context.Context, tx querier, userID, adminRole str
 				JOIN project_group_role pgr ON pgr.project_group_id = pcg.project_group_id
 				JOIN project_role pr ON pr.id = pgr.project_role_id
 				JOIN project proj ON proj.id = pc.project_id
-				JOIN account acct ON acct.id = proj.account_id
+				LEFT JOIN account acct ON acct.id = proj.account_id
 				WHERE u.id = $1
 				  AND pr.role = 'ADMIN'::project_role_enum
 				  -- Admin on an internal project is that project's Admin group only;
 				  -- counting it here would make the person an admin of every project.
-				  AND NOT (acct.is_internal
+				  AND NOT (COALESCE(acct.is_internal, FALSE)
 				           AND NULLIF(BTRIM(proj.sf_id), '') IS NULL
 				           AND NULLIF(BTRIM(acct.sf_id), '') IS NULL)
 				  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum))`,

@@ -33,6 +33,9 @@ type InternalMembershipRepository interface {
 	// IsInternalProject reports whether the project and its account have no Salesforce record.
 	// A NotFoundError when the project does not exist.
 	IsInternalProject(ctx context.Context, projectID string) (bool, error)
+	// IsProjectAdmin reports whether the person (matched on email, ignoring case) has a live
+	// membership of the project in a group that carries the ADMIN project role.
+	IsProjectAdmin(ctx context.Context, projectID, email string) (bool, error)
 	// AllowedInvitationDomains returns the email domains that may be invited
 	// to such a project, lower case, from metadata.
 	AllowedInvitationDomains(ctx context.Context) ([]string, error)
@@ -80,6 +83,29 @@ func (r *internalMembershipRepo) IsInternalProject(ctx context.Context, projectI
 		return false, fmt.Errorf("internal membership: read project: %w", err)
 	}
 	return internal, nil
+}
+
+func (r *internalMembershipRepo) IsProjectAdmin(ctx context.Context, projectID, email string) (bool, error) {
+	var admin bool
+	err := r.db.QueryRow(WithSystemIdentity(ctx), `
+		SELECT EXISTS (
+			SELECT 1
+			FROM project_contact pc
+			JOIN account_contact ac ON ac.id = pc.account_contact_id
+			JOIN "user" u ON u.id = ac.user_id
+			JOIN project_contact_group pcg ON pcg.project_contact_id = pc.id
+			JOIN project_group_role pgr ON pgr.project_group_id = pcg.project_group_id
+			JOIN project_role pr ON pr.id = pgr.project_role_id
+			WHERE pc.project_id = $1::uuid
+			  AND LOWER(u.email) = LOWER($2)
+			  AND COALESCE(u.is_active, TRUE)
+			  AND pr.role = 'ADMIN'::project_role_enum
+			  AND pc.state IN ('REGISTERED'::project_contact_state_enum))`,
+		projectID, email).Scan(&admin)
+	if err != nil {
+		return false, fmt.Errorf("internal membership: read project admin: %w", err)
+	}
+	return admin, nil
 }
 
 func (r *internalMembershipRepo) AllowedInvitationDomains(ctx context.Context) ([]string, error) {

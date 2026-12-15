@@ -30,6 +30,7 @@ import (
 
 type fakeInternalMembers struct {
 	internal                bool
+	projectAdmin            bool
 	domains                 []string
 	addErr                  error
 	invites                 []domain.InternalInvite
@@ -40,6 +41,10 @@ type fakeInternalMembers struct {
 
 func (f *fakeInternalMembers) IsInternalProject(context.Context, string) (bool, error) {
 	return f.internal, nil
+}
+
+func (f *fakeInternalMembers) IsProjectAdmin(context.Context, string, string) (bool, error) {
+	return f.projectAdmin, nil
 }
 
 func (f *fakeInternalMembers) AllowedInvitationDomains(context.Context) ([]string, error) {

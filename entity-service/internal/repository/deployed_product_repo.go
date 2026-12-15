@@ -910,7 +910,7 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			if productClass != nil && *productClass == internalAppProductClass {
 				// An internal app is deployed once per deployment. The lock makes two
 				// simultaneous adds queue, so the second sees the first.
-				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('deployed_product_internal_app:' || $1 || ':' || $2, 0))`,
+				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('deployed_product_internal_app:' || $1::uuid::text || ':' || $2::uuid::text, 0))`,
 					req.DeploymentID, req.ProductID); err != nil {
 					return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: lock internal app: %w", err)
 				}

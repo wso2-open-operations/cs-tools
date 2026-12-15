@@ -17,8 +17,10 @@
 -- Admin on an internal project is that project's Admin group only. Adding an
 -- admin to one used to grant the account-level customer_admin role, which has no
 -- project column and so made the person an admin of every project. Take it back
--- from people whose every membership is on an internal project (so no Salesforce
--- membership can be the source of the role). Safe to re-run.
+-- from people with a membership on an internal project and no other basis for the
+-- role: no live ADMIN membership on a Salesforce-backed project, and no contact
+-- linked to Salesforce (its isCsAdmin flag is not stored here, so any such contact
+-- may carry it and is left alone). Safe to re-run.
 DELETE FROM user_role ur
 USING role r
 WHERE ur.role_id = r.id
@@ -36,10 +38,20 @@ WHERE ur.role_id = r.id
   AND NOT EXISTS (
     SELECT 1
     FROM account_contact ac
-    JOIN project_contact pc ON pc.account_contact_id = ac.id
-    JOIN project p ON p.id = pc.project_id
-    JOIN account a ON a.id = p.account_id
     WHERE ac.user_id = ur.user_id
-      AND NOT (a.is_internal
+      AND NULLIF(BTRIM(ac.sf_id), '') IS NOT NULL)
+  AND NOT EXISTS (
+    SELECT 1
+    FROM account_contact ac
+    JOIN project_contact pc ON pc.account_contact_id = ac.id
+    JOIN project_contact_group pcg ON pcg.project_contact_id = pc.id
+    JOIN project_group_role pgr ON pgr.project_group_id = pcg.project_group_id
+    JOIN project_role pr ON pr.id = pgr.project_role_id
+    JOIN project p ON p.id = pc.project_id
+    LEFT JOIN account a ON a.id = p.account_id
+    WHERE ac.user_id = ur.user_id
+      AND pr.role = 'ADMIN'::project_role_enum
+      AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)
+      AND NOT (COALESCE(a.is_internal, FALSE)
                AND NULLIF(BTRIM(p.sf_id), '') IS NULL
                AND NULLIF(BTRIM(a.sf_id), '') IS NULL));
