@@ -319,8 +319,17 @@ describe("firstEnabledTabHref for the product catalogue", () => {
     expect(firstEnabledTabHref("admin.product-catalog", manager)).toBe("/admin/product-catalog/products");
   });
 
-  it("opens Release lines when a deployment hides Products", () => {
+  it("opens Services when a deployment hides Products", () => {
     setOverrides({ "admin.product-catalog.products": "hidden" });
+    expect(firstEnabledTabHref("admin.product-catalog", manager)).toBe("/admin/product-catalog/services");
+  });
+
+  it("opens Release lines when a deployment hides Products, Services and Apps", () => {
+    setOverrides({
+      "admin.product-catalog.products": "hidden",
+      "admin.product-catalog.services": "hidden",
+      "admin.product-catalog.apps": "hidden",
+    });
     expect(firstEnabledTabHref("admin.product-catalog", manager)).toBe("/admin/product-catalog/release-lines");
   });
 });
