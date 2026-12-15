@@ -65,7 +65,7 @@ failure also hides the tab). And the All Skills tab's create/edit/(de)activate a
 `usePortalAccess().isAdmin`. The sidebar entry itself uses `canWrite`. Filtering and paging for the catalogue and the
 manager table are always sent to the backend, never done in the browser.
 
-**Product catalogue** (`features/csm-products`, Settings ▸ Product catalogue at `/admin/product-catalog`, tabs Products and Release lines; the old top-level `/products` links redirect there; the tab, its pages (`ProductCatalogRouteGuard`) and its help topic are shown only to `canManageProductCatalog`) is another deliberate exception, on top of a real backend
+**Product catalogue** (`features/csm-products`, Settings ▸ Product catalogue at `/admin/product-catalog`, tabs Products, Services, Apps and Release lines; Add product and Add product version sit above the tabs in `ProductsLayout` (Add product opens on the open tab's class), and Services and Apps (`CatalogProductNamesPage`) list only the names of the catalogue products of class `service` and `internal_app`; the old top-level `/products` links redirect there; the tab, its pages (`ProductCatalogRouteGuard`) and its help topic are shown only to `canManageProductCatalog`) is another deliberate exception, on top of a real backend
 gate: every edit control (Add product, Add product version and each product's Add version action, the Edit pencil,
 New release line, and the Retire action inside each edit dialog) renders only for `usePortalAccess().canManageProductCatalog` (`product_catalog_manager` or `admin`). The
 backend's `PermManageProductCatalog` refuses the catalogue write routes of the products API (`POST /products`,

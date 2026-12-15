@@ -220,6 +220,10 @@ endpoint one way or the other.
 
 Contacts search and opportunity/invoice/link reads work over M2M only if this service's client id is in entity-service's `AUTH_INTERNAL_CLIENT_IDS`; otherwise 401/403.
 
+## Outage reads (`POST /outages/search`, `GET /outages/{id}`)
+
+Read-only passthroughs of entity-service's Postgres-backed outage API, same request and response (`outages.go`, copied into `openapi.yaml`). Entity-service's outage routes are not `internalOnly` and its read path uses no forwarded identity, so they are M2M-safe. Search's body is optional and, with no `filters.beginFrom`, entity-service applies a six-month lookback and reports it (`appliedBeginFrom`, `beginFromDefaulted`). Create, patch and communications are deliberately not exposed.
+
 ## Catalog searches (`/products`, `/deployments`, `/deployed-products`)
 
 `POST /products/search`, `POST /products/{id}/versions/search`,
@@ -278,7 +282,7 @@ handler so every `slog.*Context(r.Context(), …)` call automatically includes
 
 | Package | Upstream | Notes |
 |---------|----------|-------|
-| `entity` | Entity service | Account/Project + Contacts sub-resource, Case (search + patch + comment create + tag create), Opportunity/Invoice/ProjectOpportunityLink (read-only), incident creation/search/update, alert-incident mapping create/lookup; raw `[]byte` passthrough |
+| `entity` | Entity service | Account/Project + Contacts sub-resource, Case (search + patch + comment create + tag create), Opportunity/Invoice/ProjectOpportunityLink/Outage (read-only), incident creation/search/update, alert-incident mapping create/lookup; raw `[]byte` passthrough |
 
 A new upstream service would get its own package under `internal/`, following the
 same `Config`/`Client`/`NewClient`/`do()` pattern as `internal/entity`.

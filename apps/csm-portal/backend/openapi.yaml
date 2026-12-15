@@ -5341,6 +5341,146 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /projects/{id}/contacts/remove:
+    post:
+      summary: Remove a person from an Internal App Support project.
+      description: |
+        Admin only. The email is in the body so it stays out of URLs and access logs. Passed to the
+        entity service, which marks the contact DEACTIVATED and keeps the row. Refused with 400 for
+        a project that has a Salesforce record.
+      operationId: postProjectContactRemove
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        "204":
+          description: Removed
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /projects/{id}/contacts/roles:
+    post:
+      summary: Change a person's roles on an Internal App Support project.
+      description: |
+        Admin only. The email is in the body so it stays out of URLs and access logs. Replaces the
+        person's roles (at least one) in the entity service. Refused with 400 for a project that has
+        a Salesforce record.
+      operationId: postProjectContactRoles
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - roles
+              properties:
+                email:
+                  type: string
+                  format: email
+                roles:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+      responses:
+        "204":
+          description: Updated
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
   /projects/{id}/contacts/search:
     post:
       summary: Search contacts on a project.
@@ -31987,13 +32127,14 @@ components:
                 properties:
                   field:
                     type: string
-                    enum: [state, assignmentGroupId, serviceId]
+                    enum: [state, assignmentGroupId, serviceId, assignedUserId]
                     description: >-
                       `state` takes problem state values (NEW, ASSESS,
                       ROOT_CAUSE_ANALYSIS, FIX_IN_PROGRESS, RESOLVED, CLOSED);
                       `assignmentGroupId` takes group UUIDs; `serviceId` takes
                       service UUIDs and matches the problem's own service,
-                      else its primary incident's.
+                      else its primary incident's; `assignedUserId` takes
+                      assigned-engineer user UUIDs.
                   op:
                     type: string
                     enum: [in]

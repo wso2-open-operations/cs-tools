@@ -3196,7 +3196,7 @@ func (d *Dispatcher) handleProjectContactInvited(ctx context.Context, record eve
 			if p.ProjectID != "" {
 				data.ProjectURL += "/projects/" + url.PathEscape(p.ProjectID)
 			}
-			subject = "You have been added to " + data.ProjectName
+			subject = "Welcome to " + notifications.CompanyName() + " Support for " + data.ProjectName
 			body = notifications.RenderProjectContactAddedInternalEmail(data)
 		case p.IsResend:
 			// A resend always uses the reminder wording, whatever the

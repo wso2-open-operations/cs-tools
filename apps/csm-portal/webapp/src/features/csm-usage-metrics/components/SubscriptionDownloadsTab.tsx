@@ -14,35 +14,48 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// "Subscription downloads" tab of Usage & Metrics: which projects have had their
+// "License Download Status" tab of Usage & Metrics: which projects have had their
 // subscription (licence) file generated, and when. entity-service keeps one
 // timestamp per project (the last generation), not who downloaded or each
 // download, so this lists projects with that date rather than a per-user log.
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useState, type ChangeEvent, type JSX } from "react";
 import {
+  AdapterDateFns,
   Alert,
   Box,
   Button,
   Chip,
-  CircularProgress,
+  DatePickers,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
+import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
+import { formatDateOnly, parseDateOnly } from "@utils/dateTime";
 import { usePostApi } from "@features/csm-usage-metrics/api/useUsageMetricsApi";
 import { formatDownloadedOn } from "@features/csm-usage-metrics/utils/formatters";
 
-const URL = "/usage-metrics/license-downloads/search";
-const PAGE_SIZE = 25;
+const { DesktopDatePicker: DatePicker, LocalizationProvider } = DatePickers;
 
-// The filters compare UTC days, and a download cannot be in the future.
-function todayUTC(): string {
-  return new Date().toISOString().slice(0, 10);
+const URL = "/usage-metrics/license-downloads/search";
+const ROWS_PER_PAGE_OPTIONS = [10, 20, BE_MAX_PAGE_LIMIT];
+
+// The filters compare UTC days, and a download cannot be in the future. Returned as a
+// local-midnight Date (see `parseDateOnly`) so the picker shows the same calendar day.
+function todayUTCDateOnly(): Date {
+  const now = new Date();
+  return new Date(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
 }
 
 export interface LicenseDownloadItem {
@@ -57,28 +70,32 @@ interface LicenseDownloadsResponse {
   totalRecords: number;
 }
 
-type Status = "all" | "downloaded" | "not_downloaded";
+// "completed" = the subscription file has been generated; "pending" = it has not.
+type DownloadState = "completed" | "pending" | "all";
 
-const STATUS_CHIPS: { value: Status; label: string }[] = [
+const STATE_OPTIONS: { value: DownloadState; label: string }[] = [
+  { value: "completed", label: "Completed" },
+  { value: "pending", label: "Awaiting download" },
   { value: "all", label: "All" },
-  { value: "downloaded", label: "Downloaded" },
-  { value: "not_downloaded", label: "Not downloaded" },
 ];
 
 export function SubscriptionDownloadsTab(): JSX.Element {
   const { data, loading, error, postApiData } = usePostApi<LicenseDownloadsResponse>();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<Status>("all");
+  const [state, setState] = useState<DownloadState>("completed");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(20);
 
-  // A date window only matches projects that have a download date, so it implies "downloaded".
+  // A date window only matches projects that have a download date, so it implies "completed".
   const windowed = from !== "" || to !== "";
-  // The chip that matches what is actually requested; `status` is kept so clearing the dates restores it.
-  const effectiveStatus: Status = windowed ? "downloaded" : status;
-  const today = todayUTC();
+  // What is actually requested; `state` is kept so clearing the dates restores the choice.
+  const effectiveState: DownloadState = windowed ? "completed" : state;
+  const today = todayUTCDateOnly();
+  const fromDate = from ? parseDateOnly(from) : null;
+  const toDate = to ? parseDateOnly(to) : null;
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -93,15 +110,15 @@ export function SubscriptionDownloadsTab(): JSX.Element {
       {
         filters: {
           searchQuery: query,
-          ...(windowed ? { downloaded: true } : status !== "all" ? { downloaded: status === "downloaded" } : {}),
+          ...(effectiveState !== "all" ? { downloaded: effectiveState === "completed" } : {}),
           ...(from ? { from } : {}),
           ...(to ? { to } : {}),
         },
-        pagination: { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
+        pagination: { limit: rowsPerPage, offset: page * rowsPerPage },
       },
       URL,
     );
-  }, [postApiData, query, status, from, to, windowed, page]);
+  }, [postApiData, query, effectiveState, from, to, page, rowsPerPage]);
 
   const total = data?.totalRecords ?? 0;
   const rows = data?.projects ?? [];
@@ -120,49 +137,68 @@ export function SubscriptionDownloadsTab(): JSX.Element {
           onChange={(e) => setSearch(e.target.value)}
           sx={{ width: 280 }}
         />
-        <Box sx={{ display: "flex", gap: 1 }} role="group" aria-label="Download status">
-          {STATUS_CHIPS.map((c) => (
-            <Chip
-              key={c.value}
-              label={c.label}
-              size="small"
-              clickable
-              // "Not downloaded" has no date, so it cannot sit inside a date window.
-              disabled={windowed && c.value === "not_downloaded"}
-              color={effectiveStatus === c.value ? "primary" : "default"}
-              variant={effectiveStatus === c.value ? "filled" : "outlined"}
-              onClick={() => {
-                setStatus(c.value);
-                setPage(0);
-              }}
-            />
-          ))}
+        <FormControl size="small" sx={{ minWidth: 180 }}>
+          <InputLabel id="download-state-label">Download State</InputLabel>
+          <Select
+            labelId="download-state-label"
+            label="Download State"
+            value={effectiveState}
+            onChange={(event) => {
+              setState(event.target.value as DownloadState);
+              setPage(0);
+            }}
+          >
+            {STATE_OPTIONS.map((o) => (
+              // "Awaiting download" has no date, so it cannot sit inside a date window.
+              <MenuItem key={o.value} value={o.value} disabled={windowed && o.value === "pending"}>
+                {o.label}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+        <Box>
+          <Typography variant="caption" color="text.secondary" sx={{ mb: 0.75, display: "block" }}>
+            Downloaded date (UTC)
+          </Typography>
+          <LocalizationProvider dateAdapter={AdapterDateFns}>
+            <Box sx={{ display: "flex", gap: 2 }}>
+              <DatePicker
+                label="From"
+                value={fromDate}
+                maxDate={toDate && toDate < today ? toDate : today}
+                onChange={(next) => {
+                  if (next === null) {
+                    setFrom("");
+                    setPage(0);
+                    return;
+                  }
+                  // A typed date past the bound is refused: maxDate only constrains the calendar.
+                  if (!(next instanceof Date) || Number.isNaN(next.getTime()) || next > today) return;
+                  setFrom(formatDateOnly(next));
+                  setPage(0);
+                }}
+                slotProps={{ textField: { size: "small", sx: { width: 210 } }, field: { clearable: true } }}
+              />
+              <DatePicker
+                label="To"
+                value={toDate}
+                minDate={fromDate ?? undefined}
+                maxDate={today}
+                onChange={(next) => {
+                  if (next === null) {
+                    setTo("");
+                    setPage(0);
+                    return;
+                  }
+                  if (!(next instanceof Date) || Number.isNaN(next.getTime()) || next > today) return;
+                  setTo(formatDateOnly(next));
+                  setPage(0);
+                }}
+                slotProps={{ textField: { size: "small", sx: { width: 210 } }, field: { clearable: true } }}
+              />
+            </Box>
+          </LocalizationProvider>
         </Box>
-        <TextField
-          size="small"
-          type="date"
-          label="Downloaded from (UTC)"
-          value={from}
-          onChange={(e) => {
-            // The picker's max is not enforced for typed or programmatic values.
-            const v = e.target.value;
-            setFrom(v > today ? today : v);
-            setPage(0);
-          }}
-          slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: to && to < today ? to : today } }}
-        />
-        <TextField
-          size="small"
-          type="date"
-          label="Downloaded to (UTC)"
-          value={to}
-          onChange={(e) => {
-            const v = e.target.value;
-            setTo(v > today ? today : v);
-            setPage(0);
-          }}
-          slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: from || undefined, max: today } }}
-        />
         {(from || to) && (
           <Button
             size="small"
@@ -180,13 +216,15 @@ export function SubscriptionDownloadsTab(): JSX.Element {
       {invalidRange && <Alert severity="warning" sx={{ mb: 2 }}>"From" must not be after "to".</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error.message}</Alert>}
 
-      <Table size="small">
+      <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
+      <TableContainer>
+      <Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
         <TableHead>
-          <TableRow>
+          <TableRow sx={{ bgcolor: "action.hover" }}>
             <TableCell>Project name</TableCell>
             <TableCell>Key</TableCell>
-            <TableCell>Status</TableCell>
-            <TableCell>Downloaded on (UTC)</TableCell>
+            <TableCell>Download State</TableCell>
+            <TableCell>Downloaded Date & Time (UTC)</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -203,9 +241,9 @@ export function SubscriptionDownloadsTab(): JSX.Element {
               <TableCell>
                 <Chip
                   size="small"
-                  label={p.downloadedOn ? "Downloaded" : "Not downloaded"}
-                  color={p.downloadedOn ? "success" : "default"}
-                  variant={p.downloadedOn ? "filled" : "outlined"}
+                  label={p.downloadedOn ? "Completed" : "Awaiting download"}
+                  color={p.downloadedOn ? "success" : "warning"}
+                  variant="outlined"
                 />
               </TableCell>
               <TableCell>{p.downloadedOn ? formatDownloadedOn(p.downloadedOn) : "—"}</TableCell>
@@ -220,18 +258,31 @@ export function SubscriptionDownloadsTab(): JSX.Element {
           )}
         </TableBody>
       </Table>
+      </TableContainer>
 
-      <Box sx={{ display: "flex", alignItems: "center", gap: 2, mt: 2 }}>
-        {loading && <CircularProgress size={16} />}
-        <Typography variant="body2" color="text.secondary">
-          {total === 0 ? "0 projects" : `${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, total)} of ${total}`}
-        </Typography>
-        <Button size="small" disabled={page === 0 || loading} onClick={() => setPage((p) => p - 1)}>
-          Previous
-        </Button>
-        <Button size="small" disabled={(page + 1) * PAGE_SIZE >= total || loading} onClick={() => setPage((p) => p + 1)}>
-          Next
-        </Button>
+      <TablePagination
+        component="div"
+        count={total}
+        page={page}
+        onPageChange={(_, newPage) => setPage(newPage)}
+        rowsPerPage={rowsPerPage}
+        onRowsPerPageChange={(event: ChangeEvent<HTMLInputElement>) => {
+          setRowsPerPage(parseInt(event.target.value, 10));
+          setPage(0);
+        }}
+        rowsPerPageOptions={ROWS_PER_PAGE_OPTIONS}
+        showFirstButton
+        showLastButton
+        // No paging while a request is pending: the count belongs to the previous filter.
+        slotProps={{
+          actions: {
+            firstButton: { disabled: loading || page === 0 },
+            previousButton: { disabled: loading || page === 0 },
+            nextButton: { disabled: loading || (page + 1) * rowsPerPage >= total },
+            lastButton: { disabled: loading || (page + 1) * rowsPerPage >= total },
+          },
+        }}
+      />
       </Box>
     </Box>
   );

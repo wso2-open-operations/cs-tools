@@ -1204,7 +1204,7 @@ func TestDispatcher_Handle_ProjectContactInvited_InternalMember(t *testing.T) {
 		t.Fatalf("emails = %d, want 1", len(email.calls))
 	}
 	sent := email.calls[0]
-	if sent.subject != "You have been added to Acme Cloud" || !strings.Contains(sent.htmlBody, "https://support.wso2.com/projects/proj%201") {
+	if sent.subject != "Welcome to WSO2 Support for Acme Cloud" || !strings.Contains(sent.htmlBody, "https://support.wso2.com/projects/proj%201") {
 		t.Errorf("subject %q, body lacks the project link: %q", sent.subject, sent.htmlBody)
 	}
 }

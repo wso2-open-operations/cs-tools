@@ -25,31 +25,25 @@
 // below (now from usePortalAccess, the normal portal-wide permission hook —
 // this no longer has a bespoke permission provider of its own) is this
 // page's own in-content check.
-import { useEffect, useMemo, useRef, useState, type JSX, type SyntheticEvent, type UIEvent } from "react";
+import { useEffect, useMemo, useState, type JSX, type SyntheticEvent } from "react";
 import {
   Box,
   Typography,
-  FormControl,
-  Select,
-  MenuItem,
   TextField,
   Button,
   Paper,
   Tabs,
   Tab,
-  ListSubheader,
-  InputAdornment,
   Alert,
-  CircularProgress,
   LinearProgress,
 } from "@wso2/oxygen-ui";
-import type { SelectChangeEvent } from "@mui/material";
-import { LockIcon, SearchIcon, CalendarIcon } from "@wso2/oxygen-ui-icons-react";
+import { LockIcon, CalendarIcon } from "@wso2/oxygen-ui-icons-react";
 import { useSearchParams } from "react-router";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { readUsageMetricsProject } from "@features/csm-usage-metrics/utils/usageMetricsLink";
 import { usePostApi, useParallelPostApi } from "@features/csm-usage-metrics/api/useUsageMetricsApi";
 import { type StatSummary, fmtNumber, computeStats, extractVersion } from "@features/csm-usage-metrics/utils/formatters";
+import { UsageProjectSelect } from "@features/csm-usage-metrics/components/UsageProjectSelect";
 import { ProductBreakdownRow, type ProductBreakdownRowProps } from "@features/csm-usage-metrics/components/ProductBreakdownRow";
 import { METRIC_CHART_CONFIG } from "@features/csm-usage-metrics/utils/usageMetricsProductClassifier";
 import type {
@@ -60,18 +54,6 @@ import type {
   SnDeployedProductMetricsResponse,
   SnDeployedProductUsageCountsResponse,
 } from "@features/csm-usage-metrics/api/usageMetricsTypes";
-
-interface ProjectListItem {
-  id: string;
-  name: string;
-  key: string;
-}
-interface ProjectsSearchResponse {
-  projects: ProjectListItem[];
-  totalRecords: number;
-  offset: number;
-  limit: number;
-}
 
 type TimeRange = "1M" | "3M" | "6M" | "12M" | "Custom";
 
@@ -88,14 +70,10 @@ const RANGE_DAYS: Record<Exclude<TimeRange, "Custom">, number> = {
 // modules/operations/operations.bal.
 const MAX_RANGE_DAYS = 366;
 
-const DEBOUNCE_DELAY = 500;
-
 // Paths below are relative to CSM_PORTAL_BACKEND_BASE_URL, the same backend
 // every other page in this app calls — useBackendApi() resolves them
 // against it. (The source app's usage-metrics calls went through
 // splBackendUrl, a full separate origin; this app has no such split.)
-const PROJECTS_PAGE_SIZE = 20;
-const PROJECTS_URL = "/usage-metrics/projects/search";
 
 function todayStr(): string {
   return new Date().toISOString().split("T")[0];
@@ -124,17 +102,6 @@ export default function UsageMetricsPage(): JSX.Element {
     setSelectedProjectId(linkedProjectId);
     setSelectedProjectLabel(linkedProjectLabel ?? linkedProjectId);
   }, [linkedProjectId, linkedProjectLabel]);
-  const [projectSearch, setProjectSearch] = useState("");
-  const [projectList, setProjectList] = useState<ProjectListItem[]>([]);
-  const [projectsHasMore, setProjectsHasMore] = useState(false);
-  const [projectsSearching, setProjectsSearching] = useState(false);
-  const projectsOffsetRef = useRef(0);
-  const projectListRef = useRef<ProjectListItem[]>([]);
-  const dropdownOpenRef = useRef(false);
-  const loadingMoreRef = useRef(false);
-  const activeSearchQueryRef = useRef("");
-  const projectsCacheRef = useRef<Map<string, { list: ProjectListItem[]; totalRecords: number }>>(new Map());
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const [activeEnv, setActiveEnv] = useState("");
   const [expandedProductIds, setExpandedProductIds] = useState<Set<string>>(new Set());
   const [timeRange, setTimeRange] = useState<TimeRange>("1M");
@@ -147,10 +114,6 @@ export default function UsageMetricsPage(): JSX.Element {
   const dateTo = timeRange === "Custom" ? customTo : todayStr();
 
   const activeDepId = activeEnv || undefined;
-
-  const { data: projectsPage, loading: projectsLoading, postApiData: fetchProjectsPage } = usePostApi<ProjectsSearchResponse>();
-  const fetchProjectsPageRef = useRef(fetchProjectsPage);
-  fetchProjectsPageRef.current = fetchProjectsPage;
 
   const { data: deploymentsData, loading: deploymentsLoading, postApiData: fetchDeployments } = usePostApi<DeploymentsSearchResponse>();
 
@@ -171,41 +134,6 @@ export default function UsageMetricsPage(): JSX.Element {
 
   const { dataMap: prodUsagesStats, loading: prodUsagesStatsLoading, postAll: fetchProdUsagesStats } =
     useParallelPostApi<SnDeployedProductUsageCountsResponse>();
-
-  useEffect(() => {
-    if (!projectsPage) return;
-    loadingMoreRef.current = false;
-    const incoming = projectsPage.projects ?? [];
-    const base = projectsPage.offset === 0 ? [] : projectListRef.current;
-    const newList = [...base, ...incoming];
-
-    if (projectsPage.offset === 0) setProjectsSearching(false);
-    setProjectList(newList);
-    projectListRef.current = newList;
-    projectsOffsetRef.current = projectsPage.offset + incoming.length;
-    setProjectsHasMore(projectsOffsetRef.current < projectsPage.totalRecords);
-
-    projectsCacheRef.current.set(activeSearchQueryRef.current, {
-      list: newList,
-      totalRecords: projectsPage.totalRecords,
-    });
-  }, [projectsPage]);
-
-  useEffect(() => {
-    if (!dropdownOpenRef.current) return;
-    const cacheKey = projectSearch.length >= 2 ? projectSearch : "";
-    if (projectsCacheRef.current.has(cacheKey)) return;
-    const timer = setTimeout(() => {
-      projectsOffsetRef.current = 0;
-      loadingMoreRef.current = false;
-      activeSearchQueryRef.current = cacheKey;
-      fetchProjectsPageRef.current(
-        { filters: cacheKey ? { searchQuery: cacheKey } : {}, pagination: { offset: 0, limit: PROJECTS_PAGE_SIZE } },
-        PROJECTS_URL,
-      );
-    }, DEBOUNCE_DELAY);
-    return () => clearTimeout(timer);
-  }, [projectSearch]);
 
   useEffect(() => {
     if (!selectedProjectId) return;
@@ -281,50 +209,6 @@ export default function UsageMetricsPage(): JSX.Element {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDepId, deployedProductsData, dateFrom, dateTo]);
-
-  const handleProjectDropdownOpen = () => {
-    dropdownOpenRef.current = true;
-    setTimeout(() => searchInputRef.current?.focus(), 0);
-
-    const cacheKey = projectSearch.length >= 2 ? projectSearch : "";
-    const cached = projectsCacheRef.current.get(cacheKey);
-    if (cached) {
-      setProjectsSearching(false);
-      setProjectList(cached.list);
-      projectListRef.current = cached.list;
-      projectsOffsetRef.current = cached.list.length;
-      setProjectsHasMore(cached.list.length < cached.totalRecords);
-      return;
-    }
-
-    projectsOffsetRef.current = 0;
-    loadingMoreRef.current = false;
-    setProjectsHasMore(false);
-    setProjectsSearching(true);
-    activeSearchQueryRef.current = cacheKey;
-    fetchProjectsPageRef.current(
-      { filters: cacheKey ? { searchQuery: cacheKey } : {}, pagination: { offset: 0, limit: PROJECTS_PAGE_SIZE } },
-      PROJECTS_URL,
-    );
-  };
-
-  const loadMoreProjects = () => {
-    if (loadingMoreRef.current || projectsLoading || !projectsHasMore) return;
-    loadingMoreRef.current = true;
-    const cacheKey = projectSearch.length >= 2 ? projectSearch : "";
-    activeSearchQueryRef.current = cacheKey;
-    fetchProjectsPageRef.current(
-      { filters: cacheKey ? { searchQuery: cacheKey } : {}, pagination: { offset: projectsOffsetRef.current, limit: PROJECTS_PAGE_SIZE } },
-      PROJECTS_URL,
-    );
-  };
-
-  const handleProjectMenuScroll = (event: UIEvent<HTMLElement>) => {
-    const el = event.currentTarget;
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 80) {
-      loadMoreProjects();
-    }
-  };
 
   const handleTabChange = (_: SyntheticEvent, val: string) => setActiveEnv(val);
 
@@ -454,113 +338,14 @@ export default function UsageMetricsPage(): JSX.Element {
         <Typography variant="body2" fontWeight={600} sx={{ mb: 0.75, color: "text.secondary" }}>
           Project
         </Typography>
-        <FormControl sx={{ width: 380 }}>
-          <Select
-            value={selectedProjectId}
-            onChange={(e: SelectChangeEvent) => {
-              const id = e.target.value;
-              const proj = projectList.find((p) => p.id === id);
-              setSelectedProjectId(id);
-              setSelectedProjectLabel(proj ? `${proj.key} – ${proj.name}` : id);
-            }}
-            displayEmpty
-            onOpen={handleProjectDropdownOpen}
-            onClose={() => {
-              dropdownOpenRef.current = false;
-              setProjectSearch("");
-            }}
-            renderValue={(val) => {
-              if (!val) return <Typography color="text.secondary">Select a project to view metrics...</Typography>;
-              return selectedProjectLabel || val;
-            }}
-            sx={{ bgcolor: "background.paper", fontSize: 15, fontWeight: 500 }}
-            MenuProps={{ autoFocus: false, PaperProps: { onScroll: handleProjectMenuScroll, sx: { maxHeight: 360 } } }}
-          >
-            <ListSubheader sx={{ pt: 1, pb: 0.5, px: 1, bgcolor: "background.paper" }}>
-              <TextField
-                size="small"
-                fullWidth
-                placeholder="Search projects..."
-                value={projectSearch}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setProjectSearch(val);
-                  const cacheKey = val.length >= 2 ? val : "";
-                  const cached = projectsCacheRef.current.get(cacheKey);
-                  if (cached) {
-                    setProjectsSearching(false);
-                    setProjectList(cached.list);
-                    projectListRef.current = cached.list;
-                    projectsOffsetRef.current = cached.list.length;
-                    setProjectsHasMore(cached.list.length < cached.totalRecords);
-                  } else {
-                    setProjectsSearching(true);
-                  }
-                }}
-                inputRef={searchInputRef}
-                onKeyDown={(e) => e.stopPropagation()}
-                slotProps={{
-                  input: {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <SearchIcon size={16} />
-                      </InputAdornment>
-                    ),
-                  },
-                }}
-                sx={{ "& .MuiOutlinedInput-root": { borderRadius: "8px" } }}
-              />
-            </ListSubheader>
-
-            {projectsSearching && (
-              <MenuItem disabled sx={{ justifyContent: "center", gap: 1, py: 2 }}>
-                <CircularProgress size={16} />
-                <Typography fontSize={13} color="text.secondary">
-                  {projectSearch.length >= 2 ? "Searching..." : "Loading..."}
-                </Typography>
-              </MenuItem>
-            )}
-
-            {/* A project chosen by a link is not in the loaded list yet; without an item
-                for its value the select would warn and show it as out of range. */}
-            {selectedProjectId && !projectList.some((p) => p.id === selectedProjectId) && (
-              <MenuItem value={selectedProjectId} sx={{ display: "none" }}>
-                {selectedProjectLabel || selectedProjectId}
-              </MenuItem>
-            )}
-
-            {!projectsSearching &&
-              projectList.map((p) => (
-                <MenuItem key={p.id} value={p.id}>
-                  <Box>
-                    <Typography fontSize={13} fontWeight={600}>
-                      {p.key}
-                    </Typography>
-                    <Typography fontSize={12} color="text.secondary">
-                      {p.name}
-                    </Typography>
-                  </Box>
-                </MenuItem>
-              ))}
-
-            {!projectsSearching && !projectsLoading && projectList.length === 0 && (
-              <MenuItem disabled>
-                <Typography fontSize={13} color="text.secondary">
-                  {projectSearch.length >= 2 ? "No projects found" : "No projects available"}
-                </Typography>
-              </MenuItem>
-            )}
-
-            {!projectsSearching && projectsLoading && (
-              <MenuItem disabled sx={{ justifyContent: "center", gap: 1 }}>
-                <CircularProgress size={14} />
-                <Typography fontSize={13} color="text.secondary">
-                  Loading more...
-                </Typography>
-              </MenuItem>
-            )}
-          </Select>
-        </FormControl>
+        <UsageProjectSelect
+          value={selectedProjectId}
+          label={selectedProjectLabel}
+          onChange={(id, label) => {
+            setSelectedProjectId(id);
+            setSelectedProjectLabel(label);
+          }}
+        />
       </Box>
 
       {!selectedProjectId ? (

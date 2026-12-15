@@ -72,4 +72,12 @@ describe("CreateDeployedProductDialog", () => {
     fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
     expect(within(screen.getByRole("listbox")).queryByText("Billing App")).not.toBeInTheDocument();
   });
+
+  it("does not offer an internal app already deployed in this deployment", () => {
+    render(
+      <CreateDeployedProductDialog projectId="proj-1" internalProject takenProductIds={["p-int"]} isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
+    );
+    fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
+    expect(screen.queryByRole("listbox") && within(screen.getByRole("listbox")).queryByText("Billing App")).toBeFalsy();
+  });
 });

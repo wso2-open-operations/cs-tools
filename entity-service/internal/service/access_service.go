@@ -181,8 +181,9 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 type internalView int
 
 const (
-	internalViewStaff    internalView = iota // every project, as staff (the default)
-	internalViewCustomer                     // contact projects only, as a customer
+	internalViewStaff         internalView = iota // every project, as staff (the default)
+	internalViewCustomer                          // contact projects only, as a customer
+	internalViewOwnerReadOnly                     // every project, read only, for an account owner (else as a customer)
 )
 
 // internalViewFor picks the view for a customer portal backend request. The
@@ -193,6 +194,9 @@ const (
 func (s *accessService) internalViewFor(id auth.Identity) internalView {
 	if id.ScopeToMemberships {
 		return internalViewCustomer
+	}
+	if id.ViewAllReadOnly {
+		return internalViewOwnerReadOnly
 	}
 	return internalViewStaff
 }
@@ -255,6 +259,22 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 		// genuinely WSO2 staff; see AccessScope.HasInternalAccess's own doc
 		// comment for why that distinction has to survive this branch.
 		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: internal}, nil
+	case internal && !other && view == internalViewOwnerReadOnly:
+		// Being an account owner is read from the data (the five owner columns of
+		// account), so it cannot drift from a role. An owner sees every project
+		// and may change nothing; anyone else outside the staff groups is a
+		// customer on their contact projects, exactly as without the header.
+		// A failed ownership read grants nothing: fall through to the contact
+		// projects, so an outage only narrows what the caller sees.
+		owns, oerr := s.repo.OwnsAccount(ctx, email)
+		if oerr == nil && owns {
+			return AccessScope{Unrestricted: true, ReadOnly: true, HasInternalAccess: true, AuditActor: email}, nil
+		}
+		ids, err := s.repo.RegisteredProjectIDs(ctx, email)
+		if err != nil {
+			return AccessScope{}, err
+		}
+		return AccessScope{ProjectIDs: ids, ViewerEmail: email, AuditActor: email}, nil
 	case internal && !other && view == internalViewCustomer:
 		// Set by the customer portal backend for an internal user outside the
 		// write groups (the only caller that reaches here with this view; see

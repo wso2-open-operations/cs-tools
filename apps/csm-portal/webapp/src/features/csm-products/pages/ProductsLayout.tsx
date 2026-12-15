@@ -14,15 +14,20 @@
 // specific language governing permissions and limitations
 // under the License.
 
-
-import { Box } from "@wso2/oxygen-ui";
-import { type JSX, Suspense, useMemo } from "react";
-import { Outlet } from "react-router";
+import { Box, Button } from "@wso2/oxygen-ui";
+import { Plus } from "@wso2/oxygen-ui-icons-react";
+import { type JSX, Suspense, useMemo, useState } from "react";
+import { Outlet, useLocation } from "react-router";
 import RouteSuspenseFallback from "@components/route-fallback/RouteSuspenseFallback";
 import SectionTabs from "@components/section-tabs/SectionTabs";
 import { useRouteTabs } from "@hooks/useSectionTabs";
 import { isFeatureVisible } from "@config/featureFlags";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
+import { useSuccessBanner } from "@context/success-banner/SuccessBannerContext";
+import { useGetCatalogProducts } from "@features/csm-products/api/useGetCatalogProducts";
+import AddProductDialog from "@features/csm-products/components/AddProductDialog";
+import AddVersionDialog from "@features/csm-products/components/AddVersionDialog";
+import { isListedProduct } from "@features/csm-products/utils/catalogProducts";
 
 /**
  * Settings ▸ Product catalogue: the data behind the public Support Matrix and
@@ -35,22 +40,88 @@ import { usePortalAccess } from "@context/current-user/usePortalAccess";
  */
 export default function ProductsLayout(): JSX.Element {
   const access = usePortalAccess();
+  const canManage = access.canManageProductCatalog;
+  const { showSuccess } = useSuccessBanner();
+  const { pathname } = useLocation();
+  const [addingProduct, setAddingProduct] = useState(false);
+  const [addingVersion, setAddingVersion] = useState(false);
+  const products = useGetCatalogProducts();
+  // A version can only be added to a listed (on-premise, not end-of-life) product.
+  const versionTargets = useMemo(
+    () => (products.data ?? []).filter(isListedProduct),
+    [products.data],
+  );
+  // Add product opens on the class of the tab that is open.
+  const path = pathname.replace(/\/+$/, "");
+  const initialClass = path.endsWith("/services")
+    ? "service"
+    : path.endsWith("/apps")
+      ? "internal_app"
+      : undefined;
   const allTabs = useRouteTabs("admin.product-catalog");
   const tabs = useMemo(() => {
-    const visible = allTabs.tabs.filter((tab) => isFeatureVisible(tab.node.id, access));
+    const visible = allTabs.tabs.filter((tab) =>
+      isFeatureVisible(tab.node.id, access),
+    );
     const activeKey = visible.some((tab) => tab.key === allTabs.activeKey)
       ? allTabs.activeKey
       : (visible[0]?.key ?? "");
     return { ...allTabs, tabs: visible, activeKey };
   }, [allTabs, access]);
 
+  const saved = (message: string): void => {
+    setAddingProduct(false);
+    setAddingVersion(false);
+    showSuccess(message);
+  };
+
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      <SectionTabs {...tabs} ariaLabel="Product catalogue tabs" variant="secondary" />
+      {canManage && (
+        <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<Plus size={16} />}
+            onClick={() => setAddingProduct(true)}
+          >
+            Add product
+          </Button>
+          <Button
+            variant="contained"
+            size="small"
+            startIcon={<Plus size={16} />}
+            onClick={() => setAddingVersion(true)}
+          >
+            Add product version
+          </Button>
+        </Box>
+      )}
+
+      <SectionTabs
+        {...tabs}
+        ariaLabel="Product catalogue tabs"
+        variant="secondary"
+      />
 
       <Suspense fallback={<RouteSuspenseFallback />}>
         <Outlet />
       </Suspense>
+
+      {addingProduct && (
+        <AddProductDialog
+          initialClass={initialClass}
+          onClose={() => setAddingProduct(false)}
+          onSaved={saved}
+        />
+      )}
+      {addingVersion && (
+        <AddVersionDialog
+          products={versionTargets}
+          onClose={() => setAddingVersion(false)}
+          onSaved={saved}
+        />
+      )}
     </Box>
   );
 }

@@ -35,6 +35,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] Every `route(...)` added in `cmd/server/main.go` has its path in `openapi.yaml`. Choreo's gateway serves only
+      the paths in that file, so a route missing there answers 404 with no CORS header (the browser shows
+      "Failed to fetch") even though the handler exists — `POST /projects/{id}/contacts/remove` did this.
 
 ## API design and naming
 

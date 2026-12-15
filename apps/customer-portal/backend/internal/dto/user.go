@@ -35,17 +35,18 @@ type UserMeResponse struct {
 	Roles                  []string `json:"roles"`
 	PhoneNumber            *string  `json:"phoneNumber,omitempty"`
 	LastPasswordUpdateTime *string  `json:"lastPasswordUpdateTime,omitempty"`
-	// IsReadOnly is always false. It was true for an internal user outside the
-	// write groups; such a user is now a customer on their contact projects, so
-	// nothing is read-only on their whole account. Kept so older clients that
-	// read it keep working.
+	// IsReadOnly is true only for an internal user outside the staff groups who
+	// owns an account (any owner column): they see every project and may change
+	// nothing. It is false for everyone else, including a user outside the staff
+	// groups who owns no account, who is a customer on their contact projects.
 	IsReadOnly bool `json:"isReadOnly"`
 	// ContactProjectIDs is set only for an internal user and lists the projects
 	// they are a registered contact of. The webapp treats the user as a customer
 	// on these projects.
-	ContactProjectIDs []string `json:"contactProjectIds,omitempty"`
+	ContactProjectIDs *[]string `json:"contactProjectIds,omitempty"`
 	// CanViewAllProjects is true for an internal user in the staff groups, who
-	// can see every project and so gets the "My projects" / "All projects" views.
+	// can see every project, and for an account owner outside them (read only),
+	// and so gets the "My projects" / "All projects" views.
 	CanViewAllProjects bool `json:"canViewAllProjects,omitempty"`
 }
 

@@ -16,7 +16,10 @@
 
 package dto
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // strPtr lives in case_detail_fields_test.go — shared across this package's tests.
 
@@ -154,4 +157,37 @@ func derefOrNil(s *string) any {
 		return nil
 	}
 	return *s
+}
+
+func TestValidateRequestedProductClass(t *testing.T) {
+	for _, ok := range []string{"", "  ", "product_model", "Product Model", "software", "SERVICE"} {
+		if !ValidateRequestedProductClass(ok) {
+			t.Errorf("%q should be accepted", ok)
+		}
+	}
+	for _, bad := range []string{"internal_app", "INTERNAL APP", "x", "software,service"} {
+		if ValidateRequestedProductClass(bad) {
+			t.Errorf("%q should be rejected", bad)
+		}
+	}
+}
+
+func TestCustomerProductClasses(t *testing.T) {
+	visible := []string{"software", "service"}
+	for _, want := range []string{"", "  ", "product_model", "Product Model"} {
+		if got := CustomerProductClasses(want); !slices.Equal(got, visible) {
+			t.Errorf("%q: got %v, want %v", want, got, visible)
+		}
+	}
+	if got := CustomerProductClasses(" SOFTWARE "); !slices.Equal(got, []string{"software"}) {
+		t.Errorf("software: got %v", got)
+	}
+	if got := CustomerProductClasses("Service"); !slices.Equal(got, []string{"service"}) {
+		t.Errorf("service: got %v", got)
+	}
+	for _, bad := range []string{"internal_app", "Internal App", "x", "software,service"} {
+		if got := CustomerProductClasses(bad); got != nil {
+			t.Errorf("%q: got %v, want nil", bad, got)
+		}
+	}
 }

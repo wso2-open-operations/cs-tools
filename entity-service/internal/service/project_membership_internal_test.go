@@ -29,16 +29,22 @@ import (
 )
 
 type fakeInternalMembers struct {
-	internal               bool
-	domains                []string
-	addErr                 error
-	invites                []domain.InternalInvite
-	regrouped, deactivated []string
-	changeErr              error
+	internal                bool
+	projectAdmin            bool
+	domains                 []string
+	addErr                  error
+	invites                 []domain.InternalInvite
+	regrouped, deactivated  []string
+	changeErr               error
+	storedFirst, storedLast string // the existing user's own name, returned on an invite
 }
 
 func (f *fakeInternalMembers) IsInternalProject(context.Context, string) (bool, error) {
 	return f.internal, nil
+}
+
+func (f *fakeInternalMembers) IsProjectAdmin(context.Context, string, string) (bool, error) {
+	return f.projectAdmin, nil
 }
 
 func (f *fakeInternalMembers) AllowedInvitationDomains(context.Context) ([]string, error) {
@@ -51,7 +57,8 @@ func (f *fakeInternalMembers) InviteInternalMember(_ context.Context, in domain.
 	}
 	f.invites = append(f.invites, in)
 	return domain.InternalMember{ProjectID: in.ProjectID, ProjectContactID: "pc-1", UserID: "u-1",
-		State: domain.MembershipStateInvited, ProjectName: "Platform", ProjectKey: "TST"}, nil
+		State: domain.MembershipStateInvited, ProjectName: "Platform", ProjectKey: "TST",
+		FirstName: f.storedFirst, LastName: f.storedLast}, nil
 }
 
 func (f *fakeInternalMembers) SetInternalMemberGroups(_ context.Context, _, email string, _ []string, _ string) (domain.InternalMember, error) {
@@ -130,6 +137,40 @@ func TestMembershipWrite_InviteToAnInternalProject(t *testing.T) {
 		}
 		if p.MembershipSfID != domain.InternalMembershipKey("pc-1") || p.ContactSfID != "" || p.Email != "new.person@example.org" || p.IsIntegrationUser {
 			t.Errorf("payload = %+v", p)
+		}
+	})
+
+	t.Run("the email greets an existing user by their stored name, not the typed one", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true, domains: allowed, storedFirst: "Alex", storedLast: "Perera"}
+		h, svc := newSvc(members)
+		req := inviteReq("portal user")
+		req.Email = "alex@example.org"
+		if _, err := svc.Invite(context.Background(), writeProjectID, req); err != nil {
+			t.Fatalf("Invite: %v", err)
+		}
+		var p events.ProjectContactInvitedPayload
+		if err := json.Unmarshal(h.pub.published[0].Payload, &p); err != nil {
+			t.Fatalf("payload: %v", err)
+		}
+		if p.GivenName != "Alex" || p.FamilyName != "Perera" {
+			t.Errorf("name = %q %q, want the stored name", p.GivenName, p.FamilyName)
+		}
+	})
+
+	t.Run("the email falls back to the typed name when the user has no stored name", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true, domains: allowed}
+		h, svc := newSvc(members)
+		req := inviteReq("portal user")
+		req.Email = "alex@example.org"
+		if _, err := svc.Invite(context.Background(), writeProjectID, req); err != nil {
+			t.Fatalf("Invite: %v", err)
+		}
+		var p events.ProjectContactInvitedPayload
+		if err := json.Unmarshal(h.pub.published[0].Payload, &p); err != nil {
+			t.Fatalf("payload: %v", err)
+		}
+		if p.GivenName != req.FirstName || p.FamilyName != req.LastName {
+			t.Errorf("name = %q %q, want the typed %q %q", p.GivenName, p.FamilyName, req.FirstName, req.LastName)
 		}
 	})
 
@@ -334,6 +375,51 @@ func TestInternalMemberService(t *testing.T) {
 		}
 		if len(members.invites) != 0 || len(members.deactivated) != 0 {
 			t.Errorf("a customer project was changed: %+v", members)
+		}
+	})
+
+	t.Run("changes a person's roles and refuses an empty list or a customer project", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true}
+		_, svc := newSvc(members)
+		got, err := svc.UpdateInternalMemberRoles(context.Background(), writeProjectID,
+			domain.UpdateInternalMembershipRolesRequest{Email: "Jane@Example.org", Roles: []string{"portal user", "admin"}})
+		if err != nil {
+			t.Fatalf("UpdateInternalMemberRoles: %v", err)
+		}
+		if !reflect.DeepEqual(members.regrouped, []string{"jane@example.org"}) || !reflect.DeepEqual(got.Roles, []string{"Portal user", "Admin"}) {
+			t.Errorf("regrouped = %v, roles = %v", members.regrouped, got.Roles)
+		}
+		var vErr *apierror.ValidationError
+		if _, err := svc.UpdateInternalMemberRoles(context.Background(), writeProjectID,
+			domain.UpdateInternalMembershipRolesRequest{Email: "a@example.org"}); !errors.As(err, &vErr) {
+			t.Errorf("empty roles err = %v, want a ValidationError", err)
+		}
+		customer := &fakeInternalMembers{internal: false}
+		_, svc = newSvc(customer)
+		if _, err := svc.UpdateInternalMemberRoles(context.Background(), writeProjectID,
+			domain.UpdateInternalMembershipRolesRequest{Email: "a@example.org", Roles: []string{"Admin"}}); !errors.As(err, &vErr) {
+			t.Errorf("customer project err = %v, want a ValidationError", err)
+		}
+		if len(customer.regrouped) != 0 {
+			t.Errorf("a customer project was changed: %v", customer.regrouped)
+		}
+	})
+
+	t.Run("offers only Portal user and Admin on an internal project", func(t *testing.T) {
+		members := &fakeInternalMembers{internal: true, domains: []string{"example.org"}}
+		_, svc := newSvc(members)
+		var vErr *apierror.ValidationError
+		bad := inviteReq("portal user", "security contact")
+		bad.Email = "new.person@example.org"
+		if _, err := svc.AddInternalMember(context.Background(), writeProjectID, bad); !errors.As(err, &vErr) {
+			t.Errorf("add err = %v, want a ValidationError", err)
+		}
+		if _, err := svc.UpdateInternalMemberRoles(context.Background(), writeProjectID,
+			domain.UpdateInternalMembershipRolesRequest{Email: "a@example.org", Roles: []string{"Portal user", "Lead"}}); !errors.As(err, &vErr) {
+			t.Errorf("update err = %v, want a ValidationError", err)
+		}
+		if len(members.invites) != 0 || len(members.regrouped) != 0 {
+			t.Errorf("a refused role was written: %+v", members)
 		}
 	})
 

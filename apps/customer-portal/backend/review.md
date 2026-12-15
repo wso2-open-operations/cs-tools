@@ -96,3 +96,6 @@ failure class turns up during review that isn't on this list, add it here in the
 
 - [ ] A new log call uses `summarizeErr(err)`, not a raw error interpolation — an unrecognized
       error's string form can include the full request URL with query params.
+- [ ] In `openapi.yaml`, a new `description`/`enum` is indented under the field it describes, not
+      beside it. A `description:` at the same indent as `scope:` made a string a "property" and
+      Choreo refused the endpoint ("Unable to parse the swagger definition").

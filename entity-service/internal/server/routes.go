@@ -2049,6 +2049,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// Internal projects only; email in the body, never the URL.
 		mux.HandleFunc("POST /projects/{id}/internal-contacts", internalMemberHandler.AddInternalContact)
 		mux.HandleFunc("POST /projects/{id}/internal-contacts/remove", internalMemberHandler.RemoveInternalContact)
+		mux.HandleFunc("POST /projects/{id}/internal-contacts/roles", internalMemberHandler.UpdateInternalContactRoles)
 	}
 	if projectMembershipHandler != nil {
 		// Beside the search and get above, in the same namespace. {email}

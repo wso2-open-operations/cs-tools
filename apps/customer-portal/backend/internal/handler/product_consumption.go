@@ -84,6 +84,10 @@ func (h *ProductConsumptionHandler) GetDeploymentLicense(w http.ResponseWriter, 
 		return
 	}
 
+	if refuseReadOnlyOwner(w, r) {
+		return
+	}
+
 	// See licenseProvisioningWriteDeadline's doc comment. Best-effort: an
 	// unrecognized ResponseWriter simply keeps the server's default timeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(licenseProvisioningWriteDeadline))
@@ -124,6 +128,10 @@ func (h *ProductConsumptionHandler) ImportDeploymentUsage(w http.ResponseWriter,
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+
+	if refuseReadOnlyOwner(w, r) {
 		return
 	}
 

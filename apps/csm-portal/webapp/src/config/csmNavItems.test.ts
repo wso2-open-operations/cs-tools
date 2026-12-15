@@ -113,9 +113,11 @@ describe("product catalogue in Settings", () => {
     ]);
   });
 
-  it("has the Products and Release lines tabs", () => {
+  it("has the Products, Services, Apps and Release lines tabs", () => {
     expect(navNodeById("admin.product-catalog")?.children?.map((tab) => [tab.id, tab.label])).toEqual([
       ["admin.product-catalog.products", "Products"],
+      ["admin.product-catalog.services", "Services"],
+      ["admin.product-catalog.apps", "Apps"],
       ["admin.product-catalog.release-lines", "Release lines"],
     ]);
   });

@@ -338,7 +338,12 @@ type GetUserMeResponse struct {
 	// UserType distinguishes staff from customer/partner contacts -- a caller may need to tell them
 	// apart -- and also drives whether Groups below is populated.
 	UserType UserType `json:"userType,omitempty"`
-	Roles    []string `json:"roles"`
+	// OwnsAccounts is true for an INTERNAL user named in an owner column of any
+	// account (customer success manager, technical owner, secondary technical
+	// owner, account manager, renewal account manager). The customer portal
+	// shows such a user every project, read only.
+	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
+	Roles        []string `json:"roles"`
 	// Groups is every group the caller belongs to, which is what a caller
 	// holding the team registry needs to resolve their team. Empty when the
 	// membership lookup failed — it is best-effort and never fails the
@@ -1182,6 +1187,10 @@ type InternalMember struct {
 	State            string
 	ProjectName      string
 	ProjectKey       string
+	// FirstName and LastName are the user's stored name (empty if none), which
+	// may differ from the name typed on the invitation.
+	FirstName string
+	LastName  string
 }
 
 // RegisteredInternalMembership is an invitation to a project with no
@@ -1329,6 +1338,14 @@ type UpdateProjectMembershipRolesRequest struct {
 // the URL, so it stays out of access logs.
 type RemoveProjectMembershipRequest struct {
 	Email string `json:"email"`
+}
+
+// UpdateInternalMembershipRolesRequest is the body of
+// POST /projects/{id}/internal-contacts/roles: replace the roles of an existing
+// contact of an internal project. The address is in the body, not the URL.
+type UpdateInternalMembershipRolesRequest struct {
+	Email string   `json:"email"`
+	Roles []string `json:"roles"`
 }
 
 // ProjectMembershipRow is an existing membership as read back by the write
@@ -1869,7 +1886,8 @@ type SearchProjectsRequest struct {
 	EndDateTo string `json:"endDateTo"`
 	// SortBy is the field to sort results by: "endDate" on every data source;
 	// "goLivePlanDate", "goLiveDate", "onboardingExpiryDate" and
-	// "productionReadinessCompletionDate" on Postgres data sources only (nulls
+	// "productionReadinessCompletionDate" and "licenseDownloadedOn" (when the
+	// licence file was last generated) on Postgres data sources only (nulls
 	// last).
 	SortBy string `json:"sortBy"`
 	// SortOrder is the sort direction ("asc" or "desc").
@@ -2497,10 +2515,14 @@ type Product struct {
 // SearchQuery is matched case-insensitively against name. Class optionally
 // restricts results to a single product class; the set of accepted values
 // and the default applied when it is empty are set by the product service.
+// Classes optionally restricts results to any of several product classes; it
+// is applied in the query before pagination, so Total counts the filtered
+// set. When both Class and Classes are set a product must satisfy both.
 type SearchProductsRequest struct {
 	Pagination  Pagination `json:"pagination"`
 	SearchQuery string     `json:"searchQuery"`
 	Class       string     `json:"class"`
+	Classes     []string   `json:"classes,omitempty"`
 }
 
 // SearchProductsResponse is the paginated result of a product search.

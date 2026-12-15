@@ -174,3 +174,65 @@ func TestRotaAccess_NobodyStillGetsAnEmptyTab(t *testing.T) {
 		t.Fatal("markerTeams must be [] on the wire, not null")
 	}
 }
+
+// A Rota Manager (marker) of an SME team, who leads nothing and runs no family,
+// gets that team's members to change and nothing else: not another SME team,
+// not a CRE or SRE team they also mark, no marker grants and no rota admin.
+func TestRotaAccess_ProductSMEMarkerIsNotOfferedMemberEditing(t *testing.T) {
+	repo := &fakeRotaAccessRepo{
+		internal:     true,
+		teamFamily:   map[string]string{"nova": "SME", "sme-iam": "SME"},
+		productTeams: map[string]bool{"sme-iam": true},
+	}
+	svc, sched := newRotaAccess(repo)
+	sched.marked = []string{"nova", "sme-iam"}
+	got, err := svc.Get(callerWithRoles("m@example.com", "cs_engineer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.CanManage.MemberTeams, []string{"nova"}) {
+		t.Fatalf("memberTeams = %v, want only the Cloud SME team", got.CanManage.MemberTeams)
+	}
+}
+
+func TestRotaAccess_SMERotaManagerChangesTheirOwnTeamsMembers(t *testing.T) {
+	repo := &fakeRotaAccessRepo{
+		internal:   true,
+		teamFamily: map[string]string{"nova": "SME", "pulsar": "SME", "vega": "CRE"},
+		removal:    domain.TeamMemberRemoval{Member: true, Role: "engineer"},
+	}
+	svc, sched := newRotaAccess(repo)
+	sched.marked = []string{"nova", "vega"}
+	ctx := callerWithRoles("nova.manager@example.com", "cs_engineer")
+
+	got, err := svc.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CanManage.RotaAdmins || len(got.CanManage.MarkerFamilies) != 0 || len(got.CanManage.MarkerTeams) != 0 ||
+		len(got.CanManage.MemberFamilies) != 0 || !slices.Equal(got.CanManage.MemberTeams, []string{"nova"}) {
+		t.Fatalf("a Rota Manager got %+v, want only memberTeams [nova]", got.CanManage)
+	}
+	if repo.listed {
+		t.Fatal("a Rota Manager was shown the marker grants")
+	}
+
+	if err := svc.AddTeamMember(ctx, "nova", someoneID); err != nil || repo.wrote != "add-member:nova" {
+		t.Fatalf("a Rota Manager adding to their SME team: err %v, wrote %q", err, repo.wrote)
+	}
+	if err := svc.RemoveTeamMember(ctx, "nova", someoneID); err != nil || repo.wrote != "remove-member:nova" {
+		t.Fatalf("a Rota Manager removing from their SME team: err %v, wrote %q", err, repo.wrote)
+	}
+	if repo.allowedLead {
+		t.Fatal("a Rota Manager was allowed to remove a lead")
+	}
+
+	repo.wrote = ""
+	wantForbidden(t, svc.AddTeamMember(ctx, "pulsar", someoneID), "adding to an SME team they do not mark")
+	wantForbidden(t, svc.AddTeamMember(ctx, "vega", someoneID), "adding to a CRE team they mark")
+	wantForbidden(t, svc.GrantRotaMarker(ctx, "nova", someoneID), "granting a marker on their SME team")
+	wantForbidden(t, svc.GrantRotaAdmin(ctx, "sme", someoneID), "granting rota admin")
+	if repo.wrote != "" {
+		t.Fatalf("a refused change wrote %q", repo.wrote)
+	}
+}

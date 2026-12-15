@@ -115,8 +115,8 @@ export function getNextProblemTransition(
 }
 
 /**
- * Filters for the problems list: search, state, SRE team and service; the
- * last three are sent as generic `filters` entries.
+ * Filters for the problems list: search, state, SRE team, service and
+ * assignee; all but search are sent as generic `filters` entries.
  */
 export interface ProblemFilters {
   search: string;
@@ -128,6 +128,8 @@ export interface ProblemFilters {
   /** Selected service ids, sent as `{ field: "serviceId", op: "in" }`. The
    * backend matches a problem's own service, else its primary incident's. */
   serviceIds: string[];
+  /** Selected assignee user ids, sent as `{ field: "assignedUserId", op: "in" }`. */
+  assigneeIds: string[];
 }
 
 export const DEFAULT_PROBLEM_FILTERS: ProblemFilters = {
@@ -135,6 +137,7 @@ export const DEFAULT_PROBLEM_FILTERS: ProblemFilters = {
   states: [],
   sreTeamIds: [],
   serviceIds: [],
+  assigneeIds: [],
 };
 
 /** Count active (non-search) filters, used for the badge on the Filters button. */
@@ -142,7 +145,8 @@ export function countActiveProblemFilters(filters: ProblemFilters): number {
   return (
     (filters.states.length > 0 ? 1 : 0) +
     (filters.sreTeamIds.length > 0 ? 1 : 0) +
-    (filters.serviceIds.length > 0 ? 1 : 0)
+    (filters.serviceIds.length > 0 ? 1 : 0) +
+    (filters.assigneeIds.length > 0 ? 1 : 0)
   );
 }
 
@@ -164,6 +168,9 @@ export function buildProblemSearchFilters(
       : []),
     ...(filters.serviceIds.length > 0
       ? [{ field: "serviceId" as const, op: "in" as const, values: filters.serviceIds }]
+      : []),
+    ...(filters.assigneeIds.length > 0
+      ? [{ field: "assignedUserId" as const, op: "in" as const, values: filters.assigneeIds }]
       : []),
   ];
   return {

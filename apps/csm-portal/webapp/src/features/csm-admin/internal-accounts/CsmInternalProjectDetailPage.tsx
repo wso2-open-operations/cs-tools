@@ -32,21 +32,27 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
+  Tooltip,
   TextField,
   Typography,
 } from "@wso2/oxygen-ui";
-import { ArrowLeft, Plus } from "@wso2/oxygen-ui-icons-react";
+import { ArrowLeft, Pencil, Plus } from "@wso2/oxygen-ui-icons-react";
 import { useState, type FormEvent, type JSX } from "react";
 import { useNavigate, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
+import AuditIconAction from "@features/csm-admin/audit-log/AuditIconAction";
 import { useGetProject } from "@features/csm-projects/api/useGetProject";
 import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
 import {
   useInviteInternalContact,
   useRemoveInternalContact,
+  useUpdateInternalContactRoles,
 } from "@features/csm-admin/internal-accounts/useInternalAccounts";
 import { isPlausibleEmail } from "@features/csm-users/utils/isPlausibleEmail";
+
+const ROWS_PER_PAGE_OPTIONS = [10, 20, 50];
 
 function InviteDialog({
   projectId,
@@ -120,6 +126,82 @@ function InviteDialog({
   );
 }
 
+function normalizeRole(role: string): string {
+  return role.trim().toUpperCase().replace(/[\s-]+/g, "_");
+}
+
+/** Whether the roles a contact holds include Admin. */
+function holdsAdmin(roles: readonly string[] | undefined): boolean {
+  return (roles ?? []).some((role) => normalizeRole(role) === "ADMIN");
+}
+
+/**
+ * The roles to send: an internal project allows only Portal user and Admin (the
+ * entity service refuses any other), so Portal user is always sent and Admin
+ * follows the toggle.
+ */
+function rolesToSave(isAdmin: boolean): string[] {
+  return isAdmin ? ["Portal user", "Admin"] : ["Portal user"];
+}
+
+/** Edit a person's roles. Portal user is always held; the only choice is Admin. */
+function EditDialog({
+  projectId,
+  email,
+  heldRoles,
+  onClose,
+}: {
+  projectId: string;
+  email: string;
+  heldRoles: readonly string[];
+  onClose: () => void;
+}): JSX.Element {
+  const initiallyAdmin = holdsAdmin(heldRoles);
+  const [isAdmin, setIsAdmin] = useState(initiallyAdmin);
+  const { mutate, isPending, error } = useUpdateInternalContactRoles(projectId);
+  return (
+    <Dialog open onClose={isPending ? undefined : onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Edit user</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Typography variant="body2">
+            Roles for {email} on this project. Every user keeps the Portal user role. Nothing goes
+            to Salesforce.
+          </Typography>
+          {error && <Alert severity="error">{error.message || "Failed to update the roles."}</Alert>}
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={isAdmin}
+                onChange={(e) => setIsAdmin(e.target.checked)}
+                disabled={isPending}
+              />
+            }
+            label="Also an admin of this project"
+          />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={isPending}>
+          Cancel
+        </Button>
+        <Button
+          variant="contained"
+          disabled={isPending || isAdmin === initiallyAdmin}
+          onClick={() =>
+            mutate(
+              { email, roles: rolesToSave(isAdmin) },
+              { onSuccess: onClose },
+            )
+          }
+        >
+          Save
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 function RemoveDialog({
   projectId,
   email,
@@ -132,14 +214,14 @@ function RemoveDialog({
   const { mutate, isPending, error } = useRemoveInternalContact(projectId);
   return (
     <Dialog open onClose={isPending ? undefined : onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Remove user</DialogTitle>
+      <DialogTitle>Deactivate user</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
           <Typography variant="body2">
-            Remove {email} from this project? They lose access to its cases and details in the
+            Deactivate {email} on this project? They lose access to its cases and details in the
             Customer Portal. You can add them again later.
           </Typography>
-          {error && <Alert severity="error">{error.message || "Failed to remove the user."}</Alert>}
+          {error && <Alert severity="error">{error.message || "Failed to deactivate the user."}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -152,7 +234,7 @@ function RemoveDialog({
           disabled={isPending}
           onClick={() => mutate(email, { onSuccess: onClose })}
         >
-          Remove
+          Deactivate
         </Button>
       </DialogActions>
     </Dialog>
@@ -168,9 +250,13 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
   const navigate = useNavigate();
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ email: string; roles: readonly string[] } | null>(null);
   const project = useGetProject(projectId);
   const contacts = useSearchProjectContacts(projectId);
-  const rows = contacts.data ?? [];
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(20);
+  const all = contacts.data ?? [];
+  const rows = all.slice(page * rowsPerPage, (page + 1) * rowsPerPage);
 
   return (
     <Stack spacing={2}>
@@ -218,53 +304,91 @@ export default function CsmInternalProjectDetailPage(): JSX.Element {
       ) : contacts.isLoading ? (
         <Skeleton variant="rounded" height={160} />
       ) : (
-        <TableContainer>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Name</TableCell>
-                <TableCell>Email</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell>Roles</TableCell>
-                <TableCell align="right" />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.length === 0 && (
+        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
                 <TableRow>
-                  <TableCell colSpan={5}>
-                    <Typography variant="body2" color="text.secondary">
-                      No users yet. Add one to give them access.
-                    </Typography>
-                  </TableCell>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Email</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Roles</TableCell>
+                  <TableCell align="right" />
                 </TableRow>
-              )}
-              {rows.map((contact) => (
-                <TableRow key={contact.email ?? contact.id}>
-                  <TableCell>{contact.name || "—"}</TableCell>
-                  <TableCell>{contact.email ?? "—"}</TableCell>
-                  <TableCell>{contact.registrationState ?? "—"}</TableCell>
-                  <TableCell>
-                    <Stack direction="row" spacing={0.5} flexWrap="wrap">
-                      {(contact.roles ?? []).map((role) => (
-                        <Chip key={role} size="small" variant="outlined" label={role} />
-                      ))}
-                    </Stack>
-                  </TableCell>
-                  <TableCell align="right">
-                    {contact.email && contact.registrationState !== "DEACTIVATED" && (
-                      <Button size="small" color="error" onClick={() => setRemoving(contact.email ?? null)}>
-                        Remove
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
+              </TableHead>
+              <TableBody>
+                {rows.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={5}>
+                      <Typography variant="body2" color="text.secondary">
+                        No users yet. Add one to give them access.
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                )}
+                {rows.map((contact) => (
+                  <TableRow key={contact.email ?? contact.id}>
+                    <TableCell>{contact.name || "—"}</TableCell>
+                    <TableCell>{contact.email ?? "—"}</TableCell>
+                    <TableCell>{contact.registrationState ?? "—"}</TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={0.5} flexWrap="wrap">
+                        {(contact.roles ?? []).map((role) => (
+                          <Chip key={role} size="small" variant="outlined" label={role} />
+                        ))}
+                      </Stack>
+                    </TableCell>
+                    <TableCell align="right">
+                      {contact.email && contact.registrationState !== "DEACTIVATED" && (
+                        <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                          <AuditIconAction
+                            label="Edit"
+                            ariaLabel={`Edit ${contact.email}`}
+                            icon={<Pencil size={16} />}
+                            onClick={() =>
+                              setEditing({ email: contact.email ?? "", roles: contact.roles ?? [] })
+                            }
+                          />
+                          <Tooltip title="Deactivate contact from this project">
+                            <Chip
+                              size="small"
+                              color="error"
+                              variant="outlined"
+                              label="Deactivate"
+                              onClick={() => setRemoving(contact.email ?? null)}
+                            />
+                          </Tooltip>
+                        </Stack>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+          <TablePagination
+            component="div"
+            count={all.length}
+            page={page}
+            onPageChange={(_, next) => setPage(next)}
+            rowsPerPage={rowsPerPage}
+            rowsPerPageOptions={ROWS_PER_PAGE_OPTIONS}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPage(Number(e.target.value));
+              setPage(0);
+            }}
+          />
+        </Box>
       )}
 
+      {editing && (
+        <EditDialog
+          projectId={projectId}
+          email={editing.email}
+          heldRoles={editing.roles}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {removing && (
         <RemoveDialog projectId={projectId} email={removing} onClose={() => setRemoving(null)} />
       )}

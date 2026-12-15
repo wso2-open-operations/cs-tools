@@ -55,6 +55,30 @@ type ctxKey string
 const userIDTokenKey ctxKey = "x-user-id-token"        // #nosec G101 -- context map key, not a credential
 const correlationIDKey ctxKey = "x-csm-correlation-id" // #nosec G101 -- context map key, not a credential
 const scopeToMembershipsKey ctxKey = "x-scope-to-memberships"
+const viewAllReadOnlyKey ctxKey = "x-view-all-read-only"
+
+// viewAllReadOnlyHeader asks entity-service to show an internal user outside
+// the staff groups every project, read only, when the data says they own an
+// account (it decides, not this header). entity-service honours it only from
+// this backend's own client id, and scopeToMembershipsHeader wins when both are
+// sent, so a request that must narrow (the My projects filter) still does.
+const viewAllReadOnlyHeader = "x-view-all-read-only"
+
+// WithViewAllReadOnly returns a copy of ctx that makes every outgoing
+// entity-service request carry viewAllReadOnlyHeader.
+func WithViewAllReadOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viewAllReadOnlyKey, true)
+}
+
+// WithoutViewAllReadOnly returns a copy of ctx that no longer carries the marker.
+func WithoutViewAllReadOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viewAllReadOnlyKey, false)
+}
+
+func viewAllReadOnlyFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(viewAllReadOnlyKey).(bool)
+	return v
+}
 
 // scopeToMembershipsHeader asks entity-service to scope an INTERNAL user to
 // the projects they are a registered contact of, exactly like it already
@@ -200,6 +224,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	if scopeToMembershipsFromContext(ctx) {
 		req.Header.Set(scopeToMembershipsHeader, "true")
 	}
+	if viewAllReadOnlyFromContext(ctx) {
+		req.Header.Set(viewAllReadOnlyHeader, "true")
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -272,3 +299,6 @@ func (c *Client) patchJSON(ctx context.Context, path string, reqBody, out any) e
 // ScopedToMemberships reports whether ctx carries the scope-to-memberships
 // marker.
 func ScopedToMemberships(ctx context.Context) bool { return scopeToMembershipsFromContext(ctx) }
+
+// ViewAllReadOnly reports whether ctx carries the view-all-read-only marker.
+func ViewAllReadOnly(ctx context.Context) bool { return viewAllReadOnlyFromContext(ctx) }

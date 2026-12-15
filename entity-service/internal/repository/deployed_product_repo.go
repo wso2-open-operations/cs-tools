@@ -907,6 +907,24 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			if err := checkInternalAppRules(productClass, isInternalProject != nil && *isInternalProject, versionID != nil, versionOfProduct); err != nil {
 				return domain.CreatedDeployedProduct{}, err
 			}
+			if productClass != nil && *productClass == internalAppProductClass {
+				// An internal app is deployed once per deployment. The lock makes two
+				// simultaneous adds queue, so the second sees the first.
+				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('deployed_product_internal_app:' || $1::uuid::text || ':' || $2::uuid::text, 0))`,
+					req.DeploymentID, req.ProductID); err != nil {
+					return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: lock internal app: %w", err)
+				}
+				var already bool
+				if err := tx.QueryRow(ctx, `
+					SELECT EXISTS (SELECT 1 FROM deployed_product
+					               WHERE deployment_id = $1::uuid AND product_id = $2::uuid AND active IS DISTINCT FROM FALSE)`,
+					req.DeploymentID, req.ProductID).Scan(&already); err != nil {
+					return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: check existing internal app: %w", err)
+				}
+				if already {
+					return domain.CreatedDeployedProduct{}, &apierror.ConflictError{Msg: "this internal app is already deployed in this deployment"}
+				}
+			}
 			if beforeDeployedProductInsert != nil {
 				beforeDeployedProductInsert(ctx)
 			}
@@ -947,7 +965,8 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			}
 		}
 		var ve *apierror.ValidationError
-		if errors.As(err, &ve) {
+		var ce *apierror.ConflictError
+		if errors.As(err, &ve) || errors.As(err, &ce) {
 			return domain.CreatedDeployedProduct{}, err
 		}
 		return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: %w", err)

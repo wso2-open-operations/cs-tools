@@ -5576,7 +5576,8 @@ paths:
         "403":
           description: >-
             The caller is not internal and used a license download or usage
-            filter, or grouped by licenseDownloaded or usagePublished.
+            filter, sorted by licenseDownloadedOn, or grouped by
+            licenseDownloaded or usagePublished.
           content:
             application/json:
               schema:
@@ -5837,6 +5838,63 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Project not found, or the person is not a contact on this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /projects/{id}/internal-contacts/roles:
+    post:
+      summary: Change a person's roles on an internal project, with the e-mail in the body.
+      description: >
+        Replaces the roles of an existing contact of a project whose account is internal,
+        in this database alone. At least one role is required. The e-mail travels in the
+        request body, not the URL, so it stays out of access logs. A project that has a
+        Salesforce record is refused with 400. Needs neither
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED nor the Sales Entity settings.
+      operationId: updateInternalProjectContactRoles
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CSM project id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateInternalMembershipRolesRequest'
+      responses:
+        '200':
+          description: The roles are replaced.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMembership'
+        '400':
+          description: Bad request, such as a project that is not internal, an unknown role, no roles, a role other than Portal user or Admin, or a malformed e-mail address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The caller is not allowed to manage this project's contacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Project not found, or the person is not a contact on this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: The roles could not be changed.
           content:
             application/json:
               schema:
@@ -24797,6 +24855,13 @@ components:
         phone:
           type: string
           description: The user's phone number, populated by the data sync. Omitted when none is stored.
+        ownsAccounts:
+          type: boolean
+          description: >
+            True for an INTERNAL user named in an owner column of any account that is not
+            deleted (customer success manager, technical owner, secondary technical owner,
+            account manager, renewal account manager). Omitted otherwise. The customer
+            portal shows such a user every project, read only.
         roles:
           type: array
           items:
@@ -26031,11 +26096,12 @@ components:
           description: Only projects with this overall closure state.
         sortBy:
           type: string
-          enum: [endDate, goLivePlanDate, goLiveDate, onboardingExpiryDate, productionReadinessCompletionDate]
+          enum: [endDate, goLivePlanDate, goLiveDate, onboardingExpiryDate, productionReadinessCompletionDate, licenseDownloadedOn]
           description: >-
             Sort field. Projects with no value for it are last. Only endDate is
             supported on every data source; the others are Postgres only and a 400
-            elsewhere.
+            elsewhere. licenseDownloadedOn is for internal callers only (403
+            otherwise).
         sortOrder:
           type: string
           enum: [asc, desc]
@@ -26981,6 +27047,21 @@ components:
           format: email
           description: The address of the person to remove.
 
+    UpdateInternalMembershipRolesRequest:
+      type: object
+      required: [email, roles]
+      properties:
+        email:
+          type: string
+          format: email
+          description: The address of the contact whose roles change.
+        roles:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: The full role list; it replaces the current one.
+
     ValidateProjectMembershipRequest:
       type: object
       required: [email]
@@ -27135,6 +27216,17 @@ components:
             (one row per distinct product); "software_model" or
             "service_model" can be requested explicitly to get version-level
             rows instead.
+        classes:
+          type: array
+          items:
+            type: string
+            enum: [software, service, internal_app]
+          description: >
+            Optional filter restricting results to any of the listed product
+            classes. Applied before pagination, so total and hasMore describe
+            the filtered set. Omitted or empty means no restriction. An
+            unrecognized value is a 400. When class is also set, a product
+            must match both.
 
     Product:
       type: object

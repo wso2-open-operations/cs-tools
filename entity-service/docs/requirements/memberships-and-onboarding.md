@@ -112,13 +112,14 @@ write failed (USR-284).
 **USR-214** Writes for the same project and email shall be handled one at a time.
 
 **USR-215** Internal projects (those whose account has no Salesforce record) have their own
-member routes, `POST /projects/{id}/internal-contacts` and
-`POST /projects/{id}/internal-contacts/remove`. Only internal callers may use them. They
+member routes, `POST /projects/{id}/internal-contacts`,
+`POST /projects/{id}/internal-contacts/remove` and
+`POST /projects/{id}/internal-contacts/roles` (replace a member's roles; at least one, and only Portal user or Admin, as on every internal-project write). Only internal callers may use them. They
 exist whenever Postgres is the main data source, with no feature flag and no Salesforce
 settings, and they never call Salesforce.
 
 **USR-216** Adding a member there writes the account and project contact rows, grants the
-internal role and sends the invitation email. Removing one deactivates the member. A project
+internal role and sends the invitation email. Removing one marks the member DEACTIVATED here and keeps their row and groups (nothing goes to Salesforce); adding them again reactivates it. A project
 that has a Salesforce record is refused as "not an internal project". The member's email is
 sent in the request body, never in the URL.
 
@@ -128,6 +129,10 @@ stays for internal admins managing users in the Customer Portal.
 **USR-218** The contact list of an internal project shall show a person as an admin only when they
 hold the ADMIN project role there. The account-level admin role, which anyone who administers
 some other project holds, shall not be returned for an internal project's contacts.
+
+**USR-219** Adding or changing an internal project's member shall never grant or revoke the account-level
+admin role, and an admin there shall not count toward that role anywhere else: admin on an internal
+project is its Admin group alone.
 
 ## 6. Inviting someone
 
@@ -373,6 +378,6 @@ default label for the onboarding service.
 | Deferred Salesforce write | `internal/service/project_membership_deferred_write.go` |
 | Roles, groups and states mapping | `internal/service/salesforce_membership_mapping.go` |
 | Onboarding steps | `internal/service/onboarding_step_service.go`, `internal/repository/onboarding_step_repo.go`, `internal/handler/onboarding_step_handler.go` |
-| Routes | `POST /users/me/memberships/register`; `POST /projects/{id}/internal-contacts`, `POST .../internal-contacts/remove`; `POST /projects/{id}/contacts`, `.../contacts/validate`, `PATCH`/`DELETE .../contacts/{email}`, `POST .../contacts/{email}/resend-invitation`; `PUT /onboarding-steps/{membershipSfId}/{step}`, `GET /onboarding-steps/{membershipSfId}`, `POST /onboarding-steps/search` |
+| Routes | `POST /users/me/memberships/register`; `POST /projects/{id}/internal-contacts`, `POST .../internal-contacts/remove`, `POST .../internal-contacts/roles`; `POST /projects/{id}/contacts`, `.../contacts/validate`, `PATCH`/`DELETE .../contacts/{email}`, `POST .../contacts/{email}/resend-invitation`; `PUT /onboarding-steps/{membershipSfId}/{step}`, `GET /onboarding-steps/{membershipSfId}`, `POST /onboarding-steps/search` |
 | Settings | `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED`, `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED`, `CSM_MIGRATION_PORTAL_WRITES_ENABLED`, `SALESFORCE_DEFERRED_WRITES_ENABLED`, the Salesforce connection settings, the event hub settings |
 | Tests | `membership_registration_*_test.go`, `project_membership_*_test.go`, `invitation_validator_test.go`, `onboarding_step_service_test.go` |

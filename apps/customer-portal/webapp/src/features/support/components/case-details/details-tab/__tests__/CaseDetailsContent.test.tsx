@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ThemeProvider, createTheme } from "@wso2/oxygen-ui";
 import { MemoryRouter } from "react-router";
 import CaseDetailsContent from "@case-details-details/CaseDetailsContent";
+import { TestProviders } from "@utils/test-utils/TestProviders";
 
 const mockCaseDetails = {
   id: "case-001",
@@ -89,6 +90,34 @@ vi.mock("@features/support/api/useGetCallRequests", () => ({
   })),
 }));
 
+// Hooks that would otherwise call the backend; none of these tests depend on
+// their data, only that they settle.
+vi.mock("@features/settings/api/useGetUserDetails", () => ({
+  default: () => ({ data: undefined, isLoading: false }),
+}));
+
+vi.mock("@features/settings/api/useGetProjectContacts", () => ({
+  default: () => ({ data: undefined }),
+}));
+
+vi.mock("@api/useGetProjectDetails", () => ({
+  default: () => ({ data: undefined }),
+}));
+
+// The action row only offers state actions to callers who can create and
+// update cases.
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    isExternalUser: true,
+    isInternalUser: false,
+    isReadOnly: false,
+    isContactOfProject: () => false,
+    canCreateCase: true,
+    canUpdateCase: true,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@case-details/CaseDetailsTabPanels", () => ({
   __esModule: true,
   default: () => <div data-testid="tab-panels">Tab panels</div>,
@@ -104,7 +133,7 @@ function renderContent(
   } = {},
 ) {
   return render(
-    <MemoryRouter>
+    <TestProviders><MemoryRouter>
       <ThemeProvider theme={createTheme()}>
         <CaseDetailsContent
           data={props.data ?? mockCaseDetails}
@@ -114,7 +143,7 @@ function renderContent(
           onBack={props.onBack ?? vi.fn()}
         />
       </ThemeProvider>
-    </MemoryRouter>,
+    </MemoryRouter></TestProviders>,
   );
 }
 
@@ -129,14 +158,19 @@ describe("CaseDetailsContent", () => {
   it("should render header and action row when not in focus mode", () => {
     renderContent();
     expect(screen.getByText("CS0001001")).toBeInTheDocument();
-    expect(screen.getByText("Manage State")).toBeInTheDocument();
+    // The action row's "Manage State" label was dropped (39773ca17); its state
+    // buttons, here Close for an open case, are what marks it as rendered.
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 
   it("should hide header and action row when focus mode is on", () => {
     renderContent();
+    expect(screen.getByText("CS0001001")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
     const focusButton = screen.getByRole("button", { name: /focus mode/i });
     fireEvent.click(focusButton);
-    expect(screen.queryByText("Manage State")).not.toBeInTheDocument();
+    expect(screen.queryByText("CS0001001")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
   });
 
   it("should show attachment count in Attachments tab label when available", () => {
@@ -153,7 +187,8 @@ describe("CaseDetailsContent", () => {
     renderContent({
       data: {
         ...mockCaseDetails,
-        status: { id: "2", label: "Work In Progress" },
+        // Customers see the merged "In Progress" label (CaseStatus.WORK_IN_PROGRESS).
+        status: { id: "2", label: "In Progress" },
       },
     });
     expect(screen.getByRole("tab", { name: /^calls/i })).toBeInTheDocument();

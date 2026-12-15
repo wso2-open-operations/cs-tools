@@ -265,6 +265,12 @@ export const ADD_USER_MODAL_VALIDATING = "Validating...";
 
 export const ADD_USER_MODAL_NEXT = "Next";
 
+/** Membership roles an Internal App Support project accepts; the rest are shown disabled. */
+export const INTERNAL_APP_ALLOWED_ROLE_IDS: readonly string[] = ["admin", "portal"];
+
+export const INTERNAL_APP_ROLES_HINT =
+  "On an Internal App Support project only the Admin and Portal User roles can be given.";
+
 export const ADD_USER_DETAILS_INTRO =
   "Send an invitation to a new user to access the portal";
 

@@ -166,6 +166,19 @@ func (s *projectMembershipWriteService) authorizeMembershipWrite(ctx context.Con
 	if err != nil {
 		return "", err
 	}
+	if !isAdmin && s.deps.InternalMembers != nil {
+		// On an internal project, admin is that project's Admin group alone (no global role),
+		// so a registered Admin member of this very project may manage its contacts.
+		internal, err := s.deps.InternalMembers.IsInternalProject(ctx, projectID)
+		if err != nil {
+			return "", err
+		}
+		if internal {
+			if isAdmin, err = s.deps.InternalMembers.IsProjectAdmin(ctx, projectID, email); err != nil {
+				return "", err
+			}
+		}
+	}
 	if !isAdmin {
 		return "", &apierror.ForbiddenError{Msg: msgNotAccountAdmin}
 	}
@@ -278,6 +291,9 @@ func (s *projectMembershipWriteService) Invite(ctx context.Context, projectID st
 	if internal {
 		if req.IsCsIntegrationUser {
 			return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
+		}
+		if err := checkInternalProjectRoles(roles); err != nil {
+			return domain.ProjectMembership{}, err
 		}
 		return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
 	}
@@ -490,8 +506,15 @@ func (s *projectMembershipWriteService) inviteInternalUser(ctx context.Context, 
 		State:            added.State,
 		Roles:            roles,
 	}
+	// Greet them by the name the user already has: an existing user's stored
+	// name is kept, so the typed one (often empty) would leave the email saying
+	// "Hi <email prefix>".
+	givenName, familyName := strings.TrimSpace(added.FirstName), strings.TrimSpace(added.LastName)
+	if givenName == "" && familyName == "" {
+		givenName, familyName = strings.TrimSpace(firstName), strings.TrimSpace(lastName)
+	}
 	s.publishInvited(ctx, membership, salesforceWriteRecord{
-		GivenName: strings.TrimSpace(firstName), FamilyName: strings.TrimSpace(lastName),
+		GivenName: givenName, FamilyName: familyName,
 		ProjectName: added.ProjectName, ProjectKey: added.ProjectKey, LastModifiedOn: time.Now(),
 	}, false, true)
 	return membership, nil
@@ -531,6 +554,9 @@ func (s *projectMembershipWriteService) AddInternalMember(ctx context.Context, p
 	if req.IsCsIntegrationUser {
 		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "isCsIntegrationUser does not apply to an internal project"}
 	}
+	if err := checkInternalProjectRoles(roles); err != nil {
+		return domain.ProjectMembership{}, err
+	}
 	return s.inviteInternalUser(ctx, projectID, email, req.FirstName, req.LastName, roles)
 }
 
@@ -547,6 +573,46 @@ func (s *projectMembershipWriteService) RemoveInternalMember(ctx context.Context
 		return err
 	}
 	return s.deactivateInternalMember(ctx, projectID, normalized)
+}
+
+// UpdateInternalMemberRoles implements InternalMemberService. Unlike the
+// Salesforce-backed UpdateRoles it needs at least one role, as an invitation
+// does: an empty list would strip every project group.
+func (s *projectMembershipWriteService) UpdateInternalMemberRoles(ctx context.Context, projectID string, req domain.UpdateInternalMembershipRolesRequest) (domain.ProjectMembership, error) {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	email, err := normalizeMembershipEmail(req.Email)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	roles, err := canonicalSalesforceRoles(req.Roles)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if len(roles) == 0 {
+		return domain.ProjectMembership{}, &apierror.ValidationError{Msg: "roles must contain at least one role"}
+	}
+	if err := s.requireInternalProject(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	if err := checkInternalProjectRoles(roles); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	return s.updateInternalRoles(ctx, projectID, email, roles)
+}
+
+// checkInternalProjectRoles refuses any role but Portal user and Admin on an
+// internal project. The Customer Portal only offers those two; this is the same
+// rule on the server so a direct API call cannot give a person Security Contact
+// or Lead there. roles are already in Salesforce's own spelling.
+func checkInternalProjectRoles(roles []string) error {
+	for _, r := range roles {
+		if r != sfRoleLabelPortalUser && r != sfRoleLabelAdmin {
+			return &apierror.ValidationError{Msg: fmt.Sprintf("role %q is not available on an internal project; use %q or %q", r, sfRoleLabelPortalUser, sfRoleLabelAdmin)}
+		}
+	}
+	return nil
 }
 
 // requireInternalProject refuses a project that has a Salesforce record.
@@ -766,6 +832,9 @@ func (s *projectMembershipWriteService) UpdateRoles(ctx context.Context, project
 	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
 		return domain.ProjectMembership{}, err
 	} else if internal {
+		if err := checkInternalProjectRoles(roles); err != nil {
+			return domain.ProjectMembership{}, err
+		}
 		return s.updateInternalRoles(ctx, projectID, normalized, roles)
 	}
 
