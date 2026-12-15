@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// "License Download Status" tab of Usage & Metrics: which projects have had their
+// "License Download Summary" tab of Usage & Metrics: which projects have had their
 // subscription (licence) file generated, and when. entity-service keeps one
 // timestamp per project (the last generation), not who downloaded or each
 // download, so this lists projects with that date rather than a per-user log.
@@ -24,10 +24,12 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Chip,
   DatePickers,
   FormControl,
   InputLabel,
+  ListItemText,
   MenuItem,
   Select,
   Table,
@@ -70,29 +72,30 @@ interface LicenseDownloadsResponse {
   totalRecords: number;
 }
 
-// "completed" = the subscription file has been generated; "pending" = it has not.
-type DownloadState = "completed" | "pending" | "all";
+// "downloaded" = the subscription file has been generated; "notDownloaded" = it has not.
+type DownloadStatus = "downloaded" | "notDownloaded";
 
-const STATE_OPTIONS: { value: DownloadState; label: string }[] = [
-  { value: "completed", label: "Completed" },
-  { value: "pending", label: "Awaiting download" },
-  { value: "all", label: "All" },
+const STATUS_OPTIONS: { value: DownloadStatus; label: string }[] = [
+  { value: "downloaded", label: "Downloaded" },
+  { value: "notDownloaded", label: "Not Downloaded" },
 ];
 
 export function SubscriptionDownloadsTab(): JSX.Element {
   const { data, loading, error, postApiData } = usePostApi<LicenseDownloadsResponse>();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [state, setState] = useState<DownloadState>("completed");
+  const [statuses, setStatuses] = useState<DownloadStatus[]>(["downloaded"]);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(20);
 
-  // A date window only matches projects that have a download date, so it implies "completed".
+  // A date window only matches projects that have a download date, so it implies "downloaded".
   const windowed = from !== "" || to !== "";
-  // What is actually requested; `state` is kept so clearing the dates restores the choice.
-  const effectiveState: DownloadState = windowed ? "completed" : state;
+  // What is actually requested; `statuses` is kept so clearing the dates restores the choice.
+  const effectiveStatuses: DownloadStatus[] = windowed ? ["downloaded"] : statuses;
+  // Both ticked, or none ticked, means no filter; exactly one narrows the list.
+  const downloadedFilter = effectiveStatuses.length === 1 ? effectiveStatuses[0] === "downloaded" : undefined;
   const today = todayUTCDateOnly();
   const fromDate = from ? parseDateOnly(from) : null;
   const toDate = to ? parseDateOnly(to) : null;
@@ -110,7 +113,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
       {
         filters: {
           searchQuery: query,
-          ...(effectiveState !== "all" ? { downloaded: effectiveState === "completed" } : {}),
+          ...(downloadedFilter !== undefined ? { downloaded: downloadedFilter } : {}),
           ...(from ? { from } : {}),
           ...(to ? { to } : {}),
         },
@@ -118,7 +121,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
       },
       URL,
     );
-  }, [postApiData, query, effectiveState, from, to, page, rowsPerPage]);
+  }, [postApiData, query, downloadedFilter, from, to, page, rowsPerPage]);
 
   const total = data?.totalRecords ?? 0;
   const rows = data?.projects ?? [];
@@ -137,21 +140,29 @@ export function SubscriptionDownloadsTab(): JSX.Element {
           onChange={(e) => setSearch(e.target.value)}
           sx={{ width: 280 }}
         />
-        <FormControl size="small" sx={{ minWidth: 180 }}>
-          <InputLabel id="download-state-label">Download State</InputLabel>
+        <FormControl size="small" sx={{ minWidth: 220 }}>
+          <InputLabel id="download-status-label">Download Status</InputLabel>
           <Select
-            labelId="download-state-label"
-            label="Download State"
-            value={effectiveState}
+            multiple
+            labelId="download-status-label"
+            label="Download Status"
+            value={effectiveStatuses}
+            renderValue={(selected) =>
+              STATUS_OPTIONS.filter((o) => selected.includes(o.value))
+                .map((o) => o.label)
+                .join(", ")
+            }
             onChange={(event) => {
-              setState(event.target.value as DownloadState);
+              const next = event.target.value;
+              setStatuses((typeof next === "string" ? next.split(",") : next) as DownloadStatus[]);
               setPage(0);
             }}
           >
-            {STATE_OPTIONS.map((o) => (
-              // "Awaiting download" has no date, so it cannot sit inside a date window.
-              <MenuItem key={o.value} value={o.value} disabled={windowed && o.value === "pending"}>
-                {o.label}
+            {STATUS_OPTIONS.map((o) => (
+              // "Not Downloaded" has no date, so it cannot sit inside a date window.
+              <MenuItem key={o.value} value={o.value} disabled={windowed && o.value === "notDownloaded"}>
+                <Checkbox size="small" checked={effectiveStatuses.includes(o.value)} />
+                <ListItemText primary={o.label} />
               </MenuItem>
             ))}
           </Select>
@@ -223,7 +234,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
           <TableRow sx={{ bgcolor: "action.hover" }}>
             <TableCell>Project name</TableCell>
             <TableCell>Key</TableCell>
-            <TableCell>Download State</TableCell>
+            <TableCell>Download Status</TableCell>
             <TableCell>Downloaded Date & Time (UTC)</TableCell>
           </TableRow>
         </TableHead>
@@ -241,7 +252,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
               <TableCell>
                 <Chip
                   size="small"
-                  label={p.downloadedOn ? "Completed" : "Awaiting download"}
+                  label={p.downloadedOn ? "Downloaded" : "Not Downloaded"}
                   color={p.downloadedOn ? "success" : "warning"}
                   variant="outlined"
                 />

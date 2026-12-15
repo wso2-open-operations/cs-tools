@@ -43,43 +43,46 @@ describe("SubscriptionDownloadsTab", () => {
 
   // The picker's typed value lives on a hidden input inside its labelled group.
   function pickerInput(label: string): HTMLInputElement {
-    return screen.getByRole("group", { name: label }).querySelector("input") as HTMLInputElement;
+    return screen.getByRole("group", { name: label, hidden: true }).querySelector("input") as HTMLInputElement;
   }
 
-  function pickState(label: string) {
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Download State" }));
-    fireEvent.click(screen.getByRole("option", { name: label }));
+  // The multi-select stays open after a click, so each call toggles one option.
+  function toggleStatus(label: string) {
+    const box = screen.getByRole("combobox", { name: "Download Status", hidden: true });
+    if (box.getAttribute("aria-expanded") !== "true") fireEvent.mouseDown(box);
+    fireEvent.click(screen.getByRole("option", { name: label, hidden: true }));
   }
 
   it("lists projects with a status chip per row", () => {
     render(<SubscriptionDownloadsTab />);
     expect(screen.getByText("ACME")).toBeInTheDocument();
-    expect(screen.getByText("Awaiting download", { selector: "tbody *" })).toBeInTheDocument();
-    expect(screen.getByText("Completed", { selector: "tbody *" })).toBeInTheDocument();
+    expect(screen.getByText("Not Downloaded", { selector: "tbody *" })).toBeInTheDocument();
+    expect(screen.getByText("Downloaded", { selector: "tbody *" })).toBeInTheDocument();
     expect(screen.getByText("1–2 of 2")).toBeInTheDocument();
   });
 
-  it("defaults the Download State to Completed", () => {
+  it("defaults the Download Status to Downloaded", () => {
     render(<SubscriptionDownloadsTab />);
-    expect(screen.getByRole("combobox", { name: "Download State" })).toHaveTextContent("Completed");
+    expect(screen.getByRole("combobox", { name: "Download Status", hidden: true })).toHaveTextContent("Downloaded");
     expect(postApiData).toHaveBeenLastCalledWith(
       { filters: { searchQuery: "", downloaded: true }, pagination: { limit: 20, offset: 0 } },
       URL,
     );
   });
 
-  it("asks for projects not downloaded when Awaiting download is chosen", () => {
+  it("asks for projects not downloaded when only Not Downloaded is ticked", () => {
     render(<SubscriptionDownloadsTab />);
-    pickState("Awaiting download");
+    toggleStatus("Not Downloaded");
+    toggleStatus("Downloaded");
     expect(postApiData).toHaveBeenLastCalledWith(
       { filters: { searchQuery: "", downloaded: false }, pagination: { limit: 20, offset: 0 } },
       URL,
     );
   });
 
-  it("sends no download filter when All is chosen", () => {
+  it("sends no download filter when both statuses are ticked", () => {
     render(<SubscriptionDownloadsTab />);
-    pickState("All");
+    toggleStatus("Not Downloaded");
     expect(postApiData).toHaveBeenLastCalledWith(
       { filters: { searchQuery: "" }, pagination: { limit: 20, offset: 0 } },
       URL,
@@ -97,15 +100,15 @@ describe("SubscriptionDownloadsTab", () => {
     );
   });
 
-  it("sends the date window and keeps Completed while one is set", () => {
+  it("sends the date window and keeps Downloaded while one is set", () => {
     render(<SubscriptionDownloadsTab />);
-    pickState("All");
+    toggleStatus("Not Downloaded");
     fireEvent.change(pickerInput("From"), { target: { value: "12/01/2025" } });
     expect(postApiData).toHaveBeenLastCalledWith(
       { filters: { searchQuery: "", downloaded: true, from: "2025-12-01" }, pagination: { limit: 20, offset: 0 } },
       URL,
     );
-    expect(screen.getByRole("combobox", { name: "Download State" })).toHaveTextContent("Completed");
+    expect(screen.getByRole("combobox", { name: "Download Status", hidden: true })).toHaveTextContent("Downloaded");
   });
 
   it("refuses a date typed after today", () => {

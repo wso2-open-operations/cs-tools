@@ -52,7 +52,7 @@ describe("UsageMetricsTabsPage", () => {
     );
     expect(screen.getByText("usage page")).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("tab", { name: "License Download Status" }),
+      screen.getByRole("tab", { name: "License Download Summary" }),
     );
     expect(screen.getByText("downloads tab")).toBeInTheDocument();
   });
@@ -114,7 +114,7 @@ describe("UsageMetricsTabsPage", () => {
       </MemoryRouter>,
     );
     fireEvent.click(
-      screen.getByRole("tab", { name: "License Download Status" }),
+      screen.getByRole("tab", { name: "License Download Summary" }),
     );
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   });
