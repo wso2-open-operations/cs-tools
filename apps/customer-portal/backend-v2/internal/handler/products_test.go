@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/middleware"
@@ -372,6 +373,26 @@ func TestProducts_UpstreamIgnoringClassesFailsClosed(t *testing.T) {
 		assertNoInternalApp(t, rec)
 		if b := rec.Body.String(); strings.Contains(b, "Product 0") || strings.Contains(b, `"products"`) {
 			t.Errorf("%s: body carries product data: %s", name, b)
+		}
+	}
+}
+
+// rejectingEntity behaves like an entity-service that decodes strictly and
+// does not know the classes field.
+type rejectingEntity struct{ fakeProductEntity }
+
+func (rejectingEntity) SearchProducts(context.Context, entity.SearchProductsRequest) (entity.SearchProductsResponse, error) {
+	return entity.SearchProductsResponse{}, apierror.NewUpstreamError(http.StatusBadRequest, []byte(`{"message":"unknown field"}`))
+}
+
+func TestProducts_UpstreamRejectingClassesIsForwardedAs400(t *testing.T) {
+	h := NewProductHandler(&rejectingEntity{})
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"GET":  doProducts(t, h.GetProducts, "GET", "/products", "", true),
+		"POST": doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true),
+	} {
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown field") {
+			t.Errorf("%s: status = %d body = %s, want 400 with the upstream message", name, rec.Code, rec.Body.String())
 		}
 	}
 }
