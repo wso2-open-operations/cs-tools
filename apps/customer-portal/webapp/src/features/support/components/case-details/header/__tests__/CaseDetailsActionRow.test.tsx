@@ -95,6 +95,13 @@ vi.mock("../../feedback/CaseFeedbackModal", () => ({
   default: () => <div data-testid="feedback-modal" />,
 }));
 
+// Open Related Case is offered for 60 days after closure, so the "recent"
+// closure date is derived from today rather than hard-coded.
+function daysAgoUtc(days: number): string {
+  const d = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  return d.toISOString().slice(0, 19).replace("T", " ");
+}
+
 function renderActionRow(
   props: Partial<Parameters<typeof CaseDetailsActionRow>[0]> = {},
 ) {
@@ -271,7 +278,7 @@ describe("CaseDetailsActionRow", () => {
   it("should render Open Related Case for recently closed cases", () => {
     renderActionRow({
       statusLabel: "Closed",
-      closedOn: "2026-05-15 10:00:00",
+      closedOn: daysAgoUtc(10),
       onOpenRelatedCase: vi.fn(),
     });
     expect(
@@ -295,7 +302,7 @@ describe("CaseDetailsActionRow", () => {
     const onOpenRelatedCase = vi.fn();
     renderActionRow({
       statusLabel: "Closed",
-      closedOn: "2026-05-15 10:00:00",
+      closedOn: daysAgoUtc(10),
       onOpenRelatedCase,
     });
     fireEvent.click(screen.getByRole("button", { name: "Open Related Case" }));

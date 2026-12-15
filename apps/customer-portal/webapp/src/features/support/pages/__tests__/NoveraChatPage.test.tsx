@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import NoveraChatPage from "@features/support/pages/NoveraChatPage";
 
@@ -124,19 +124,37 @@ describe("NoveraChatPage", () => {
   });
 
   it("should navigate back and create-case branches", async () => {
-    render(<NoveraChatPage />);
-    fireEvent.click(screen.getByText("Back Chat"));
-    fireEvent.click(screen.getByText("Create Case"));
+    // Create Case waits up to 3000 ms (CONVERSATION_ID_WAIT_MS in the page) for
+    // the conversation id, which never arrives in this test. Fake timers step
+    // past that wait instead of racing waitFor's real 1000 ms default.
+    vi.useFakeTimers();
+    try {
+      render(<NoveraChatPage />);
+      fireEvent.click(screen.getByText("Back Chat"));
+      fireEvent.click(screen.getByText("Create Case"));
 
-    expect(mockNavigate).toHaveBeenCalledWith(-1);
-    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith(-1);
+      expect(mockNavigate).not.toHaveBeenCalledWith(
+        "/projects/project-1/support/chat/create-case",
+        expect.anything(),
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
       expect(mockNavigate).toHaveBeenCalledWith(
         "/projects/project-1/support/chat/create-case",
         expect.objectContaining({
-          state: expect.objectContaining({ messages: expect.any(Array) }),
+          state: expect.objectContaining({
+            messages: expect.any(Array),
+            conversationId: null,
+          }),
         }),
       );
-    });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
