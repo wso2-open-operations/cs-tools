@@ -229,7 +229,9 @@ Contacts search and opportunity/invoice/link reads work over M2M only if this se
 
 ## Outage reads (`POST /outages/search`, `GET /outages/{id}`)
 
-Read-only passthroughs of entity-service's Postgres-backed outage API, same request and response (`outages.go`, copied into `openapi.yaml`). Entity-service's outage routes are not `internalOnly` and its read path uses no forwarded identity, so they are M2M-safe. Search's body is optional and, with no `filters.beginFrom`, entity-service applies a six-month lookback and reports it (`appliedBeginFrom`, `beginFromDefaulted`). Create, patch and communications are deliberately not exposed.
+Read-only reads of entity-service's Postgres-backed outage API, M2M-safe (its outage routes are not `internalOnly` and use no forwarded identity). They are meant for a tenant-facing status dashboard, so **unlike every other handler here they reshape the response**: `outages.go` decodes entity-service's outage into an allow-listed `outageView`, so internal fields (`createdBy`/`updatedBy`, the incident's subject, notification flags, internal communications) cannot leak by accident. Add a field to `outageView` deliberately; do not switch back to passing bytes through. The request is still forwarded as-is (`{}` when empty, since entity-service's search decodes strictly), so filters, sorting, paging and the six-month default lookback are entity-service's.
+
+`publicMessage` is the newest `external` communication, fetched with `POST /outages/{id}/communications/search` only for a public outage (`publishesToStatusPage`), at most five lookups at once; if one fails the whole read fails rather than show an empty update. Create, patch and the other communications routes are not exposed. Nothing scopes a caller to its own service's outages yet.
 
 ## Catalog searches (`/products`, `/deployments`, `/deployed-products`)
 
