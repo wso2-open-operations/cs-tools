@@ -31,6 +31,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/db"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/engineeringentity"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/eventbus"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/server"
@@ -47,6 +48,9 @@ func main() {
 	}
 
 	cfg := config.Load()
+	// Off only to roll csm-notification-service back to a build from before
+	// ABT case alerts.
+	events.SetABTFields(cfg.CaseEventsABTFields)
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("invalid configuration: %v", err)
 	}

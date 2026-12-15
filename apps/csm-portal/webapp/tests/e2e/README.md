@@ -153,6 +153,26 @@ E2E_NO_WEBSERVER=1 E2E_POSTGRES_CONTAINER=csm-platform-postgres-1 \
   npx playwright test tests/e2e/specs/team-schedule/sme-tiers.spec.ts
 ```
 
+## Team Schedule: ABT case alert spaces (real local stack)
+
+`specs/team-schedule/abt-case-alerts.spec.ts` drives Alert Settings, CRE: the seeded
+Draco lead (`draco.01@example.com`) adds a Draco space whose SLA alerts post at 75%,
+90% and 100%, submits it, and the database holds exactly that; then removes it. An
+engineer (`americas.02@example.com`) gets no Alert Settings. It signs in through the
+local mock identity provider and WRITES one space to Postgres (its webhook names a
+Chat space that does not exist; saving posts no card), removed before and after, so
+it is skipped unless the stack is named:
+
+```bash
+E2E_NO_WEBSERVER=1 E2E_POSTGRES_CONTAINER=csm-platform-postgres-1 \
+  node_modules/.bin/playwright test tests/e2e/specs/team-schedule/abt-case-alerts.spec.ts
+```
+
+The cards themselves (case events and SLA checkpoints reaching the right spaces) are
+covered by `scripts/csm-compose/abt-e2e.sh` from the repo root (`up` with short timings,
+`run`, `down`). It refuses to run while other ABT spaces are saved, or while its test
+cards would reach a real channel (Incident Monitor, a team space, email).
+
 ## Standard changes: propose, CAB approval, raise from a template (real local stack)
 
 `specs/operations/standard-changes.spec.ts` drives the real stack through the UI.

@@ -263,7 +263,7 @@ func TestPublishCaseCreatedEvent_InternalCaseEmailsStaffOnly(t *testing.T) {
 		return []string{"am@wso2.com", "owner@example.com"}, nil
 	}
 
-	publishCaseCreatedEvent(context.Background(), pub, getCase, nil, defaultWatchers, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, getCase, nil, defaultWatchers, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
 
 	if len(pub.calls) != 1 {
 		t.Fatalf("published %v, want one case.created", publishedTypes(pub.calls))
