@@ -413,8 +413,10 @@ func (s *githubSyncService) HandleWebhook(ctx context.Context, d Delivery) (Outc
 	// them while no token is set). Like the guards above it touches nothing, so
 	// it sits outside the claim.
 	//
-	// A failed lookup is returned, not swallowed: GitHub then redelivers, and
-	// the retry runs the (idempotent) recorder again. Treating it as "not an
+	// A failed lookup is returned, not swallowed: the delivery answers 500 and
+	// stays retryable. GitHub does not redeliver a failed delivery by itself,
+	// so it needs a manual redelivery (or a recovery script); that run goes
+	// through the (idempotent) recorder again. Treating it as "not an
 	// SME repository" would instead fall through to the GitHub read this check
 	// exists to avoid. No claim is held yet, so there is nothing to release.
 	sme, err := s.repo.IsSMETeamRepository(ctx, p.Repository.Owner.Login, p.Repository.Name)

@@ -116,8 +116,9 @@ func TestHandleWebhook_NonSMERepositoryKeepsTheMissingTokenError(t *testing.T) {
 }
 
 // The recorder in front has already stored the delivery's state by the time
-// the sync runs, so a failed lookup only asks GitHub to redeliver: the error is
-// returned (the handler answers 500), and no claim is left behind.
+// the sync runs, so a failed lookup leaves the delivery retryable by a manual
+// redelivery: the error is returned (the handler answers 500), and no claim is
+// left behind.
 func TestHandleWebhook_SMELookupFailureIsReturnedAndHoldsNoClaim(t *testing.T) {
 	r := &fakeGhRepo{mapping: mapped(), smeErr: errors.New("db down")}
 	files := &fakeFileReader{}

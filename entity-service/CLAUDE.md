@@ -178,8 +178,11 @@ Two choices to keep:
 - **The issue sync skips an SME team's repository** (`IsSMETeamRepository`, skip reason
   `SkipReasonSMETeamRepository`) before the claim and before any config-file read or token
   use: those repositories send webhooks only for the recorder below. The handler logs that
-  skip at DEBUG, every other outcome at INFO. A failed lookup is returned (GitHub
-  redelivers; the recorder is idempotent), never read as "not an SME repository".
+  skip at DEBUG, every other outcome at INFO. A failed lookup is returned (the
+  delivery answers 500 and stays retryable, but GitHub does not redeliver on its own: the
+  delivery must be redelivered by hand from the repository's webhook settings, or by a
+  recovery script; the recorder is idempotent, so that is safe), never read as "not an SME
+  repository".
 - **The stop check reads what the webhooks stored, not GitHub** (migration 0315,
   `WithSMEGitIssueStateRecorder`, `GET /sme-git-issues/status`, service credential
   only). The calls stop when the issue is assigned and "In Progress" on a project
