@@ -119,4 +119,18 @@ func TestDrilldownRowsEqualTheChartCountForEverySegment(t *testing.T) {
 			}
 		}
 	}
+
+	// A page past the end has no rows to carry the total, but still reports it.
+	for _, r := range dash.UTMSources {
+		rows, total, err := analytics.DashboardDrilldown(ctx, domain.DashboardDrilldownRequest{
+			Dimension: domain.DrilldownUTMSource, Label: r.Label, Pagination: domain.Pagination{Limit: 25, Offset: 1000},
+		}, rng)
+		if err != nil {
+			t.Fatalf("past-end page %q: %v", r.Label, err)
+		}
+		if len(rows) != 0 || total != r.Count {
+			t.Errorf("past-end page %q: %d rows, total %d, chart says %d", r.Label, len(rows), total, r.Count)
+		}
+		break
+	}
 }

@@ -41,10 +41,10 @@ func TestUTMPredicateKeepsNotRecordedUpperCase(t *testing.T) {
 
 func TestValuePredicateTreatsThePlaceholderAsNoAnswer(t *testing.T) {
 	b := &argBuilder{}
-	if got := valuePredicate(b, "oc.value_text", "NOT_ASSESSED", "NOT_ASSESSED"); got != "oc.value_text IS NULL" {
+	if got := valuePredicate(b, "oc.value_text", "NOT_ASSESSED", "NOT_ASSESSED"); got != "(oc.value_text IS NULL OR oc.value_text = $1)" {
 		t.Fatalf("got %q", got)
 	}
-	if got := valuePredicate(b, "oc.value_text", "ELIGIBLE", "NOT_ASSESSED"); got != "oc.value_text = $1" {
+	if got := valuePredicate(b, "oc.value_text", "ELIGIBLE", "NOT_ASSESSED"); got != "oc.value_text = $2" {
 		t.Fatalf("got %q", got)
 	}
 }

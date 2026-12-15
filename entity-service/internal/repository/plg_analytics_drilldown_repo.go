@@ -68,9 +68,11 @@ func utmPredicate(b *argBuilder, label string) string {
 }
 
 // valuePredicate matches a task answer, the placeholder meaning "no answer".
+// The chart counts a stored placeholder literal (a task update may save one)
+// under the same segment as a missing value, so the placeholder matches both.
 func valuePredicate(b *argBuilder, col, label, placeholder string) string {
 	if label == placeholder {
-		return col + " IS NULL"
+		return "(" + col + " IS NULL OR " + col + " = " + b.add(label) + ")"
 	}
 	return col + " = " + b.add(label)
 }
@@ -121,15 +123,13 @@ func (r *analyticsRepository) DashboardDrilldown(ctx context.Context, req domain
 		return nil, 0, fmt.Errorf("unknown drilldown dimension %q", req.Dimension)
 	}
 
+	// The count query below takes no page, and Postgres rejects an argument a
+	// query never uses, so its arguments are taken before the page is added.
+	countArgs := b.list()
 	limit := b.add(req.Pagination.Limit)
 	offset := b.add(req.Pagination.Offset)
-	q := `
-		SELECT v.org_platform_id, v.organization_id,
-		       (SELECT o.moesif_company_id FROM plg_organization o WHERE o.id = v.organization_id),
-		       v.product_id, v.product_code, v.product_name, v.registered_on,
-		       v.lifecycle_stage::TEXT, v.lifecycle_stage_name,
-		       NULLIF(TRIM(m.region), ''), m.utm_source, ec.value_text, oc.value_text,
-		       COUNT(*) OVER()
+	// The cohort every segment is cut from, shared by the page and its count.
+	body := `
 		FROM   plg_org_platform op
 		JOIN   plg_org_platform_v v ON v.org_platform_id = op.id
 		LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
@@ -138,6 +138,15 @@ func (r *analyticsRepository) DashboardDrilldown(ctx context.Context, req domain
 		WHERE  op.registered_on BETWEEN $1 AND $2
 		  ` + entryRegistrationOnly + `
 		  AND  ` + pred + `
+		`
+	q := `
+		SELECT v.org_platform_id, v.organization_id,
+		       (SELECT o.moesif_company_id FROM plg_organization o WHERE o.id = v.organization_id),
+		       v.product_id, v.product_code, v.product_name, v.registered_on,
+		       v.lifecycle_stage::TEXT, v.lifecycle_stage_name,
+		       NULLIF(TRIM(m.region), ''), m.utm_source, ec.value_text, oc.value_text,
+		       COUNT(*) OVER()
+		` + body + `
 		ORDER  BY v.registered_on DESC, v.org_platform_id
 		LIMIT  ` + limit + ` OFFSET ` + offset
 
@@ -165,5 +174,15 @@ func (r *analyticsRepository) DashboardDrilldown(ctx context.Context, req domain
 		it.RegisteredOn = registeredOn
 		out = append(out, it)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	// The total rides on each row, so a page past the end has none to read it
+	// from. Count the segment then, so the caller still learns how many match.
+	if len(out) == 0 && req.Pagination.Offset > 0 {
+		if err := r.db.QueryRow(ctx, "SELECT COUNT(*) "+body, countArgs...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("count drilldown: %w", err)
+		}
+	}
+	return out, total, nil
 }

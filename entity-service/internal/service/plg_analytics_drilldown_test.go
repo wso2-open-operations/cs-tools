@@ -17,7 +17,7 @@ func TestDashboardDrilldownRefusesWhatNoChartCanSend(t *testing.T) {
 		"outcome value": {Dimension: domain.DrilldownQualifiedByUTM, Label: "google", Outcome: "WON"},
 		"series":        {Dimension: domain.DrilldownRegion, Label: "us", Series: "eu"},
 		"day":           {Dimension: domain.DrilldownTrend, Label: "yesterday"},
-		"series length": {Dimension: domain.DrilldownTrend, Label: "2026-01-01", Series: strings.Repeat("x", 201)},
+		"series length": {Dimension: domain.DrilldownTrend, Label: "2026-01-01", Series: strings.Repeat("x", 256)},
 		"range":         {Dimension: domain.DrilldownRegion, Label: "us", From: "2026-02-01", To: "2026-01-01"},
 	}
 	for name, req := range cases {

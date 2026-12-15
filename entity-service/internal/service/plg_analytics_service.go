@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 
@@ -70,6 +71,9 @@ var drilldownDimensions = map[string]bool{
 	domain.DrilldownQualifiedByUTM: true, domain.DrilldownTrend: true,
 }
 
+// maxDrilldownLabelRunes is the longest value ingest stores for a region or UTM source.
+const maxDrilldownLabelRunes = 255
+
 var drilldownOutcomes = map[string]bool{"ELIGIBLE": true, "MONITOR": true, "EXCLUDED": true, "NOT_ASSESSED": true}
 
 // DashboardDrilldown lists the registrations behind one chart segment.
@@ -77,15 +81,17 @@ func (s *analyticsService) DashboardDrilldown(ctx context.Context, req domain.Da
 	if !drilldownDimensions[req.Dimension] {
 		return nil, &apierror.ValidationError{Msg: "dimension is not a clickable chart"}
 	}
-	req.Label = strings.TrimSpace(req.Label)
-	if req.Label == "" || len(req.Label) > 200 {
-		return nil, &apierror.ValidationError{Msg: "label is required and at most 200 characters"}
+	// The label is matched as the chart printed it. Ingest stores a UTM source
+	// or region up to 255 characters, spaces included, so it is checked for being
+	// blank and for that length (in characters) but never trimmed.
+	if strings.TrimSpace(req.Label) == "" || utf8.RuneCountInString(req.Label) > maxDrilldownLabelRunes {
+		return nil, &apierror.ValidationError{Msg: "label is required and at most 255 characters"}
 	}
 	if req.Outcome != "" && (req.Dimension != domain.DrilldownQualifiedByUTM || !drilldownOutcomes[req.Outcome]) {
 		return nil, &apierror.ValidationError{Msg: "outcome applies only to qualifiedByUtm: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED"}
 	}
-	if req.Series != "" && (req.Dimension != domain.DrilldownTrend || len(req.Series) > 200) {
-		return nil, &apierror.ValidationError{Msg: "series applies only to registrationTrend, at most 200 characters"}
+	if req.Series != "" && (req.Dimension != domain.DrilldownTrend || utf8.RuneCountInString(req.Series) > maxDrilldownLabelRunes) {
+		return nil, &apierror.ValidationError{Msg: "series applies only to registrationTrend, at most 255 characters"}
 	}
 	if req.Dimension == domain.DrilldownTrend {
 		if _, err := time.Parse("2006-01-02", req.Label); err != nil {
