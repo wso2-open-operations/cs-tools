@@ -23,6 +23,7 @@ import {
   useContext,
   useMemo,
   useState,
+  useSyncExternalStore,
   type JSX,
   type ReactNode,
 } from "react";
@@ -30,10 +31,29 @@ import {
   configThemeKey,
   isThemeKey,
   resolveTheme,
+  themeKeyForLibraryName,
   THEME_OPTIONS,
   type ThemeKey,
 } from "@config/themeConfig";
 import { withA11yOverrides } from "@config/a11yThemeOverrides";
+import { useHost } from "@context/host/HostContext";
+
+const noSubscription = () => () => {};
+const noThemeName = () => undefined;
+
+/**
+ * The theme a host draws with, while the portal runs inside one that says (see
+ * HostShellView.themeName); undefined otherwise. Inside a host both apps set
+ * the page's theme, so they must agree, and the host's choice wins.
+ */
+function useHostThemeKey(): ThemeKey | undefined {
+  const shell = useHost()?.shell;
+  const name = useSyncExternalStore(
+    shell?.subscribe ?? noSubscription,
+    shell ? () => shell.getSnapshot().themeName : noThemeName,
+  );
+  return themeKeyForLibraryName(name);
+}
 
 const STORAGE_KEY = "csm.theme";
 
@@ -75,7 +95,9 @@ export function ThemePreferenceProvider({
 }: {
   children: ReactNode;
 }): JSX.Element {
-  const [themeKey, setThemeKeyState] = useState<ThemeKey>(() => readInitial());
+  const [ownThemeKey, setThemeKeyState] = useState<ThemeKey>(() => readInitial());
+  const hostThemeKey = useHostThemeKey();
+  const themeKey = hostThemeKey ?? ownThemeKey;
 
   // Layer the WCAG-AA accent overlay on the resolved theme (see
   // withA11yOverrides). Memoised so the theme object is stable per key.
