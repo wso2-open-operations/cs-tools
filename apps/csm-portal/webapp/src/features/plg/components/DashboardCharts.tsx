@@ -50,6 +50,8 @@ type Clicked = { label: string; raw?: string };
 /** The period the overview is showing; present only for someone who may open the rows. */
 export interface DrilldownScope {
   days: number;
+  /** The start date the charts were counted from. */
+  from: string;
 }
 
 /**
@@ -73,7 +75,7 @@ export function DashboardCharts({
   const navigate = useNavigate();
 
   const open = (query: DrilldownQuery, title: string) =>
-    drilldown ? navigate(drilldownUrl(query, title, drilldown.days)) : undefined;
+    drilldown ? navigate(drilldownUrl(query, title, drilldown.days, drilldown.from)) : undefined;
 
   /** The click handler for a category chart, or undefined when drill-down is off. */
   const pick = <T extends Clicked>(chart: string, dimension: DrilldownQuery["dimension"], humanize = false) =>

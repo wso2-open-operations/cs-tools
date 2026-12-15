@@ -37,7 +37,7 @@ export default function LeadershipDashboardPage(): JSX.Element {
 
       {/* While the previous period's counts are still on screen (placeholder data), a click would
           open the new period's rows against the old period's numbers, so it is off until they arrive. */}
-      <DashboardCharts data={data} drilldown={canUsePlg && !isPlaceholderData ? { days } : undefined} />
+      <DashboardCharts data={data} drilldown={canUsePlg && !isPlaceholderData ? { days, from } : undefined} />
     </Box>
   );
 }

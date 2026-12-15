@@ -19,7 +19,6 @@ import { useDashboardDrilldown } from "@features/plg/api/hooks";
 import type { DrilldownRegistration } from "@features/plg/api/types";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
 import { EmptyState, ErrorBlock, LoadingBlock } from "@features/plg/components/common";
-import { isoDaysAgo } from "@features/plg/components/period";
 import { parsePage, withPage, type DrilldownQuery } from "@features/plg/utils/drilldownRoute";
 import { formatDate, humanizeEnum } from "@features/plg/utils/format";
 
@@ -38,14 +37,14 @@ function orDash(value: string | null | undefined): string {
  * emails: those are masked here exactly as in the registrations list, and
  * revealed per organisation through the same audited lookup.
  */
-export function DrilldownTable({ query, days }: { query: DrilldownQuery; days: number }): JSX.Element {
+export function DrilldownTable({ query, from }: { query: DrilldownQuery; from: string }): JSX.Element {
   const location = useLocation();
   // The page is in the address, so a reload or a shared link opens the same one.
   const [params, setParams] = useSearchParams();
   const page = parsePage(params);
   const { data, error, isFetching } = useDashboardDrilldown({
     ...query,
-    from: isoDaysAgo(days),
+    from,
     pagination: { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
   });
 
@@ -55,7 +54,7 @@ export function DrilldownTable({ query, days }: { query: DrilldownQuery; days: n
   const href = (row: DrilldownRegistration) =>
     `/plg/organizations/${encodeURIComponent(row.moesifCompanyId ?? row.organizationId)}/${encodeURIComponent(row.product.code)}`;
   // The organisation's Back returns here, on this page, with this page's own state.
-  const from = { from: `${location.pathname}${location.search}`, parentState: location.state ?? null };
+  const backState = { from: `${location.pathname}${location.search}`, parentState: location.state ?? null };
 
   return (
     <Stack spacing={1}>
@@ -84,7 +83,7 @@ export function DrilldownTable({ query, days }: { query: DrilldownQuery; days: n
                   <TableCell>
                     <Stack>
                       {/* A real link, so the keyboard reaches it; Reveal stays a separate button. */}
-                      <Link component={RouterLink} to={href(row)} state={from} underline="hover" color="inherit">
+                      <Link component={RouterLink} to={href(row)} state={backState} underline="hover" color="inherit">
                         <CompanyName organizationId={row.organizationId} companyId={row.moesifCompanyId} fontWeight={600} />
                       </Link>
                       <MaskedEmail organizationId={row.organizationId} />

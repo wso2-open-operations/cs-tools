@@ -66,9 +66,9 @@ function Where(): JSX.Element {
   return <output aria-label="where">{`${l.pathname}${l.search}`}</output>;
 }
 
-const ui = (days = 7, at = "/plg/overview/registrations?dimension=region&label=us") => (
+const ui = (from = "2026-12-08", at = "/plg/overview/registrations?dimension=region&label=us") => (
   <MemoryRouter initialEntries={[at]}>
-    <DrilldownTable query={query} days={days} />
+    <DrilldownTable query={query} from={from} />
     <Where />
   </MemoryRouter>
 );
@@ -125,13 +125,13 @@ describe("DrilldownTable", () => {
 
   it("reads the page from the address, so a reload or shared link opens the same one", () => {
     state.result = result([row], 60);
-    render(ui(7, "/plg/overview/registrations?dimension=region&label=us&page=3"));
+    render(ui("2026-12-08", "/plg/overview/registrations?dimension=region&label=us&page=3"));
     expect(state.seen[0]).toMatchObject({ pagination: { limit: 25, offset: 50 } });
   });
 
   it("treats a page that is not a number as the first", () => {
     state.result = result([row], 60);
-    render(ui(7, "/plg/overview/registrations?dimension=region&label=us&page=abc"));
+    render(ui("2026-12-08", "/plg/overview/registrations?dimension=region&label=us&page=abc"));
     expect(state.seen[0]).toMatchObject({ pagination: { limit: 25, offset: 0 } });
   });
 

@@ -50,7 +50,7 @@ export default function RegistrationDrilldownPage(): JSX.Element {
         <>
           <PageHeader title={drilldown.title} subtitle={period ? `Registrations counted in the chart · ${period}` : undefined} />
           {/* A new segment starts again on its first page; a page turn keeps the table. */}
-          <DrilldownTable key={segmentKey(params)} query={drilldown.query} days={drilldown.days} />
+          <DrilldownTable key={segmentKey(params)} query={drilldown.query} from={drilldown.from} />
         </>
       ) : (
         <Alert severity="warning">This link does not name a chart segment. Go back and click one.</Alert>

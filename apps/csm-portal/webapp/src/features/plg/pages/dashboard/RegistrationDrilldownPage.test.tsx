@@ -29,8 +29,8 @@ vi.mock("react-router", () => ({
 }));
 vi.mock("@context/current-user/usePortalAccess", () => ({ usePortalAccess: () => ({ canUsePlg: state.canUsePlg }) }));
 vi.mock("@features/plg/components/DrilldownTable", () => ({
-  DrilldownTable: ({ query, days }: { query: unknown; days: number }) => (
-    <div>table:{JSON.stringify(query)}:{days}</div>
+  DrilldownTable: ({ query, from }: { query: unknown; from: string }) => (
+    <div>table:{JSON.stringify(query)}:{from}</div>
   ),
 }));
 
@@ -38,7 +38,7 @@ import RegistrationDrilldownPage from "./RegistrationDrilldownPage";
 
 describe("RegistrationDrilldownPage", () => {
   beforeEach(() => {
-    state.search = "dimension=region&label=us&title=Region%3A+us&days=30";
+    state.search = "dimension=region&label=us&title=Region%3A+us&days=30&from=2026-11-01";
     state.canUsePlg = true;
     state.navigated.length = 0;
     state.redirected = "";
@@ -48,7 +48,7 @@ describe("RegistrationDrilldownPage", () => {
     render(<RegistrationDrilldownPage />);
     expect(screen.getByText("Region: us")).toBeInTheDocument();
     expect(screen.getByText(/Last 30 days/)).toBeInTheDocument();
-    expect(screen.getByText('table:{"dimension":"region","label":"us"}:30')).toBeInTheDocument();
+    expect(screen.getByText('table:{"dimension":"region","label":"us"}:2026-11-01')).toBeInTheDocument();
   });
 
   it("goes back to the overview on the period it was left on", () => {

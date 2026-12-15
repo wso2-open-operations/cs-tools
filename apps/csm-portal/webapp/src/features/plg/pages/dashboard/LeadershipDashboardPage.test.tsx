@@ -61,7 +61,7 @@ describe("LeadershipDashboardPage", () => {
 
   it("lets someone who may use PLG open the rows behind a chart, on the period it shows", () => {
     render(<LeadershipDashboardPage />);
-    expect(seen.drilldown.at(-1)).toEqual({ days: 7 });
+    expect(seen.drilldown.at(-1)).toEqual({ days: 7, from: "2026-11-23" });
   });
 
   it("opens on the period a drill-down's Back left it on", () => {
@@ -69,7 +69,7 @@ describe("LeadershipDashboardPage", () => {
     render(<LeadershipDashboardPage />);
     // Today plus the twenty-nine UTC days before it.
     expect(seen.from[0]).toBe("2026-10-31");
-    expect(seen.drilldown.at(-1)).toEqual({ days: 30 });
+    expect(seen.drilldown.at(-1)).toEqual({ days: 30, from: "2026-10-31" });
   });
 
   it("ignores a period the overview does not offer", () => {

@@ -146,7 +146,7 @@ describe("DashboardCharts", () => {
   });
 
   describe("drill-down", () => {
-    const scope = { days: 30 };
+    const scope = { days: 30, from: "2026-11-01" };
     const last = () => {
       const url = navigated.at(-1) ?? "";
       const [path, query] = url.split("?");
@@ -171,6 +171,7 @@ describe("DashboardCharts", () => {
         label: "Sri Lanka",
         title: "Region: Sri Lanka",
         days: "30",
+        from: "2026-11-01",
       });
     });
 
