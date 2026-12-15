@@ -35,6 +35,19 @@ type fakeEntityProjectClient struct {
 	gotReq entity.UpdateProjectRequest
 	called bool
 	err    error
+	// project and contacts feed the Internal App Support admin check.
+	project  entity.ProjectDetailsView
+	contacts []entity.ProjectContact
+}
+
+func (f *fakeEntityProjectClient) GetProject(_ context.Context, id string) (entity.ProjectDetailsView, error) {
+	p := f.project
+	p.ID = id
+	return p, nil
+}
+
+func (f *fakeEntityProjectClient) ListProjectContacts(context.Context, string) ([]entity.ProjectContact, error) {
+	return f.contacts, nil
 }
 
 func (f *fakeEntityProjectClient) UpdateProject(_ context.Context, id string, req entity.UpdateProjectRequest) (entity.UpdateProjectResponse, error) {
@@ -191,6 +204,40 @@ func TestPatchProject_RejectsUnknownFields(t *testing.T) {
 			}
 			if fake.called {
 				t.Error("the project was updated despite an undocumented property in the request")
+			}
+		})
+	}
+}
+
+// TestPatchProject_InternalAppSupportNeedsProjectAdmin: the route gate lets a
+// global customer_admin through, but on an Internal App Support project the AI
+// settings belong to the project's own Admin. Other project types are unchanged.
+func TestPatchProject_InternalAppSupportNeedsProjectAdmin(t *testing.T) {
+	admin := []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"ADMIN"}}}
+	member := []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"USER"}}}
+	cases := []struct {
+		name     string
+		subType  string
+		contacts []entity.ProjectContact
+		want     int
+		wantCall bool
+	}{
+		{"internal, project admin", "internal_app_support", admin, http.StatusOK, true},
+		{"internal, global admin only", "internal_app_support", member, http.StatusForbidden, false},
+		{"other type, global admin only", "regular_support", member, http.StatusOK, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeEntityProjectClient{
+				project:  entity.ProjectDetailsView{SubscriptionType: tc.subType},
+				contacts: tc.contacts,
+			}
+			req := authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasAgent":true}`)
+			req.SetPathValue("id", testProjectID)
+			rec := httptest.NewRecorder()
+			NewProjectHandler(fake).PatchProject(rec, req)
+			if rec.Code != tc.want || fake.called != tc.wantCall {
+				t.Fatalf("status=%d called=%v; want %d / %v", rec.Code, fake.called, tc.want, tc.wantCall)
 			}
 		})
 	}

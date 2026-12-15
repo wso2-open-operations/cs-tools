@@ -44,7 +44,9 @@ vi.mock("@components/tab-bar/TabBar", () => ({
 }));
 
 vi.mock("@features/settings/components/SettingsAiAssistant", () => ({
-  default: () => <div>ai-settings</div>,
+  default: ({ canEdit }: { canEdit: boolean }) => (
+    <div data-can-edit={String(canEdit)}>ai-settings</div>
+  ),
 }));
 
 vi.mock("@features/settings/components/SettingsUserManagement", () => ({
@@ -58,7 +60,9 @@ vi.mock("@features/settings/api/useGetProjectContacts", () => ({
 }));
 
 vi.mock("@features/settings/components/SettingsRegistryTokens", () => ({
-  default: () => <div>registry-settings</div>,
+  default: ({ isAdmin }: { isAdmin: boolean }) => (
+    <div data-is-admin={String(isAdmin)}>registry-settings</div>
+  ),
 }));
 
 vi.mock("@features/settings/components/SettingsVerification", () => ({
@@ -144,6 +148,37 @@ describe("SettingsPage", () => {
         expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
         unmount();
       }
+    });
+  });
+
+  describe("customer_admin privileges on an Internal App Support project", () => {
+    const renderAs = (label: string, isCsAdmin: boolean, tab: string) => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@wso2.com", roles: ["customer_admin"] } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label } } });
+      useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@wso2.com", isCsAdmin }] });
+      consumePendingSettingsTabMock.mockReturnValue(tab);
+      render(<SettingsPage />);
+    };
+
+    it("withholds AI settings editing from a global customer_admin who is not the project's Admin", () => {
+      renderAs("Internal App Support", false, "ai");
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "false");
+    });
+
+    it("lets a customer_admin who is also the project's Admin edit AI settings", () => {
+      renderAs("Internal App Support", true, "ai");
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "true");
+    });
+
+    it("leaves other project types on the account-wide role", () => {
+      renderAs("Managed Cloud Support", false, "ai");
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "true");
+    });
+
+    it("withholds registry-token admin from a global customer_admin who is not the project's Admin", () => {
+      renderAs("Internal App Support", false, "registryTokens");
+      expect(screen.getByText("registry-settings")).toHaveAttribute("data-is-admin", "false");
     });
   });
 

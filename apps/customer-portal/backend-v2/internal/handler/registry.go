@@ -36,6 +36,7 @@ import (
 type entityUserProjectClient interface {
 	GetMe(ctx context.Context) (entity.GetUserMeResponse, error)
 	GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error)
+	ListProjectContacts(ctx context.Context, projectID string) ([]entity.ProjectContact, error)
 }
 
 // registryClient abstracts the registry service operations used by RegistryHandler.
@@ -77,6 +78,22 @@ func (h *RegistryHandler) isAdmin(roles []string) bool {
 		}
 	}
 	return false
+}
+
+// isAdminFor is isAdmin for a specific project. On an Internal App Support
+// project the account-wide admin roles do not count: only the project's own
+// Admin (or the configured WSO2 adminRole) is an admin there.
+func (h *RegistryHandler) isAdminFor(ctx context.Context, roles []string, project entity.ProjectDetailsView, email string) (bool, error) {
+	if !isInternalAppSupportType(project.SubscriptionType) {
+		return h.isAdmin(roles), nil
+	}
+	for _, r := range roles {
+		if r == h.adminRole {
+			return true, nil
+		}
+	}
+	_, projectAdmin, err := internalAppProjectAdmin(ctx, h.entity, project, email)
+	return projectAdmin, err
 }
 
 // writeUpstreamMessage maps err to an HTTP response using the upstream
@@ -139,17 +156,22 @@ func (h *RegistryHandler) CreateRegistryToken(w http.ResponseWriter, r *http.Req
 		mapUpstreamError(w, err, "Failed to retrieve user data.")
 		return
 	}
-	isAdmin := h.isAdmin(userDetails.Roles)
-
-	if !isAdmin && req.TokenType == registry.TokenTypeService {
-		writeError(w, http.StatusForbidden, "Only admins can create service tokens.")
-		return
-	}
 
 	project, err := h.entity.GetProject(r.Context(), projectID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
+		return
+	}
+	isAdmin, err := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity ListProjectContacts failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to retrieve project contacts.")
+		return
+	}
+
+	if !isAdmin && req.TokenType == registry.TokenTypeService {
+		writeError(w, http.StatusForbidden, "Only admins can create service tokens.")
 		return
 	}
 
@@ -211,12 +233,17 @@ func (h *RegistryHandler) SearchRegistryTokens(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, "Failed to retrieve user data.")
 		return
 	}
-	isAdmin := h.isAdmin(userDetails.Roles)
 
 	project, err := h.entity.GetProject(r.Context(), projectID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
+		return
+	}
+	isAdmin, err := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity ListProjectContacts failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to retrieve project contacts.")
 		return
 	}
 
@@ -262,10 +289,16 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
-	isAdmin := h.isAdmin(userDetails.Roles)
 
-	if _, err := h.entity.GetProject(r.Context(), info.SnProjectID); err != nil {
+	project, err := h.entity.GetProject(r.Context(), info.SnProjectID)
+	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", info.SnProjectID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
+		return false
+	}
+	isAdmin, err := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity ListProjectContacts failed", "userID", user.UserID, "projectID", info.SnProjectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}

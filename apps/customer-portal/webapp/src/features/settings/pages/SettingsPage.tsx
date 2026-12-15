@@ -90,7 +90,10 @@ export default function SettingsPage(): JSX.Element {
   // keeps the two from disagreeing. Only customer_admin holds it; WSO2-side
   // roles are intentionally excluded (mirrors rbac.go in backend-v2).
   const { can } = useCustomerPermissions();
-  const canUpdateProject = can("projects", "update");
+  // On an Internal App Support project that permission alone is not enough:
+  // the AI settings, like user management, belong to the project's own Admin.
+  const canUpdateProject =
+    can("projects", "update") && (!isInternalApp || isInternalProjectAdmin);
 
   const isRestricted = isProjectRestricted(projectDetails?.closureState);
 
@@ -178,7 +181,7 @@ export default function SettingsPage(): JSX.Element {
       {displayTab === SettingsPageTabId.REGISTRY_TOKENS && (
         <SettingsRegistryTokens
           projectId={projectId}
-          isAdmin={isCustomerAdmin}
+          isAdmin={isInternalApp ? isInternalProjectAdmin : isCustomerAdmin}
           isRestricted={isRestricted}
         />
       )}
