@@ -13481,6 +13481,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorPayload"
+  /plg/analytics/dashboard/registrations:
+    post:
+      summary: Registrations behind one dashboard chart segment.
+      description: "The rows a chart counted: each organisation's entry registration in the period, so `total` equals the chart's number. Carries no name or email; those are revealed per organisation. `label` is the segment's raw label as the dashboard returned it."
+      operationId: plgDashboardDrilldown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlgDashboardDrilldownRequest"
+      responses:
+        "200":
+          description: One page of registrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlgDashboardDrilldownResponse"
+        "400":
+          description: "Bad request: an unknown dimension, a missing label, an outcome or series on the wrong chart, or a malformed date."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "403":
+          description: "Forbidden — the caller's token carries no role granting PLG access, or the caller is not an active internal PLG CS user."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
   /plg/work-queue:
     get:
       summary: The work queue.
@@ -33672,6 +33714,89 @@ components:
               type: integer
             NO_PLAYBOOK:
               type: integer
+    PlgDashboardDrilldownRequest:
+      type: object
+      required: [dimension, label]
+      properties:
+        dimension:
+          type: string
+          enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
+        label:
+          type: string
+          maxLength: 200
+          description: "The segment's raw label; for registrationTrend a `YYYY-MM-DD` day."
+        outcome:
+          type: string
+          enum: [ELIGIBLE, MONITOR, EXCLUDED, NOT_ASSESSED]
+          description: Only for qualifiedByUtm.
+        series:
+          type: string
+          description: "Only for registrationTrend: the region line, empty for the total line."
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        pagination:
+          type: object
+          properties:
+            limit:
+              type: integer
+            offset:
+              type: integer
+    PlgDashboardDrilldownResponse:
+      type: object
+      properties:
+        registrations:
+          type: array
+          items:
+            type: object
+            properties:
+              orgPlatformId:
+                type: string
+                format: uuid
+              organizationId:
+                type: string
+                format: uuid
+              moesifCompanyId:
+                nullable: true
+                type: string
+              product:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  code:
+                    type: string
+                  name:
+                    type: string
+              registeredOn:
+                type: string
+                format: date-time
+              lifecycleStage:
+                type: string
+              stageName:
+                type: string
+              region:
+                nullable: true
+                type: string
+              utmSource:
+                nullable: true
+                type: string
+              emailClassification:
+                nullable: true
+                type: string
+              eligibilityOutcome:
+                nullable: true
+                type: string
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
     PlgRegistrationSearchResponse:
       type: object
       description: One item per organisation; total counts organisations.

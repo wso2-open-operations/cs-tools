@@ -499,6 +499,7 @@ func (s *orgPlatformService) Acknowledge(ctx context.Context, req domain.Acknowl
 // AnalyticsService serves the dashboard and the work queue.
 type AnalyticsService interface {
 	Dashboard(ctx context.Context, rng domain.AnalyticsRange) (*domain.DashboardAnalytics, error)
+	DashboardDrilldown(ctx context.Context, req domain.DashboardDrilldownRequest) (*domain.DashboardDrilldownResponse, error)
 	WorkQueue(ctx context.Context, f domain.WorkQueueFilters) (*domain.WorkQueueResponse, error)
 }
 
@@ -509,6 +510,28 @@ type analyticsService struct {
 // NewAnalyticsService wires an AnalyticsService over its repository.
 func NewAnalyticsService(repo repository.AnalyticsRepository) AnalyticsService {
 	return &analyticsService{repo: repo}
+}
+
+// DashboardDrilldown lists the registrations behind one clickable chart
+// segment. Entity-service owns the segment rules; this only bounds the page and
+// refuses an inverted range early.
+func (s *analyticsService) DashboardDrilldown(ctx context.Context, req domain.DashboardDrilldownRequest) (*domain.DashboardDrilldownResponse, error) {
+	if strings.TrimSpace(req.Dimension) == "" || strings.TrimSpace(req.Label) == "" {
+		return nil, apierror.Validation("dimension and label are required")
+	}
+	if req.From != "" && req.To != "" && req.To < req.From {
+		return nil, apierror.Validation("to must not be earlier than from")
+	}
+	if req.Pagination.Limit <= 0 {
+		req.Pagination.Limit = 20
+	}
+	if req.Pagination.Limit > 100 {
+		req.Pagination.Limit = 100
+	}
+	if req.Pagination.Offset < 0 {
+		req.Pagination.Offset = 0
+	}
+	return s.repo.DashboardDrilldown(ctx, req)
 }
 
 func (s *analyticsService) Dashboard(ctx context.Context, rng domain.AnalyticsRange) (*domain.DashboardAnalytics, error) {
