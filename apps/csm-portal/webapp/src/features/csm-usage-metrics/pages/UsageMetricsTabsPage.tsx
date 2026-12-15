@@ -51,24 +51,20 @@ export default function UsageMetricsTabsPage(): JSX.Element {
         onChange={(_: SyntheticEvent, v: "usage" | "downloads") => setTab(v)}
         sx={{ px: 3, borderBottom: 1, borderColor: "divider" }}
       >
-        <Tab
-          label={
-            <Tooltip title="Projects that have submitted usage metrics." placement="top" describeChild>
-              <span>Usage</span>
-            </Tooltip>
-          }
-          value="usage"
-          sx={{ textTransform: "none" }}
-        />
-        <Tab
-          label={
-            <Tooltip title="Projects that have downloaded their license file." placement="top" describeChild>
-              <span>License Download Summary</span>
-            </Tooltip>
-          }
+        {/* The Tooltip wraps the Tab itself so keyboard focus on the tab shows it too.
+            Tabs reads `value` from its direct children, so it is repeated on the Tooltip,
+            which forwards it (and the props Tabs injects) on to the Tab. */}
+        <Tooltip value="usage" title="Projects that have submitted usage metrics." placement="top" describeChild>
+          <Tab label="Usage" value="usage" sx={{ textTransform: "none" }} />
+        </Tooltip>
+        <Tooltip
           value="downloads"
-          sx={{ textTransform: "none" }}
-        />
+          title="Shows each project and whether its license file has been downloaded."
+          placement="top"
+          describeChild
+        >
+          <Tab label="License Download Summary" value="downloads" sx={{ textTransform: "none" }} />
+        </Tooltip>
       </Tabs>
       {tab === "usage" ? (
         <UsageMetricsPage />

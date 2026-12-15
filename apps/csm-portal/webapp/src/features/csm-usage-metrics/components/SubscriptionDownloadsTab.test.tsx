@@ -13,7 +13,7 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
@@ -70,6 +70,15 @@ describe("SubscriptionDownloadsTab", () => {
     );
   });
 
+  it("opens with Downloaded ticked and Not Downloaded unticked", () => {
+    render(<SubscriptionDownloadsTab />);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Download Status" }));
+    const tick = (name: string) =>
+      within(screen.getByRole("option", { name })).getByRole("checkbox") as HTMLInputElement;
+    expect(tick("Downloaded")).toBeChecked();
+    expect(tick("Not Downloaded")).not.toBeChecked();
+  });
+
   it("asks for projects not downloaded when only Not Downloaded is ticked", () => {
     render(<SubscriptionDownloadsTab />);
     toggleStatus("Not Downloaded");
@@ -109,6 +118,20 @@ describe("SubscriptionDownloadsTab", () => {
       URL,
     );
     expect(screen.getByRole("combobox", { name: "Download Status", hidden: true })).toHaveTextContent("Downloaded");
+  });
+
+  it("keeps the saved statuses untouched while a date window is set", () => {
+    render(<SubscriptionDownloadsTab />);
+    toggleStatus("Not Downloaded"); // saved: both ticked
+    fireEvent.change(pickerInput("From"), { target: { value: "12/01/2025" } });
+    expect(screen.getByRole("option", { name: "Downloaded", hidden: true })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("option", { name: "Not Downloaded", hidden: true })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Clear dates", hidden: true }));
+    // Both are still ticked once the window is gone: no downloaded filter.
+    expect(postApiData).toHaveBeenLastCalledWith(
+      { filters: { searchQuery: "" }, pagination: { limit: 20, offset: 0 } },
+      URL,
+    );
   });
 
   it("refuses a date typed after today", () => {

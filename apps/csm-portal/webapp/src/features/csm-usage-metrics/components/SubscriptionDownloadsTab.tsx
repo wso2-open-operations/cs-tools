@@ -153,14 +153,17 @@ export function SubscriptionDownloadsTab(): JSX.Element {
                 .join(", ")
             }
             onChange={(event) => {
+              // A date window overrides the choice; keep the saved one untouched meanwhile.
+              if (windowed) return;
               const next = event.target.value;
               setStatuses((typeof next === "string" ? next.split(",") : next) as DownloadStatus[]);
               setPage(0);
             }}
           >
             {STATUS_OPTIONS.map((o) => (
-              // "Not Downloaded" has no date, so it cannot sit inside a date window.
-              <MenuItem key={o.value} value={o.value} disabled={windowed && o.value === "notDownloaded"}>
+              // A date window fixes the status to Downloaded (only those have a date), so
+              // neither option can change until the dates are cleared.
+              <MenuItem key={o.value} value={o.value} disabled={windowed}>
                 <Checkbox size="small" checked={effectiveStatuses.includes(o.value)} />
                 <ListItemText primary={o.label} />
               </MenuItem>

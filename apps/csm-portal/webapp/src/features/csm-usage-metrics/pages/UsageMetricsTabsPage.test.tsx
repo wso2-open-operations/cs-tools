@@ -57,6 +57,23 @@ describe("UsageMetricsTabsPage", () => {
     expect(screen.getByText("downloads tab")).toBeInTheDocument();
   });
 
+  it("puts the tooltips on the focusable tabs themselves", () => {
+    render(
+      <MemoryRouter initialEntries={["/usage-metrics"]}>
+        <UsageMetricsTabsPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute(
+      "title",
+      "Projects that have submitted usage metrics.",
+    );
+    expect(screen.getByRole("tab", { name: "License Download Summary" })).toHaveAttribute(
+      "title",
+      "Shows each project and whether its license file has been downloaded.",
+    );
+    expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
+  });
+
   describe("Back", () => {
     it("is absent when the page was opened directly", () => {
       render(
