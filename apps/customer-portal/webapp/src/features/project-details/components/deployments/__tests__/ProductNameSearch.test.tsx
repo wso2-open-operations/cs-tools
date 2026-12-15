@@ -82,7 +82,7 @@ function renderModal() {
 const productInput = () => screen.getByRole("combobox", { name: /Product Name/ });
 /** Focus first, as a user does: an unfocused Autocomplete re-syncs its text on every render. */
 const openProducts = () => {
-  fireEvent.focus(productInput());
+  productInput().focus();
   fireEvent.mouseDown(productInput());
 };
 const optionNames = () =>
@@ -138,6 +138,40 @@ describe("Product Name search", () => {
     await waitFor(() =>
       expect(optionNames()).toEqual(["WSO2 Identity Server"]),
     );
+  });
+
+  it("keeps the input enabled, focused and open while a search is in flight", async () => {
+    // Real-browser regression: a new term has no cached page, so react-query
+    // reports isLoading with no data. The field used to be disabled then,
+    // which blurred it, closed the popup and wiped the typed text.
+    vi.mocked(useGetProducts).mockImplementation((params) =>
+      params?.searchQuery
+        ? ({
+            data: undefined,
+            isLoading: true,
+            isFetching: true,
+            isError: false,
+          } as unknown as ReturnType<typeof useGetProducts>)
+        : serve(params),
+    );
+    renderModal();
+    openProducts();
+    expect(optionNames()).toHaveLength(3);
+
+    fireEvent.change(productInput(), { target: { value: "gat" } });
+    await waitFor(() => expect(searchCalls()).toContain("gat"), {
+      timeout: 2000,
+    });
+    // Let any blur or reset caused by the in-flight state surface.
+    await new Promise((r) => setTimeout(r, 100));
+
+    const input = productInput() as HTMLInputElement;
+    expect(input).not.toBeDisabled();
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("gat");
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    // The previous rows stay until the new page arrives.
+    expect(optionNames()).toHaveLength(3);
   });
 
   it("restores the full list when the search is cleared", async () => {

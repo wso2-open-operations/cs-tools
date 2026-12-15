@@ -119,7 +119,9 @@ export function ProductFormFields({
           id="product-name"
           options={products}
           value={selectedProduct}
-          disabled={isSubmitting || isLoadingProducts}
+          // Never disabled while a search is in flight: a disabled input loses
+          // focus, which closes the popup and wipes what the user typed.
+          disabled={isSubmitting}
           getOptionLabel={productLabel}
           isOptionEqualToValue={(option, val) => option.id === val.id}
           // The server does the matching (the list is paginated), so the

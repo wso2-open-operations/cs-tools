@@ -146,18 +146,20 @@ export function useProductForm(
     accumulatedVersionsLengthRef.current = versions.length;
   }, [versions]);
 
-  // A new term starts a new list: offset, rows and cached total all reset in
-  // one batch, so the request key is never (new term, old offset). The query
-  // key carries the term, so a slower response for an older term belongs to a
-  // different cache entry and never reaches `productsPage`.
+  // A new term starts a new list: offset and cached total reset in one batch,
+  // so the request key is never (new term, old offset). The query key carries
+  // the term, so a slower response for an older term belongs to a different
+  // cache entry and never reaches `productsPage`.
   const applyProductSearchQuery = useCallback((next: string) => {
     if (productSearchQueryRef.current === next) return;
     productSearchQueryRef.current = next;
     setProductSearchQuery(next);
     setProductOffset(0);
-    setProducts([]);
     setCachedProductsTotalRecords(null);
     setProductsLoadMorePending(false);
+    // `products` is deliberately kept: the previous rows stay on screen until
+    // the first page for the new term replaces them (offset 0 replaces, it
+    // never merges), so the list does not blank out while typing.
   }, []);
 
   // Only clears form values and version state (versions genuinely depend on
