@@ -53,3 +53,17 @@ export function parseDrilldown(
     days: validDays(p.get("days")),
   };
 }
+
+/** The page a link names (1-based in the address, 0-based here); anything else is the first. */
+export function parsePage(p: URLSearchParams): number {
+  const n = Number(p.get("page"));
+  return Number.isInteger(n) && n > 1 ? n - 1 : 0;
+}
+
+/** The address with its page set, the first page leaving no `page` at all. */
+export function withPage(p: URLSearchParams, page: number): URLSearchParams {
+  const next = new URLSearchParams(p);
+  if (page > 0) next.set("page", String(page + 1));
+  else next.delete("page");
+  return next;
+}

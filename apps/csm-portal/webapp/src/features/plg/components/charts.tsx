@@ -178,6 +178,21 @@ export function MultiLineChart({
           onMouseLeave: () => {
             hovered.current = null;
           },
+          // The hover dot is drawn apart from the curve and takes no handler from
+          // it, so a click on the dot names its own line. The click then reaches
+          // the chart's handler, which reads this.
+          activeDot: {
+            r: 5,
+            onMouseEnter: () => {
+              hovered.current = i === 0 ? null : s.label;
+            },
+            onMouseLeave: () => {
+              hovered.current = null;
+            },
+            onClick: () => {
+              hovered.current = i === 0 ? null : s.label;
+            },
+          },
         }))}
         // Off for the same reason as the ring below: Recharts draws an
         // animating line by growing its stroke-dasharray from zero, so an

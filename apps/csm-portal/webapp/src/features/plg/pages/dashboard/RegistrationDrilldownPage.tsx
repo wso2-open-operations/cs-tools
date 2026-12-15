@@ -9,6 +9,13 @@ import { DrilldownTable } from "@features/plg/components/DrilldownTable";
 import { RANGE_OPTIONS } from "@features/plg/components/period";
 import { parseDrilldown } from "@features/plg/utils/drilldownRoute";
 
+/** The address without its page, so turning a page does not remount the table. */
+function segmentKey(p: URLSearchParams): string {
+  const q = new URLSearchParams(p);
+  q.delete("page");
+  return q.toString();
+}
+
 /**
  * The registrations behind one clicked Overview chart segment.
  *
@@ -42,8 +49,8 @@ export default function RegistrationDrilldownPage(): JSX.Element {
       {drilldown ? (
         <>
           <PageHeader title={drilldown.title} subtitle={period ? `Registrations counted in the chart · ${period}` : undefined} />
-          {/* A new segment starts again on its first page. */}
-          <DrilldownTable key={params.toString()} query={drilldown.query} days={drilldown.days} />
+          {/* A new segment starts again on its first page; a page turn keeps the table. */}
+          <DrilldownTable key={segmentKey(params)} query={drilldown.query} days={drilldown.days} />
         </>
       ) : (
         <Alert severity="warning">This link does not name a chart segment. Go back and click one.</Alert>

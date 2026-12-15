@@ -16,7 +16,7 @@ export default function LeadershipDashboardPage(): JSX.Element {
   const [params] = useSearchParams();
   const [days, setDays] = useState(() => validDays(params.get("days")));
   const from = isoDaysAgo(days);
-  const { data, error } = useDashboard(from);
+  const { data, error, isPlaceholderData } = useDashboard(from);
   // The charts are counts for every internal role; the rows behind them are the
   // worklist's, so only someone who may use PLG can open them.
   const { canUsePlg } = usePortalAccess();
@@ -35,7 +35,9 @@ export default function LeadershipDashboardPage(): JSX.Element {
         actions={<PeriodSelect value={days} onChange={setDays} />}
       />
 
-      <DashboardCharts data={data} drilldown={canUsePlg ? { days } : undefined} />
+      {/* While the previous period's counts are still on screen (placeholder data), a click would
+          open the new period's rows against the old period's numbers, so it is off until they arrive. */}
+      <DashboardCharts data={data} drilldown={canUsePlg && !isPlaceholderData ? { days } : undefined} />
     </Box>
   );
 }
