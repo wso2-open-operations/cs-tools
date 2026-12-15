@@ -557,10 +557,11 @@ func (h *Handlers) Dashboard(w http.ResponseWriter, r *http.Request) {
 
 // DashboardDrilldown serves POST /analytics/dashboard/registrations: the
 // registrations behind one clickable chart segment. Unlike the dashboard it
-// returns names and emails, so it is PermUsePlg, not PermViewPlgOverview.
+// returns rows (company ids, never a name or email), so it is PermUsePlg, not
+// PermViewPlgOverview.
 func (h *Handlers) DashboardDrilldown(w http.ResponseWriter, r *http.Request) {
 	var req domain.DashboardDrilldownRequest
-	if !decodeOptionalRequest(w, r, &req) {
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	res, err := h.analytics.DashboardDrilldown(r.Context(), req)

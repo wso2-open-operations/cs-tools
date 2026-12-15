@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/domain"
@@ -512,12 +514,49 @@ func NewAnalyticsService(repo repository.AnalyticsRepository) AnalyticsService {
 	return &analyticsService{repo: repo}
 }
 
+// drilldownDimensions are the chart segments entity-service can list.
+var drilldownDimensions = map[string]bool{
+	"region": true, "entryProduct": true, "utmSource": true, "emailClassification": true,
+	"qualification": true, "qualifiedByUtm": true, "registrationTrend": true,
+}
+
+var drilldownOutcomes = map[string]bool{"ELIGIBLE": true, "MONITOR": true, "EXCLUDED": true, "NOT_ASSESSED": true}
+
+// maxDrilldownLabelRunes is the longest label or series the sign-up feed can
+// store (it caps a UTM source and a region at 255 characters).
+const maxDrilldownLabelRunes = 255
+
 // DashboardDrilldown lists the registrations behind one clickable chart
-// segment. Entity-service owns the segment rules; this only bounds the page and
-// refuses an inverted range early.
+// segment. Entity-service owns the segment matching (which needs the data);
+// this refuses a malformed selector, an unknown combination or a bad date
+// before anything is forwarded, and bounds the page.
 func (s *analyticsService) DashboardDrilldown(ctx context.Context, req domain.DashboardDrilldownRequest) (*domain.DashboardDrilldownResponse, error) {
-	if strings.TrimSpace(req.Dimension) == "" || strings.TrimSpace(req.Label) == "" {
-		return nil, apierror.Validation("dimension and label are required")
+	if !drilldownDimensions[req.Dimension] {
+		return nil, apierror.Validation("dimension is not a clickable chart")
+	}
+	// The label is matched as the chart printed it, so it is checked for being
+	// blank but forwarded untouched.
+	if strings.TrimSpace(req.Label) == "" || utf8.RuneCountInString(req.Label) > maxDrilldownLabelRunes {
+		return nil, apierror.Validation("label is required and at most 255 characters")
+	}
+	if req.Outcome != "" && (req.Dimension != "qualifiedByUtm" || !drilldownOutcomes[req.Outcome]) {
+		return nil, apierror.Validation("outcome applies only to qualifiedByUtm: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED")
+	}
+	if req.Series != "" && (req.Dimension != "registrationTrend" || utf8.RuneCountInString(req.Series) > maxDrilldownLabelRunes) {
+		return nil, apierror.Validation("series applies only to registrationTrend, at most 255 characters")
+	}
+	if req.Dimension == "registrationTrend" {
+		if _, err := time.Parse("2006-01-02", req.Label); err != nil {
+			return nil, apierror.Validation("label must be a YYYY-MM-DD day for registrationTrend")
+		}
+	}
+	for field, v := range map[string]string{"from": req.From, "to": req.To} {
+		if v == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", v); err != nil {
+			return nil, apierror.Validation(field + " must be YYYY-MM-DD")
+		}
 	}
 	if req.From != "" && req.To != "" && req.To < req.From {
 		return nil, apierror.Validation("to must not be earlier than from")
