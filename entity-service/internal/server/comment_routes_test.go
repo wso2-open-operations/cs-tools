@@ -61,7 +61,7 @@ func TestCommentByIDRoutesAreInternalOnly(t *testing.T) {
 // TestCommentCreateAndSearchStayOpenToAnyValidatedCaller is
 // TestCommentByIDRoutesAreInternalOnly's negative complement: POST /comments
 // and POST /comments/search must NOT be behind internalOnly, since
-// customer-portal-backend-v2 calls both so customers can post and read
+// customer-portal-backend calls both so customers can post and read
 // comments on their own cases. A request with no token still reaches
 // auth.Middleware's own 401 (every route requires a validated token), but
 // NOT internalOnly's distinct "authorized internal client credential"

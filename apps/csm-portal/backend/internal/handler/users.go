@@ -1226,6 +1226,18 @@ func (h *UsersHandler) ListSavedFilterViews(w http.ResponseWriter, r *http.Reque
 
 	result, err := h.entity.ListSavedFilterViews(r.Context(), listKey)
 	if err != nil {
+		// The only 404 this upstream route can return is "no user found with
+		// that email": an unknown listKey is a 400, and the path itself always
+		// exists. A caller with no user row has, by definition, saved no views,
+		// so answer with the empty list the webapp already renders instead of
+		// an error. Logged at WARN so it stays observable without reading as a
+		// failure.
+		var apiErr *apierror.Error
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			slog.WarnContext(r.Context(), "entity ListSavedFilterViews: caller has no user row, returning empty list", "userID", user.UserID)
+			writeJSON(w, http.StatusOK, []byte(`{"views":[]}`))
+			return
+		}
 		slog.ErrorContext(r.Context(), "entity ListSavedFilterViews failed", "userID", user.UserID, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to list saved filter views.")
 		return
