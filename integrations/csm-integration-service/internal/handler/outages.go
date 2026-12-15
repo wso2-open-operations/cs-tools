@@ -17,10 +17,8 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -39,14 +37,10 @@ type entityOutageClient interface {
 	SearchOutageCommunications(ctx context.Context, id string, body []byte) ([]byte, error)
 }
 
-// OutageHandler serves outage reads for consumers that show them to tenants (a
-// status dashboard). Unlike the other handlers here it does not pass
-// entity-service's body through: it returns an allow-listed view, so that
-// internal fields (who created or changed an outage, the linked incident's
-// subject, notification flags, internal communications) never leave this
-// service. Everything in the view comes from fields entity-service already
-// returns. See AccountHandler's doc comment: there is no end-user identity
-// checked here — Choreo's API Manager gateway is the trust boundary.
+// OutageHandler serves outage reads that tenants can see (a status dashboard).
+// Unlike the other handlers it does not pass entity-service's body through. It
+// returns an allow-listed view, so internal fields never leave this service.
+// As elsewhere here, the Choreo gateway is the trust boundary.
 type OutageHandler struct {
 	entity entityOutageClient
 }
@@ -112,9 +106,9 @@ type upstreamOutage struct {
 }
 
 func (u upstreamOutage) view() outageView {
-	affected := make([]outageRef, 0, len(u.AffectedConfigurationItems))
-	for _, a := range u.AffectedConfigurationItems {
-		affected = append(affected, outageRef{ID: a.ID, Name: a.Name})
+	affected := u.AffectedConfigurationItems
+	if affected == nil {
+		affected = []outageRef{} // encode as [] rather than null
 	}
 	v := outageView{
 		ID: u.ID, Number: u.Number, Type: u.Type, Impact: u.Impact, Status: u.Status,
@@ -130,28 +124,12 @@ func (u upstreamOutage) view() outageView {
 	return v
 }
 
-// SearchOutages handles POST /outages/search. The request body is forwarded
-// as-is (`{}` when empty), so filters, sorting and paging are entity-service's;
-// entity-service applies a six-month begin lookback when no beginFrom is given
-// and reports it. Only the response is reshaped, to outageView.
+// SearchOutages handles POST /outages/search. The request is forwarded as-is, so
+// filters, sorting, paging and the six-month default lookback are
+// entity-service's. Only the response is reshaped.
 func (h *OutageHandler) SearchOutages(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		if _, ok := err.(*http.MaxBytesError); ok {
-			writeError(w, http.StatusRequestEntityTooLarge, ErrMsgTooLarge)
-			return
-		}
-		writeError(w, http.StatusBadRequest, errMsgReadBody)
-		return
-	}
-
-	// Entity-service's outage search decodes its body strictly, so an empty one
-	// is a 400 there even though its spec calls the body optional. Send `{}`.
-	if len(bytes.TrimSpace(body)) == 0 {
-		body = []byte("{}")
-	} else if !json.Valid(body) {
-		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+	body, ok := readSearchBody(w, r)
+	if !ok {
 		return
 	}
 
@@ -227,10 +205,9 @@ func (h *OutageHandler) GetOutage(w http.ResponseWriter, r *http.Request) {
 	writeView(w, views[0])
 }
 
-// attachPublicMessages sets PublicMessage on each public outage to its newest
-// external communication. A non-public outage is skipped on purpose: its
-// communications are not customer-facing, and it saves a call. Any failure fails
-// the whole read, since a missing message would show tenants an empty update.
+// attachPublicMessages sets PublicMessage on each public outage. Non-public
+// outages are skipped. If any lookup fails the whole read fails, so tenants
+// never see a public outage with its message missing.
 func (h *OutageHandler) attachPublicMessages(ctx context.Context, views []outageView) error {
 	var (
 		wg       sync.WaitGroup
@@ -248,9 +225,9 @@ func (h *OutageHandler) attachPublicMessages(ctx context.Context, views []outage
 			defer wg.Done()
 			defer func() { <-slots }()
 			msg, err := h.latestExternalMessage(ctx, v.ID)
-			mu.Lock()
-			defer mu.Unlock()
 			if err != nil {
+				mu.Lock()
+				defer mu.Unlock()
 				if firstErr == nil {
 					firstErr = err
 				}
@@ -263,8 +240,8 @@ func (h *OutageHandler) attachPublicMessages(ctx context.Context, views []outage
 	return firstErr
 }
 
-// latestExternalMessage returns the newest external communication of an outage,
-// or nil when it has none. Entity-service lists them newest first.
+// latestExternalMessage returns the newest external communication, or nil if
+// there is none. Entity-service lists them newest first.
 func (h *OutageHandler) latestExternalMessage(ctx context.Context, outageID string) (*outagePublicMessage, error) {
 	raw, err := h.entity.SearchOutageCommunications(ctx, outageID,
 		[]byte(`{"channels":["external"],"pagination":{"limit":1}}`))
