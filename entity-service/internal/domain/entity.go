@@ -2515,10 +2515,14 @@ type Product struct {
 // SearchQuery is matched case-insensitively against name. Class optionally
 // restricts results to a single product class; the set of accepted values
 // and the default applied when it is empty are set by the product service.
+// Classes optionally restricts results to any of several product classes; it
+// is applied in the query before pagination, so Total counts the filtered
+// set. When both Class and Classes are set a product must satisfy both.
 type SearchProductsRequest struct {
 	Pagination  Pagination `json:"pagination"`
 	SearchQuery string     `json:"searchQuery"`
 	Class       string     `json:"class"`
+	Classes     []string   `json:"classes,omitempty"`
 }
 
 // SearchProductsResponse is the paginated result of a product search.
