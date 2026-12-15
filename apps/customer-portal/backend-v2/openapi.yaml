@@ -1983,10 +1983,10 @@ paths:
       summary: List products.
       description: >
         Kept for compatibility; new callers should use POST /products/search.
-        Fetches the whole catalogue, keeps only customer-visible products
-        (class software, service or product_model; internal applications and
-        any other class are never returned, with or without class), applies
-        the optional class filter, and only then applies offset and limit.
+        Returns only customer-visible products (class software, service or
+        product_model; internal applications and any other class are never
+        returned, with or without class), narrowed by the optional class
+        filter, and the filter applies before offset and limit.
         A page is therefore full whenever more matching products exist, and
         totalRecords and hasMore describe the filtered set. product_model
         matches every customer-visible product. An unrecognized class returns
@@ -2047,9 +2047,9 @@ paths:
       summary: Search products.
       description: >
         Searches the product catalogue visible to customers. The server
-        removes every product whose class is not software, service or
-        product_model (internal applications in particular) from the complete
-        result before paginating, whatever the body contains. class is an
+        returns only products whose class is software, service or
+        product_model (internal applications in particular), filtered before
+        paginating, whatever the body contains. class is an
         optional hint that can only narrow that set; omitting it, an empty
         value and product_model all return the same customer-visible set.
         Any other class value, internal_app included, is rejected with 400.
