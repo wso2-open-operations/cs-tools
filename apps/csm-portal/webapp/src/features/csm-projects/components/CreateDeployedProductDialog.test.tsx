@@ -113,9 +113,18 @@ describe("CreateDeployedProductDialog", () => {
     expect(offered()).toEqual(["Identity Server", "Sample Cloud Service", "Billing App"]);
   });
 
-  it("does not offer an internal app already deployed in this deployment", () => {
+  it("lists an internal app already deployed in this deployment last, disabled", () => {
     renderDialog("Internal App Support", { takenProductIds: ["p-int"] });
     fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
-    expect(screen.queryByRole("listbox") && within(screen.getByRole("listbox")).queryByText("Billing App")).toBeFalsy();
+    const option = within(screen.getByRole("listbox")).getByRole("option", { name: "Billing App" });
+    expect(option).toHaveAttribute("aria-disabled", "true");
+    expect(option.parentElement).toBe(screen.getByRole("listbox"));
+  });
+
+  it("does not select a taken product when it is clicked", () => {
+    renderDialog("Internal App Support", { takenProductIds: ["p-int"] });
+    fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Billing App"));
+    expect(screen.getByRole("button", { name: "Add product" })).toBeDisabled();
   });
 });

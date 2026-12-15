@@ -581,6 +581,9 @@ func (h *ContactHandler) ResendProjectContactInvitation(w http.ResponseWriter, r
 //     (dto.AccountAdminRoles, from GET /users/me), which the migration
 //     carries into user_role and the Salesforce ingest keeps derived from
 //     there, or the project's own ADMIN role on the caller's membership.
+//     On an Internal App Support project the account admin role does not
+//     count (it is account-wide, so it would make the holder an admin of a
+//     project they do not administer): only the project's own ADMIN does.
 //   - The caller has an active membership on this project. user_role has no
 //     account or project column, so without this an admin of one customer
 //     could manage the contacts of any project whose id they know.
@@ -595,6 +598,17 @@ func (h *ContactHandler) requireProjectAdmin(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	accountAdmin := hasAccountAdminRole(me.Roles)
+	if accountAdmin {
+		project, err := h.entity.GetProject(r.Context(), projectID)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
+			mapUpstreamError(w, err, "Failed to retrieve project details.")
+			return false
+		}
+		if isInternalAppSupportType(project.SubscriptionType) {
+			accountAdmin = false
+		}
+	}
 
 	contacts, err := h.memberships.ListProjectContacts(r.Context(), projectID)
 	if err != nil {
@@ -613,6 +627,12 @@ func (h *ContactHandler) requireProjectAdmin(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	return true
+}
+
+// isInternalAppSupportType reports whether the entity-service subscription type
+// is Internal App Support (stored lowercase with underscores).
+func isInternalAppSupportType(subscriptionType string) bool {
+	return strings.EqualFold(strings.TrimSpace(subscriptionType), "internal_app_support")
 }
 
 // hasAccountAdminRole reports whether roles include one of dto.AccountAdminRoles.
