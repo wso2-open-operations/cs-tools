@@ -161,8 +161,8 @@ var customerVisibleProductClasses = map[string]bool{
 	"service":       true,
 }
 
-// IsCustomerVisibleProductClass reports whether a product with this class
-// may be shown to a customer. A nil class is not visible.
+// IsCustomerVisibleProductClass reports whether a product with this class may
+// be shown to a customer. A nil class is not visible.
 func IsCustomerVisibleProductClass(class *string) bool {
 	return class != nil && customerVisibleProductClasses[normalizeProductClass(*class)]
 }
@@ -176,48 +176,18 @@ func ValidateRequestedProductClass(want string) bool {
 	return n == "" || customerVisibleProductClasses[n]
 }
 
-// FilterCustomerVisibleProducts keeps only customer-visible products and, when
-// want is non-empty, only those matching the requested class (same matching
-// rule as FilterProductsByClass, so "product_model" covers every Postgres
-// class). The visibility check always applies; want only narrows it. Callers
-// must run this on the complete upstream result, before pagination.
-func FilterCustomerVisibleProducts(items []ProductSummary, want string) []ProductSummary {
-	normalizedWant := normalizeProductClass(want)
-	out := make([]ProductSummary, 0, len(items))
-	for _, p := range items {
-		if !IsCustomerVisibleProductClass(p.Class) {
-			continue
-		}
-		if normalizedWant != "" && !productClassMatches(p.Class, normalizedWant) {
-			continue
-		}
-		out = append(out, p)
+// CustomerProductClasses maps a client class hint to the entity-service
+// classes to request. An empty hint or "product_model" is every
+// customer-visible class; "software" or "service" narrows to that one; any
+// other value yields nil (nothing visible matches).
+func CustomerProductClasses(want string) []string {
+	switch n := normalizeProductClass(want); n {
+	case "", "product_model":
+		return []string{"software", "service"}
+	case "software", "service":
+		return []string{n}
 	}
-	return out
-}
-
-// PageProducts slices a complete, already-filtered list into one page and
-// builds the response envelope: TotalRecords and HasMore describe the filtered
-// list, not the upstream catalogue.
-func PageProducts(items []ProductSummary, offset, limit int) SearchProductsResponse {
-	total := len(items)
-	start := offset
-	if start > total {
-		start = total
-	}
-	end := start + limit
-	if end > total || end < start {
-		end = total
-	}
-	page := make([]ProductSummary, end-start)
-	copy(page, items[start:end])
-	return SearchProductsResponse{
-		Products:     page,
-		TotalRecords: total,
-		Limit:        limit,
-		Offset:       offset,
-		HasMore:      end < total,
-	}
+	return nil
 }
 
 // SearchProductsRequestBody is the portal's request for POST /products/search.

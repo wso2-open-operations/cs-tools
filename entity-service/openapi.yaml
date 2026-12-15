@@ -27216,6 +27216,17 @@ components:
             (one row per distinct product); "software_model" or
             "service_model" can be requested explicitly to get version-level
             rows instead.
+        classes:
+          type: array
+          items:
+            type: string
+            enum: [software, service, internal_app]
+          description: >
+            Optional filter restricting results to any of the listed product
+            classes. Applied before pagination, so total and hasMore describe
+            the filtered set. Omitted or empty means no restriction. An
+            unrecognized value is a 400. When class is also set, a product
+            must match both.
 
     Product:
       type: object

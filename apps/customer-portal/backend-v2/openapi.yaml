@@ -1983,13 +1983,13 @@ paths:
       summary: List products.
       description: >
         Kept for compatibility; new callers should use POST /products/search.
-        Fetches the whole catalogue, keeps only customer-visible products
-        (class software, service or product_model; internal applications and
-        any other class are never returned, with or without class), applies
-        the optional class filter, and only then applies offset and limit.
-        A page is therefore full whenever more matching products exist, and
-        totalRecords and hasMore describe the filtered set. product_model
-        matches every customer-visible product. An unrecognized class returns
+        Returns only software and service products. Internal applications
+        and any other class are never returned, with or without class.
+        product_model is a request hint, not a returned class: it selects
+        both software and service, as does omitting class. The optional
+        class filter narrows that set, and the filter applies before offset
+        and limit. A page is therefore full whenever more matching products
+        exist, and totalRecords and hasMore describe the filtered set. An unrecognized class returns
         an empty page. limit is capped at 100.
       operationId: getProducts
       parameters:
@@ -2047,11 +2047,12 @@ paths:
       summary: Search products.
       description: >
         Searches the product catalogue visible to customers. The server
-        removes every product whose class is not software, service or
-        product_model (internal applications in particular) from the complete
-        result before paginating, whatever the body contains. class is an
-        optional hint that can only narrow that set; omitting it, an empty
-        value and product_model all return the same customer-visible set.
+        returns only software and service products, filtered before
+        paginating, whatever the body contains. Internal applications and
+        any other class are never returned. class is an optional hint that
+        can only narrow that set: product_model is a request hint, not a
+        returned class, and omitting class, an empty value and product_model
+        all select both software and service.
         Any other class value, internal_app included, is rejected with 400.
         totalRecords and hasMore describe the filtered set. Unknown body
         fields are rejected with 400.

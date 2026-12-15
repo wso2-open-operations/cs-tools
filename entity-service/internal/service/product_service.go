@@ -59,6 +59,11 @@ func (s *productService) SearchProducts(ctx context.Context, req domain.SearchPr
 	if req.Class != "" && !validProductClass[domain.ProductClass(req.Class)] {
 		return domain.SearchProductsResponse{}, &apierror.ValidationError{Msg: "invalid class"}
 	}
+	for _, c := range req.Classes {
+		if !validProductClass[domain.ProductClass(c)] {
+			return domain.SearchProductsResponse{}, &apierror.ValidationError{Msg: "invalid class"}
+		}
+	}
 
 	products, total, err := s.repo.SearchProducts(ctx, req)
 	if err != nil {
