@@ -224,7 +224,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
             <TableCell>Project name</TableCell>
             <TableCell>Key</TableCell>
             <TableCell>Download State</TableCell>
-            <TableCell>Downloaded Date Time (UTC)</TableCell>
+            <TableCell>Downloaded Date & Time (UTC)</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
