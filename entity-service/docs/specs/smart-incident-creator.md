@@ -19,7 +19,9 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   two windows before the last assignment instead, at most an hour further back: alerts received in a longer stop are
   never windowed (their default incidents still cover them). A firing alert joins the open window covering its
   time or opens one of `ALERT_SMART_GROUP_WINDOW`; a resolving alert joins only a window that already holds its alert
-  type; an alert with no service or environment is never grouped. A window that opens right after the last one of
+  type; an alert with no service or environment is never grouped, nor is one with a source's default service
+  ("Managed Services" / "managed_services", which a transform fills in when the label is missing, so every unlabelled
+  alert shares it, whoever sent it; `model.IsDefaultService`). A window that opens right after the last one of
   its deployment points to it, and its incident's note names the earlier smart incidents.
 - **Alert type = fingerprint** (the processor's identity). A type's last alert decides whether it is still firing.
 - **Closing** (30s after `closes_on`, claimed with a 5 min lease, so two replicas never close one window):

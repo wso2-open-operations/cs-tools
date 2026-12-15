@@ -199,7 +199,9 @@ func (w *SmartIncidentCreator) purgeIfDue(ctx context.Context) {
 // smartGroupKey is the deployment key: service and environment, trimmed and lower case. Empty when either is blank.
 func smartGroupKey(service, environment string) string {
 	s, e := strings.ToLower(strings.TrimSpace(service)), strings.ToLower(strings.TrimSpace(environment))
-	if s == "" || e == "" {
+	// A source's default service ("Managed Services") stands for no service: every unlabelled alert has it, whoever
+	// sent it, so grouping on it would put unrelated deployments in one window.
+	if s == "" || e == "" || model.IsDefaultService(s) {
 		return ""
 	}
 	return s + "|" + e
@@ -221,7 +223,8 @@ func smartIsResolving(severity string) bool {
 //   - a firing alert joins the window of its service and environment that covers its time, else opens one there;
 //   - a resolving alert joins only such a window that already holds its alert type (it matters only for the
 //     auto-resolve rule); otherwise it is left alone;
-//   - an alert with no service or environment is never grouped (its default incident covers it).
+//   - an alert with no service or environment, or with a source's default service (model.IsDefaultService), is never
+//     grouped (its default incident covers it).
 func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 	since := w.now().Add(-2*w.cfg.Window - smartIncidentGrace)
 	floor := since.Add(-smartIncidentMaxLookback)
