@@ -83,6 +83,7 @@ func TestSearchProjects_ConsumptionFiltersNeedAnInternalCaller(t *testing.T) {
 		"usagePublished":     {UsagePublished: ptrBool(false)},
 		"usage window":       {UsagePublishedFrom: "2026-09-21"},
 		"usageSource":        {UsageSource: domain.UsageSourceFileUpload},
+		"sort by download":   {SortBy: "licenseDownloadedOn", SortOrder: "desc"},
 		"alongside a filter": {ClosureStatus: "Open", LicenseDownloaded: ptrBool(true)},
 	}
 	for name, req := range cases {

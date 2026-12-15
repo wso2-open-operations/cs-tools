@@ -348,7 +348,7 @@ func TestPostgresUsageMetricsClient_SearchLicenseDownloads_MapsFiltersAndRows(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"searchQuery":"ac"`, `"licenseDownloaded":true`, `"licenseDownloadedFrom":"2026-12-01"`, `"licenseDownloadedTo":"2026-12-31"`} {
+	for _, want := range []string{`"searchQuery":"ac"`, `"licenseDownloaded":true`, `"licenseDownloadedFrom":"2026-12-01"`, `"licenseDownloadedTo":"2026-12-31"`, `"sortBy":"licenseDownloadedOn"`, `"sortOrder":"desc"`} {
 		if !strings.Contains(string(fake.lastBody), want) {
 			t.Errorf("entity body %s lacks %s", fake.lastBody, want)
 		}

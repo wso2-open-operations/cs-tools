@@ -156,42 +156,49 @@ export function SubscriptionDownloadsTab(): JSX.Element {
             ))}
           </Select>
         </FormControl>
-        <LocalizationProvider dateAdapter={AdapterDateFns}>
-          <DatePicker
-            label="Downloaded from (UTC)"
-            value={fromDate}
-            maxDate={toDate && toDate < today ? toDate : today}
-            onChange={(next) => {
-              if (next === null) {
-                setFrom("");
-                setPage(0);
-                return;
-              }
-              // A typed date past the bound is refused: maxDate only constrains the calendar.
-              if (!(next instanceof Date) || Number.isNaN(next.getTime()) || next > today) return;
-              setFrom(formatDateOnly(next));
-              setPage(0);
-            }}
-            slotProps={{ textField: { size: "small", sx: { width: 200 } } }}
-          />
-          <DatePicker
-            label="Downloaded to (UTC)"
-            value={toDate}
-            minDate={fromDate ?? undefined}
-            maxDate={today}
-            onChange={(next) => {
-              if (next === null) {
-                setTo("");
-                setPage(0);
-                return;
-              }
-              if (!(next instanceof Date) || Number.isNaN(next.getTime()) || next > today) return;
-              setTo(formatDateOnly(next));
-              setPage(0);
-            }}
-            slotProps={{ textField: { size: "small", sx: { width: 200 } } }}
-          />
-        </LocalizationProvider>
+        <Box>
+          <Typography variant="caption" color="text.secondary" sx={{ mb: 0.75, display: "block" }}>
+            Downloaded time (UTC)
+          </Typography>
+          <LocalizationProvider dateAdapter={AdapterDateFns}>
+            <Box sx={{ display: "flex", gap: 2 }}>
+              <DatePicker
+                label="From"
+                value={fromDate}
+                maxDate={toDate && toDate < today ? toDate : today}
+                onChange={(next) => {
+                  if (next === null) {
+                    setFrom("");
+                    setPage(0);
+                    return;
+                  }
+                  // A typed date past the bound is refused: maxDate only constrains the calendar.
+                  if (!(next instanceof Date) || Number.isNaN(next.getTime()) || next > today) return;
+                  setFrom(formatDateOnly(next));
+                  setPage(0);
+                }}
+                slotProps={{ textField: { size: "small", sx: { width: 210 } }, field: { clearable: true } }}
+              />
+              <DatePicker
+                label="To"
+                value={toDate}
+                minDate={fromDate ?? undefined}
+                maxDate={today}
+                onChange={(next) => {
+                  if (next === null) {
+                    setTo("");
+                    setPage(0);
+                    return;
+                  }
+                  if (!(next instanceof Date) || Number.isNaN(next.getTime()) || next > today) return;
+                  setTo(formatDateOnly(next));
+                  setPage(0);
+                }}
+                slotProps={{ textField: { size: "small", sx: { width: 210 } }, field: { clearable: true } }}
+              />
+            </Box>
+          </LocalizationProvider>
+        </Box>
         {(from || to) && (
           <Button
             size="small"
@@ -216,7 +223,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
           <TableRow sx={{ bgcolor: "action.hover" }}>
             <TableCell>Project name</TableCell>
             <TableCell>Key</TableCell>
-            <TableCell>Status</TableCell>
+            <TableCell>Download State</TableCell>
             <TableCell>Downloaded on (UTC)</TableCell>
           </TableRow>
         </TableHead>
@@ -234,7 +241,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
               <TableCell>
                 <Chip
                   size="small"
-                  label={p.downloadedOn ? "Downloaded" : "Not downloaded"}
+                  label={p.downloadedOn ? "Completed" : "Pending"}
                   color={p.downloadedOn ? "success" : "default"}
                   variant={p.downloadedOn ? "filled" : "outlined"}
                 />
