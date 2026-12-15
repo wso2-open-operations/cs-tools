@@ -93,6 +93,21 @@ similar-looking URL). Before implementing anything new, grep
 function that would call it, and check what it actually resolves to — a route only earns
 a place in this backend once both checks pass.
 
+## Product catalogue visibility
+
+`GET /products` and `POST /products/search` share `ProductHandler.listCustomerProducts`: it reads the
+whole catalogue from entity-service, keeps only customer-visible classes (`software`, `service`,
+`product_model`; `internal_app` and anything else never reaches a customer), applies the optional
+`class` hint, and only then paginates, so `totalRecords`/`hasMore` describe the filtered set. The
+client's `class` is a hint that can only narrow the visible set; POST rejects any other value
+(`internal_app` included) with 400, GET returns an empty page for it. Never paginate upstream and
+filter afterwards: that is what left the add-product dropdown with short pages. `POST /products/search`
+was unregistered once as an unscoped route and is registered again with these rules. The unfiltered
+catalogue is cached in-process for 45s per `searchQuery` (max 32 keys, concurrent loads share one
+fetch); the visibility/class filter runs on every request after the cache read, never before it. The
+upstream fetch is bounded to 4 pages of 500 and fails with a 500 rather than truncating. There is no
+rate limiting on these routes.
+
 ## Other upstream services
 
 Not everything comes from entity-service. Two more upstream service clients exist, each following

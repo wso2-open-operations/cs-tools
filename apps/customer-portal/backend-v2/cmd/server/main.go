@@ -349,6 +349,7 @@ func main() {
 	registerBlobAttachmentRoutes(mux, storedAttachmentHandler, handler.NewBlobAttachmentHandler(storedAttachmentHandler, entityClient, attachmentStore))
 
 	mux.HandleFunc("GET /products", productHandler.GetProducts)
+	mux.HandleFunc("POST /products/search", productHandler.SearchProducts)
 	mux.HandleFunc("POST /products/{id}/versions/search", productHandler.SearchProductVersions)
 
 	registerChangeRequestRoutes(mux, roleResolver, changeRequestHandler)

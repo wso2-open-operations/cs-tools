@@ -1982,17 +1982,15 @@ paths:
     get:
       summary: List products.
       description: >
-        class cannot be forwarded to entity-service as a request filter —
-        SearchProductsRequest has no such parameter — so it is instead
-        applied server-side against each returned product's own class
-        field, case-insensitively, after the page is fetched. Because
-        entity-service computes offset/limit/totalRecords before this
-        filter is applied, a page can come back with fewer than limit
-        matching items even when more exist on a later page. On the
-        Postgres data source, class is only ever "software" or "service"
-        (entity-service's own domain.ProductClass enum) — this endpoint is
-        effectively ServiceNow-data-source-only for any other class value
-        such as the frontend's "product_model".
+        Kept for compatibility; new callers should use POST /products/search.
+        Fetches the whole catalogue, keeps only customer-visible products
+        (class software, service or product_model; internal applications and
+        any other class are never returned, with or without class), applies
+        the optional class filter, and only then applies offset and limit.
+        A page is therefore full whenever more matching products exist, and
+        totalRecords and hasMore describe the filtered set. product_model
+        matches every customer-visible product. An unrecognized class returns
+        an empty page. limit is capped at 100.
       operationId: getProducts
       parameters:
         - name: class
@@ -2033,6 +2031,64 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
           description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /products/search:
+    post:
+      summary: Search products.
+      description: >
+        Searches the product catalogue visible to customers. The server
+        removes every product whose class is not software, service or
+        product_model (internal applications in particular) from the complete
+        result before paginating, whatever the body contains. class is an
+        optional hint that can only narrow that set; omitting it, an empty
+        value and product_model all return the same customer-visible set.
+        Any other class value, internal_app included, is rejected with 400.
+        totalRecords and hasMore describe the filtered set. Unknown body
+        fields are rejected with 400.
+      operationId: postProductsSearch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchProductsRequest'
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchProductsResponse'
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: Request body too large
           content:
             application/json:
               schema:
@@ -7817,10 +7873,37 @@ components:
         updatedOn:
           type: string
 
+    SearchProductsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        pagination:
+          type: object
+          additionalProperties: false
+          properties:
+            offset:
+              type: integer
+              minimum: 0
+              default: 0
+            limit:
+              type: integer
+              minimum: 1
+              maximum: 100
+              default: 10
+        searchQuery:
+          type: string
+          maxLength: 200
+        class:
+          type: string
+          description: >
+            Optional narrowing hint: product_model (default), software or
+            service, in any casing. Any other value is rejected.
+
     SearchProductsResponse:
       description: >
         totalRecords (not total) to match the frontend's shared pagination
-        envelope. Used by GET /products.
+        envelope. totalRecords and hasMore describe the filtered,
+        customer-visible set. Used by GET /products and POST /products/search.
       type: object
       properties:
         products:

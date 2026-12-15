@@ -155,3 +155,58 @@ func derefOrNil(s *string) any {
 	}
 	return *s
 }
+
+func TestFilterCustomerVisibleProducts(t *testing.T) {
+	items := []ProductSummary{
+		{ID: "1", Class: strPtr("software")},
+		{ID: "2", Class: strPtr("Service")},
+		{ID: "3", Class: strPtr("internal_app")},
+		{ID: "4", Class: strPtr(" Internal App ")},
+		{ID: "5", Class: nil},
+		{ID: "6", Class: strPtr("Product Model")},
+		{ID: "7", Class: strPtr("mystery")},
+	}
+	ids := func(in []ProductSummary) string {
+		s := ""
+		for _, p := range in {
+			s += p.ID
+		}
+		return s
+	}
+	tests := map[string]struct{ want, ids string }{
+		"":              {"", "126"},
+		"product_model": {"product_model", "126"},
+		"software":      {"software", "1"},
+		"SERVICE":       {"SERVICE", "2"},
+		"internal_app":  {"internal_app", ""},
+		"unknown":       {"unknown", ""},
+	}
+	for name, tc := range tests {
+		if got := ids(FilterCustomerVisibleProducts(items, tc.want)); got != tc.ids {
+			t.Errorf("%q: got %q, want %q", name, got, tc.ids)
+		}
+	}
+}
+
+func TestValidateRequestedProductClass(t *testing.T) {
+	for _, ok := range []string{"", "  ", "product_model", "Product Model", "software", "SERVICE"} {
+		if !ValidateRequestedProductClass(ok) {
+			t.Errorf("%q should be accepted", ok)
+		}
+	}
+	for _, bad := range []string{"internal_app", "INTERNAL APP", "x", "software,service"} {
+		if ValidateRequestedProductClass(bad) {
+			t.Errorf("%q should be rejected", bad)
+		}
+	}
+}
+
+func TestPageProducts_Boundaries(t *testing.T) {
+	items := make([]ProductSummary, 25)
+	if got := PageProducts(items, 20, 10); len(got.Products) != 5 || got.HasMore || got.TotalRecords != 25 {
+		t.Errorf("last page: %+v", got)
+	}
+	if got := PageProducts(nil, 0, 10); got.Products == nil || len(got.Products) != 0 {
+		t.Errorf("empty list must serialize as [], got %#v", got.Products)
+	}
+}
