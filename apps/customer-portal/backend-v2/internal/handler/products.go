@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend-v2/internal/entity"
@@ -38,7 +39,7 @@ const (
 	defaultProductsLimit  = 10
 
 	// maxProductsLimit caps a caller's page size; maxProductsSearchQueryLen
-	// caps the free-text query forwarded upstream.
+	// caps the free-text query forwarded upstream, in characters (not bytes).
 	maxProductsLimit          = 100
 	maxProductsSearchQueryLen = 200
 
@@ -168,7 +169,7 @@ func (h *ProductHandler) SearchProducts(w http.ResponseWriter, r *http.Request) 
 	// Surrounding whitespace is never part of a name match, and would also
 	// split the cache key, so it is dropped before the length cap.
 	req.SearchQuery = strings.TrimSpace(req.SearchQuery)
-	if len(req.SearchQuery) > maxProductsSearchQueryLen {
+	if utf8.RuneCountInString(req.SearchQuery) > maxProductsSearchQueryLen {
 		writeError(w, http.StatusBadRequest, "searchQuery is too long.")
 		return
 	}

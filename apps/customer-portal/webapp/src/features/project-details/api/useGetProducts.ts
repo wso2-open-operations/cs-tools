@@ -19,10 +19,8 @@ import { useAsgardeo } from "@asgardeo/react";
 import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import { useLogger } from "@hooks/useLogger";
 import { ApiQueryKeys } from "@constants/apiConstants";
-import {
-  PRODUCT_CLASS,
-  PRODUCT_SEARCH_QUERY_MAX_LENGTH,
-} from "@features/project-details/constants/productConstants";
+import { PRODUCT_CLASS } from "@features/project-details/constants/productConstants";
+import { normalizeProductSearchQuery } from "@features/project-details/utils/productSearch";
 import type { ProductsResponse } from "@features/project-details/types/products";
 
 /**
@@ -41,9 +39,7 @@ export function useGetProducts(params?: {
   searchQuery?: string;
 }): UseQueryResult<ProductsResponse, Error> {
   const { offset = 0, limit = 10 } = params ?? {};
-  const searchQuery = (params?.searchQuery ?? "")
-    .trim()
-    .slice(0, PRODUCT_SEARCH_QUERY_MAX_LENGTH);
+  const searchQuery = normalizeProductSearchQuery(params?.searchQuery);
   const logger = useLogger();
   const { isSignedIn, isLoading: isAuthLoading } = useAsgardeo();
   const authFetch = useAuthApiClient();

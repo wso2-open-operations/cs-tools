@@ -536,3 +536,21 @@ func TestSearchProducts_SearchQueryIsTrimmedAndNameMatched(t *testing.T) {
 		t.Errorf("blank query total = %d, want 30", got.TotalRecords)
 	}
 }
+
+func TestSearchProducts_SearchQueryCapCountsCharactersNotBytes(t *testing.T) {
+	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(8)})
+	// "é" is 2 bytes: 200 of them are 400 bytes but exactly 200 characters.
+	ok := `{"searchQuery":"` + strings.Repeat("é", maxProductsSearchQueryLen) + `"}`
+	if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", ok, true); rec.Code != http.StatusOK {
+		t.Errorf("200 multibyte characters: status = %d, want 200", rec.Code)
+	}
+	over := `{"searchQuery":"` + strings.Repeat("é", maxProductsSearchQueryLen+1) + `"}`
+	if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", over, true); rec.Code != http.StatusBadRequest {
+		t.Errorf("201 multibyte characters: status = %d, want 400", rec.Code)
+	}
+	// Four-byte characters (outside the BMP) count once each as well.
+	emoji := `{"searchQuery":"` + strings.Repeat("😀", maxProductsSearchQueryLen) + `"}`
+	if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", emoji, true); rec.Code != http.StatusOK {
+		t.Errorf("200 four-byte characters: status = %d, want 200", rec.Code)
+	}
+}

@@ -25,10 +25,8 @@ import {
   type UIEvent,
 } from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
-import {
-  PRODUCT_SEARCH_DEBOUNCE_MS,
-  PRODUCT_SEARCH_QUERY_MAX_LENGTH,
-} from "@features/project-details/constants/productConstants";
+import { PRODUCT_SEARCH_DEBOUNCE_MS } from "@features/project-details/constants/productConstants";
+import { normalizeProductSearchQuery } from "@features/project-details/utils/productSearch";
 import { useGetProducts } from "@features/project-details/api/useGetProducts";
 import { useSearchProductVersions } from "@features/project-details/api/useSearchProductVersions";
 import { usePostDeploymentProduct } from "@features/project-details/api/usePostDeploymentProduct";
@@ -109,7 +107,7 @@ export function useProductForm(
   const [productSearchQuery, setProductSearchQuery] = useState("");
   const productSearchQueryRef = useRef("");
   const debouncedProductSearch = useDebouncedValue(
-    productSearchInput.trim().slice(0, PRODUCT_SEARCH_QUERY_MAX_LENGTH),
+    normalizeProductSearchQuery(productSearchInput),
     PRODUCT_SEARCH_DEBOUNCE_MS,
   );
   // The product the user picked, kept apart from the searched list so it stays
