@@ -13,13 +13,14 @@ project**, whatever their role. Anything that needs engineering work is done in 
 | Customer / partner | their contact projects | customer | not visible |
 | Internal, in a write group (CS engineer, admin) | every project | customer | today's staff privileges; cannot close a case (403) |
 | Internal, not in a write group, owns no account | their contact projects only | customer | not visible |
-| Internal, not in a write group, **owns an account** | every project, **read only** | read only too | read only |
+| Internal, not in a write group, **owns an account** | every project, **read only**; a **customer** on their contact projects | customer on contact projects, read only elsewhere | read only |
 
 An **account owner** is a user named in any of `customer_success_manager_id`, `technical_owner_id`,
 `secondary_technical_owner_id`, `account_manager_id` or `renewal_account_manager_id` of an account that is not
 deleted (read from the data, no setting). The backend sends `x-view-all-read-only: true` for a non-staff internal
-user; entity-service checks ownership and returns `Unrestricted` + `ReadOnly` (every write is a 403, and the
-transaction is read only). The whole session is read only, so they cannot write on their contact projects either.
+user; entity-service checks ownership and returns `Unrestricted` + `ReadOnly` for a read (the transaction is read only).
+A write (`callerIdentityMiddleware`) drops that header and resolves the caller as a customer of their contact projects, so
+they can act on a project they are a contact of and get the customer's refusal anywhere else.
 `x-scope-to-memberships` wins when both headers arrive, so the My projects filter still narrows. `GET /users/me`
 gives `ownsAccounts`, which the backend turns into `isReadOnly: true` and `canViewAllProjects: true`.
 
