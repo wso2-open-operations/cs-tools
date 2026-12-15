@@ -9704,7 +9704,7 @@ signatures with `GET /projects/{key}/secret-key` (`instance_ingestion_*.go`).
   row field is `licenseDownloadedOn` on `POST /projects/search` (`project.consumption_tracking_file_generated_on`,
   selected beside the owner columns): `SearchProjects` sets it on the view only when `scope.Unrestricted`, and it is
   `omitempty`, so a customer's response has no such key at all.
-  `sortBy: "licenseDownloadedOn"` orders by that column (never-downloaded projects last), so the portal's License Download Status list can show the latest download first.
+  `sortBy: "licenseDownloadedOn"` orders by that column (never-downloaded projects last; internal callers only, 403 otherwise, like the filters), so the portal's License Download Status list can show the latest download first.
 - **A retried report is stored once.** `hourly_usage_summary` has no unique key, and counters are
   summed, so `InsertUsageStats` skips a row whose node, count type and `counted_on` are already
   there (under the node lock, so it cannot race). Both sums (the live recompute and

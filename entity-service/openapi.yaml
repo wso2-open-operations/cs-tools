@@ -5562,7 +5562,8 @@ paths:
         "403":
           description: >-
             The caller is not internal and used a license download or usage
-            filter, or grouped by licenseDownloaded or usagePublished.
+            filter, sorted by licenseDownloadedOn, or grouped by
+            licenseDownloaded or usagePublished.
           content:
             application/json:
               schema:
@@ -25810,7 +25811,8 @@ components:
           description: >-
             Sort field. Projects with no value for it are last. Only endDate is
             supported on every data source; the others are Postgres only and a 400
-            elsewhere.
+            elsewhere. licenseDownloadedOn is for internal callers only (403
+            otherwise).
         sortOrder:
           type: string
           enum: [asc, desc]

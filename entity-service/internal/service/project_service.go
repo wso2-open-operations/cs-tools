@@ -63,7 +63,8 @@ func (s *projectService) SearchProjects(ctx context.Context, req domain.SearchPr
 	if err != nil {
 		return domain.SearchProjectsResponse{}, err
 	}
-	if usesProjectConsumptionFilters(req) && !scope.Unrestricted {
+	// Ordering by download time would show a non-internal caller when projects downloaded.
+	if (usesProjectConsumptionFilters(req) || req.SortBy == "licenseDownloadedOn") && !scope.Unrestricted {
 		return domain.SearchProjectsResponse{}, &apierror.ForbiddenError{Msg: errProjectConsumptionInternalOnly}
 	}
 
