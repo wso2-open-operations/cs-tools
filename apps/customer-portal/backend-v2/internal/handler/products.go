@@ -173,6 +173,20 @@ func (h *ProductHandler) writeCustomerProducts(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, errMsg)
 		return
 	}
+	// Deploy-order safety net, not a filter: an entity-service that predates
+	// the classes field ignores it, so refuse the whole page rather than
+	// serve a customer-invisible product.
+	bad := 0
+	for _, p := range res.Products {
+		if !dto.IsCustomerVisibleProductClass(p.Class) {
+			bad++
+		}
+	}
+	if bad > 0 {
+		slog.ErrorContext(r.Context(), "entity SearchProducts returned customer-invisible products; is entity-service older than the classes field?", "count", bad)
+		writeError(w, http.StatusInternalServerError, errMsg)
+		return
+	}
 	writeJSONValue(w, http.StatusOK, dto.MapSearchProducts(res))
 }
 

@@ -351,6 +351,41 @@ func TestProducts_UpstreamRequestCarriesVisibleClasses(t *testing.T) {
 	}
 }
 
+// ignoringClassesEntity behaves like an entity-service that predates the
+// classes field: it returns the unfiltered page.
+type ignoringClassesEntity struct{ fakeProductEntity }
+
+func (f *ignoringClassesEntity) SearchProducts(ctx context.Context, req entity.SearchProductsRequest) (entity.SearchProductsResponse, error) {
+	req.Classes = nil
+	return f.fakeProductEntity.SearchProducts(ctx, req)
+}
+
+func TestProducts_UpstreamIgnoringClassesFailsClosed(t *testing.T) {
+	h := NewProductHandler(&ignoringClassesEntity{fakeProductEntity{catalogue: mixedCatalogue(8)}})
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"GET":  doProducts(t, h.GetProducts, "GET", "/products", "", true),
+		"POST": doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true),
+	} {
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: status = %d, want 500", name, rec.Code)
+		}
+		assertNoInternalApp(t, rec)
+		if b := rec.Body.String(); strings.Contains(b, "Product 0") || strings.Contains(b, `"products"`) {
+			t.Errorf("%s: body carries product data: %s", name, b)
+		}
+	}
+}
+
+func TestProducts_FilteredUpstreamPageStillServed(t *testing.T) {
+	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(8)})
+	if got := decodeProducts(t, doProducts(t, h.GetProducts, "GET", "/products", "", true)); len(got.Products) != 6 {
+		t.Errorf("GET: %d products, want 6", len(got.Products))
+	}
+	if got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true)); len(got.Products) != 6 {
+		t.Errorf("POST: %d products, want 6", len(got.Products))
+	}
+}
+
 func TestGetProducts_UnknownClassIsEmptyPageWithoutUpstreamCall(t *testing.T) {
 	f := &fakeProductEntity{catalogue: mixedCatalogue(8)}
 	rec := doProducts(t, NewProductHandler(f).GetProducts, "GET", "/products?class=nonsense&offset=2&limit=5", "", true)

@@ -102,7 +102,9 @@ and `totalRecords`/`hasMore` describe the filtered set. The class filter runs in
 before pagination; never paginate upstream and filter afterwards, that is what left the add-product
 dropdown with short pages. The client's `class` is a hint that can only narrow the visible set; POST
 rejects any other value (`internal_app` included) with 400, GET returns an empty page for it without
-an upstream call. Deploy entity-service first: an older one ignores `classes`. `POST /products/search`
+an upstream call. Deploy entity-service first: an older one ignores `classes`, so the handler checks
+every returned item against the customer-visible classes and answers 500 (logging only a count) if
+any is not. That check is a deploy-order safety net, not a filter: it never trims or re-pages. `POST /products/search`
 was unregistered once as an unscoped route and is registered again with these rules. There is no
 rate limiting on these routes.
 

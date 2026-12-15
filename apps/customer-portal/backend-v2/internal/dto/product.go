@@ -161,6 +161,12 @@ var customerVisibleProductClasses = map[string]bool{
 	"service":       true,
 }
 
+// IsCustomerVisibleProductClass reports whether a product with this class may
+// be shown to a customer. A nil class is not visible.
+func IsCustomerVisibleProductClass(class *string) bool {
+	return class != nil && customerVisibleProductClasses[normalizeProductClass(*class)]
+}
+
 // ValidateRequestedProductClass checks a client-supplied class hint. It
 // accepts "" (no hint) or any spelling of a customer-visible class and
 // rejects everything else, including "internal_app", so a tampered value can
