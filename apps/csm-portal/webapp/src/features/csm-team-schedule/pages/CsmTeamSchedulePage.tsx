@@ -47,7 +47,6 @@ import MyWeekStrip from "../components/MyWeekStrip";
 import NextRotation from "../components/NextRotation";
 import RecentChanges from "../components/RecentChanges";
 import RosterFreezeBanner from "../components/RosterFreezeBanner";
-import HolidayAvailabilityPanel from "../components/HolidayAvailabilityPanel";
 import UndoToast, { type UndoOffer } from "../components/UndoToast";
 import { UndoIncomplete, applyRevertRuns, awayIsRevertible, rotaRevertRuns } from "../utils/undo";
 import { useEngagementAllocations } from "../api/useEngagementAllocations";
@@ -109,6 +108,7 @@ import { creRowsAtWork } from "../utils/standingDay";
 import { SCHEDULE_THEME_VARS } from "../utils/useScheduleTheme";
 import ScheduleSkeleton, { TabStripSkeleton } from "../components/ScheduleSkeleton";
 import { rotaIsLoading } from "../utils/rotaLoading";
+import { rotaGroupOf, rotaPickerMatters } from "../utils/rotaGroups";
 import "../teamSchedule.css";
 import { teamDisplayName } from "../utils/teamDisplayName";
 import { addKindRefusal, deleteKindRefusal } from "../utils/tagRefusal";
@@ -155,7 +155,7 @@ const TITLE: Record<ViewTab, string> = {
   week: "This Week",
   roster: "Roster",
   paging: "Alert Settings",
-  access: "Rota Access",
+  access: "Rota Settings",
 };
 
 /** The roster's window as days, "14 Sept – 12 Oct 2026": it opens and closes
@@ -614,9 +614,14 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     teams: shownTeams,
     families,
     // The rota picker, over the rotas shown (see picksRota).
-    rotas: picksRota
-      ? familyRotas.filter((r) => shownRotas.includes(r.code)).map((r) => ({ code: r.code, label: r.label }))
-      : [],
+    // SME's rotas are grouped Cloud / Product, and the picker is left off the
+    // Roster and This week, where the rota would change nothing.
+    rotas:
+      picksRota && rotaPickerMatters(family, view)
+        ? familyRotas
+            .filter((r) => shownRotas.includes(r.code))
+            .map((r) => ({ code: r.code, label: r.label, group: rotaGroupOf(family, r.code) }))
+        : [],
     rotaCode: rota,
     onRotaChange: (code: string) => {
       setRotaChoice(code);
@@ -682,7 +687,18 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     );
   const [specialOpen, setSpecialOpen] = useState(false);
   const scopeRotaRow = (catalogue.data?.rotas ?? []).find((r) => r.code === scopeRota);
-  const specialDay = useCallback((iso: string) => specialOn(scopeRotaRow, iso), [scopeRotaRow]);
+  // The rota the Special rotation dialog switches: always the SaaS rota, which
+  // is the one PUT to, whatever else is in scope.
+  const specialRotaRow = (catalogue.data?.rotas ?? []).find((r) => r.code === GENERATED_ROTA);
+  // A special day is a weekend only for the zones of the rota that has the
+  // span, as on the server (team_schedule_shift_works_on): the SRE roster also
+  // holds IaaS's zones, which keep their weekdays.
+  const specialDay = useCallback(
+    (iso: string, zoneCode?: string) =>
+      specialOn(scopeRotaRow, iso) &&
+      (zoneCode === undefined || rotaOfZone.get(zoneCode) === scopeRotaRow?.code),
+    [scopeRotaRow, rotaOfZone],
+  );
   // An SRE or SME rota's "Import rota", on its roster, to a reader who may edit one of its teams; the server checks every entry again.
   const [importOpen, setImportOpen] = useState(false);
   const canImportRota =
@@ -941,16 +957,26 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     const runs = rotaRevertRuns(rows, shifts, userId, from, to, appliedCode);
     if (!runs) return undefined;
     return () =>
-      applyRevertRuns(runs, (r) =>
-        applyRange.mutateAsync({
+      applyRevertRuns(runs, async (r) => {
+        const res = await applyRange.mutateAsync({
           userId,
           teamKey,
           shiftCode: r.code,
           from: r.from,
           to: r.to,
           note: "undone from the roster",
-        }),
-      );
+        });
+        // A day the window is not worked on (a weekday window on a weekend)
+        // is skipped by the server, not written: that day was not put back.
+        // The days before the first skipped one are back; say so.
+        if (res.skipped > 0) {
+          const first = [...res.skippedDates].sort()[0] ?? r.from;
+          throw new UndoIncomplete(
+            first,
+            new Error(`${r.code} could not be put back on ${res.skippedDates.join(", ")}.`),
+          );
+        }
+      });
   };
 
   /** Leave or an allocation marked over days that had none: taking it off
@@ -971,7 +997,13 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     };
   };
 
-  const applyToCell = (shiftCode: string, from: string, to: string, tier?: ScheduleTier): void => {
+  const applyToCell = (
+    shiftCode: string,
+    from: string,
+    to: string,
+    tier?: ScheduleTier,
+    emptyOtherDays?: boolean,
+  ): void => {
     if (!picker) return;
     const label = shifts.get(shiftCode)?.label ?? shiftCode;
     // Americas cover for somebody not on the Americas team is the Brazil
@@ -992,6 +1024,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         to,
         note: "set from the roster",
         ...(tier ? { tier } : {}),
+        ...(emptyOtherDays && shiftCode ? { emptyOtherDays: true } : {}),
       },
       {
         onSuccess: () => recordChange(picker, from, to, tier ? `${tier} · ${label}` : label, revert),
@@ -1071,6 +1104,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         ...(clear.zoneCode ? { zoneCode: clear.zoneCode } : {}),
         from: a.rotaDate,
         to: a.rotaDate,
+        // As the roster's Clear: the server puts the day back to the standing
+        // window where that window is worked, and empties it where it is not
+        // (a special rotation day), instead of skipping the day and leaving
+        // the turn in place.
+        ...(clear.shiftCode ? { emptyOtherDays: true } : {}),
         note: "cleared from the week",
       },
       {
@@ -1250,22 +1288,27 @@ export default function CsmTeamSchedulePage(): JSX.Element {
       );
       return;
     }
-    // A day the standing window is worked on goes back to it; any other day
-    // (a weekend, a special rotation day for a zoned window) is emptied. One
-    // code cannot say both, so a span that needs both is written a run of
-    // days at a time.
+    // A day the standing window is worked on goes back to it, a special
+    // rotation day for a zoned window is emptied, and a plain weekend is left
+    // alone. One code cannot say both, so a span that needs both goes as one
+    // request that empties the special days (emptyOtherDays): the server
+    // writes the whole span in one transaction, all or nothing.
     const runs = clearRuns(shiftCode, shifts.get(shiftCode), from, to, specialDay);
     if (runs.length <= 1) {
-      applyToCell(runs[0]?.code ?? shiftCode, from, to);
+      // The standing code still goes with emptyOtherDays: the server reads
+      // the current special span, so a day that became special after this
+      // page loaded is emptied rather than skipped.
+      applyToCell(runs[0]?.code ?? shiftCode, from, to, undefined, true);
       return;
     }
-    void clearInRuns(picker, runs, from, to, shifts.get(shiftCode)?.label ?? shiftCode);
+    void clearSpan(picker, shiftCode, runs, from, to, shifts.get(shiftCode)?.label ?? shiftCode);
   };
 
-  /** Clear a span whose days need different writes, one run after another.
-   *  One change is recorded for the span, and its undo puts back every run. */
-  const clearInRuns = async (
+  /** Clear a span whose days need different writes, in one request. One
+   *  change is recorded for the span, and its undo puts back every run. */
+  const clearSpan = async (
     target: CellPickerTarget,
+    shiftCode: string,
     runs: ClearRun[],
     from: string,
     to: string,
@@ -1274,29 +1317,31 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     const reverts = runs.map((r) => rotaRevert(target.userId, target.teamKey, r.from, r.to, r.code));
     const undo = reverts.every((u) => u !== undefined)
       ? async () => {
-          for (const u of reverts) await u!();
+          for (const [i, u] of reverts.entries()) {
+            try {
+              await u!();
+            } catch (err) {
+              // Runs before this one are back; say so, so only the rest stay marked.
+              if (i === 0 || err instanceof UndoIncomplete) throw err;
+              throw new UndoIncomplete(runs[i].from, err);
+            }
+          }
         }
       : undefined;
-    let done = 0;
     try {
-      for (const r of runs) {
-        await applyRange.mutateAsync({
-          userId: target.userId,
-          teamKey: target.teamKey,
-          shiftCode: r.code,
-          from: r.from,
-          to: r.to,
-          note: "set from the roster",
-        });
-        done++;
-      }
+      await applyRange.mutateAsync({
+        userId: target.userId,
+        teamKey: target.teamKey,
+        shiftCode,
+        from,
+        to,
+        emptyOtherDays: true,
+        note: "set from the roster",
+      });
       recordChange(target, from, to, `cleared, back to ${baseLabel} on the days it is worked`, undo);
     } catch (err) {
-      const what =
-        done === 0
-          ? "That change to the rota was not saved."
-          : `The rota was cleared up to ${fmtRange(runs[0].from, runs[done - 1].to)}; the rest was not saved.`;
-      showError(notSaved(what, err), err);
+      // One transaction on the server: a refusal leaves the whole span as it was.
+      showError(notSaved("That change to the rota was not saved.", err), err);
     } finally {
       setPicker(null);
     }
@@ -1395,12 +1440,12 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         },
       ];
     }
-    const special = specialDay(anchorIso);
-    const weekendDay = anchor.getDay() === 0 || anchor.getDay() === 6 || special;
+    const weekendDay = anchor.getDay() === 0 || anchor.getDay() === 6;
     return zonesOnDay.map((z) => {
-      // At the weekend, and on a special rotation day, the TZ1 lane is TZ1 and
-      // TZ2 together (TZ1+2, the Day crew).
-      const name = zoneLabelOn(shifts, z.code, weekendDay, special);
+      // At the weekend, and on a special rotation day (for the special rota's
+      // own zones), the TZ1 lane is TZ1 and TZ2 together (TZ1+2, the Day crew).
+      const special = specialDay(anchorIso, z.code);
+      const name = zoneLabelOn(shifts, z.code, weekendDay || special, special);
       // A zone whose tiers are one crew for every team (SaaS TZ3) is the
       // night cover, whichever team each of its people is on.
       const shared = [...shifts.values()].some((sh) => sh.zoneCode === z.code && sh.sharedAcrossTeams);
@@ -1622,7 +1667,6 @@ export default function CsmTeamSchedulePage(): JSX.Element {
       <div className="wrap">
         <h1>Team Schedule</h1>
         <RosterFreezeBanner />
-        <HolidayAvailabilityPanel />
 
         <div className="tabrow">
           <div className="tabs" role="tablist" aria-busy={visibleTabs.length === 0}>
@@ -1813,7 +1857,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
 
             {canGenerateRota ? (
               <button className="btn sm" onClick={() => setSpecialOpen(true)}>
-                <span>{scopeRotaRow?.specialStartsOn ? "Special rotation: on" : "Special rotation"}</span>
+                <span>{specialRotaRow?.specialStartsOn ? "Special rotation: on" : "Special rotation"}</span>
               </button>
             ) : null}
 
@@ -2102,7 +2146,12 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         />
       ) : null}
       {canGenerateRota ? (
-        <SpecialRotationDialog open={specialOpen} onClose={() => setSpecialOpen(false)} rota={scopeRotaRow} />
+        <SpecialRotationDialog
+          open={specialOpen}
+          onClose={() => setSpecialOpen(false)}
+          rota={specialRotaRow}
+          shifts={catalogue.data?.shifts}
+        />
       ) : null}
       {canGenerateRota ? (
         <GenerateRotaDialog

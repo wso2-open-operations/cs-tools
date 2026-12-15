@@ -30,7 +30,7 @@ import (
 // schedule_repo_integration_test.go).
 func TestWorklogIntegration_LeaveFollowsTheTagsTimesheetFlag(t *testing.T) {
 	repo, pool := newScheduleIntegrationRepo(t)
-	ctx := context.Background()
+	ctx := WithSystemIdentity(context.Background())
 
 	const excluding, keeping = "WLFIXTURE_EXCLUDING", "WLFIXTURE_KEEPING"
 	cleanup := func() {

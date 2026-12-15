@@ -19,7 +19,7 @@ import { PROBLEM_STATES, type ProblemFilters } from "@features/csm-operations/ut
 // URL params owned by the problem filter state. Prefixed (`prob...`) so they
 // can't collide with the same-named params the shared cases view and the
 // change-requests/incidents tabs keep in the same `?tab=`-switched URL.
-export const PROBLEM_FILTER_PARAM_KEYS = ["probQ", "probStates", "probSreTeams"] as const;
+export const PROBLEM_FILTER_PARAM_KEYS = ["probQ", "probStates", "probSreTeams", "probServices", "probAssignees"] as const;
 
 /**
  * Parse a comma-separated URL param into a list restricted to `allowed`. An
@@ -60,6 +60,8 @@ export function readProblemFiltersFromUrl(params: URLSearchParams): ProblemFilte
     search: params.get("probQ") ?? "",
     states: parseCsv(params.get("probStates"), PROBLEM_STATES),
     sreTeamIds: parseTeamIdsCsv(params.get("probSreTeams")),
+    serviceIds: parseTeamIdsCsv(params.get("probServices")),
+    assigneeIds: parseTeamIdsCsv(params.get("probAssignees")),
   };
 }
 
@@ -72,5 +74,7 @@ export function writeProblemFiltersToUrl(f: ProblemFilters): URLSearchParams {
   if (f.search) out.set("probQ", f.search);
   if (f.states.length) out.set("probStates", f.states.join(","));
   if (f.sreTeamIds.length) out.set("probSreTeams", f.sreTeamIds.join(","));
+  if (f.serviceIds.length) out.set("probServices", f.serviceIds.join(","));
+  if (f.assigneeIds.length) out.set("probAssignees", f.assigneeIds.join(","));
   return out;
 }

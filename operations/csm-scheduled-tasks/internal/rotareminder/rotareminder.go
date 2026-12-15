@@ -90,6 +90,12 @@ type ReminderStore interface {
 	RotaAdmins(ctx context.Context, family string) ([]teamschedule.RotaAdmin, error)
 }
 
+// AdminReader is the subset of *teamschedule.Client that says who the
+// family's rota admins are, for copying them on the weekday reminders.
+type AdminReader interface {
+	RotaAdmins(ctx context.Context, family string) ([]teamschedule.RotaAdmin, error)
+}
+
 // Config is what both tasks are built from. Everything about who is reminded
 // of what is configuration, set in cmd/server/main.go from the environment.
 type Config struct {
@@ -110,6 +116,11 @@ type Config struct {
 	// invitation, a cancellation), and on no other. Never a guest of the
 	// event. Set on the Rota Access tab.
 	InviteCopy []string
+	// MarkCheckCopy is copied on the rota-mark warning (WeekdayMarkCheck's
+	// email to the rota admins) only, beside Copy: somebody who wants to know
+	// a weekday rotation is short, not every reminder. Set on the Rota Access
+	// tab.
+	MarkCheckCopy []string
 	// WeekendCopy is copied on the weekend summary email only, beside Copy:
 	// somebody who wants to know who is on the weekend, not every weekday
 	// reminder or invitation. Set on the Rota Access tab.
@@ -135,6 +146,19 @@ type Config struct {
 	// the weekend is announced ("CRE_WEEKEND" -> 3, "CRE_WEEKEND_NIGHT" -> 1).
 	// Only people on the shift itself count, not its on-call variant.
 	Required map[string]int
+	// WeekdayRequired is how many people each weekday shift needs
+	// ("CRE_EVENING" -> 7), checked the evening before the reminders by
+	// WeekdayMarkCheck. Only people on the shift itself count, not its
+	// on-call variant. Not changed by the saved settings.
+	WeekdayRequired map[string]int
+	// Admins, when set, is asked at every weekday reminder run who the
+	// family's rota admins are; they are copied (Cc) on every weekday
+	// reminder, the one carrying the invitation included, and are never a
+	// guest of the event. A failed read is logged and the reminders go
+	// without them.
+	Admins AdminReader
+	// AdminCopy is the rota admins' addresses Admins found for this run.
+	AdminCopy []string
 	// Support is another family's weekend turns the weekend summary also
 	// lists (the SRE people on the CRE weekend). They are added to the
 	// summary's recipients only: they are not counted for the minimums and
@@ -193,9 +217,28 @@ func WeekdayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx co
 		if err != nil || !on {
 			return err
 		}
+		cfg.AdminCopy = adminCopy(ctx, cfg)
 		day := dayOf(cfg.anchor(), cfg.Zone)
 		return announce(ctx, rota, email, cfg, []time.Time{NextWorkingDay(day)})
 	}
+}
+
+// adminCopy is the rota admins' addresses to copy on this run's weekday
+// reminders. None for a test (nothing is copied) or without cfg.Admins. A
+// failed read is logged and none are copied: the reminder matters more than
+// the copy, and failing would hold it back.
+func adminCopy(ctx context.Context, cfg Config) []string {
+	if cfg.Admins == nil || cfg.Test {
+		return nil
+	}
+	admins, err := cfg.Admins.RotaAdmins(ctx, cfg.Family)
+	if err != nil {
+		slog.ErrorContext(ctx, "rota reminder: could not read the rota admins; the reminders go without copying them",
+			"family", cfg.Family, "err", err)
+		return nil
+	}
+	to, _ := adminAddresses(admins)
+	return to
 }
 
 // anchor is the moment the run's rota days are counted from (Config.Anchor).
@@ -524,14 +567,16 @@ func groupWindows(rostered []teamschedule.Assignment, days map[string]time.Time)
 }
 
 // without returns the distinct addresses in list that are not in exclude, so
-// nobody is both a recipient and copied, or copied twice.
+// nobody is both a recipient and copied, or copied twice. Each address is
+// trimmed first, as a configured list can pad one, and a blank one dropped.
 func without(list, exclude []string) []string {
-	skip := map[string]bool{}
+	skip := map[string]bool{"": true}
 	for _, e := range exclude {
-		skip[strings.ToLower(e)] = true
+		skip[strings.ToLower(strings.TrimSpace(e))] = true
 	}
 	var out []string
 	for _, e := range list {
+		e = strings.TrimSpace(e)
 		if !skip[strings.ToLower(e)] {
 			out = append(out, e)
 			skip[strings.ToLower(e)] = true

@@ -219,7 +219,8 @@ func (r *resyncRun) apply(ctx context.Context, stale *resyncStale, def resyncCom
 		}
 		// Only the contact half: the memberships are a component of their own.
 		applyEach(ctx, t, cs, func(c salesentity.Contact) string { return strings.TrimSpace(derefString(c.ID)) }, func(c salesentity.Contact) error {
-			return ev.writeContact(ctx, strings.TrimSpace(derefString(c.ID)), domain.SalesforceEventUpdated, c)
+			_, err := ev.writeContact(ctx, strings.TrimSpace(derefString(c.ID)), domain.SalesforceEventUpdated, c)
+			return err
 		})
 
 	case domain.SalesforceResyncComponentMemberships:

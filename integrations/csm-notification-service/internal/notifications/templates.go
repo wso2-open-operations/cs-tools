@@ -66,6 +66,9 @@ var projectContactInvitedExistingTemplateRaw string
 //go:embed templates/project_contact_invited_reminder.html
 var projectContactInvitedReminderTemplateRaw string
 
+//go:embed templates/project_contact_added_internal.html
+var projectContactAddedInternalTemplateRaw string
+
 //go:embed templates/project_contact_registered.html
 var projectContactRegisteredTemplate string
 
@@ -115,6 +118,7 @@ var (
 	projectContactInvitedNewTemplate      = bakeLogo(projectContactInvitedNewTemplateRaw)
 	projectContactInvitedExistingTemplate = bakeLogo(projectContactInvitedExistingTemplateRaw)
 	projectContactInvitedReminderTemplate = bakeLogo(projectContactInvitedReminderTemplateRaw)
+	projectContactAddedInternalTemplate   = bakeLogo(projectContactAddedInternalTemplateRaw)
 
 	projectReactivatedTemplate = bakeLogo(projectReactivatedTemplateRaw)
 )
@@ -126,7 +130,7 @@ func logoTemplates() []*string {
 		&crPlanDateNoticeTemplate, &caseAssignedTemplate, &caseCreatedTemplate,
 		&internalNoteTemplate, &severityChangedTemplate,
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&projectReactivatedTemplate, &slaBreachTeamTemplate, &slaBreachAssigneeTemplate,
 		&caseEscalatedTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
 		&casePagingTemplate,
@@ -150,11 +154,11 @@ func SetLogoURLs(logo, logoLight string) {
 	}
 }
 
-// onboardingTemplates lists the four onboarding email templates.
+// onboardingTemplates lists the five onboarding email templates.
 func onboardingTemplates() []*string {
 	return []*string{
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 	}
 }
 
@@ -334,7 +338,7 @@ func companyNameTemplates() []*string {
 		&severityChangedTemplate, &projectReactivatedTemplate, &slaBreachTeamTemplate,
 		&slaBreachAssigneeTemplate, &statusChangedTemplate,
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&casePagingTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
 	}
 }
@@ -1495,6 +1499,9 @@ type ProjectContactInvitedEmailData struct {
 	ProjectKey  string
 	Roles       []string
 	PortalURL   string
+	// ProjectURL is the project's page in the Customer Portal, the target of
+	// the "added to a project" email's button.
+	ProjectURL string
 	// AccountCreated is true only when the identity step ran for this
 	// record and created the account. The "new" template then says so;
 	// otherwise it only explains how to sign in, making no claim about
@@ -1555,8 +1562,16 @@ func renderProjectContactInvited(tmpl string, d ProjectContactInvitedEmailData) 
 		"<!-- [PROJECT_KEY] -->", escapeHTML(d.ProjectKey),
 		"<!-- [ROLES] -->", escapeHTML(roles),
 		"<!-- [PORTAL_URL] -->", escapeHTML(d.PortalURL),
+		"<!-- [PROJECT_URL] -->", escapeHTML(d.ProjectURL),
 	)
 	return replacer.Replace(tmpl)
+}
+
+// RenderProjectContactAddedInternalEmail fills in the notice sent to an
+// internal person added as a contact of an internal project: they already have
+// an account, so it says only that they were added and links to the project.
+func RenderProjectContactAddedInternalEmail(d ProjectContactInvitedEmailData) string {
+	return renderProjectContactInvited(projectContactAddedInternalTemplate, d)
 }
 
 // ProjectContactRegisteredEmailData fills the Welcome email sent after a

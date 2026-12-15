@@ -34,6 +34,7 @@ export interface Case {
   parentCaseId?: string;
   conversationId?: string;
   deployment?: string;
+  projectId?: string;
 }
 
 export type CaseSummary = Omit<

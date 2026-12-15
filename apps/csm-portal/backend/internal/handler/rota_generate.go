@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,13 +99,19 @@ func (h *RotaGenerateHandler) SetRotaSpecialRotation(w http.ResponseWriter, r *h
 	if !ok {
 		return
 	}
+	// A literal null would reach entity-service as "no dates" and switch the
+	// span off; only an object ({} or {"startsOn": null} included) may.
+	if b := bytes.TrimSpace(body); len(b) == 0 || b[0] != '{' {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
 	result, err := h.entity.SetRotaSpecialRotation(r.Context(), r.PathValue("code"), body)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity SetRotaSpecialRotation failed", "userID", userID, "err", err)
 		var apiErr *apierror.Error
 		if errors.As(err, &apiErr) {
 			switch apiErr.StatusCode {
-			case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound:
+			case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict:
 				writeError(w, apiErr.StatusCode, upstreamErrorMessageStrict(apiErr.Body, "Failed to switch the special rotation."))
 				return
 			}

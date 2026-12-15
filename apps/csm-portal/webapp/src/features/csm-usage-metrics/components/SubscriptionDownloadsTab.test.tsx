@@ -1,0 +1,123 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
+
+const postApiData = vi.fn();
+let data: unknown;
+
+vi.mock("@features/csm-usage-metrics/api/useUsageMetricsApi", () => ({
+  usePostApi: () => ({ data, loading: false, error: undefined, postApiData }),
+}));
+
+import { SubscriptionDownloadsTab } from "./SubscriptionDownloadsTab";
+import { formatDownloadedOn } from "@features/csm-usage-metrics/utils/formatters";
+
+describe("SubscriptionDownloadsTab", () => {
+  beforeEach(() => {
+    postApiData.mockClear();
+    data = {
+      projects: [
+        { id: "1", key: "ACME", name: "Acme", downloadedOn: "2026-12-01T10:00:00Z" },
+        { id: "2", key: "BETA", name: "Beta", downloadedOn: null },
+      ],
+      totalRecords: 2,
+    };
+  });
+
+  const URL = "/usage-metrics/license-downloads/search";
+
+  // The picker's typed value lives on a hidden input inside its labelled group.
+  function pickerInput(label: string): HTMLInputElement {
+    return screen.getByRole("group", { name: label }).querySelector("input") as HTMLInputElement;
+  }
+
+  function pickState(label: string) {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Download State" }));
+    fireEvent.click(screen.getByRole("option", { name: label }));
+  }
+
+  it("lists projects with a status chip per row", () => {
+    render(<SubscriptionDownloadsTab />);
+    expect(screen.getByText("ACME")).toBeInTheDocument();
+    expect(screen.getByText("Pending", { selector: "tbody *" })).toBeInTheDocument();
+    expect(screen.getByText("Completed", { selector: "tbody *" })).toBeInTheDocument();
+    expect(screen.getByText("1–2 of 2")).toBeInTheDocument();
+  });
+
+  it("defaults the Download State to Completed", () => {
+    render(<SubscriptionDownloadsTab />);
+    expect(screen.getByRole("combobox", { name: "Download State" })).toHaveTextContent("Completed");
+    expect(postApiData).toHaveBeenLastCalledWith(
+      { filters: { searchQuery: "", downloaded: true }, pagination: { limit: 20, offset: 0 } },
+      URL,
+    );
+  });
+
+  it("asks for projects not downloaded when Pending is chosen", () => {
+    render(<SubscriptionDownloadsTab />);
+    pickState("Pending");
+    expect(postApiData).toHaveBeenLastCalledWith(
+      { filters: { searchQuery: "", downloaded: false }, pagination: { limit: 20, offset: 0 } },
+      URL,
+    );
+  });
+
+  it("sends no download filter when All is chosen", () => {
+    render(<SubscriptionDownloadsTab />);
+    pickState("All");
+    expect(postApiData).toHaveBeenLastCalledWith(
+      { filters: { searchQuery: "" }, pagination: { limit: 20, offset: 0 } },
+      URL,
+    );
+  });
+
+  it("uses the shared pagination footer and changes the page size", () => {
+    render(<SubscriptionDownloadsTab />);
+    expect(screen.getByText("Rows per page:")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /rows per page/i }));
+    fireEvent.click(screen.getByRole("option", { name: "10" }));
+    expect(postApiData).toHaveBeenLastCalledWith(
+      { filters: { searchQuery: "", downloaded: true }, pagination: { limit: 10, offset: 0 } },
+      URL,
+    );
+  });
+
+  it("sends the date window and keeps Completed while one is set", () => {
+    render(<SubscriptionDownloadsTab />);
+    pickState("All");
+    fireEvent.change(pickerInput("From"), { target: { value: "12/01/2025" } });
+    expect(postApiData).toHaveBeenLastCalledWith(
+      { filters: { searchQuery: "", downloaded: true, from: "2025-12-01" }, pagination: { limit: 20, offset: 0 } },
+      URL,
+    );
+    expect(screen.getByRole("combobox", { name: "Download State" })).toHaveTextContent("Completed");
+  });
+
+  it("refuses a date typed after today", () => {
+    render(<SubscriptionDownloadsTab />);
+    fireEvent.change(pickerInput("To"), { target: { value: "01/01/2999" } });
+    expect(postApiData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ filters: expect.objectContaining({ to: expect.anything() }) }),
+      URL,
+    );
+  });
+
+  it("formats a missing date as not downloaded", () => {
+    expect(formatDownloadedOn(null)).toBe("Not downloaded");
+  });
+});

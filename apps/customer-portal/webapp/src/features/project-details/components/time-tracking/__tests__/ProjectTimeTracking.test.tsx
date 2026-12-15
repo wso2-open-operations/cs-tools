@@ -150,6 +150,7 @@ describe("ProjectTimeTracking", () => {
       ),
     );
 
+    // The picker's input is labelled "Start date"; its text is MM/DD/YYYY.
     const startDateInput = screen.getByLabelText("Start date");
     fireEvent.change(startDateInput, { target: { value: "01/01/2026" } });
 

@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: customer-portal-activity-stream-service
+endpoints:
+- name: customer-portal-activity-stream
+  displayName: Customer Portal Case Activity Stream
+  port: 9092
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml

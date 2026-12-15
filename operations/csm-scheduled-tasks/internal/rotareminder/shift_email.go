@@ -111,11 +111,14 @@ func buildEmail(cfg Config, w *window, today time.Time) (shiftEmail, bool) {
 		data.Rows = append(data.Rows, []string{a.Engineer.Name, cfg.Rotations[a.ShiftCode]})
 	}
 	subject := fmt.Sprintf("[%s] %s – %s (%s)", cfg.Family, title, date, when)
+	// The rota admins are copied on every weekday reminder, the one with the
+	// invitation included (Cc, never a guest of the event), so they see who
+	// was told and can add or remove people afterwards.
 	if cfg.invitesFor(w.base) {
 		// It carries the invitation: only the invitation copies see it.
-		return finishCopied(cfg, to, cfg.InviteCopy, subject, data), true
+		return finishCopied(cfg, to, append(append([]string{}, cfg.InviteCopy...), cfg.AdminCopy...), subject, data), true
 	}
-	return finish(cfg, to, subject, data), true
+	return finishCopied(cfg, to, append(append([]string{}, cfg.Copy...), cfg.AdminCopy...), subject, data), true
 }
 
 // buildReminderCopy is the copy of a weekday window's reminder for cfg.Copy
@@ -134,7 +137,9 @@ func buildReminderCopy(cfg Config, w *window, today time.Time) (shiftEmail, bool
 	if !ok {
 		return shiftEmail{}, false
 	}
-	to := without(cfg.Copy, append(append([]string{}, email.to...), cfg.InviteCopy...))
+	// Nobody already on the invitation email gets the copy too: its people,
+	// the invitation copies and the rota admins.
+	to := without(cfg.Copy, append(append(append([]string{}, email.to...), cfg.InviteCopy...), cfg.AdminCopy...))
 	if len(to) == 0 {
 		return shiftEmail{}, false
 	}
@@ -314,15 +319,6 @@ func buildWeekendEmail(cfg Config, pending []*window, rostered, support []teamsc
 	return email, true
 }
 
-// shortName is a rotation's name up to its bracket: "SRE Night (TZ3)" ->
-// "SRE Night".
-func shortName(name string) string {
-	if i := strings.Index(name, " ("); i > 0 {
-		return name[:i]
-	}
-	return name
-}
-
 // dayRows is one day's table: a row per window (a shift and its on-call
 // variant), in rota order, named for the shift and told in its hours on its
 // own clock; an on-call person reads "Jay (on-call)". A turn on
@@ -375,7 +371,9 @@ func dayRows(cfg Config, d time.Time, rostered, support []teamschedule.Assignmen
 		if a.Tier != "" {
 			name += " (" + a.Tier + ")"
 		}
-		day.Rows[best].Support = addToGroup(day.Rows[best].Support, shortName(cfg.Support.Rotations[a.ShiftCode]), hoursOn(a, cfg.Zone), name)
+		// No rotation name: the column already says it is the SRE team, and the
+		// hours and each person's tier (L1 / L2) say which turn it is.
+		day.Rows[best].Support = addToGroup(day.Rows[best].Support, "", hoursOn(a, cfg.Zone), name)
 	}
 	return day
 }
@@ -577,17 +575,7 @@ func buildCancelEmail(cfg Config, inv Invite, emails []string, stamp time.Time) 
 // finish marking the weekend. final is Friday's: the reminder has already gone
 // out with what was marked.
 func buildAdminEmail(cfg Config, admins []teamschedule.RotaAdmin, days []time.Time, gaps []gap, final bool) (shiftEmail, bool) {
-	var to, named []string
-	seen := map[string]bool{}
-	for _, a := range admins {
-		addr := strings.TrimSpace(a.Email)
-		if addr == "" || seen[strings.ToLower(addr)] {
-			continue
-		}
-		seen[strings.ToLower(addr)] = true
-		to = append(to, addr)
-		named = append(named, a.Name)
-	}
+	to, named := adminAddresses(admins)
 	if len(to) == 0 {
 		return shiftEmail{}, false
 	}
@@ -614,6 +602,55 @@ func buildAdminEmail(cfg Config, admins []teamschedule.RotaAdmin, days []time.Ti
 	}
 	subject := fmt.Sprintf("[%s] Action needed: the weekend rota for %s is not complete", cfg.Family, when)
 	return finish(cfg, to, subject, data), true
+}
+
+// adminAddresses is the distinct addresses of admins, and their names, in
+// order; an admin with no address is left out.
+func adminAddresses(admins []teamschedule.RotaAdmin) (to, named []string) {
+	seen := map[string]bool{}
+	for _, a := range admins {
+		addr := strings.TrimSpace(a.Email)
+		if addr == "" || seen[strings.ToLower(addr)] {
+			continue
+		}
+		seen[strings.ToLower(addr)] = true
+		to = append(to, addr)
+		named = append(named, a.Name)
+	}
+	return to, named
+}
+
+// buildMarkCheckEmail writes the email that asks the family's rota admins,
+// the evening before, to finish marking a weekday's rotations (WeekdayMarkCheck).
+// Unlike the weekend's, nothing waits for it: the reminders go out the next
+// morning to whoever is marked by then, copied to the rota admins.
+func buildMarkCheckEmail(cfg Config, admins []teamschedule.RotaAdmin, reminderDay, day time.Time, gaps []gap, leads []string) (shiftEmail, bool) {
+	to, named := adminAddresses(admins)
+	if len(to) == 0 {
+		return shiftEmail{}, false
+	}
+	date := day.Format("Monday, 2 January")
+	data := notify.RotaReminderData{
+		Greeting: greeting(named),
+		// The reminder's own date, not "tomorrow": a retry after midnight
+		// would otherwise name the wrong day.
+		Intro: fmt.Sprintf("The %s weekday rota for %s is not fully marked in the Team Schedule. The rotation reminders for that day "+
+			"go out on %s at 09:00 IST, to the people marked by then.", cfg.Family, date, reminderDay.Format("Monday, 2 January")),
+		ScheduleURL: cfg.ScheduleURL,
+		Columns:     []string{"Day", "Rotation", "Marked", "Needed", "Teams not marked"},
+		AfterTable: []string{"Please mark the missing rotations before then. The rota admins are copied on each reminder, so they " +
+			"can see who was told and add or remove people afterwards."},
+		Closing: adminClosing(cfg, len(without(leads, to)) > 0),
+	}
+	for _, g := range gaps {
+		data.Rows = append(data.Rows, []string{g.day.Format("Monday, 2 January"), windowTitle(cfg, g.base), fmt.Sprint(g.have), fmt.Sprint(g.need), teamsCell(g)})
+	}
+	subject := fmt.Sprintf("[%s] Action needed: the weekday rota for %s is not complete", cfg.Family, date)
+	// Cc the reminder copy list, the rota-mark one, then the leads of the
+	// teams not marked; finishCopied drops anybody already in To, and
+	// without() a repeat between them.
+	copied := without(append(append(append([]string{}, cfg.Copy...), cfg.MarkCheckCopy...), leads...), nil)
+	return finishCopied(cfg, to, copied, subject, data), true
 }
 
 // windowInvite is a window's event: its hours, everybody on it as a guest

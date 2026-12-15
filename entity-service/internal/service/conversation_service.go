@@ -18,7 +18,6 @@ package service
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -28,30 +27,11 @@ import (
 
 type conversationService struct {
 	repo repository.ConversationRepository
-	// snWriteback/snMirror are set only under
-	// DATA_SOURCE=postgres-servicenow-dual-write (via
-	// NewConversationServiceWithSNWriteback) and are nil in every other mode.
-	// CreateConversation calls snMirror synchronously, ServiceNow-first, so
-	// the Postgres row carries ServiceNow's own id and every later mirror
-	// write (UpdateConversation here, the conversation's comments in
-	// commentService) targets a record ServiceNow knows. UpdateConversation
-	// mirrors asynchronously through snWriteback.
-	snWriteback *SNWritebackDispatcher
-	snMirror    ConversationService
 }
 
 // NewConversationService constructs a ConversationService backed by Postgres.
 func NewConversationService(repo repository.ConversationRepository) ConversationService {
 	return &conversationService{repo: repo}
-}
-
-// NewConversationServiceWithSNWriteback is NewConversationService plus the
-// wiring DATA_SOURCE=postgres-servicenow-dual-write needs: UpdateConversation
-// dispatches a best-effort, asynchronous ServiceNow mirror write onto mirror
-// after the Postgres write commits -- see conversationService's own
-// snWriteback/snMirror doc comment.
-func NewConversationServiceWithSNWriteback(repo repository.ConversationRepository, dispatcher *SNWritebackDispatcher, mirror ConversationService) ConversationService {
-	return &conversationService{repo: repo, snWriteback: dispatcher, snMirror: mirror}
 }
 
 // SearchConversations implements ConversationService.
@@ -107,9 +87,7 @@ func (s *conversationService) GetConversation(ctx context.Context, id string) (d
 const conversationSubjectLength = 100
 
 // CreateConversation implements ConversationService. The conversation starts
-// ACTIVE: a chat is live from its first message. Under dual-write ServiceNow
-// creates it first (see conversationService's snMirror doc comment); a
-// ServiceNow failure then writes nothing to Postgres.
+// ACTIVE: a chat is live from its first message.
 func (s *conversationService) CreateConversation(ctx context.Context, req domain.CreateConversationRequest) (domain.CreateConversationResponse, error) {
 	if err := validateUUIDs("projectId", []string{req.ProjectID}); err != nil {
 		return domain.CreateConversationResponse{}, err
@@ -132,26 +110,8 @@ func (s *conversationService) CreateConversation(ctx context.Context, req domain
 		State:          domain.ConversationStateActive,
 	}
 
-	if s.snMirror != nil {
-		snResp, err := s.snMirror.CreateConversation(ctx, req)
-		if err != nil {
-			return domain.CreateConversationResponse{}, err
-		}
-		in.ID = snResp.Conversation.ID
-		in.Number = snResp.Conversation.Number
-		if snResp.Conversation.State != nil {
-			in.State = domain.ConversationState(*snResp.Conversation.State)
-		}
-	}
-
 	created, err := s.repo.CreateConversation(ctx, in)
 	if err != nil {
-		if s.snMirror != nil {
-			// ServiceNow already has the conversation: this is drift needing
-			// operator attention, same as createProblemSNFirst's equivalent.
-			slog.ErrorContext(ctx, "sn create conversation: ServiceNow conversation created but the Postgres insert failed",
-				"conversationID", in.ID, "number", in.Number, "err", err)
-		}
 		return domain.CreateConversationResponse{}, err
 	}
 	return domain.CreateConversationResponse{Message: "Conversation created successfully", Conversation: created}, nil
@@ -175,19 +135,6 @@ func (s *conversationService) UpdateConversation(ctx context.Context, id string,
 	updated, err := s.repo.UpdateConversation(ctx, id, req.State, callerEmail)
 	if err != nil {
 		return domain.UpdateConversationResponse{}, err
-	}
-
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only (snWriteback/snMirror are both nil otherwise -- see
-	// conversationService's own doc comment). Postgres has already committed
-	// by this point.
-	if s.snWriteback != nil {
-		s.snWriteback.Dispatch(ctx, "conversation", id, "update", req,
-			func(writeCtx context.Context) error {
-				_, err := s.snMirror.UpdateConversation(writeCtx, id, req)
-				return err
-			},
-		)
 	}
 
 	return domain.UpdateConversationResponse{

@@ -75,8 +75,7 @@ type SpecialistHandoffIssueClients map[string]HandoffIssueCreator
 
 // WithHandoffIssueCreators gives a Postgres-backed IncidentService the
 // GitHub clients its specialist handoffs file issues with, by credential
-// name (SpecialistHandoffGithub.Credential). A ServiceNow-backed service is
-// left as it is.
+// name (SpecialistHandoffGithub.Credential).
 func WithHandoffIssueCreators(svc IncidentService, clients SpecialistHandoffIssueClients) IncidentService {
 	if pg, ok := svc.(*incidentService); ok {
 		pg.handoffIssues = clients
@@ -95,8 +94,7 @@ func WithHandoffPortalBaseURL(svc IncidentService, baseURL string) IncidentServi
 }
 
 // WithSpecialistHandoffConfig gives a Postgres-backed IncidentService its
-// specialist handoff routing. Without one no incident can be handed off. A
-// ServiceNow-backed service, whose routing is ServiceNow's, is left as it is.
+// specialist handoff routing. Without one no incident can be handed off.
 func WithSpecialistHandoffConfig(svc IncidentService, cfg *SpecialistHandoffConfig) IncidentService {
 	if pg, ok := svc.(*incidentService); ok {
 		pg.handoffConfig = cfg

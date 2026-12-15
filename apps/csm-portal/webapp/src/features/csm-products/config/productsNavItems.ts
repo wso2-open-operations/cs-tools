@@ -36,6 +36,16 @@ export const PRODUCT_CATALOG_NAV_NODE: CsmNavNode = {
       href: `${PRODUCT_CATALOG_BASE}/products`,
     },
     {
+      id: "admin.product-catalog.services",
+      label: "Services",
+      href: `${PRODUCT_CATALOG_BASE}/services`,
+    },
+    {
+      id: "admin.product-catalog.apps",
+      label: "Apps",
+      href: `${PRODUCT_CATALOG_BASE}/apps`,
+    },
+    {
       id: "admin.product-catalog.release-lines",
       label: "Release lines",
       href: `${PRODUCT_CATALOG_BASE}/release-lines`,

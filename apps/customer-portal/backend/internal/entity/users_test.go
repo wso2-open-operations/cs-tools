@@ -71,3 +71,45 @@ func TestPatchMe_PhoneOnlyOmitsTimeZoneAndKeepsEmptyPhone(t *testing.T) {
 		t.Fatalf("empty phone must be sent, body = %v", got)
 	}
 }
+
+func TestScopeToMembershipsHeader(t *testing.T) {
+	var projectsHeader, meHeader string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+	})
+	mux.HandleFunc("POST /projects/search", func(w http.ResponseWriter, r *http.Request) {
+		projectsHeader = r.Header.Get("x-scope-to-memberships")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"projects":[]}`))
+	})
+	mux.HandleFunc("GET /users/me", func(w http.ResponseWriter, r *http.Request) {
+		meHeader = r.Header.Get("x-scope-to-memberships")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"u","roles":[]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "c", ClientSecret: "s"})
+
+	if _, err := c.SearchProjects(context.Background(), SearchProjectsRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if projectsHeader != "" {
+		t.Errorf("header sent without the marker: %q", projectsHeader)
+	}
+	scoped := WithScopeToMemberships(context.Background())
+	if _, err := c.SearchProjects(scoped, SearchProjectsRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if projectsHeader != "true" {
+		t.Errorf("header = %q, want true", projectsHeader)
+	}
+	if _, err := c.GetMe(scoped); err != nil {
+		t.Fatal(err)
+	}
+	if meHeader != "" {
+		t.Errorf("GetMe must never be member-scoped, header = %q", meHeader)
+	}
+}

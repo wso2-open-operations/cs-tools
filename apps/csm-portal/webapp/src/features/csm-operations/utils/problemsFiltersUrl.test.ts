@@ -36,7 +36,22 @@ describe("readProblemFiltersFromUrl", () => {
       search: "timeout",
       states: ["NEW", "ASSESS"],
       sreTeamIds: ["team-apollo", "team-atlas"],
+      serviceIds: [],
+      assigneeIds: [],
     });
+  });
+
+  it("parses selected assignees, dropping blank entries", () => {
+    expect(
+      readProblemFiltersFromUrl(new URLSearchParams("probAssignees=user-1,%20,user-2")).assigneeIds,
+    ).toEqual(["user-1", "user-2"]);
+  });
+
+  it("parses selected services", () => {
+    expect(readProblemFiltersFromUrl(new URLSearchParams("probServices=svc-1,svc-2")).serviceIds).toEqual([
+      "svc-1",
+      "svc-2",
+    ]);
   });
 
   it("drops values outside the allowed state enum", () => {
@@ -68,6 +83,8 @@ describe("writeProblemFiltersToUrl", () => {
       search: "timeout",
       states: ["NEW", "ASSESS"],
       sreTeamIds: ["team-apollo", "team-atlas"],
+      serviceIds: ["svc-1", "svc-2"],
+      assigneeIds: ["user-1", "user-2"],
     };
     const round = readProblemFiltersFromUrl(writeProblemFiltersToUrl(filters));
     expect(round).toEqual(filters);
@@ -79,5 +96,13 @@ describe("writeProblemFiltersToUrl", () => {
       sreTeamIds: [],
     });
     expect(params.has("probSreTeams")).toBe(false);
+  });
+
+  it("omits probAssignees when no assignee is selected", () => {
+    expect(writeProblemFiltersToUrl(DEFAULT_PROBLEM_FILTERS).has("probAssignees")).toBe(false);
+  });
+
+  it("omits probServices when no service is selected", () => {
+    expect(writeProblemFiltersToUrl(DEFAULT_PROBLEM_FILTERS).has("probServices")).toBe(false);
   });
 });

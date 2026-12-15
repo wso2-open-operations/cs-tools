@@ -1,8 +1,9 @@
-# Customer Portal Backend
+# Customer Portal Backend (v2)
 
-A backend-for-frontend
+Rewrite of the existing backend at `apps/customer-portal/backend`. It is a backend-for-frontend
 (BFF) for the customer portal: it authenticates callers, forwards requests to
-[`entity-service`](../../../entity-service) (this repo's `cs-tools/entity-service`), and shapes the responses for the frontend.
+[`entity-service`](../../../entity-service) (this repo's `cs-tools/entity-service`, not the
+`digiops-cs/entity-service` the existing backend targets), and shapes the responses for the frontend.
 
 This is a work in progress — only the 104 routes listed below are implemented so far, across
 entity-service, the WSO2 Updates service, SCIM, the AI chat agent, the product-consumption
@@ -186,7 +187,7 @@ A separate service (not entity-service, not SCIM) — see
 | `AUTH_AUDIENCE` | Comma-separated accepted `aud` values |
 | `AUTH_TOKEN_VALIDATOR_ENABLED` | `false` skips JWT signature verification — **local development only**; `.env.example` ships `false` for local convenience. Production **must** set this to `true` with a real `AUTH_JWKS_ENDPOINT`/`AUTH_ISSUER`/`AUTH_AUDIENCE` |
 | `AUTH_ADMIN_ROLE` | The role string (from entity-service's `GET /users/me` `roles`) that grants admin privileges for registry-token management. Project-contact writes under `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` instead require an active membership on the project plus either an account admin role (`customer_admin` or `partner_admin`) or the project-level `ADMIN` role (the contact list exposes these as `isAccountAdmin`, read-only, and `isCsAdmin`, the editable project role). The route middleware defers to that check when this path is on, and still requires the account-level role on the legacy path |
-| `AUTH_INTERNAL_WRITE_GROUPS` | Comma-separated JWT `groups` claim values (the caller's own token, not entity-service's business roles) that let an INTERNAL-type user (entity-service's own `user_type`) reach a write path in this portal. An INTERNAL classification alone grants much broader access on entity-service than a genuine customer/partner gets, so write access for such a caller additionally requires membership in one of these groups on their own token. Optional — unset/empty turns the gate off, so every INTERNAL caller keeps full write access (the behavior before this gate existed); set it once the real write-access group is known. Enforced both server-side (`middleware.CachedRoleResolver.IsInternalWriteBlocked`, every `RequirePermission`/`RequirePermissionOneOf`/`RequireRoles`-gated write route) and reported to the webapp as `GET /users/me`'s `isReadOnly` field, which hides write-path UI for such a user. Never affects a non-INTERNAL (genuine customer/partner) caller |
+| `AUTH_INTERNAL_WRITE_GROUPS` | Comma-separated JWT `groups` claim values (the caller's own token, not entity-service's business roles) of the internal staff (CS engineers, admins) who see every project in this portal. An INTERNAL-type user (entity-service's own `user_type`) outside these groups is scoped to the projects they are a registered contact of (the request carries `x-scope-to-memberships`) and is a customer there, with every customer feature and no more. A user in these groups is staff everywhere and is also treated as the customer on the projects they are a contact of. Optional — unset/empty treats every INTERNAL user as staff. Never affects a non-INTERNAL (genuine customer/partner) caller |
 
 ### ServiceNow-to-CSM cutover
 

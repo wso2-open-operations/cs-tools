@@ -81,6 +81,12 @@ type Registration struct {
 	CompanyID         string `json:"companyId"`
 	UserID            string `json:"userId,omitempty"`
 	InitiatingProduct string `json:"initiatingProduct"`
+	// ExistingOrganizationOnly adds the product to an organisation that already
+	// registered and never creates one (an activation, not a registration).
+	ExistingOrganizationOnly bool `json:"existingOrganizationOnly,omitempty"`
+	// ActivationTrialDays is how long after registering a product can still be
+	// activated: an activation later than that is answered "expired".
+	ActivationTrialDays int `json:"activationTrialDays,omitempty"`
 	// Metadata is the signup's visit context; nil when the event had none.
 	Metadata *Metadata `json:"metadata,omitempty"`
 }
@@ -98,6 +104,7 @@ type Metadata struct {
 	InitialReferringDomain string `json:"initialReferringDomain,omitempty"`
 	SignInMethod           string `json:"signInMethod,omitempty"`
 	PreferredLanguage      string `json:"preferredLanguage,omitempty"`
+	Region                 string `json:"region,omitempty"`
 }
 
 // empty reports whether no field is set.
@@ -135,6 +142,9 @@ func (c *Client) RecordFailure(ctx context.Context, f Failure) error {
 	return c.post(ctx, "/plg/ingest-failures", f, nil)
 }
 
+// maxReplyBytes caps an entity-service reply.
+const maxReplyBytes = 1 << 20
+
 func (c *Client) post(ctx context.Context, path string, payload, out any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -152,9 +162,12 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes+1))
 	if err != nil {
 		return fmt.Errorf("plgsignups: read response body: %w", err)
+	}
+	if len(respBody) > maxReplyBytes {
+		return fmt.Errorf("plgsignups: POST %s: reply over %d bytes", path, maxReplyBytes)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return &apierror.Error{StatusCode: resp.StatusCode, Body: string(respBody)}

@@ -18,7 +18,6 @@ package service
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -108,62 +107,6 @@ func (f *fakeIncidentSLADelegate) AggregateIncidents(context.Context, domain.Agg
 	return domain.AggregateResponse{TotalRecords: 99}, nil
 }
 
-// TestIncidentService_SLADelegate mirrors the case service's delegate test:
-// an SLA-shaped filter (slaBreached, slaViolated or the percent range) is
-// forwarded to the delegate for both search and aggregate; no SLA filter, or
-// no delegate wired, stays on the Postgres repository.
-func TestIncidentService_SLADelegate(t *testing.T) {
-	breached := domain.SearchIncidentsFilters{Filters: []domain.IncidentFieldFilter{{Field: "slaBreached", Op: "eq", Values: []string{"true"}}}}
-	violated := domain.SearchIncidentsFilters{Filters: []domain.IncidentFieldFilter{{Field: "slaViolated", Op: "eq", Values: []string{"true"}}}}
-	percent := domain.SearchIncidentsFilters{Filters: []domain.IncidentFieldFilter{{Field: "taskSLABusinessElapsedPercent", Op: "gte", Values: []string{"75"}}}}
-	plain := domain.SearchIncidentsFilters{Filters: []domain.IncidentFieldFilter{{Field: "madeSla", Op: "eq", Values: []string{"true"}}}}
-
-	tests := []struct {
-		name         string
-		filters      domain.SearchIncidentsFilters
-		withDelegate bool
-		wantDelegate bool
-	}{
-		{"slaBreached delegates", breached, true, true},
-		{"slaViolated delegates", violated, true, true},
-		{"percent delegates", percent, true, true},
-		{"no SLA filter does not delegate", plain, true, false},
-		{"no delegate wired stays on postgres", breached, false, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			repo := &capturingIncidentSearchRepo{stubIncidentRepo: &stubIncidentRepo{}}
-			delegate := &fakeIncidentSLADelegate{}
-			svc := NewIncidentService(repo, nil)
-			if tt.withDelegate {
-				svc = WithSLASearchDelegate(svc, delegate)
-			}
-
-			resp, err := svc.SearchIncidents(context.Background(), domain.SearchIncidentsRequest{Filters: tt.filters})
-			if err != nil {
-				t.Fatalf("SearchIncidents: %v", err)
-			}
-			if delegate.searched != tt.wantDelegate || (tt.wantDelegate && resp.Total != 99) {
-				t.Errorf("search delegated = %v (total %d), want %v", delegate.searched, resp.Total, tt.wantDelegate)
-			}
-			agg, err := svc.AggregateIncidents(context.Background(), domain.AggregateIncidentsRequest{Filters: tt.filters, GroupBy: "state"})
-			if err != nil {
-				t.Fatalf("AggregateIncidents: %v", err)
-			}
-			if delegate.aggregated != tt.wantDelegate || (tt.wantDelegate && agg.TotalRecords != 99) {
-				t.Errorf("aggregate delegated = %v, want %v", delegate.aggregated, tt.wantDelegate)
-			}
-			wantRepoCalls := 2
-			if tt.wantDelegate {
-				wantRepoCalls = 0
-			}
-			if repo.calls != wantRepoCalls {
-				t.Errorf("repository called %d times, want %d", repo.calls, wantRepoCalls)
-			}
-		})
-	}
-}
-
 // TestIncidentService_PostgresPercentFilterReachesRepository proves the
 // percent range is handed to the repository on the request (ParsedTaskSLA).
 func TestIncidentService_PostgresPercentFilterReachesRepository(t *testing.T) {
@@ -199,22 +142,4 @@ func (r *recordingTaskSLARepo) SearchIncidents(_ context.Context, req domain.Sea
 func (r *recordingTaskSLARepo) AggregateIncidents(_ context.Context, req domain.SearchIncidentsRequest, _, _, _, _ []string, _, _ *bool, _, _ *time.Time, _ string, _ int) (domain.AggregateResponse, error) {
 	*r.got = req.Filters.ParsedTaskSLA
 	return domain.AggregateResponse{}, nil
-}
-
-// The ServiceNow-backed incident service cannot express a percent range
-// through its existing endpoint, so it refuses rather than forwarding a
-// filter that would be silently ignored. client is nil: the refusal precedes
-// any call.
-func TestSNIncidentService_PercentFilterRejected_BreachedAccepted(t *testing.T) {
-	svc := NewServiceNowIncidentService(nil, nil)
-	pct := domain.SearchIncidentsFilters{Filters: []domain.IncidentFieldFilter{{Field: "taskSLABusinessElapsedPercent", Op: "gte", Values: []string{"75"}}}}
-	_, err := svc.SearchIncidents(contextWithUserIDToken("token"), domain.SearchIncidentsRequest{Filters: pct})
-	ve, ok := err.(*apierror.ValidationError)
-	if !ok || !strings.Contains(ve.Msg, "taskSLABusinessElapsedPercent") {
-		t.Fatalf("search: expected ValidationError naming the field, got %T: %v", err, err)
-	}
-	_, err = svc.AggregateIncidents(contextWithUserIDToken("token"), domain.AggregateIncidentsRequest{Filters: pct, GroupBy: "state"})
-	if _, ok := err.(*apierror.ValidationError); !ok {
-		t.Fatalf("aggregate: expected ValidationError, got %T: %v", err, err)
-	}
 }

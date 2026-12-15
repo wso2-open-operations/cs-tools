@@ -37,7 +37,7 @@ const (
 // each parses with no unknown clause (an unknown field silently never matches), and each
 // evaluates as the policy intends.
 func TestProductDiscussionSLA_Migration0311ConditionsParse(t *testing.T) {
-	raw, err := os.ReadFile("../../migrations/0312_product_discussions.sql")
+	raw, err := os.ReadFile("../../migrations/0383_product_discussions.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

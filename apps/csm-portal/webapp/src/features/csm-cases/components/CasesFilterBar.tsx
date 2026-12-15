@@ -87,6 +87,7 @@ import {
   type UnifiedFilterRow,
 } from "@features/csm-cases/utils/filterFieldAdapters";
 import { describeRelativeDatePlaceholder } from "@utils/resolveRelativeDatePlaceholder";
+import { useUrlSyncedText } from "@hooks/useUrlSyncedText";
 
 
 /**
@@ -141,12 +142,10 @@ export interface CasesFilters {
   excludeTags: string[];
   /** Project onboarding status values (`projectOnboardingStatus` op:in).
    * Unlike `states`/`tags`, this field has no `notIn` counterpart of its
-   * own: the domain is exactly the 4 fixed values in `ALL_ONBOARDING_STATUSES`
-   * (`onboardingStatus.ts`), so "not X" and "in every value except X" are
-   * equivalent, and `translateCaseDashboardFilters` (`widgetResourceConfig.ts`)
-   * folds a dashboard widget's `notIn` filter into this field's complement at
-   * the translation boundary rather than carrying a separate exclude field
-   * (and URL param) through the rest of the app. */
+   * own. "Not X" is not "in every value except X": a project with no
+   * onboarding status passes the first and fails the second, so a dashboard
+   * widget's `notIn` filter is not translated into this field
+   * (`translateCaseDashboardFilters`, `widgetResourceConfig.ts`). */
   onboardingStatuses: string[];
   /** Inclusive lower bound on the case's active task's SLA business-elapsed
    * percent (`taskSLABusinessElapsedPercent` op:gte). `null` = unset. */
@@ -543,6 +542,12 @@ export default function CasesFilterBar({
   showEngagementTypeFilter = false,
   showSalesRegionFilter = false,
 }: CasesFilterBarProps): JSX.Element {
+  // The box keeps its own text: bound to the URL-backed filter it would jump
+  // the cursor while editing mid-text (see useUrlSyncedText).
+  const [searchText, changeSearchText] = useUrlSyncedText(filters.search, (search) =>
+    onChange({ ...filters, search }),
+  );
+
   const activeCount = countActiveFilters(filters);
   const hasActive = activeCount > 0;
 
@@ -733,8 +738,8 @@ export default function CasesFilterBar({
             fullWidth
             size="small"
             placeholder="Search by case #, subject or internal ID…"
-            value={filters.search}
-            onChange={(e) => onChange({ ...filters, search: e.target.value })}
+            value={searchText}
+            onChange={(e) => changeSearchText(e.target.value)}
             slotProps={{
               input: {
                 startAdornment: (

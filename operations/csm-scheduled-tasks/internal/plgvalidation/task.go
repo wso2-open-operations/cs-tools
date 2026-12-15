@@ -92,6 +92,16 @@ const (
 
 const failuresNamed = 10
 
+// DefaultClassifyMaxPerRun is the classification attempts allowed in one run.
+const DefaultClassifyMaxPerRun = 200
+
+// runState is shared by the products of one run.
+type runState struct {
+	classifyLeft    int
+	classifySkipped int
+	throttled       bool // the AI service or Directory answered 429; no more attempts this run
+}
+
 // Searcher is the subset of *moesif.Client used here.
 type Searcher interface {
 	SearchEvents(ctx context.Context, q moesif.Query) ([]moesif.Hit, bool, error)
@@ -113,6 +123,9 @@ type Options struct {
 	BatchSize  int           // company ids per Moesif query
 	QueueLimit int
 	MaxPages   int
+	// ClassifyMaxPerRun caps classification attempts (a Directory read and an AI
+	// call) in one run, across all products; <= 0 is DefaultClassifyMaxPerRun.
+	ClassifyMaxPerRun int
 	// Directory and Classifier classify the owner's email domain; either nil
 	// leaves the classification to engineers.
 	Directory  Directory
@@ -134,18 +147,26 @@ func Run(src Searcher, ent Entity, opts Options, now func() time.Time) func(ctx 
 	if opts.Thresholds.Moderate <= 0 {
 		opts.Thresholds.Moderate = 5
 	}
+	if opts.ClassifyMaxPerRun <= 0 {
+		opts.ClassifyMaxPerRun = DefaultClassifyMaxPerRun
+	}
 	return func(ctx context.Context) error {
 		// An empty window would read every pairing as inactive and write that.
 		if opts.Window <= 0 {
 			return errors.New("plg registration validation: the activity window must be positive")
 		}
 		var failed []string
+		st := &runState{classifyLeft: opts.ClassifyMaxPerRun}
 		for _, product := range opts.Products {
-			f, err := runProduct(ctx, src, ent, opts, product, now().UTC())
+			f, err := runProduct(ctx, src, ent, opts, st, product, now().UTC())
 			if err != nil {
 				return err
 			}
 			failed = append(failed, f...)
+		}
+		if st.classifySkipped > 0 && !st.throttled {
+			slog.InfoContext(ctx, "plg registration validation: classification cap reached; the rest is classified on later runs",
+				"cap", opts.ClassifyMaxPerRun, "skipped", st.classifySkipped)
 		}
 		if len(failed) > 0 {
 			named := failed[:min(len(failed), failuresNamed)]
@@ -155,12 +176,12 @@ func Run(src Searcher, ent Entity, opts Options, now func() time.Time) func(ctx 
 	}
 }
 
-func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, product string, now time.Time) ([]string, error) {
+func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, st *runState, product string, now time.Time) ([]string, error) {
 	items, err := ent.Queue(ctx, product, now.Add(-opts.Window-opts.Grace), opts.QueueLimit)
 	if err != nil {
 		return nil, fmt.Errorf("plg registration validation: %s queue: %w", product, err)
 	}
-	events, err := readEvents(ctx, src, opts, platformNames(), items, now)
+	events, partial, err := readEvents(ctx, src, opts, platformNames(), items, now)
 	if err != nil {
 		return nil, fmt.Errorf("plg registration validation: %s: read Moesif events: %w", product, err)
 	}
@@ -168,17 +189,47 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, pro
 	var failed []string
 	counts := map[string]int{}
 	for _, it := range items {
+		if partial[it.CompanyID] {
+			counts["partial"]++
+		}
 		end := minTime(it.RegisteredOn.Add(opts.Window), now)
 		act := plgactivity.Derive(events[it.CompanyID], it.RegisteredOn, end)
 		class := it.EmailClassification
 		var newClass *string
-		if deref(class) == "" || deref(class) == classUnknown {
-			if canClassify(opts, it) {
+		if opts.DryRun {
+			// A dry run reads no personal data and spends no AI call or cap.
+			_, outcome, abandon := Decide(act, class, opts.Thresholds)
+			counts[outcome]++
+			slog.InfoContext(ctx, "plg registration validation: dry run", "product", product,
+				"orgPlatformId", it.OrgPlatformID, "events", act.EventCount, "actions", act.Actions,
+				"classification", deref(class), "classificationAttempted", false, "outcome", outcome, "abandon", abandon,
+				"promote", shouldPromote(opts, it, outcome, class))
+			continue
+		}
+		// UNKNOWN is the model's own answer (a failed call is an error, not UNKNOWN) and the AI service
+		// does not cache it, so asking again every run only repeats the call; an engineer can set it.
+		if deref(class) == "" {
+			switch {
+			case !canClassify(opts, it):
+			case st.classifyLeft <= 0:
+				st.classifySkipped++
+				counts["classifySkipped"]++
+			default:
+				st.classifyLeft--
 				counts["classifyAttempts"]++ // one Directory read each
-			}
-			if c, ok := classify(ctx, opts, it); ok {
-				class, newClass = &c, &c
-				counts["classified"]++
+				c, ok, throttled := classify(ctx, opts, it)
+				if ok {
+					class, newClass = &c, &c
+					counts["classified"]++
+				}
+				if throttled {
+					// Stop for the rest of the run; the rest is classified later.
+					if !st.throttled {
+						slog.WarnContext(ctx, "plg registration validation: classification throttled (429); no more attempts this run")
+					}
+					st.throttled = true
+					st.classifyLeft = 0
+				}
 			}
 		}
 		values, outcome, abandon := Decide(act, class, opts.Thresholds)
@@ -186,13 +237,10 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, pro
 			values = append(values, Value{Code: codeClass, TextValue: newClass})
 		}
 		counts[outcome]++
-		if opts.DryRun {
-			slog.InfoContext(ctx, "plg registration validation: dry run", "product", product,
-				"orgPlatformId", it.OrgPlatformID, "events", act.EventCount, "actions", act.Actions,
-				"classification", deref(class), "outcome", outcome, "abandon", abandon)
-			continue
-		}
-		res, err := ent.Apply(ctx, it.OrgPlatformID, ApplyRequest{Summary: summary(act, it.RegisteredOn, end), Values: values, Abandon: abandon})
+		res, err := ent.Apply(ctx, it.OrgPlatformID, ApplyRequest{
+			Summary: summary(act, it.RegisteredOn, end), Values: values, Abandon: abandon,
+			Promote: shouldPromote(opts, it, outcome, class),
+		})
 		var ae *apierror.Error
 		if errors.As(err, &ae) && ae.StatusCode == http.StatusNotFound && strings.Contains(ae.Body, "playbook") {
 			slog.WarnContext(ctx, "plg registration validation: no active registration playbook; product skipped", "product", product)
@@ -213,17 +261,29 @@ func runProduct(ctx context.Context, src Searcher, ent Entity, opts Options, pro
 		if res.Abandoned {
 			counts["abandoned"]++
 		}
+		if res.Promoted {
+			counts["promoted"]++
+		}
 	}
 	slog.InfoContext(ctx, "plg registration validation: done", "product", product, "dryRun", opts.DryRun,
 		"pairings", len(items), "eligible", counts[OutcomeEligible], "monitor", counts[OutcomeMonitor],
-		"excluded", counts[OutcomeExcluded], "abandoned", counts["abandoned"], "stale", counts["stale"], "classified", counts["classified"],
-		"classifyAttempts", counts["classifyAttempts"],
+		"excluded", counts[OutcomeExcluded], "abandoned", counts["abandoned"], "promoted", counts["promoted"], "stale", counts["stale"], "classified", counts["classified"],
+		"classifyAttempts", counts["classifyAttempts"], "classifySkipped", counts["classifySkipped"],
+		"partial", counts["partial"],
 		"valuesWritten", counts["written"],
 		"valuesSkipped", counts["skipped"], "failed", len(failed))
 	return failed, nil
 }
 
 const classUnknown = "UNKNOWN"
+
+// shouldPromote says whether an ELIGIBLE pairing is closed and moved to PLG_CS_ELIGIBLE
+// now. Not while its owner's email is still to be classified (a failed or capped
+// lookup, retried next run): an internal or disposable one would be excluded, and a
+// promoted pairing leaves the queue, so it would never be looked at again.
+func shouldPromote(opts Options, it QueueItem, outcome string, class *string) bool {
+	return outcome == OutcomeEligible && (deref(class) != "" || !canClassify(opts, it))
+}
 
 // canClassify says whether classification is on and the pairing has an owner, so
 // classify will read the Directory.
@@ -235,68 +295,107 @@ func canClassify(opts Options, it QueueItem) bool {
 // role mailbox, and asks the AI service about the domain. A personal domain
 // with a role or test mailbox is DISPOSABLE. Any failure leaves the pairing
 // unclassified until the next run; logs carry the pairing id only.
-func classify(ctx context.Context, opts Options, it QueueItem) (string, bool) {
+func classify(ctx context.Context, opts Options, it QueueItem) (class string, ok, throttled bool) {
 	if !canClassify(opts, it) {
-		return "", false
+		return "", false, false
 	}
-	email, err := opts.Directory.UserEmail(ctx, *it.OwnerUserID)
+	email, err := opts.Directory.UserEmail(ctx, deref(it.Region), *it.OwnerUserID)
 	if err != nil {
+		if errors.Is(err, ErrThrottled) {
+			return "", false, true
+		}
 		slog.WarnContext(ctx, "plg registration validation: owner email lookup failed", "orgPlatformId", it.OrgPlatformID, "err", err)
-		return "", false
+		return "", false, false
 	}
-	domain, role, ok := splitEmail(email)
-	if !ok {
+	domain, role, valid := splitEmail(email)
+	if !valid {
 		slog.WarnContext(ctx, "plg registration validation: owner email is malformed", "orgPlatformId", it.OrgPlatformID)
-		return "", false
+		return "", false, false
 	}
-	class, err := opts.Classifier.Classify(ctx, domain)
+	class, err = opts.Classifier.Classify(ctx, domain)
 	if err != nil {
+		if errors.Is(err, ErrThrottled) {
+			return "", false, true
+		}
 		slog.WarnContext(ctx, "plg registration validation: domain classification failed", "orgPlatformId", it.OrgPlatformID, "err", err)
-		return "", false
+		return "", false, false
 	}
 	if class == "PERSONAL" && role {
 		class = "DISPOSABLE"
 	}
-	return class, true
+	return class, true, false
 }
 
-// readEvents reads the platform's events for the queued companies, grouped by company id.
-func readEvents(ctx context.Context, src Searcher, opts Options, platforms []string, items []QueueItem, now time.Time) (map[string][]plgactivity.Event, error) {
+// readEvents reads the platform's events for the queued companies, grouped by
+// company id. A batch that overflows MaxPages is split in half by company and
+// each half read, down to one company; a company that still overflows keeps the
+// partial read (oldest events first, a lower bound), logged by id, and counts as
+// partial.
+func readEvents(ctx context.Context, src Searcher, opts Options, platforms []string, items []QueueItem, now time.Time) (map[string][]plgactivity.Event, map[string]bool, error) {
 	byCompany := map[string][]plgactivity.Event{}
+	partial := map[string]bool{}
 	for start := 0; start < len(items); start += opts.BatchSize {
 		batch := items[start:min(start+opts.BatchSize, len(items))]
 		var ids []string
-		from, to := batch[0].RegisteredOn, batch[0].RegisteredOn
 		for _, it := range batch {
 			if !slices.Contains(ids, it.CompanyID) {
 				ids = append(ids, it.CompanyID)
 			}
-			from = minTime(from, it.RegisteredOn)
-			to = maxTime(to, it.RegisteredOn.Add(opts.Window))
 		}
-		hits, more, err := src.SearchEvents(ctx, moesif.Query{
-			From:     from,
-			To:       minTime(to, now),
-			Filter:   platformFilter(platforms, ids),
-			Fields:   []string{"company_id", "request.time", ActionField},
-			MaxPages: opts.MaxPages,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if more {
-			return nil, errors.New("more events than one query reads; raise PLG_REGISTRATION_VALIDATION_MAX_PAGES")
-		}
-		for _, h := range hits {
-			at, ok := moesif.ParseTime(moesif.Text(h.Source, "request.time"))
-			company := moesif.Text(h.Source, "company_id")
-			if !ok || company == "" {
-				continue
-			}
-			byCompany[company] = append(byCompany[company], plgactivity.Event{At: at, Action: moesif.Text(h.Source, ActionField)})
+		if err := readBatch(ctx, src, opts, platforms, batch, ids, now, byCompany, partial); err != nil {
+			return nil, nil, err
 		}
 	}
-	return byCompany, nil
+	return byCompany, partial, nil
+}
+
+// readBatch reads the events of ids (the distinct companies of batch).
+func readBatch(ctx context.Context, src Searcher, opts Options, platforms []string, batch []QueueItem, ids []string, now time.Time, byCompany map[string][]plgactivity.Event, partial map[string]bool) error {
+	from, to := batch[0].RegisteredOn, batch[0].RegisteredOn
+	for _, it := range batch {
+		from = minTime(from, it.RegisteredOn)
+		to = maxTime(to, it.RegisteredOn.Add(opts.Window))
+	}
+	hits, more, err := src.SearchEvents(ctx, moesif.Query{
+		From:     from,
+		To:       minTime(to, now),
+		Filter:   platformFilter(platforms, ids),
+		Fields:   []string{"company_id", "request.time", ActionField},
+		MaxPages: opts.MaxPages,
+	})
+	if err != nil {
+		return err
+	}
+	if more {
+		if len(ids) > 1 {
+			half := len(ids) / 2
+			for _, part := range [][]string{ids[:half], ids[half:]} {
+				var sub []QueueItem
+				for _, it := range batch {
+					if slices.Contains(part, it.CompanyID) {
+						sub = append(sub, it)
+					}
+				}
+				if err := readBatch(ctx, src, opts, platforms, sub, part, now, byCompany, partial); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		// One company with more events than a query reads: use what was read.
+		slog.WarnContext(ctx, "plg registration validation: company has more events than one query reads; using the partial read; raise PLG_REGISTRATION_VALIDATION_MAX_PAGES",
+			"companyId", ids[0])
+		partial[ids[0]] = true
+	}
+	for _, h := range hits {
+		at, ok := moesif.ParseTime(moesif.Text(h.Source, "request.time"))
+		company := moesif.Text(h.Source, "company_id")
+		if !ok || company == "" {
+			continue
+		}
+		byCompany[company] = append(byCompany[company], plgactivity.Event{At: at, Action: moesif.Text(h.Source, ActionField)})
+	}
+	return nil
 }
 
 func platformFilter(platforms []string, companyIDs []string) map[string]any {

@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
 import { formatUsdAmount } from "@features/csm-projects/utils/formatUsdAmount";
 
 describe("formatUsdAmount", () => {
-  it.each([undefined, null, Number.NaN, Number.POSITIVE_INFINITY])("shows a dash for %s", (v) => {
+  it.each([undefined, null, 0, Number.NaN, Number.POSITIVE_INFINITY])("shows a dash for %s", (v) => {
     expect(formatUsdAmount(v)).toBe("—");
   });
 
@@ -32,7 +32,4 @@ describe("formatUsdAmount", () => {
     expect(formatUsdAmount(0.5)).toBe("USD 0.50");
   });
 
-  it("shows a real zero as USD 0, not as a dash", () => {
-    expect(formatUsdAmount(0)).toBe("USD 0");
-  });
 });

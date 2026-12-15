@@ -44,6 +44,11 @@ export const PROJECT_HUB_EMPTY_SEARCH_SUBTITLE =
 export const PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE =
   "Projects will appear here once they are created or assigned to you";
 
+export const PROJECT_HUB_EMPTY_INTERNAL_TITLE = "No projects available";
+
+export const PROJECT_HUB_EMPTY_INTERNAL_SUBTITLE =
+  "Your account currently has no projects associated with the Customer Portal. Please use the CSM Portal for all support-related activities.";
+
 export const PROJECT_HUB_SEARCH_PLACEHOLDER = "Search projects...";
 
 export const PROJECT_HUB_SUBTITLE_SELECT =

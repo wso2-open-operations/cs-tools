@@ -53,19 +53,24 @@ export function DashboardCharts({ data }: { data?: DashboardAnalytics }): JSX.El
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
-          <SectionCard fill title="Registration Qualification Overview">
-            {data ? <DonutChart data={data.qualificationOverview} humanize /> : <LoadingBlock />}
+          <SectionCard fill title="Registrations by Region">
+            {data ? <CountBarChart data={readable(data.registrationsByRegion)} /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
       </Grid>
 
       <Grid container spacing={2}>
-        <Grid size={{ xs: 12, md: 7 }}>
+        <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="Registrations by Entry Product">
             {data ? <CountBarChart data={data.registrationsByEntryProduct} /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
-        <Grid size={{ xs: 12, md: 5 }}>
+        <Grid size={{ xs: 12, md: 4 }}>
+          <SectionCard fill title="UTM Sources of the Registrations">
+            {data ? <DonutChart data={readable(data.utmSources)} solid /> : <LoadingBlock />}
+          </SectionCard>
+        </Grid>
+        <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="Email Classification by Registration">
             {data ? <DonutChart data={emailClasses(data.emailClassification)} humanize keepEmptyLabels /> : <LoadingBlock />}
           </SectionCard>
@@ -73,12 +78,12 @@ export function DashboardCharts({ data }: { data?: DashboardAnalytics }): JSX.El
       </Grid>
 
       <Grid container spacing={2}>
-        <Grid size={{ xs: 12, md: 5 }}>
-          <SectionCard fill title="UTM Sources of the Registrations">
-            {data ? <DonutChart data={readable(data.utmSources)} solid /> : <LoadingBlock />}
+        <Grid size={{ xs: 12, md: 4 }}>
+          <SectionCard fill title="Registration Qualification Overview">
+            {data ? <DonutChart data={data.qualificationOverview} humanize /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
-        <Grid size={{ xs: 12, md: 7 }}>
+        <Grid size={{ xs: 12, md: 8 }}>
           <SectionCard fill title="Qualified Registrations with UTM">
             {data ? (
               <StackedBarChart rows={readable(data.qualifiedByUtm)} segments={segments} />
