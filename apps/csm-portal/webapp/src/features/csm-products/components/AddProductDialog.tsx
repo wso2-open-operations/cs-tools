@@ -42,14 +42,19 @@ import {
 } from "@features/csm-products/utils/catalogProducts";
 
 interface AddProductDialogProps {
+  /** The class the form starts on, e.g. the open Services or Apps tab's own. */
+  initialClass?: ProductFormValues["class"];
   onClose: () => void;
   /** Called after the product was created, with a message for the success banner. */
   onSaved: (message: string) => void;
 }
 
 /** Create a product; saving applies at once. Versions are added separately. */
-export default function AddProductDialog({ onClose, onSaved }: AddProductDialogProps): JSX.Element {
-  const [form, setForm] = useState<ProductFormValues>(emptyProductForm);
+export default function AddProductDialog({ initialClass, onClose, onSaved }: AddProductDialogProps): JSX.Element {
+  const [form, setForm] = useState<ProductFormValues>(() => ({
+    ...emptyProductForm(),
+    class: initialClass ?? "software",
+  }));
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = useCatalogWrite();
