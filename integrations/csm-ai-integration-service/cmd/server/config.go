@@ -55,6 +55,8 @@ const (
 // EmailDomainModel is the model asked about email domains, SmartIncidentModel
 // the one that groups a window of SRE alerts, and SmartIncidentTimeout that
 // call's own timeout (Timeout is for the dashboard and email domain calls).
+//
+// EmailDomainModel is the model asked about email domains.
 type config struct {
 	APIKey               string
 	Model                string

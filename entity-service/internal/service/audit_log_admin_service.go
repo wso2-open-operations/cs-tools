@@ -289,6 +289,15 @@ func checkAuditColumns(columns []domain.AuditTableColumn, req domain.RegisterAud
 		return nil, nil, nil, err
 	}
 
+	// A binary column is never logged, so there is no value to hide. register_audit also
+	// stores it as left out, which would make masking it a column that is both, and a
+	// stopped table with such settings could not be turned back on.
+	for _, c := range masked {
+		if byName[c].IsBinary {
+			return nil, nil, nil, &apierror.ValidationError{Msg: "a binary column is never logged, so it cannot be masked: " + quoteForMessage(c)}
+		}
+	}
+
 	// A column is left out or has its value hidden, not both: the screen cannot make that
 	// choice and a request that does is ambiguous about what is recorded.
 	leftOut := make(map[string]bool, len(excluded))
@@ -361,6 +370,11 @@ func changeRefused(stale bool, err error) error {
 func (s *auditLogAdminService) planChange(ctx context.Context, action, table string, req domain.RegisterAuditTableRequest, reason string, stale bool) (*repository.AuditApply, error) {
 	current, err := s.findTable(ctx, table)
 	if err != nil {
+		var missing *apierror.NotFoundError
+		if stale && errors.As(err, &missing) {
+			// The request exists; it is the table that is gone since it was made.
+			return nil, changeRefused(true, err)
+		}
 		return nil, err
 	}
 	refuse := func(msg string) error {
@@ -492,6 +506,7 @@ func (s *auditLogAdminService) decide(ctx context.Context, id, note, outcome str
 	if err != nil {
 		return domain.AuditChangeRequest{}, err
 	}
+	id = strings.ToLower(strings.TrimSpace(id))
 	if !auditCursorUUID.MatchString(id) {
 		return domain.AuditChangeRequest{}, &apierror.NotFoundError{Msg: "change request not found"}
 	}

@@ -145,7 +145,7 @@ func skipTotalSearches(scoped *repository.Scoped) []struct {
 			}, nil, nil, nil, nil)
 		}},
 		{"problems", func(scope repository.SearchScope, skip bool) (any, int, error) {
-			return problems.SearchProblems(as(scope), domain.SearchProblemsRequest{Pagination: page, SkipTotal: skip}, nil, nil, nil)
+			return problems.SearchProblems(as(scope), domain.SearchProblemsRequest{Pagination: page, SkipTotal: skip}, nil, nil, nil, nil)
 		}},
 		{"conversations", func(scope repository.SearchScope, skip bool) (any, int, error) {
 			return conversations.SearchConversations(as(scope), domain.SearchConversationsRequest{

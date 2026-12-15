@@ -20,10 +20,13 @@ import "@testing-library/jest-dom/vitest";
 
 const navigateMock = vi.fn();
 const postOutageMutateMock = vi.fn();
+// What the page reads as its router state and as the linked incident.
+const routerState: { value: unknown } = { value: undefined };
+const linkedIncident: { value: { number: string; state: string } | undefined } = { value: undefined };
 
 vi.mock("react-router", () => ({
   useNavigate: () => navigateMock,
-  useLocation: () => ({ state: undefined }),
+  useLocation: () => ({ state: routerState.value }),
 }));
 vi.mock("@context/error-banner/ErrorBannerContext", () => ({
   useErrorBanner: () => ({ showError: vi.fn() }),
@@ -33,6 +36,9 @@ vi.mock("@features/csm-operations/api/useOutages", () => ({
   useGetOutageMetadata: () => ({ data: undefined }),
 }));
 vi.mock("@api/useSearchConfigurationItems", () => ({ useSearchConfigurationItems: vi.fn() }));
+vi.mock("@features/csm-operations/api/useGetIncident", () => ({
+  useGetIncident: () => ({ data: linkedIncident.value }),
+}));
 vi.mock("@features/csm-operations/api/useSearchIncidentsForSelect", () => ({
   useSearchIncidentsForSelect: vi.fn(),
 }));
@@ -163,5 +169,37 @@ describe("CreateOutagePage — email opt-ins", () => {
       impact: "2 - High",
       state: "Investigating",
     });
+  });
+});
+
+describe("CreateOutagePage — an outage from an incident that is already over", () => {
+  beforeEach(() => {
+    postOutageMutateMock.mockReset();
+    routerState.value = { incidentId: "inc-1" };
+  });
+  afterEach(() => {
+    routerState.value = undefined;
+    linkedIncident.value = undefined;
+  });
+
+  it("needs an end time, and says why", () => {
+    linkedIncident.value = { number: "INC0001", state: "RESOLVED" };
+    render(<CreateOutagePage />);
+    fillRequired();
+
+    expect(screen.getByRole("button", { name: "Begin outage" })).toBeDisabled();
+    expect(screen.getByText("INC0001 is Resolved, so this outage needs an end time.")).toBeInTheDocument();
+
+    fireEvent.change(pickerInput("End"), { target: { value: "03/01/2099 12:05 PM" } });
+    expect(screen.getByRole("button", { name: "Begin outage" })).toBeEnabled();
+  });
+
+  it("leaves End optional under an open incident", () => {
+    linkedIncident.value = { number: "INC0001", state: "IN_PROGRESS" };
+    render(<CreateOutagePage />);
+    fillRequired();
+
+    expect(screen.getByRole("button", { name: "Begin outage" })).toBeEnabled();
+    expect(screen.queryByText(/needs an end time/)).not.toBeInTheDocument();
   });
 });

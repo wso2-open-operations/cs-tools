@@ -321,7 +321,7 @@ func TestChangeRequestProposalIntegration_KeepLegacyProposerMigrationIsSafeToRun
 	if !owner {
 		t.Skip("the connected role does not own work_item, so it cannot run the migration's DDL: connect as its owner")
 	}
-	sqlBytes, err := os.ReadFile("../../migrations/0250_change_request_keep_legacy_proposer.sql")
+	sqlBytes, err := os.ReadFile("../../migrations/0354_change_request_keep_legacy_proposer.sql")
 	if err != nil {
 		t.Fatalf("read migration: %v", err)
 	}

@@ -100,8 +100,7 @@ const (
 	TypeProjectContactInvited Type = "project_contact.invited"
 	// TypeSLAClockRegister belongs to csm-notification-service's own
 	// internal/slaengine, not its internal/dispatch — see
-	// SLAClockRegisterPayload's own doc comment. Published once, from
-	// sn_case_service.go's publishCaseCreated; unlike every payload above,
+	// SLAClockRegisterPayload's own doc comment. Published once, on case creation; unlike every payload above,
 	// there is no separate "tier reached"/breach event type here —
 	// csm-notification-service's slaengine owns that half of the mechanism
 	// entirely (it also sends the Google Chat breach alert directly,
@@ -149,9 +148,8 @@ type Envelope struct {
 // but csm-notification-service's actual schema requires every field below
 // (see its events.Validate), so that version was never actually
 // publishable: csm-notification-service would reject it outright. Name is
-// the comment author's resolved display name (see
-// snCaseService.publishCommentAdded's own doc comment for how this service
-// obtains it, since ServiceNow's create-comment response doesn't carry
+// the comment author's resolved display name (resolved by this service, since
+// ServiceNow's create-comment response doesn't carry
 // one), not the case reporter.
 type CommentAddedPayload struct {
 	Name       string `json:"name"`
@@ -173,12 +171,24 @@ type CommentAddedPayload struct {
 	CommentID            string `json:"commentId"`
 	// IsInternalNote is true when this comment is a work note
 	// (domain.CommentTypeWorkNote) — never customer-visible, and Recipients
-	// is already filtered to wso2.com addresses only for this case (see
-	// snCaseService.publishCommentAdded's own doc comment). Mirrors
+	// is already filtered to wso2.com addresses only for this case. Mirrors
 	// csm-notification-service's own IsInternalNote field, which renders a
 	// distinct email layout for it.
 	IsInternalNote bool     `json:"isInternalNote,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// CustomerRecipients is the part of Recipients who are REGISTERED
+	// contacts of the case's project (and not default watchers): they are
+	// sent the customer-portal link, whatever their user type, and everyone
+	// else in Recipients the CSM-portal link. Always sent, an empty list
+	// meaning nobody is a contact; a consumer that does not receive the
+	// field (an older publisher) classifies by role instead.
+	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs maps a recipient's email (lowercased) to their user id,
+	// for the consumer's send log, which names who was emailed by id and never
+	// by address. Only recipients entity-service knows a user for are in it (the
+	// case's watchers and account stakeholders; not an announcement's
+	// project-contact recipients nor the onboarding owner).
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// AuthorEmail is the comment author's own resolved email -- already
 	// available at publish time (the same author lookup that resolves Name
 	// above), added so csm-notification-service can classify the author as
@@ -213,8 +223,7 @@ type CommentAddedPayload struct {
 	// holding CSEngineerRole -- entity-service's own "support engineer"
 	// vocabulary, the same one the CSM-native SLA engine already uses to
 	// complete a case's response clock (see case_service.go's
-	// isSupportEngineerAuthor / sn_case_service.go's
-	// isSupportEngineerAuthorSN). Lets csm-notification-service's own SLA
+	// isSupportEngineerAuthor). Lets csm-notification-service's own SLA
 	// tracking complete a case's response clock the moment a qualifying
 	// reply lands, without needing any identity/role resolution of its
 	// own -- the signal entity-service is uniquely positioned to compute,
@@ -271,14 +280,17 @@ type StatusChangedPayload struct {
 	// them.
 	PreviousStatus string   `json:"previousStatus,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAssignedPayload is the Payload shape for TypeCaseAssigned — mirrors
 // csm-notification-service's own CaseAssignedPayload, same reasoning as
 // CommentAddedPayload above. AssigneeName/AssigneeEmail identify who the
 // case is now assigned *to*, not who performed the assignment: this
-// service has no inbound identity layer able to resolve the latter (see
-// snCaseService.publishCaseAssigned's own doc comment), but the new
+// service has no inbound identity layer able to resolve the latter, but the new
 // assignee's email is directly available on the update request with no
 // extra lookup needed.
 type CaseAssignedPayload struct {
@@ -291,14 +303,17 @@ type CaseAssignedPayload struct {
 	WSO2CaseID string   `json:"wso2CaseId,omitempty"`
 	CaseTitle  string   `json:"caseTitle,omitempty"`
 	Recipients []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAcknowledgedPayload is the Payload shape for TypeCaseAcknowledged —
 // mirrors csm-notification-service's own CaseAcknowledgedPayload. Unlike
 // every other case.* payload above, this one has no Recipients/email
 // audience at all: acknowledging a case only triggers a Google Chat alert
-// (see snCaseService.publishCaseAcknowledged's own doc comment for why
-// there's no email reaction). Severity is the raw uppercase severity
+// (there's no email reaction). Severity is the raw uppercase severity
 // string (e.g. "CRITICAL"), the same value CaseCreatedPayload.Priority
 // carries — csm-notification-service maps it to a display label/color for
 // the Chat card.
@@ -385,6 +400,10 @@ type SeverityChangedPayload struct {
 	SRETeamID   string   `json:"sreTeamId,omitempty"`
 	SRETeamName string   `json:"sreTeamName,omitempty"`
 	Recipients  []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseTypeChangedPayload is the Payload shape for TypeCaseTypeChanged. No
@@ -489,6 +508,10 @@ type CaseCreatedPayload struct {
 	// publisher that never sent this field at all.
 	DescriptionTruncated bool     `json:"descriptionTruncated,omitempty"`
 	Recipients           []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients []string `json:"customerRecipients"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // IncidentCreatedPayload is the Payload shape for TypeIncidentCreated —
@@ -576,7 +599,7 @@ type IncidentCreatedPayload struct {
 // and checked before a comment is allowed to cancel an escalation — otherwise
 // a customer's own comment would silence the page meant to get their incident
 // attended to. Resolving one needs a follow-up comment search (see
-// snCaseService.resolveCommentAuthor), so it is flagged here rather than
+// caseService's comment-author resolution), so it is flagged here rather than
 // built speculatively.
 type IncidentCommentAddedPayload struct {
 	// CommentID is the created comment, for traceability in the escalation
@@ -623,6 +646,14 @@ type ProjectContactInvitedPayload struct {
 	// so the wire shape is unchanged for them. Mirror any change here in
 	// csm-notification-service's own copy of this struct.
 	Resend bool `json:"isResend,omitempty"`
+	// ProjectID is the project's id, so the email can link to it in the
+	// Customer Portal. Set only for an internal member.
+	ProjectID string `json:"projectId,omitempty"`
+	// IsInternalMember marks a person added to an internal project (one with no
+	// Salesforce record). They already have an account and are REGISTERED when
+	// added, so no identity is provisioned and the email only says they were
+	// added. Omitted on every other invitation.
+	IsInternalMember bool `json:"isInternalMember,omitempty"`
 }
 
 // ProjectContactRegisteredPayload is the payload of TypeProjectContactRegistered.

@@ -26,6 +26,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { Send, FileText } from "@wso2/oxygen-ui-icons-react";
 import { type JSX } from "react";
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 import { CHAT_MAX_CHARS } from "@features/support/constants/chatConstants";
 
 const CHAT_PLACEHOLDER = "Type your message...";
@@ -46,6 +47,7 @@ export default function ChatInput({
   typingDisabled = false,
   onRequestTokens,
 }: ChatInputProps): JSX.Element | null {
+  const { canCreateCase } = useCustomerPermissions();
   const isTooLong = inputValue.length > CHAT_MAX_CHARS;
   const isInputBlocked = isSending || typingDisabled;
   const isSendDisabled = !inputValue.trim() || isInputBlocked || isTooLong;
@@ -87,44 +89,46 @@ export default function ChatInput({
       )}
 
       {/* Create Case Banner */}
-      <Box
-        sx={{
-          px: 6,
-          py: 1.5,
-          bgcolor: alpha(colors.yellow[800], 0.05),
-        }}
-      >
+      {canCreateCase && (
         <Box
           sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "flex-end",
+            px: 6,
+            py: 1.5,
+            bgcolor: alpha(colors.yellow[800], 0.05),
           }}
         >
-          <Button
-            onClick={onCreateCase}
-            loading={isCreateCaseLoading}
-            loadingPosition="start"
-            variant="outlined"
-            size="small"
-            color="warning"
-            startIcon={<FileText size={14} />}
+          <Box
             sx={{
-              textTransform: "none",
-              fontWeight: 500,
-              backgroundColor: "background.paper",
-              borderColor: "orange.300",
-              textColor: "orange.600",
-              "&:hover": {
-                backgroundColor: "orange.50",
-                borderColor: "orange.400",
-              },
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
             }}
           >
-            {isCreateCaseLoading ? "Loading..." : "Create Case"}
-          </Button>
+            <Button
+              onClick={onCreateCase}
+              loading={isCreateCaseLoading}
+              loadingPosition="start"
+              variant="outlined"
+              size="small"
+              color="warning"
+              startIcon={<FileText size={14} />}
+              sx={{
+                textTransform: "none",
+                fontWeight: 500,
+                backgroundColor: "background.paper",
+                borderColor: "orange.300",
+                textColor: "orange.600",
+                "&:hover": {
+                  backgroundColor: "orange.50",
+                  borderColor: "orange.400",
+                },
+              }}
+            >
+              {isCreateCaseLoading ? "Loading..." : "Create Case"}
+            </Button>
+          </Box>
         </Box>
-      </Box>
+      )}
 
       {/* Input Area */}
       <Box sx={{ p: 2, bgcolor: "background.paper", flexShrink: 0 }}>

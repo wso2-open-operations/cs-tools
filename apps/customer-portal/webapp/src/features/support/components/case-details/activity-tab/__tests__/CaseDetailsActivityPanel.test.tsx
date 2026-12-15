@@ -38,6 +38,7 @@ const mockCaseComments = [
     type: "comments",
     createdOn: "2026-02-12T10:30:15",
     createdBy: "support@wso2.com",
+    createdByIsInternal: true,
     isEscalated: false,
   },
   {
@@ -107,6 +108,11 @@ vi.mock("@hooks/useCustomerPermissions", () => ({
   }),
 }));
 
+// The comment box is only drawn for callers who may create cases.
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({ canCreateCase: true, isLoading: false }),
+}));
+
 vi.mock("@asgardeo/react", () => ({
   useAsgardeo: vi.fn(() => ({
     isSignedIn: true,
@@ -157,17 +163,17 @@ describe("CaseDetailsActivityPanel", () => {
     expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
   });
 
-  it("should show the author's identity for non-current-user comments", () => {
+  // The "Support Engineer" text chip was replaced by a "Technical Team" badge
+  // on the avatar, driven by the backend's createdByIsInternal flag.
+  it("should badge the avatar of a comment from an internal author", () => {
     renderPanel();
-    // No generic "Support Engineer" chip any more: the author's email is shown
-    // when the comment carries no full name.
-    expect(screen.getByText("support@wso2.com")).toBeInTheDocument();
-    expect(screen.queryByText(/Support Engineer/)).not.toBeInTheDocument();
+    expect(screen.getAllByLabelText("Technical Team")).toHaveLength(1);
   });
 
+  // The "Case created on" divider was removed from the activity timeline in
+  // 0af76cc7d ("caseCreatedOn is no longer passed through"), so supplying the
+  // date must not bring it back.
   it("should not show the case created divider even when caseCreatedOn is provided", () => {
-    // Deliberately removed when the activity area became a single scrollable
-    // list (the prop is accepted but no longer rendered).
     renderPanel({ caseCreatedOn: "2026-01-31 10:45:12" });
     expect(screen.queryByText(/Case created on/)).not.toBeInTheDocument();
   });

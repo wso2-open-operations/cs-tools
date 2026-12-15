@@ -15,7 +15,7 @@
 // under the License.
 
 // The internal-only work item guard: the Go denylist agrees with
-// work_item_type_is_internal_only() (migration 100030_product_discussions_rls.sql), and the guard refuses a
+// work_item_type_is_internal_only() (migration 100037_product_discussions_rls.sql), and the guard refuses a
 // product discussion's id while passing every other type. Skipped without
 // ENTITY_TEST_DATABASE_URL.
 

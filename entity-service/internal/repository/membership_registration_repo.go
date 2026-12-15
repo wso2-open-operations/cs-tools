@@ -47,6 +47,11 @@ type MembershipRegistrationRepository interface {
 	// is an empty slice, never an error -- the overwhelmingly common case,
 	// since this runs on every profile load.
 	InvitedMembershipsByEmail(ctx context.Context, email string) ([]InvitedMembership, error)
+	// RegisterInternalMemberships moves the caller's outstanding invitations
+	// to projects with no Salesforce record to REGISTERED and returns them.
+	// It is one statement, so with nothing outstanding (the usual case, as
+	// this runs on every profile load) it changes nothing and returns none.
+	RegisterInternalMemberships(ctx context.Context, email string) ([]domain.RegisteredInternalMembership, error)
 }
 
 type registrationRepo struct {
@@ -59,14 +64,19 @@ func NewMembershipRegistrationRepository(db *pgxpool.Pool) MembershipRegistratio
 }
 
 // InvitedMembershipsByEmail implements MembershipRegistrationRepository. project_contact
-// is matched on its own email (case-insensitively), the same join
-// access_repo.go's RegisteredProjectIDs uses for the mirror-image state.
+// is matched on its own email (case-insensitively) and must be bound to the
+// caller's own user: its account_contact is linked (user_id) to an active user
+// holding that same email, the check access_repo.go's RegisteredProjectIDs
+// applies to the mirror-image state. Equal addresses alone never register a
+// membership, so a person who now holds an address cannot accept an invitation
+// that was sent to the contact who held it before.
 func (r *registrationRepo) InvitedMembershipsByEmail(ctx context.Context, email string) ([]InvitedMembership, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT pc.sf_id, ac.sf_id
 		FROM project_contact pc
 		JOIN account_contact ac ON ac.id = pc.account_contact_id
 		WHERE LOWER(pc.email) = LOWER($1)
+		  AND `+linkedMemberUserExists("$1")+`
 		  AND pc.state::TEXT = ANY($2::text[])
 		  AND NULLIF(TRIM(pc.sf_id), '') IS NOT NULL
 		  AND NULLIF(TRIM(ac.sf_id), '') IS NOT NULL
@@ -87,6 +97,39 @@ func (r *registrationRepo) InvitedMembershipsByEmail(ctx context.Context, email 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("register memberships: iterate invited memberships: %w", err)
+	}
+	return out, nil
+}
+
+func (r *registrationRepo) RegisterInternalMemberships(ctx context.Context, email string) ([]domain.RegisteredInternalMembership, error) {
+	rows, err := r.db.Query(ctx, `
+		UPDATE project_contact pc
+		SET state = 'REGISTERED'::project_contact_state_enum, updated_on = NOW(), updated_by = $3
+		FROM project p
+		JOIN account a ON a.id = p.account_id AND a.is_internal
+		WHERE p.id = pc.project_id
+		  AND LOWER(pc.email) = LOWER($1)
+		  AND pc.state::TEXT = ANY($2::text[])
+		RETURNING pc.id, COALESCE(p.name, ''), COALESCE(p.key, ''),
+		          COALESCE((SELECT u.first_name FROM "user" u WHERE LOWER(u.email) = LOWER($1) LIMIT 1), ''),
+		          COALESCE((SELECT u.last_name FROM "user" u WHERE LOWER(u.email) = LOWER($1) LIMIT 1), '')`,
+		email, []string{domain.MembershipStateInvited, domain.MembershipStateReInvited},
+		domain.PortalMembershipWriteActor)
+	if err != nil {
+		return nil, fmt.Errorf("register memberships: register internal memberships: %w", err)
+	}
+	defer rows.Close()
+
+	out := []domain.RegisteredInternalMembership{}
+	for rows.Next() {
+		var m domain.RegisteredInternalMembership
+		if err := rows.Scan(&m.ProjectContactID, &m.ProjectName, &m.ProjectKey, &m.GivenName, &m.FamilyName); err != nil {
+			return nil, fmt.Errorf("register memberships: scan internal membership: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("register memberships: iterate internal memberships: %w", err)
 	}
 	return out, nil
 }

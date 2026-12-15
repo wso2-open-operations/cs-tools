@@ -50,7 +50,7 @@ import (
 
 // msgAcceptNobodyRecordedFull is the whole refusal: pinned word for word because the pages and
 // the contract show it.
-const msgAcceptNobodyRecordedFull = `nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time`
+const msgAcceptNobodyRecordedFull = `nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time`
 
 // leftoverInCustomerApproval is a change in Customer Approval that carries a date nobody is
 // recorded as having proposed: a WSO2 user's, or one left over from an earlier cycle. It waits by
@@ -864,7 +864,7 @@ func (t *sqlTrace) sawTheContactCheckInABatch() bool {
 // role as the flow's own pool) and returns the recording.
 func (f *crFlow) traceSQL() *sqlTrace {
 	f.t.Helper()
-	cfg, err := pgxpool.ParseConfig(os.Getenv("CHANGE_REQUEST_TEST_DSN"))
+	cfg, err := pgxpool.ParseConfig(changeRequestTestDSN(f.t))
 	if err != nil {
 		f.t.Fatalf("parse DSN: %v", err)
 	}
@@ -921,7 +921,7 @@ func TestChangeRequestProposalIntegration_ARecordedProposerIsAcceptedEndToEnd(t 
 }
 
 // A customer who proposes exactly the time that is stored but nobody proposed is told so, not
-// that it "is already proposed and waiting for WSO2's response" (it is not a proposal, and a
+// that it "is already proposed and waiting for Choreo Labs' response" (it is not a proposal, and a
 // second write of the same value could not make them its proposer).
 func TestChangeRequestProposalIntegration_ACustomerCannotClaimAStoredTimeByWritingItAgain(t *testing.T) {
 	f, id := leftoverInCustomerApproval(t)
@@ -1081,7 +1081,7 @@ func TestChangeRequestProposalIntegration_ProposerMigrationIsSafeToRunAgain(t *t
 	f.setState(voided, "AUTHORIZE")
 	f.setState(voided, "CUSTOMER_APPROVAL")
 
-	sqlBytes, err := os.ReadFile("../../migrations/0249_change_request_customer_proposer.sql")
+	sqlBytes, err := os.ReadFile("../../migrations/0353_change_request_customer_proposer.sql")
 	if err != nil {
 		t.Fatalf("read migration: %v", err)
 	}

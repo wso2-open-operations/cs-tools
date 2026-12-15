@@ -255,7 +255,12 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     id: "operations",
     label: "Operations",
     href: "/operations",
-    requires: "canUseOperations",
+    // Widened from "canUseOperations" so a product_team-only caller
+    // can reach the section at all -- every child below except Incidents
+    // names its own narrower "canUseOperations" so it doesn't inherit this
+    // wider gate (see each child's own `requires`). Incidents itself has no
+    // override and inherits this section-level "canViewIncidents".
+    requires: "canViewIncidents",
     icon: Cog,
     children: [
       {
@@ -264,6 +269,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=service_requests",
         tab: "service_requests",
         routes: ["/operations/service-requests"],
+        requires: "canUseOperations",
         icon: ClipboardList,
       },
       {
@@ -304,6 +310,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
             },
           },
         },
+        requires: "canUseOperations",
         icon: GitPullRequest,
       },
       {
@@ -322,6 +329,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
             href: "/operations?tab=alerts",
             tab: "alerts",
             routes: ["/operations/alerts"],
+            requires: "canUseOperations",
             icon: BellRing,
           },
         ],
@@ -333,6 +341,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         tab: "alert_mute_rules",
         routes: ["/operations/alert-mute-rules"],
         railParent: "operations.incidents",
+        requires: "canUseOperations",
         icon: BellOff,
       },
       {
@@ -341,6 +350,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=problems",
         tab: "problems",
         routes: ["/operations/problems"],
+        requires: "canUseOperations",
         icon: AlertOctagon,
       },
       {
@@ -349,6 +359,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=outages",
         tab: "outages",
         routes: ["/operations/outages"],
+        requires: "canUseOperations",
         icon: Megaphone,
       },
       {
@@ -356,6 +367,11 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         label: "Runbooks",
         href: "/operations?tab=runbooks",
         tab: "runbooks",
+        // Without this, `/operations/runbooks` matched only the parent
+        // section, whose wider `canViewIncidents` gate let a product_team
+        // caller straight onto a tab this node's own `requires` denies.
+        routes: ["/operations/runbooks"],
+        requires: "canUseOperations",
         icon: ScrollText,
       },
     ],
@@ -655,6 +671,15 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         label: "Audit log",
         href: "/admin/audit-log",
         icon: History,
+        requires: "isAdmin",
+      },
+      // Admin only: creates accounts and projects with no Salesforce record and
+      // invites people to them (PermAdmin on every route).
+      {
+        id: "admin.internal-accounts",
+        label: "Internal accounts",
+        href: "/admin/internal-accounts",
+        icon: Building2,
         requires: "isAdmin",
       },
       // The product catalogue behind the public Support Matrix and Release

@@ -41,7 +41,7 @@ const (
 // these strings, each parses with no unknown clause, and each evaluates as the
 // policy intends on sample facts.
 func TestProductDiscussionSLA_MigrationConditionsParse(t *testing.T) {
-	raw, err := os.ReadFile("../../migrations/0312_product_discussions.sql")
+	raw, err := os.ReadFile("../../migrations/0383_product_discussions.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

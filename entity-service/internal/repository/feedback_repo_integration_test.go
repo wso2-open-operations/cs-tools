@@ -111,7 +111,7 @@ func seedFeedbackReasons(t *testing.T, pool *pgxpool.Pool) {
 		mustExecScoped(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type, account_id)
 			VALUES ($1, $2, $2, 'test', 'test', $3, $4, 'Feedback reasons fixture', 'CASE', $5)`,
 			frCaseID(n), now, fmt.Sprintf("FR-TEST-%04d", n), fmt.Sprintf("FR-TEST-WSO2-%04d", n), fx.account)
-		mustExec(`INSERT INTO "case" (id, state) VALUES ($1, 'CLOSED')`, frCaseID(n))
+		mustExecScoped(`INSERT INTO "case" (id, state) VALUES ($1, 'CLOSED')`, frCaseID(n))
 		mustExecScoped(`INSERT INTO work_item_feedback (id, work_item_id, rating, submitted_at, created_on, updated_on, created_by, updated_by)
 			VALUES ($1, $2, $3, $4, $5, $5, 'test', 'test')`, frFeedbackID(n), frCaseID(n), fx.rating, at, now)
 		for j, reason := range fx.reasons {

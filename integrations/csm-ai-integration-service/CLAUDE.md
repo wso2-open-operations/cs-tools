@@ -135,6 +135,50 @@ alerts by root cause (one smart incident per group) instead of describing the wi
   tokens, the system prompt cached.
 - **Logs** hold counts only (alerts, groups, tokens, outcome, duration), never an alert field or the model's text.
 
+### `POST /ai/email-domains/classify`
+
+Body `{domain}`, the domain alone: never an email or a local part. An internationalised domain is converted to punycode first (`golang.org/x/net/idna`); only a domain that cannot be converted is a 400. Called by csm-scheduled-tasks'
+`plg_registration_validation`, which reads the owner's email, keeps the domain and decides role mailboxes
+itself. The answer is `{domain, classification, source, usage}`, `classification` being a portal option code
+of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
+
+| Rule | `classification` | `source` |
+|---|---|---|
+| `wso2.com` or `choreolabs.com`, or a subdomain of either | `INTERNAL` | `rules` |
+| On the disposable list, or a subdomain of a listed domain | `DISPOSABLE` | `rules` |
+| A free provider (`gmail.com`, ...) | `PERSONAL` | `rules` |
+| Answered by the model in the last 24 hours | the cached answer | `cache` |
+| DNS finds no mail server and no address (the domain does not exist) | `DISPOSABLE` | `rules` |
+| Otherwise, one model call (`EMAIL_DOMAIN_MODEL`, structured output) | `CORPORATE`, `PERSONAL`, `DISPOSABLE` or `UNKNOWN` | `model` |
+
+- **The disposable list** is a committed copy of the curated disposable-email-domains blocklist (CC0),
+  `internal/emaildomains/disposable_domains.txt`, built into the binary: no outbound call. A DISPOSABLE
+  answer abandons the signup, so the list changes only by PR, where the diff is reviewed. Refresh it with
+  `make disposable-list` (monthly is plenty: a domain not on it yet goes to the model) and never edit it by
+  hand. `TestTheCommittedListIsSafe` fails if it names a free provider or a WSO2 domain. A real provider
+  the upstream list wrongly carries (`21cn.com`) goes in `notDisposable`, which is dropped on load, and in
+  `freeProviders`, so every regenerated list stays corrected.
+- **Logs never hold a gateway reply**: the SDK's error text includes the gateway's response body, which
+  could echo the domain, so a failed call is logged as its status only (`modelErrorForLog`).
+- **A domain with no DNS records is DISPOSABLE, deliberately.** It applies only to a definitive not-found
+  answer for both the mail server and the address; the signup is then abandoned, since a domain that does not
+  resolve cannot receive mail. The accepted cost: a brand-new domain whose DNS records do not exist yet is
+  abandoned as disposable too. Do not soften this rule without that trade-off in mind.
+- **DNS never blocks a classification**: only a definite "not found" for both the mail server and the
+  address makes a domain DISPOSABLE. Any other DNS failure (a timeout, a refused or blocked query) is logged
+  as a warning, without the domain, and the model decides. Names are looked up with a trailing dot, so the
+  cluster's search domains are not tried first.
+- **The cache** holds model answers only (not `UNKNOWN`), per instance, in memory, at most 10,000 domains.
+  When full it evicts the oldest entry (FIFO), never the whole cache, so a flood of distinct domains cannot flush it.
+- **Throttle**: at most 8 classifications in flight (`maxInFlightClassifications`, per instance); beyond that
+  429 `busy` with `Retry-After`, before any DNS lookup or model call. Each distinct valid domain costs a DNS
+  lookup (up to 3 s) and a model call. The caller treats any non-200 as a failed classification and retries on
+  its next run. `busy` is this service's own limit; `usage_limit` (also 429) is the gateway's.
+- **Errors**: 400 `invalid_request` (the body or the domain), 503 `not_configured` (only when the model is
+  needed), and the model errors as for dashboards. The caller leaves the
+  classification unset and tries again on its next run.
+- **The prompt** holds the domain and nothing else; the system prompt says it is not on the small lists. Logs never hold the domain: the classification, `source` and token usage only.
+
 ## Model settings
 
 `ANTHROPIC_API_KEY` (a secret) and `CLAUDE_BASE_URL` go together: the key is the CSM AI gateway's, so

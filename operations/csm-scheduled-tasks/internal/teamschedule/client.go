@@ -142,6 +142,28 @@ type Shift struct {
 type Team struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
+	// Members are everyone on the team with their team_member role; the
+	// team's leads are those whose Role is "lead".
+	Members []TeamMember `json:"members"`
+	// Heads are the americas_team_lead holders, who lead the team from above
+	// and are not in Members.
+	Heads []TeamMember `json:"heads,omitempty"`
+	// Leads are every lead and americas_team_lead holder of the team, one
+	// who holds a management role on another team (and so is in neither
+	// Members nor Heads) included. Nil from an entity-service that does not
+	// send it yet.
+	Leads []TeamMember `json:"leads"`
+}
+
+// TeamMember is one member or head of a team, as the catalogue lists them.
+type TeamMember struct {
+	UserID string `json:"userId"`
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	Role   string `json:"role"`
+	// IsActive is false for somebody who has left; nil from an entity-service
+	// that does not say, which counts as active.
+	IsActive *bool `json:"isActive,omitempty"`
 }
 
 // Catalogue is the part of GET /team-schedule/catalogue a reminder needs.

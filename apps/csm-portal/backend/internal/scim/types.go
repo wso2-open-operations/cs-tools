@@ -141,8 +141,9 @@ func (r *scimRoles) UnmarshalJSON(b []byte) error {
 // caller asked for. Only the fields this client actually needs from it are
 // modeled.
 type scimUserByID struct {
-	Roles  scimRoleAssignments  `json:"roles,omitempty"`
-	Groups scimGroupAssignments `json:"groups,omitempty"`
+	UserName string               `json:"userName,omitempty"`
+	Roles    scimRoleAssignments  `json:"roles,omitempty"`
+	Groups   scimGroupAssignments `json:"groups,omitempty"`
 }
 
 // scimRoleAssignments decodes the SCIM "roles" attribute the same shape
@@ -315,6 +316,21 @@ type scimAddRoleMembersResponse struct {
 	FailedGroups []string `json:"failedGroups"`
 }
 
+// scimRemoveRoleMembersRequest is the request body for POST
+// /organizations/internal/roles/{id}/users/remove (the SCIM operations
+// service's own remove-role-members endpoint) -- emails only, resolved to
+// user IDs by the service the same way scimAddRoleMembersRequest's are.
+type scimRemoveRoleMembersRequest struct {
+	Emails []string `json:"emails"`
+}
+
+// scimRemoveRoleMembersResponse mirrors the SCIM operations service's
+// {removedUsers, failedUsers} response.
+type scimRemoveRoleMembersResponse struct {
+	RemovedUsers []string `json:"removedUsers"`
+	FailedUsers  []string `json:"failedUsers"`
+}
+
 // ---- public types ----
 
 // UserInfo holds the SCIM-derived fields for a user, extracted from the raw SCIM response.
@@ -394,8 +410,10 @@ type UserAssignments struct {
 // ExternalUserInfo holds the SCIM "external" org existence/lock status for a
 // user, mirroring the asgardeo-user-check service's {exists, locked} contract.
 // Locked is nil when the account doesn't exist or its lock state can't be
-// determined from the extension schema.
+// determined from the extension schema. ID is the account's own Asgardeo UUID,
+// empty when the account doesn't exist or the response carried none.
 type ExternalUserInfo struct {
+	ID     string
 	Exists bool
 	Locked *bool
 }

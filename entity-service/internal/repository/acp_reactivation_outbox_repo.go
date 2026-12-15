@@ -32,7 +32,10 @@ import (
 // event_outbox rows of entity_type ACPReactivationOutboxEntityType, with
 // the notice as the snapshot; attempts / last_error / last_attempt_on
 // (migration 0181) carry the retries, as for the incident report flows.
-type ACPReactivationOutbox interface {
+//
+// OutboxQueue is the same queue for any one event_outbox entity type that is
+// published as its own event (NewCaseGitIssueOpenedOutbox is another).
+type OutboxQueue interface {
 	// Pending returns up to limit unpublished notices whose backoff has
 	// passed, oldest first.
 	Pending(ctx context.Context, limit int) ([]int64, error)
@@ -46,13 +49,23 @@ type ACPReactivationOutbox interface {
 	RecordFailure(ctx context.Context, outboxID int64, cause string, maxAttempts int) (parked bool, err error)
 }
 
+// ACPReactivationOutbox is the OutboxQueue of the "Back to Open state" notices.
+type ACPReactivationOutbox = OutboxQueue
+
 type acpReactivationOutbox struct {
-	db *Scoped
+	db         *Scoped
+	entityType string
 }
 
 // NewACPReactivationOutbox constructs the notice queue over the scoped pool.
 func NewACPReactivationOutbox(db *Scoped) ACPReactivationOutbox {
-	return &acpReactivationOutbox{db: db}
+	return &acpReactivationOutbox{db: db, entityType: ACPReactivationOutboxEntityType}
+}
+
+// NewCaseGitIssueOpenedOutbox is the queue of case.github_issue_opened events
+// (CaseGitIssueOpenedOutboxEntityType), written by CaseGitIssueRecordRepository.Record.
+func NewCaseGitIssueOpenedOutbox(db *Scoped) OutboxQueue {
+	return &acpReactivationOutbox{db: db, entityType: CaseGitIssueOpenedOutboxEntityType}
 }
 
 // acpReactivationDue matches a notice whose backoff has passed: the incident
@@ -62,7 +75,7 @@ const acpReactivationDue = `(last_attempt_on IS NULL
 		                                  INTERVAL '30 seconds' * POWER(2, GREATEST(attempts - 1, 0)))
 		          <= NOW())`
 
-// Pending implements ACPReactivationOutbox.
+// Pending implements OutboxQueue.
 func (r *acpReactivationOutbox) Pending(ctx context.Context, limit int) ([]int64, error) {
 	ctx = WithSystemIdentity(ctx)
 	rows, err := r.db.Query(ctx, `
@@ -70,7 +83,7 @@ func (r *acpReactivationOutbox) Pending(ctx context.Context, limit int) ([]int64
 		WHERE published_on IS NULL AND entity_type = $1
 		  AND `+acpReactivationDue+`
 		ORDER BY id
-		LIMIT $2`, ACPReactivationOutboxEntityType, limit)
+		LIMIT $2`, r.entityType, limit)
 	if err != nil {
 		return nil, fmt.Errorf("acp reactivation outbox: list pending: %w", err)
 	}
@@ -86,7 +99,7 @@ func (r *acpReactivationOutbox) Pending(ctx context.Context, limit int) ([]int64
 	return ids, rows.Err()
 }
 
-// Process implements ACPReactivationOutbox.
+// Process implements OutboxQueue.
 func (r *acpReactivationOutbox) Process(ctx context.Context, outboxID int64, publish func(ctx context.Context, projectID string, payload json.RawMessage) error) (bool, error) {
 	ctx = WithSystemIdentity(ctx)
 	processed := false
@@ -100,7 +113,7 @@ func (r *acpReactivationOutbox) Process(ctx context.Context, outboxID int64, pub
 			SELECT entity_id::text, snapshot FROM event_outbox
 			WHERE id = $1 AND entity_type = $2 AND published_on IS NULL
 			  AND `+acpReactivationDue+`
-			FOR UPDATE SKIP LOCKED`, outboxID, ACPReactivationOutboxEntityType).Scan(&projectID, &payload)
+			FOR UPDATE SKIP LOCKED`, outboxID, r.entityType).Scan(&projectID, &payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -122,7 +135,7 @@ func (r *acpReactivationOutbox) Process(ctx context.Context, outboxID int64, pub
 	return processed, nil
 }
 
-// RecordFailure implements ACPReactivationOutbox.
+// RecordFailure implements OutboxQueue.
 func (r *acpReactivationOutbox) RecordFailure(ctx context.Context, outboxID int64, cause string, maxAttempts int) (bool, error) {
 	ctx = WithSystemIdentity(ctx)
 	var parked bool

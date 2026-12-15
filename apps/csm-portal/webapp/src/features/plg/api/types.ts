@@ -275,6 +275,8 @@ export interface RegistrationMetadata {
   initialReferringDomain: string | null;
   signInMethod: string | null;
   preferredLanguage: string | null;
+  /** Where the signup came from; null when not recorded. */
+  region?: string | null;
 }
 
 export interface OrganizationDetail {
@@ -700,6 +702,8 @@ export interface DashboardAnalytics {
   registrationsOverTime: TimeSeries;
   /** By utm_source; NOT_RECORDED when none. */
   utmSources: CountByLabel[];
+  /** By signup region; NOT_RECORDED when none, OTHER the folded remainder. */
+  registrationsByRegion: CountByLabel[];
   /** By email class; NOT_CLASSIFIED until set. */
   emailClassification: CountByLabel[];
   /** By eligibility outcome; NOT_ASSESSED until set. */

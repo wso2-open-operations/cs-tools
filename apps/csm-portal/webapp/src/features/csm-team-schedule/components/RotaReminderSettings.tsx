@@ -93,6 +93,7 @@ interface Form extends Record<InviteKey, boolean> {
   copyTo: string;
   weekendCopyTo: string;
   inviteCopyTo: string;
+  markCheckCopyTo: string;
 }
 
 function toForm(s: SaveRotaReminderSettings): Form {
@@ -117,6 +118,7 @@ function toForm(s: SaveRotaReminderSettings): Form {
     copyTo: (s.copyTo ?? []).join("\n"),
     weekendCopyTo: (s.weekendCopyTo ?? []).join("\n"),
     inviteCopyTo: (s.inviteCopyTo ?? []).join("\n"),
+    markCheckCopyTo: (s.markCheckCopyTo ?? []).join("\n"),
   };
 }
 
@@ -184,6 +186,8 @@ function buildBody(
   if (typeof weekendCopyTo === "string") return { error: weekendCopyTo };
   const inviteCopyTo = addresses(form.inviteCopyTo);
   if (typeof inviteCopyTo === "string") return { error: inviteCopyTo };
+  const markCheckCopyTo = addresses(form.markCheckCopyTo);
+  if (typeof markCheckCopyTo === "string") return { error: markCheckCopyTo };
 
   const savedRequired = saved?.weekendRequired ?? {};
   const savedWindows = saved?.windows ?? {};
@@ -213,12 +217,13 @@ function buildBody(
       copyTo,
       weekendCopyTo,
       inviteCopyTo,
+      markCheckCopyTo,
     },
   };
 }
 
 /**
- * The CRE rota reminders card on the Rota Access tab: whether the weekday and
+ * The CRE rota reminders card on the Rota Settings tab: whether the weekday and
  * weekend reminder emails and the calendar invitations go out, how many people
  * a weekend rotation needs before it is announced, the hours of the Americas
  * Weekend and Americas On-call rotations, and who is copied on the reminder
@@ -539,8 +544,8 @@ export default function RotaReminderSettings(): JSX.Element {
                   onChange={(copyTo) => edit({ copyTo })}
                 />
                 <p className="cp-help" id={id("copy-help")}>
-                  Cc on the weekday reminders and the weekend summary, without the calendar invitation, so nothing is
-                  added to their calendar. Optional.
+                  Cc on the weekday reminders, the weekend summary and the rota-mark warning, without the calendar
+                  invitation, so nothing is added to their calendar. Optional.
                 </p>
               </div>
               <div className="rrs-field">
@@ -571,6 +576,21 @@ export default function RotaReminderSettings(): JSX.Element {
                 <p className="cp-help" id={id("weekend-copy-help")}>
                   Cc on the weekend summary email (the Saturday and Sunday teams) only: not the weekday reminders or the
                   calendar invitation emails. Optional.
+                </p>
+              </div>
+              <div className="rrs-field">
+                <label htmlFor={id("mark-check-copy")}>Cc on rota-mark warnings only</label>
+                <RotaCcPicker
+                  id={id("mark-check-copy")}
+                  family={FAMILY}
+                  people={ccPeople}
+                  value={form.markCheckCopyTo}
+                  describedBy={id("mark-check-copy-help")}
+                  onChange={(markCheckCopyTo) => edit({ markCheckCopyTo })}
+                />
+                <p className="cp-help" id={id("mark-check-copy-help")}>
+                  Cc on the email that tells the rota admins, the evening before, that a weekday rotation is short of
+                  people: not the reminders themselves. Optional.
                 </p>
               </div>
             </fieldset>

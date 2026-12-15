@@ -99,7 +99,7 @@ func routerWithGuard(t *testing.T, gitInternals bool, g internalOnlyWorkItemReje
 		t.Fatalf("build pool: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	cfg := &config.Config{DataSource: config.DataSourcePostgres}
+	cfg := &config.Config{}
 	if gitInternals {
 		cfg.GitInternalsEnabled = true
 		cfg.EngineeringEntityBaseURL = "http://engineering.invalid"
@@ -167,11 +167,11 @@ func TestNewCaseIDGuard_IsTheIdentityWithoutTheFlagOrAPool(t *testing.T) {
 		t.Fatal("the lookup must not even be built")
 		return nil
 	}
-	on := &config.Config{DataSource: config.DataSourcePostgres, GitInternalsEnabled: true, EngineeringEntityBaseURL: "http://e.invalid"}
+	on := &config.Config{GitInternalsEnabled: true, EngineeringEntityBaseURL: "http://e.invalid"}
 	for name, g := range map[string]func(http.HandlerFunc) http.HandlerFunc{
-		"flag off":       newCaseIDGuard(&config.Config{DataSource: config.DataSourcePostgres}, &pgxpool.Pool{}),
+		"flag off":       newCaseIDGuard(&config.Config{}, &pgxpool.Pool{}),
 		"no pool":        newCaseIDGuard(on, nil),
-		"no engineering": newCaseIDGuard(&config.Config{DataSource: config.DataSourcePostgres, GitInternalsEnabled: true}, &pgxpool.Pool{}),
+		"no engineering": newCaseIDGuard(&config.Config{GitInternalsEnabled: true}, &pgxpool.Pool{}),
 	} {
 		g(h)(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/cases/x/comments", nil))
 		if called == 0 {

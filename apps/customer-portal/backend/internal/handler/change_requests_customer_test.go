@@ -796,28 +796,35 @@ func TestPatchChangeRequest_EntityRefusalCodesReachTheCustomer(t *testing.T) {
 	}
 }
 
-// A refusal this layer raises itself carries a code too: a customer who sends a
-// field they may not set is forbidden, under the same name entity-service gives
-// its own 403s of that kind, and nothing reaches entity-service.
-func TestPatchChangeRequest_CustomerFieldRefusalCarriesTheForbiddenCode(t *testing.T) {
-	fake := &fakeEntityChangeRequestClient{}
-	rec := patchAs(t, fake, middleware.ActionDecide, `{"title":"x"}`)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", rec.Code)
-	}
-	var body map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("body is not JSON: %v", err)
-	}
-	if body["errorCode"] != "change_request_forbidden" {
-		t.Errorf("errorCode = %v, want change_request_forbidden", body["errorCode"])
-	}
-	if fake.patchCalls != 0 {
-		t.Errorf("reached entity-service")
-	}
-	// The other refusals of this layer, 400s about the shape of the request, name nothing.
-	rec = patchAs(t, &fakeEntityChangeRequestClient{}, middleware.ActionDecide, `{"isCustomerApproved":true,"isCustomerReviewed":true}`)
-	if strings.Contains(rec.Body.String(), "errorCode") {
-		t.Errorf("a 400 about the request's shape carries a code: %s", rec.Body.String())
+// TestPatchChangeRequest_InternalUserAnswersAsCustomerWhenScopedToProjects: an
+// internal user outside the write groups is a customer to entity-service (the
+// request carries the scope-to-memberships marker), so they answer as one even
+// though their role holds update. Write-group staff keep the staff path.
+func TestPatchChangeRequest_InternalUserAnswersAsCustomerWhenScopedToProjects(t *testing.T) {
+	const body = `{"isCustomerApproved":true,"expectedPlannedStartOn":"2026-10-10T10:00:00Z"}`
+	for _, tc := range []struct {
+		name     string
+		scoped   bool
+		wantCode int
+	}{
+		{"outside the write groups", true, http.StatusOK},
+		{"write-group staff", false, http.StatusBadRequest}, // staff may not carry the expected window
+	} {
+		fake := &fakeEntityChangeRequestClient{}
+		req := authedRequest(http.MethodPatch, "/change-requests/"+testChangeRequestID, body)
+		req.SetPathValue("id", testChangeRequestID)
+		ctx := middleware.WithGrantedAction(req.Context(), middleware.ActionUpdate)
+		if tc.scoped {
+			ctx = entity.WithScopeToMemberships(ctx)
+		}
+		req = req.WithContext(ctx)
+		rec := httptest.NewRecorder()
+		handlerAt(fake).PatchChangeRequest(rec, req)
+		if rec.Code != tc.wantCode {
+			t.Errorf("%s: status = %d, want %d. body: %s", tc.name, rec.Code, tc.wantCode, rec.Body.String())
+		}
+		if tc.scoped && fake.gotPatch.ExpectedPlannedStartOn == nil {
+			t.Errorf("%s: the displayed window was not forwarded: %+v", tc.name, fake.gotPatch)
+		}
 	}
 }

@@ -40,10 +40,11 @@ type IdentitySource interface {
 	Identities(ctx context.Context, ids []string) ([]domain.OrganizationIdentity, error)
 }
 
-// CloudLookup is the Cloud Directory API, as the resolver uses it.
+// CloudLookup is the Cloud Directory API, as the resolver uses it: each call goes to
+// the Cloud of the organisation's region (empty or unknown: the default one).
 type CloudLookup interface {
-	GetOrg(ctx context.Context, orgID string) (*cloudclient.Org, error)
-	GetUserEmail(ctx context.Context, userID string) (*cloudclient.UserEmail, error)
+	GetOrg(ctx context.Context, region, orgID string) (*cloudclient.Org, error)
+	GetUserEmail(ctx context.Context, region, userID string) (*cloudclient.UserEmail, error)
 }
 
 // CompanyResolver answers the reveal: unknown ids are left out, a stored name
@@ -97,6 +98,7 @@ func (r *CompanyResolver) Resolve(ctx context.Context, req domain.ResolveCompani
 
 	out := make([]domain.CompanyIdentity, len(stored))
 	owners := make([]string, len(stored))
+	regions := make([]string, len(stored))
 	var cloudAt []int
 	for i, s := range stored {
 		out[i] = domain.CompanyIdentity{OrganizationID: s.OrganizationID, CompanyID: s.MoesifCompanyID}
@@ -108,18 +110,19 @@ func (r *CompanyResolver) Resolve(ctx context.Context, req domain.ResolveCompani
 			out[i].Source = domain.IdentityUnresolved
 		default:
 			owners[i] = trimmed(s.OwnerUserID)
+			regions[i] = trimmed(s.Region)
 			cloudAt = append(cloudAt, i)
 		}
 	}
 
 	if len(cloudAt) > 0 {
-		r.resolveFromCloud(ctx, out, owners, cloudAt)
+		r.resolveFromCloud(ctx, out, owners, regions, cloudAt)
 	}
 	return domain.ResolveCompaniesResponse{Identities: out}, nil
 }
 
 // resolveFromCloud fills out[i] for each i in at, companyLookupConcurrency at a time.
-func (r *CompanyResolver) resolveFromCloud(ctx context.Context, out []domain.CompanyIdentity, owners []string, at []int) {
+func (r *CompanyResolver) resolveFromCloud(ctx context.Context, out []domain.CompanyIdentity, owners, regions []string, at []int) {
 	if r.cloud == nil {
 		slog.WarnContext(ctx, "plg reveal: cloud api is not configured", "companies", len(at))
 		for _, i := range at {
@@ -140,20 +143,20 @@ func (r *CompanyResolver) resolveFromCloud(ctx context.Context, out []domain.Com
 			defer func() { <-sem }()
 			// Each goroutine writes only its own index.
 			out[i].OrganizationName, out[i].Email, out[i].Source =
-				r.lookup(ctx, trimmed(out[i].CompanyID), owners[i])
+				r.lookup(ctx, regions[i], trimmed(out[i].CompanyID), owners[i])
 		}(i)
 	}
 	wg.Wait()
 }
 
 // lookup asks the cloud about one company and its owner; logs carry ids only.
-func (r *CompanyResolver) lookup(ctx context.Context, companyID, ownerUserID string) (name, email *string, source domain.IdentitySource) {
-	org, err := r.cloud.GetOrg(ctx, companyID)
+func (r *CompanyResolver) lookup(ctx context.Context, region, companyID, ownerUserID string) (name, email *string, source domain.IdentitySource) {
+	org, err := r.cloud.GetOrg(ctx, region, companyID)
 	switch {
 	case errors.Is(err, cloudclient.ErrNotFound):
 		return nil, nil, domain.IdentityUnresolved
 	case err != nil:
-		slog.ErrorContext(ctx, "plg reveal: cloud org lookup failed", "companyId", companyID, "err", err)
+		logLookupFailure(ctx, "plg reveal: cloud org lookup failed", companyID, err)
 		return nil, nil, domain.IdentityFailed
 	}
 	name = nonEmpty(org.FriendlyName)
@@ -162,22 +165,33 @@ func (r *CompanyResolver) lookup(ctx context.Context, companyID, ownerUserID str
 		// Older registrations have no owner.
 		return name, nil, domain.IdentityFromCloud
 	}
-	user, err := r.cloud.GetUserEmail(ctx, ownerUserID)
+	user, err := r.cloud.GetUserEmail(ctx, region, ownerUserID)
 	switch {
 	case errors.Is(err, cloudclient.ErrNotFound):
 		return name, nil, domain.IdentityFromCloud
 	case err != nil:
-		slog.ErrorContext(ctx, "plg reveal: cloud user email lookup failed", "companyId", companyID, "err", err)
+		logLookupFailure(ctx, "plg reveal: cloud user email lookup failed", companyID, err)
 		return name, nil, domain.IdentityFromCloud
 	}
 	// No email unless the Directory says the owner belongs to this company: an
 	// owner of another organisation, or one with no organisation id, gets none.
 	if !strings.EqualFold(user.OrgUUID, companyID) {
-		slog.ErrorContext(ctx, "plg reveal: owner is not confirmed in this org", "companyId", companyID,
+		// A data condition, not a fault of ours.
+		slog.WarnContext(ctx, "plg reveal: owner is not confirmed in this org", "companyId", companyID,
 			"orgIdReturned", user.OrgUUID != "")
 		return name, nil, domain.IdentityFromCloud
 	}
 	return name, nonEmpty(user.Email), domain.IdentityFromCloud
+}
+
+// logLookupFailure logs a failed cloud lookup at Error only when it is a real
+// fault; the caller giving up (its context ended) is a Warn.
+func logLookupFailure(ctx context.Context, msg, companyID string, err error) {
+	level := slog.LevelError
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		level = slog.LevelWarn
+	}
+	slog.Log(ctx, level, msg, "companyId", companyID, "err", err)
 }
 
 func trimmed(s *string) string {

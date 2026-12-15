@@ -24,6 +24,7 @@ import {
   companyName,
   logoDarkModeUrl,
   logoLightModeUrl,
+  onOwnSite,
 } from "@config/appearanceConfig";
 
 function setConfig(config: Record<string, unknown>): void {
@@ -115,5 +116,22 @@ describe("logoDarkModeUrl", () => {
   it("anchors a bare relative path to the site root", () => {
     setConfig({ CSM_PORTAL_LOGO_DARK_MODE_URL: "./logos/dark.svg" });
     expect(logoDarkModeUrl()).toBe("/logos/dark.svg");
+  });
+});
+
+describe("onOwnSite", () => {
+  const loadedFrom = "https://csm.test/assets/Brand-abc123.js";
+
+  it("puts the portal's own origin in front of a root path", () => {
+    expect(onOwnSite("/logo-dark.svg", loadedFrom)).toBe("https://csm.test/logo-dark.svg");
+  });
+
+  it("leaves a full address and a protocol-relative one alone", () => {
+    expect(onOwnSite("https://cdn.test/logo.svg", loadedFrom)).toBe("https://cdn.test/logo.svg");
+    expect(onOwnSite("//cdn.test/logo.svg", loadedFrom)).toBe("//cdn.test/logo.svg");
+  });
+
+  it("leaves the path alone when the code was not loaded over http(s)", () => {
+    expect(onOwnSite("/logo-dark.svg", "file:///repo/src/config/appearanceConfig.ts")).toBe("/logo-dark.svg");
   });
 });

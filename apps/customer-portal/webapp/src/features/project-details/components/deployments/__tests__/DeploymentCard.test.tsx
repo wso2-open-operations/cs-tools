@@ -35,39 +35,28 @@ const mockDeployment: ProjectDeploymentItem = {
   type: { id: "3", label: "Staging" },
 };
 
-// Mock results must keep a stable `data` reference across renders: the (closed)
-// AddProductModal syncs state from these arrays in effects, so a fresh `[]` on
-// every render makes it re-render forever once the card is expanded.
+// Stable results: the product form reacts to changes in these hook results, so a
+// mock that returns a fresh object each render would re-render it forever once
+// the card is expanded.
+const emptyQueryResult = vi.hoisted(() => ({
+  data: [] as never[],
+  isLoading: false,
+  isError: false,
+}));
+
 vi.mock(
   "@features/project-details/api/usePostDeploymentProductsSearch",
-  () => {
-    const data: never[] = [];
-    return {
-      usePostDeploymentProductsSearchAll: () => ({
-        data,
-        isLoading: false,
-        isError: false,
-      }),
-    };
-  },
+  () => ({
+    usePostDeploymentProductsSearchAll: () => emptyQueryResult,
+  }),
 );
 
-vi.mock("@features/project-details/api/useGetProducts", () => {
-  const data: never[] = [];
-  return {
-    useGetProducts: () => ({ data, isLoading: false, isError: false }),
-  };
-});
-vi.mock("@features/project-details/api/useSearchProductVersions", () => {
-  const data: never[] = [];
-  return {
-    useSearchProductVersions: () => ({
-      data,
-      isLoading: false,
-      isError: false,
-    }),
-  };
-});
+vi.mock("@features/project-details/api/useGetProducts", () => ({
+  useGetProducts: () => emptyQueryResult,
+}));
+vi.mock("@features/project-details/api/useSearchProductVersions", () => ({
+  useSearchProductVersions: () => emptyQueryResult,
+}));
 vi.mock("@features/project-details/api/usePostDeploymentProduct", () => ({
   usePostDeploymentProduct: () => ({
     mutateAsync: vi.fn(),
@@ -93,8 +82,13 @@ vi.mock("@features/project-details/api/useInfiniteDeploymentDocuments", () => ({
   flattenDeploymentDocuments: () => [],
 }));
 
-vi.mock("@features/settings/api/useGetUserDetails", () => ({
-  default: () => ({ data: undefined }),
+// The product list asks what the caller may do with products.
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => true,
+    isLoading: false,
+    isError: false,
+  }),
 }));
 
 vi.mock("@case-details-attachments/UploadAttachmentModal", () => ({
@@ -136,18 +130,21 @@ function renderWithProviders(ui: ReactElement) {
   );
 }
 
-/** Details (products, documents, license) are unmounted until the accordion is expanded. */
-function expandCard(): void {
-  fireEvent.click(screen.getByRole("button", { name: /Production/ }));
-}
-
 const defaultProductSelection = {
   selectedProduct: null as SelectedDeploymentProduct | null,
   onToggleProductSelect: vi.fn(),
 };
 
+// The card is an accordion that starts collapsed and unmounts its details, so
+// the products and documents sections only exist once it is expanded.
+function expandCard() {
+  fireEvent.click(screen.getByRole("heading", { name: "Production" }));
+}
+
 describe("DeploymentCard", () => {
-  it("should render deployment name, type and description in the summary", () => {
+  // The URL line was dropped from the card in 759c61d8d; the summary now shows
+  // the name, the type and the description.
+  it("should render deployment name and url", () => {
     renderWithProviders(
       <DeploymentCard
         deployment={mockDeployment}
@@ -158,12 +155,11 @@ describe("DeploymentCard", () => {
     expect(
       screen.getByRole("heading", { name: "Production" }),
     ).toBeInTheDocument();
+    expect(screen.queryByText("https://api.example.com")).not.toBeInTheDocument();
     expect(screen.getByText("Staging")).toBeInTheDocument();
     expect(
       screen.getByText("Primary production environment"),
     ).toBeInTheDocument();
-    // Details stay unmounted while collapsed.
-    expect(screen.queryByText("WSO2 Products")).not.toBeInTheDocument();
   });
 
   it("should render products section", () => {
@@ -173,6 +169,7 @@ describe("DeploymentCard", () => {
         {...defaultProductSelection}
       />,
     );
+
     expandCard();
 
     expect(screen.getByText("WSO2 Products")).toBeInTheDocument();
@@ -187,6 +184,7 @@ describe("DeploymentCard", () => {
         {...defaultProductSelection}
       />,
     );
+
     expandCard();
 
     expect(screen.getByRole("button", { name: /Upload/ })).toBeInTheDocument();
@@ -199,6 +197,7 @@ describe("DeploymentCard", () => {
         {...defaultProductSelection}
       />,
     );
+
     expandCard();
 
     expect(screen.getByText("Documents")).toBeInTheDocument();

@@ -26,13 +26,10 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// pgProjectUpdateService implements ProjectUpdateService against Postgres,
-// for DATA_SOURCE=postgres and DATA_SOURCE=postgres-servicenow-dual-write.
+// pgProjectUpdateService implements ProjectUpdateService against Postgres.
 //
-// It covers the subset of the ServiceNow-mode PATCH /projects/{id} contract
-// (domain.ProjectUpdateRequest, see snProjectUpdateService.UpdateProject's
-// own doc comment for that contract) that has a real Postgres column to
-// write to:
+// It covers the PATCH /projects/{id} contract (domain.ProjectUpdateRequest)
+// fields that have a real Postgres column to write to:
 //   - EndDateClosureState/InvoiceDueDateClosureState/
 //     ComplianceViolationClosureState -- project table columns of the same
 //     name (migration 0014).
@@ -47,7 +44,7 @@ import (
 //     own doc comment for why the name doesn't match).
 //
 // ClosureState is recomputed by the repository in the same transaction, from the
-// rule ServiceNow's "Update WSO2 Closure State" business rule applies.
+// rule ServiceNow's "Update WSO2 Closure State" business rule applied.
 //
 // An allow-listed internal client (AccessService.ResolveScope is Unrestricted)
 // may call without a user token; updated_by is then its client id.
@@ -55,36 +52,12 @@ type pgProjectUpdateService struct {
 	repo     repository.ProjectRepository
 	userRepo repository.UserRepository
 	access   AccessService
-	// snWriteback/snMirror back UpdateProject's best-effort, asynchronous
-	// ServiceNow mirror write under DATA_SOURCE=postgres-servicenow-dual-write
-	// -- both nil in every other mode (plain DATA_SOURCE=postgres never
-	// touches ServiceNow at all). Set only via
-	// NewProjectUpdateServiceWithSNWriteback. snMirror's UpdateProject
-	// (snProjectUpdateService, sn_project_service.go) is already a bare
-	// PATCH with no read-before-write or side effects beyond the SN PATCH
-	// itself (see that method's own doc comment) -- unlike case's
-	// patchCaseFields/CreateBareCaseComment, no separate narrow "bare"
-	// variant was needed here.
-	snWriteback *SNWritebackDispatcher
-	snMirror    ProjectUpdateService
 }
 
 // NewProjectUpdateService constructs a ProjectUpdateService backed by
-// Postgres alone (DATA_SOURCE=postgres) -- it never touches ServiceNow.
+// Postgres.
 func NewProjectUpdateService(repo repository.ProjectRepository, userRepo repository.UserRepository, access AccessService) ProjectUpdateService {
 	return &pgProjectUpdateService{repo: repo, userRepo: userRepo, access: access}
-}
-
-// NewProjectUpdateServiceWithSNWriteback is NewProjectUpdateService plus the
-// wiring DATA_SOURCE=postgres-servicenow-dual-write needs: after a
-// successful Postgres write, UpdateProject dispatches a best-effort,
-// asynchronous mirror write onto mirror through dispatcher (see
-// SNWritebackDispatcher's own doc comment). mirror is never read from or
-// otherwise made the active path -- reads stay on Postgres in this mode, the
-// same as every other dual-write pilot (case/incident/change_request/
-// problem).
-func NewProjectUpdateServiceWithSNWriteback(repo repository.ProjectRepository, userRepo repository.UserRepository, access AccessService, dispatcher *SNWritebackDispatcher, mirror ProjectUpdateService) ProjectUpdateService {
-	return &pgProjectUpdateService{repo: repo, userRepo: userRepo, access: access, snWriteback: dispatcher, snMirror: mirror}
 }
 
 // UpdateProject implements ProjectUpdateService.
@@ -132,31 +105,6 @@ func (s *pgProjectUpdateService) UpdateProject(ctx context.Context, id string, r
 		return domain.ProjectUpdateResponse{}, err
 	}
 
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-
-	// dual-write only (snWriteback/snMirror are both nil otherwise). Postgres
-	// has already committed by this point; this fires after, asynchronously,
-	// and never affects this response -- the same UPDATE-stays-Postgres-
-	// first/async shape as caseService.UpdateCase's own mirror (see that
-	// method's own doc comment).
-	if s.snWriteback != nil && s.snMirror != nil && hasSNMirrorableProjectFields(req) {
-		// Strip the Postgres-only onboarding fields: the mirror rejects them
-		// outright, which would otherwise drop the mirrorable fields of a
-		// mixed request (e.g. hasAgent together with an onboarding date).
-		mirrorReq := req
-		mirrorReq.SuspensionProcessOverridden = nil
-		mirrorReq.OnboardingStatus = nil
-		mirrorReq.OnboardingOwner = nil
-		mirrorReq.OnboardingStartDate = nil
-		mirrorReq.OnboardingGoLivePlanDate = nil
-		mirrorReq.OnboardingGoLiveDate = nil
-		mirrorReq.OnboardingExpiryDate = nil
-		mirrorReq.OnboardingProductionReadinessCompletionDate = nil
-		s.snWriteback.Dispatch(ctx, "project", id, "update", mirrorReq, func(writeCtx context.Context) error {
-			_, err := s.snMirror.UpdateProject(writeCtx, id, mirrorReq)
-			return err
-		})
-	}
-
 	return domain.ProjectUpdateResponse{
 		Message: "Project updated successfully",
 		Project: result,
@@ -196,7 +144,9 @@ func (s *pgProjectUpdateService) resolveUpdatedBy(ctx context.Context) (string, 
 
 // hasStoredProjectFields reports whether req sets a field Postgres stores.
 func hasStoredProjectFields(req domain.ProjectUpdateRequest) bool {
-	return hasSNMirrorableProjectFields(req) || req.ClosureState != nil || req.VerificationEnabled != nil ||
+	return req.HasAgent != nil || req.HasKbReferences != nil || req.EndDateClosureState != nil ||
+		req.InvoiceDueDateClosureState != nil || req.ComplianceViolationClosureState != nil ||
+		req.SuspensionProcessState != nil || req.ClosureState != nil || req.VerificationEnabled != nil ||
 		req.SuspensionProcessOverridden != nil || req.OnboardingStatus != nil || req.OnboardingOwner != nil || hasOnboardingDates(req)
 }
 
@@ -205,19 +155,4 @@ func hasOnboardingDates(req domain.ProjectUpdateRequest) bool {
 	return req.OnboardingStartDate != nil || req.OnboardingGoLivePlanDate != nil ||
 		req.OnboardingGoLiveDate != nil || req.OnboardingExpiryDate != nil ||
 		req.OnboardingProductionReadinessCompletionDate != nil
-}
-
-// hasSNMirrorableProjectFields reports whether req sets a field the
-// ServiceNow dual-write mirror (snProjectUpdateService) knows how to carry.
-// ClosureState, VerificationEnabled, SuspensionProcessOverridden, OnboardingStatus, OnboardingOwner and the
-// onboarding dates are deliberately excluded: they are direct, Postgres-only fields with no
-// ServiceNow equivalent (see
-// domain.ProjectUpdateRequest.ClosureState's own doc comment), so a request
-// that sets only one of them has nothing to mirror -- dispatching one would
-// only ever produce an always-failing writeback attempt against a field
-// snProjectUpdateService doesn't know.
-func hasSNMirrorableProjectFields(req domain.ProjectUpdateRequest) bool {
-	return req.HasAgent != nil || req.HasKbReferences != nil || req.EndDateClosureState != nil ||
-		req.InvoiceDueDateClosureState != nil || req.ComplianceViolationClosureState != nil ||
-		req.SuspensionProcessState != nil
 }

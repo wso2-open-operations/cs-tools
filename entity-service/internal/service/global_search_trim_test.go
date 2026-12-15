@@ -19,8 +19,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -73,38 +71,6 @@ func TestGlobalSearch_LengthLimitAppliesToTrimmedQuery(t *testing.T) {
 		Filters: &domain.GlobalSearchFilters{SearchQuery: "  " + q + "  "},
 	}); err != nil {
 		t.Fatalf("padded 200-char query rejected: %v", err)
-	}
-}
-
-func TestSNGlobalSearch_TrimsQuery(t *testing.T) {
-	for _, tc := range globalSearchTrimCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var sent snGlobalSearchPayload
-			mux := http.NewServeMux()
-			mux.HandleFunc("/search", func(w http.ResponseWriter, r *http.Request) {
-				body, _ := io.ReadAll(r.Body)
-				if err := json.Unmarshal(body, &sent); err != nil {
-					t.Errorf("bad payload: %v", err)
-				}
-				w.Header().Set("Content-Type", "application/json")
-				// Echo the raw query as an untrimmed upstream would.
-				_, _ = w.Write([]byte(`{"query":` + mustJSON(tc.in) + `,"projects":[],"cases":[]}`))
-			})
-			svc := NewServiceNowGlobalService(newTestSNClient(t, mux))
-
-			resp, err := svc.GlobalSearch(contextWithUserIDToken("token"), domain.GlobalSearchRequest{
-				Filters: &domain.GlobalSearchFilters{SearchQuery: tc.in},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if sent.Filters == nil || sent.Filters.SearchQuery != tc.want {
-				t.Errorf("outbound searchQuery = %+v, want %q", sent.Filters, tc.want)
-			}
-			if resp.Query != tc.want {
-				t.Errorf("resp.Query = %q, want %q", resp.Query, tc.want)
-			}
-		})
 	}
 }
 

@@ -51,7 +51,7 @@ type entityProductCatalogClient interface {
 
 // ProductCatalogHandler proxies the product catalogue routes of entity-service's
 // products API under the same paths. Reads are PermView; writes are
-// PermManageProductCatalog here, and entity-service re-checks the same role.
+// PermManageProductCatalog here; entity-service does not check the role again.
 // Bodies are passed on as sent once they are a JSON object: the fields each
 // route accepts, and their rules, are entity-service's (its 400 names the bad
 // field, and a write surfaces it).

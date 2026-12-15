@@ -349,3 +349,31 @@ func TestStore_SMEPagesAnsweredByTime(t *testing.T) {
 		t.Fatalf("an assignment handled first left no time (%v): its alert would still page", closed)
 	}
 }
+
+// SMEPagesThrough lists the open pages raised up to a time and changes
+// nothing: the pages stay open, so a stop can cancel their ladders first.
+func TestStore_SMEPagesThroughChangesNothing(t *testing.T) {
+	s, closeFn := testStore(t)
+	defer closeFn()
+	ctx := context.Background()
+	id := "test-sme-through-" + time.Now().Format("150405.000000000")
+	alertAt := time.Date(2026, 10, 8, 4, 30, 0, 0, time.UTC)
+	defer func() {
+		_ = s.rdb.Del(ctx, smePageKey(id, "asgardeo"), smePageKey(id, "choreo"), smeOpenPrefix+id, smeClosedPrefix+id).Err()
+	}()
+	for team, at := range map[string]time.Time{"asgardeo": alertAt, "choreo": alertAt.Add(2 * time.Minute)} {
+		if ok, err := s.OpenSMEPage(ctx, id, team, at, time.Minute); err != nil || !ok {
+			t.Fatalf("OpenSMEPage %s = %v, %v", team, ok, err)
+		}
+	}
+	got, err := s.SMEPagesThrough(ctx, id, alertAt.Add(time.Minute))
+	if err != nil || len(got) != 1 || got[0] != "asgardeo" {
+		t.Fatalf("SMEPagesThrough = %v, %v; want [asgardeo]", got, err)
+	}
+	if closed, _ := s.SMEClosedThrough(ctx, id); !closed.IsZero() {
+		t.Fatalf("SMEPagesThrough recorded a closed time %v", closed)
+	}
+	if again, _ := s.OpenSMEPage(ctx, id, "asgardeo", alertAt, time.Minute); again {
+		t.Fatal("SMEPagesThrough closed the page")
+	}
+}

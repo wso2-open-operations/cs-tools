@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: csm-portal-activity-stream-service
+endpoints:
+- name: csm-portal-activity-stream
+  displayName: CSM Portal Case Activity Stream
+  port: 9092
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi-stream.yaml

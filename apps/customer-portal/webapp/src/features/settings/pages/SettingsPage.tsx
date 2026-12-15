@@ -145,6 +145,7 @@ export default function SettingsPage(): JSX.Element {
         <SettingsUserManagement
           projectId={projectId}
           canAddOrRemoveUsers={canManageUsers && !isRestricted}
+          projectTypeLabel={projectDetails?.type?.label}
         />
       )}
       {displayTab === SettingsPageTabId.AI && (

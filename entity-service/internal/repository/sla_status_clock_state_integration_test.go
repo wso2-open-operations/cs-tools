@@ -78,8 +78,9 @@ func TestClockStateIntegration_IncidentAssignmentGroupName(t *testing.T) {
 		{clockStateIncidentID, "CLOCKSTATEINC1", "INCIDENT"},
 		{clockStateCaseID, "CLOCKSTATECASE1", "CASE"},
 	} {
-		mustExec(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, subject, type, assignment_group_id)
-		          VALUES ($1, now(), now(), 'clock-state-test', 'clock-state-test', $2, 'clock state test', $3::work_item_type_enum, $4)`,
+		// wso2_id is required for a case (work_item_wso2_id_required_by_type).
+		mustExec(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type, assignment_group_id)
+		          VALUES ($1, now(), now(), 'clock-state-test', 'clock-state-test', $2, $2, 'clock state test', $3::work_item_type_enum, $4)`,
 			wi.id, wi.number, wi.typ, clockStateGroupID)
 	}
 	mustExec(`INSERT INTO sla_policy (id, created_on, updated_on, created_by, updated_by, name, target, duration)

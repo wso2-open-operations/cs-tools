@@ -26,8 +26,7 @@ import (
 )
 
 // ProjectOpportunityLinkHandler handles HTTP requests for the project-opportunity link
-// resource, backed by the ServiceNow data source only. There is no by-id GET: the underlying
-// ServiceNow data has no single-record endpoint for this resource (search only).
+// resource. There is no by-id GET (search only).
 type ProjectOpportunityLinkHandler struct {
 	svc service.ProjectOpportunityLinkService
 }
