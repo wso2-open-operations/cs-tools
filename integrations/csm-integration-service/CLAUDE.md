@@ -20,6 +20,13 @@ validation here without confirming that assumption no longer holds.
 caller. "No app-level auth" means this service performs no authentication check of
 its own; it does not mean 401/403 can't happen.
 
+**Caller audit log.** The `Logger` middleware adds `caller_client_id` to every
+"request completed" record, taken from the gateway-forwarded `x-jwt-assertion` header
+(`client_id` claim, falling back to `azp`; `unknown` when absent or undecodable). It is
+decoded without signature/issuer/expiry validation and is informational only, for audit:
+it never gates or alters a request, and neither the token nor any other claim is logged.
+This is consistent with the no-inbound-validation stance above, not an exception to it.
+
 ## Three APIs on one port
 
 `.choreo/component.yaml` declares three endpoints on port 8080: the CSM Integration Service
