@@ -83,7 +83,7 @@ func TestUserService_GetMe_ResolvesCallerFromToken(t *testing.T) {
 // GetUserByEmail's own already-resolved UserType -- a real, reported bug
 // had this field always left at its zero value on the Postgres data source
 // regardless of the caller's actual classification, which meant a caller
-// like apps/customer-portal/backend-v2's internal-write-group gate (keyed
+// like apps/customer-portal/backend's internal-write-group gate (keyed
 // on this exact field) could never recognize an INTERNAL-type user at all.
 func TestUserService_GetMe_PopulatesUserType(t *testing.T) {
 	for _, userType := range []domain.UserType{domain.UserTypeInternal, domain.UserTypeCustomer, ""} {

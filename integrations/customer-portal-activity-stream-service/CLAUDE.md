@@ -8,13 +8,13 @@ Cloned from `integrations/csm-portal-activity-stream-service`, adapted for `apps
 
 - A REST API listener's `WriteTimeout`/`IdleTimeout` would kill long-lived SSE connections. The stream needs its own listener with both timeouts disabled.
 - Horizontal scale: each replica must see 100% of events (per-replica consumer group + `LatestOffset`), and the BroadcastHub only knows its own process's subscribers. Separating the stream lets it scale independently of the BFF.
-- Choreo deployment: the stream has its own endpoint declaration (`.choreo/component.yaml`) and OpenAPI spec (`openapi.yaml`), distinct from `apps/customer-portal/backend-v2`'s REST API.
+- Choreo deployment: the stream has its own endpoint declaration (`.choreo/component.yaml`) and OpenAPI spec (`openapi.yaml`), distinct from `apps/customer-portal/backend`'s REST API.
 
 ## Event flow
 
 ```
 apps/csm-portal/backend ──┐
-apps/customer-portal/backend-v2 ──┤──▶ entity-service (EventPublisherService) ──▶ Event Hub "case-events" ──▶ this service (own consumer group) ──▶ BroadcastHub ──▶ browser EventSource
+apps/customer-portal/backend ──┤──▶ entity-service (EventPublisherService) ──▶ Event Hub "case-events" ──▶ this service (own consumer group) ──▶ BroadcastHub ──▶ browser EventSource
 ```
 
 Both portals' backends call the same entity-service HTTP endpoints (`POST /comments`, `PATCH /cases/{id}`); the publish happens inside entity-service's `snCaseService.CreateCaseComment`/`UpdateCase`, unconditionally, regardless of which portal's backend made the call. This service, `csm-portal-activity-stream-service`, and `csm-notification-service` all consume the same topic independently, each in its own consumer group.
@@ -27,7 +27,7 @@ The SSE endpoint validates `x-jwt-assertion` (and optional `x-user-id-token`) on
 
 The incoming `x-user-id-token` is forwarded to the entity-service `GetCase` call (upstream ACL check) so a caller can only subscribe to a case they're authorized to read.
 
-**Verify before deploying**: confirm which Asgardeo tenant/app registration `apps/customer-portal/backend-v2` actually authenticates against (its own `config.toml`/JWT interceptor setup) and use those same `AUTH_JWKS_ENDPOINT`/`AUTH_ISSUER`/`AUTH_AUDIENCE`/`OAUTH2_*` values here — don't assume they're identical to `csm-portal-activity-stream-service`'s just because the variable names match.
+**Verify before deploying**: confirm which Asgardeo tenant/app registration `apps/customer-portal/backend` actually authenticates against (its own `config.toml`/JWT interceptor setup) and use those same `AUTH_JWKS_ENDPOINT`/`AUTH_ISSUER`/`AUTH_AUDIENCE`/`OAUTH2_*` values here — don't assume they're identical to `csm-portal-activity-stream-service`'s just because the variable names match.
 
 ## Middleware chain
 
