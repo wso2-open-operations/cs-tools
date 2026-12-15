@@ -48,6 +48,7 @@ const (
 	pwiVersionID = "77000000-0000-4000-8000-000000000007"
 	pwiDeployID  = "77000000-0000-4000-8000-000000000008"
 	pwiDPID      = "77000000-0000-4000-8000-000000000009"
+	pwiUserID    = "77000000-0000-4000-8000-00000000000a"
 	pwiMember    = "pwi-member@test.local"
 )
 
@@ -78,6 +79,7 @@ func pwiCleanup(ctx context.Context, pool *pgxpool.Pool) {
 		`DELETE FROM project WHERE id = '` + pwiProjectID + `'`,
 		`DELETE FROM account_contact WHERE id = '` + pwiContactID + `'`,
 		`DELETE FROM account WHERE id = '` + pwiAccountID + `'`,
+		`DELETE FROM "user" WHERE id = '` + pwiUserID + `'`,
 		`DELETE FROM "group" WHERE id = '` + pwiGroupID + `'`,
 	} {
 		_, _ = pool.Exec(ctx, q)
@@ -97,8 +99,12 @@ func pwiSeed(t *testing.T, pool *pgxpool.Pool) {
 		{`INSERT INTO "group" (id, created_on, updated_on, created_by, updated_by, name) VALUES ($1, $2, $2, 'test', 'test', 'PWI CRE Team')`, []any{pwiGroupID, now}},
 		{`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id, cre_team_id)
 		   VALUES ($1, $2, $2, 'test', 'test', 'PWI Account', 'PWI-ACC-1', 'sf-pwi-acc-1', $3)`, []any{pwiAccountID, now, pwiGroupID}},
-		{`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		   VALUES ($1, $2, $2, 'test', 'test', 'PWI Contact', $3)`, []any{pwiContactID, now, pwiAccountID}},
+		// A membership grants only to a linked, active EXTERNAL user. The trigger on "user"
+		// recomputes user_type from roles on insert (no role: NOT_AVAILABLE), so set it after.
+		{`INSERT INTO "user" (id, created_on, updated_on, user_name, email) VALUES ($1, $2, $2, 'pwi-member', $3)`, []any{pwiUserID, now, pwiMember}},
+		{`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, []any{pwiUserID}},
+		{`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+		   VALUES ($1, $2, $2, 'test', 'test', 'PWI Contact', $3, $4)`, []any{pwiContactID, now, pwiAccountID, pwiUserID}},
 		{`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
 		   VALUES ($1, $2, $2, 'test', 'test', 'PWITEST', 'sf-pwitest', $3)`, []any{pwiProjectID, now, pwiAccountID}},
 		{`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
