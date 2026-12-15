@@ -31,7 +31,11 @@ import (
 // knowledgeBaseColumns matches the real "knowledge_base" table -- title/
 // active (not name/is_active), no product_id column at all (a knowledge
 // base is no longer tied to a specific product in the real schema).
-const knowledgeBaseColumns = "id, title, COALESCE(active, false) AS active, is_public, created_on, updated_on"
+//
+// active is nullable in the table (migration 0044) and NULL on some real rows;
+// pgx cannot scan NULL into the plain bool domain.KnowledgeBase.Active, which
+// failed the whole list call, so NULL is read as false in SQL.
+const knowledgeBaseColumns = "id, title, COALESCE(active, false) AS active, COALESCE(is_public, false) AS is_public, created_on, updated_on"
 
 // KnowledgeBaseRepository defines the persistence operations for the real
 // knowledge_base table. NOTE: the request structs below (Create/Update...)
@@ -44,7 +48,8 @@ type KnowledgeBaseRepository interface {
 	// ListKnowledgeBases returns every knowledge base, ordered by title.
 	// Includes deactivated ones -- the Admin screen needs to see and
 	// reactivate them; article-creation pickers filter active themselves
-	// on the frontend/consumer side.
+	// on the frontend/consumer side. With publicOnly it returns only the
+	// active ones marked is_public, for the public Knowledge Portal.
 	ListKnowledgeBases(ctx context.Context, publicOnly bool) ([]domain.KnowledgeBase, error)
 
 	// CreateKnowledgeBase creates a new, active knowledge base.

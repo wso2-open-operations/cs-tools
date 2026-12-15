@@ -79,8 +79,19 @@ func TestValidationApplyRefusesWhatTheJobMustNotSend(t *testing.T) {
 			r.Values = []domain.ValidationValue{{Code: domain.TaskCodeInitiate, BoolValue: &no}}
 		},
 		"abandons without EXCLUDED": func(r *domain.ApplyValidationRequest) { r.Abandon = true },
-		"repeated code":             func(r *domain.ApplyValidationRequest) { r.Values = append(r.Values, r.Values[0]) },
-		"empty code":                func(r *domain.ApplyValidationRequest) { r.Values = []domain.ValidationValue{{}} },
+		"promotes without ELIGIBLE": func(r *domain.ApplyValidationRequest) { r.Promote = true },
+		"promotes on MONITOR": func(r *domain.ApplyValidationRequest) {
+			monitor := "MONITOR"
+			r.Promote = true
+			r.Values = []domain.ValidationValue{{Code: domain.TaskCodeEligibilityOutcome, TextValue: &monitor}}
+		},
+		"abandons and promotes": func(r *domain.ApplyValidationRequest) {
+			excluded := domain.OutcomeExcluded
+			r.Abandon, r.Promote = true, true
+			r.Values = []domain.ValidationValue{{Code: domain.TaskCodeEligibilityOutcome, TextValue: &excluded}}
+		},
+		"repeated code": func(r *domain.ApplyValidationRequest) { r.Values = append(r.Values, r.Values[0]) },
+		"empty code":    func(r *domain.ApplyValidationRequest) { r.Values = []domain.ValidationValue{{}} },
 	}
 	for name, mutate := range bad {
 		req := valid

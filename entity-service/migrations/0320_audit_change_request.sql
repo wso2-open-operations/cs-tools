@@ -60,14 +60,14 @@ DO $install$
 BEGIN
     EXECUTE replace($fn$
 -- A request that nobody decided in time stops being open, so the table can be asked for again.
-CREATE OR REPLACE FUNCTION audit_request_expire() RETURNS void
+CREATE OR REPLACE FUNCTION audit_change_request_expire() RETURNS void
 LANGUAGE sql SECURITY DEFINER
 SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
     UPDATE audit_change_request SET status = 'EXPIRED', decided_on = expires_on
      WHERE status = 'PENDING' AND expires_on <= now()
 $$;
 
-CREATE OR REPLACE FUNCTION audit_request_create(
+CREATE OR REPLACE FUNCTION audit_change_request_submit(
     p_table      TEXT,
     p_action     TEXT,
     p_keys       TEXT[],
@@ -82,7 +82,7 @@ SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
 DECLARE
     new_id UUID;
 BEGIN
-    PERFORM audit_request_expire();
+    PERFORM audit_change_request_expire();
     INSERT INTO audit_change_request
         (table_name, action, key_columns, excluded_columns, masked_columns, reason, requested_by, expires_on)
     VALUES
@@ -93,7 +93,7 @@ BEGIN
 END $$;
 
 -- Newest first. p_status NULL is every state.
-CREATE OR REPLACE FUNCTION audit_request_list(p_status TEXT DEFAULT NULL, p_limit INT DEFAULT 200) RETURNS TABLE (
+CREATE OR REPLACE FUNCTION audit_change_request_list(p_status TEXT DEFAULT NULL, p_limit INT DEFAULT 200) RETURNS TABLE (
     id               UUID,
     table_name       TEXT,
     action           TEXT,
@@ -113,7 +113,7 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
 #variable_conflict use_column
 BEGIN
-    PERFORM audit_request_expire();
+    PERFORM audit_change_request_expire();
     RETURN QUERY
     SELECT r.id, r.table_name, r.action, r.key_columns, r.excluded_columns, r.masked_columns, r.reason,
            r.requested_by, r.requested_on, r.expires_on, r.status, r.decided_by, r.decided_on, r.decision_note
@@ -125,7 +125,7 @@ END $$;
 
 -- One request, locked for the rest of the transaction so two admins deciding it at the
 -- same moment cannot both win. No row when there is none.
-CREATE OR REPLACE FUNCTION audit_request_take(p_id UUID) RETURNS TABLE (
+CREATE OR REPLACE FUNCTION audit_change_request_lock(p_id UUID) RETURNS TABLE (
     id               UUID,
     table_name       TEXT,
     action           TEXT,
@@ -145,7 +145,7 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
 #variable_conflict use_column
 BEGIN
-    PERFORM audit_request_expire();
+    PERFORM audit_change_request_expire();
     -- Wait for the lock first, then look at the clock again: the wait can outlast the
     -- deadline, and now() is the start of the transaction, before the wait. A request
     -- that ran out meanwhile is closed as expired, so it is never applied.
@@ -160,7 +160,7 @@ BEGIN
 END $$;
 
 -- Closes an open request. Nothing happens to one that is already decided.
-CREATE OR REPLACE FUNCTION audit_request_finish(p_id UUID, p_status TEXT, p_by TEXT, p_note TEXT) RETURNS BOOLEAN
+CREATE OR REPLACE FUNCTION audit_change_request_decide(p_id UUID, p_status TEXT, p_by TEXT, p_note TEXT) RETURNS BOOLEAN
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, __SCHEMA__, pg_temp AS $$
 BEGIN
@@ -175,11 +175,11 @@ END $$;
 $fn$, '__SCHEMA__', quote_ident(current_schema()));
 END $install$;
 
-REVOKE ALL ON FUNCTION audit_request_expire() FROM PUBLIC;
-REVOKE ALL ON FUNCTION audit_request_create(TEXT, TEXT, TEXT[], TEXT[], TEXT[], TEXT, TEXT, INT) FROM PUBLIC;
-REVOKE ALL ON FUNCTION audit_request_list(TEXT, INT) FROM PUBLIC;
-REVOKE ALL ON FUNCTION audit_request_take(UUID) FROM PUBLIC;
-REVOKE ALL ON FUNCTION audit_request_finish(UUID, TEXT, TEXT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit_change_request_expire() FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit_change_request_submit(TEXT, TEXT, TEXT[], TEXT[], TEXT[], TEXT, TEXT, INT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit_change_request_list(TEXT, INT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit_change_request_lock(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit_change_request_decide(UUID, TEXT, TEXT, TEXT) FROM PUBLIC;
 
 -- The requests are audited like the registry: who asked, who decided, and when.
 SELECT register_audit(current_schema(), 'audit_change_request');

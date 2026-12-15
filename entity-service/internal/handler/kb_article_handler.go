@@ -93,6 +93,7 @@ func (h *KBArticleHandler) PatchKBArticleState(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }
+
 // PatchKBArticleContent handles PATCH /kb-articles/{id}.
 func (h *KBArticleHandler) PatchKBArticleContent(w http.ResponseWriter, r *http.Request) {
 	var req domain.UpdateKBArticleContentRequest

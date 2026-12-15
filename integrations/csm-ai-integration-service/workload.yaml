@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: csm-ai-integration-service
+endpoints:
+- name: csm-ai-integration-service-api
+  displayName: CSM AI Integration Service API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - namespace
+  schemaFile: openapi.yaml

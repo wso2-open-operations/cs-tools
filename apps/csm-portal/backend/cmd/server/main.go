@@ -181,8 +181,17 @@ func main() {
 		caseHandler.WithLogCollection(customerEntityClient, logCollectionCfg)
 		slog.Info("Component Log Requests start the log collection pipeline")
 	}
-	accountHandler := handler.NewAccountHandler(customerEntityClient)
-	projectHandler := handler.NewProjectHandler(customerEntityClient)
+	// Optional: base URL of the Salesforce org the webapp links account and
+	// project ids to. Unset keeps salesforceUrl out of the responses; a
+	// malformed value refuses to start.
+	salesforceBaseURL, err := loadSalesforceBaseURL(os.Getenv("SALESFORCE_WEB_BASE_URL"))
+	if err != nil {
+		slog.Error("invalid environment variable", "key", "SALESFORCE_WEB_BASE_URL", "err", err)
+		os.Exit(1)
+	}
+	accountHandler := handler.NewAccountHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	internalAccountHandler := handler.NewInternalAccountHandler(customerEntityClient)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	salesforceResyncHandler := handler.NewSalesforceResyncHandler(customerEntityClient)
 	caseEscalationAccessHandler := handler.NewCaseEscalationAccessHandler(customerEntityClient)
@@ -422,7 +431,8 @@ func main() {
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
 		WithGrantableRoles(grantableRoles).
-		WithGitInternals(gitInternalsOn)
+		WithGitInternals(gitInternalsOn).
+		WithSalesforceBaseURL(salesforceBaseURL)
 	grantableRolesHandler := handler.NewGrantableRolesHandler(grantableRoles)
 	dashboardHandler := handler.NewDashboardHandler(accessGuard)
 	// The AI integration service makes the model calls when configured
@@ -472,7 +482,8 @@ func main() {
 	caseHandler = caseHandler.WithAccessGuard(accessGuard)
 	projectHandler = projectHandler.WithAccessGuard(accessGuard)
 	timeCardHandler = timeCardHandler.WithAccessGuard(accessGuard)
-	incidentHandler = incidentHandler.WithAccessGuard(accessGuard)
+	incidentHandler = incidentHandler.WithAccessGuard(accessGuard).
+		WithRestrictedProductTeamProjectTypes(loadProductTeamRestrictedProjectTypes())
 	changeRequestHandler = changeRequestHandler.WithAccessGuard(accessGuard)
 	commentHandler = commentHandler.WithAccessGuard(accessGuard)
 	teamHandler = teamHandler.WithAccessGuard(accessGuard)
@@ -540,12 +551,14 @@ func main() {
 	// moves the bytes: an upload arrives in chunks, a download and a comment's
 	// inline image are streamed through it (so they are PermDownloadAttachment);
 	// upload, confirm and delete are PermWrite.
-	storedAttachmentHandler := handler.NewStoredAttachmentHandler(customerEntityClient)
+	storedAttachmentHandler := handler.NewStoredAttachmentHandler(customerEntityClient).
+		WithAccessGuard(accessGuard).
+		WithRestrictedProductTeamProjectTypes(loadProductTeamRestrictedProjectTypes())
 	blobAttachmentHandler := handler.NewBlobAttachmentHandler(customerEntityClient, attachmentStore).WithAccessGuard(accessGuard)
-	route("POST /attachments/upload", handler.PermWrite, storedAttachmentHandler.InitiateUpload)
-	route("PUT /attachments/upload/{id}/chunks/{index}", handler.PermWrite, blobAttachmentHandler.PutChunk)
-	route("GET /attachments/upload/{id}/chunks", handler.PermWrite, blobAttachmentHandler.ListChunks)
-	route("POST /attachments/upload/{id}/confirm", handler.PermWrite, blobAttachmentHandler.ConfirmUpload)
+	route("POST /attachments/upload", handler.PermUploadAttachment, storedAttachmentHandler.InitiateUpload)
+	route("PUT /attachments/upload/{id}/chunks/{index}", handler.PermUploadAttachment, blobAttachmentHandler.PutChunk)
+	route("GET /attachments/upload/{id}/chunks", handler.PermUploadAttachment, blobAttachmentHandler.ListChunks)
+	route("POST /attachments/upload/{id}/confirm", handler.PermUploadAttachment, blobAttachmentHandler.ConfirmUpload)
 	route("POST /attachments/delete", handler.PermWrite, blobAttachmentHandler.DeleteAttachment)
 	route("GET /attachments/download/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.Download)
 	route("GET /attachments/inline/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.InlineImage)
@@ -651,9 +664,10 @@ func main() {
 	route("PATCH /users/{id}", handler.PermWrite, usersHandler.UpdateUser)
 	// Admin-only, like POST /users' own grantRoles field (the same
 	// grantableRoles resolution and the same GET /roles/grantable vocabulary)
-	// -- grants a portal permission role to a user who already exists,
-	// instead of only at the moment a new one is created.
-	route("POST /users/{id}/roles", handler.PermAdmin, usersHandler.GrantUserRoles)
+	// -- grants and revokes portal permission roles on a user who already
+	// exists (the portal's role checkboxes), instead of only at the moment a
+	// new one is created.
+	route("PATCH /users/{id}/roles", handler.PermAdmin, usersHandler.PatchUserRoles)
 	// Registered unconditionally, even when timecardApproverRoleIDs is empty:
 	// GetTimeCardApprovers itself returns 404 when disabled. Registering it
 	// only when configured would instead let the request fall through to the
@@ -700,7 +714,9 @@ func main() {
 	route("GET /accounts/{id}", handler.PermViewSharedEntity, accountHandler.GetAccount)
 	// Admin-only: CRE/SRE team is a temporary override of ServiceNow's own
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
-	// staff role should be able to set it.
+	// staff role should be able to set it. The same route carries the account's
+	// AI tool setting (isAiUseEnabled), also admin-only here; entity-service
+	// admits that field only from this backend.
 	route("PATCH /accounts/{id}", handler.PermAdmin, accountHandler.UpdateAccountTeams)
 	// Admin-only: compare one account's or project's Salesforce data with the
 	// database, then overwrite the chosen components. Synchronous and slow
@@ -708,6 +724,12 @@ func main() {
 	// per target.
 	route("POST /salesforce/resync/preview", handler.PermAdmin, salesforceResyncHandler.Preview)
 	route("POST /salesforce/resync/apply", handler.PermAdmin, salesforceResyncHandler.Apply)
+	// Accounts and projects with no Salesforce record, and who may join them.
+	route("POST /accounts", handler.PermAdmin, internalAccountHandler.CreateAccount)
+	route("POST /accounts/{id}/projects", handler.PermAdmin, internalAccountHandler.CreateAccountProject)
+	route("POST /projects/{id}/contacts", handler.PermAdmin, internalAccountHandler.InviteProjectContact)
+	route("POST /projects/{id}/contacts/remove", handler.PermAdmin, internalAccountHandler.RemoveProjectContact)
+	route("POST /projects/{id}/contacts/roles", handler.PermAdmin, internalAccountHandler.UpdateProjectContactRoles)
 	route("POST /accounts/search", handler.PermViewSharedEntity, accountHandler.SearchAccounts)
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)
@@ -760,7 +782,7 @@ func main() {
 	// Product catalogue (the data behind the public Support Matrix and Release
 	// Matrix), served by entity-service's products API under the same paths:
 	// reads are PermView; writes (applied at once) are PermManageProductCatalog,
-	// which entity-service re-checks.
+	// checked here only (entity-service does not check the role again).
 	productCatalogHandler := handler.NewProductCatalogHandler(customerEntityClient)
 	route("GET /products/{id}", handler.PermView, productCatalogHandler.GetProduct)
 	route("POST /products", handler.PermManageProductCatalog, productCatalogHandler.CreateProduct)
@@ -850,6 +872,11 @@ func main() {
 	route("POST /team-schedule/absences/search", handler.PermView, scheduleHandler.SearchScheduleAbsences)
 	route("POST /team-schedule/engagement-allocations/search", handler.PermView, scheduleHandler.SearchScheduleEngagementAllocations)
 	route("POST /team-schedule/public-holidays/search", handler.PermView, scheduleHandler.SearchSchedulePublicHolidays)
+	// The holiday editor: anyone may read it; adding and removing a day is for a
+	// portal or rota admin, which entity-service decides (403 with its reason).
+	route("GET /team-schedule/public-holidays", handler.PermView, scheduleHandler.ListPublicHolidays)
+	route("POST /team-schedule/public-holidays", handler.PermWrite, scheduleHandler.AddPublicHolidays)
+	route("DELETE /team-schedule/public-holidays/{country}/{date}", handler.PermWrite, scheduleHandler.DeletePublicHoliday)
 	route("POST /team-schedule/holiday-availability/search", handler.PermView, scheduleHandler.SearchHolidayAvailability)
 	// Confirming a team's holiday availability (CRE): entity-service allows
 	// the team's lead, its rota manager, a CRE rota admin or an admin.
@@ -872,9 +899,29 @@ func main() {
 	route("PATCH /team-schedule/paging-chain/members/{id}", handler.PermWrite, scheduleHandler.UpdatePagingMember)
 	pagingReadinessHandler := handler.NewPagingReadinessHandler(customerEntityClient, pagingPhones)
 	route("GET /team-schedule/paging-readiness", handler.PermView, pagingReadinessHandler.GetPagingReadiness)
+	// Alert Settings SME tab: the SME leads called for a P0 Git issue opened
+	// from a CRE case, and the settings. entity-service decides who may change it.
+	smeGitIssueAlertsHandler := handler.NewSMEGitIssueAlertsHandler(customerEntityClient)
+	route("GET /team-schedule/sme-git-issue-alerts", handler.PermView, smeGitIssueAlertsHandler.Get)
+	route("PUT /team-schedule/sme-git-issue-alerts/settings", handler.PermWrite, smeGitIssueAlertsHandler.PutSettings)
+	route("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.PutLead)
+	route("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.DeleteLead)
+	route("POST /team-schedule/sme-git-issue-alerts/teams", handler.PermWrite, smeGitIssueAlertsHandler.CreateTeam)
+	route("PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}", handler.PermWrite, smeGitIssueAlertsHandler.PatchTeam)
+	route("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.PutMember)
+	route("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", handler.PermWrite, smeGitIssueAlertsHandler.DeleteMember)
 	route("PUT /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.PutPagingContact)
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)
+	// "Stop call alerts": stop a running call chain by hand. entity-service
+	// decides who may (rota admins, the portal admin, the CRE and CS heads,
+	// and the Americas Team Lead for a case).
+	// PermView, not PermWrite: a rota admin may be a Viewer, and the stop is
+	// entity-service's check alone, as the permission read is.
+	callAlertStopHandler := handler.NewCallAlertStopHandler(customerEntityClient)
+	route("GET /call-alert-stops/permission", handler.PermView, callAlertStopHandler.GetPermission)
+	route("POST /call-alert-stops", handler.PermView, callAlertStopHandler.Stop)
+	route("GET /call-alert-chains", handler.PermView, callAlertStopHandler.ListChains)
 	route("POST /team-schedule/assignments/apply", handler.PermWrite, scheduleHandler.ApplyScheduleRange)
 	route("POST /team-schedule/absences/apply", handler.PermWrite, scheduleHandler.ApplyScheduleAbsence)
 	route("POST /team-schedule/engagement-allocations/dismiss", handler.PermWrite, scheduleHandler.DismissScheduleEngagementAllocation)
@@ -1026,15 +1073,15 @@ func main() {
 	route("GET /tasks/{id}", handler.PermView, taskHandler.GetTask)
 	route("POST /cases/{caseId}/tasks", handler.PermWrite, taskHandler.CreateCaseTask)
 	route("PATCH /tasks/{id}", handler.PermWrite, taskHandler.UpdateTask)
-	route("POST /incidents/search", handler.PermViewOperations, incidentHandler.SearchIncidents)
-	route("POST /incidents/aggregate", handler.PermViewOperations, incidentHandler.AggregateIncidents)
+	route("POST /incidents/search", handler.PermViewIncidents, incidentHandler.SearchIncidents)
+	route("POST /incidents/aggregate", handler.PermViewIncidents, incidentHandler.AggregateIncidents)
 	route("POST /incidents", handler.PermWrite, incidentHandler.CreateIncident)
-	route("GET /incidents/create-defaults", handler.PermViewOperations, incidentHandler.GetIncidentCreateDefaults)
-	route("GET /incidents/{id}", handler.PermViewOperations, incidentHandler.GetIncident)
-	route("PATCH /incidents/{id}", handler.PermWrite, incidentHandler.PatchIncident)
-	route("POST /incidents/{id}/comments", handler.PermWrite, incidentHandler.CreateIncidentComment)
-	route("POST /incidents/{id}/comments/search", handler.PermViewOperations, incidentHandler.SearchIncidentComments)
-	route("POST /incidents/{id}/activities/search", handler.PermViewOperations, incidentHandler.SearchIncidentActivities)
+	route("GET /incidents/create-defaults", handler.PermViewIncidents, incidentHandler.GetIncidentCreateDefaults)
+	route("GET /incidents/{id}", handler.PermViewIncidents, incidentHandler.GetIncident)
+	route("PATCH /incidents/{id}", handler.PermAssignIncident, incidentHandler.PatchIncident)
+	route("POST /incidents/{id}/comments", handler.PermCreateIncidentComment, incidentHandler.CreateIncidentComment)
+	route("POST /incidents/{id}/comments/search", handler.PermViewIncidents, incidentHandler.SearchIncidentComments)
+	route("POST /incidents/{id}/activities/search", handler.PermViewIncidents, incidentHandler.SearchIncidentActivities)
 	route("POST /incidents/{id}/specialist-handoffs", handler.PermWrite, incidentHandler.HandOffIncidentToSpecialist)
 	route("GET /specialist-handoff-teams", handler.PermViewOperations, incidentHandler.ListSpecialistHandoffTeams)
 	route("GET /alerts/{id}", handler.PermViewOperations, alertHandler.GetAlert)
@@ -1122,6 +1169,7 @@ func main() {
 	route("POST /usage-metrics/instances/usages/stats", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.GetInstanceUsagesStats)
 	route("POST /usage-metrics/deployments/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchDeployments)
 	route("POST /usage-metrics/projects/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchProjects)
+	route("POST /usage-metrics/license-downloads/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchLicenseDownloads)
 	route("POST /usage-metrics/deployed-products/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchDeployedProducts)
 	route("POST /usage-metrics/instances/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchInstances)
 	route("POST /usage-metrics/deployed-products/{id}/metrics/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.GetDeployedProductMetrics)
@@ -1372,7 +1420,8 @@ func loadDirectory() *directory.Directory {
 //	AUTH_SUPPORT_ENGINEER_ROLES, AUTH_ADMIN_ROLES, AUTH_TIMECARD_APPROVER_ROLES,
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
-//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_CS_LEAD_ROLES, AUTH_SECURITY_TEAM_ROLES
+//	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_CS_LEAD_ROLES, AUTH_SECURITY_TEAM_ROLES,
+//	AUTH_PRODUCT_TEAM_ROLES, AUTH_PROJECT_STATE_MANAGER_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1383,9 +1432,10 @@ func loadDirectory() *directory.Directory {
 // nobody can use the portal.
 //
 // AUTH_SALES_SOLUTIONS_ROLES, AUTH_WORKNOTE_CREATOR_ROLES,
-// AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES and
-// AUTH_PRODUCT_CATALOG_MANAGER_ROLES and AUTH_CS_LEAD_ROLES are unlike the rest:
-// leaving any of them unset
+// AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
+// AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_CS_LEAD_ROLES,
+// AUTH_PRODUCT_TEAM_ROLES and AUTH_PROJECT_STATE_MANAGER_ROLES are
+// unlike the rest: leaving any of them unset
 // does not warn. sales_solutions is a normal, expected unconfigured state (CS
 // Portal alone still works fine) rather than a misconfiguration nobody can
 // use the portal at all without — see AccessConfig.SalesSolutions's own doc
@@ -1395,9 +1445,12 @@ func loadDirectory() *directory.Directory {
 // AccessConfig.WorknoteCreator's/CommentUpdater's own doc comments), so
 // leaving either empty is purely "this extra role isn't provisioned yet,"
 // never a state that locks anyone out. onboarding_lead is the same: admin
-// already holds PermManageOnboarding regardless; and product_catalog_manager:
-// admin already holds PermManageProductCatalog regardless; and cs_lead: admin
-// already holds PermViewProductDiscussionDashboard regardless.
+// already holds PermManageOnboarding regardless; product_catalog_manager:
+// admin already holds PermManageProductCatalog regardless; cs_lead: admin
+// already holds PermViewProductDiscussionDashboard regardless; and
+// product_team: cs_engineer/admin already hold PermViewIncidents/
+// PermCreateIncidentComment regardless (see AccessConfig.ProductTeam's
+// own doc comment).
 func loadAccessConfig() handler.AccessConfig {
 	var unset []string
 	roles := func(name string) []string {
@@ -1431,10 +1484,11 @@ func loadAccessConfig() handler.AccessConfig {
 		SecurityTeam: roles("AUTH_SECURITY_TEAM_ROLES"),
 		// Unlike the roles above, an unset AUTH_SALES_SOLUTIONS_ROLES,
 		// AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES,
-		// AUTH_ONBOARDING_LEAD_ROLES, AUTH_PRODUCT_CATALOG_MANAGER_ROLES or
-		// AUTH_CS_LEAD_ROLES is a
+		// AUTH_ONBOARDING_LEAD_ROLES, AUTH_PRODUCT_CATALOG_MANAGER_ROLES,
+		// AUTH_CS_LEAD_ROLES, AUTH_PRODUCT_TEAM_ROLES or
+		// AUTH_PROJECT_STATE_MANAGER_ROLES is a
 		// normal, supported state (see this function's own doc comment for why
-		// each is), so all six deliberately bypass the roles() helper
+		// each is), so all of them deliberately bypass the roles() helper
 		// to avoid adding themselves to the unset-variable warning below.
 		SalesSolutions:        splitComma(os.Getenv("AUTH_SALES_SOLUTIONS_ROLES")),
 		WorknoteCreator:       splitComma(os.Getenv("AUTH_WORKNOTE_CREATOR_ROLES")),
@@ -1442,6 +1496,9 @@ func loadAccessConfig() handler.AccessConfig {
 		OnboardingLead:        splitComma(os.Getenv("AUTH_ONBOARDING_LEAD_ROLES")),
 		ProductCatalogManager: splitComma(os.Getenv("AUTH_PRODUCT_CATALOG_MANAGER_ROLES")),
 		CsLead:                splitComma(os.Getenv("AUTH_CS_LEAD_ROLES")),
+		ProductTeam:           splitComma(os.Getenv("AUTH_PRODUCT_TEAM_ROLES")),
+		// Unset is normal for this one too: admin already holds the permission.
+		ProjectStateManager: splitComma(os.Getenv("AUTH_PROJECT_STATE_MANAGER_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)
@@ -1477,6 +1534,34 @@ func loadAnnouncementExcludedProjectKeys() []string {
 	keys := splitComma(os.Getenv("CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS"))
 	slog.Info("resolved announcement excluded-project-key list", "count", len(keys))
 	return keys
+}
+
+// loadProductTeamRestrictedProjectTypes resolves the product_team
+// role's opt-in write restriction:
+//
+//	PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES  A comma-separated list of
+//	                                             project subscriptionType
+//	                                             values (entity-service's
+//	                                             IncidentProjectRef.SubscriptionType,
+//	                                             e.g. "managed_cloud_subscription"),
+//	                                             whitespace around each entry
+//	                                             trimmed. A product_team-only
+//	                                             caller (without full
+//	                                             PermWrite) is refused
+//	                                             POST /incidents/{id}/comments
+//	                                             on an incident whose
+//	                                             project's subscription type
+//	                                             is in this list.
+//
+// Same no-committed-default reasoning as loadAnnouncementExcludedProjectKeys
+// above: even though subscription types are a fixed, known enum (unlike
+// project keys), which ones are restricted is still a deployment-specific
+// product decision, not something to hardcode. Unset or empty means nobody is
+// restricted — the opt-in default, not a lockout.
+func loadProductTeamRestrictedProjectTypes() []string {
+	types := splitComma(os.Getenv("PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES"))
+	slog.Info("resolved product_team restricted-project-type list", "count", len(types))
+	return types
 }
 
 // customerEntityDataSourcePostgres and customerEntityDataSourceServiceNow

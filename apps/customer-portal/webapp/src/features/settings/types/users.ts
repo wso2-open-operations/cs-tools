@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+
 // Response type for user details.
 export type UserDetails = {
   id: string;
@@ -25,11 +26,15 @@ export type UserDetails = {
   avatar?: string | null;
   roles?: string[];
   lastPasswordUpdateTime?: string;
-  // True only for an INTERNAL-type user (entity-service's own user_type) who
-  // holds none of the deployment-configured write groups on their own token.
-  // Always false for a genuine customer/partner -- see
-  // useCustomerPermissions, which is where this actually gates write UI.
+  // Always false now: an internal user outside the staff groups is a customer
+  // on their contact projects. Kept so an older backend's value still parses.
   isReadOnly?: boolean;
+  // Only present for an internal user: the ids of the projects they are a
+  // registered contact of. On these projects they have the customer's features.
+  contactProjectIds?: string[];
+  // True for an internal user in the staff groups, who may switch between
+  // "My projects" and "All projects".
+  canViewAllProjects?: boolean;
 };
 
 // Response type for contact validation.

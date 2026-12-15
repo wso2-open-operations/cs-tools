@@ -25,12 +25,8 @@ import (
 )
 
 // ProjectStatsHandler handles HTTP requests for project-scoped statistics.
-// Both data sources back it: ServiceNow through snProjectStatsService,
-// Postgres through projectStatsService. GET /projects/{id}/metadata and
-// GET /projects/{id}/cases/stats are also ProjectStatsService methods but
-// are handled separately, by ProjectMetadataHandler and
-// ProjectCaseStatsHandler -- each was portable to Postgres before the rest of
-// the bundle was, and kept its own handler.
+// GET /projects/{id}/metadata and GET /projects/{id}/cases/stats are handled
+// separately, by ProjectMetadataHandler and ProjectCaseStatsHandler.
 type ProjectStatsHandler struct {
 	svc service.ProjectStatsService
 }

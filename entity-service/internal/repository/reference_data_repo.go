@@ -133,8 +133,7 @@ type FeedbackEmojiRow struct {
 
 // TimeZoneRow is one row of the timezone reference table. utc_offset/dst
 // exist on the table but have no slot in domain.ChoiceListItem (the
-// {id, label} shape GET /metadata's own timeZones field has always used,
-// matching the ServiceNow-backed response this replaces) -- left unread
+// {id, label} shape GET /metadata's own timeZones field has always used) -- left unread
 // rather than widening that wire contract for data nothing consumes yet.
 type TimeZoneRow struct {
 	Value string

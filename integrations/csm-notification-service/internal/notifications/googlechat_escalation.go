@@ -82,6 +82,11 @@ type EscalationAlert struct {
 	PortalURL string
 	// PortalLabel is the link's text; empty is "View incident".
 	PortalLabel string
+	// StopURL opens the portal's "Stop call alerts" page for this chain
+	// (paging.stop_requested). Empty shows no link. A webhook card cannot
+	// carry a button that acts, so it is a link to the portal, which checks
+	// who may stop calls.
+	StopURL string
 	// Elapsed is how long the incident has been unattended, e.g. "18m".
 	// Empty means the ladder has only just started.
 	Elapsed string
@@ -178,6 +183,9 @@ func buildEscalationReply(a EscalationAlert) chatCardMessage {
 		}
 		lines = append(lines, calling)
 	}
+	if link := stopCallsLink(a.StopURL, false); link != "" {
+		lines = append(lines, strings.TrimPrefix(link, "<br>"))
+	}
 	return escalationReply("incident-escalation-rung", rungVerb(a)+" "+a.Rung, a.IncidentRef, a.ThreadKey, lines)
 }
 
@@ -244,6 +252,7 @@ func buildEscalationCard(a EscalationAlert) chatCardMessage {
 		}
 		body.WriteString(fmt.Sprintf(`<a href="%s">%s</a>`, a.PortalURL, html.EscapeString(label)))
 	}
+	body.WriteString(stopCallsLink(a.StopURL, a.PortalURL != ""))
 
 	sections := []chatCardSection{{
 		Widgets: []chatCardWidget{
@@ -316,7 +325,8 @@ func rungVerb(a EscalationAlert) string {
 // of every incident shouted, none of them would.
 func escalationSeverityMark(priority string) string {
 	switch strings.ToUpper(strings.TrimSpace(priority)) {
-	case "P0", "P1", "CATASTROPHIC", "CRITICAL":
+	// A security report is paged on S1's timing, so it is marked as S1 is.
+	case "P0", "P1", "CATASTROPHIC", "CRITICAL", strings.ToUpper(SecurityReportAnalysisLabel):
 		return "\U0001F534" // red circle
 	default:
 		return "\U0001F7E0" // orange circle
@@ -656,4 +666,18 @@ func buildEscalationStoppedCard(s EscalationStopped) chatCardMessage {
 			},
 		}},
 	}
+}
+
+// stopCallsLink is the "Stop calls" link a rung card ends on: after the
+// portal link (" · ") when there is one, else on its own line. Empty url
+// gives "".
+func stopCallsLink(url string, afterPortal bool) string {
+	if url == "" {
+		return ""
+	}
+	sep := "<br>"
+	if afterPortal {
+		sep = " · "
+	}
+	return sep + fmt.Sprintf(`<a href="%s">Stop calls</a>`, html.EscapeString(url))
 }

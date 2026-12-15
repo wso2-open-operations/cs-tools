@@ -29,6 +29,8 @@ interface DirectoryMemberPageProps {
   /** Back's fallback target when `location.state.from` is absent (a direct/
    * shared link), e.g. "/admin/roles". */
   listPath: string;
+  /** The entity id to use instead of the route's `:id`, for a page whose URL segment is not the id itself (a team's kebab-case segment). */
+  entityId?: string;
 }
 
 /**
@@ -56,8 +58,10 @@ export default function DirectoryMemberPage({
   filterKey,
   entityNoun,
   listPath,
+  entityId,
 }: DirectoryMemberPageProps): JSX.Element {
-  const { id } = useParams<{ id: string }>();
+  const { id: routeId } = useParams<{ id: string }>();
+  const id = entityId ?? routeId;
   const location = useLocation();
   const state = location.state as { name?: string; from?: string } | null;
   const name = state?.name ?? id ?? "";

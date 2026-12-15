@@ -119,9 +119,9 @@ copy_db() {
   "${COMPOSE[@]}" exec -T postgres sh -c "pg_dump -U postgres --no-owner --no-privileges csm_platform | psql -q -U postgres -d $DB" >/dev/null 2>&1
   psql_db -d "$DB" -c "DROP TABLE IF EXISTS sre_alert CASCADE" -c "DROP SEQUENCE IF EXISTS sre_alert_seq" \
     -c "DROP TABLE IF EXISTS alert CASCADE" -c "DROP SEQUENCE IF EXISTS alert_seq"
-  for f in 0306_alert.sql 0308_alert_columns.sql 0309_alert_drop_unused_columns.sql 0309_incident_open_alert_correlation_idx.sql \
-    0310_incident_resolved_alert_correlation_idx.sql 0315_alert_pipeline.sql 0316_alert_trim_pipeline_columns.sql 0317_alert_rename_columns.sql 100029_alert_rls.sql \
-    0323_smart_incident_tables.sql 0324_smart_incident_plan_and_retention.sql 100031_smart_incident_rls.sql; do
+  for f in 0377_alert.sql 0378_alert_columns.sql 0379_alert_drop_unused_columns.sql 0380_incident_open_alert_correlation_idx.sql \
+    0381_incident_resolved_alert_correlation_idx.sql 0384_alert_pipeline.sql 0385_alert_trim_pipeline_columns.sql 0386_alert_rename_columns.sql 100036_alert_rls.sql \
+    0387_smart_incident_tables.sql 0388_smart_incident_plan_and_retention.sql 100038_smart_incident_rls.sql; do
     psql_db -d "$DB" < "entity-service/migrations/$f" 2>&1 | grep -v 'NOTICE' || true
   done
 }

@@ -65,6 +65,8 @@ type rotaReminderSettingsBody struct {
 	WeekendCopyTo []string `json:"weekendCopyTo"`
 	// InviteCopyTo likewise.
 	InviteCopyTo []string `json:"inviteCopyTo"`
+	// MarkCheckCopyTo likewise: Cc on the rota-mark warning only.
+	MarkCheckCopyTo []string `json:"markCheckCopyTo"`
 }
 
 type reminderWindow struct {

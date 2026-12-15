@@ -30,6 +30,14 @@ import "@testing-library/jest-dom/vitest";
 import { resetFeatureStatesForTests } from "@config/featureFlags";
 import { currentPageEntry } from "@features/csm-recent/currentPageEntry";
 
+// Operations' tabs are role-gated; the page logic under test is not, so the signed-in
+// user is an admin who holds every tab.
+vi.mock("@context/current-user/usePortalAccess", async () => {
+  const { getPortalAccess, PORTAL_ROLE } = await import("@context/current-user/portalAccess");
+  const access = getPortalAccess([PORTAL_ROLE.admin]);
+  return { usePortalAccess: () => access, useSafeCurrentUserId: () => undefined };
+});
+
 vi.mock("@features/csm-cases/components/CsmIssuesView", () => ({
   default: () => <div data-testid="tab-content">service requests</div>,
 }));

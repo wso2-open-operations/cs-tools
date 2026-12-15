@@ -49,11 +49,41 @@ const projectReactivationPublishTimeout = 30 * time.Second
 // is still retrying. Delivery is at least
 // once: a publish that succeeded just before its row could be marked done is
 // published again.
-type ProjectReactivationDrainer struct {
-	outbox      repository.ACPReactivationOutbox
+//
+// OutboxDrainer is that drainer for any one OutboxQueue; NewCaseGitIssueOpenedDrainer
+// is the other one.
+type OutboxDrainer struct {
+	outbox      repository.OutboxQueue
 	publisher   EventPublisherService
 	interval    time.Duration
 	maxAttempts int
+	eventType   events.Type
+	name        string // the log prefix
+	timeout     time.Duration
+}
+
+// ProjectReactivationDrainer is the OutboxDrainer of the "Back to Open state" notices.
+type ProjectReactivationDrainer = OutboxDrainer
+
+// CaseGitIssueOpenedMaxAttempts is how many times a queued
+// case.github_issue_opened event is tried before it is parked: with the
+// outbox's backoff (30s, doubling) that is about two hours, past which an SME
+// call for the issue would come too late to help.
+const CaseGitIssueOpenedMaxAttempts = 10
+
+// caseGitIssueOpenedPublishTimeout bounds one publish of the event, inline
+// in the record request or from the drainer.
+const caseGitIssueOpenedPublishTimeout = 15 * time.Second
+
+// NewCaseGitIssueOpenedDrainer publishes the case.github_issue_opened events
+// that CaseGitIssueRecordService queued but could not publish at once
+// (repository.NewCaseGitIssueOpenedOutbox), on the operations topic.
+func NewCaseGitIssueOpenedDrainer(outbox repository.OutboxQueue, publisher EventPublisherService, interval time.Duration) *OutboxDrainer {
+	if interval <= 0 {
+		interval = projectReactivationDefaultInterval
+	}
+	return &OutboxDrainer{outbox: outbox, publisher: publisher, interval: interval, maxAttempts: CaseGitIssueOpenedMaxAttempts,
+		eventType: events.TypeCaseGitHubIssueOpened, name: "case Git issue events", timeout: caseGitIssueOpenedPublishTimeout}
 }
 
 // projectReactivationDefaultInterval is the poll interval used when the one
@@ -66,11 +96,12 @@ func NewProjectReactivationDrainer(outbox repository.ACPReactivationOutbox, publ
 	if interval <= 0 {
 		interval = projectReactivationDefaultInterval
 	}
-	return &ProjectReactivationDrainer{outbox: outbox, publisher: publisher, interval: interval, maxAttempts: maxAttempts}
+	return &ProjectReactivationDrainer{outbox: outbox, publisher: publisher, interval: interval, maxAttempts: maxAttempts,
+		eventType: events.TypeProjectReactivated, name: "acp reactivation notices", timeout: projectReactivationPublishTimeout}
 }
 
 // Run drains the queue every interval until ctx is cancelled.
-func (d *ProjectReactivationDrainer) Run(ctx context.Context) {
+func (d *OutboxDrainer) Run(ctx context.Context) {
 	ticker := time.NewTicker(d.interval)
 	defer ticker.Stop()
 	for {
@@ -84,11 +115,11 @@ func (d *ProjectReactivationDrainer) Run(ctx context.Context) {
 }
 
 // DrainOnce publishes every notice that is due, once.
-func (d *ProjectReactivationDrainer) DrainOnce(ctx context.Context) {
+func (d *OutboxDrainer) DrainOnce(ctx context.Context) {
 	ids, err := d.outbox.Pending(ctx, projectReactivationBatch)
 	if err != nil {
 		if ctx.Err() == nil {
-			slog.ErrorContext(ctx, "acp reactivation notices: list pending failed", "err", err)
+			slog.ErrorContext(ctx, d.name+": list pending failed", "err", err)
 		}
 		return
 	}
@@ -97,9 +128,9 @@ func (d *ProjectReactivationDrainer) DrainOnce(ctx context.Context) {
 			return
 		}
 		_, err := d.outbox.Process(ctx, id, func(ctx context.Context, projectID string, payload json.RawMessage) error {
-			publishCtx, cancel := context.WithTimeout(withoutPublishFailureRecord(ctx), projectReactivationPublishTimeout)
+			publishCtx, cancel := context.WithTimeout(withoutPublishFailureRecord(ctx), d.timeout)
 			defer cancel()
-			return d.publisher.Publish(publishCtx, events.TypeProjectReactivated, projectID, payload)
+			return d.publisher.Publish(publishCtx, d.eventType, projectID, payload)
 		})
 		if err == nil {
 			continue
@@ -112,11 +143,11 @@ func (d *ProjectReactivationDrainer) DrainOnce(ctx context.Context) {
 		parked, recErr := d.outbox.RecordFailure(ctx, id, err.Error(), d.maxAttempts)
 		switch {
 		case recErr != nil:
-			slog.ErrorContext(ctx, "acp reactivation notices: record failure failed", "outboxId", id, "err", recErr, "cause", err)
+			slog.ErrorContext(ctx, d.name+": record failure failed", "outboxId", id, "err", recErr, "cause", err)
 		case parked:
-			slog.ErrorContext(ctx, "acp reactivation notices: giving up on a notice after repeated failures", "outboxId", id, "err", err)
+			slog.ErrorContext(ctx, d.name+": giving up after repeated failures", "outboxId", id, "err", err)
 		default:
-			slog.WarnContext(ctx, "acp reactivation notices: publish failed, will retry", "outboxId", id, "err", err)
+			slog.WarnContext(ctx, d.name+": publish failed, will retry", "outboxId", id, "err", err)
 		}
 	}
 }

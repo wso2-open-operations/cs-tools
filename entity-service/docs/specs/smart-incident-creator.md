@@ -7,8 +7,8 @@ WindowManager, WindowFlusher, IncidentCreator and PromptBuilder), ported into CS
 
 One incident for a group of alerts with one root cause, raised beside the default flow, which it never changes: every
 alert still gets its own incident (or note) from the processor. Code: `service/smart_incident_creator.go`,
-`repository/smart_incident_creator_repo.go`, `smartincident/creator_client.go` (the AI client), migrations 0323 (tables), 0324 (the
-stored plan, `FAILED`, retention indexes) and 100031 (RLS, internal only). Wired in `server/alert_pipeline.go`,
+`repository/smart_incident_creator_repo.go`, `smartincident/creator_client.go` (the AI client), migrations 0387 (tables), 0388 (the
+stored plan, `FAILED`, retention indexes) and 100038 (RLS, internal only). Wired in `server/alert_pipeline.go`,
 stopped with the pipeline. Assigning and closing run in two loops, so a slow analysis never holds up assignment.
 
 - **Mode** (`ALERT_SMART_INCIDENT_MODE`): `off` (default) starts nothing; `shadow` (needs `hybrid` or `v2`) closes
@@ -57,13 +57,13 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   later priority raise pages as usual. **Deploy csm-notification-service first**: it decodes the payload strictly.
 - **Resolving a smart incident resolves its linked incidents**: the open incidents its alerts raised are resolved in
   the same update as its own, through the child-incident cascade (same code, notes and `resolved_with_parent`),
-  each with the comment "Resolved with smart incident <number>.". A database without 0323 skips this
+  each with the comment "Resolved with smart incident <number>.". A database without 0387 skips this
   (`to_regclass`). Not mirrored to ServiceNow under dual-write. The portal warns first, naming them.
 - **Read API:** `GET /incidents/{id}/smart-incident` (internal only) returns `smartIncident` (the analysis, ranked root
   causes, the grouped alerts with their incidents and states) or `partOf` (the smart incidents an incident's alerts
   were grouped into). `POST /incidents/search` takes `filters.smartOnly` and returns `smart` on each row, both decided
   by a `smart_incident` row naming the incident, never by its correlation id, which any creator can set (PostgreSQL
-  data sources; the ServiceNow one refuses `smartOnly`; a database without 0323 reads every incident as not smart).
+  data sources; the ServiceNow one refuses `smartOnly`; a database without 0387 reads every incident as not smart).
 - **Retention.** Once an hour the creator deletes the alert assignments of windows closed over 30 days ago (only
   assigning and closing read them) and those windows themselves when they raised no incident; a window that raised an
   incident is kept with its groups as that incident's record, so those rows grow with the smart incidents.
@@ -79,7 +79,7 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
 | entity-service | `internal/smartincident/creator_client.go` | client of `POST /ai/smart-incidents/analyse` (cleaned fields only) |
 | entity-service | `internal/server/alert_pipeline.go` (`newSmartIncidentCreator`) | wiring, started and stopped with the pipeline |
 | entity-service | `internal/config/alerting.go` | `ALERT_SMART_INCIDENT_*`, `ALERT_SMART_GROUP_WINDOW` |
-| entity-service | `migrations/0323_smart_incident_tables.sql`, `0324_smart_incident_plan_and_retention.sql`, `100031_smart_incident_rls.sql` | tables, stored plan, retention indexes, RLS |
+| entity-service | `migrations/0387_smart_incident_tables.sql`, `0388_smart_incident_plan_and_retention.sql`, `100038_smart_incident_rls.sql` | tables, stored plan, retention indexes, RLS |
 | entity-service, shared | `internal/domain/smart_incident.go`, `service/smart_incident_read_service.go`, `repository/smart_incident_read_repo.go`, `handler/smart_incident_handler.go` | types and the read API (`GET /incidents/{id}/smart-incident`) |
 | csm-ai-integration-service | `internal/smartincidents/creator.go`, `internal/handler/smartincidents_creator.go` | the analysis: grouping by root cause, ranked causes, cleaning in and out |
 | csm-notification-service | `internal/events/events.go`, `internal/dispatch/dispatch.go`, `internal/paging/engine.go` | `suppressPaging`: card and SLA clocks, no call (a general incident flag, not creator code) |
@@ -94,6 +94,6 @@ Tests sit beside each file (`*_test.go`, `*.test.tsx`). End to end with the real
 Each hop holds only its own credential. The model key and base URL (`ANTHROPIC_API_KEY`, `CLAUDE_BASE_URL`) are set on
 csm-ai-integration-service, and on nothing else. entity-service needs the AI service's URL
 (`ALERT_SMART_INCIDENT_AI_URL`) and, through the Choreo connection to it, `_TOKEN_URL`, `_CLIENT_ID` and
-`_CLIENT_SECRET`; `ALERTING_VERSION=v2`; migrations 0323, 0324 and 100031; then `ALERT_SMART_INCIDENT_MODE=on`.
+`_CLIENT_SECRET`; `ALERTING_VERSION=v2`; migrations 0387, 0388 and 100038; then `ALERT_SMART_INCIDENT_MODE=on`.
 Deploy an AI service build that has `POST /ai/smart-incidents/analyse` first: against one without it every window
 fails its analysis (404, permanent) and is left to the default flow, so nothing smart is ever raised.

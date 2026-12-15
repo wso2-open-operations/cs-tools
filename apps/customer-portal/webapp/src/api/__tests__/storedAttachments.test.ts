@@ -385,7 +385,10 @@ describe("storedAttachments", () => {
         peak = Math.max(peak, inFlight);
         await new Promise((r) => setTimeout(r, delay(start)));
         inFlight -= 1;
-        const body = new Uint8Array(end - start + 1).map((_, i) => byteAt(start + i));
+        // Every range starts on a RANGE boundary, so one letter covers all of it. Filling
+        // is a native loop; mapping a JS callback over 8 MiB per range made this slow
+        // enough to run into the test timeout on a busy runner.
+        const body = new Uint8Array(end - start + 1).fill(byteAt(start));
         return new Response(body, {
           status: 206,
           headers: {

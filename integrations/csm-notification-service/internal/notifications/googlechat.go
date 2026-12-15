@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 )
 
 // GoogleChatAudienceSpace maps a single audience key (e.g. a CRE team name
@@ -96,6 +97,10 @@ type GoogleChatClient struct {
 	// HasAudienceSpace/sendCardToAudience.
 	mu                 sync.RWMutex
 	teamAudienceSpaces map[string]string
+	// americasTeamSpace is the Americas audience's webhook URL, taken from
+	// the team with key chataudience.AmericasTeamKey -- see
+	// SetAmericasTeamSpace. Guarded by mu.
+	americasTeamSpace string
 	// incidentSLASpaces is the SRE teams' incident SLA spaces,
 	// IncidentSLAAudience(team key) -> team.chat_webhook_url
 	// (SetIncidentSLATeamSpaces). Guarded by mu.
@@ -149,6 +154,17 @@ func (c *GoogleChatClient) SetTeamAudienceSpaces(spaces map[string]string) {
 	c.mu.Unlock()
 }
 
+// SetAmericasTeamSpace sets the Chat webhook the Americas audience posts to:
+// the chat_webhook_url of the team keyed chataudience.AmericasTeamKey, found
+// by key so the team's display name does not matter. Refreshed with the team
+// spaces; an empty url clears it. A GOOGLE_CHAT_SPACES entry for "Americas"
+// still wins over it.
+func (c *GoogleChatClient) SetAmericasTeamSpace(url string) {
+	c.mu.Lock()
+	c.americasTeamSpace = strings.TrimSpace(url)
+	c.mu.Unlock()
+}
+
 // SetIncidentSLATeamSpaces replaces the SRE teams' incident SLA spaces: team
 // key -> team.chat_webhook_url, the same column a CRE team's case alerts use,
 // kept under IncidentSLAAudience(key). Refreshed with the team spaces; nil or
@@ -193,6 +209,14 @@ func (c *GoogleChatClient) webhookURLFor(audience string) (string, bool) {
 	}
 	if url, ok := c.staticAudienceSpaces[audience]; ok && url != "" {
 		return url, true
+	}
+	if audience == chataudience.Americas {
+		c.mu.RLock()
+		url := c.americasTeamSpace
+		c.mu.RUnlock()
+		if url != "" {
+			return url, true
+		}
 	}
 	c.mu.RLock()
 	url, ok := c.teamAudienceSpaces[audience]

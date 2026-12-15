@@ -29,12 +29,14 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/salesentity"
 )
 
-// A closure state set by hand (it differs from what the sub-states give) is
-// a person's decision: the reopen leaves it alone, before any Salesforce
-// call and again under the row lock.
+// A closure state set by hand to anything but Open (it differs from what the
+// sub-states give) is a person's decision to hold the project: the reopen
+// leaves it alone, before any Salesforce call and again under the row lock.
+// A closure state set by hand to Open is covered in
+// acp_reopen_open_by_hand_test.go.
 func TestACPReopen_ClosureStateSetByHandIsLeftAlone(t *testing.T) {
 	p := acpSuspendedProject()
-	p.ClosureState = acpStr("OPEN") // an admin set Open while the end-date track is still CLOSED
+	p.ClosureState = acpStr("RESTRICTED") // an admin set Restricted while the end-date track is still CLOSED
 	repo := &acpFakeRepo{projects: map[string]*domain.ACPReopenProject{acpTestSfID: p}}
 	sf := acpRenewedSF()
 	if err := newACPTestService(repo, sf, &acpFakePublisher{}, nil).HandleEvent(context.Background(), acpProjectEvent(domain.SalesforceEventUpdated)); err != nil {
@@ -375,11 +377,11 @@ func TestACPReopenCheck_FinishLooksAtTheSalesforceStatus(t *testing.T) {
 	}
 }
 
-// A project whose overall closure state does not match its sub-states is
-// left alone and counted, so the skips are seen.
+// A project whose overall closure state was set by hand to something other
+// than Open is left alone and counted, so the skips are seen.
 func TestACPReopenCheck_CountsProjectsSetByHand(t *testing.T) {
 	p := acpSuspendedProject()
-	p.ClosureState = acpStr("OPEN") // the end-date track says CLOSED
+	p.ClosureState = acpStr("RESTRICTED") // the end-date track says CLOSED
 	repo := &acpFakeRepo{projects: map[string]*domain.ACPReopenProject{acpTestSfID: p}}
 	sf := acpRenewedSF()
 	resp, err := newACPChecker(repo, sf, nil).CheckSuspendedProjects(context.Background(), domain.ACPReopenCheckRequest{})

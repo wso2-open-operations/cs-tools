@@ -20,11 +20,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -160,6 +162,37 @@ func (c *EntityClient) AppendCaseWorkNote(ctx context.Context, caseID, note stri
 	}
 	_, err = c.do(ctx, http.MethodPost, "/cases/"+url.PathEscape(caseID)+"/comments", body)
 	return err
+}
+
+// SMEGitIssueAlerts calls GET /team-schedule/sme-git-issue-alerts: the
+// product SME teams, their leads and the saved settings of the SME calls for
+// a P0 Git issue from a case. Returned raw; internal/smegitissue decodes it.
+//
+// A failure keeps the status and drops the response body: the caller wraps
+// the error into its retry logs, and a body is not for logs.
+func (c *EntityClient) SMEGitIssueAlerts(ctx context.Context) ([]byte, error) {
+	raw, err := c.do(ctx, http.MethodGet, "/team-schedule/sme-git-issue-alerts", nil)
+	var ae *apierror.Error
+	if errors.As(err, &ae) {
+		return nil, &apierror.Error{StatusCode: ae.StatusCode}
+	}
+	return raw, err
+}
+
+// SMEGitIssueStatus returns GET /sme-git-issues/status for one issue: what
+// GitHub's webhook last told entity-service about it, for the SME calls'
+// stop check. The body is returned as sent; a failure keeps only its status,
+// like SMEGitIssueAlerts.
+func (c *EntityClient) SMEGitIssueStatus(ctx context.Context, repository string, number int) ([]byte, error) {
+	q := url.Values{}
+	q.Set("repository", repository)
+	q.Set("number", strconv.Itoa(number))
+	raw, err := c.do(ctx, http.MethodGet, "/sme-git-issues/status?"+q.Encode(), nil)
+	var ae *apierror.Error
+	if errors.As(err, &ae) {
+		return nil, &apierror.Error{StatusCode: ae.StatusCode}
+	}
+	return raw, err
 }
 
 // teamMember is one row of GET /team-schedule/members.
@@ -330,6 +363,13 @@ type catalogueTeam struct {
 	// named rota (every CRE team), and on an entity-service that predates
 	// rotas.
 	RotaCode *string `json:"rotaCode,omitempty"`
+	// Members are the team's current people (for a Product SME team, its
+	// active internal members); nil when the catalogue did not send them.
+	Members *[]catalogueMember `json:"members,omitempty"`
+}
+
+type catalogueMember struct {
+	Email string `json:"email"`
 }
 
 type catalogueShift struct {

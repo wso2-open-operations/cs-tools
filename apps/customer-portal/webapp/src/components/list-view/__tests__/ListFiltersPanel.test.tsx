@@ -30,7 +30,8 @@ describe("ListFiltersPanel", () => {
         onFilterChange={() => {}}
       />,
     );
-    // The outlined select renders the label twice (label + notched-outline legend), so assert on the control.
+    // An outlined Select repeats its label in a hidden legend, so match the
+    // labelled control rather than the bare text.
     expect(screen.getByRole("combobox", { name: "Status" })).toBeInTheDocument();
   });
 });

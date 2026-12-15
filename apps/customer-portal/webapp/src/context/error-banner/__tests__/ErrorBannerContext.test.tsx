@@ -16,11 +16,11 @@
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ERROR_BANNER_TIMEOUT_MS } from "@constants/common";
 import {
   ErrorBannerProvider,
   useErrorBanner,
 } from "@context/error-banner/ErrorBannerContext";
-import { ERROR_BANNER_TIMEOUT_MS } from "@constants/common";
 
 vi.mock("@wso2/oxygen-ui", () => ({
   Alert: ({ children, onClose, severity }: any) => (
@@ -112,6 +112,7 @@ describe("ErrorBannerContext", () => {
     fireEvent.click(screen.getByText("Trigger Error"));
     expect(screen.getByTestId("error-banner")).toBeInTheDocument();
 
+    // Still up just before the timeout, gone once it has elapsed.
     act(() => {
       vi.advanceTimersByTime(ERROR_BANNER_TIMEOUT_MS - 1);
     });
@@ -120,7 +121,6 @@ describe("ErrorBannerContext", () => {
     act(() => {
       vi.advanceTimersByTime(1);
     });
-
     expect(screen.queryByTestId("error-banner")).toBeNull();
   });
 

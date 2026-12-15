@@ -15,7 +15,7 @@
 // under the License.
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@wso2/oxygen-ui";
 import CaseDetailsAttachmentsPanel from "@case-details-attachments/CaseDetailsAttachmentsPanel";
@@ -100,7 +100,20 @@ vi.mock("@features/settings/api/useGetUserDetails", () => ({
   }),
 }));
 
+// The list keeps its skeleton on screen for a minimum time (4000 ms,
+// SKELETON_MIN_DISPLAY_MS in the panel), so tests run on fake timers and step
+// past it instead of waiting in real time.
+const SKELETON_MIN_DISPLAY_MS = 4000;
+
 function renderPanel(caseId = "case-1") {
+  const view = renderPanelTree(caseId);
+  act(() => {
+    vi.advanceTimersByTime(SKELETON_MIN_DISPLAY_MS);
+  });
+  return view;
+}
+
+function renderPanelTree(caseId: string) {
   return render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider theme={createTheme()}>
@@ -116,10 +129,6 @@ function renderPanel(caseId = "case-1") {
   );
 }
 
-// The panel shows a skeleton for at least this long even when data is ready
-// (SKELETON_MIN_DISPLAY_MS in the component).
-const SKELETON_MIN_DISPLAY_MS = 4000;
-
 /** Renders the panel and lets the minimum skeleton display time elapse. */
 function renderPanelPastSkeleton(caseId = "case-1") {
   vi.useFakeTimers();
@@ -131,6 +140,10 @@ function renderPanelPastSkeleton(caseId = "case-1") {
 }
 
 describe("CaseDetailsAttachmentsPanel", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();

@@ -46,6 +46,7 @@ import {
 } from "../utils/engagementAllocations";
 import { holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
 import { accentOf } from "../utils/rotaHues";
+import { useSpecialDay } from "../utils/specialDayContext";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
 
 interface WeekTableProps {
@@ -202,6 +203,7 @@ function WeekEditCell({
   busy,
   onAdd,
   onRemove,
+  canAdd = true,
 }: {
   cell: ScheduleAssignment[];
   /** People listed from a standing window on this row's hours: shown, but not
@@ -215,6 +217,9 @@ function WeekEditCell({
   busy: boolean;
   onAdd: WeekEditControls["onAdd"];
   onRemove: WeekEditControls["onRemove"];
+  /** False on a day the row's window is not worked (a weekday zone on a
+   *  special rotation day): turns already there can still be taken off. */
+  canAdd?: boolean;
 }): JSX.Element {
   const teamColourOf = useTeamColour();
   const teamNameOf = useTeamName();
@@ -241,25 +246,27 @@ function WeekEditCell({
           )}
         </div>
       ))}
-      <select
-        className="assign"
-        aria-label={`Add someone to ${turn.label} on ${dayName}`}
-        value=""
-        disabled={busy || sorted.length === 0}
-        onChange={(e) => {
-          // Keyed by team as well as person: someone in two of the family's
-          // teams is offered once per team, and the option picked says which.
-          const person = sorted.find((p) => `${p.teamKey}|${p.userId}` === e.target.value);
-          if (person) onAdd(turn, rotaDate, person);
-        }}
-      >
-        <option value="">+ Add</option>
-        {sorted.map((p) => (
-          <option key={`${p.teamKey}|${p.userId}`} value={`${p.teamKey}|${p.userId}`}>
-            {p.name} · {teamNameOf(p.teamKey)}
-          </option>
-        ))}
-      </select>
+      {canAdd ? (
+        <select
+          className="assign"
+          aria-label={`Add someone to ${turn.label} on ${dayName}`}
+          value=""
+          disabled={busy || sorted.length === 0}
+          onChange={(e) => {
+            // Keyed by team as well as person: someone in two of the family's
+            // teams is offered once per team, and the option picked says which.
+            const person = sorted.find((p) => `${p.teamKey}|${p.userId}` === e.target.value);
+            if (person) onAdd(turn, rotaDate, person);
+          }}
+        >
+          <option value="">+ Add</option>
+          {sorted.map((p) => (
+            <option key={`${p.teamKey}|${p.userId}`} value={`${p.teamKey}|${p.userId}`}>
+              {p.name} · {teamNameOf(p.teamKey)}
+            </option>
+          ))}
+        </select>
+      ) : null}
     </div>
   );
 }
@@ -337,6 +344,8 @@ export default function WeekTable({
   const teamColourOf = useTeamColour();
   const teamNameOf = useTeamName();
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+  const specialDay = useSpecialDay();
+  const editing = Boolean(edit);
   /** Public holidays, `${userId}|${day}`. */
   const holidayByPerson = useMemo(() => holidaysByPersonAndDay(publicHolidays ?? []), [publicHolidays]);
 
@@ -374,6 +383,11 @@ export default function WeekTable({
     const weekdayIso = toIsoDate(days.find((d) => d.getDay() !== 0 && d.getDay() !== 6) ?? days[0]);
     const weekendIso = toIsoDate(days.find((d) => d.getDay() === 0 || d.getDay() === 6) ?? days[0]);
     const windowFor = new Map<string, ScheduleShift | undefined>();
+    let specialRows = false;
+    /** A weekday of this week that runs as a weekend for the zone: the special
+     *  rotation's Day/Night crew works it, so that crew's tiers need rows. */
+    const specialWeekdayFor = (zone: string) =>
+      days.some((d) => d.getDay() !== 0 && d.getDay() !== 6 && specialDay(toIsoDate(d), zone));
     for (const [scope, iso] of [["wd", weekdayIso], ["we", weekendIso]] as const) {
       escalationGrid(familyShifts, iso).forEach((row, zi) =>
         row.tiers.forEach(({ tier, shift }, ti) => {
@@ -387,6 +401,19 @@ export default function WeekTable({
               label: `${row.label} ${tier} support`,
               token: tier,
               sort: 110 + zi * 10 + ti,
+              tiered: true,
+            });
+          } else if (scope === "we" && shift?.dayScope === "WEEKEND" && specialWeekdayFor(row.zoneCode)) {
+            // Only a weekend-only window: an ANY one (TZ3 before the Day/Night
+            // weekend) already has its weekday rows, where its turns are filed.
+            specialRows = true;
+            out.push({
+              code: `esc:${key}`,
+              shift,
+              list: [],
+              label: `${shift.label ?? `Weekend ${row.zoneCode}`} ${tier} support`,
+              token: tier,
+              sort: 200 + TIERS.indexOf(tier),
               tiered: true,
             });
           }
@@ -481,10 +508,12 @@ export default function WeekTable({
       });
     }
 
-    // The empty tier rows only belong to a week that has an SRE rota at all.
-    if (!out.some((r) => r.list.length > 0)) return [];
+    // The empty tier rows only belong to a week that has an SRE rota at all --
+    // or, while editing, a special rotation week, whose first turn is added
+    // from them.
+    if (!out.some((r) => r.list.length > 0) && !(editing && specialRows)) return [];
     return out.sort((a, b) => a.sort - b.sort);
-  }, [assignments, shifts, family, days]);
+  }, [assignments, shifts, family, days, specialDay, editing]);
 
   const todayIso = toIsoDate(new Date());
 
@@ -660,7 +689,15 @@ export default function WeekTable({
                   const iso = toIsoDate(d);
                   const cell = byDay.get(iso) ?? [];
                   const weekend = d.getDay() === 0 || d.getDay() === 6;
-                  const editable = Boolean(turn && shift && worksOn(shift, weekend));
+                  // A special rotation day runs as a weekend for its rota's
+                  // zones, as the server applies it: the weekend windows are
+                  // worked there and the weekday ones are not.
+                  const special = !weekend && Boolean(shift && specialDay(iso, shift.zoneCode));
+                  const editable = Boolean(turn && shift && worksOn(shift, weekend || special));
+                  // A weekday turn set before the span was switched on is kept
+                  // by the server, so it can still be taken off here; nobody is
+                  // added to a window that is not worked that day.
+                  const removeOnly = !editable && special && cell.some((a) => !standing?.has(a.id));
                   const dayName = `${shortDayName(d)} ${d.getDate()}`;
                   const onCell = new Set(cell.map((a) => a.engineer.userId));
                   return (
@@ -670,8 +707,9 @@ export default function WeekTable({
                         iso === liveIso ? " nowcell" : ""
                       }${editable ? " editable" : ""}`}
                     >
-                      {edit && turn && editable ? (
+                      {edit && turn && (editable || removeOnly) ? (
                         <WeekEditCell
+                          canAdd={editable}
                           cell={cell}
                           standing={standing}
                           turn={turn}

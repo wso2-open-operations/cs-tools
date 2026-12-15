@@ -321,17 +321,6 @@ func stdChangeRequestCustomer(t *testing.T, env *stdEnv, crs ChangeRequestServic
 	_, err = crs.CreateChangeRequest(ctx, req(nil))
 	wantCode(t, err, apierror.CodeStandardChangeTemplateOtherCustomer, "raise a template for no project")
 
-	// Dual-write: refused before the previous system is called.
-	mirror := &stubMirrorChangeRequestService{
-		createChangeRequest: func(context.Context, domain.CreateChangeRequestRequest) (domain.CreateChangeRequestResponse, error) {
-			t.Error("the previous system was called for another customer's project")
-			return domain.CreateChangeRequestResponse{}, nil
-		},
-	}
-	dual := WithStandardChangeTemplates(NewChangeRequestServiceWithSNMirror(crRepo, stubUserRepo{}, mirror), stdRepo)
-	_, err = dual.CreateChangeRequest(ctx, req(&pb))
-	wantCode(t, err, apierror.CodeStandardChangeTemplateOtherCustomer, "dual-write: raise for customer B's project")
-
 	// The create transaction checks it again, whoever calls the repository.
 	direct := req(&pb)
 	direct.Subject = stdTag + " direct"

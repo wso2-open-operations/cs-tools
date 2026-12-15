@@ -25,10 +25,7 @@ import "github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/in
 // UserMeResponse is the portal's response for GET /users/me. PhoneNumber and
 // LastPasswordUpdateTime are not part of entity-service's response — the
 // handler sets them separately from the SCIM client's result, since both are
-// sourced from SCIM, not entity-service. IsReadOnly is likewise set by the
-// handler, not this package's Map function — it depends on the caller's JWT
-// "roles" claim (middleware.UserInfo.Roles), which entity-service's response
-// knows nothing about.
+// sourced from SCIM, not entity-service.
 type UserMeResponse struct {
 	ID                     string   `json:"id"`
 	Email                  string   `json:"email"`
@@ -38,13 +35,19 @@ type UserMeResponse struct {
 	Roles                  []string `json:"roles"`
 	PhoneNumber            *string  `json:"phoneNumber,omitempty"`
 	LastPasswordUpdateTime *string  `json:"lastPasswordUpdateTime,omitempty"`
-	// IsReadOnly is true only for an INTERNAL-type user (entity-service's own
-	// user_type) who holds none of the deployment-configured write roles on
-	// their own token. Always false for a genuine customer/partner — their
-	// write access is governed entirely by the webapp's own permission
-	// matrix, unaffected by this flag. The webapp hides write-path UI when
-	// this is true.
+	// IsReadOnly is true only for an internal user outside the staff groups who
+	// owns an account (any owner column): they see every project and may change
+	// nothing. It is false for everyone else, including a user outside the staff
+	// groups who owns no account, who is a customer on their contact projects.
 	IsReadOnly bool `json:"isReadOnly"`
+	// ContactProjectIDs is set only for an internal user and lists the projects
+	// they are a registered contact of. The webapp treats the user as a customer
+	// on these projects.
+	ContactProjectIDs *[]string `json:"contactProjectIds,omitempty"`
+	// CanViewAllProjects is true for an internal user in the staff groups, who
+	// can see every project, and for an account owner outside them (read only),
+	// and so gets the "My projects" / "All projects" views.
+	CanViewAllProjects bool `json:"canViewAllProjects,omitempty"`
 }
 
 // MapUserMe builds the portal response from entity-service's GetUserMeResponse.

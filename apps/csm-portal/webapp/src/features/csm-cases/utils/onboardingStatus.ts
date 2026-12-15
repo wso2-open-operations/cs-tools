@@ -15,18 +15,19 @@
 // under the License.
 
 /**
- * The fixed ServiceNow choice list for `projectOnboardingStatus`. Shared
- * between the "Onboarding status" bar control (`CasesFilterBar.tsx`, which
- * offers exactly these 4 as options) and `translateCaseDashboardFilters`
- * (`widgetResourceConfig.ts`, which needs the full set to turn a dashboard
- * widget's `notIn` filter into this field's complement — see that file's
- * doc comment for why).
+ * The full `projectOnboardingStatus` vocabulary — entity-service's real
+ * 7-value `onboarding_status_enum` (`onboardingStatusLabels` in that repo's
+ * `case_repo.go`), not just the 4 a project is usually in, offered as the
+ * options of the "Onboarding status" bar control (`CasesFilterBar.tsx`).
  */
 export const ALL_ONBOARDING_STATUSES = [
   "In-Progress",
   "Not-Started",
   "Completed",
   "Not-Applicable",
+  "On-Hold",
+  "Expired",
+  "Cancelled",
 ] as const;
 
 export const ONBOARDING_STATUS_LABEL: Record<string, string> = {
@@ -34,23 +35,7 @@ export const ONBOARDING_STATUS_LABEL: Record<string, string> = {
   "Not-Started": "Not started",
   Completed: "Completed",
   "Not-Applicable": "Not applicable",
+  "On-Hold": "On hold",
+  Expired: "Expired",
+  Cancelled: "Cancelled",
 };
-
-/**
- * A value no real case's `projectOnboardingStatus` ever has. Used by
- * `translateCaseDashboardFilters` (`widgetResourceConfig.ts`) when a
- * dashboard widget's `notIn` filter excludes every one of the 4 known
- * values (or an `in`/`notIn` pair is disjoint) — the resulting complement is
- * genuinely empty, meaning the widget's own filter can never match any
- * case. `CasesFilters.onboardingStatuses` has no way to distinguish that
- * from "unfiltered" (both are `[]` — the same convention every other array
- * filter in this app uses, see `caseSearchPayload.ts`), and widening the
- * type to carry that distinction everywhere (URL codec, search payload, the
- * bar control) is a much larger change than this edge case warrants. Using
- * this sentinel as the sole `in` value keeps the field's shape unchanged
- * while still resolving to zero matching cases — the correct result for a
- * filter that excludes everything — instead of silently falling back to
- * "unfiltered" and showing every case, which is exactly the sign-flip bug
- * this whole field's design exists to prevent.
- */
-export const ONBOARDING_STATUS_NO_MATCH = "__no_onboarding_status_matches__";

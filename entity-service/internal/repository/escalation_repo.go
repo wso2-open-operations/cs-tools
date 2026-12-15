@@ -260,10 +260,10 @@ func escalationLevelToEnum(level int) string {
 }
 
 // escalationChoiceItem builds a domain.ChoiceListItem for a case_escalation_level_enum
-// value. Unlike the ServiceNow data source, Postgres has no human-readable label for an
-// escalation level anywhere in this schema -- ID and Label are both the plain "0".."5"
-// id (case_escalation_level_enum's 'EL' prefix stripped) rather than inventing display
-// text this data source has no source for.
+// value. Postgres has no human-readable label for an escalation level
+// anywhere in this schema -- ID and Label are both the plain "0".."5" id
+// (case_escalation_level_enum's 'EL' prefix stripped) rather than inventing
+// display text.
 func escalationChoiceItem(enumValue string) domain.ChoiceListItem {
 	id := strings.TrimPrefix(enumValue, "EL")
 	return domain.ChoiceListItem{ID: id, Label: id}

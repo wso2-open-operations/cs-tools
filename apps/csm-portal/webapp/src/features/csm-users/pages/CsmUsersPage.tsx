@@ -49,6 +49,7 @@ import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { useSearchGroups } from "@api/useSearchGroups";
+import { useUrlSyncedText } from "@hooks/useUrlSyncedText";
 import { useSearchUsers } from "@features/csm-users/api/useSearchUsers";
 import { useSearchTeams } from "@features/csm-admin/api/useSearchTeams";
 import RefreshButton from "@components/RefreshButton";
@@ -111,6 +112,11 @@ export default function CsmUsersPage(): JSX.Element {
     setSearchParams(writeUsersFiltersToUrl(next), { replace: true });
   };
 
+  // The box keeps its own text: bound to the URL value it would jump the
+  // cursor while editing mid-text (see useUrlSyncedText).
+  const [searchText, changeSearchText] = useUrlSyncedText(filters.search, (search) =>
+    setFilters({ ...filters, search }),
+  );
   const debouncedSearch = useDebouncedValue(filters.search, 300);
 
   // Team catalogue is small and curated, so one full-catalogue page is
@@ -142,7 +148,7 @@ export default function CsmUsersPage(): JSX.Element {
     useSearchUsers(request);
 
   const handleSearchChange = (e: ChangeEvent<HTMLInputElement>) => {
-    setFilters({ ...filters, search: e.target.value });
+    changeSearchText(e.target.value);
   };
 
   const handleChangeRowsPerPage = (e: ChangeEvent<HTMLInputElement>) => {
@@ -166,7 +172,7 @@ export default function CsmUsersPage(): JSX.Element {
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
         <Typography variant="body2" color="text.secondary">
-          Search across username and email (case-insensitive). Filter by group, team and status.
+          Search across username and email (case-insensitive), or paste a user ID or Asgardeo ID. Filter by group, team and status.
         </Typography>
         <Stack direction="row" spacing={1} alignItems="center">
           {canCreateUser && (
@@ -192,10 +198,10 @@ export default function CsmUsersPage(): JSX.Element {
         <TextField
           size="small"
           label="Search users"
-          placeholder="Search users by username or email"
-          value={filters.search}
+          placeholder="Search users by username, email or ID"
+          value={searchText}
           onChange={handleSearchChange}
-          slotProps={{ htmlInput: { "aria-label": "Search users by username or email" } }}
+          slotProps={{ htmlInput: { "aria-label": "Search users by username, email or ID" } }}
           sx={{ minWidth: 280, flex: 1 }}
         />
 
