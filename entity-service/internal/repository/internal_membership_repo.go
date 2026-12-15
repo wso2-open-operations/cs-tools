@@ -158,9 +158,6 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		if err := syncProjectGroups(ctx, tx, projectContactID, in.Groups, in.Actor); err != nil {
 			return err
 		}
-		if err := syncInternalAdminRole(ctx, tx, userID, in.Actor); err != nil {
-			return err
-		}
 		out = domain.InternalMember{ProjectID: in.ProjectID, ProjectContactID: projectContactID, UserID: userID, State: state}
 		// The name the email greets them by is the stored one, not the typed
 		// one: an existing user keeps their real name (see internalInviteUser).
@@ -175,13 +172,13 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 }
 
 func (r *internalMembershipRepo) SetInternalMemberGroups(ctx context.Context, projectID, email string, groups []string, actor string) (domain.InternalMember, error) {
-	return r.changeMember(ctx, projectID, email, actor, func(tx pgx.Tx, m *domain.InternalMember) error {
+	return r.changeMember(ctx, projectID, email, func(tx pgx.Tx, m *domain.InternalMember) error {
 		return syncProjectGroups(ctx, tx, m.ProjectContactID, groups, actor)
 	})
 }
 
 func (r *internalMembershipRepo) DeactivateInternalMember(ctx context.Context, projectID, email, actor string) (domain.InternalMember, error) {
-	return r.changeMember(ctx, projectID, email, actor, func(tx pgx.Tx, m *domain.InternalMember) error {
+	return r.changeMember(ctx, projectID, email, func(tx pgx.Tx, m *domain.InternalMember) error {
 		m.State = domain.MembershipStateDeactivated
 		_, err := tx.Exec(ctx, `UPDATE project_contact SET state = $2::project_contact_state_enum, updated_on = NOW(), updated_by = $3 WHERE id = $1`,
 			m.ProjectContactID, m.State, actor)
@@ -189,10 +186,11 @@ func (r *internalMembershipRepo) DeactivateInternalMember(ctx context.Context, p
 	})
 }
 
-// changeMember runs change on an existing contact of an internal project, then
-// re-derives the user's account-level admin role, which follows their groups
-// and live memberships.
-func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, email, actor string, change func(tx pgx.Tx, m *domain.InternalMember) error) (domain.InternalMember, error) {
+// changeMember runs change on an existing contact of an internal project.
+// Admin on an internal project is the project's Admin group alone: no
+// account-level customer_admin is granted or revoked, because that role has no
+// project column and would make the person an admin of every project.
+func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, email string, change func(tx pgx.Tx, m *domain.InternalMember) error) (domain.InternalMember, error) {
 	var out domain.InternalMember
 	err := r.db.InTx(WithSystemIdentity(ctx), func(tx pgx.Tx) error {
 		if err := lockMembershipWriteKey(ctx, tx, projectID, email); err != nil {
@@ -213,10 +211,7 @@ func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, em
 			return &apierror.NotFoundError{Msg: "contact not found on this project"}
 		}
 		out = domain.InternalMember{ProjectID: projectID, ProjectContactID: row.ProjectContactID, UserID: row.UserID, State: row.State}
-		if err := change(tx, &out); err != nil {
-			return err
-		}
-		return syncInternalAdminRole(ctx, tx, out.UserID, actor)
+		return change(tx, &out)
 	})
 	return out, err
 }
@@ -262,11 +257,4 @@ func internalInviteUser(ctx context.Context, tx pgx.Tx, in domain.InternalInvite
 		return "", "", err
 	}
 	return user.ID, user.UserName, nil
-}
-
-// syncInternalAdminRole grants customer_admin to a user who is an admin on any
-// live membership and takes it away otherwise.
-func syncInternalAdminRole(ctx context.Context, tx pgx.Tx, userID, actor string) error {
-	_, err := syncDerivedAdminRole(ctx, tx, userID, "customer_admin", []string{"customer_admin", "partner_admin"}, false, actor)
-	return err
 }
