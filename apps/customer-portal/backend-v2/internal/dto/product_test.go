@@ -160,12 +160,12 @@ func derefOrNil(s *string) any {
 }
 
 func TestValidateRequestedProductClass(t *testing.T) {
-	for _, ok := range []string{"", "  ", "product_model", "Product Model", "software", "SERVICE"} {
+	for _, ok := range []string{"", "  ", "product_model", "Product Model", "software", " SOFTWARE "} {
 		if !ValidateRequestedProductClass(ok) {
 			t.Errorf("%q should be accepted", ok)
 		}
 	}
-	for _, bad := range []string{"internal_app", "INTERNAL APP", "x", "software,service"} {
+	for _, bad := range []string{"service", "SERVICE", "internal_app", "INTERNAL APP", "x", "software,service"} {
 		if ValidateRequestedProductClass(bad) {
 			t.Errorf("%q should be rejected", bad)
 		}
@@ -173,21 +173,31 @@ func TestValidateRequestedProductClass(t *testing.T) {
 }
 
 func TestCustomerProductClasses(t *testing.T) {
-	visible := []string{"software", "service"}
-	for _, want := range []string{"", "  ", "product_model", "Product Model"} {
+	visible := []string{"software"}
+	for _, want := range []string{"", "  ", "product_model", "Product Model", " SOFTWARE ", "software"} {
 		if got := CustomerProductClasses(want); !slices.Equal(got, visible) {
 			t.Errorf("%q: got %v, want %v", want, got, visible)
 		}
 	}
-	if got := CustomerProductClasses(" SOFTWARE "); !slices.Equal(got, []string{"software"}) {
-		t.Errorf("software: got %v", got)
-	}
-	if got := CustomerProductClasses("Service"); !slices.Equal(got, []string{"service"}) {
-		t.Errorf("service: got %v", got)
-	}
-	for _, bad := range []string{"internal_app", "Internal App", "x", "software,service"} {
+	for _, bad := range []string{"service", "SERVICE", "internal_app", "Internal App", "x", "software,service"} {
 		if got := CustomerProductClasses(bad); got != nil {
 			t.Errorf("%q: got %v, want nil", bad, got)
 		}
+	}
+}
+
+func TestIsCustomerVisibleProductClass(t *testing.T) {
+	for _, ok := range []string{"software", "Software", " SOFTWARE "} {
+		if !IsCustomerVisibleProductClass(&ok) {
+			t.Errorf("%q should be visible", ok)
+		}
+	}
+	for _, bad := range []string{"service", "SERVICE", "internal_app", "product_model", "", "x"} {
+		if IsCustomerVisibleProductClass(&bad) {
+			t.Errorf("%q should not be visible", bad)
+		}
+	}
+	if IsCustomerVisibleProductClass(nil) {
+		t.Error("nil class should not be visible")
 	}
 }

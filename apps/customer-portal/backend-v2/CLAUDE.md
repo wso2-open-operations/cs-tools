@@ -96,13 +96,14 @@ a place in this backend once both checks pass.
 ## Product catalogue visibility
 
 `GET /products` and `POST /products/search` share `ProductHandler.writeCustomerProducts`: it asks
-entity-service for one page with `classes` set to the customer-visible classes (`software`,
-`service`; the portal's `product_model` hint means both), so `internal_app` never reaches a customer
+entity-service for one page with `classes` set to the customer-visible classes (`software` only; the portal's `product_model` hint
+means software), so `service` and `internal_app` never reach a customer. Customers do not add
+cloud (service) products themselves, the support team does, so they stay out of the add-product list
 and `totalRecords`/`hasMore` describe the filtered set. The class filter runs in entity-service
 before pagination; never paginate upstream and filter afterwards, that is what left the add-product
-dropdown with short pages. The client's `class` is a hint that can only narrow the visible set; POST
-rejects any other value (`internal_app` included) with 400, GET returns an empty page for it without
-an upstream call. Deploy entity-service first. Today's entity-service decodes strictly, so one without
+dropdown with short pages. The client's `class` is a hint (`product_model` or `software`, both meaning software); POST
+rejects any other value (`service` and `internal_app` included) with 400, GET returns an empty page
+for it without an upstream call. Deploy entity-service first. Today's entity-service decodes strictly, so one without
 `classes` rejects the field with a 400, which the portal forwards (400 with entity-service's message)
 on both routes until entity-service is deployed. For an entity-service that ignores the field instead,
 the handler checks every returned item against the customer-visible classes and answers 500 (logging

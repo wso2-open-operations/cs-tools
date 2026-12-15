@@ -81,8 +81,9 @@ func prodView(id, name, class string) entity.ProductView {
 	return entity.ProductView{ID: id, Name: name, Class: &class}
 }
 
-// mixedCatalogue interleaves internal_app rows among software/service rows:
-// 3 of every 4 products are customer-visible, internal_app is every 4th.
+// mixedCatalogue interleaves service and internal_app rows among software
+// rows: every other product is software (the only customer-visible class),
+// every 4th is a service product and every 4th, offset by two, internal_app.
 func mixedCatalogue(n int) []entity.ProductView {
 	out := make([]entity.ProductView, 0, n)
 	for i := 0; i < n; i++ {
@@ -90,7 +91,7 @@ func mixedCatalogue(n int) []entity.ProductView {
 		case 0, 2:
 			out = append(out, prodView(fmt.Sprintf("p%03d", i), fmt.Sprintf("Product %03d", i), "software"))
 		case 1:
-			out = append(out, prodView(fmt.Sprintf("p%03d", i), fmt.Sprintf("Product %03d", i), "service"))
+			out = append(out, prodView(fmt.Sprintf("p%03d", i), fmt.Sprintf("Sample Cloud %03d", i), "service"))
 		default:
 			out = append(out, prodView(fmt.Sprintf("p%03d", i), fmt.Sprintf("Secret Tool %03d", i), "internal_app"))
 		}
@@ -124,8 +125,8 @@ func decodeProducts(t *testing.T, rec *httptest.ResponseRecorder) dto.SearchProd
 func assertNoInternalApp(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	b := strings.ToLower(rec.Body.String())
-	if strings.Contains(b, "internal_app") || strings.Contains(b, "secret tool") {
-		t.Fatalf("internal_app product leaked: %s", rec.Body.String())
+	if strings.Contains(b, "internal_app") || strings.Contains(b, "secret tool") || strings.Contains(b, `"service"`) || strings.Contains(b, "sample cloud") {
+		t.Fatalf("internal_app or service product leaked: %s", rec.Body.String())
 	}
 }
 
@@ -152,7 +153,7 @@ func TestProducts_ResponseShapeUnchanged(t *testing.T) {
 }
 
 func TestGetProducts_ClassFiltersBeforePagination(t *testing.T) {
-	f := &fakeProductEntity{catalogue: mixedCatalogue(80)} // 60 visible
+	f := &fakeProductEntity{catalogue: mixedCatalogue(80)} // 40 visible
 	h := NewProductHandler(f)
 
 	// Walk every page the way the dropdown does: each full page must be
@@ -162,8 +163,8 @@ func TestGetProducts_ClassFiltersBeforePagination(t *testing.T) {
 		rec := doProducts(t, h.GetProducts, "GET", fmt.Sprintf("/products?class=product_model&offset=%d&limit=10", offset), "", true)
 		assertNoInternalApp(t, rec)
 		got := decodeProducts(t, rec)
-		if got.TotalRecords != 60 {
-			t.Fatalf("totalRecords = %d, want 60 (filtered)", got.TotalRecords)
+		if got.TotalRecords != 40 {
+			t.Fatalf("totalRecords = %d, want 40 (filtered)", got.TotalRecords)
 		}
 		if got.Offset != offset || got.Limit != 10 {
 			t.Fatalf("offset/limit = %d/%d", got.Offset, got.Limit)
@@ -171,15 +172,15 @@ func TestGetProducts_ClassFiltersBeforePagination(t *testing.T) {
 		for _, p := range got.Products {
 			seen[p.ID] = true
 		}
-		if offset+10 < 60 && (len(got.Products) != 10 || !got.HasMore) {
+		if offset+10 < 40 && (len(got.Products) != 10 || !got.HasMore) {
 			t.Fatalf("offset %d: len=%d hasMore=%v, want a full page with hasMore", offset, len(got.Products), got.HasMore)
 		}
 		if !got.HasMore {
 			break
 		}
 	}
-	if len(seen) != 60 {
-		t.Fatalf("saw %d distinct products, want 60", len(seen))
+	if len(seen) != 40 {
+		t.Fatalf("saw %d distinct products, want 40", len(seen))
 	}
 }
 
@@ -187,14 +188,14 @@ func TestGetProducts_NoClassStillExcludesInternalApp(t *testing.T) {
 	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(8)})
 	rec := doProducts(t, h.GetProducts, "GET", "/products", "", true)
 	assertNoInternalApp(t, rec)
-	if got := decodeProducts(t, rec); len(got.Products) != 6 || got.TotalRecords != 6 {
-		t.Fatalf("got %d products / total %d, want 6 / 6", len(got.Products), got.TotalRecords)
+	if got := decodeProducts(t, rec); len(got.Products) != 4 || got.TotalRecords != 4 {
+		t.Fatalf("got %d products / total %d, want 4 / 4", len(got.Products), got.TotalRecords)
 	}
 }
 
 func TestGetProducts_TamperedQuery(t *testing.T) {
 	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(40)})
-	for _, class := range []string{"internal_app", "INTERNAL_APP", "Internal%20App", "%20internal_app%20", "nonsense", "software%2Cinternal_app"} {
+	for _, class := range []string{"internal_app", "INTERNAL_APP", "Internal%20App", "%20internal_app%20", "nonsense", "software%2Cinternal_app", "service", "SERVICE", "software%2Cservice"} {
 		rec := doProducts(t, h.GetProducts, "GET", "/products?class="+class, "", true)
 		assertNoInternalApp(t, rec)
 		if got := decodeProducts(t, rec); len(got.Products) != 0 {
@@ -216,15 +217,15 @@ func TestGetProducts_TamperedQuery(t *testing.T) {
 }
 
 func TestSearchProducts_FilteredPaginationBoundaries(t *testing.T) {
-	// 80 products, 60 visible, upstream page size forced small to prove the loop.
+	// 80 products, 40 visible, upstream page size forced small to prove the loop.
 	cases := []struct {
 		offset, limit, wantLen int
 		wantMore               bool
 	}{
 		{0, 10, 10, true},
-		{50, 10, 10, false},                  // exact last page
-		{55, 10, 5, false},                   // short last page
-		{60, 10, 0, false},                   // offset at the end
+		{30, 10, 10, false},                  // exact last page
+		{35, 10, 5, false},                   // short last page
+		{40, 10, 0, false},                   // offset at the end
 		{500, 10, 0, false},                  // far past the end
 		{9223372036854775807, 100, 0, false}, // max int64 offset must not overflow
 	}
@@ -233,7 +234,7 @@ func TestSearchProducts_FilteredPaginationBoundaries(t *testing.T) {
 		rec := doProducts(t, NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(80), maxLimit: 25}).SearchProducts, "POST", "/products/search", body, true)
 		assertNoInternalApp(t, rec)
 		got := decodeProducts(t, rec)
-		if len(got.Products) != c.wantLen || got.HasMore != c.wantMore || got.TotalRecords != 60 {
+		if len(got.Products) != c.wantLen || got.HasMore != c.wantMore || got.TotalRecords != 40 {
 			t.Errorf("offset=%d limit=%d: len=%d more=%v total=%d", c.offset, c.limit, len(got.Products), got.HasMore, got.TotalRecords)
 		}
 	}
@@ -246,19 +247,16 @@ func TestSearchProducts_ClassVariantsAllYieldVisibleSet(t *testing.T) {
 		`{"class":"product_model"}`,
 		`{"class":"Product Model"}`,
 		`{"class":" PRODUCT_MODEL "}`,
+		`{"class":"software"}`,
+		`{"class":" SOFTWARE "}`,
 		`{"pagination":{"offset":0,"limit":100}}`,
 	} {
 		h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(40)})
 		rec := doProducts(t, h.SearchProducts, "POST", "/products/search", body, true)
 		assertNoInternalApp(t, rec)
-		if got := decodeProducts(t, rec); got.TotalRecords != 30 {
-			t.Errorf("%s: total = %d, want 30", body, got.TotalRecords)
+		if got := decodeProducts(t, rec); got.TotalRecords != 20 {
+			t.Errorf("%s: total = %d, want 20", body, got.TotalRecords)
 		}
-	}
-	// software/service narrow, never widen.
-	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(40)})
-	if got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{"class":"service"}`, true)); got.TotalRecords != 10 {
-		t.Errorf("service total = %d, want 10", got.TotalRecords)
 	}
 }
 
@@ -275,7 +273,7 @@ func TestSearchProducts_TamperedBodies(t *testing.T) {
 	h := NewProductHandler(f)
 
 	// class variants that must never widen the result: all rejected with 400.
-	for _, class := range []string{"internal_app", "INTERNAL_APP", "Internal App", " internal_app ", "internal-app", "nonsense", "software,internal_app", "*", "all"} {
+	for _, class := range []string{"internal_app", "INTERNAL_APP", "Internal App", " internal_app ", "internal-app", "nonsense", "software,internal_app", "*", "all", "service", "SERVICE", " Service ", "software,service"} {
 		body, _ := json.Marshal(map[string]any{"class": class})
 		rec := doProducts(t, h.SearchProducts, "POST", "/products/search", string(body), true)
 		assertNoInternalApp(t, rec)
@@ -284,8 +282,8 @@ func TestSearchProducts_TamperedBodies(t *testing.T) {
 		}
 	}
 
-	// searchQuery matching an internal_app name only finds nothing.
-	for _, q := range []string{"Secret Tool", "secret", "SECRET TOOL 003"} {
+	// searchQuery matching an internal_app or service name only finds nothing.
+	for _, q := range []string{"Secret Tool", "secret", "SECRET TOOL 003", "Sample Cloud", "sample cloud 001"} {
 		body, _ := json.Marshal(map[string]any{"searchQuery": q})
 		rec := doProducts(t, h.SearchProducts, "POST", "/products/search", string(body), true)
 		assertNoInternalApp(t, rec)
@@ -339,15 +337,15 @@ func TestSearchProducts_TamperedBodies(t *testing.T) {
 func TestProducts_UpstreamRequestCarriesVisibleClasses(t *testing.T) {
 	f := &fakeProductEntity{catalogue: mixedCatalogue(8)}
 	h := NewProductHandler(f)
-	doProducts(t, h.SearchProducts, "POST", "/products/search", `{"pagination":{"offset":20,"limit":5},"class":"service"}`, true)
+	doProducts(t, h.SearchProducts, "POST", "/products/search", `{"pagination":{"offset":20,"limit":5},"class":"software"}`, true)
 	doProducts(t, h.GetProducts, "GET", "/products?offset=3&limit=7", "", true)
 	if len(f.calls) != 2 {
 		t.Fatalf("upstream calls = %d, want 1 per request", len(f.calls))
 	}
-	if c := f.calls[0]; !slices.Equal(c.Classes, []string{"service"}) || c.Pagination.Offset != 20 || c.Pagination.Limit != 5 {
+	if c := f.calls[0]; !slices.Equal(c.Classes, []string{"software"}) || c.Pagination.Offset != 20 || c.Pagination.Limit != 5 {
 		t.Errorf("POST upstream request = %+v", c)
 	}
-	if c := f.calls[1]; !slices.Equal(c.Classes, []string{"software", "service"}) || c.Pagination.Offset != 3 || c.Pagination.Limit != 7 {
+	if c := f.calls[1]; !slices.Equal(c.Classes, []string{"software"}) || c.Pagination.Offset != 3 || c.Pagination.Limit != 7 {
 		t.Errorf("GET upstream request = %+v", c)
 	}
 }
@@ -399,11 +397,11 @@ func TestProducts_UpstreamRejectingClassesIsForwardedAs400(t *testing.T) {
 
 func TestProducts_FilteredUpstreamPageStillServed(t *testing.T) {
 	h := NewProductHandler(&fakeProductEntity{catalogue: mixedCatalogue(8)})
-	if got := decodeProducts(t, doProducts(t, h.GetProducts, "GET", "/products", "", true)); len(got.Products) != 6 {
-		t.Errorf("GET: %d products, want 6", len(got.Products))
+	if got := decodeProducts(t, doProducts(t, h.GetProducts, "GET", "/products", "", true)); len(got.Products) != 4 {
+		t.Errorf("GET: %d products, want 4", len(got.Products))
 	}
-	if got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true)); len(got.Products) != 6 {
-		t.Errorf("POST: %d products, want 6", len(got.Products))
+	if got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true)); len(got.Products) != 4 {
+		t.Errorf("POST: %d products, want 4", len(got.Products))
 	}
 }
 
@@ -469,15 +467,15 @@ func TestSearchProducts_SearchQueryIsTrimmedAndNameMatched(t *testing.T) {
 	f := &fakeProductEntity{catalogue: mixedCatalogue(40)}
 	h := NewProductHandler(f)
 	got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{"searchQuery":"  product 00  "}`, true))
-	if got.TotalRecords != 8 { // Product 000 to 009 match; 003 and 007 are internal_app
+	if got.TotalRecords != 5 { // Product 000 to 009 match; odd ones are service or internal_app
 		t.Fatalf("total = %d, want 8", got.TotalRecords)
 	}
 	if len(f.calls) != 1 || f.calls[0].SearchQuery != "product 00" {
 		t.Errorf("upstream query = %+v, want the trimmed term", f.calls)
 	}
 	// Whitespace-only is the same as no search.
-	if got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{"searchQuery":"   "}`, true)); got.TotalRecords != 30 {
-		t.Errorf("blank query total = %d, want 30", got.TotalRecords)
+	if got := decodeProducts(t, doProducts(t, h.SearchProducts, "POST", "/products/search", `{"searchQuery":"   "}`, true)); got.TotalRecords != 20 {
+		t.Errorf("blank query total = %d, want 20", got.TotalRecords)
 	}
 }
 
@@ -496,5 +494,45 @@ func TestSearchProducts_SearchQueryCapCountsCharactersNotBytes(t *testing.T) {
 	emoji := `{"searchQuery":"` + strings.Repeat("😀", maxProductsSearchQueryLen) + `"}`
 	if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", emoji, true); rec.Code != http.StatusOK {
 		t.Errorf("200 four-byte characters: status = %d, want 200", rec.Code)
+	}
+}
+
+// A service-class row returned upstream is as unacceptable as internal_app:
+// the guard fails closed on anything that is not software.
+func TestProducts_GuardRejectsEveryNonSoftwareClass(t *testing.T) {
+	for _, class := range []string{"service", "SERVICE", "internal_app", "product_model", "", "unknown"} {
+		f := &ignoringClassesEntity{fakeProductEntity{catalogue: []entity.ProductView{
+			prodView("a", "Sample Software", "software"),
+			prodView("b", "Sample Other", class),
+		}}}
+		h := NewProductHandler(f)
+		for name, rec := range map[string]*httptest.ResponseRecorder{
+			"GET":  doProducts(t, h.GetProducts, "GET", "/products", "", true),
+			"POST": doProducts(t, h.SearchProducts, "POST", "/products/search", `{}`, true),
+		} {
+			if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "Sample") {
+				t.Errorf("class %q %s: status = %d body = %s, want 500 with no product data", class, name, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	// A nil class is not software either.
+	f := &ignoringClassesEntity{fakeProductEntity{catalogue: []entity.ProductView{{ID: "c", Name: "Sample Unclassified"}}}}
+	if rec := doProducts(t, NewProductHandler(f).GetProducts, "GET", "/products", "", true); rec.Code != http.StatusInternalServerError {
+		t.Errorf("nil class: status = %d, want 500", rec.Code)
+	}
+}
+
+// Rejected hints never reach entity-service.
+func TestSearchProducts_RejectedClassMakesNoUpstreamCall(t *testing.T) {
+	f := &fakeProductEntity{catalogue: mixedCatalogue(8)}
+	h := NewProductHandler(f)
+	for _, class := range []string{"service", "SERVICE", "internal_app", "software,service", "unknown"} {
+		body, _ := json.Marshal(map[string]any{"class": class})
+		if rec := doProducts(t, h.SearchProducts, "POST", "/products/search", string(body), true); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "product_model or software") {
+			t.Errorf("class %q: status = %d body = %s", class, rec.Code, rec.Body.String())
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("upstream calls = %d, want 0", len(f.calls))
 	}
 }
