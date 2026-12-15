@@ -361,6 +361,11 @@ func TestReferenceHandler_SearchTeams_PagesLargeRequests(t *testing.T) {
 	if len(got.Teams) != 120 || got.Total != 120 {
 		t.Errorf("got %d teams, total %d, want 120 and 120", len(got.Teams), got.Total)
 	}
+	for i, team := range got.Teams {
+		if want := fmt.Sprintf("team-%d", i); team.ID != want {
+			t.Fatalf("teams[%d].id = %q, want %q (every upstream page, in order)", i, team.ID, want)
+		}
+	}
 	if want := []int{50, 50, 20}; !slices.Equal(fake.pages, want) {
 		t.Errorf("upstream page sizes = %v, want %v", fake.pages, want)
 	}
