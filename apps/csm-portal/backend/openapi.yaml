@@ -28419,7 +28419,7 @@ components:
         versionId:
           type: string
           format: uuid
-          description: UUID of the product version being deployed. Required, except for an internal_app product, which has no versions.
+          description: UUID of the product version being deployed. Required, except for an internal_app product, which has no versions, and for a service (cloud) product in a Cloud Support or Cloud Evaluation Support project, where it is optional. Forwarded unchanged; the entity service enforces which products need one.
         cores:
           type: integer
           description: Number of cores allocated for the product.

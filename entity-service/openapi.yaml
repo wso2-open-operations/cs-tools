@@ -9532,8 +9532,8 @@ paths:
           description: >-
             Bad request: an id that is not a UUID, an unknown category, a deployment that
             does not exist or that the caller may not see (reported the same way, so its
-            existence is not revealed), a deployment of another project, or a version of
-            another product.
+            existence is not revealed), a deployment of another project, a version of
+            another product, or a missing versionId where one is required (see `versionId`).
           content:
             application/json:
               schema:
@@ -27908,8 +27908,13 @@ components:
           format: uuid
           description: >-
             UUID of the product version being deployed. Required, except for an INTERNAL_APP
-            product (no versions), where it must be empty. An Internal App Support project takes
-            only INTERNAL_APP products, and those can be deployed only there.
+            product (no versions), where it must be empty, and for a SERVICE (cloud) product in a
+            project of type "Cloud Support" or "Cloud Evaluation Support", where it is optional
+            (omit it or send it empty; when sent it must still be a version of the product). An
+            Internal App Support project takes only INTERNAL_APP products, and those can be
+            deployed only there. No other combination is refused on the product's class alone: a
+            SERVICE product in another project type, and a SOFTWARE product in a cloud project,
+            keep requiring a version.
         cores:
           type: integer
           description: Number of cores allocated for the product.
