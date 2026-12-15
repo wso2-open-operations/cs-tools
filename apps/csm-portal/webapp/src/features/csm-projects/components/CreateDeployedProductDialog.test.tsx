@@ -73,11 +73,12 @@ describe("CreateDeployedProductDialog", () => {
     expect(within(screen.getByRole("listbox")).queryByText("Billing App")).not.toBeInTheDocument();
   });
 
-  it("does not offer an internal app already deployed in this deployment", () => {
+  it("lists an internal app already deployed in this deployment last, disabled", () => {
     render(
       <CreateDeployedProductDialog projectId="proj-1" internalProject takenProductIds={["p-int"]} isSaving={false} onClose={vi.fn()} onCreate={vi.fn()} />,
     );
     fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
-    expect(screen.queryByRole("listbox") && within(screen.getByRole("listbox")).queryByText("Billing App")).toBeFalsy();
+    const item = within(screen.getByRole("listbox")).getByText("Billing App");
+    expect(item.closest("li")).toHaveAttribute("aria-disabled", "true");
   });
 });

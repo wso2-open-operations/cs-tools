@@ -28,6 +28,7 @@ import {
   MenuItem,
   Select,
   TextField,
+  Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
@@ -50,8 +51,8 @@ interface CreateDeployedProductDialogProps {
   internalProject?: boolean;
   /**
    * Products already deployed in this deployment. An internal app can be
-   * deployed once per deployment, so those are not offered again (the entity
-   * service refuses a repeat too).
+   * deployed once per deployment, so those are listed last and disabled (the
+   * entity service refuses a repeat too).
    */
   takenProductIds?: string[];
   /** True while the POST is in flight; disables actions. */
@@ -90,12 +91,19 @@ export default function CreateDeployedProductDialog({
   const [category, setCategory] = useState("");
 
   const { data: products, isLoading: productsLoading } = useSearchProducts();
-  const pickable = (products ?? []).filter(
+  const isTaken = (p: { id: string; class?: string | null }): boolean =>
+    p.class === "internal_app" && !!takenProductIds?.includes(p.id);
+  const allowed = (products ?? []).filter(
     (p) =>
-      (internalProject === undefined ||
-        (p.class === "internal_app") === internalProject) &&
-      !(p.class === "internal_app" && takenProductIds?.includes(p.id)),
+      internalProject === undefined ||
+      (p.class === "internal_app") === internalProject,
   );
+  // Products already added stay listed, after the ones that can still be added.
+  const listed = [
+    ...allowed.filter((p) => !isTaken(p)),
+    ...allowed.filter(isTaken),
+  ];
+  const pickable = allowed.filter((p) => !isTaken(p));
   // A selection the project's type no longer allows (the type resolved after it
   // was picked) reads as nothing selected, so it can neither show nor save.
   const productId =
@@ -180,11 +188,26 @@ export default function CreateDeployedProductDialog({
                 ) : null
               }
             >
-              {pickable.map((p) => (
-                <MenuItem key={p.id} value={p.id}>
-                  {p.name ?? p.id}
-                </MenuItem>
-              ))}
+              {listed.map((p) =>
+                isTaken(p) ? (
+                  <Tooltip
+                    key={p.id}
+                    title="This product is already added to this deployment."
+                    placement="right"
+                  >
+                    {/* A disabled item takes no pointer events; the span carries the tooltip. */}
+                    <span>
+                      <MenuItem value={p.id} disabled>
+                        {p.name ?? p.id}
+                      </MenuItem>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <MenuItem key={p.id} value={p.id}>
+                    {p.name ?? p.id}
+                  </MenuItem>
+                ),
+              )}
             </Select>
             {productId === "" && tps.length > 0 && (
               <FormHelperText>Product is required.</FormHelperText>
