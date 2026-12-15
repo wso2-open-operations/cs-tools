@@ -51,16 +51,20 @@ describe("getSendBackToWso2Action", () => {
 
 describe("canCloseFromCustomerPortal", () => {
   it("is true for a customer or partner", () => {
-    expect(canCloseFromCustomerPortal(["customer_user"])).toBe(true);
-    expect(canCloseFromCustomerPortal(["partner_admin"])).toBe(true);
+    expect(canCloseFromCustomerPortal(["customer_user"], false)).toBe(true);
+    expect(canCloseFromCustomerPortal(["partner_admin"], false)).toBe(true);
   });
 
-  it("is false for staff who are no project contact", () => {
-    expect(canCloseFromCustomerPortal(["internal"])).toBe(false);
-    expect(canCloseFromCustomerPortal(["wso2_agent", "admin"])).toBe(false);
+  it("is false for staff who are no contact of the project", () => {
+    expect(canCloseFromCustomerPortal(["internal"], false)).toBe(false);
+    expect(canCloseFromCustomerPortal(["wso2_agent", "admin"], false)).toBe(false);
+  });
+
+  it("is true for staff who are a contact of the project", () => {
+    expect(canCloseFromCustomerPortal(["internal"], true)).toBe(true);
   });
 
   it("is true for staff who also hold a customer or partner role", () => {
-    expect(canCloseFromCustomerPortal(["internal", "customer_user"])).toBe(true);
+    expect(canCloseFromCustomerPortal(["internal", "customer_user"], false)).toBe(true);
   });
 });

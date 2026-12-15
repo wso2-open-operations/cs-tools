@@ -14,6 +14,7 @@ failure class turns up during review that isn't on this list, add it here in the
 
 - [ ] No secret, token, webhook URL, or `.env`/`Config.toml` staged in the diff.
 - [ ] No PII (customer/user email, name, phone) in a log line — IDs and sanitized summaries only.
+- [ ] An approval rule (a second person, only the owner may cancel) is checked in the service on the row as it is under its lock, never only by hiding a button, and an approval re-checks what it applies: the target may have changed since the request (found building the audit change requests).
 - [ ] No raw upstream error body / driver error (`pgErr.Detail`, a raw `err.Error()`) echoed to a
       caller — it can leak schema internals or an upstream's internal message.
 - [ ] Every SQL value is parameterized — never string-interpolated, even for a value that "can't"
@@ -39,6 +40,18 @@ failure class turns up during review that isn't on this list, add it here in the
       `t.Cleanup(pool.Close)` too, never `defer pool.Close()` — a deferred close runs before the
       cleanups, so every `t.Cleanup` DELETE then hits a closed pool (caught in review on the
       incident project-reference test).
+
+- [ ] A service method that makes several separate writes (profile, role sync, flag) clears its cache on the error path too, not only on success: a failure in a later write left an earlier one committed and the cached profile stale (caught in review on the user activation change).
+- [ ] A doc or UI line saying a flag "refuses access" names the access paths that actually read it: `ResolveScope` trusts a CSM Portal staff caller without reading `user.is_active`, so deactivating staff did not remove their CSM Portal data access (caught in review on the user activation change).
+- [ ] A change to which days a Team Schedule window is worked (the special rotation) reaches every place that asks: `applyRangeTx`, the
+      import's overlap check (`worksOn`) and leave cut (`cutLeaveUnderAssignment`), move rows (`team_schedule_shift_works_on`), readiness
+      and every portal grid that edits a day (the roster and This Week); the import once cut leave from special days that `applyRangeTx`
+      then skipped, so the leave was lost, and This Week kept offering weekday zones on a special day after the roster was fixed.
+- [ ] A write option added for the special rotation (`emptyOtherDays`) acts only on special days: it first emptied
+      every day a window is not worked, plain weekends included, so a CRE or SRE Clear over Mon-Sun deleted weekend
+      on-call turns on every rota with no span set.
+- [ ] A write checked against a stored value read before its transaction (the special rotation span) carries what it read and is
+      refused under the lock if the stored value changed; a concurrent switch could restore a span the check no longer allowed.
 
 ## API design and naming
 
@@ -107,6 +120,7 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A SQL function that deletes data on a schedule (`audit_delete_expired_partitions`) refuses an argument that would
       delete everything (a retention of 0 or less put the cutoff in the future), and a test pins its boundary
       (a partition ending exactly at the cutoff goes, the next one stays).
+- [ ] A migration with several statements that must agree (a column, then data updates that depend on it) is wrapped in `BEGIN;`/`COMMIT;`: `make migrate` applies a file with plain `psql -f`, so a failure midway otherwise leaves part of it applied (0343, caught in review).
 - [ ] Renaming an already-applied migration file is never done — the filename is the identity; a
       rename makes it look new and re-run from scratch.
 
@@ -186,5 +200,13 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] Two write paths that lock the same rows (an advisory lock, then a row) take them in the same order: a
       rename wrote the board field's name before the issue lock, a Status edit took them the other way round,
       and the two could deadlock, failing the Status delivery.
+- [ ] A rule that spans two tables (an open outage only under an open incident) is enforced in the transaction of every writer of either side, taking the parent's row lock first in both: a check made outside the transaction, or locks taken in opposite orders, lets a resolve and an outage create each pass and leave an outage open (`closeOutagesBeforeEnding`, `guardOpenUnderEndedIncident`).
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.
+- [ ] A store that keeps the first end it is told of, or the newest report, still takes a fact that only moves forward (a call's outcome) from a late or older report, merged per item: ignoring the whole report left a call that rang during a stop shown as cancelled (found in review on the call alert chains).
+- [ ] Items merged across two reports are matched by a key that stays unique when display fields repeat (two people with one name, attempt and time), not by those fields alone: one person's outcome was copied onto the other (found in review on the call alert chains).
+- [ ] A record that two id forms can name (an older and a newer sender) is resolved to one id before it is written, in both arrival orders and whatever the stored row's status: a millisecond-first chain got a second row from a later seconds report (found in review on the call alert chains).
+- [ ] An OpenAPI value that contains `: ` (most often a `description`) is quoted: an unquoted
+      `description: Bad request: an unknown target type...` made the whole spec unparseable, and the
+      OpenAPI spec check failed on two PRs although the precommit check's Redocly step passed.
+- [ ] A new invitation-validator rejection goes through `reject` so it logs a reason code: a refused invitation was untraceable until someone dug through several systems to find the inviter's account had no domain list.

@@ -145,6 +145,31 @@ func incidentLifecycleUpdateFromRequest(req domain.UpdateIncidentRequest) (u rep
 		u.ResolutionNotes = req.ResolutionNotes
 		ok = true
 	}
+	if len(req.CloseOutages) > 0 {
+		if req.State == nil || !(req.State.Ends()) {
+			return u, false, &apierror.ValidationError{Msg: "closeOutages applies only when moving an incident to resolved, closed or cancelled"}
+		}
+		seen := make(map[string]bool, len(req.CloseOutages))
+		for _, c := range req.CloseOutages {
+			if err := validateUUIDs("closeOutages.outageId", []string{c.OutageID}); err != nil {
+				return u, false, err
+			}
+			key := strings.ToLower(c.OutageID)
+			if seen[key] {
+				return u, false, &apierror.ValidationError{Msg: "closeOutages names outage " + c.OutageID + " more than once"}
+			}
+			seen[key] = true
+			end := repository.IncidentOutageEnd{OutageID: c.OutageID}
+			if c.End != nil && strings.TrimSpace(*c.End) != "" {
+				t, err := parseOutageTime(*c.End, "closeOutages.end")
+				if err != nil {
+					return u, false, err
+				}
+				end.End = &t
+			}
+			u.CloseOutages = append(u.CloseOutages, end)
+		}
+	}
 	return u, ok, nil
 }
 
@@ -436,8 +461,7 @@ func parseIncidentFieldFiltersPostgres(f domain.SearchIncidentsFilters, now time
 			if err := requireIncidentFilterValues(f); err != nil {
 				return nil, nil, nil, nil, nil, nil, nil, nil, err
 			}
-			// Accepted, validated, but never applied -- no confirmed
-			// product-name-to-service mapping on this data source.
+			// Validated here; applied by parseIncidentListFiltersPostgres.
 		}
 	}
 	if stateKeysSupplied {
@@ -476,6 +500,18 @@ func parseIncidentListFiltersPostgres(f *domain.SearchIncidentsFilters, now time
 				return err
 			}
 			f.AssignmentGroupIDs = append(f.AssignmentGroupIDs, ff.Values...)
+		case "productName":
+			if ff.Op != "in" {
+				return badIncidentFilterCombo(ff)
+			}
+			if err := requireIncidentFilterValues(ff); err != nil {
+				return err
+			}
+			for _, v := range ff.Values {
+				if name := strings.ToLower(strings.TrimSpace(v)); name != "" {
+					f.ProductNames = appendUniqueString(f.ProductNames, name)
+				}
+			}
 		case "category":
 			if ff.Op != "in" {
 				return badIncidentFilterCombo(ff)

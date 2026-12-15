@@ -14,12 +14,14 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import CaseDetailsTabPanels from "@case-details/CaseDetailsTabPanels";
 import { ThemeProvider, createTheme } from "@wso2/oxygen-ui";
 import { ErrorBannerProvider } from "@context/error-banner/ErrorBannerContext";
+import { SuccessBannerProvider } from "@context/success-banner/SuccessBannerContext";
 import LoggerProvider from "@context/logger/LoggerProvider";
 import type { CaseDetails } from "@features/support/types/cases";
 
@@ -69,6 +71,7 @@ const mockCaseComments = [
     type: "comments",
     createdOn: "2026-02-12T10:30:15",
     createdBy: "support@wso2.com",
+    createdByIsInternal: true,
     isEscalated: false,
   },
 ];
@@ -121,6 +124,7 @@ vi.mock("@features/support/api/useGetCaseAttachments", () => ({
     data?.pages?.flatMap((p: any) => p.attachments ?? []) ?? [],
 }));
 
+// The Knowledge Base tab builds its request from the case's AI chat history.
 vi.mock("@features/support/api/useGetAIChatHistory", () => ({
   __esModule: true,
   default: vi.fn(() => ({
@@ -129,6 +133,40 @@ vi.mock("@features/support/api/useGetAIChatHistory", () => ({
     isError: false,
     error: null,
   })),
+}));
+
+// The Activity tab reads its comments through useGetCaseCommentsInfinite.
+vi.mock("@features/support/api/useGetCaseCommentsInfinite", () => ({
+  __esModule: true,
+  default: vi.fn(() => ({
+    data: {
+      pages: [
+        {
+          comments: mockCaseComments,
+          totalRecords: mockCaseComments.length,
+          offset: 0,
+          limit: 10,
+        },
+      ],
+      pageParams: [0],
+    },
+    isLoading: false,
+    isError: false,
+    error: null,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+  })),
+}));
+
+// The comment box is only drawn for callers who may create cases.
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    canCreateCase: true,
+    isLoading: false,
+    isExternalUser: true,
+    isContactOfProject: () => false,
+  }),
 }));
 
 vi.mock("@features/settings/api/useGetUserDetails", () => ({
@@ -162,37 +200,67 @@ vi.mock("@asgardeo/react", () => ({
   })),
 }));
 
+// The attachments list keeps its skeleton for a minimum time (4000 ms,
+// SKELETON_MIN_DISPLAY_MS in the panel); tests use fake timers and step past it.
+const SKELETON_MIN_DISPLAY_MS = 4000;
+
 function renderTabPanels(
   panelIndex: number,
   caseId = "case-1",
   options?: { data?: CaseDetails; isError?: boolean },
 ) {
+  const view = renderTabPanelsTree(panelIndex, caseId, options);
+  act(() => {
+    vi.advanceTimersByTime(SKELETON_MIN_DISPLAY_MS);
+  });
+  return view;
+}
+
+function renderTabPanelsTree(
+  panelIndex: number,
+  caseId: string,
+  options?: { data?: CaseDetails; isError?: boolean },
+) {
   return render(
+    <MemoryRouter>
     <QueryClientProvider client={queryClient}>
       <ThemeProvider theme={createTheme()}>
         <LoggerProvider>
           <ErrorBannerProvider>
+          <SuccessBannerProvider>
             <CaseDetailsTabPanels
               panelIndex={panelIndex}
               caseId={caseId}
               data={options?.data ?? (mockCaseDetails as CaseDetails)}
               isError={options?.isError ?? false}
             />
+          </SuccessBannerProvider>
           </ErrorBannerProvider>
         </LoggerProvider>
       </ThemeProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
 describe("CaseDetailsTabPanels", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("should show Activity panel with chat messages when activeTab is 0", () => {
     renderTabPanels(0);
     expect(
       screen.getByText(/Thanks for the detailed recommendations/),
     ).toBeInTheDocument();
     expect(screen.getByText(/Show more/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Support Engineer/).length).toBeGreaterThan(0);
+    // Internal authors are marked with the "Technical Team" avatar badge (the
+    // old "Support Engineer" text chip was replaced by it).
+    expect(screen.getAllByLabelText("Technical Team").length).toBeGreaterThan(0);
   });
 
   it("should show Activity placeholder when projectId is missing", () => {

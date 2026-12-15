@@ -15,11 +15,12 @@
 // under the License.
 
 import { type JSX, type ReactNode } from "react";
-import { Outlet } from "react-router";
+import { Outlet, useParams } from "react-router";
 import { Box, LinearProgress, Typography } from "@wso2/oxygen-ui";
 import Error403Page from "@components/error/Error403Page";
 import ErrorLayout from "@layouts/ErrorLayout";
 import {
+  hasCustomerPermission,
   useCustomerPermissions,
   type CanonicalRole,
   type CustomerAction,
@@ -43,7 +44,9 @@ export default function CustomerRoleGuard({
   requiredRoles,
   children,
 }: CustomerRoleGuardProps): JSX.Element {
-  const { can, hasAnyRole, isLoading, isError } = useCustomerPermissions();
+  const { can, hasAnyRole, isLoading, isError, isReadOnly, isContactOfProject, roles } =
+    useCustomerPermissions();
+  const { projectId } = useParams();
 
   if (isLoading) {
     return (
@@ -102,7 +105,12 @@ export default function CustomerRoleGuard({
   let isAuthorized = true;
 
   if (module && action) {
-    isAuthorized = can(module, action);
+    // A read-only account owner acts as a customer on a project they are a
+    // contact of, so there the role matrix decides; elsewhere it stays refused.
+    isAuthorized =
+      isReadOnly && projectId && isContactOfProject(projectId)
+        ? hasCustomerPermission(roles, module, action)
+        : can(module, action);
   }
 
   if (isAuthorized && requiredRoles && requiredRoles.length > 0) {

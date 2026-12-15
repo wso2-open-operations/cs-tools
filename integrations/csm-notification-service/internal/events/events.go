@@ -34,7 +34,11 @@
 // here.
 package events
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+	"time"
+)
 
 // Type identifies which of the event types below Envelope.Payload holds.
 type Type string
@@ -147,6 +151,14 @@ const (
 	// one short call and PUTs the outcome back to entity-service.
 	TypePagingTestCallRequested Type = "paging.test_call_requested"
 
+	// TypePagingStopRequested is published by entity-service, on the main
+	// shared topic, when an admin or lead stops a call alert by hand
+	// (POST /call-alert-stops). Each engine stops what it runs for the
+	// target: the CRE and SRE engines a case's or an incident's chain (and an
+	// incident's SME pages), the dispatcher an SME Git issue's calls or an
+	// alert email's ladders. Only the running chain stops.
+	TypePagingStopRequested Type = "paging.stop_requested"
+
 	// TypeProjectContactRegistered is published by entity-service when a
 	// membership moves into REGISTERED; dispatch sends the Welcome email.
 	TypeProjectContactRegistered Type = "project_contact.registered"
@@ -180,6 +192,7 @@ var KnownTypes = []Type{
 	TypeIncidentAcknowledged, TypeIncidentPriorityElevated, TypeIncidentCommentAdded, TypeIncidentAssigned,
 	TypeIncidentSpecialOpsAlert,
 	TypePagingTestCallRequested,
+	TypePagingStopRequested,
 	TypeSLATierReached,
 	TypeSLARecalculationRequested,
 	TypeCRApprovalRequested, TypeCRPlanDateNotice,
@@ -290,6 +303,14 @@ type CaseCreatedPayload struct {
 	DescriptionTruncated      bool     `json:"descriptionTruncated,omitempty"`
 	IncidentImpactDescription string   `json:"incidentImpactDescription,omitempty"`
 	Recipients                []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs maps a recipient's email (lowercased) to their
+	// entity-service user id, for the send log, which names who was emailed by
+	// id and never by address. Recipients entity-service has no user for are
+	// absent. Used only with CustomerRecipients; otherwise the ids come from
+	// the role lookup.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// ProjectOnboardingStatus/IsEvaluationAccount are deprecated and unused
 	// — a since-reverted feature briefly routed this event's Chat alert by
 	// team/audience and needed these two facts; case.created is back to
@@ -342,6 +363,15 @@ type CommentAddedPayload struct {
 	// format recipients are already used to.
 	IsInternalNote bool     `json:"isInternalNote,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// CustomerRecipients is the part of Recipients entity-service found to be
+	// REGISTERED contacts of the case's project (and not default watchers):
+	// they are sent the customer-portal link, whatever their user type, and
+	// everyone else the CSM-portal link, with no role lookup. A pointer so an
+	// empty list ("nobody is a contact") reads differently from an absent
+	// field (an older publisher), for which recipients are classified by role.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// AuthorEmail is the comment author's own resolved email, added so
 	// dispatch.handleCommentAdded can classify the author as internal/
 	// external (the same role-then-domain classification
@@ -410,6 +440,10 @@ type StatusChangedPayload struct {
 	// dispatch.handleStatusChanged.
 	PreviousStatus string   `json:"previousStatus,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAssignedPayload is TypeCaseAssigned's payload. See CaseCreatedPayload's
@@ -425,6 +459,10 @@ type CaseAssignedPayload struct {
 	// CaseTitle — see StatusChangedPayload's own doc comment.
 	CaseTitle  string   `json:"caseTitle,omitempty"`
 	Recipients []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAcknowledgedPayload is TypeCaseAcknowledged's payload — Chat-only,
@@ -507,6 +545,10 @@ type SeverityChangedPayload struct {
 	SRETeamID   string   `json:"sreTeamId,omitempty"`
 	SRETeamName string   `json:"sreTeamName,omitempty"`
 	Recipients  []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// ChangedAt is when the severity changed (RFC 3339, UTC). The paging
 	// engine uses it to recognise a replay of a change it already handled.
 	// Empty from older publishers.
@@ -729,6 +771,51 @@ type PagingTestCallRequestedPayload struct {
 	RequestedAt string `json:"requestedAt"`
 }
 
+// Stop targets, PagingStopRequestedPayload.TargetType.
+const (
+	StopTargetCase      = "case"
+	StopTargetIncident  = "incident"
+	StopTargetGitIssue  = "git_issue"
+	StopTargetMailAlert = "mail_alert"
+)
+
+// PagingStopRequestedPayload is TypePagingStopRequested's payload, mirroring
+// entity-service's field for field. The envelope's entityId is TargetID.
+type PagingStopRequestedPayload struct {
+	// TargetType is one of the StopTarget* values.
+	TargetType string `json:"targetType"`
+	// TargetID is the case or incident id, the Git issue as owner/repo#n
+	// (lower case), or the alert-email rule name.
+	TargetID string `json:"targetId"`
+	// Reason is why, as typed; shown on the stopped card and the note.
+	Reason string `json:"reason"`
+	// RequestedBy is who stopped it, a name, never an email.
+	RequestedBy string `json:"requestedBy"`
+	// RequestedAt is when, RFC3339, with its fraction of a second from
+	// entity-service, in whole seconds from an older one. Read it through
+	// Cutoff.
+	RequestedAt string `json:"requestedAt"`
+}
+
+// Cutoff is the last instant the stop covers: what started at or before it
+// stops, what started after it keeps running. A RequestedAt with a fraction of
+// a second is the cutoff as sent. One in whole seconds (an older
+// entity-service, or a stop made exactly on the second, which RFC3339Nano
+// prints without a fraction) covers its whole second, so the cutoff is that
+// second's last nanosecond. The format is read from the text, never from the
+// parsed value: a fraction that rounds away elsewhere must not turn an exact
+// stop into a whole-second one. ok is false when RequestedAt does not parse.
+func (p PagingStopRequestedPayload) Cutoff() (time.Time, bool) {
+	at, err := time.Parse(time.RFC3339Nano, p.RequestedAt)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if !strings.Contains(p.RequestedAt, ".") {
+		at = at.Add(time.Second - time.Nanosecond)
+	}
+	return at, true
+}
+
 // MailAlertReceivedPayload is TypeMailAlertReceived's payload, mirroring
 // csm-mail-paging-service's poller.Payload field for field (kept in sync by
 // hand).
@@ -922,6 +1009,14 @@ type ProjectContactInvitedPayload struct {
 	// nothing about whether the account was just created — see
 	// dispatch.handleProjectContactInvited.
 	IsResend bool `json:"isResend,omitempty"`
+	// ProjectID is the project's id, so the email can link to it in the
+	// Customer Portal. Set only for an internal member.
+	ProjectID string `json:"projectId,omitempty"`
+	// IsInternalMember marks a person added to an internal project (one with no
+	// Salesforce record). They already have an account and are REGISTERED when
+	// added, so no identity is provisioned and the email only says they were
+	// added. Omitted on every other invitation.
+	IsInternalMember bool `json:"isInternalMember,omitempty"`
 }
 
 // ProjectContactRegisteredPayload is TypeProjectContactRegistered's payload.

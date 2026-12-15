@@ -76,6 +76,7 @@ func main() {
 	caseHandler := handler.NewCaseHandler(entityClient, umtActorEmail, markFixIssuedActorEmails)
 	opportunityHandler := handler.NewOpportunityHandler(entityClient)
 	invoiceHandler := handler.NewInvoiceHandler(entityClient)
+	outageHandler := handler.NewOutageHandler(entityClient)
 	projectOpportunityLinkHandler := handler.NewProjectOpportunityLinkHandler(entityClient)
 	incidentHandler := handler.NewIncidentHandler(entityClient)
 	itServiceHandler := handler.NewITServiceHandler(entityClient)
@@ -103,6 +104,12 @@ func main() {
 	mux.HandleFunc("GET /opportunities/{id}", opportunityHandler.GetOpportunity)
 	mux.HandleFunc("POST /invoices/search", invoiceHandler.SearchInvoices)
 	mux.HandleFunc("GET /invoices/{id}", invoiceHandler.GetInvoice)
+	// Outage reads make extra upstream calls, so keep them under the WriteTimeout.
+	withDeadline := func(h http.HandlerFunc) http.Handler {
+		return middleware.Deadline(productapi.RequestBudget, h)
+	}
+	mux.Handle("POST /outages/search", withDeadline(outageHandler.SearchOutages))
+	mux.Handle("GET /outages/{id}", withDeadline(outageHandler.GetOutage))
 	mux.HandleFunc("POST /project-opportunity-links/search", projectOpportunityLinkHandler.SearchProjectOpportunityLinks)
 	mux.HandleFunc("POST /incidents", incidentHandler.CreateIncident)
 	mux.HandleFunc("PATCH /incidents/{id}", incidentHandler.PatchIncident)

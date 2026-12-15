@@ -93,10 +93,15 @@ type Pagination struct {
 
 // SearchUsersFilters holds the optional filter criteria for a user search.
 type SearchUsersFilters struct {
-	SearchQuery string     `json:"searchQuery"`
-	RoleIDs     []UserRole `json:"roleIds"`
-	UserNames   []string   `json:"userNames"`
-	Emails      []string   `json:"emails"`
+	SearchQuery string `json:"searchQuery"`
+	// SearchQueryEmails are emails the free-text SearchQuery also matches, exactly
+	// and case-insensitively (ORed with the username/email/id match). A caller that
+	// can map the query to a user this database cannot -- an Asgardeo ID -- sends
+	// that user's email here. Ignored when SearchQuery is empty.
+	SearchQueryEmails []string   `json:"searchQueryEmails"`
+	RoleIDs           []UserRole `json:"roleIds"`
+	UserNames         []string   `json:"userNames"`
+	Emails            []string   `json:"emails"`
 	// UserIDs restricts the search to specific users. It intersects with the other
 	// filters. There is no implicit active-only default; users are only filtered
 	// by activeness when Active is explicitly set.
@@ -117,7 +122,10 @@ type SearchUsersFilters struct {
 	// differ between environments while the names do not, and not every configured team
 	// carries an id at all.
 	GroupNames []string `json:"groupNames"`
-	Active     *bool    `json:"active"`
+	// UserTypes restricts the search to users of these types. Postgres data
+	// source only: the ServiceNow user search refuses it.
+	UserTypes []UserType `json:"userTypes"`
+	Active    *bool      `json:"active"`
 }
 
 // UserSortBy specifies the sort field and direction for a user search.
@@ -281,7 +289,11 @@ type UserDetail struct {
 	// Phone is "user".phone (migration 0141) -- the number the incident
 	// call-escalation ladder (integrations/csm-notification-service) dials.
 	// Omitted when unset, same convention as ProjectAccess below.
-	Phone *string  `json:"phone,omitempty"`
+	Phone *string `json:"phone,omitempty"`
+	// SfID is "user".sf_id (migration 0076): the id of the user's contact
+	// record in the external CRM, stamped by the membership sync. Omitted when
+	// the user has none (staff, or a contact not yet synced).
+	SfID  *string  `json:"sfId,omitempty"`
 	Roles []string `json:"roles"`
 	// Groups are the teams the user belongs to (team_member). Which of them are
 	// registry teams is the caller's determination.
@@ -326,7 +338,12 @@ type GetUserMeResponse struct {
 	// UserType distinguishes staff from customer/partner contacts -- a caller may need to tell them
 	// apart -- and also drives whether Groups below is populated.
 	UserType UserType `json:"userType,omitempty"`
-	Roles    []string `json:"roles"`
+	// OwnsAccounts is true for an INTERNAL user named in an owner column of any
+	// account (customer success manager, technical owner, secondary technical
+	// owner, account manager, renewal account manager). The customer portal
+	// shows such a user every project, read only.
+	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
+	Roles        []string `json:"roles"`
 	// Groups is every group the caller belongs to, which is what a caller
 	// holding the team registry needs to resolve their team. Empty when the
 	// membership lookup failed — it is best-effort and never fails the
@@ -365,6 +382,18 @@ type UpdateUserRequest struct {
 	// UserService.UpdateUser's own doc comment. false/absent leave roles
 	// untouched; there is no "make external" via this field.
 	MakeInternal *bool `json:"makeInternal"`
+	// Active, when present, activates (true) or deactivates (false) the user by
+	// setting user.is_active. Unlike MakeInternal there is no role change. An
+	// inactive user is refused by the access paths that read the user's row
+	// (see AccessRepository.UsersByEmail) once no other active row shares the
+	// email -- user.email is not unique, and this flips one row only -- but a
+	// CSM Portal caller with a staff email is resolved without reading it; see
+	// AccessService.ResolveScope.
+	// Restricted to apps/csm-portal/backend as the
+	// caller, and a caller may not deactivate their own account -- see
+	// UserService.UpdateUser's own doc comment. Setting the value it already has
+	// is a no-op success.
+	Active *bool `json:"active"`
 }
 
 // UserProfileUpdate is the row state UpdateUserProfile returns after the write.
@@ -388,6 +417,9 @@ type PatchUserMeUpdated struct {
 	// echoed back. Omitted on every other PATCH /users/{id}, same as
 	// TimeZone/Phone are omitted when this request didn't touch them.
 	UserType UserType `json:"userType,omitempty"`
+	// Active is set only when this request's active was present: the user's
+	// resulting is_active.
+	Active *bool `json:"active,omitempty"`
 }
 
 // PatchUserMeResponse is the response for PATCH /users/me.
@@ -401,6 +433,9 @@ type SearchAccountsFilters struct {
 	SearchQuery string `json:"searchQuery,omitempty"`
 	Active      *bool  `json:"active,omitempty"`
 	Pod         string `json:"pod,omitempty"`
+	// InternalOnly, when true, keeps only the accounts made by POST /accounts
+	// (no Salesforce record, account.is_internal).
+	InternalOnly bool `json:"internalOnly,omitempty"`
 	// OwnerEmail filters to accounts where this email is the technical
 	// owner, account manager, or renewal account manager (any of the
 	// three) — a "my accounts" filter for whichever of those roles the
@@ -627,6 +662,7 @@ type AccountView struct {
 	DeactivationDate *string    `json:"deactivationDate"`
 	HasAgent         bool       `json:"hasAgent"`
 	HasKbReferences  bool       `json:"hasKbReferences"`
+	IsInternal       bool       `json:"isInternal"`
 	CreatedOn        string     `json:"createdOn"`
 	CreatedBy        *string    `json:"createdBy"`
 	UpdatedOn        string     `json:"updatedOn"`
@@ -696,6 +732,7 @@ type AccountDetail struct {
 	DeactivationDate *string    `json:"deactivationDate"`
 	HasAgent         bool       `json:"hasAgent"`
 	HasKbReferences  bool       `json:"hasKbReferences"`
+	IsInternal       bool       `json:"isInternal"`
 	CreatedOn        string     `json:"createdOn"`
 	CreatedBy        *string    `json:"createdBy"`
 	UpdatedOn        string     `json:"updatedOn"`
@@ -707,10 +744,52 @@ type AccountDetail struct {
 	HasPrimaryPartner *bool `json:"hasPrimaryPartner"`
 	// LifeCycle mirrors AccountView.LifeCycle.
 	LifeCycle *string `json:"lifeCycle"`
+	// AiUseEnabled is whether the AI tools may be used for the account
+	// (account.ai_tool_use_enabled, default true). Internal staff only: this
+	// route is internalOnly and no customer-facing shape carries it. Absent when
+	// the data source or the database does not have it.
+	AiUseEnabled *bool `json:"isAiUseEnabled,omitempty"`
 }
 
+// CreateAccountRequest is the body of POST /accounts. Only the name is typed;
+// the number and sf_id are generated.
+type CreateAccountRequest struct {
+	Name string `json:"name"`
+}
+
+// CreateAccountProjectRequest is the body of POST /accounts/{id}/projects. The
+// name and key are typed; the sf_id is generated and the type is always Internal.
+type CreateAccountProjectRequest struct {
+	Name string `json:"name"`
+	Key  string `json:"key"`
+}
+
+// CreatedProject is the project POST /accounts/{id}/projects made.
+type CreatedProject struct {
+	ID        string `json:"id"`
+	AccountID string `json:"accountId"`
+	Name      string `json:"name"`
+	Key       string `json:"key"`
+}
+
+// InternalProjectTypeName is the project_type every project created in the CSM
+// portal gets.
+const InternalProjectTypeName = "Internal App Support"
+
+// CloudProjectTypeNames are the project_type.name values of the cloud project
+// types, matched exactly: "Cloud Support" and "Cloud Evaluation Support". A
+// SERVICE product (a cloud product) is deployed without a version in them.
+// Other types with "Cloud" in the name ("Managed Cloud Subscription", "Cloud
+// Support - Platformer") are not in this set.
+var CloudProjectTypeNames = []string{"Cloud Support", "Cloud Evaluation Support"}
+
+// InternalProjectDeploymentName names the PRIMARY_PRODUCTION deployment every
+// such project is created with.
+const InternalProjectDeploymentName = "Production"
+
 // UpdateAccountTeamsRequest is the input for PATCH /accounts/{id} (Postgres
-// data source only). At least one of CreTeamID/SreTeamID must be provided.
+// data source only). At least one of CreTeamID, SreTeamID or AiUseEnabled
+// must be provided.
 //
 // A nil field leaves that team assignment unchanged, the same "pointer nil
 // means don't touch this field" convention as UpdateCaseRequest's
@@ -728,6 +807,10 @@ type UpdateAccountTeamsRequest struct {
 	CreTeamID *string `json:"creTeamId"`
 	// SreTeamID references team.id. Nil leaves the current SRE team unchanged.
 	SreTeamID *string `json:"sreTeamId"`
+	// AiUseEnabled turns the AI tools on or off for the account. Nil leaves
+	// it unchanged. Only the CSM portal backend acting for a signed-in internal
+	// person may send it; the team fields keep their own, looser rule.
+	AiUseEnabled *bool `json:"isAiUseEnabled"`
 }
 
 const (
@@ -746,6 +829,17 @@ const (
 	SalesforceEntityOpportunity       = "Opportunity"
 	SalesforceEntityProject           = "Project__c"
 	SalesforceSyncActor               = "salesforce-sync"
+	// InternalSfIDPrefix starts the key of an internal membership (see
+	// InternalMembershipKey). Accounts and projects made in the CSM portal have
+	// no sf_id; account.is_internal is how the code tells them apart.
+	InternalSfIDPrefix = "CSM_INTERNAL-"
+
+	// MetadataInternalInvitationDomains is the metadata key holding the
+	// comma-separated email domains that may be invited to such a project.
+	MetadataInternalInvitationDomains = "internal_invitation_allowed_domains"
+
+	// InternalRoleName is the role that makes a user internal.
+	InternalRoleName = "internal"
 	// SystemActor is created_by/updated_by for a "user" row created on a
 	// caller's own behalf by the system rather than by a deliberate actor --
 	// see CreateUserRequest.SystemProvisioned.
@@ -989,6 +1083,15 @@ type SalesforceMembershipUpsertResult struct {
 	// carries the project ADMIN role (or the contact's Salesforce isCsAdmin
 	// flag is set), which is exactly when AdminRoleName is held.
 	IsAccountAdmin bool
+	// EmailChanged is true when this write replaced an existing user's email
+	// with a different address; PreviousEmail is the address it replaced. The
+	// caller uses them to drop the cached profile under both addresses once the
+	// transaction has committed. Never logged: they are personal data.
+	EmailChanged  bool
+	PreviousEmail string
+	// InviteMembership is the membership an address change is announced through
+	// (see SalesforceContactUpsertResult.InviteMembership).
+	InviteMembership *ProjectMembershipRow
 	// SalesforceWriteRequestID is the id of the salesforce_write_request row
 	// written for DeferredSalesforceWrite, "" when the write was not deferred.
 	SalesforceWriteRequestID string
@@ -1039,6 +1142,16 @@ type SalesforceContactUpsertResult struct {
 	// IsAccountAdmin is the derived admin decision, as on
 	// SalesforceMembershipUpsertResult.
 	IsAccountAdmin bool
+	// EmailChanged and PreviousEmail, as on SalesforceMembershipUpsertResult.
+	EmailChanged  bool
+	PreviousEmail string
+	// InviteMembership is the changed contact's most recently changed live
+	// membership that has a Salesforce id, read inside the transaction that
+	// applied the address change (so a failed read rolls the change back and the
+	// event is retried with the change still pending). nil when the address did
+	// not change, the user is an integration user, or the contact has no such
+	// membership.
+	InviteMembership *ProjectMembershipRow
 }
 
 // AffectedUser names a user a write changed, so the caller can drop that
@@ -1060,6 +1173,47 @@ type MembershipWriteTarget struct {
 	ProjectSfID string
 	AccountID   string
 	AccountSfID string
+	// AccountIsInternal is account.is_internal: no Salesforce record, so nothing goes to Salesforce.
+	AccountIsInternal bool
+}
+
+// InternalInvite is an invitation to a project that has no Salesforce record.
+type InternalInvite struct {
+	ProjectID, Email, FirstName, LastName string
+	// Groups are the project groups the roles map to.
+	Groups []string
+	Actor  string
+}
+
+// InternalMember is the result of inviting someone to a project that has no
+// Salesforce record.
+type InternalMember struct {
+	ProjectID        string
+	ProjectContactID string
+	UserID           string
+	State            string
+	ProjectName      string
+	ProjectKey       string
+	// FirstName and LastName are the user's stored name (empty if none), which
+	// may differ from the name typed on the invitation.
+	FirstName string
+	LastName  string
+}
+
+// RegisteredInternalMembership is an invitation to a project with no
+// Salesforce record that has just been accepted.
+type RegisteredInternalMembership struct {
+	ProjectContactID string
+	ProjectName      string
+	ProjectKey       string
+	GivenName        string
+	FamilyName       string
+}
+
+// InternalMembershipKey is the id the onboarding events and steps use for a
+// membership that has no Salesforce id.
+func InternalMembershipKey(projectContactID string) string {
+	return InternalSfIDPrefix + projectContactID
 }
 
 // ProjectMembership is one customer's membership of one project, as returned
@@ -1183,6 +1337,21 @@ type ValidatedInvitee struct {
 // roles. An empty list is allowed and means "no roles" — it removes every
 // project group, it does not leave the current set alone.
 type UpdateProjectMembershipRolesRequest struct {
+	Roles []string `json:"roles"`
+}
+
+// RemoveProjectMembershipRequest is the body of
+// POST /projects/{id}/internal-contacts/remove: the address is in the body, not
+// the URL, so it stays out of access logs.
+type RemoveProjectMembershipRequest struct {
+	Email string `json:"email"`
+}
+
+// UpdateInternalMembershipRolesRequest is the body of
+// POST /projects/{id}/internal-contacts/roles: replace the roles of an existing
+// contact of an internal project. The address is in the body, not the URL.
+type UpdateInternalMembershipRolesRequest struct {
+	Email string   `json:"email"`
 	Roles []string `json:"roles"`
 }
 
@@ -1374,6 +1543,7 @@ const (
 	SubscriptionTypeSubscription             SubscriptionType = "subscription"
 	SubscriptionTypeCloudEvaluationSupport   SubscriptionType = "cloud_evaluation_support"
 	SubscriptionTypeInternal                 SubscriptionType = "internal"
+	SubscriptionTypeInternalAppSupport       SubscriptionType = "internal_app_support"
 	SubscriptionTypePlatformerSubscription   SubscriptionType = "platformer_subscription"
 	SubscriptionTypeCloudSupport             SubscriptionType = "cloud_support"
 	SubscriptionTypeProfessionalServices     SubscriptionType = "professional_services"
@@ -1465,6 +1635,11 @@ type ProjectAccountRef struct {
 	AgentEnabled        bool       `json:"agentEnabled"`
 	KbReferencesEnabled bool       `json:"kbReferencesEnabled"`
 	DeactivationDate    *time.Time `json:"deactivationDate"`
+	// IsAiUseEnabled is whether the AI tools may be used for the account
+	// (account.ai_tool_use_enabled, default true). Internal staff on an internal
+	// portal only: a customer, and the customer portal's backend, never get it
+	// (see GetProjectByID). Absent when not returned or not readable.
+	IsAiUseEnabled *bool `json:"isAiUseEnabled,omitempty"`
 	// OwnerEmail/TechnicalOwnerEmail are the account's owning and technical
 	// contacts. They sit on the account rather than the project, matching
 	// Ballerina's ProjectResponse.account and the portal's ProjectDetailsAccount.
@@ -1718,7 +1893,8 @@ type SearchProjectsRequest struct {
 	EndDateTo string `json:"endDateTo"`
 	// SortBy is the field to sort results by: "endDate" on every data source;
 	// "goLivePlanDate", "goLiveDate", "onboardingExpiryDate" and
-	// "productionReadinessCompletionDate" on Postgres data sources only (nulls
+	// "productionReadinessCompletionDate" and "licenseDownloadedOn" (when the
+	// licence file was last generated) on Postgres data sources only (nulls
 	// last).
 	SortBy string `json:"sortBy"`
 	// SortOrder is the sort direction ("asc" or "desc").
@@ -2307,7 +2483,7 @@ type ProjectChangeRequestStatsResponse struct {
 	ResolvedCount       ResolvedCountBreakdown `json:"resolvedCount"`
 }
 
-// ProductClass classifies a product as either a standalone software or a managed service.
+// ProductClass classifies a product as standalone software, a managed service or an internal application.
 type ProductClass string
 
 const (
@@ -2315,6 +2491,9 @@ const (
 	ProductClassSoftware ProductClass = "software"
 	// ProductClassService identifies managed-service or SaaS products.
 	ProductClassService ProductClass = "service"
+	// ProductClassInternalApp identifies products that are internal applications.
+	// They have no product versions.
+	ProductClassInternalApp ProductClass = "internal_app"
 )
 
 // Product represents a WSO2 product entry as stored in the database.
@@ -2343,10 +2522,14 @@ type Product struct {
 // SearchQuery is matched case-insensitively against name. Class optionally
 // restricts results to a single product class; the set of accepted values
 // and the default applied when it is empty are set by the product service.
+// Classes optionally restricts results to any of several product classes; it
+// is applied in the query before pagination, so Total counts the filtered
+// set. When both Class and Classes are set a product must satisfy both.
 type SearchProductsRequest struct {
 	Pagination  Pagination `json:"pagination"`
 	SearchQuery string     `json:"searchQuery"`
 	Class       string     `json:"class"`
+	Classes     []string   `json:"classes,omitempty"`
 }
 
 // SearchProductsResponse is the paginated result of a product search.
@@ -2780,7 +2963,10 @@ type SearchProjectsByProductVersionResponse struct {
 }
 
 // CreateDeployedProductRequest is the input for POST /deployed-products.
-// ProjectID, DeploymentID, ProductID, and VersionID are required.
+// ProjectID, DeploymentID and ProductID are required. VersionID is required
+// except for an INTERNAL_APP product (empty) and a SERVICE product in a Cloud
+// Support or Cloud Evaluation Support project (optional: empty, or a version of
+// the product).
 type CreateDeployedProductRequest struct {
 	ProjectID    string   `json:"projectId"`
 	DeploymentID string   `json:"deploymentId"`
@@ -3350,6 +3536,9 @@ type CaseView struct {
 	// it as a label is the caller's concern.
 	EscalationLevel *string `json:"escalationLevel"`
 	IsEscalated     *bool   `json:"isEscalated"`
+	// IsInternal is work_item.is_internal: customers and the customer portal
+	// never see this case, so its events email WSO2 staff only.
+	IsInternal bool `json:"isInternal"`
 }
 
 // Tag is a free-text label attached to a case via ServiceNow's generic
@@ -4131,6 +4320,12 @@ type WatchListUser struct {
 	UserName string `json:"userName"`
 	Name     string `json:"name,omitempty"`
 	Email    string `json:"email,omitempty"`
+	// IsProjectContact is true for a watcher who is a REGISTERED, INVITED or
+	// RE-INVITED contact of the case's project (not DEACTIVATED, not one with
+	// no state), whatever their user type: the case emails send such a person the
+	// customer-portal link and never the CSM one (see caseCustomerRecipients).
+	// Read by fetchCaseWatchers; never part of an API response.
+	IsProjectContact bool `json:"-"`
 	// Locked is true for an entry fetchCaseWatchers synthesized rather than
 	// read from a real work_item_watcher row: one of the case's project's
 	// account's five named stakeholders (technical owner, secondary
@@ -4213,6 +4408,10 @@ type CreateCaseRequest struct {
 	// service (never read from the request). The plain-Postgres create links the files in
 	// its own transaction as that uploader, atomically with the case.
 	ReportDraftOwnerEmail string `json:"-"`
+	// IsInternal creates the work item internal (work_item.is_internal): hidden
+	// from customers and the customer portal. Set by the service (never read from
+	// the request) for a service request raised from a staff-only catalog item.
+	IsInternal bool `json:"-"`
 	// Optional fields
 	RelatedCaseID string `json:"relatedCaseId"`
 	// ResolvedRelatedCaseID is the related-case id already checked against
@@ -6390,8 +6589,15 @@ type SearchServiceOfferingsResponse struct {
 }
 
 // SearchITServicesFilters holds optional filter criteria for IT service searches.
+//
+// IDs narrows the result to the services with those ids (the way a caller that
+// holds only an id, such as a filter restored from a URL, resolves it back to a
+// name). It combines with SearchQuery (both must match). Omitted or empty means
+// no id filter, the same as SearchDeploymentsRequest.IDs. Only applied on the
+// Postgres data source; the other data source ignores it.
 type SearchITServicesFilters struct {
-	SearchQuery string `json:"searchQuery,omitempty"`
+	SearchQuery string   `json:"searchQuery,omitempty"`
+	IDs         []string `json:"ids,omitempty"`
 }
 
 // SearchITServicesRequest is the input for POST /services/search.
@@ -6885,7 +7091,9 @@ type SearchIncidentsFilters struct {
 	//     parity with SN's native incident dashboards. Prefer "slaViolated"
 	//     unless dashboard parity is the explicit goal.
 	//   - "productName" (op in): one or more product names, matched as a
-	//     union against the incident's backing business_service name.
+	//     union against the name of the incident's service (its backing
+	//     business_service), trimmed and case-insensitive. An incident with no
+	//     service never matches.
 	//   - "incidentStateKeys" (op in): one or more raw ServiceNow
 	//     `incident_state` numeric keys, passed through unmapped (unlike
 	//     "state" above, which translates the domain IncidentState enum to
@@ -6920,6 +7128,10 @@ type SearchIncidentsFilters struct {
 	Categories         []string   `json:"-"`
 	UpdatedStart       *time.Time `json:"-"`
 	UpdatedEnd         *time.Time `json:"-"`
+	// ProductNames are the values of the "productName" filter, trimmed and
+	// lower-cased, set by the Postgres incident service from Filters. An incident
+	// has no product of its own: it matches when its service's name is one of them.
+	ProductNames []string `json:"-"`
 
 	// AnyOf expresses cross-field OR, as on case search: each branch's Filters
 	// are ANDed, the branches are OR'd, and the result is ANDed with everything
@@ -6971,10 +7183,12 @@ type SearchIncidentView struct {
 	ParentIncident  *EntityRef `json:"parentIncident"`
 	AssignmentGroup *EntityRef `json:"assignmentGroup"`
 	AssignedTo      *EntityRef `json:"assignedTo"`
-	CreatedOn       string     `json:"createdOn"`
-	CreatedBy       string     `json:"createdBy"`
-	UpdatedOn       string     `json:"updatedOn"`
-	UpdatedBy       string     `json:"updatedBy"`
+	// Service is the incident's service (incident.service_id), null when it has none.
+	Service   *EntityRef `json:"service"`
+	CreatedOn string     `json:"createdOn"`
+	CreatedBy string     `json:"createdBy"`
+	UpdatedOn string     `json:"updatedOn"`
+	UpdatedBy string     `json:"updatedBy"`
 }
 
 // SearchIncidentsResponse is the paginated result of an incident search.
@@ -6996,6 +7210,12 @@ const (
 	IncidentStateClosed     IncidentState = "CLOSED"
 	IncidentStateCancelled  IncidentState = "CANCELLED"
 )
+
+// Ends reports whether an incident in this state is over (resolved, closed or
+// cancelled): no outage may stay open under it.
+func (s IncidentState) Ends() bool {
+	return s == IncidentStateResolved || s == IncidentStateClosed || s == IncidentStateCancelled
+}
 
 // ProblemState represents the workflow state of a problem.
 type ProblemState string
@@ -7220,12 +7440,27 @@ type UpdateIncidentRequest struct {
 	// and a user may not be in both. PostgreSQL data source only.
 	AddWatchers    []string `json:"addWatchers,omitempty"`
 	RemoveWatchers []string `json:"removeWatchers,omitempty"`
+	// CloseOutages names the open outages of this incident to close in the same
+	// transaction as the state change, each at its own end time. Only valid
+	// with a state of RESOLVED, CLOSED or CANCELLED. An incident cannot be
+	// ended while one of its outages is still open, so every open outage has
+	// to be listed here (or closed beforehand), or the update is refused with
+	// a 409 naming the outage.
+	CloseOutages []IncidentOutageClose `json:"closeOutages,omitempty"`
 	// Environment: see CreateIncidentRequest.Environment doc comment. Double
 	// pointer distinguishes "omitted" (nil) from an explicit `null` clear
 	// (non-nil outer, nil inner) from a new value (non-nil, non-nil) -- a
 	// single *string can't tell omitted apart from explicit null on decode,
 	// same convention as ChangeRequest's CustomerGroupID.
 	Environment **string `json:"environment"`
+}
+
+// IncidentOutageClose is one entry of UpdateIncidentRequest.CloseOutages.
+// End is when service recovered (RFC3339 or "YYYY-MM-DD HH:mm:ss", like an
+// outage's own begin and end); omitted means now.
+type IncidentOutageClose struct {
+	OutageID string  `json:"outageId"`
+	End      *string `json:"end,omitempty"`
 }
 
 // UpdateIncidentResponse is the output for PATCH /incidents/{id}.
@@ -7469,6 +7704,8 @@ type SearchProblemsFilters struct {
 	//   - "state" (op in): domain ProblemState enum values, translated to
 	//     ServiceNow's raw problem_state numeric keys.
 	//   - "assignmentGroupId" (op in): sys_user_group UUIDs.
+	//   - "serviceId" (op in): service UUIDs; matches the problem's own service,
+	//     else its primary incident's.
 	// See service.ParseProblemFieldFilters.
 	Filters []ProblemFieldFilter `json:"filters,omitempty"`
 }
@@ -7506,6 +7743,8 @@ type SearchProblemView struct {
 	State           *string    `json:"state"`
 	AssignmentGroup *EntityRef `json:"assignmentGroup"`
 	AssignedTo      *EntityRef `json:"assignedTo"`
+	// Service is the problem's own service, else its primary incident's.
+	Service *EntityRef `json:"service"`
 }
 
 // SearchProblemsResponse is the paginated result of a problem search.
@@ -8970,6 +9209,13 @@ type SLAStatus struct {
 	// tell "never paused" (0) apart from "paused right now"
 	// (IsPaused=true, PausedOn set) without a third state.
 	PauseDurationSeconds int64 `json:"pauseDurationSeconds"`
+	// BusinessPauseDurationSeconds is sla.business_pause_duration, the part of
+	// PauseDurationSeconds that falls on business days: for a 'WSO2 Business
+	// days' clock it is what a consumer adds to the policy duration to find the
+	// real due instant (the flat total also counts weekends, which the business
+	// arithmetic already skips). 0 for any other schedule, and for a clock never
+	// paused.
+	BusinessPauseDurationSeconds int64 `json:"businessPauseDurationSeconds"`
 	// DurationSeconds is the resolved policy's own duration in whole
 	// seconds (sla.duration) — added so csm-notification-service's SLA
 	// breach engine can schedule its own tier checkpoints directly from

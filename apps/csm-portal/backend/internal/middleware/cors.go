@@ -35,7 +35,7 @@ const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user
 // size and position of each 8 MiB range from Content-Range, and the file name
 // from Content-Disposition; without them the webapp cannot tell a good range
 // from a broken one, fetches it again until it gives up, and reports "Could not
-// download". Same list as apps/customer-portal/backend-v2.
+// download". Same list as apps/customer-portal/backend.
 const corsExposedHeaders = "X-CSM-Correlation-ID, Content-Range, Content-Disposition, Accept-Ranges"
 
 // corsAllowedMethods covers both listeners: the main REST API's full verb set
@@ -63,14 +63,14 @@ const corsAllowedMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 // Handler chains — so its headers are present on every response, including
 // a preflight, which Auth-then-CORS ordering would otherwise skip since a
 // preflight never reaches the handlers CORS itself wraps. See
-// apps/customer-portal/backend-v2's identically-named middleware, whose doc
+// apps/customer-portal/backend's identically-named middleware, whose doc
 // comment this mirrors.
 //
 // allowedOrigins is an allow-list of browser Origins; fail-closed by
 // default — an empty list allows *no* cross-origin browser request through
 // (Access-Control-Allow-Origin is never set, so the browser blocks it),
 // rather than reflecting any Origin back. Deliberately stricter than
-// apps/customer-portal/backend-v2's identically-named middleware, which
+// apps/customer-portal/backend's identically-named middleware, which
 // does default open, safe there only for the same reason it'd be safe
 // here too: this backend authenticates via a caller-supplied
 // x-jwt-assertion header, never cookies, so there is no session credential

@@ -15,13 +15,14 @@
 // under the License.
 
 import { render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "@features/settings/pages/SettingsPage";
 
 const useParamsMock = vi.fn();
 const consumePendingSettingsTabMock = vi.fn();
 const useGetUserDetailsMock = vi.fn();
 const useGetProjectDetailsMock = vi.fn();
+const useGetProjectContactsMock = vi.fn();
 
 vi.mock("react-router", () => ({
   useParams: () => useParamsMock(),
@@ -47,7 +48,13 @@ vi.mock("@features/settings/components/SettingsAiAssistant", () => ({
 }));
 
 vi.mock("@features/settings/components/SettingsUserManagement", () => ({
-  default: () => <div>user-management</div>,
+  default: ({ canAddOrRemoveUsers }: { canAddOrRemoveUsers: boolean }) => (
+    <div data-can-manage={String(canAddOrRemoveUsers)}>user-management</div>
+  ),
+}));
+
+vi.mock("@features/settings/api/useGetProjectContacts", () => ({
+  default: () => useGetProjectContactsMock(),
 }));
 
 vi.mock("@features/settings/components/SettingsRegistryTokens", () => ({
@@ -72,9 +79,14 @@ vi.mock("@features/settings/utils/settingsStorage", () => ({
 
 vi.mock("@utils/permission", () => ({
   isProjectRestricted: () => false,
+  isInternalAppSupportProject: (label?: string) => label === "Internal App Support",
 }));
 
 describe("SettingsPage", () => {
+  beforeEach(() => {
+    useGetProjectContactsMock.mockReturnValue({ data: [] });
+  });
+
   it("renders not-found message when project id is missing", () => {
     useParamsMock.mockReturnValue({});
     useGetUserDetailsMock.mockReturnValue({ data: { roles: [] } });
@@ -93,6 +105,46 @@ describe("SettingsPage", () => {
 
     render(<SettingsPage />);
     expect(screen.getByText("user-management")).toBeInTheDocument();
+  });
+
+  describe("an Internal App Support project", () => {
+    const render_ = (contacts: unknown[]) => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({
+        data: { email: "Me@wso2.com", roles: ["internal"] },
+      });
+      useGetProjectDetailsMock.mockReturnValue({
+        data: { type: { label: "Internal App Support" } },
+      });
+      useGetProjectContactsMock.mockReturnValue({ data: contacts });
+      consumePendingSettingsTabMock.mockReturnValue(null);
+      render(<SettingsPage />);
+    };
+
+    it("lets the project's own Admin manage users without an account-wide admin role", () => {
+      render_([{ email: "me@wso2.com", isCsAdmin: true }]);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "true");
+    });
+
+    it("does not let a Portal user manage users", () => {
+      render_([{ email: "me@wso2.com", isCsAdmin: false }]);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
+    });
+
+    it("does not let an account-wide admin manage users unless they are the project's Admin", () => {
+      for (const role of ["customer_admin", "partner_admin"]) {
+        const { unmount } = (() => {
+          useParamsMock.mockReturnValue({ projectId: "p-1" });
+          useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@wso2.com", roles: [role] } });
+          useGetProjectDetailsMock.mockReturnValue({ data: { type: { label: "Internal App Support" } } });
+          useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@wso2.com", isCsAdmin: false }] });
+          consumePendingSettingsTabMock.mockReturnValue(null);
+          return render(<SettingsPage />);
+        })();
+        expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
+        unmount();
+      }
+    });
   });
 
   describe("CUSTOMER_PORTAL_ALLOW_PENDING_VERIFICATION_SETTINGS kill switch", () => {

@@ -367,8 +367,17 @@ func (e *Engine) startSMELadder(ctx context.Context, t Trigger, p specialOpsPres
 		return false, fmt.Errorf("escalation: store the SME ladder for %s: %w", t.IncidentID, err)
 	}
 	if !created {
-		// A ladder for this team is still stored (a retry after a crash):
-		// make sure its calls are scheduled rather than planning another.
+		// A ladder for this team is still stored. One that a close or a stop
+		// already answered (its page was gone, so no stop pass found it) or
+		// that is cancelled is retired first and this press gets its own
+		// ladder: reusing it would have the next call stop it and leave this
+		// press's page open with nothing calling. Only the same, live press
+		// (a retry after a crash) is reused.
+		if created, err = e.replaceAnsweredSMELadder(ctx, key, st); err != nil {
+			return false, err
+		}
+	}
+	if !created {
 		if st, _, err = e.store.Get(ctx, key); err != nil {
 			return false, fmt.Errorf("escalation: load the SME ladder for %s: %w", t.IncidentID, err)
 		}
@@ -387,6 +396,47 @@ func (e *Engine) startSMELadder(ctx context.Context, t Trigger, p specialOpsPres
 	return true, nil
 }
 
+// replaceAnsweredSMELadder retires the SME ladder stored under key when the
+// closed watermark covers it or it is cancelled, then stores st in its place.
+// It reports whether st was stored; false keeps the stored ladder (the same
+// live press, or another replica stored one first). It holds the ladder's
+// lock throughout, so a stop of the old ladder already under way finishes
+// before st is stored (sme_ladder_lock.go).
+func (e *Engine) replaceAnsweredSMELadder(ctx context.Context, key string, st LadderState) (bool, error) {
+	unlock, err := e.lockSMELadder(ctx, key, smeLadderLockWait)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	old, found, err := e.store.Get(ctx, key)
+	if err != nil {
+		return false, fmt.Errorf("escalation: load the SME ladder %s: %w", key, err)
+	}
+	if found {
+		answered := old.Cancelled != nil
+		if !answered {
+			if answered, err = e.smeAlreadyClosed(ctx, old); err != nil {
+				return false, err
+			}
+		}
+		if !answered {
+			return false, nil
+		}
+		reason := cancelSMEClosed
+		if old.Cancelled != nil {
+			reason = cancelReason(old.CancelReason)
+		}
+		if err := e.stopLadderUnlocked(ctx, key, old, reason); err != nil {
+			return false, err
+		}
+	}
+	created, err := e.store.Create(ctx, key, st)
+	if err != nil {
+		return false, fmt.Errorf("escalation: store the SME ladder %s: %w", key, err)
+	}
+	return created, nil
+}
+
 // postSMEIncidentCard posts the "Incident Escalated" card to the SME team's spaces when the escalation is handled, whoever is on call, and returns the rooms it reached. Best effort: a failure is logged.
 func (e *Engine) postSMEIncidentCard(ctx context.Context, plan Plan) []string {
 	t := plan.Trigger
@@ -403,11 +453,11 @@ func (e *Engine) postSMEIncidentCard(ctx context.Context, plan Plan) []string {
 			slog.WarnContext(ctx, "escalation: no Google Chat space for the SME incident card", "incidentId", t.IncidentID, "audience", room)
 			continue
 		}
-		link := ""
+		link, stop := "", ""
 		if n.links != nil {
-			link = n.links.IncidentLink(t.IncidentID)
+			link, stop = n.links.IncidentLink(t.IncidentID), stopLinkFor(n.links, t)
 		}
-		if err := n.chat.SendSMEIncidentEscalatedAlert(ctx, room, smeIncidentCard(plan, link)); err != nil {
+		if err := n.chat.SendSMEIncidentEscalatedAlert(ctx, room, smeIncidentCard(plan, link, stop)); err != nil {
 			// The status only: a Chat error response can echo the card's content.
 			status := 0
 			var upstream *apierror.Error
@@ -461,17 +511,37 @@ func (e *Engine) releaseSMEPage(ctx context.Context, incidentID, team string) {
 }
 
 // closeSMEPages answers the incident's SME pages raised at or before an
-// assignment made at answeredAt: it closes those open now, stops their
-// ladders (their summaries go onto the incident), and records the time, so
-// one still on its way pages nobody.
-func (e *Engine) closeSMEPages(ctx context.Context, incidentID string, answeredAt time.Time) error {
+// assignment (or a manual stop) made at answeredAt: it closes those open now,
+// stops their ladders for reason (their summaries go onto the incident), and
+// records the time, so one still on its way pages nobody.
+func (e *Engine) closeSMEPages(ctx context.Context, incidentID string, answeredAt time.Time, reason cancelReason) error {
 	if e.cfg.Kind != LadderSRE || !e.cfg.SME.Enabled {
 		return nil
+	}
+	// Stop the ladders while their pages are still open: closing a page
+	// forgets its team, so a ladder whose stop failed after that would be
+	// found by no retry and ring on. A stop already done is a no-op.
+	open, err := e.store.SMEPagesThrough(ctx, incidentID, answeredAt)
+	if err != nil {
+		return fmt.Errorf("escalation: list SME pages for %s: %w", incidentID, err)
+	}
+	if err := e.stopSMELadders(ctx, incidentID, open, reason); err != nil {
+		return err
 	}
 	teams, err := e.store.CloseSMEPages(ctx, incidentID, answeredAt)
 	if err != nil {
 		return fmt.Errorf("escalation: close SME pages for %s: %w", incidentID, err)
 	}
+	// A page opened between the two reads is stopped here.
+	err = e.stopSMELadders(ctx, incidentID, teams, reason)
+	if len(teams) > 0 {
+		slog.InfoContext(ctx, "escalation: SME pages closed", "incidentId", incidentID, "closed", len(teams), "reason", loggedReason(reason))
+	}
+	return err
+}
+
+// stopSMELadders stops the incident's SME ladder of each team, if any.
+func (e *Engine) stopSMELadders(ctx context.Context, incidentID string, teams []string, reason cancelReason) error {
 	var errs []error
 	for _, team := range teams {
 		key := smeLadderKey(incidentID, team)
@@ -481,11 +551,8 @@ func (e *Engine) closeSMEPages(ctx context.Context, incidentID string, answeredA
 			continue
 		}
 		if found {
-			errs = append(errs, e.stopLadder(ctx, key, st, cancelAssigned))
+			errs = append(errs, e.stopLadder(ctx, key, st, reason))
 		}
-	}
-	if len(teams) > 0 {
-		slog.InfoContext(ctx, "escalation: engineer assigned; SME pages closed", "incidentId", incidentID, "closed", len(teams))
 	}
 	return errors.Join(errs...)
 }

@@ -101,6 +101,7 @@ function toMe(dto: MeDto): Me {
     timezone: dto.timeZone ?? undefined,
     roles: dto.roles,
     isReadOnly: dto.isReadOnly ?? false,
+    contactProjectIds: dto.contactProjectIds ?? [],
   };
 }
 

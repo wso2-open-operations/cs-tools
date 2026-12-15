@@ -27,32 +27,27 @@ lint:
 # separate statement, after that file's own statements succeed. Safe to
 # re-run: a file already recorded is skipped.
 #
-# File order is NOT a plain alphabetical glob. Three phases, in order:
+# File order is NOT a plain alphabetical glob. Two phases, in order:
 #   1. Every 4-digit NNNN_*.sql file (the convention), ascending numeric order.
 #   2. Every 6-digit 1NNNNN_*.sql file numbered 100000 or above - the dedicated
 #      RLS-migration track (CREATE POLICY/ALTER POLICY/ROW LEVEL SECURITY and
 #      the functions that support them), kept in its own number space
-#      specifically so it can never collide with, or be mistaken for, phase 1
-#      or phase 3. Runs after every schema migration, since an RLS migration
+#      specifically so it can never collide with, or be mistaken for, phase 1.
+#      Runs after every schema migration, since an RLS migration
 #      always protects a table some 4-digit migration already created - see
 #      each 1NNNNN file's own doc comment for why its specific dependencies are
 #      satisfied by that ordering alone, with no interleaving needed.
-#   3. The legacy 6-digit 0NNNNN_*.up.sql stragglers (numbered below 100000:
-#      000020-000105) that predate this whole scheme and still depend on
-#      tables the 4-digit files create (e.g. 000087 triggers on `outage`,
-#      created by 0083). *.down.sql files are rollbacks and never run here.
-# A plain `migrations/*.sql` glob sorts every 6-digit file *before* 0001
-# (leading zeros), which both fails outright on a from-scratch database and
-# stops a database that already has them applied by hand dead on the first
-# untracked one. This mirrors scripts/csm-compose/migrate-and-seed.sh's own
-# `apply_pending_migrations` ordering for phases 1 and 3 - see that script's
-# own comment for the full reasoning; phase 2 is this repo's own addition, not
-# mirrored there since the compose stack has no equivalent RLS/schema split.
+# A plain `migrations/*.sql` glob gives the same order today only because
+# every 4-digit number still starts with 0; from 1000 on it would sort RLS
+# files between schema files. This mirrors scripts/csm-compose/migrate-and-seed.sh's own
+# `apply_pending_migrations` ordering for phase 1; phase 2 is this repo's own
+# addition, not mirrored there since the compose stack has no equivalent
+# RLS/schema split.
 #
 # Review bundles: every file this run actually applies (not ones it skips as
 # already-recorded) is also appended to one of two dist/ files -
 # dist/rls_migrations_<ts>.sql for phase 2, dist/schema_migrations_<ts>.sql for
-# phases 1 and 3 - so a deploy has a standalone, reviewable artifact of
+# phase 1 - so a deploy has a standalone, reviewable artifact of
 # exactly what security-policy SQL shipped, separate from everything else.
 # Purely a by-product for a human (or a security reviewer) to read: nothing
 # re-applies these files, dist/ is gitignored, and a phase with nothing newly
@@ -72,8 +67,7 @@ migrate:
 	other_bundle="dist/schema_migrations_$${ts}.sql"; \
 	rls_count=0; other_count=0; \
 	files=$$( { ls migrations/[0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort; \
-	            ls migrations/1[0-9][0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort; \
-	            ls migrations/0[0-9][0-9][0-9][0-9][0-9]_*.up.sql 2>/dev/null | sort; } ); \
+	            ls migrations/1[0-9][0-9][0-9][0-9][0-9]_*.sql 2>/dev/null | sort; } ); \
 	for f in $$files; do \
 		name=$$(basename "$$f"); \
 		name_escaped=$$(printf '%s' "$$name" | sed "s/'/''/g"); \

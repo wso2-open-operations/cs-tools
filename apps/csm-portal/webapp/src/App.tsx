@@ -76,6 +76,7 @@ import DashboardWidgetPreviewPage from "@features/csm-dashboard/pages/DashboardW
 import CsmCasesPage from "@features/csm-cases/pages/CsmCasesPage";
 import CsmCaseCreatePage from "@features/csm-cases/pages/CsmCaseCreatePage";
 import OperationsPage from "@features/csm-operations/pages/OperationsPage";
+import StopCallAlertsPage from "@features/csm-operations/pages/StopCallAlertsPage";
 import CreateServiceRequestPage from "@features/csm-operations/pages/CreateServiceRequestPage";
 import CreateChangeRequestPage from "@features/csm-operations/pages/CreateChangeRequestPage";
 import CreateIncidentPage from "@features/csm-operations/pages/CreateIncidentPage";
@@ -104,6 +105,12 @@ import CsmBannersPage from "@features/csm-admin/banners/CsmBannersPage";
 import CsmSlaEngineRouteGuard from "@features/csm-admin/sla-engine/CsmSlaEngineRouteGuard";
 import ProductCatalogRouteGuard from "@features/csm-products/components/ProductCatalogRouteGuard";
 import CsmSlaEnginePage from "@features/csm-admin/sla-engine/CsmSlaEnginePage";
+import CsmAuditLogRouteGuard from "@features/csm-admin/audit-log/CsmAuditLogRouteGuard";
+import CsmAuditLogPage from "@features/csm-admin/audit-log/CsmAuditLogPage";
+import CsmInternalAccountsRouteGuard from "@features/csm-admin/internal-accounts/CsmInternalAccountsRouteGuard";
+import CsmInternalAccountsPage from "@features/csm-admin/internal-accounts/CsmInternalAccountsPage";
+import CsmInternalAccountDetailPage from "@features/csm-admin/internal-accounts/CsmInternalAccountDetailPage";
+import CsmInternalProjectDetailPage from "@features/csm-admin/internal-accounts/CsmInternalProjectDetailPage";
 import CsmCustomersLayout from "@features/csm-customers/pages/CsmCustomersLayout";
 import CsmAccountsPage from "@features/csm-accounts/pages/CsmAccountsPage";
 import CsmAccountDetailPage from "@features/csm-accounts/pages/CsmAccountDetailPage";
@@ -127,6 +134,7 @@ import HelpPage from "@features/help/pages/HelpPage";
 import CsmKBArticlesLayout from "@features/csm-kb-articles/pages/CsmKBArticlesLayout";
 import ProductsLayout from "@features/csm-products/pages/ProductsLayout";
 import ProductCatalogPage from "@features/csm-products/pages/ProductCatalogPage";
+import CatalogProductNamesPage from "@features/csm-products/pages/CatalogProductNamesPage";
 import ReleaseLinesPage from "@features/csm-products/pages/ReleaseLinesPage";
 import CsmKBArticlesAllPage from "@features/csm-kb-articles/pages/CsmKBArticlesAllPage";
 import CsmKBArticlesListPage from "@features/csm-kb-articles/pages/CsmKBArticlesListPage";
@@ -142,7 +150,7 @@ import CsmKBAdminPage from "@features/csm-kb-articles/pages/CsmKBAdminPage";
 // (canViewCustomerHealth) their own flags — see each flag's own doc comment.
 import SlaReportUpcomingPage from "@features/csm-reports/pages/SlaReportUpcomingPage";
 import TimelogsReportPage from "@features/csm-reports/pages/TimelogsReportPage";
-import UsageMetricsPage from "@features/csm-usage-metrics/pages/UsageMetricsPage";
+import UsageMetricsTabsPage from "@features/csm-usage-metrics/pages/UsageMetricsTabsPage";
 import CustomerHealthDashboardPage from "@features/csm-customer-health/pages/CustomerHealthDashboardPage";
 import CustomerHealthDetailPage from "@features/csm-customer-health/pages/CustomerHealthDetailPage";
 import CsReportPage from "@features/csm-reports/pages/CsReportPage";
@@ -419,6 +427,17 @@ export default function App(): JSX.Element {
                     <Route path="sla-engine" element={<CsmSlaEngineRouteGuard />}>
                       <Route index element={<CsmSlaEnginePage />} />
                     </Route>
+                    <Route path="audit-log" element={<CsmAuditLogRouteGuard />}>
+                      <Route index element={<CsmAuditLogPage />} />
+                    </Route>
+                    <Route path="internal-accounts" element={<CsmInternalAccountsRouteGuard />}>
+                      <Route index element={<CsmInternalAccountsPage />} />
+                      <Route path=":accountId" element={<CsmInternalAccountDetailPage />} />
+                      <Route
+                        path=":accountId/projects/:projectId"
+                        element={<CsmInternalProjectDetailPage />}
+                      />
+                    </Route>
                     {/* Product catalogue: the data behind the public Support
                         Matrix and Release Matrix. Catalogue managers only. */}
                     <Route path="product-catalog" element={<ProductCatalogRouteGuard />}>
@@ -427,6 +446,8 @@ export default function App(): JSX.Element {
                             Products and keep Release lines through feature overrides. */}
                         <Route index element={<SectionIndexRedirect sectionId="admin.product-catalog" />} />
                         <Route path="products" element={<ProductCatalogPage />} />
+                        <Route path="services" element={<CatalogProductNamesPage productClass="service" />} />
+                        <Route path="apps" element={<CatalogProductNamesPage productClass="internal_app" />} />
                         <Route path="release-lines" element={<ReleaseLinesPage />} />
                       </Route>
                     </Route>
@@ -577,6 +598,9 @@ export default function App(): JSX.Element {
                       }
                     />
                     <Route path=":tab" element={<OperationsPage />} />
+                    {/* Reached from the "Stop calls" links in Google Chat
+                        cards; deliberately in no menu. */}
+                    <Route path="call-alerts/stop" element={<StopCallAlertsPage />} />
                     <Route
                       path="service-requests/new"
                       element={
@@ -741,7 +765,7 @@ export default function App(): JSX.Element {
                       cs_engineer/admin as well as viewer
                       (canViewCustomerHealth) — see each flag's own doc
                       comment. */}
-                  <Route path="usage-metrics" element={<UsageMetricsPage />} />
+                  <Route path="usage-metrics" element={<UsageMetricsTabsPage />} />
 
                   <Route
                     path="customer-health"

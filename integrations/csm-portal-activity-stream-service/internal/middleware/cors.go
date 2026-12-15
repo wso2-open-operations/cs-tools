@@ -58,7 +58,7 @@ const corsAllowedMethods = "GET, OPTIONS"
 // default — an empty list allows *no* cross-origin browser request through
 // (Access-Control-Allow-Origin is never set, so the browser blocks it),
 // rather than reflecting any Origin back. Deliberately stricter than
-// apps/customer-portal/backend-v2's identically-named middleware, which
+// apps/customer-portal/backend's identically-named middleware, which
 // does default open, safe there only for the same reason it'd be safe
 // here too: this service authenticates via a caller-supplied
 // x-jwt-assertion header, never cookies, so there is no session credential

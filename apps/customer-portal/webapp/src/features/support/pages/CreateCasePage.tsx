@@ -88,6 +88,7 @@ import { SecurityTabId } from "@features/security/types/security";
 import {
   filterDeploymentsForCaseCreation,
   getProjectSeverityPolicy,
+  isInternalAppSupportProject,
   shouldRestrictToPrimaryProductionDeployments,
 } from "@utils/permission";
 import {
@@ -1093,7 +1094,11 @@ export default function CreateCasePage(): JSX.Element {
 
     const productId = resolveProductId(product, allDeploymentProducts);
     if (!productId) {
-      showError("Please select a product version.");
+      showError(
+        isInternalAppSupportProject(projectDetails?.type?.label)
+          ? "Please select an app."
+          : "Please select a product version.",
+      );
       return;
     }
 

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -95,11 +96,17 @@ func (f *fakeUserRepoForEscalationService) GetUserProjectAccess(context.Context,
 func (f *fakeUserRepoForEscalationService) GetUserGroups(context.Context, string) ([]domain.UserGroupRef, error) {
 	panic("fakeUserRepoForEscalationService.GetUserGroups: not expected to be called by these tests")
 }
+func (f *fakeUserRepoForEscalationService) OwnsAccount(context.Context, string) (bool, error) {
+	panic("fakeUserRepoForEscalationService.OwnsAccount: not expected to be called by these tests")
+}
 func (f *fakeUserRepoForEscalationService) CreateUser(context.Context, domain.CreateUserRequest, string) (domain.User, error) {
 	panic("fakeUserRepoForEscalationService.CreateUser: not expected to be called by these tests")
 }
 func (f *fakeUserRepoForEscalationService) UpdateUserProfile(context.Context, string, *string, *string) (domain.UserProfileUpdate, error) {
 	panic("fakeUserRepoForEscalationService.UpdateUserProfile: not expected to be called by these tests")
+}
+func (f *fakeUserRepoForEscalationService) SetUserActive(context.Context, string, bool, string) (time.Time, error) {
+	panic("fakeUserRepoForEscalationService.SetUserActive: not expected to be called by these tests")
 }
 func (f *fakeUserRepoForEscalationService) MakeUserInternal(context.Context, string, string) (domain.UserType, error) {
 	panic("fakeUserRepoForEscalationService.MakeUserInternal: not expected to be called by these tests")

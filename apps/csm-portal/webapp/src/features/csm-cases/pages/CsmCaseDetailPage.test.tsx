@@ -16,7 +16,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEffect, type JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
 import {
   MemoryRouter,
   Route,
@@ -51,6 +51,39 @@ vi.mock("@api/backend/client", () => ({
       super(message);
       this.status = status;
     }
+  },
+}));
+
+// Who may see the Call alerts tab: the same answer as "may stop this kind of
+// record's calls" (askedFor records the kind asked about). The tab itself has
+// its own tests (CallAlertsTab.test.tsx); here it is a probe.
+const { callAlertPermission, askedFor, probeMounts } = vi.hoisted(() => ({
+  probeMounts: { n: 0 },
+  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false, refetch: vi.fn() },
+  askedFor: [] as (string | undefined)[],
+}));
+vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertStops")>()),
+  useCallAlertStopPermission: (targetType?: string) => {
+    askedFor.push(targetType);
+    return callAlertPermission;
+  },
+}));
+// Every chains read goes through this hook, so a spy on it shows whether any
+// chains request was made for the case.
+const { chainsHookCalls } = vi.hoisted(() => ({ chainsHookCalls: vi.fn() }));
+vi.mock("@features/csm-operations/api/useCallAlertChains", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertChains")>()),
+  useCallAlertChains: (...args: unknown[]) => {
+    chainsHookCalls(...args);
+    return { data: undefined, isLoading: false, isError: false, error: null };
+  },
+}));
+vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
+  default: function Probe({ targetType, targetId }: { targetType: string; targetId: string }) {
+    // The mount number shows when the tab was remounted (its open dialog would close with it).
+    const [mount] = useState(() => ++probeMounts.n);
+    return <div data-testid="call-alerts-tab-probe" data-mount={mount}>{`${targetType}:${targetId}`}</div>;
   },
 }));
 
@@ -483,6 +516,9 @@ vi.mock("@features/csm-cases/components/CaseActionBar", () => ({
       >
         stub propose solution
       </button>
+      <button type="button" onClick={() => onAction("close", "closed")}>
+        stub close
+      </button>
     </>
   ),
   canAcknowledge: () => false,
@@ -490,8 +526,22 @@ vi.mock("@features/csm-cases/components/CaseActionBar", () => ({
 vi.mock("@features/csm-cases/components/AssignEngineerDialog", () => ({
   default: () => null,
 }));
+// Probe: the dialog's own fields and the log-retrieval checkbox are covered
+// in ResolutionDialog.test.tsx. Here it only reports what the page passed.
 vi.mock("@features/csm-cases/components/ResolutionDialog", () => ({
-  default: () => null,
+  default: ({
+    kind,
+    logRetrievalWarning,
+  }: {
+    kind: string;
+    logRetrievalWarning?: { purgeGraceHours: number };
+  }) => (
+    <div
+      data-testid="resolution-dialog"
+      data-kind={kind}
+      data-log-retrieval-warning={JSON.stringify(logRetrievalWarning ?? null)}
+    />
+  ),
 }));
 vi.mock("@features/csm-cases/components/ChangeSeverityDialog", () => ({
   default: () => null,
@@ -1061,6 +1111,100 @@ describe("CsmCaseDetailPage — tab lives in the URL", () => {
       }));
     },
   );
+});
+
+describe("CsmCaseDetailPage — Call alerts tab", () => {
+  afterEach(() => {
+    callAlertPermission.data = false;
+    callAlertPermission.isSuccess = true;
+    callAlertPermission.isError = false;
+    callAlertPermission.refetch.mockReset();
+    chainsHookCalls.mockReset();
+    askedFor.length = 0;
+  });
+
+  it("asks only about a case's (CRE) calls, and the header has no Stop call alerts button", () => {
+    callAlertPermission.data = true;
+    renderPageAt("/cases/case-1");
+    expect(askedFor.length).toBeGreaterThan(0);
+    expect(new Set(askedFor)).toEqual(new Set(["case"]));
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
+  });
+
+  it("is shown to someone who may stop calls, and opens from ?tab=call-alerts", () => {
+    callAlertPermission.data = true;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("case:case-1");
+  });
+
+  it("is hidden from everyone else, and a ?tab=call-alerts link falls back to Activities", async () => {
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
+  });
+
+  it("keeps a ?tab=call-alerts link while the answer loads, selecting nothing yet", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { selected: true })).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+  });
+
+  it("when the permission check errors: shows the tab with a retryable error, keeps the ?tab link, fetches no chains", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    callAlertPermission.isError = true;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("We couldn't check whether you may see call alerts.")).toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    expect(chainsHookCalls).not.toHaveBeenCalled();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(callAlertPermission.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("remounts the Call alerts tab when the page moves to another case", async () => {
+    callAlertPermission.data = true;
+    renderPageAtCaseId("/cases/case-1?tab=call-alerts");
+    const first = screen.getByTestId("call-alerts-tab-probe");
+    expect(first).toHaveTextContent("case:case-1");
+    const mount = first.getAttribute("data-mount");
+    act(() => navigateMock("/cases/case-2?tab=call-alerts"));
+    await waitFor(() => expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("case:case-2"));
+    expect(screen.getByTestId("call-alerts-tab-probe").getAttribute("data-mount")).not.toBe(mount);
+  });
+
+  it("is not offered on an announcement", () => {
+    callAlertPermission.data = true;
+    const detail = (id: string | undefined) => ({
+      data: id ? { ...buildCase(id), caseType: "announcement" } : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      dataUpdatedAt: 0,
+    });
+    useGetCsmCaseDetailMock.mockImplementation(detail);
+    try {
+      renderPageAt("/announcements/case-1?tab=call-alerts", "/announcements/:caseId");
+      expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    } finally {
+      useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+        ...detail(id),
+        data: id ? buildCase(id) : undefined,
+      }));
+    }
+  });
 });
 
 describe("CsmCaseDetailPage — canonical-route redirect carries ?tab= and #hash forward", () => {
@@ -2316,6 +2460,109 @@ describe("CsmCaseDetailPage — change case type: a refused transfer", () => {
 
     expect(showErrorMock).toHaveBeenCalledTimes(1);
     expect(showErrorMock).toHaveBeenCalledWith("Could not change the case type.", expect.anything());
+  });
+});
+
+describe("CsmCaseDetailPage — closing a log request asks to confirm the logs were downloaded", () => {
+  let originalConfig: typeof window.config;
+
+  function mockCase(overrides: Partial<CsmCaseDetail>): void {
+    useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+      data: id ? { ...buildCase(id), ...overrides } : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      dataUpdatedAt: 0,
+    }));
+  }
+
+  function openCloseDialog(): HTMLElement {
+    renderPageAt(
+      "/operations/service-requests/case-1",
+      "/operations/service-requests/:caseId",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /stub close/i }));
+    return screen.getByTestId("resolution-dialog");
+  }
+
+  beforeEach(() => {
+    originalConfig = window.config;
+    window.config = {
+      ...(originalConfig ?? {}),
+      CSM_PORTAL_LOG_REQUEST_PURGE_GRACE_HOURS: 72,
+    } as typeof window.config;
+  });
+
+  afterEach(() => {
+    window.config = originalConfig;
+    useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+      data: id ? buildCase(id) : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      dataUpdatedAt: 0,
+    }));
+  });
+
+  const logRequestTags = [
+    { id: "t1", label: "urgent" },
+    { id: "t2", label: "component-log-request" },
+  ];
+
+  it("passes the warning with the configured grace period for a tagged service request", () => {
+    mockCase({ caseType: "service_request", tags: logRequestTags });
+
+    const dialog = openCloseDialog();
+
+    expect(dialog).toHaveAttribute("data-kind", "close");
+    expect(dialog).toHaveAttribute(
+      "data-log-retrieval-warning",
+      JSON.stringify({ purgeGraceHours: 72 }),
+    );
+  });
+
+  it("quotes 48 hours when the grace period is not configured", () => {
+    window.config.CSM_PORTAL_LOG_REQUEST_PURGE_GRACE_HOURS = undefined;
+    mockCase({ caseType: "service_request", tags: logRequestTags });
+
+    expect(openCloseDialog()).toHaveAttribute(
+      "data-log-retrieval-warning",
+      JSON.stringify({ purgeGraceHours: 48 }),
+    );
+  });
+
+  it("passes no warning for a service request without the tag", () => {
+    mockCase({ caseType: "service_request", tags: [{ id: "t1", label: "urgent" }] });
+
+    expect(openCloseDialog()).toHaveAttribute("data-log-retrieval-warning", "null");
+  });
+
+  it("passes the warning for a plain case carrying the tag, whose logs are deleted too", () => {
+    mockCase({ tags: logRequestTags });
+
+    renderPageAt("/cases/case-1");
+    fireEvent.click(screen.getByRole("button", { name: /stub close/i }));
+
+    expect(screen.getByTestId("resolution-dialog")).toHaveAttribute(
+      "data-log-retrieval-warning",
+      JSON.stringify({ purgeGraceHours: 72 }),
+    );
+  });
+
+  it("passes no warning for a plain case without the tag", () => {
+    mockCase({ tags: [{ id: "t1", label: "urgent" }] });
+
+    renderPageAt("/cases/case-1");
+    fireEvent.click(screen.getByRole("button", { name: /stub close/i }));
+
+    expect(screen.getByTestId("resolution-dialog")).toHaveAttribute(
+      "data-log-retrieval-warning",
+      "null",
+    );
   });
 });
 

@@ -252,6 +252,32 @@ func TestCaseService_CreateCaseComment_InternalCallerCommentDoesNotMove(t *testi
 	}
 }
 
+// TestCaseService_CreateCaseComment_StaffContactReplyOnlyMovesOnTheirProject: WSO2
+// staff on the customer portal reply as the customer on a project they are a
+// contact of, and keep the staff rules (no move) on any other project.
+func TestCaseService_CreateCaseComment_StaffContactReplyOnlyMovesOnTheirProject(t *testing.T) {
+	for name, tc := range map[string]struct {
+		contactOf []string
+		wantMove  bool
+	}{
+		"contact of the case's project":  {[]string{"proj-1"}, true},
+		"contact of a different project": {[]string{"proj-2"}, false},
+		"contact of no project at all":   {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCustomerReplyFixture("case", domain.CaseStateAwaitingInfo)
+			access := stubAccess{scope: AccessScope{Unrestricted: true, HasInternalAccess: true, ViaCustomerPortal: true, ContactProjectIDs: tc.contactOf}}
+			svc := NewCaseService(f.repo, f.userRepo, &mockEventPublisher{}, access, nil)
+			if _, err := svc.CreateCaseComment(contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com")), customerReplyRequest(domain.CommentTypeComment)); err != nil {
+				t.Fatalf("create comment: %v", err)
+			}
+			if got := len(f.movesTo()) > 0; got != tc.wantMove {
+				t.Errorf("moved = %v (%v), want %v", got, f.movesTo(), tc.wantMove)
+			}
+		})
+	}
+}
+
 // TestCaseService_CreateCaseComment_CustomerReplyMoveFailureIsLoggedAndTheCommentSucceeds:
 // the comment is committed before the rule runs, so a failed state read or
 // a failed move is logged at ERROR with the case id and the comment is still

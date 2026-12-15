@@ -775,7 +775,7 @@ func TestUpdateProject(t *testing.T) {
 			{"project_state_manager may set a differently-cased closureState", []string{"test-project-state-manager"}, `{"CLOSURESTATE":"OPEN"}`, http.StatusOK},
 			{"project_state_manager alone is denied hasAgent", []string{"test-project-state-manager"}, `{"hasAgent":true}`, http.StatusForbidden},
 			{"project_state_manager alone is denied closureState mixed with hasAgent", []string{"test-project-state-manager"}, `{"closureState":"OPEN","hasAgent":true}`, http.StatusForbidden},
-			{"project_state_manager alone is denied suspensionProcessOverridden", []string{"test-project-state-manager"}, `{"suspensionProcessOverridden":true}`, http.StatusForbidden},
+			{"project_state_manager alone may set suspensionProcessOverridden", []string{"test-project-state-manager"}, `{"suspensionProcessOverridden":true}`, http.StatusOK},
 			{"project_state_manager alone is denied onboardingStatus", []string{"test-project-state-manager"}, `{"onboardingStatus":"Completed"}`, http.StatusForbidden},
 			{"cs_engineer alone is still denied closureState", []string{"test-cs-engineer"}, `{"closureState":"SUSPENDED"}`, http.StatusForbidden},
 			{"cs_engineer plus project_state_manager may mix closureState with hasAgent", []string{"test-cs-engineer", "test-project-state-manager"}, `{"closureState":"OPEN","hasAgent":true}`, http.StatusOK},
@@ -841,20 +841,17 @@ func withProjectCaller(r *http.Request, roles ...string) *http.Request {
 // encoding/json matches keys with Unicode simple folding, so the key checks
 // must too: a long-s spelling still names the protected field to the decoder.
 func TestProjectUpdateKeyChecksFoldLikeDecoder(t *testing.T) {
-	if !hasProjectUpdateKey(projectUpdateKeys([]byte(`{"closureſtate":"CLOSED"}`)), projectClosureStateKey) {
+	if !projectUpdateTargetsClosure([]byte(`{"closureſtate":"CLOSED"}`)) {
 		t.Error("long-s spelling of closureState must be detected")
 	}
-	if got := projectUpdateAdminOnlyField([]byte(`{"closureState":"SUSPENDED"}`)); got != "" {
-		t.Errorf("closureState has its own permission, not the admin-only list, got %q", got)
-	}
-	if projectUpdateAdminOnlyField([]byte(`{"SUSPENSIONPROCESSOVERRIDDEN":null}`)) == "" {
+	if !projectUpdateTargetsClosure([]byte(`{"SUSPENSIONPROCESSOVERRIDDEN":null}`)) {
 		t.Error("upper-case spelling of suspensionProcessOverridden must be detected")
 	}
-	if projectUpdateAdminOnlyField([]byte(`{"suspenſionProceſſOverridden":true}`)) == "" {
+	if !projectUpdateTargetsClosure([]byte(`{"suspenſionProceſſOverridden":true}`)) {
 		t.Error("long-s spelling of suspensionProcessOverridden must be detected")
 	}
-	if got := projectUpdateAdminOnlyField([]byte(`{"hasAgent":true,"suspensionProcessState":{}}`)); got != "" {
-		t.Errorf("unrelated keys must not be admin-only, got %q", got)
+	if projectUpdateTargetsClosure([]byte(`{"hasAgent":true,"suspensionProcessState":{}}`)) {
+		t.Error("unrelated keys must not target the closure fields")
 	}
 	onb, other := projectUpdateTargets([]byte(`{"onboardingſtatus":"In-Progress"}`))
 	if !onb || other {
@@ -882,10 +879,11 @@ func TestProjectUpdateKeyChecksFoldLikeDecoder(t *testing.T) {
 	}
 }
 
-// suspensionProcessOverridden is admin-only exactly like closureState: any body
-// that names the key (even null, any spelling the decoder folds to it) needs
-// PermAdmin, and a refusal is decided before anything reaches entity-service.
-func TestUpdateProject_SuspensionProcessOverriddenRequiresAdmin(t *testing.T) {
+// suspensionProcessOverridden needs PermManageProjectClosureState (project_state_manager
+// or admin) exactly like closureState: any body that names the key (even null, any
+// spelling the decoder folds to it) needs it, and a refusal is decided before
+// anything reaches entity-service.
+func TestUpdateProject_SuspensionProcessOverriddenRequiresClosurePermission(t *testing.T) {
 	const projectID = "11111111-1111-1111-1111-111111111111"
 	const upstream = `{"message":"Project updated.","project":{"id":"` + projectID + `","updatedBy":"u","updatedOn":"2026-01-01T00:00:00Z","suspensionProcessOverridden":true}}`
 
@@ -926,7 +924,7 @@ func TestUpdateProject_SuspensionProcessOverriddenRequiresAdmin(t *testing.T) {
 		{"mixed with closureState", `{"closureState":"SUSPENDED","suspensionProcessOverridden":true}`},
 	}
 	for _, c := range refused {
-		t.Run("non-admin refused before forwarding: "+c.name, func(t *testing.T) {
+		t.Run("cs_engineer refused before forwarding: "+c.name, func(t *testing.T) {
 			code, called, _, _ := do("test-cs-engineer", c.body)
 			if code != http.StatusForbidden {
 				t.Fatalf("code = %d, want 403", code)
@@ -936,6 +934,21 @@ func TestUpdateProject_SuspensionProcessOverriddenRequiresAdmin(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("project_state_manager may set the flag", func(t *testing.T) {
+		const body = `{"suspensionProcessOverridden":false}`
+		code, called, got, _ := do("test-project-state-manager", body)
+		if code != http.StatusOK || !called || string(got) != body {
+			t.Fatalf("code=%d called=%v forwarded=%q", code, called, got)
+		}
+	})
+
+	t.Run("project_state_manager is refused the flag mixed with another field", func(t *testing.T) {
+		code, called, _, _ := do("test-project-state-manager", `{"hasAgent":true,"suspensionProcessOverridden":true}`)
+		if code != http.StatusForbidden || called {
+			t.Fatalf("code=%d called=%v, want 403 and not forwarded", code, called)
+		}
+	})
 
 	t.Run("admin mixed closureState and flag body forwarded verbatim", func(t *testing.T) {
 		const body = `{"closureState":"SUSPENDED","suspensionProcessOverridden":true}`

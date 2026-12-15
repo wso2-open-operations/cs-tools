@@ -20,25 +20,32 @@ import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import { useLogger } from "@hooks/useLogger";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { PRODUCT_CLASS } from "@features/project-details/constants/productConstants";
+import { normalizeProductSearchQuery } from "@features/project-details/utils/productSearch";
 import type { ProductsResponse } from "@features/project-details/types/products";
 
 /**
- * Fetches products list (GET /products).
+ * Fetches the products list (POST /products/search).
  *
- * @param {object} params - offset and limit.
+ * The server filters to customer-visible products before paginating, so
+ * every page is full until the last and totalRecords is the filtered total.
+ *
+ * @param {object} params - offset, limit and an optional name search term. The
+ * term is trimmed and matched server-side; an empty term lists everything.
  * @returns {UseQueryResult<ProductsResponse, Error>} The query result.
  */
 export function useGetProducts(params?: {
   offset?: number;
   limit?: number;
+  searchQuery?: string;
 }): UseQueryResult<ProductsResponse, Error> {
   const { offset = 0, limit = 10 } = params ?? {};
+  const searchQuery = normalizeProductSearchQuery(params?.searchQuery);
   const logger = useLogger();
   const { isSignedIn, isLoading: isAuthLoading } = useAsgardeo();
   const authFetch = useAuthApiClient();
 
   return useQuery<ProductsResponse, Error>({
-    queryKey: [ApiQueryKeys.PRODUCTS, offset, limit],
+    queryKey: [ApiQueryKeys.PRODUCTS, offset, limit, searchQuery],
     queryFn: async (): Promise<ProductsResponse> => {
       logger.debug(`Fetching products offset=${offset} limit=${limit}`);
 
@@ -48,13 +55,14 @@ export function useGetProducts(params?: {
           throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
         }
 
-        const searchParams = new URLSearchParams();
-        searchParams.set("class", PRODUCT_CLASS.PRODUCT_MODEL);
-        searchParams.set("offset", String(offset));
-        searchParams.set("limit", String(limit));
-        const requestUrl = `${baseUrl}/products?${searchParams.toString()}`;
+        const requestUrl = `${baseUrl}/products/search`;
         const response = await authFetch(requestUrl, {
-          method: "GET",
+          method: "POST",
+          body: JSON.stringify({
+            pagination: { offset, limit },
+            class: PRODUCT_CLASS.PRODUCT_MODEL,
+            ...(searchQuery ? { searchQuery } : {}),
+          }),
         });
 
         logger.debug(`[useGetProducts] Response status: ${response.status}`);

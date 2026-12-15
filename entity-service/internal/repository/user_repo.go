@@ -25,12 +25,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -60,6 +62,9 @@ type UserRepository interface {
 	// GetUserGroups returns every team userID belongs to via team_member
 	// (migration 0033), empty if none.
 	GetUserGroups(ctx context.Context, userID string) ([]domain.UserGroupRef, error)
+	// OwnsAccount reports whether the user is named in any owner column of an
+	// account that is not deleted (see accountOwnerMatch).
+	OwnsAccount(ctx context.Context, userID string) (bool, error)
 	// CreateUser inserts a new "user" row (user_name = lower(email), matching
 	// the Salesforce membership ingest's own convention) and, if req.Roles is
 	// non-empty, grants each role via user_role in the same transaction.
@@ -83,6 +88,11 @@ type UserRepository interface {
 	// enforces the @wso2.com restriction -- this method does not look at
 	// email at all.
 	MakeUserInternal(ctx context.Context, userID, actor string) (domain.UserType, error)
+	// SetUserActive sets "user".is_active for userID, stamping updated_by with
+	// actor, and returns the user's updated_on. Returns a NotFoundError if
+	// userID does not exist. Writing the value the row already has is not an
+	// error.
+	SetUserActive(ctx context.Context, userID string, active bool, actor string) (time.Time, error)
 }
 
 type userRepo struct {
@@ -148,6 +158,13 @@ var userTypeFromEnum = map[string]domain.UserType{
 	"SYSTEM":   domain.UserTypeSystem,
 	"INTERNAL": domain.UserTypeInternal,
 	"EXTERNAL": domain.UserTypeCustomer,
+}
+
+// userTypeToEnum is userTypeFromEnum reversed, for the userTypes search filter.
+var userTypeToEnum = map[domain.UserType]string{
+	domain.UserTypeSystem:   "SYSTEM",
+	domain.UserTypeInternal: "INTERNAL",
+	domain.UserTypeCustomer: "EXTERNAL",
 }
 
 func scanUser(row interface{ Scan(...any) error }) (domain.User, error) {
@@ -232,12 +249,28 @@ func (r *userRepo) SearchUsers(ctx context.Context, req domain.SearchUsersReques
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(req.Filters.SearchQuery)
 		pattern := "%" + escaped + "%"
 		// Both branches reference the same positional parameter — PostgreSQL allows $N to appear multiple times.
-		where += fmt.Sprintf(
-			" AND (u.user_name ILIKE $%d ESCAPE '\\' OR u.email ILIKE $%d ESCAPE '\\')",
-			argIdx, argIdx,
-		)
+		clause := fmt.Sprintf("u.user_name ILIKE $%d ESCAPE '\\' OR u.email ILIKE $%d ESCAPE '\\'", argIdx, argIdx)
 		filterArgs = append(filterArgs, pattern)
 		argIdx++
+
+		// A pasted user id (the UUID form) finds that user too. The text is only
+		// bound as a uuid when it is one, so any other query cannot fail the cast.
+		if validate.IsUUID(req.Filters.SearchQuery) {
+			clause += fmt.Sprintf(" OR u.id = $%d::uuid", argIdx)
+			filterArgs = append(filterArgs, req.Filters.SearchQuery)
+			argIdx++
+		}
+
+		if len(req.Filters.SearchQueryEmails) > 0 {
+			emails := make([]string, len(req.Filters.SearchQueryEmails))
+			for i, e := range req.Filters.SearchQueryEmails {
+				emails[i] = strings.ToLower(e)
+			}
+			clause += fmt.Sprintf(" OR lower(u.email) = ANY($%d::text[])", argIdx)
+			filterArgs = append(filterArgs, emails)
+			argIdx++
+		}
+		where += " AND (" + clause + ")"
 	}
 
 	if len(req.Filters.UserNames) > 0 {
@@ -319,6 +352,16 @@ func (r *userRepo) SearchUsers(ctx context.Context, req domain.SearchUsersReques
 			lowered[i] = strings.ToLower(n)
 		}
 		filterArgs = append(filterArgs, lowered)
+		argIdx++
+	}
+
+	if len(req.Filters.UserTypes) > 0 {
+		labels := make([]string, len(req.Filters.UserTypes))
+		for i, t := range req.Filters.UserTypes {
+			labels[i] = userTypeToEnum[t]
+		}
+		where += fmt.Sprintf(" AND u.user_type::TEXT = ANY($%d::text[])", argIdx)
+		filterArgs = append(filterArgs, labels)
 		argIdx++
 	}
 
@@ -503,13 +546,14 @@ func (r *userRepo) GetUserDetail(ctx context.Context, id string) (domain.UserDet
 	var (
 		d                      domain.UserDetail
 		email, userType, phone *string
+		sfID                   *string
 		isActive               *bool
 		name, firstName, lName *string
 	)
 	err := r.db.QueryRow(ctx, `
-		SELECT id::TEXT, user_name, name, first_name, last_name, email, is_active, user_type::TEXT, created_on, updated_on, phone
+		SELECT id::TEXT, user_name, name, first_name, last_name, email, is_active, user_type::TEXT, created_on, updated_on, phone, sf_id
 		FROM "user" WHERE id = $1::uuid`, id).Scan(
-		&d.ID, &d.UserName, &name, &firstName, &lName, &email, &isActive, &userType, &d.CreatedOn, &d.UpdatedOn, &phone)
+		&d.ID, &d.UserName, &name, &firstName, &lName, &email, &isActive, &userType, &d.CreatedOn, &d.UpdatedOn, &phone, &sfID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.UserDetail{}, &apierror.NotFoundError{Msg: "no user found with id: " + id}
 	}
@@ -524,6 +568,9 @@ func (r *userRepo) GetUserDetail(ctx context.Context, id string) (domain.UserDet
 	}
 	if phone != nil && strings.TrimSpace(*phone) != "" {
 		d.Phone = phone
+	}
+	if sfID != nil && strings.TrimSpace(*sfID) != "" {
+		d.SfID = sfID
 	}
 	return d, nil
 }
@@ -659,6 +706,22 @@ func (r *userRepo) UpdateUserProfile(ctx context.Context, userID string, timezon
 	return out, nil
 }
 
+// SetUserActive implements UserRepository.
+func (r *userRepo) SetUserActive(ctx context.Context, userID string, active bool, actor string) (time.Time, error) {
+	var updatedOn time.Time
+	err := r.db.QueryRow(ctx,
+		`UPDATE "user" SET is_active = $1, updated_on = NOW(), updated_by = $2 WHERE id = $3 RETURNING updated_on`,
+		active, actor, userID,
+	).Scan(&updatedOn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, &apierror.NotFoundError{Msg: "no user found with id: " + userID}
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("set user active: %w", err)
+	}
+	return updatedOn, nil
+}
+
 // externalSideRoles are the role names migration 0011's recompute_user_type
 // trigger maps to EXTERNAL user_type. MakeUserInternal revokes every one of
 // these the user holds, the same managed-pair reasoning syncGlobalRoles
@@ -756,6 +819,19 @@ func grantRoles(ctx context.Context, tx pgx.Tx, userID string, names []domain.Us
 	}
 	sort.Strings(granted)
 	return granted, nil
+}
+
+// OwnsAccount implements UserRepository.
+func (r *userRepo) OwnsAccount(ctx context.Context, userID string) (bool, error) {
+	var owns bool
+	err := r.db.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM "user" u JOIN account a ON `+accountOwnerMatch+`
+		   WHERE u.id = $1 AND a.deleted_on IS NULL)`, userID).Scan(&owns)
+	if err != nil {
+		return false, fmt.Errorf("query account ownership: %w", err)
+	}
+	return owns, nil
 }
 
 // GetUserGroups implements UserRepository.

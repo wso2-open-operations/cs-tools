@@ -24,6 +24,8 @@ export interface MeDto {
   roles: string[];
   /** True for staff outside the write groups: they cannot submit feedback or other writes. */
   isReadOnly?: boolean;
+  /** Set for staff: the projects they are a registered contact of. */
+  contactProjectIds?: string[];
 }
 
 export type UsersDto = UserDto[];

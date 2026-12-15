@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isoDaysAgo } from "./period";
+import { RANGE_OPTIONS, isoDaysAgo } from "./period";
+
+describe("RANGE_OPTIONS", () => {
+  // The shared vocabulary of every analytics surface, so a period dropped here
+  // disappears from the dashboard, outreach and funnel at once.
+  it("offers one day through thirty, shortest first", () => {
+    expect(RANGE_OPTIONS.map((o) => o.days)).toEqual([1, 7, 14, 30]);
+  });
+});
 
 describe("isoDaysAgo", () => {
   beforeEach(() => {

@@ -46,3 +46,8 @@ func (c *CustomerEntityClient) ImportRota(ctx context.Context, code string, dryR
 	q.Set("dryRun", strconv.FormatBool(dryRun))
 	return c.do(ctx, http.MethodPost, "/team-schedule/rotas/"+url.PathEscape(code)+"/import?"+q.Encode(), body)
 }
+
+// SetRotaSpecialRotation calls PUT /team-schedule/rotas/{code}/special-rotation on the entity service.
+func (c *CustomerEntityClient) SetRotaSpecialRotation(ctx context.Context, code string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/team-schedule/rotas/"+url.PathEscape(code)+"/special-rotation", body)
+}

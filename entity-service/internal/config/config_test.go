@@ -946,6 +946,39 @@ func TestConfig_Validate_GithubRepoTokens(t *testing.T) {
 	}
 }
 
+// TestConfig_Validate_LogCollectionRepo: LOG_COLLECTION_REPO must be
+// owner/repository and have its own token in GITHUB_REPO_TOKENS; the shared
+// GITHUB_TOKEN does not count.
+func TestConfig_Validate_LogCollectionRepo(t *testing.T) {
+	for _, tc := range []struct{ repo, repoTokens string }{
+		{"", ""},
+		{"wso2-cs/saas-sre-automations", `{"wso2-cs/saas-sre-automations":"pat"}`},
+		{"WSO2-CS/saas-sre-automations", `{"wso2-cs":"pat"}`},
+	} {
+		c := baseValidConfig()
+		c.LogCollectionRepo, c.GithubRepoTokens = tc.repo, tc.repoTokens
+		if err := c.Validate(); err != nil {
+			t.Errorf("%q: unexpected error %v", tc.repo, err)
+		}
+	}
+	for _, tc := range []struct{ repo, repoTokens string }{
+		{"saas-sre-automations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/", `{"wso2-cs":"pat"}`},
+		{"/saas-sre-automations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/saas/sre", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/ saas-sre-automations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/saas-sre\nautomations", `{"wso2-cs":"pat"}`},
+		{"wso2-cs/saas-sre-automations", `{"wso2-enterprise/choreo":"pat"}`},
+		{"wso2-cs/saas-sre-automations", ""},
+	} {
+		c := baseValidConfig()
+		c.LogCollectionRepo, c.GithubRepoTokens, c.GithubToken = tc.repo, tc.repoTokens, "shared"
+		if err := c.Validate(); err == nil {
+			t.Errorf("%q with %q: want a startup error", tc.repo, tc.repoTokens)
+		}
+	}
+}
+
 // TestConfig_Validate_QueryHourInternalEmailDomain covers the one thing a
 // reader of this setting is likely to get wrong. The service matches it with
 // strings.HasSuffix, so "wso2.com" without the leading "@" also accepts

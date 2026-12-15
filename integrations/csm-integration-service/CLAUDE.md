@@ -20,6 +20,13 @@ validation here without confirming that assumption no longer holds.
 caller. "No app-level auth" means this service performs no authentication check of
 its own; it does not mean 401/403 can't happen.
 
+**Caller audit log.** The `Logger` middleware adds `caller_client_id` to every
+"request completed" record, taken from the gateway-forwarded `x-jwt-assertion` header
+(`client_id` claim, falling back to `azp`; `unknown` when absent or undecodable). It is
+decoded without signature/issuer/expiry validation and is informational only, for audit:
+it never gates or alters a request, and neither the token nor any other claim is logged.
+This is consistent with the no-inbound-validation stance above, not an exception to it.
+
 ## Three APIs on one port
 
 `.choreo/component.yaml` declares three endpoints on port 8080: the CSM Integration Service
@@ -103,6 +110,12 @@ identity before documenting a new endpoint one way or the other.
 
 Contacts search and opportunity/invoice/link reads work over M2M only if this service's client id is in entity-service's `M2M_CLIENT_IDS`; otherwise 401/403.
 
+## Outage reads (`POST /outages/search`, `GET /outages/{id}`)
+
+Read-only reads of entity-service's Postgres-backed outage API, M2M-safe (its outage routes are not `internalOnly` and use no forwarded identity). They are meant for a tenant-facing status dashboard, so **unlike every other handler here they reshape the response**: `outages.go` decodes entity-service's outage into an allow-listed `outageView`, so internal fields (`createdBy`/`updatedBy`, the incident's subject, notification flags, internal communications) cannot leak by accident. Add a field to `outageView` deliberately; do not switch back to passing bytes through. The request is still forwarded as-is (`{}` when empty, since entity-service's search decodes strictly), so filters, sorting, paging and the six-month default lookback are entity-service's.
+
+`publicMessage` is the newest `external` communication, fetched with `POST /outages/{id}/communications/search` only for a public outage (`publishesToStatusPage`), at most five lookups at once; if one fails the whole read fails rather than show an empty update. Create, patch and the other communications routes are not exposed. Nothing scopes a caller to its own service's outages yet.
+
 ## Catalog searches (`/products`, `/deployments`, `/deployed-products`)
 
 `POST /products/search`, `POST /products/{id}/versions/search`,
@@ -161,7 +174,7 @@ handler so every `slog.*Context(r.Context(), …)` call automatically includes
 
 | Package | Upstream | Notes |
 |---------|----------|-------|
-| `entity` | Entity service | Account/Project + Contacts sub-resource, Case (search + patch + comment create + tag create), Opportunity/Invoice/ProjectOpportunityLink (read-only), incident creation/search/update, alert-incident mapping create/lookup; raw `[]byte` passthrough |
+| `entity` | Entity service | Account/Project + Contacts sub-resource, Case (search + patch + comment create + tag create), Opportunity/Invoice/ProjectOpportunityLink/Outage (read-only), incident creation/search/update, alert-incident mapping create/lookup; raw `[]byte` passthrough |
 
 A new upstream service would get its own package under `internal/`, following the
 same `Config`/`Client`/`NewClient`/`do()` pattern as `internal/entity`.

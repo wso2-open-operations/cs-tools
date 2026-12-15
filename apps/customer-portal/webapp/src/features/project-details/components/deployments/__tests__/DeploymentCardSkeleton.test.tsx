@@ -53,19 +53,25 @@ describe("DeploymentCardSkeleton", () => {
     expect(circularSkeletons.length).toBeGreaterThan(0);
   });
 
+  // The skeleton mirrors the accordion-style DeploymentCard, which is an
+  // outlined Paper rather than a Card.
   it("should render within a Card component", () => {
     const { container } = render(<DeploymentCardSkeleton />);
 
-    // Should be wrapped in a Card
-    const card = container.querySelector(".MuiCard-root");
+    const card = container.querySelector(".MuiPaper-root.MuiPaper-outlined");
     expect(card).toBeInTheDocument();
+    expect(container.querySelector(".MuiCard-root")).not.toBeInTheDocument();
   });
 
   it("should render within CardContent", () => {
     const { container } = render(<DeploymentCardSkeleton />);
 
-    const cardContent = container.querySelector(".MuiCardContent-root");
-    expect(cardContent).toBeInTheDocument();
+    // The details section (dividers and product placeholders) sits inside the Paper.
+    const details = container.querySelector(".MuiPaper-root .MuiDivider-root");
+    expect(details).toBeInTheDocument();
+    expect(
+      container.querySelector(".MuiPaper-root .MuiSkeleton-rounded"),
+    ).toBeInTheDocument();
   });
 
   it("should match the layout structure of the actual DeploymentCard", () => {

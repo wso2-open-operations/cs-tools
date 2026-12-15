@@ -164,6 +164,16 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
+	// Optional: a Component Log Request starts the log collection pipeline.
+	logCollectionCfg, logCollectionEnabled, err := loadLogCollectionConfig(os.Getenv)
+	if err != nil {
+		slog.Error("invalid log collection configuration", "err", err)
+		os.Exit(1)
+	}
+	if logCollectionEnabled {
+		caseHandler.WithLogCollection(customerEntityClient, logCollectionCfg)
+		slog.Info("Component Log Requests start the log collection pipeline")
+	}
 	// Optional: base URL of the Salesforce org the webapp links account and
 	// project ids to. Unset keeps salesforceUrl out of the responses; a
 	// malformed value refuses to start.
@@ -174,8 +184,10 @@ func main() {
 	}
 	accountHandler := handler.NewAccountHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	internalAccountHandler := handler.NewInternalAccountHandler(customerEntityClient)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	caseEscalationAccessHandler := handler.NewCaseEscalationAccessHandler(customerEntityClient)
+	auditLogAdminHandler := handler.NewAuditLogAdminHandler(customerEntityClient)
 	announcementExcludedProjectKeys := loadAnnouncementExcludedProjectKeys()
 	announcementHandler := handler.NewAnnouncementHandler(customerEntityClient, announcementExcludedProjectKeys)
 	announcementRequestHandler := handler.NewAnnouncementRequestHandler(customerEntityClient, announcementExcludedProjectKeys)
@@ -386,7 +398,8 @@ func main() {
 	timecardApproverRoleIDs := handler.RoleIDsForKey(grantableRoles, "timecard_approver")
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
-		WithGrantableRoles(grantableRoles)
+		WithGrantableRoles(grantableRoles).
+		WithSalesforceBaseURL(salesforceBaseURL)
 	grantableRolesHandler := handler.NewGrantableRolesHandler(grantableRoles)
 	dashboardHandler := handler.NewDashboardHandler(accessGuard)
 	// The AI integration service makes the model calls when configured
@@ -635,11 +648,31 @@ func main() {
 	route("GET /case-escalation-access/deescalators", handler.PermAdmin, caseEscalationAccessHandler.ListDeescalators)
 	route("PUT /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.PutDeescalator)
 	route("DELETE /case-escalation-access/deescalators/{userId}", handler.PermAdmin, caseEscalationAccessHandler.DeleteDeescalator)
+	// Admin-only: the audit log screen (Admin > Audit log): search the log, see which
+	// tables are audited, and ask for a change to that (another admin approves it). entity-service accepts only this
+	// backend's client id acting for the signed-in person.
+	route("POST /audit-log/search", handler.PermAdmin, auditLogAdminHandler.Search)
+	route("GET /audit-log/tables", handler.PermAdmin, auditLogAdminHandler.ListTables)
+	route("GET /audit-log/tables/{table}/columns", handler.PermAdmin, auditLogAdminHandler.ListColumns)
+	// What is audited changes only through a request that a second admin approves.
+	route("POST /audit-log/requests", handler.PermAdmin, auditLogAdminHandler.CreateRequest)
+	route("GET /audit-log/requests", handler.PermAdmin, auditLogAdminHandler.ListRequests)
+	route("POST /audit-log/requests/{id}/approve", handler.PermAdmin, auditLogAdminHandler.Approve)
+	route("POST /audit-log/requests/{id}/reject", handler.PermAdmin, auditLogAdminHandler.Reject)
+	route("POST /audit-log/requests/{id}/cancel", handler.PermAdmin, auditLogAdminHandler.Cancel)
 	route("GET /accounts/{id}", handler.PermViewSharedEntity, accountHandler.GetAccount)
 	// Admin-only: CRE/SRE team is a temporary override of ServiceNow's own
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
-	// staff role should be able to set it.
+	// staff role should be able to set it. The same route carries the account's
+	// AI tool setting (isAiUseEnabled), also admin-only here; entity-service
+	// admits that field only from this backend.
 	route("PATCH /accounts/{id}", handler.PermAdmin, accountHandler.UpdateAccountTeams)
+	// Accounts and projects with no Salesforce record, and who may join them.
+	route("POST /accounts", handler.PermAdmin, internalAccountHandler.CreateAccount)
+	route("POST /accounts/{id}/projects", handler.PermAdmin, internalAccountHandler.CreateAccountProject)
+	route("POST /projects/{id}/contacts", handler.PermAdmin, internalAccountHandler.InviteProjectContact)
+	route("POST /projects/{id}/contacts/remove", handler.PermAdmin, internalAccountHandler.RemoveProjectContact)
+	route("POST /projects/{id}/contacts/roles", handler.PermAdmin, internalAccountHandler.UpdateProjectContactRoles)
 	route("POST /accounts/search", handler.PermViewSharedEntity, accountHandler.SearchAccounts)
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)
@@ -823,6 +856,15 @@ func main() {
 	route("PUT /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.PutPagingContact)
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)
+	// "Stop call alerts": stop a running call chain by hand. entity-service
+	// decides who may (rota admins, the portal admin, the CRE and CS heads,
+	// and the Americas Team Lead for a case).
+	// PermView, not PermWrite: a rota admin may be a Viewer, and the stop is
+	// entity-service's check alone, as the permission read is.
+	callAlertStopHandler := handler.NewCallAlertStopHandler(customerEntityClient)
+	route("GET /call-alert-stops/permission", handler.PermView, callAlertStopHandler.GetPermission)
+	route("POST /call-alert-stops", handler.PermView, callAlertStopHandler.Stop)
+	route("GET /call-alert-chains", handler.PermView, callAlertStopHandler.ListChains)
 	route("POST /team-schedule/assignments/apply", handler.PermWrite, scheduleHandler.ApplyScheduleRange)
 	route("POST /team-schedule/absences/apply", handler.PermWrite, scheduleHandler.ApplyScheduleAbsence)
 	route("POST /team-schedule/engagement-allocations/dismiss", handler.PermWrite, scheduleHandler.DismissScheduleEngagementAllocation)
@@ -833,6 +875,7 @@ func main() {
 	// the availability marked on it. Who may is entity-service's decision.
 	route("POST /team-schedule/rotas/{code}/generate", handler.PermWrite, rotaGenerateHandler.GenerateRotaMonth)
 	route("GET /team-schedule/rotas/{code}/night-crew", handler.PermView, rotaGenerateHandler.GetRotaNightCrew)
+	route("PUT /team-schedule/rotas/{code}/special-rotation", handler.PermWrite, rotaGenerateHandler.SetRotaSpecialRotation)
 	route("POST /team-schedule/rotas/{code}/import", handler.PermWrite, rotaGenerateHandler.ImportRota)
 	// Rota access tab: rota admins (one family each) and each team's rota
 	// marker. Granting rota admin is for the portal's admins -- a CSM admin by
@@ -1018,6 +1061,7 @@ func main() {
 	route("POST /usage-metrics/instances/usages/stats", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.GetInstanceUsagesStats)
 	route("POST /usage-metrics/deployments/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchDeployments)
 	route("POST /usage-metrics/projects/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchProjects)
+	route("POST /usage-metrics/license-downloads/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchLicenseDownloads)
 	route("POST /usage-metrics/deployed-products/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchDeployedProducts)
 	route("POST /usage-metrics/instances/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchInstances)
 	route("POST /usage-metrics/deployed-products/{id}/metrics/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.GetDeployedProductMetrics)
@@ -1123,6 +1167,8 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		srvErr = err
 	}
+	// Let log collection starts still retrying finish within the shutdown window.
+	caseHandler.WaitForLogCollection(shutdownCtx)
 	if srvErr != nil {
 		slog.Error("graceful shutdown failed", "err", srvErr)
 		os.Exit(1)

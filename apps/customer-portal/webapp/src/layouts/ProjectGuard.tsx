@@ -20,6 +20,9 @@ import { Outlet } from "react-router";
 import useNormalizedIdParam from "@hooks/useNormalizedIdParam";
 import useGetProjectDetails from "@api/useGetProjectDetails";
 import ApiErrorState from "@components/error/ApiErrorState";
+import Error404Page from "@components/error/Error404Page";
+import useGetUserDetails from "@features/settings/api/useGetUserDetails";
+import { isNotFoundError } from "@utils/ApiError";
 import ProjectSuspendedNoticePage from "@/components/access-control/ProjectSuspendedNoticePage";
 import { useErrorPageContext } from "@context/error-page/ErrorPageContext";
 import { isProjectSuspended } from "@utils/permission";
@@ -40,6 +43,11 @@ function ProjectGuardContent(): JSX.Element {
     useErrorPageContext();
 
   const { data, error, isLoading } = useGetProjectDetails(projectId ?? "");
+  const { data: me } = useGetUserDetails();
+  // contactProjectIds is only present for an internal (WSO2) user. They are a
+  // customer on the projects they are a contact of and see no other, so a 404
+  // here means "not your project", not a broken link.
+  const isInternalUser = Array.isArray(me?.contactProjectIds);
 
   const hasError = !isLoading && Boolean(error);
   const isSuspended =
@@ -66,6 +74,20 @@ function ProjectGuardContent(): JSX.Element {
         }}
       >
         <LinearProgress sx={{ width: "60%", maxWidth: 400 }} />
+      </Box>
+    );
+  }
+
+  if (hasError && isNotFoundError(error) && isInternalUser) {
+    return (
+      <Box sx={{ py: 4, px: 2 }}>
+        <Error404Page
+          message={
+            "You are not a contact of this project, so the Customer Portal can't show it.\n" +
+            "To work on a project you are not a contact of, use the CSM Portal."
+          }
+          error={error}
+        />
       </Box>
     );
   }

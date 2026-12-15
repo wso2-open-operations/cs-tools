@@ -23,6 +23,7 @@ export interface Me {
   timezone?: string;
   roles: string[];
   isReadOnly?: boolean;
+  contactProjectIds?: string[];
 }
 
 export interface User {

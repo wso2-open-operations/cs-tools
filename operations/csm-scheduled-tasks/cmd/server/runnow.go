@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/amusagescan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/autoclosure"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/deprecatedusagescan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/eolusagescan"
@@ -82,6 +83,7 @@ func parseRunNowArgs(args []string) (*runNowArgs, error) {
 	cc := fs.String("cc", "", "comma list of Cc addresses, the only Cc of this run (needs --recipients; for time_card_report it is added to the derived or explicit audience)")
 	to := fs.String("to", "", "comma list of addresses that REPLACE the project contacts for this run (only with --run-now=time_card_report)")
 	projectKey := fs.String("project-key", "", "run for this one project key, configured or not (only with --run-now=time_card_report)")
+	managers := fs.String("managers", "", "comma list of account manager addresses whose emails alone are sent, for real (only with --run-now=account_manager_product_usage_report)")
 	if err := fs.Parse(args); err != nil {
 		return nil, fmt.Errorf("bad arguments: %w", err)
 	}
@@ -92,7 +94,7 @@ func parseRunNowArgs(args []string) (*runNowArgs, error) {
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 
 	if !seen["run-now"] {
-		return nil, errors.New("--dry-run, --limit, --full-sweep, --states, --from-date, --to-date, --recipients, --to, --cc and --project-key are only valid together with --run-now")
+		return nil, errors.New("--dry-run, --limit, --full-sweep, --states, --from-date, --to-date, --recipients, --to, --cc, --project-key and --managers are only valid together with --run-now")
 	}
 	name := strings.TrimSpace(*task)
 	if name == "" {
@@ -154,6 +156,17 @@ func parseRunNowArgs(args []string) (*runNowArgs, error) {
 		}
 		out.Options.ProjectKey = key
 		out.Given = append(out.Given, "--project-key")
+	}
+	if seen["managers"] {
+		list, err := worklogsreport.ParseAddressList("--managers", *managers)
+		if err != nil {
+			return nil, err
+		}
+		if len(list) > maxRunNowManagers {
+			return nil, fmt.Errorf("--managers has %d addresses; at most %d are accepted", len(list), maxRunNowManagers)
+		}
+		out.Options.Managers = list
+		out.Given = append(out.Given, "--managers")
 	}
 	if seen["to"] {
 		list, err := worklogsreport.ParseAddressList("--to", *to)
@@ -298,6 +311,29 @@ func describeStates(states []string) string {
 
 // reportRunNowFlags are the run-now flags every report task takes.
 var reportRunNowFlags = []string{"--recipients", "--cc"}
+
+// amUsageRunNowFlags are the account manager emails' run-now flags: the
+// report flags, and --managers to send only some managers' emails again.
+var amUsageRunNowFlags = []string{"--recipients", "--cc", "--managers"}
+
+// maxRunNowManagers bounds a --managers list.
+const maxRunNowManagers = 100
+
+// amUsageRunNow is reportRunNow for the account manager emails, passing
+// --managers through to build as well.
+func amUsageRunNow(normal, raw notify.Sender, build func(email notify.Sender, recipients, managers []string) func(ctx context.Context) error,
+) func(o registry.RunNowOptions) (func(ctx context.Context) error, []any, error) {
+	return func(o registry.RunNowOptions) (func(ctx context.Context) error, []any, error) {
+		hook := reportRunNow(normal, raw, func(email notify.Sender, recipients []string) func(ctx context.Context) error {
+			return build(email, recipients, o.Managers)
+		})
+		handler, settings, err := hook(o)
+		if err == nil && len(o.Managers) > 0 {
+			settings = append(settings, "managersOnly", len(o.Managers))
+		}
+		return handler, settings, err
+	}
+}
 
 // worklogsRunNowFlags are the run-now flags the CS Worklogs report tasks take:
 // the window flags as well.
@@ -475,7 +511,7 @@ func reportTaskNames() []string {
 	for _, v := range regressionscan.DefaultVariants() {
 		names = append(names, regressionscan.TaskName(v))
 	}
-	names = append(names, deprecatedusagescan.TaskName)
+	names = append(names, deprecatedusagescan.TaskName, amusagescan.TaskName)
 	return names
 }
 

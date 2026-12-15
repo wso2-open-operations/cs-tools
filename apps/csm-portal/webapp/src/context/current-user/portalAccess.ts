@@ -179,6 +179,12 @@ export interface PortalAccess {
    */
   canMakeUserInternal: boolean;
   /**
+   * Activating or deactivating a user (`PATCH /users/{id}`'s `active` field).
+   * `admin` only — mirrors the backend's own in-handler `PermAdmin` check on
+   * that field, so a `cs_engineer`, who reaches the route, is refused.
+   */
+  canSetUserActive: boolean;
+  /**
    * Directly overriding a project's overall closure state (OPEN/READ_ONLY/
    * CLOSED/RESTRICTED/SUSPENDED) via `PATCH /projects/{id}`'s `closureState`
    * field. `admin` or the dedicated `project_state_manager` role (which
@@ -190,9 +196,10 @@ export interface PortalAccess {
   canUpdateProjectClosureState: boolean;
   /**
    * Excluding a project from the automatic closure process via
-   * `PATCH /projects/{id}`'s `suspensionProcessOverridden` field. `admin`
-   * only, same shape as {@link canUpdateProjectClosureState} — mirrors the
-   * backend's in-handler `PermAdmin` narrowing on that field. Decides only
+   * `PATCH /projects/{id}`'s `suspensionProcessOverridden` field. `admin` or
+   * `project_state_manager`, same as {@link canUpdateProjectClosureState} —
+   * mirrors the backend's in-handler `PermManageProjectClosureState` check on
+   * that field. Decides only
    * whether the switch is editable; the backend's 403 is the real gate.
    */
   canUpdateProjectSuspensionOverride: boolean;
@@ -442,6 +449,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canAddWorkNotes: true,
       canCreateUser: true,
       canMakeUserInternal: true,
+      canSetUserActive: true,
       canUpdateProjectClosureState: true,
       canUpdateProjectSuspensionOverride: true,
       canEditProjectOnboarding: true,
@@ -487,8 +495,9 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canAddWorkNotes: full || has(PORTAL_ROLE.worknoteCreator),
     canCreateUser: isAdmin,
     canMakeUserInternal: isAdmin,
+    canSetUserActive: isAdmin,
     canUpdateProjectClosureState: isAdmin || has(PORTAL_ROLE.projectStateManager),
-    canUpdateProjectSuspensionOverride: isAdmin,
+    canUpdateProjectSuspensionOverride: isAdmin || has(PORTAL_ROLE.projectStateManager),
     canEditProjectOnboarding: isAdmin || has(PORTAL_ROLE.onboardingLead),
     canManageProductCatalog: isAdmin || has(PORTAL_ROLE.productCatalogManager),
     canUseSecurityCenter: full || has(PORTAL_ROLE.securityTeam),

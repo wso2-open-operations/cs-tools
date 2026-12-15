@@ -42,6 +42,35 @@ func decodeRequest[T any](w http.ResponseWriter, r *http.Request, dst *T) bool {
 	return decodeRequestWithLimit(w, r, dst, maxRequestBodySize, "request body too large")
 }
 
+// decodeOptionalRequest is decodeRequest for an endpoint whose body may be left
+// out: an empty body (or one of only whitespace) leaves dst as it is and
+// succeeds; anything else is decoded under decodeRequest's rules.
+func decodeOptionalRequest[T any](w http.ResponseWriter, r *http.Request, dst *T) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodySize)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		apierror.WriteJSON(w, http.StatusBadRequest, decodeErrMsg(err))
+		return false
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			apierror.WriteJSON(w, http.StatusBadRequest, decodeErrMsg(err))
+			return false
+		}
+		apierror.WriteJSON(w, http.StatusBadRequest, "request body must contain a single JSON object")
+		return false
+	}
+	return true
+}
+
 // decodeRequestWithLimit is the same as decodeRequest but allows the caller to
 // override the default 1 MiB body cap and the message returned when that cap
 // is exceeded. Use this for endpoints whose payload is legitimately larger
@@ -140,6 +169,12 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		// tell apart carries its machine-readable errorCode (apierror/codes.go).
 		log.Printf("Forbidden: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(fe.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSONWithCode(w, http.StatusForbidden, fe.Msg, fe.Code)
+
+	case repository.IsReadOnlyViolation(err):
+		// 403 – a read-only view (an account owner's) reached a write the
+		// request-level check did not catch; the database refused it.
+		log.Printf("Forbidden: %s %s: write in a read-only view", r.Method, sanitizeLog(r.URL.Path)) // #nosec G706 -- path sanitized
+		apierror.WriteJSON(w, http.StatusForbidden, "this view is read only")
 
 	case errors.Is(err, repository.ErrNoCallerIdentity):
 		// 403 – the scoped repository was reached with no resolved caller
