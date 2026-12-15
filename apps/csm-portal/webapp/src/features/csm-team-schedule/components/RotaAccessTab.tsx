@@ -51,7 +51,8 @@ interface Props {
  *                team's, and only from the team's own members.
  *
  * And who is on each team: a CSM admin adds and removes any team's members, a
- * rota admin their own group's. Leads are not made here, and a lead (for a
+ * rota admin their own group's, and an SME team's lead or Rota Manager their
+ * own team's (a Rota Manager who runs no group sees only this section). Leads are not made here, and a lead (for a
  * rota admin) or anyone with a Case Alerts tier is not removed -- the server
  * refuses it and says why. Their upcoming turns on the team go with them.
  *
@@ -122,9 +123,6 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
   // an SME group reader; under SME only, beside the Cloud SMEs.
   const showProductSMEs =
     !!smeGit.data && (smeGit.data.canEdit || groups.includes("SME")) && (family === "SME" || !family);
-  // While the Product SME teams are loading or failed to load, SME's Team members say so (with a retry)
-  // instead of listing nothing as "No teams in this group".
-  const smeTeamsUnknown = family === "SME" && !smeGit.data;
   // Until the Product SME teams are known (loading or failed), no SME team is listed here: a Product SME
   // team would land in this table, and a grant or removal here writes team_member, not the Git issue roster.
   const memberTeamsOf = (f: RotaFamily): ScheduleTeam[] => {
@@ -136,6 +134,33 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
         (memberFamilies.includes(f) || memberTeamKeys.has(t.key.toLowerCase())),
     );
   };
+
+  // The groups whose members the reader may change, in the usual order. A Rota Manager of an SME team who
+  // runs no group still has their own team's members, and may hold other groups' rights besides.
+  // Built from the reader's rights alone, not from SME classification, so SME stays selectable (and can show
+  // its retry) when the Product SME teams fail to load.
+  const memberFamilyOptions = FAMILIES.filter(
+    (f) => memberFamilies.includes(f) || teams.some((t) => t.family === f && memberTeamKeys.has(t.key.toLowerCase())),
+  );
+  const [memberChoice, setMemberChoice] = useState<RotaFamily | null>(null);
+  // The Rota Managers tabs above already pick the group when both list the same ones; the members get their
+  // own tabs only when the reader's groups differ from those.
+  const ownMemberTabs =
+    memberFamilyOptions.length > 1 && memberFamilyOptions.join() !== groups.join();
+  const memberFamily: RotaFamily | undefined =
+    ownMemberTabs && memberChoice && memberFamilyOptions.includes(memberChoice)
+      ? memberChoice
+      : family && memberFamilyOptions.includes(family)
+        ? family
+        : memberFamilyOptions[0];
+  // While the Product SME teams are loading or failed to load, SME's Team members say so (with a retry)
+  // instead of listing nothing as "No teams in this group". Only the SME panel needs them: another group's
+  // ready controls stay available.
+  const smeTeamsUnknown =
+    !smeGit.data &&
+    (memberFamily === "SME" ||
+      (!memberFamily &&
+        (family === "SME" || teams.some((t) => t.family === "SME" && memberTeamKeys.has(t.key.toLowerCase())))));
 
   const apply = (c: RotaAccessChange): void => {
     setError(null);
@@ -231,11 +256,29 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
         </section>
       ) : null}
 
-      {(family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0)) ||
+      {memberFamily ||
       showProductSMEs ||
       smeTeamsUnknown ? (
         <section className="ra-sec" aria-labelledby="ra-members-h">
-          <h3 id="ra-members-h">Team members</h3>
+          <div className="ra-sech">
+            <h3 id="ra-members-h">Team members</h3>
+            {ownMemberTabs ? (
+              <div className="seg teamseg" role="tablist" aria-label="Group">
+                {memberFamilyOptions.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    role="tab"
+                    aria-selected={memberFamily === f}
+                    className={memberFamily === f ? "on" : undefined}
+                    onClick={() => setMemberChoice(f)}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           {smeTeamsUnknown ? (
             smeGit.isError ? (
               <div className="offnone" role="alert">
@@ -247,24 +290,25 @@ export default function RotaAccessTab({ teams: synced }: Props): JSX.Element {
             ) : (
               <ScheduleSkeleton variant="list" label="Loading SME teams…" rows={3} />
             )
-          ) : family && (memberFamilies.includes(family) || memberTeamsOf(family).length > 0)
+          ) : memberFamily
             ? (() => {
                 const cloud = (
                   <>
                     <p className="cp-note">
-                      Add {family} staff to a team, or take them off it. Their upcoming turns on that team are removed
+                      Add {memberFamily} staff to a team, or take them off it. Their upcoming turns on that team are removed
                       with them. Someone with a Case Alerts tier is removed only once it is given to someone else
                       {canAdmins ? "" : ", and a team lead only by a CSM admin"}.
                     </p>
                     <MemberTable
-                      teams={memberTeamsOf(family)}
+                      key={memberFamily}
+                      teams={memberTeamsOf(memberFamily)}
                       canRemoveLeads={canAdmins}
                       busy={change.isPending}
                       onChange={apply}
                     />
                   </>
                 );
-                return family === "SME" && showProductSMEs ? (
+                return memberFamily === "SME" && showProductSMEs ? (
                   <SmeKindGroup kind={SME_KINDS[0]} idPrefix="ra-mem">
                     {cloud}
                   </SmeKindGroup>

@@ -82,6 +82,9 @@ type RotaAccessRepository interface {
 	// RosteredTeamFamily is the family of a team on the schedule, and false
 	// for a team that is not on it (or does not exist).
 	RosteredTeamFamily(ctx context.Context, teamKey string) (string, bool, error)
+	// IsSMEGitIssueTeam is whether the team is a Product SME team, whose
+	// people are kept apart from team_member and so are not edited here.
+	IsSMEGitIssueTeam(ctx context.Context, teamKey string) (bool, error)
 }
 
 type rotaAccessRepository struct{ db *pgxpool.Pool }
@@ -698,6 +701,18 @@ func (r *rotaAccessRepository) UserIsInternal(ctx context.Context, userID string
 		return false, fmt.Errorf("check internal user: %w", err)
 	}
 	return ok, nil
+}
+
+// IsSMEGitIssueTeam implements RotaAccessRepository.
+func (r *rotaAccessRepository) IsSMEGitIssueTeam(ctx context.Context, teamKey string) (bool, error) {
+	var is bool
+	err := r.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sme_git_issue_team g JOIN team t ON t.id = g.team_id
+		                WHERE t.key = lower($1))`, teamKey).Scan(&is)
+	if err != nil {
+		return false, fmt.Errorf("check SME Git issue team: %w", err)
+	}
+	return is, nil
 }
 
 // RosteredTeamFamily implements RotaAccessRepository.

@@ -360,6 +360,24 @@ func TestPostgresUsageMetricsClient_SearchLicenseDownloads_MapsFiltersAndRows(t 
 	}
 }
 
+func TestPostgresUsageMetricsClient_SearchUsageMetricsProjects_OnlyProjectsWithUsage(t *testing.T) {
+	fake := &fakeLicenseEntity{}
+	c := NewPostgresUsageMetricsClient(fake)
+
+	out, err := c.SearchUsageMetricsProjects(context.Background(), []byte(`{"filters":{"searchQuery":"ac"},"pagination":{"limit":10,"offset":0}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"searchQuery":"ac"`, `"usagePublished":true`} {
+		if !strings.Contains(string(fake.lastBody), want) {
+			t.Errorf("entity body %s lacks %s", fake.lastBody, want)
+		}
+	}
+	if !strings.Contains(string(out), `"key":"ACME"`) {
+		t.Errorf("response %s lacks the project", out)
+	}
+}
+
 func TestUsageMetricsHandler_SearchLicenseDownloads_RejectsWrongFieldTypes(t *testing.T) {
 	client := &mockUsageMetricsClient{}
 	h := NewUsageMetricsHandler(client, viewerAccessGuard)

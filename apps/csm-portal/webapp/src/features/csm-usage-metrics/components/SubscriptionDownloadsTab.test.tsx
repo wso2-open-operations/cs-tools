@@ -39,52 +39,82 @@ describe("SubscriptionDownloadsTab", () => {
     };
   });
 
-  it("lists projects and marks one never downloaded", () => {
+  const URL = "/usage-metrics/license-downloads/search";
+
+  // The picker's typed value lives on a hidden input inside its labelled group.
+  function pickerInput(label: string): HTMLInputElement {
+    return screen.getByRole("group", { name: label }).querySelector("input") as HTMLInputElement;
+  }
+
+  function pickState(label: string) {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Download State" }));
+    fireEvent.click(screen.getByRole("option", { name: label }));
+  }
+
+  it("lists projects with a status chip per row", () => {
     render(<SubscriptionDownloadsTab />);
     expect(screen.getByText("ACME")).toBeInTheDocument();
-    expect(screen.getAllByText("Not downloaded").length).toBeGreaterThan(1); // filter chip + row chip
+    expect(screen.getByText("Not downloaded", { selector: "tbody *" })).toBeInTheDocument();
     expect(screen.getByText("Downloaded", { selector: "tbody *" })).toBeInTheDocument();
     expect(screen.getByText("1–2 of 2")).toBeInTheDocument();
   });
 
-  it("asks for the first page with no status filter by default", () => {
+  it("defaults the Download State to Completed", () => {
     render(<SubscriptionDownloadsTab />);
+    expect(screen.getByRole("combobox", { name: "Download State" })).toHaveTextContent("Completed");
     expect(postApiData).toHaveBeenLastCalledWith(
-      { filters: { searchQuery: "" }, pagination: { limit: 25, offset: 0 } },
-      "/usage-metrics/license-downloads/search",
+      { filters: { searchQuery: "", downloaded: true }, pagination: { limit: 20, offset: 0 } },
+      URL,
     );
   });
 
-  it("sends the date window as from/to", () => {
+  it("asks for projects not downloaded when Pending is chosen", () => {
     render(<SubscriptionDownloadsTab />);
-    fireEvent.change(screen.getByLabelText("Downloaded from (UTC)"), { target: { value: "2026-12-01" } });
+    pickState("Pending");
     expect(postApiData).toHaveBeenLastCalledWith(
-      { filters: { searchQuery: "", downloaded: true, from: "2026-12-01" }, pagination: { limit: 25, offset: 0 } },
-      "/usage-metrics/license-downloads/search",
+      { filters: { searchQuery: "", downloaded: false }, pagination: { limit: 20, offset: 0 } },
+      URL,
     );
   });
 
-  it("filters by the Not downloaded chip", () => {
+  it("sends no download filter when All is chosen", () => {
     render(<SubscriptionDownloadsTab />);
-    fireEvent.click(screen.getAllByText("Not downloaded")[0]);
+    pickState("All");
     expect(postApiData).toHaveBeenLastCalledWith(
-      { filters: { searchQuery: "", downloaded: false }, pagination: { limit: 25, offset: 0 } },
-      "/usage-metrics/license-downloads/search",
+      { filters: { searchQuery: "" }, pagination: { limit: 20, offset: 0 } },
+      URL,
     );
   });
 
-  it("caps a date typed after today at today", () => {
+  it("uses the shared pagination footer and changes the page size", () => {
     render(<SubscriptionDownloadsTab />);
-    const today = new Date().toISOString().slice(0, 10);
-    fireEvent.change(screen.getByLabelText("Downloaded to (UTC)"), { target: { value: "2999-01-01" } });
-    expect(screen.getByLabelText("Downloaded to (UTC)")).toHaveValue(today);
+    expect(screen.getByText("Rows per page:")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /rows per page/i }));
+    fireEvent.click(screen.getByRole("option", { name: "10" }));
+    expect(postApiData).toHaveBeenLastCalledWith(
+      { filters: { searchQuery: "", downloaded: true }, pagination: { limit: 10, offset: 0 } },
+      URL,
+    );
   });
 
-  it("marks the Downloaded chip as selected while a date window is set", () => {
+  it("sends the date window and keeps Completed while one is set", () => {
     render(<SubscriptionDownloadsTab />);
-    fireEvent.change(screen.getByLabelText("Downloaded from (UTC)"), { target: { value: "2026-12-01" } });
-    const group = screen.getByRole("group", { name: "Download status" });
-    expect(group.querySelector(".MuiChip-colorPrimary")).toHaveTextContent("Downloaded");
+    pickState("All");
+    fireEvent.change(pickerInput("Downloaded from (UTC)"), { target: { value: "12/01/2025" } });
+    expect(postApiData).toHaveBeenLastCalledWith(
+      { filters: { searchQuery: "", downloaded: true, from: "2025-12-01" }, pagination: { limit: 20, offset: 0 } },
+      URL,
+    );
+    expect(screen.getByRole("combobox", { name: "Download State" })).toHaveTextContent("Completed");
+  });
+
+  it("refuses a date typed after today", () => {
+    render(<SubscriptionDownloadsTab />);
+    fireEvent.change(pickerInput("Downloaded to (UTC)"), { target: { value: "01/01/2999" } });
+    expect(postApiData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ filters: expect.objectContaining({ to: expect.anything() }) }),
+      URL,
+    );
   });
 
   it("formats a missing date as not downloaded", () => {
