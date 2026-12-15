@@ -16,7 +16,7 @@
 
 // Usage & Metrics with a second tab listing subscription-file downloads.
 import { useState, type JSX, type SyntheticEvent } from "react";
-import { Box, Button, Tab, Tabs } from "@wso2/oxygen-ui";
+import { Box, Button, Tab, Tabs, Tooltip } from "@wso2/oxygen-ui";
 import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
 import { useLocation } from "react-router";
 import { useNavTransition } from "@hooks/useNavTransition";
@@ -51,8 +51,20 @@ export default function UsageMetricsTabsPage(): JSX.Element {
         onChange={(_: SyntheticEvent, v: "usage" | "downloads") => setTab(v)}
         sx={{ px: 3, borderBottom: 1, borderColor: "divider" }}
       >
-        <Tab label="Usage" value="usage" sx={{ textTransform: "none" }} />
-        <Tab label="License Download Status" value="downloads" sx={{ textTransform: "none" }} />
+        {/* The Tooltip wraps the Tab itself so keyboard focus on the tab shows it too.
+            Tabs reads `value` from its direct children, so it is repeated on the Tooltip,
+            which forwards it (and the props Tabs injects) on to the Tab. */}
+        <Tooltip value="usage" title="Projects that have submitted usage metrics." placement="top" describeChild>
+          <Tab label="Usage" value="usage" sx={{ textTransform: "none" }} />
+        </Tooltip>
+        <Tooltip
+          value="downloads"
+          title="Shows each project and whether its license file has been downloaded."
+          placement="top"
+          describeChild
+        >
+          <Tab label="License Download Summary" value="downloads" sx={{ textTransform: "none" }} />
+        </Tooltip>
       </Tabs>
       {tab === "usage" ? (
         <UsageMetricsPage />
