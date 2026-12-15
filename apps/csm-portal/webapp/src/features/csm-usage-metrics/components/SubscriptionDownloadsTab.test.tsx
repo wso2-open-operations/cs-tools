@@ -54,7 +54,7 @@ describe("SubscriptionDownloadsTab", () => {
   it("lists projects with a status chip per row", () => {
     render(<SubscriptionDownloadsTab />);
     expect(screen.getByText("ACME")).toBeInTheDocument();
-    expect(screen.getByText("Pending", { selector: "tbody *" })).toBeInTheDocument();
+    expect(screen.getByText("Awaiting download", { selector: "tbody *" })).toBeInTheDocument();
     expect(screen.getByText("Completed", { selector: "tbody *" })).toBeInTheDocument();
     expect(screen.getByText("1–2 of 2")).toBeInTheDocument();
   });
@@ -68,9 +68,9 @@ describe("SubscriptionDownloadsTab", () => {
     );
   });
 
-  it("asks for projects not downloaded when Pending is chosen", () => {
+  it("asks for projects not downloaded when Awaiting download is chosen", () => {
     render(<SubscriptionDownloadsTab />);
-    pickState("Pending");
+    pickState("Awaiting download");
     expect(postApiData).toHaveBeenLastCalledWith(
       { filters: { searchQuery: "", downloaded: false }, pagination: { limit: 20, offset: 0 } },
       URL,

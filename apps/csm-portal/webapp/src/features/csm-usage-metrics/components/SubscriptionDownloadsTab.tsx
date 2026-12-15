@@ -75,7 +75,7 @@ type DownloadState = "completed" | "pending" | "all";
 
 const STATE_OPTIONS: { value: DownloadState; label: string }[] = [
   { value: "completed", label: "Completed" },
-  { value: "pending", label: "Pending" },
+  { value: "pending", label: "Awaiting download" },
   { value: "all", label: "All" },
 ];
 
@@ -149,7 +149,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
             }}
           >
             {STATE_OPTIONS.map((o) => (
-              // "Pending" has no date, so it cannot sit inside a date window.
+              // "Awaiting download" has no date, so it cannot sit inside a date window.
               <MenuItem key={o.value} value={o.value} disabled={windowed && o.value === "pending"}>
                 {o.label}
               </MenuItem>
@@ -158,7 +158,7 @@ export function SubscriptionDownloadsTab(): JSX.Element {
         </FormControl>
         <Box>
           <Typography variant="caption" color="text.secondary" sx={{ mb: 0.75, display: "block" }}>
-            Downloaded time (UTC)
+            Downloaded date (UTC)
           </Typography>
           <LocalizationProvider dateAdapter={AdapterDateFns}>
             <Box sx={{ display: "flex", gap: 2 }}>
@@ -241,9 +241,9 @@ export function SubscriptionDownloadsTab(): JSX.Element {
               <TableCell>
                 <Chip
                   size="small"
-                  label={p.downloadedOn ? "Completed" : "Pending"}
-                  color={p.downloadedOn ? "success" : "default"}
-                  variant={p.downloadedOn ? "filled" : "outlined"}
+                  label={p.downloadedOn ? "Completed" : "Awaiting download"}
+                  color={p.downloadedOn ? "success" : "warning"}
+                  variant="outlined"
                 />
               </TableCell>
               <TableCell>{p.downloadedOn ? formatDownloadedOn(p.downloadedOn) : "—"}</TableCell>
