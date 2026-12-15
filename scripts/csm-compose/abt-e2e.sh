@@ -33,8 +33,10 @@
 #               severity match; a case with no ABT reaches only the no-ABT
 #               space; engagements and service requests reach none
 #   sla         a 1-hour response clock at ~92%: the engine's 75% tier and the
-#               custom 90% post, 30% is skipped (too late), 95% waits, and 90%
-#               is not posted twice
+#               custom 90% post, 30% is skipped (too late), 95% waits, and 90%,
+#               refused by Chat, is given back and tried again each tick. With
+#               no account on a CRE ABT (a fresh seed), one is lent an ABT for
+#               the run and given back on exit
 #
 # Safety: test events also reach whatever a real event would (Incident Monitor,
 # Draco's team space, the SLA breach card and emails, the CRE call chain).
@@ -148,6 +150,8 @@ SLA_CASE=""
 SLA_WI=""
 SLA_TEAM_KEY=""
 SLA_TEAM_NAME=""
+# An account this run put on an ABT because none was (cleanup gives it back).
+BORROWED_ACCOUNT=""
 # Space ids saved before this run: a custom ABT_E2E_WEBHOOK space this run
 # saved but never heard back about is found by its URL and not in this list.
 BEFORE_IDS=""
@@ -179,6 +183,10 @@ cleanup() {
   # By this run's marker, so a row whose returned id was lost is removed too.
   psql_q -c "SELECT set_config('app.audit_actor','$TAG',false);
              DELETE FROM sla WHERE created_by = '$TAG-$RUN';" </dev/null >/dev/null
+  if [[ -n "$BORROWED_ACCOUNT" ]]; then
+    psql_q -c "SELECT set_config('app.audit_actor','$TAG',false);
+               UPDATE account SET cre_team_id = NULL WHERE id = '$BORROWED_ACCOUNT';" </dev/null >/dev/null
+  fi
   if [[ -n "$SLA_CASE" ]]; then
     redis DEL "sla:clock:$SLA_CASE|response" >/dev/null
     for t in 50 75 100; do redis ZREM sla:wake "$SLA_CASE|response|$t" >/dev/null; done
@@ -582,17 +590,36 @@ SQL
   else
     fail "30% passed long ago: claimed without a card" "no 'passed too long ago' line for level 30"
   fi
-  [[ "$(redis --scan --pattern "sla:abt-level-claimed:$SLA_CASE|response|90|*" | wc -l | tr -d ' ')" == 1 ]] &&
-    pass "90% is claimed in Redis for this clock" || fail "90% is claimed in Redis for this clock"
   [[ "$(redis --scan --pattern "sla:abt-level-claimed:$SLA_CASE|response|95|*" | wc -l | tr -d ' ')" == 0 ]] &&
     pass "95% not reached: not claimed" || fail "95% not reached: not claimed"
-  # Two more ticks: 90% is not posted again.
+  # The test webhooks name Chat spaces that do not exist, so Google refuses
+  # the 90% card. A card that reached no space is given back and tried again
+  # on the next tick while 90% is within its slack; a card a space did get is
+  # never sent twice (TestABTLevelChecker_PostOutcomes covers that half, as a
+  # card cannot land here without a real Chat space).
   sleep 32
-  local sent re
-  re='msg="slaengine: (abt custom sla level card sent|failed to send abt custom sla level card)[^"]*".*level=90 '
-  sent=$(notification_logs "$since" | grep -F "caseId=$SLA_CASE " | grep -F "chatSpace=$(aud Sla90) " | grep -cE "$re" || true)
-  [[ "$sent" == 1 ]] && pass "90% posted once across three ticks" ||
-    fail "90% posted once across three ticks" "posted $sent times"
+  local sent failed retried line
+  line="caseId=$SLA_CASE .*level=90( |$)"
+  sent=$(notification_logs "$since" | grep -F "chatSpace=$(aud Sla90) " |
+    grep -cE "msg=\"slaengine: abt custom sla level card sent\".*$line" || true)
+  failed=$(notification_logs "$since" | grep -F "chatSpace=$(aud Sla90) " |
+    grep -cE "msg=\"slaengine: failed to send abt custom sla level card\".*$line" || true)
+  retried=$(notification_logs "$since" |
+    grep -cE "msg=\"slaengine: abt custom sla level card reached no space, trying again next run\".*$line" || true)
+  if [[ "$sent" == 0 && "$failed" -ge 2 && "$retried" -ge 2 ]]; then
+    pass "90% refused by Chat: given back and tried again each tick ($failed tries)"
+  else
+    fail "90% refused by Chat: given back and tried again each tick" "sent $sent, failed $failed, given back $retried"
+  fi
+  # A tick holds the claim for the moment its post takes: look a few times.
+  local held i
+  for i in 1 2 3; do
+    held=$(redis --scan --pattern "sla:abt-level-claimed:$SLA_CASE|response|90|*" | wc -l | tr -d ' ')
+    [[ "$held" == 0 ]] && break
+    sleep 1
+  done
+  [[ "$held" == 0 ]] && pass "90% is not held in Redis while no space has the card" ||
+    fail "90% is not held in Redis while no space has the card"
 }
 
 up() {
@@ -636,6 +663,31 @@ run() {
                        AND NOT EXISTS (SELECT 1 FROM sla s WHERE s.work_item_id = wi.id)
                      ORDER BY wi.created_on DESC LIMIT 1" </dev/null)
   IFS='|' read -r SLA_WI SLA_TEAM_KEY SLA_TEAM_NAME <<<"$pick"
+  if [[ -z "$SLA_WI" ]]; then
+    # A freshly seeded stack has no account on a CRE ABT: lend one such
+    # account the first ABT for this run (cleanup gives it back).
+    BORROWED_ACCOUNT=$(psql_q <<SQL | tail -n1
+SELECT set_config('app.audit_actor', '$TAG', false);
+UPDATE account SET cre_team_id = (SELECT id FROM team WHERE lower(coalesce(type,'')) = 'cre-abt' ORDER BY key LIMIT 1)
+ WHERE id = (SELECT wi.account_id FROM work_item wi JOIN account a ON a.id = wi.account_id
+              WHERE wi.type = 'CASE' AND a.cre_team_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM sla s WHERE s.work_item_id = wi.id)
+              ORDER BY wi.created_on DESC LIMIT 1)
+   AND EXISTS (SELECT 1 FROM team WHERE lower(coalesce(type,'')) = 'cre-abt')
+RETURNING id;
+SQL
+)
+    [[ "$BORROWED_ACCOUNT" == *-*-* ]] || BORROWED_ACCOUNT=""
+    if [[ -n "$BORROWED_ACCOUNT" ]]; then
+      pick=$(psql_q -c "SELECT wi.id || '|' || t.key || '|' || t.name FROM work_item wi
+                          JOIN account a ON a.id = wi.account_id JOIN team t ON t.id = a.cre_team_id
+                         WHERE wi.type = 'CASE' AND a.id = '$BORROWED_ACCOUNT'
+                           AND NOT EXISTS (SELECT 1 FROM sla s WHERE s.work_item_id = wi.id)
+                         ORDER BY wi.created_on DESC LIMIT 1" </dev/null)
+      IFS='|' read -r SLA_WI SLA_TEAM_KEY SLA_TEAM_NAME <<<"$pick"
+      [[ -n "$SLA_WI" ]] && pass "lent account $BORROWED_ACCOUNT the $SLA_TEAM_NAME ABT for this run"
+    fi
+  fi
   if [[ -z "$SLA_WI" ]]; then
     fail "find a case for the SLA clock" "no case without an SLA on an account whose CRE team is an ABT"
     exit 1

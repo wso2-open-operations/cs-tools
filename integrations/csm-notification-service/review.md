@@ -255,3 +255,5 @@ review catches it too.
       `GetClock` round trip per SLA clock every five minutes on every replica.
 - [ ] A shared worker pool never waits on a per-key turn while holding a worker: ABT cards for one busy space
       parked all 4 Poster workers on its token, so other spaces' cards queued behind them and timed out unsent.
+- [ ] A behavior change updates `abt-e2e.sh`'s expectations in the same commit, and the script runs on a fresh seed:
+      giving back an unposted level left it expecting "90% posted once" (failed 4 times), and it found no ABT account.
