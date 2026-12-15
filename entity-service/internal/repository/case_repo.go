@@ -620,6 +620,12 @@ type CaseRepository interface {
 	AccountDefaultWatcherEmails(ctx context.Context, projectID string) ([]string, error)
 	// AccountSRETeam returns the SRE team (account.sre_team_id) of the account owning projectID, "" for none or no such project.
 	AccountSRETeam(ctx context.Context, projectID string) (id, name string, err error)
+	// AccountCRETeam returns the ABT (CRE team) a case routes to for ABT case alerts. With viewTeam (the team the
+	// ServiceNow case view named) it classifies that team by name; without it, the CRE team (account.cre_team_id) of
+	// the account owning projectID. name is "" with known true when there is no ABT: the account has no CRE team, or
+	// its CRE team is not a CRE ABT (team type other than cre-abt). known is false when it cannot tell (no such
+	// project, the group or team row is missing, or no team has viewTeam's name).
+	AccountCRETeam(ctx context.Context, projectID, viewTeam string) (name string, known bool, err error)
 	// ProjectOnboardingInfo returns projectID's own onboarding_status (raw
 	// enum label, e.g. "IN_PROGRESS", "" when unset) and whether its
 	// project_type is the fixed Evaluation Subscription type -- the same two
@@ -4109,6 +4115,56 @@ func (r *caseRepo) AccountSRETeam(ctx context.Context, projectID string) (string
 		return "", "", fmt.Errorf("account sre team: %w", err)
 	}
 	return id, name, nil
+}
+
+// AccountCRETeam implements CaseRepository.
+func (r *caseRepo) AccountCRETeam(ctx context.Context, projectID, viewTeam string) (string, bool, error) {
+	if viewTeam = strings.TrimSpace(viewTeam); viewTeam != "" {
+		// The case view's team, classified by its team row (an ABT's team
+		// name is its group's name). No row of that name: unknown.
+		var rows int
+		var anyABT bool
+		err := r.db.QueryRow(ctx, `
+			SELECT count(*), COALESCE(bool_or(lower(COALESCE(t.type, '')) = 'cre-abt'), false)
+			FROM team t
+			WHERE lower(btrim(t.name)) = lower($1)`, viewTeam,
+		).Scan(&rows, &anyABT)
+		if err != nil {
+			return "", false, fmt.Errorf("classify case view cre team: %w", err)
+		}
+		switch {
+		case rows == 0:
+			return "", false, nil
+		case anyABT:
+			return viewTeam, true, nil
+		default:
+			return "", true, nil
+		}
+	}
+	var hasTeam, notABT bool
+	var name *string
+	err := r.db.QueryRow(ctx, `
+		SELECT a.cre_team_id IS NOT NULL, ct.name,
+		       t.id IS NOT NULL AND lower(COALESCE(t.type, '')) <> 'cre-abt'
+		FROM project p
+		JOIN account a ON a.id = p.account_id
+		LEFT JOIN "group" ct ON ct.id = a.cre_team_id
+		LEFT JOIN team t ON t.id = a.cre_team_id
+		WHERE p.id = $1`, projectID,
+	).Scan(&hasTeam, &name, &notABT)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("account cre team: %w", err)
+	}
+	if !hasTeam || notABT {
+		return "", true, nil
+	}
+	if name == nil || *name == "" {
+		return "", false, nil
+	}
+	return *name, true, nil
 }
 
 // AccountDefaultWatcherEmails implements CaseRepository.

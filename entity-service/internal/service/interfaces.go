@@ -875,6 +875,10 @@ type CaseService interface {
 	AccountDefaultWatcherEmails(ctx context.Context, projectID string) ([]string, error)
 	// AccountSRETeam returns the SRE team of the account owning projectID; "" with no error when there is none or no Postgres access.
 	AccountSRETeam(ctx context.Context, projectID string) (id, name string, err error)
+	// AccountCRETeam returns the ABT a case routes to: viewTeam (the case view's team) classified, else the CRE team
+	// of the account owning projectID (CaseRepository.AccountCRETeam). name is "" with known true when there is no
+	// ABT (no CRE team, or one that is not a CRE ABT); known is false when it cannot tell, or with no Postgres access.
+	AccountCRETeam(ctx context.Context, projectID, viewTeam string) (name string, known bool, err error)
 	// ProjectOnboardingInfo returns projectID's own onboarding status and
 	// evaluation-account flag -- see CaseRepository.ProjectOnboardingInfo's
 	// own doc comment. A project with no linked account
