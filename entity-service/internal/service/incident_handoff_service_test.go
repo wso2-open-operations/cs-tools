@@ -458,8 +458,12 @@ func TestHandOffIncidentToSpecialist_GithubOutcomes(t *testing.T) {
 			if gotErr != c.wantError || resp.Handoff.GithubIssue != nil {
 				t.Errorf("githubIssueError %q issue %+v, want %q and none", gotErr, resp.Handoff.GithubIssue, c.wantError)
 			}
-			if len(notes) != 1 || notes[0] != short {
-				t.Errorf("follow-up notes %q, want [%q]", notes, short)
+			wantNote := short
+			if c.wantError != "" {
+				wantNote += " The internal GitHub issue could not be created (" + c.wantError + "); raise it manually."
+			}
+			if len(notes) != 1 || notes[0] != wantNote {
+				t.Errorf("follow-up notes %q, want [%q]", notes, wantNote)
 			}
 		})
 	}

@@ -9374,7 +9374,9 @@ best effort. Each product's repo picks a token by `github.credential`
 (`{"<credential>":"<token>"}`, falling back to `GITHUB_TOKEN`), one client
 per credential (`WithHandoffIssueCreators`), independent of the
 change-request GitHub sync. No token: the handoff still succeeds and reports
-`githubIssueError`. No webhook -- SN never reads anything back from the
+`githubIssueError`, and the escalated note says the issue could not be created (reason only) so the
+failure outlives the dialog. The body stays under `githubIssueBodyMax` (60000, GitHub refuses 65,536
+with a 422): inline base64 images are replaced by `[image omitted]` and only the description is cut. No webhook -- SN never reads anything back from the
 issue. `IncidentView.SpecialistHandoff` is derived at
 read time from those notes and the task, as SN's `getHandoffSummary` does.
 

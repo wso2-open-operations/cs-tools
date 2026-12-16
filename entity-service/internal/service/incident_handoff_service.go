@@ -204,12 +204,17 @@ func handoffReasonBlob(req domain.HandOffIncidentToSpecialistRequest, descriptio
 }
 
 // handoffEscalatedNote is the note handOff writes after the GitHub attempt,
-// with the issue link when one was opened.
-func handoffEscalatedNote(actorLabel string, issue *domain.IncidentSpecialistHandoffGithubIssue) string {
+// with the issue link when one was opened, or when the product expects an
+// issue and none was filed, a line saying so: the failure would otherwise
+// vanish once the dialog closes. issueErr is the reason text only, never a
+// token or response body.
+func handoffEscalatedNote(actorLabel string, issue *domain.IncidentSpecialistHandoffGithubIssue, issueErr *string) string {
 	note := "Escalated to Special Ops team. Escalated by " + actorLabel
 	if issue != nil {
 		note += " Opened an internal issue. Please access the ticket using the link " + issue.URL +
 			" to add more details to the ticket if needed"
+	} else if issueErr != nil && *issueErr != "" {
+		note += " The internal GitHub issue could not be created (" + *issueErr + "); raise it manually."
 	}
 	return note
 }
@@ -309,7 +314,7 @@ func (s *incidentService) HandOffIncidentToSpecialist(ctx context.Context, req d
 			PortalBaseURL: s.handoffPortalBaseURL,
 		})
 	}
-	if _, err := s.repo.CreateIncidentComment(ctx, req.IncidentID, domain.CommentTypeWorkNote, handoffEscalatedNote(label, result.GithubIssue), email); err != nil {
+	if _, err := s.repo.CreateIncidentComment(ctx, req.IncidentID, domain.CommentTypeWorkNote, handoffEscalatedNote(label, result.GithubIssue, result.GithubIssueError), email); err != nil {
 		// The handoff itself is committed; only this note is missing.
 		slog.ErrorContext(ctx, "specialist handoff: escalated note not written", "incidentId", req.IncidentID, "error", err)
 	}
@@ -380,13 +385,17 @@ func (s *incidentService) fileHandoffIssue(ctx context.Context, product *Special
 	labels := product.Github.Labels.labelsFor(inc.Priority, inc.Environment)
 	created, err := client.CreateIssue(ctx, owner, repo, buildHandoffIssueTitle(inc), buildHandoffIssueBody(in), labels)
 	if err != nil {
-		slog.WarnContext(ctx, "specialist handoff: GitHub issue not created", "incidentId", inc.IncidentID, "error", err)
+		attrs := []any{"incidentId", inc.IncidentID, "owner", owner, "repo", repo}
 		// IncidentHandoffUtils' wording: the status GitHub answered with, or
 		// the failure when there was no answer.
 		msg := "GitHub issue creation failed: " + err.Error()
 		if apiErr := (*github.Error)(nil); errors.As(err, &apiErr) {
 			msg = fmt.Sprintf("GitHub issue creation failed (%d)", apiErr.StatusCode)
+			attrs = append(attrs, "status", apiErr.StatusCode)
+		} else {
+			attrs = append(attrs, "error", err)
 		}
+		slog.ErrorContext(ctx, "specialist handoff: GitHub issue not created", attrs...)
 		return nil, &msg
 	}
 	return &domain.IncidentSpecialistHandoffGithubIssue{URL: created.HTMLURL, Number: created.Number, Repo: repo}, nil
