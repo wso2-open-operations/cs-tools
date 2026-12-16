@@ -77,7 +77,7 @@ const (
 func RenderPlgOverviewReport(r PlgOverviewReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<p style="margin:0 0 10px;">Here is the PLG overview for %s to %s.</p>`, escapeHTML(r.From), escapeHTML(r.To))
-	fmt.Fprintf(&b, `<p style="margin:0 0 6px; font-size:13px; color:#8a8f98;">Charts count each organisation once, by its first registration in the period; activations count the organisations that first opened a product's console in it, from console access events.</p>`)
+	fmt.Fprintf(&b, `<p style="margin:0 0 6px; font-size:13px; color:#8a8f98;">Charts count each organisation once, by its first registration in the period.</p>`)
 
 	plgBarSection(&b, "Registration trends", "Choreo Cloud registrations per day.", r.Trend, false)
 	plgBarSection(&b, "Registrations by region", "", r.Regions, true)
