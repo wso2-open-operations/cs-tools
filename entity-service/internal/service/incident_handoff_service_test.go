@@ -613,6 +613,12 @@ func TestSpecialistHandoff_GithubCredentials(t *testing.T) {
 	if token("wso2-enterprise") != "tok-org" || token("asgardeo") != "tok-asg" || token("other") != "tok-fallback" {
 		t.Errorf("tokens %q %q %q", token("wso2-enterprise"), token("asgardeo"), token("other"))
 	}
+	if blank, _ := ParseSpecialistHandoffGithubTokens("", "  \t"); blank("wso2-enterprise") != "" {
+		t.Errorf("a whitespace-only fallback must read as no token, got %q", blank("wso2-enterprise"))
+	}
+	if padded, _ := ParseSpecialistHandoffGithubTokens("", " tok-fallback "); padded("any") != "tok-fallback" {
+		t.Errorf("fallback must be trimmed, got %q", padded("any"))
+	}
 	if none, _ := ParseSpecialistHandoffGithubTokens("", ""); none("wso2-enterprise") != "" {
 		t.Error("no tokens and no fallback: want empty")
 	}

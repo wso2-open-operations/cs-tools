@@ -484,6 +484,10 @@ func ParseSpecialistHandoffGithubTokens(raw, fallback string) (func(credential s
 			}
 		}
 	}
+	// A fallback of only whitespace (an env var set to " ") is no token: left
+	// as is it would pass the "has a token" check and every issue would fail
+	// authentication instead of logging that no token is set.
+	fallback = strings.TrimSpace(fallback)
 	return func(credential string) string {
 		if tok, ok := tokens[credential]; ok {
 			return strings.TrimSpace(tok)
