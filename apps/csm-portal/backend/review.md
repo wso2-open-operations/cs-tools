@@ -82,6 +82,9 @@ failure class turns up during review that isn't on this list, add it here in the
       `status`, so a body entity-service refused left the change applied and unrecorded.
 - [ ] An irreversible change applied before its decision is recorded holds a claim from before the change
       until the record is written, so a reject, cancel or second approval cannot land in between.
+- [ ] A setting keyed by a name the upstream owns (WSO2 Cloud product codes) is checked against a real environment's
+      answer, not only a fake's: `WSO2_CLOUD_ENTERPRISE_PLANS` used `identity`/`integration` while Dev's subscriptions say
+      `identity-platform`/`integration-platform`, so every upgrade form refused until the keys were corrected.
 - [ ] A filter/search param added to a handler is verified against a real, locally-run upstream
       service — not just a hand-written fake — before trusting that it actually narrows results.
       A fake proves the Go code calls the client correctly; it never proves the filter works.
