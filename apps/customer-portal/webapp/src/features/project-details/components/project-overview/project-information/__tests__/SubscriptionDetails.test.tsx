@@ -48,10 +48,10 @@ vi.mock("@features/project-details/utils/projectDetails", () => ({
   getSubscriptionColor: vi.fn((status) =>
     status === SUBSCRIPTION_STATUS.EXPIRED ? "error" : "success",
   ),
-  getRemainingDays: vi.fn((end) => (end === "expired-date" ? 0 : 30)),
   calculateProgress: vi.fn((_start, end) =>
     end === "expired-date" ? 100 : 50,
   ),
+  getRemainingDays: vi.fn(() => 30),
 }));
 
 describe("SubscriptionDetails", () => {
@@ -65,12 +65,13 @@ describe("SubscriptionDetails", () => {
     render(<SubscriptionDetails {...defaultProps} />);
 
     expect(screen.getByText("Subscription Period")).toBeInTheDocument();
-    // An active subscription shows no status chip; only non-active states do.
-    expect(screen.queryByText(SUBSCRIPTION_STATUS.ACTIVE)).toBeNull();
+    // An active subscription shows no status chip; only other states do.
+    expect(screen.queryByText(SUBSCRIPTION_STATUS.ACTIVE)).not.toBeInTheDocument();
     expect(screen.getByText("Start")).toBeInTheDocument();
     expect(screen.getByText("Jan 1, 2023")).toBeInTheDocument();
     expect(screen.getByText("End")).toBeInTheDocument();
     expect(screen.getByText("Dec 31, 2024")).toBeInTheDocument();
+    // The time left is shown as a day count under "Remaining".
     expect(screen.getByText("Remaining")).toBeInTheDocument();
     expect(screen.getByText("30 days")).toBeInTheDocument();
   });

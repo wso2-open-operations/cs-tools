@@ -814,6 +814,8 @@ interface BeCaseUpdateNever {
   workState?: never;
   assigneeEmail?: never;
   watchList?: never;
+  addWatchers?: never;
+  removeWatchers?: never;
   parentId?: never;
   subject?: never;
   description?: never;
@@ -917,6 +919,15 @@ export type BeCaseUpdatePayload =
    * see {@link BeUpdateIncidentPayload}).
    */
   | (Omit<BeCaseUpdateNever, "watchList"> & { watchList: string[] })
+  /**
+   * Add one or more users to the watch list (platform user UUIDs), applied by
+   * the backend against the list stored at that moment — unlike `watchList`,
+   * it cannot drop a watcher someone else added since this page loaded.
+   * PostgreSQL data source only. Still exactly one field per request.
+   */
+  | (Omit<BeCaseUpdateNever, "addWatchers"> & { addWatchers: string[] })
+  /** Remove users from the watch list; the counterpart of `addWatchers`. */
+  | (Omit<BeCaseUpdateNever, "removeWatchers"> & { removeWatchers: string[] })
   /**
    * UUID of another case, incident, change request, or problem to link this
    * case to as its parent (ServiceNow only, the hierarchical
@@ -1409,6 +1420,8 @@ export interface BeCaseCommentCreatePayload {
   type: BeCreatableCommentType;
   /** Rich-text HTML body. */
   content: string;
+  /** Post as "system". Announcement updates only; ignored elsewhere. */
+  asSystem?: boolean;
 }
 
 export interface BeCaseCommentSearchPayload {
@@ -1728,17 +1741,22 @@ export interface BeGrantableRolesResponse {
   roles: BeGrantableRole[];
 }
 
-/** `POST /users/{id}/roles` request body — grant one or more portal role keys
- * (see `GET /roles/grantable`) to an already-existing user via SCIM. */
-export interface BeGrantUserRolesPayload {
-  roles: string[];
+/** `PATCH /users/{id}/roles` request body — the changes to make to an
+ * already-existing user's portal roles, as role keys (see `GET
+ * /roles/grantable`). A role named in neither list is left alone; at least one
+ * key is required overall, and none may be in both lists. */
+export interface BePatchUserRolesPayload {
+  add?: string[];
+  remove?: string[];
 }
 
-/** `POST /users/{id}/roles` response. `granted` is always present (an empty
- * array, never `null`, on total failure); `failed` is omitted entirely on
- * full success rather than sent as an empty array. */
-export interface BeGrantUserRolesResponse {
-  granted: string[];
+/** `PATCH /users/{id}/roles` response. `added` and `removed` are always
+ * present (empty arrays, never `null`); `failed` lists the keys whose change
+ * was not made, from either list, and is omitted entirely on full success
+ * rather than sent as an empty array. */
+export interface BePatchUserRolesResponse {
+  added: string[];
+  removed: string[];
   failed?: string[];
 }
 
@@ -1784,6 +1802,8 @@ export type BeAccountTier = "basic" | "enterprise";
 export interface BeAccount {
   id: string;
   sfId?: string;
+  /** Direct link to the account's Salesforce record; omitted when not configured. */
+  salesforceUrl?: string;
   name?: string;
   tier?: BeAccountTier;
   region?: string;
@@ -1826,6 +1846,8 @@ export interface BeProject {
   /** Nested on the wire (ServiceNow data source); absent when the project has no linked account. */
   account?: { id: string; name: string };
   sfId?: string;
+  /** Direct link to the project's Salesforce record; omitted when not configured. */
+  salesforceUrl?: string;
   name?: string;
   projectKey?: string;
   /** The project's short key, e.g. "WSO2-1000" (ServiceNow/entity-service field name: `key`). */
@@ -1885,6 +1907,8 @@ export interface BeProjectMetadata {
      * service request against this project.
      */
     srProductCategories?: string[] | null;
+    /** The project's type; `name` is "Internal App Support" for an internal project. */
+    projectType?: { id: string; name: string };
   };
 }
 
@@ -2143,7 +2167,7 @@ export interface BeDeploymentSearchResponse extends BeSearchResponseBase {
 // Products + product versions
 // ---------------------------------------------------------------------------
 
-export type BeProductClass = "software" | "service";
+export type BeProductClass = "software" | "service" | "internal_app";
 export type BeProductSupportStatus =
   | "available"
   | "extended"
@@ -2258,13 +2282,13 @@ export interface BeDeployedProductSearchResponse extends BeSearchResponseBase {
 }
 
 /**
- * Request body for `POST /deployments/{id}/products`. All three ID fields are
- * required per the OpenAPI spec. Sizing fields are optional.
+ * Request body for `POST /deployments/{id}/products`. `versionId` is left out
+ * for an internal_app product. Sizing fields are optional.
  */
 export interface BeDeployedProductCreatePayload {
   projectId: string;
   productId: string;
-  versionId: string;
+  versionId?: string;
   cores?: number;
   tps?: number;
   description?: string;
@@ -3325,10 +3349,20 @@ export interface BeAssignTeamLeadPayload {
 
 /** `PATCH /users/{id}` request body — both fields optional, at least one
  * required. See `apps/csm-portal/backend`'s own CLAUDE.md: restricted to
- * cs_engineer/admin, for updating someone else's profile by id. */
+ * cs_engineer/admin, for updating someone else's profile by id.
+ *
+ * makeInternal is narrower: admin-only, and only for a @wso2.com target --
+ * true grants the "internal" role and revokes the external-side role set,
+ * the only way to actually change the backend's user_type. Combinable with
+ * timeZone/phone in the same call, or sent alone.
+ *
+ * active is admin-only too: true activates, false deactivates the user. The
+ * backend refuses an admin deactivating their own account. */
 export interface BeUpdateUserPayload {
   timeZone?: string;
   phone?: string;
+  makeInternal?: boolean;
+  active?: boolean;
 }
 
 export interface BeTeamSearchResponse {
@@ -3348,7 +3382,9 @@ export interface BeItService {
 }
 
 export interface BeItServiceSearchPayload {
-  filters?: { searchQuery?: string };
+  /** `ids` narrows to those services. Absent or empty means no id filter (the
+   * whole catalogue), so callers must not send an empty list. Max 200. */
+  filters?: { searchQuery?: string; ids?: string[] };
   pagination: BePagination;
 }
 
@@ -3736,6 +3772,8 @@ export interface BeIncident {
   parentIncident?: BeEntityRef | null;
   assignmentGroup?: BeEntityRef | null;
   assignedTo?: BeEntityRef | null;
+  /** The incident's service; absent or null when it has none (the list endpoint returns it). */
+  service?: BeEntityRef | null;
   createdOn?: string;
   createdBy?: string;
   updatedOn?: string;
@@ -3905,11 +3943,29 @@ export interface BeUpdateIncidentPayload {
   assignmentGroupId?: string | null;
   assignedEngineerId?: string | null;
   /**
-   * Full replacement watch list, as platform user UUIDs — not a delta. An
-   * explicitly empty array is meaningful and clears the watch list; omitting
-   * the key leaves it unchanged.
+   * Full replacement watch list, as platform user UUIDs. An explicitly empty
+   * array is meaningful and clears the watch list; omitting the key leaves it
+   * unchanged. It overwrites whatever is stored, so a page working from a stale
+   * copy drops watchers added since: prefer `addWatchers` / `removeWatchers`.
+   * Not combinable with them.
    */
   watchList?: string[];
+  /**
+   * Users to add to the watch list (platform user UUIDs), applied by the backend
+   * against the list stored at that moment, so concurrent changes are kept.
+   * PostgreSQL data source only. May be sent with `removeWatchers` and other
+   * fields.
+   */
+  addWatchers?: string[];
+  /** Users to remove from the watch list; the counterpart of `addWatchers`. */
+  removeWatchers?: string[];
+  /**
+   * Open outages of the incident to close in the same request as a move to
+   * RESOLVED, CLOSED or CANCELLED. Every open outage must be listed or the
+   * backend refuses the move (409, naming the outage). `end` is a backend
+   * `YYYY-MM-DD HH:mm:ss` UTC string; omitted means now.
+   */
+  closeOutages?: { outageId: string; end?: string }[];
   workNotes?: string | null;
   additionalComments?: string | null;
   /** The generic parent (`work_item.parent_id`), not the parent incident. */
@@ -4239,6 +4295,8 @@ export interface BeProblemSearchView {
   subject?: string;
   state?: BeProblemState;
   assignmentGroup?: BeEntityRef | null;
+  /** The problem's own service, else its primary incident's. */
+  service?: BeEntityRef | null;
   assignedTo?: BeEntityRef | null;
 }
 
@@ -4248,7 +4306,11 @@ export interface BeProblemSearchView {
  * `problem_filters.go`) exactly. Notably smaller than incidents'/change
  * requests' own field sets — don't assume parity across resources.
  */
-export type BeProblemFieldFilterField = "state" | "assignmentGroupId";
+export type BeProblemFieldFilterField =
+  | "state"
+  | "assignmentGroupId"
+  | "serviceId"
+  | "assignedUserId";
 
 /** `op` enum accepted by a problem search's generic `filters` array —
  * mirrors `problemFilterOpSet` in `problem_filters.go`; today every
@@ -6045,6 +6107,21 @@ export interface BeChangeRequestStandardChange {
   parameters: Array<BeStandardChangeParameter & { value: string | null }> | null;
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 /** One row of the audit log (`POST /audit-log/search`): one changed field of one
  * record. A delete is logged in one of two shapes: one row whose `fieldName` is
  * `__row__` and whose `oldValue` is the whole old row, or (rows written before that
@@ -6175,4 +6252,39 @@ export interface BeAuditChangeRequestsResponse {
 /** Body of an approve, reject or cancel. A note is required to reject. */
 export interface BeDecideAuditChangeRequestPayload {
   note?: string;
+}
+
+/** `POST /accounts`: an account with no Salesforce record. */
+export interface BeCreateInternalAccountPayload {
+  name: string;
+}
+
+export interface BeInternalAccount {
+  id: string;
+  name: string;
+}
+
+/** `POST /accounts/{id}/projects`: an Internal App Support project. */
+export interface BeCreateInternalProjectPayload {
+  name: string;
+  key: string;
+}
+
+export interface BeCreatedInternalProject {
+  id: string;
+  accountId: string;
+  name: string;
+  key: string;
+}
+
+/** `POST /projects/{id}/contacts` for an Internal App Support project. */
+export interface BeInviteInternalContactPayload {
+  email: string;
+  roles: string[];
+}
+
+/** `POST /projects/{id}/contacts/roles`: replaces the person's roles (at least one). */
+export interface BeUpdateInternalContactRolesPayload {
+  email: string;
+  roles: string[];
 }

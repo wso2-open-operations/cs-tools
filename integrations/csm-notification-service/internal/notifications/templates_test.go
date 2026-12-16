@@ -973,3 +973,29 @@ func TestRenderSLABreachTeamEmail_OmitsPriorityRowWhenSeverityEmpty(t *testing.T
 		}
 	})
 }
+
+// TestRenderProjectContactAddedInternalEmail checks the internal-member email
+// carries the same details and footer as the customer invitations.
+func TestRenderProjectContactAddedInternalEmail(t *testing.T) {
+	body := RenderProjectContactAddedInternalEmail(ProjectContactInvitedEmailData{
+		DisplayName: "Alex P", ProjectName: "People Ops", ProjectKey: "PEOPLE-OPS",
+		Roles: []string{"Admin"}, ProjectURL: "https://portal.example.com/projects/p-1",
+	})
+	for _, want := range []string{
+		"Welcome to Choreo Labs Support", "Hi Alex P,", "You can now access <b>People Ops</b> and create and manage cases.",
+		"PEOPLE-OPS", "Watch the getting-started video",
+		`href="https://portal.example.com/projects/p-1"`, ">Go to Support Portal</a>",
+		"mailto:support@wso2.com", "Cheers!<br>The Choreo Labs Team",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("internal-member email is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<!-- [") {
+		t.Error("internal-member email carries an unfilled placeholder")
+	}
+	// Internal projects carry no role: it is never shown, even when sent.
+	if strings.Contains(body, ">Your role<") || strings.Contains(body, "Admin") {
+		t.Error("the internal-member email should not show a role")
+	}
+}

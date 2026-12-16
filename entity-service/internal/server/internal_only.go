@@ -20,11 +20,15 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
+
+// sanitizeLog strips CR/LF characters from a string to prevent log injection.
+var sanitizeLog = strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace
 
 // internalOnly wraps a handler so only internal callers (an internal client
 // credential, or a user token whose active user rows are all INTERNAL) reach
@@ -53,7 +57,7 @@ func internalOnly(access service.AccessService, next http.HandlerFunc) http.Hand
 			case errors.As(err, &sue):
 				apierror.WriteJSON(w, http.StatusServiceUnavailable, sue.Msg)
 			default:
-				log.Printf("internalOnly: resolve scope for %s: %v", r.Method, err)
+				log.Printf("internalOnly: resolve scope for %s: %s", sanitizeLog(r.Method), sanitizeLog(err.Error())) // #nosec G706 -- method and error sanitized
 				apierror.WriteJSON(w, http.StatusInternalServerError, "internal server error")
 			}
 			return

@@ -17,11 +17,12 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import SearchBar from "@components/header/SearchBar";
+import { TestProviders } from "@utils/test-utils/TestProviders";
 
 vi.mock("react-router", () => ({
   useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: "/projects/proj-1", search: "", state: null }),
   useParams: () => ({ projectId: "proj-1" }),
-  useLocation: () => ({ pathname: "/proj-1/dashboard", search: "" }),
 }));
 
 vi.mock("@hooks/useDebouncedValue", () => ({
@@ -69,11 +70,15 @@ vi.mock("@components/error/Error500Page", () => ({
 
 describe("SearchBar", () => {
   it("should render the search input with correct placeholder", () => {
-    render(<SearchBar projectId="proj-1" />);
-
-    const searchInput = screen.getByPlaceholderText(
-      "What are you looking for?",
+    render(
+      <TestProviders>
+        <SearchBar projectId="proj-1" />
+      </TestProviders>,
     );
+
+    // The placeholder has read "What are you looking for?" since the search
+    // grew change requests (b1cb78294).
+    const searchInput = screen.getByPlaceholderText("What are you looking for?");
     expect(searchInput).toBeInTheDocument();
   });
 });

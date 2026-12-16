@@ -139,6 +139,42 @@ func TestIngest_ServiceNowForwardStoresCanonicalAlerts(t *testing.T) {
 	}
 }
 
+func TestIngest_DescriptionIsTheRawPayload(t *testing.T) {
+	sub := &fakeSubmitter{}
+	rec := do(t, newIngestServer(t, sub, nil), "POST", SourceRoutePrefix+"datadog", datadogBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if got := sub.calls[0][0].Description; got != datadogBody {
+		t.Errorf("description = %q, want the raw payload %q", got, datadogBody)
+	}
+}
+
+func TestIngest_PrometheusBatchSharesTheRawPayloadAsDescription(t *testing.T) {
+	sub := &fakeSubmitter{}
+	rec := do(t, newIngestServer(t, sub, nil), "POST", SourceRoutePrefix+"prometheus", prometheusBatch)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	for i, a := range sub.calls[0] {
+		if a.Description != prometheusBatch {
+			t.Errorf("alert %d description = %q, want the raw payload", i, a.Description)
+		}
+	}
+}
+
+func TestIngest_ServiceNowForwardKeepsItsOwnDescription(t *testing.T) {
+	sub := &fakeSubmitter{}
+	body := `[{"source":"AWS","severity":"Critical","unique_identifier":"a1","description":"disk full"}]`
+	rec := do(t, newIngestServer(t, sub, nil), "POST", SourceRoutePrefix+"servicenow", body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if got := sub.calls[0][0].Description; got != "disk full" {
+		t.Errorf("description = %q, want the forwarded description", got)
+	}
+}
+
 func TestIngest_PrometheusBatch503WhenAnyFails(t *testing.T) {
 	sub := &fakeSubmitter{err: errors.New("alert could not be stored")}
 	rec := do(t, newIngestServer(t, sub, nil), "POST", SourceRoutePrefix+"prometheus", prometheusBatch)

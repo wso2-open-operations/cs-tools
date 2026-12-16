@@ -256,7 +256,10 @@ func (s *salesforceEventService) ingestMembershipRecord(ctx context.Context, mem
 		s.recordDatabaseStepFailed(ctx, step, err)
 		return err
 	}
-	invalidateUser(ctx, s.membership.UserCache, res.UserID, in.Email)
+	s.afterUserWrite(ctx, res.UserID, in.ContactEmail, res.EmailChanged, res.PreviousEmail, res.InviteMembership, in.ContactSfID, in.ContactFirstName, in.ContactLastName, in.IsCsIntegrationUser)
+	if in.Email != in.ContactEmail {
+		invalidateUser(ctx, s.membership.UserCache, res.UserID, in.Email)
+	}
 	slog.InfoContext(ctx, "salesforce: project contact ingested",
 		"membershipSfId", membershipSfID, "state", in.State, "projectId", res.ProjectID, "projectContactId", res.ProjectContactID,
 		"createdUser", res.CreatedUser, "createdAccountContact", res.CreatedAccountContact, "createdProjectContact", res.CreatedProjectContact)
@@ -422,10 +425,19 @@ func buildMembershipUpsert(pc salesentity.ProjectContact, contact salesentity.Co
 		return domain.SalesforceMembershipUpsert{}, nil, err
 	}
 
-	email := strings.ToLower(strings.TrimSpace(pc.Email))
-	contactEmail := strings.ToLower(strings.TrimSpace(derefString(contact.Email)))
+	email, err := normalizeContactEmail(pc.Email)
+	if err != nil {
+		return domain.SalesforceMembershipUpsert{}, nil, &apierror.ValidationError{Msg: "project contact " + pc.ID + " email " + err.Error()}
+	}
+	contactEmail, err := normalizeContactEmail(derefString(contact.Email))
+	if err != nil {
+		return domain.SalesforceMembershipUpsert{}, nil, &apierror.ValidationError{Msg: "contact of project contact " + pc.ID + " email " + err.Error()}
+	}
 	if contactEmail == "" {
-		contactEmail = strings.ToLower(strings.TrimSpace(derefString(pc.Contact.Email)))
+		contactEmail, err = normalizeContactEmail(derefString(pc.Contact.Email))
+		if err != nil {
+			return domain.SalesforceMembershipUpsert{}, nil, &apierror.ValidationError{Msg: "contact of project contact " + pc.ID + " email " + err.Error()}
+		}
 	}
 	if email == "" {
 		email = contactEmail

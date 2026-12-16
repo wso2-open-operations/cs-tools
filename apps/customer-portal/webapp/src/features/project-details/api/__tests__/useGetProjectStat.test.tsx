@@ -20,7 +20,35 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useGetProjectStat } from "@features/project-details/api/useGetProjectStat";
 import type { ReactNode } from "react";
 
-const mockAuthFetch = vi.fn();
+const validProjectId = "1890347890";
+
+const mockProjectStats = {
+  projectStats: {
+    openCases: 3,
+    activeChats: 1,
+    deployments: 2,
+    slaStatus: "All Good",
+    outstandingCaseCount: 3,
+    outstandingServiceRequestCount: 0,
+    outstandingEngagementCount: 0,
+    outstandingSraCount: 0,
+    outstandingChangeRequestCount: 0,
+    outstandingAnnouncementCount: 0,
+  },
+  recentActivity: {
+    totalHours: 10,
+    billableHours: 8,
+    lastDeploymentOn: "2026-01-01 00:00:00",
+  },
+};
+
+// The hook calls the backend through the authenticated client. The stand-in
+// backend has stats for one project and answers any other id with a 404.
+const mockAuthFetch = vi.fn(async (url: string) =>
+  url === `https://api.test/projects/${validProjectId}/stats`
+    ? { ok: true, status: 200, json: async () => mockProjectStats }
+    : { ok: false, status: 404, statusText: "Not Found" },
+);
 
 vi.mock("@/hooks/useAuthApiClient", () => ({
   useAuthApiClient: () => mockAuthFetch,
@@ -59,16 +87,6 @@ const createWrapper = () => {
 describe("useGetProjectStat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAuthFetch.mockImplementation(async (url: string) => {
-      if (url.endsWith("/projects/1890347890/stats")) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ projectStats: {}, recentActivity: {} }),
-        };
-      }
-      return { ok: false, status: 404, statusText: "Not Found" };
-    });
     (
       window as unknown as {
         config?: { CUSTOMER_PORTAL_BACKEND_BASE_URL?: string };
@@ -79,8 +97,6 @@ describe("useGetProjectStat", () => {
   });
 
   it("should return project stats for a valid project ID", async () => {
-    const validProjectId = "1890347890";
-
     const { result } = renderHook(() => useGetProjectStat(validProjectId), {
       wrapper: createWrapper(),
     });
@@ -89,8 +105,8 @@ describe("useGetProjectStat", () => {
 
     const response = result.current.data;
     expect(response).toBeDefined();
-    expect(response?.projectStats).toBeDefined();
-    expect(response?.recentActivity).toBeDefined();
+    expect(response?.projectStats).toEqual(mockProjectStats.projectStats);
+    expect(response?.recentActivity).toEqual(mockProjectStats.recentActivity);
   });
 
   it("should error for an invalid project ID", async () => {
@@ -103,6 +119,8 @@ describe("useGetProjectStat", () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(result.current.error).toBeDefined();
+    // The hook reports the backend's status text; the older "not found for
+    // ID" wording came from the mock mode removed in 80bfbe284.
     expect(result.current.error?.message).toContain(
       "Error fetching project stats: Not Found",
     );

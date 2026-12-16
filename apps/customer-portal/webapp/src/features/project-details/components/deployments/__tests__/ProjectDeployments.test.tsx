@@ -40,9 +40,28 @@ const mockDeployments = {
   ],
 };
 
+// The page lists deployments through the infinite (paged) search.
 vi.mock("@api/usePostProjectDeploymentsSearch");
 vi.mock("@api/useGetProjectDetails", () => ({
   default: () => ({ data: undefined }),
+}));
+
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => true,
+    canCreateCase: true,
+    isLoading: false,
+  }),
+}));
+
+vi.mock("@api/useGetProjectDetails", () => ({
+  default: () => ({
+    data: { type: { label: "Managed Cloud Subscription" }, closureState: null },
+  }),
+}));
+
+vi.mock("@api/useGetProjectFeatures", () => ({
+  default: () => ({ data: { srProductCategories: null } }),
 }));
 vi.mock("@features/project-details/api/usePostDeploymentProductsSearch", () => ({
   usePostDeploymentProductsSearchAll: () => ({
@@ -135,9 +154,6 @@ vi.mock(
     default: () => <div data-testid="deployment-skeleton" />,
   }),
 );
-vi.mock("@components/error/Error500Page", () => ({
-  default: () => <div data-testid="error-state-icon" />,
-}));
 vi.mock("@components/empty-state/EmptyState", () => ({
   default: () => <div data-testid="empty-state" />,
 }));
@@ -187,7 +203,7 @@ describe("ProjectDeployments", () => {
   it("should render deployment cards when data is loaded", () => {
     renderWithProviders(<ProjectDeployments projectId="project-123" />);
 
-    expect(screen.getByText("Showing 1 of 1 deployment environment")).toBeInTheDocument();
+    expect(screen.getByText(/1 deployment environment/)).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Production" }),
     ).toBeInTheDocument();

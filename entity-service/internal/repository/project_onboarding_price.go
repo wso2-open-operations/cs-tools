@@ -38,7 +38,8 @@ import (
 //     itself follows;
 //  3. among ended lines the latest end, so a finished onboarding still shows
 //     what was paid for the most recent one;
-//  4. the line id, so the answer does not depend on ingest order.
+//  4. the line id (also the tie-break among live lines, as in the derivation),
+//     so the answer does not depend on ingest order.
 //
 // A line with no price is ignored rather than shown as zero: an unpriced line
 // is "not recorded", and a zero would claim the onboarding was free.
@@ -51,7 +52,7 @@ const onboardingPackagePriceQuery = `
 	  AND op.total_price IS NOT NULL
 	ORDER BY (op.service_end_date >= CURRENT_DATE) DESC NULLS LAST,
 	         CASE WHEN op.service_end_date >= CURRENT_DATE THEN op.service_start_date END ASC NULLS LAST,
-	         op.service_end_date DESC NULLS LAST,
+	         CASE WHEN op.service_end_date >= CURRENT_DATE THEN NULL ELSE op.service_end_date END DESC NULLS LAST,
 	         op.id
 	LIMIT 1`
 
@@ -84,4 +85,26 @@ func readAccountArrTodayByID(ctx context.Context, q querier, accountID string) (
 		return nil, fmt.Errorf("read account arr by id: %w", err)
 	}
 	return arr, nil
+}
+
+// projectAccountAIUseEnabledQuery reads the AI tool setting of the account a
+// project belongs to.
+const projectAccountAIUseEnabledQuery = `
+	SELECT a.ai_tool_use_enabled
+	FROM project p
+	JOIN account a ON a.id = p.account_id
+	WHERE p.id = $1::uuid`
+
+// readProjectAccountAIUseEnabled returns the AI tool setting of the project's
+// account, nil when the project has no linked account.
+func readProjectAccountAIUseEnabled(ctx context.Context, q querier, projectID string) (*bool, error) {
+	var enabled *bool
+	err := q.QueryRow(ctx, projectAccountAIUseEnabledQuery, projectID).Scan(&enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read project account ai use setting: %w", err)
+	}
+	return enabled, nil
 }

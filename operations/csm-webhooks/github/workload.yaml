@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: csm-github-webhook
+endpoints:
+- name: csm-github-webhook
+  displayName: CSM GitHub Webhook
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml

@@ -27,7 +27,7 @@ import type { BeIncident } from "@api/backend/types";
 // The bulk actions' requests, and whether the signed-in user may write.
 const { apiMock, access } = vi.hoisted(() => ({
   apiMock: { post: vi.fn(), get: vi.fn(), patch: vi.fn() },
-  access: { canWrite: false },
+  access: { canWrite: false, canAssignIncidentToSelf: false },
 }));
 
 // The backend client reads runtime config at module load, which isn't present
@@ -43,7 +43,7 @@ vi.mock("@api/backend/client", () => ({
   useBackendApi: () => apiMock,
 }));
 vi.mock("@context/current-user/usePortalAccess", () => ({
-  usePortalAccess: () => ({ canWrite: access.canWrite }),
+  usePortalAccess: () => ({ canWrite: access.canWrite, canAssignIncidentToSelf: access.canAssignIncidentToSelf }),
 }));
 // The bulk edit dialog's pickers.
 vi.mock("@api/useSearchUsersByName", () => ({
@@ -103,7 +103,7 @@ vi.mock("@components/FilteredExportMenu", () => ({
 const mockedUseSearch = vi.mocked(useSearchIncidents);
 // The picker lists every column: the original seven, shown by default, and
 // the seven optional ones.
-const INCIDENT_COLUMN_COUNT = 14;
+const INCIDENT_COLUMN_COUNT = 15;
 
 let queryClient: QueryClient;
 
@@ -128,6 +128,7 @@ const INCIDENT: BeIncident = {
   parent: { id: "inc-0", name: "INC0000000" },
   assignmentGroup: { id: "team-1", name: "Platform CRE" },
   assignedTo: { id: "user-2", name: "Jane Doe" },
+  service: { id: "svc-1", name: "Choreo" },
   createdOn: "2026-06-30T00:00:00Z",
   createdBy: "system",
   updatedOn: "2026-07-02T00:00:00Z",
@@ -152,6 +153,7 @@ beforeEach(() => {
   apiMock.patch.mockReset();
   apiMock.get.mockReset();
   access.canWrite = false;
+  access.canAssignIncidentToSelf = false;
   window.localStorage?.clear();
 });
 
@@ -210,6 +212,7 @@ describe("IncidentsTab — customise columns", () => {
       "Caller",
       "State",
       "Priority",
+      "Service",
       "Category",
       "Assignment group",
       "Assigned to",
@@ -264,6 +267,37 @@ describe("IncidentsTab — customise columns", () => {
     expect(screen.getByText("Unassigned")).toBeInTheDocument();
   });
 
+  it("adds the Service column, and shows a dash for an incident without a service", () => {
+    mockResult({
+      data: {
+        incidents: [INCIDENT, { ...INCIDENT, id: "inc-2", number: "INC0000002", service: null }],
+        total: 2,
+        limit: 20,
+        offset: 0,
+      },
+    });
+    render(<IncidentsTab />);
+    // Hidden until chosen, like the other optional columns.
+    expect(screen.queryByRole("columnheader", { name: "Service" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Customise incident columns" }));
+    toggleColumn("Service");
+
+    // The open picker hides the table from the accessibility tree.
+    expect(screen.getByRole("columnheader", { name: "Service", hidden: true })).toBeInTheDocument();
+    const rows = screen.getAllByRole("row", { hidden: true });
+    const cells = (number: string) =>
+      within(rows.find((r) => within(r).queryByText(number))!).getAllByRole("cell", { hidden: true });
+    const column = screen
+      .getAllByRole("columnheader", { hidden: true })
+      .findIndex((h) => h.textContent === "Service");
+    expect(cells("INC0000001")[column]).toHaveTextContent("Choreo");
+    expect(cells("INC0000002")[column]).toHaveTextContent("—");
+    // A long name is capped on the cell itself and readable in full on hover.
+    expect(cells("INC0000001")[column]).toHaveStyle({ maxWidth: "260px" });
+    expect(within(cells("INC0000001")[column]).getByText("Choreo")).toHaveAttribute("title", "Choreo");
+  });
+
   it("never lets the last column be unchecked", () => {
     mockResult({ data: { incidents: [INCIDENT], total: 1, limit: 20, offset: 0 } });
     render(<IncidentsTab />);
@@ -302,6 +336,7 @@ describe("IncidentsTab — bulk selection", () => {
 
   it("selects the open incidents of the page, never a closed one", () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     showRows([INCIDENT, INCIDENT_NEW, INCIDENT_CLOSED]);
     render(<IncidentsTab />);
 
@@ -317,9 +352,32 @@ describe("IncidentsTab — bulk selection", () => {
   });
 });
 
+describe("IncidentsTab — assign-only caller (no write)", () => {
+  it("hides Create incident and offers Assign to me without Edit", () => {
+    access.canAssignIncidentToSelf = true;
+    showRows([INCIDENT, INCIDENT_NEW]);
+    render(<IncidentsTab />);
+
+    expect(screen.queryByRole("button", { name: "Create incident" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all incidents on this page" }));
+    const bar = screen.getByRole("region", { name: "Selected rows" });
+    expect(within(bar).getByRole("button", { name: "Assign to me (2)" })).toBeEnabled();
+    expect(within(bar).queryByRole("button", { name: /^Edit/ })).not.toBeInTheDocument();
+  });
+
+  it("shows Create incident for a write caller", () => {
+    access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
+    showRows([INCIDENT]);
+    render(<IncidentsTab />);
+    expect(screen.getByRole("button", { name: "Create incident" })).toBeInTheDocument();
+  });
+});
+
 describe("IncidentsTab — Assign to me", () => {
   it("assigns every selected incident to the signed-in user", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -334,6 +392,7 @@ describe("IncidentsTab — Assign to me", () => {
 
   it("reports an incident the backend refuses, in its words, and updates the rest", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     const { BackendApiError } = await import("@api/backend/client");
     apiMock.patch.mockImplementation((path: string) =>
       path.endsWith("inc-2")
@@ -359,6 +418,7 @@ describe("IncidentsTab — Assign to me", () => {
 describe("IncidentsTab — bulk edit", { timeout: 20_000 }, () => {
   it("applies only the changed fields to every selected incident", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -409,6 +469,7 @@ describe("IncidentsTab — export", () => {
     toggleColumn("Caller");
     toggleColumn("Category");
     toggleColumn("Assignment group");
+    toggleColumn("Service");
 
     const { header, toRow } = exportProps.current!;
     expect(header).not.toContain("Caller");
@@ -418,6 +479,8 @@ describe("IncidentsTab — export", () => {
     expect(row).toHaveLength(header.length);
     expect(row[header.indexOf("Category")]).toBe("SERVICE_INTERRUPTION");
     expect(row[header.indexOf("Assignment group")]).toBe("Platform CRE");
+    expect(row[header.indexOf("Service")]).toBe("Choreo");
+    expect(toRow({ ...INCIDENT, service: null } as never)[header.indexOf("Service")]).toBe("");
     // An unassigned incident reads "Unassigned" in the export, as in the table.
     toggleColumn("Assigned to");
     const after = exportProps.current!;
@@ -431,6 +494,7 @@ describe("IncidentsTab — export", () => {
 describe("IncidentsTab — bulk runs follow the incident as it is now", { timeout: 20_000 }, () => {
   it("skips an incident already assigned to the user, and one closed since it was picked, saying why", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     const mine = { ...INCIDENT_NEW, id: "inc-4", number: "INC0000004", assignedTo: { id: "user-1", name: "Me" } };
     showRows([INCIDENT, INCIDENT_NEW, mine]);
@@ -459,6 +523,7 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
 
   it("leaves an incident closed since it was picked out of the states the dialog offers", () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     showRows([INCIDENT, INCIDENT_NEW]);
     const view = render(<IncidentsTab />);
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all incidents on this page" }));
@@ -484,6 +549,7 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
 
   it("refreshes each incident's detail and tasks the way a single edit does", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -507,6 +573,7 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
 
   it("refreshes each incident's comments and activity when the edit writes a note", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -529,6 +596,7 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
   // incident's records are refreshed: once for the run, not once per incident.
   it("refreshes every incident's records once for a bulk resolve", async () => {
     access.canWrite = true;
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     const other = { ...INCIDENT, id: "inc-5", number: "INC0000005" };
     showRows([INCIDENT, other]);
@@ -559,15 +627,9 @@ describe("IncidentsTab — bulk runs follow the incident as it is now", { timeou
 
 // These drive the whole edit dialog, which takes a while to render under a loaded suite.
 describe("IncidentsTab — bulk watch list", { timeout: 20_000 }, () => {
-  it("adds a person to each selected incident's own watch list, reading each list first", async () => {
+  it("adds a person to each selected incident by naming only that person, reading no list first", async () => {
     access.canWrite = true;
-    apiMock.get.mockImplementation((path: string) =>
-      Promise.resolve(
-        path.endsWith("inc-1")
-          ? { id: "inc-1", watchList: [{ id: "user-3", name: "Caller Person", email: "c@example.test" }] }
-          : { id: "inc-2", watchList: [] },
-      ),
-    );
+    access.canAssignIncidentToSelf = true;
     apiMock.patch.mockResolvedValue({ id: "x" });
     showRows([INCIDENT, INCIDENT_NEW]);
     render(<IncidentsTab />);
@@ -582,31 +644,12 @@ describe("IncidentsTab — bulk watch list", { timeout: 20_000 }, () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply to 2 incidents" }));
 
     await waitFor(() => expect(screen.getByText("Updated 2 of 2 incidents.")).toBeInTheDocument());
-    expect(apiMock.get).toHaveBeenCalledWith("/incidents/inc-1");
-    expect(apiMock.patch).toHaveBeenCalledWith("/incidents/inc-1", { watchList: ["user-3", "user-7"] });
-    expect(apiMock.patch).toHaveBeenCalledWith("/incidents/inc-2", { watchList: ["user-7"] });
-  });
-
-  it("reads each watch list afresh, never from a cached detail: what it sends replaces the list", async () => {
-    access.canWrite = true;
-    apiMock.get.mockResolvedValue({ id: "inc-1", watchList: [{ id: "user-9", name: "Dave", email: "d@example.test" }] });
-    apiMock.patch.mockResolvedValue({ id: "x" });
-    showRows([INCIDENT]);
-    render(<IncidentsTab />);
-    // A detail opened moments ago, before Dave was added: still fresh by its own staleTime.
-    queryClient.setQueryData(["incident-details", "inc-1"], { id: "inc-1", watchList: [] });
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select all incidents on this page" }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit (1)" }));
-    const dialog = screen.getByRole("dialog", { name: "Edit 1 incident" });
-    const watchInput = within(dialog).getByRole("combobox", { name: "Watch list" });
-    watchInput.focus();
-    fireEvent.keyDown(watchInput, { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("option", { name: /wanda@example.test/ }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply to 1 incident" }));
-
-    await waitFor(() => expect(screen.getByText("Updated 1 of 1 incidents.")).toBeInTheDocument());
-    expect(apiMock.patch).toHaveBeenCalledWith("/incidents/inc-1", { watchList: ["user-9", "user-7"] });
+    // Only the person added is sent, so each incident keeps whoever is on its list by the time the
+    // edit lands (a watcher added since this page loaded is never overwritten), and nothing is read.
+    expect(apiMock.patch).toHaveBeenCalledWith("/incidents/inc-1", { addWatchers: ["user-7"] });
+    expect(apiMock.patch).toHaveBeenCalledWith("/incidents/inc-2", { addWatchers: ["user-7"] });
+    expect(apiMock.get).not.toHaveBeenCalledWith("/incidents/inc-1");
+    expect(apiMock.get).not.toHaveBeenCalledWith("/incidents/inc-2");
   });
 });
 

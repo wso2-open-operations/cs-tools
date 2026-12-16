@@ -12,13 +12,15 @@ open their real directory.
 ## Users
 
 The Users directory lists every account on the platform. Search by username or email
-(case-insensitive), and narrow the list with the Roles, Groups, Teams, and Status filters;
-they combine, so picking a role and a team returns only users who match both.
+(case-insensitive), or paste a user ID or Asgardeo ID to find that exact user, and narrow the list with the
+Roles, Groups, Teams, and Status filters; they combine, so picking a role and a team returns only users who match both.
 
 Click any row to open that person's profile, which shows their full role list and other
-details the table truncates. There's no way to change a user's roles, deactivate an account,
-or edit any field from here: this view is for finding people and checking what they're
-assigned, not managing them.
+details the table truncates. Admins can activate or deactivate an account from the profile
+page. An inactive user is refused by the services that check the flag (for example the Customer
+Portal), but deactivating a staff member does not currently remove their CSM Portal access, and
+you can't deactivate your own account. Beyond that, this view is for finding people and checking
+what they're assigned.
 
 ## Roles
 

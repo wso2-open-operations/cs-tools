@@ -161,7 +161,11 @@ curl -i http://localhost:8080/health
 3. Create the webhook with payload URL = this component's public route, content type
    `application/json`, the same secret as `GITHUB_WEBHOOK_SECRET`, and events **Issues** and
    **Issue comments**.
-4. The integration identity entity-service filters out as its own writes (its
+4. For the SME P0 calls' stop rule ("assigned and In Progress on a project board"), the
+   organization also needs an **organization** webhook: same payload URL and secret, content type
+   `application/json`, event **Projects v2 items** only (GitHub does not send board events to a
+   repository webhook). One per organization, not per repository.
+5. The integration identity entity-service filters out as its own writes (its
    `GITHUB_INTEGRATION_LOGIN` setting) should be a dedicated bot account, not a person, or that
    person's activity becomes invisible to the sync.
 

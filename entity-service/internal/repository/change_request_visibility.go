@@ -160,7 +160,8 @@ func (v CRVisibility) clause(ctx context.Context, wi, cr string, nextArg int) (s
 	cut := fmt.Sprintf("$%d::timestamptz", nextArg+1)
 	return fmt.Sprintf(`(
 		%[1]s.project_id IN (SELECT pc.project_id FROM project_contact pc
-		                      WHERE LOWER(pc.email) = LOWER(%[3]s) AND pc.state = 'REGISTERED')
+		                      WHERE LOWER(pc.email) = LOWER(%[3]s) AND pc.state = 'REGISTERED'
+		                        AND %[8]s)
 		AND (
 		  %[1]s.id IN (SELECT ast.work_item_id
 		                 FROM approval_stage_approver asa
@@ -173,7 +174,8 @@ func (v CRVisibility) clause(ctx context.Context, wi, cr string, nextArg int) (s
 	)`, wi, cr, em, cut,
 			sqlStringList(crVisibilityCustomerStageLabels),
 			sqlStringList(crDesignationApproverStates),
-			sqlStringList(crLegacyVisibleStates)),
+			sqlStringList(crLegacyVisibleStates),
+			linkedMemberUserExists(em)),
 		[]any{email, v.StrictFrom}
 }
 

@@ -18,9 +18,14 @@
 
 import { createContext, useContext } from "react";
 
-/** Whether a day (YYYY-MM-DD) of the rota on screen is a special rotation day. */
-export const SpecialDayContext = createContext<(iso: string) => boolean>(() => false);
+/** Whether a day (YYYY-MM-DD) of the rota on screen is a special rotation
+ *  day. With a zone, only for a zone of that rota: on the server a day is
+ *  special only for windows whose zone belongs to the rota that has the span
+ *  (`team_schedule_shift_works_on`), and the SRE roster also holds IaaS's zones. */
+export type SpecialDayFn = (iso: string, zoneCode?: string) => boolean;
 
-export function useSpecialDay(): (iso: string) => boolean {
+export const SpecialDayContext = createContext<SpecialDayFn>(() => false);
+
+export function useSpecialDay(): SpecialDayFn {
   return useContext(SpecialDayContext);
 }

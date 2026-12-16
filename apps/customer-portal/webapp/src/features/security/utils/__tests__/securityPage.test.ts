@@ -43,6 +43,7 @@ describe("securityPage utils", () => {
     expect(parseSecurityReportViewMode("unknown")).toBe(SecurityReportViewMode.ALL);
   });
 
+  // An unrecognised field falls back to updatedOn since 50eecb5af.
   it("parses case sort field with fallback to updatedOn", () => {
     expect(parseSecurityReportCaseSortField(SecurityReportCaseSortField.state)).toBe(
       SecurityReportCaseSortField.state,

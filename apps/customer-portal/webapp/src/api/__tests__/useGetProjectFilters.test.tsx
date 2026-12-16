@@ -31,6 +31,8 @@ const mockAuthFetch = vi.fn().mockResolvedValue({
   json: () => Promise.resolve(mockFiltersResponse),
 });
 
+// The hook calls the backend through the authenticated client; hand it the
+// per-test fetch mock.
 vi.mock("@/hooks/useAuthApiClient", () => ({
   useAuthApiClient: () => mockAuthFetch,
 }));

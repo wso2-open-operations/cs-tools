@@ -39,7 +39,27 @@ const mockProjectDetail = {
   hasSR: false,
 };
 
-const mockAuthFetch = vi.fn();
+// The hook calls the backend through the authenticated client. The stand-in
+// backend knows one project and answers any other id with a 404 whose body
+// carries the message the hook surfaces.
+const mockAuthFetch = vi.fn(async (url: string) => {
+  if (url === `https://api.test/projects/${mockProjectDetail.id}`) {
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => mockProjectDetail,
+    };
+  }
+  const requestedId = url.split("/").pop();
+  return {
+    ok: false,
+    status: 404,
+    statusText: "Not Found",
+    headers: new Headers(),
+    json: async () => ({ message: `Project with ID ${requestedId} not found` }),
+  };
+});
 
 vi.mock("@/hooks/useAuthApiClient", () => ({
   useAuthApiClient: () => mockAuthFetch,
@@ -78,18 +98,6 @@ const createWrapper = () => {
 describe("useGetProjectDetails", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAuthFetch.mockImplementation(async (url: string) => {
-      if (url.endsWith(`/projects/${mockProjectDetail.id}`)) {
-        return { ok: true, status: 200, json: async () => mockProjectDetail };
-      }
-      return {
-        ok: false,
-        status: 404,
-        statusText: "Not Found",
-        headers: new Headers(),
-        json: async () => ({ message: "Project with ID invalid-id not found" }),
-      };
-    });
     (
       window as unknown as {
         config?: { CUSTOMER_PORTAL_BACKEND_BASE_URL?: string };

@@ -27,6 +27,10 @@ catches it too.
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] A guardrail that keeps customer data from an outside address fails closed (refuse to start) when it is not
+      configured, rather than warning and mailing anyway — the account manager emails first shipped warn-only.
+- [ ] A handler error carries counts, not email addresses or names: the engine logs it, stores it in the ledger and
+      mails it in the alert.
 
 ## API design and naming
 
@@ -99,6 +103,15 @@ catches it too.
 - [ ] A task's own `SUB_CRON_RECIPIENTS` entry is never confused with `ALERT_RECIPIENTS` — for a
       report-style task, `SUB_CRON_RECIPIENTS` is the actual report audience, unrelated to failure
       alerting; a deployment wanting the same people for both has to configure both explicitly.
+
+## Email templates
+
+- [ ] A template baked with `bakeLogo` is also listed in `logoTemplates()` (internal/notify), or
+      `EMAIL_LOGO_LIGHT_URL` and `EMAIL_TEMPLATE_COMPANY_NAME` silently skip it — the SLA breach and the
+      EOL usage reports were each left out once and kept the default branding after an override.
+
+- [ ] White text on a navy region (a template header, a Go-built cell) uses the gradient-clipped span wrapped in
+      `[if !mso]` comments and carries the navy as a gradient too — plain white-on-navy turns dark in Gmail's dark mode.
 
 ## Dates, time zones, and "which clock"
 

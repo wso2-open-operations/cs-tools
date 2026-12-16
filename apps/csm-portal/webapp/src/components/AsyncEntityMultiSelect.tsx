@@ -24,6 +24,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { useMemo, useState, type HTMLAttributes, type JSX } from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
+import { useListboxLoadMore, type LoadMoreState } from "@components/listboxLoadMore";
 
 interface AsyncEntityMultiSelectOption {
   id: string;
@@ -48,12 +49,13 @@ export interface AsyncEntityMultiSelectProps<T> {
   required?: boolean;
   helperText?: string;
   /** Same shape as `AsyncEntitySelect`'s `useSearch` — see its doc comment for
-   * the stable-reference requirement (rules of hooks). */
+   * the stable-reference requirement (rules of hooks). A hook that also returns
+   * `fetchNextPage` has its next page loaded as the list is scrolled to its end. */
   useSearch: (query: string, enabled: boolean, extra?: string) => {
     data: T[] | undefined;
     isFetching: boolean;
     isError: boolean;
-  };
+  } & LoadMoreState;
   getId: (item: T) => string;
   getLabel: (item: T) => string;
   /** Labels for `values` that didn't come from a search this component ran
@@ -91,30 +93,43 @@ export default function AsyncEntityMultiSelect<T>({
   compactSelectedValues = false,
 }: AsyncEntityMultiSelectProps<T>): JSX.Element {
   const [searchTerm, setSearchTerm] = useState("");
+  // What the textbox shows, held here rather than by Autocomplete: it resets
+  // the text on every change of `value`, including a selected value's label
+  // resolving while the user types. Only typing, clearing, picking/removing an
+  // option and leaving the field change it (see `onInputChange`).
+  const [inputValue, setInputValue] = useState("");
   const [open, setOpen] = useState(false);
   const debounced = useDebouncedValue(searchTerm, 300);
   const query = debounced.trim();
 
-  const { data, isFetching, isError } = useSearch(query, open);
+  const { data, isFetching, isError, hasNextPage, isFetchingNextPage, fetchNextPage } = useSearch(query, open);
   const items = useMemo(() => data ?? [], [data]);
 
   const [labelById, setLabelById] = useState<Record<string, string>>(() => knownLabels ?? {});
 
-  const selectedOptions = useMemo<AsyncEntityMultiSelectOption[]>(
-    () =>
-      values.map((v) => {
-        const match = items.find((item) => getId(item) === v);
-        const label = match ? getLabel(match) : (labelById[v] ?? v);
-        return { id: v, label };
-      }),
-    [values, items, labelById, getId, getLabel],
-  );
+  const selectedLabels = values.map((v) => {
+    const match = items.find((item) => getId(item) === v);
+    // A current search result first, then the caller's `knownLabels` as it is
+    // now (it may still be loading when this mounts, and is the fresher name
+    // once it arrives), then the name cached when the value was picked.
+    return match ? getLabel(match) : (knownLabels?.[v] ?? labelById[v] ?? v);
+  });
+  // Keyed on the ids and labels themselves, so the array keeps its identity
+  // while neither changes, rather than on every new search result (or inline
+  // `getId`/`getLabel`).
+  const selectedKey = JSON.stringify([values, selectedLabels]);
+  const selectedOptions = useMemo<AsyncEntityMultiSelectOption[]>(() => {
+    const [ids, labels] = JSON.parse(selectedKey) as [string[], string[]];
+    return ids.map((id, i) => ({ id, label: labels[i] }));
+  }, [selectedKey]);
 
   const options = useMemo<AsyncEntityMultiSelectOption[]>(() => {
     const results = items.map((item) => ({ id: getId(item), label: getLabel(item) }));
     const missing = selectedOptions.filter((o) => !results.some((r) => r.id === o.id));
     return [...missing, ...results];
   }, [items, selectedOptions, getId, getLabel]);
+
+  const listboxProps = useListboxLoadMore({ hasNextPage, isFetchingNextPage, fetchNextPage }, options.length, query);
 
   return (
     <Autocomplete<AsyncEntityMultiSelectOption, true>
@@ -135,6 +150,7 @@ export default function AsyncEntityMultiSelect<T>({
       filterOptions={(opts) => opts}
       getOptionLabel={(opt) => opt.label}
       isOptionEqualToValue={(opt, val) => opt.id === val.id}
+      slotProps={{ listbox: listboxProps }}
       renderOption={(props, option, { selected }) => {
         const { key, ...liProps } = props as HTMLAttributes<HTMLLIElement> & { key: string };
         return (
@@ -176,12 +192,24 @@ export default function AsyncEntityMultiSelect<T>({
       onChange={(_event, next) => {
         setLabelById((prev) => {
           const merged = { ...prev };
-          for (const o of next) merged[o.id] = o.label;
+          // A label that is still just the id is not resolved yet: caching it
+          // would outrank a name `knownLabels` brings in afterwards.
+          for (const o of next) if (o.label !== o.id) merged[o.id] = o.label;
           return merged;
         });
+        // A selection change (picking, or removing a chip, which Autocomplete
+        // reports only here and then as a "reset" below) clears the text, as
+        // Autocomplete itself did. The search term is left as it was.
+        setInputValue("");
         onChange(next.map((o) => o.id));
       }}
+      inputValue={inputValue}
       onInputChange={(_event, val, reason) => {
+        // "reset" is Autocomplete reacting to a new `value` (e.g. a label
+        // resolving): what the user typed stays. Picking or removing an
+        // option and leaving the field still clear it, as before.
+        if (reason === "reset") return;
+        setInputValue(val);
         if (reason === "input") setSearchTerm(val);
         else if (reason === "clear") setSearchTerm("");
       }}

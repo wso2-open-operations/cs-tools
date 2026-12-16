@@ -81,7 +81,7 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
 | entity-service | `internal/smartincident/creator_client.go` | client of `POST /ai/smart-incidents/analyse` (cleaned fields only) |
 | entity-service | `internal/server/alert_pipeline.go` (`newSmartIncidentCreator`) | wiring, started and stopped with the pipeline |
 | entity-service | `internal/config/alerting.go` | `ALERT_SMART_INCIDENT_*`, `ALERT_SMART_GROUP_WINDOW` |
-| entity-service | `migrations/0323_smart_incident_tables.sql`, `0324_smart_incident_plan_and_retention.sql`, `100031_smart_incident_rls.sql` | tables, stored plan, retention indexes, RLS |
+| entity-service | `migrations/0387_smart_incident_tables.sql`, `0388_smart_incident_plan_and_retention.sql`, `100038_smart_incident_rls.sql` | tables, stored plan, retention indexes, RLS |
 | entity-service, shared | `internal/domain/smart_incident.go`, `service/smart_incident_read_service.go`, `repository/smart_incident_read_repo.go`, `handler/smart_incident_handler.go` | types and the read API (`GET /incidents/{id}/smart-incident`) |
 | csm-ai-integration-service | `internal/smartincidents/creator.go`, `internal/handler/smartincidents_creator.go` | the analysis: grouping by root cause, ranked causes, cleaning in and out |
 | csm-notification-service | `internal/events/events.go`, `internal/dispatch/dispatch.go`, `internal/paging/engine.go` | `suppressPaging`: card and SLA clocks, no call (a general incident flag, not creator code) |

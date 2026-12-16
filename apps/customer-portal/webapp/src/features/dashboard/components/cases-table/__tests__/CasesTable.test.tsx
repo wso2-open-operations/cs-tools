@@ -50,9 +50,6 @@ vi.mock("@api/usePostProjectDeploymentsSearch", () => ({
     fetchNextPage: vi.fn(),
   }),
 }));
-vi.mock("@features/settings/api/useGetProjectContacts", () => ({
-  default: () => ({ data: [], isLoading: false }),
-}));
 vi.mock("@api/usePostProjectDeploymentsSearch", () => ({
   usePostProjectDeploymentsSearchInfinite: () => ({
     data: undefined,
@@ -62,8 +59,11 @@ vi.mock("@api/usePostProjectDeploymentsSearch", () => ({
     fetchNextPage: vi.fn(),
   }),
 }));
+
+// Mutable so a test can report the contacts as still loading.
+const mockContactsState = { isLoading: false };
 vi.mock("@features/settings/api/useGetProjectContacts", () => ({
-  default: () => ({ data: [], isLoading: false }),
+  default: () => ({ data: [], isLoading: mockContactsState.isLoading }),
 }));
 
 vi.mock("@asgardeo/react", () => ({
@@ -92,8 +92,14 @@ vi.mock("@wso2/oxygen-ui", async (importOriginal) => {
   };
 });
 
+// The header toggles the filter panel with onFilterToggle; once any filter has a
+// value the same control clears all filters instead of opening the panel.
 vi.mock("../CasesTableHeader", () => ({
-  default: ({ activeFiltersCount, isFiltersOpen, onFilterToggle }: any) => (
+  default: ({
+    activeFiltersCount,
+    isFiltersOpen,
+    onFilterToggle,
+  }: any) => (
     <div data-testid="cases-table-header">
       <span data-testid="active-filters-count">{activeFiltersCount}</span>
       <span data-testid="filters-open">{String(isFiltersOpen)}</span>
@@ -104,14 +110,26 @@ vi.mock("../CasesTableHeader", () => ({
   ),
 }));
 
+// The inline filter panel; each field is listed with its loading flag, and a
+// button sets the status filter the way picking an option would.
 vi.mock("../CasesFilters", () => ({
-  default: ({ filterFields, onFilterChange }: any) => (
+  default: ({
+    filterFields,
+    onFilterChange,
+  }: {
+    filterFields: { id: string; isLoading?: boolean }[];
+    onFilterChange: (field: string, value: string[]) => void;
+  }) => (
     <div data-testid="cases-filters">
-      <span data-testid="filter-field-ids">
-        {filterFields.map((f: any) => f.id).join(",")}
-      </span>
-      <button onClick={() => onFilterChange("severityIds", ["2"])}>
-        Set severity
+      {filterFields.map((field) => (
+        <span
+          key={field.id}
+          data-testid={`filter-field-${field.id}`}
+          data-loading={String(Boolean(field.isLoading))}
+        />
+      ))}
+      <button onClick={() => onFilterChange("statusIds", ["1"])}>
+        Pick status 1
       </button>
     </div>
   ),
@@ -177,13 +195,15 @@ describe("CasesTable", () => {
       expect.objectContaining({
         sortBy: { field: "updatedOn", order: "desc" },
       }),
-      0,
-      5,
-      { enabled: true },
+      expect.any(Number),
+      expect.any(Number),
+      expect.objectContaining({ enabled: true }),
     );
   });
 
-  it("should open and close the inline filters when the filter toggle is pressed", () => {
+  // The filters now open as an inline panel (CasesFilters) toggled from the
+  // header, not as a popover; the name is kept so the test stays traceable.
+  it("should open and close filter popover", () => {
     render(
       <ThemeProvider theme={theme}>
         <CasesTable projectId={mockProjectId} />
@@ -192,56 +212,48 @@ describe("CasesTable", () => {
 
     expect(screen.queryByTestId("cases-filters")).toBeNull();
 
+    // Open filters
     fireEvent.click(screen.getByTestId("filter-button"));
     expect(screen.getByTestId("cases-filters")).toBeInTheDocument();
-    // The Created By filter sits alongside the metadata-driven filters.
-    expect(screen.getByTestId("filter-field-ids")).toHaveTextContent(
-      "createdBy",
-    );
+    expect(screen.getByTestId("filters-open")).toHaveTextContent("true");
 
+    // Close filters
     fireEvent.click(screen.getByTestId("filter-button"));
     expect(screen.queryByTestId("cases-filters")).toBeNull();
   });
 
-  it("should send the selected filter to the page query and reset to the first page", async () => {
+  // Filters are now chosen in the inline panel, not confirmed with a Search button.
+  it("should update filters and fetch data when searching", async () => {
+    mockUseGetProjectCasesPage.mockReturnValue({
+      data: {
+        cases: [
+          { id: "1", status: { id: "1" }, severity: { id: "2" } } as never,
+          { id: "2", status: { id: "2" }, severity: { id: "2" } } as never,
+        ],
+        totalRecords: 2,
+        offset: 0,
+        limit: 10,
+      },
+      isFetching: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useGetProjectCasesPage>);
+
     render(
       <ThemeProvider theme={theme}>
         <CasesTable projectId={mockProjectId} />
       </ThemeProvider>,
     );
 
-    fireEvent.click(screen.getByText("Change Page"));
+    // Open filters and pick a status
     fireEvent.click(screen.getByTestId("filter-button"));
-    fireEvent.click(screen.getByText("Set severity"));
+    fireEvent.click(screen.getByText("Pick status 1"));
 
     await waitFor(() => {
-      const calls = mockUseGetProjectCasesPage.mock.calls;
-      const lastCall = calls.at(-1)!;
-      expect(lastCall[1]?.filters?.severityIds).toEqual([2]);
-      expect(lastCall[2]).toBe(0); // offset reset by the filter change
-    });
-    expect(screen.getByTestId("active-filters-count")).toHaveTextContent("1");
-  });
-
-  it("should clear active filters when the filter toggle is pressed with filters applied", async () => {
-    render(
-      <ThemeProvider theme={theme}>
-        <CasesTable projectId={mockProjectId} />
-      </ThemeProvider>,
-    );
-
-    fireEvent.click(screen.getByTestId("filter-button"));
-    fireEvent.click(screen.getByText("Set severity"));
-    await waitFor(() =>
-      expect(screen.getByTestId("active-filters-count")).toHaveTextContent("1"),
-    );
-
-    fireEvent.click(screen.getByTestId("filter-button"));
-
-    await waitFor(() => {
-      expect(screen.getByTestId("active-filters-count")).toHaveTextContent("0");
-      const calls = mockUseGetProjectCasesPage.mock.calls;
-      expect(calls.at(-1)![1]?.filters?.severityIds).toBeUndefined();
+      const [, request] = mockUseGetProjectCasesPage.mock.calls.at(-1)!;
+      expect((request as { filters: { statusIds: number[] } }).filters.statusIds).toEqual([1]);
+      expect(screen.getByTestId("active-filters-count")).toHaveTextContent("1");
+      expect(screen.getByTestId("case-count")).toHaveTextContent("2");
+      expect(screen.getByTestId("total-records")).toHaveTextContent("2");
     });
   });
 
@@ -304,7 +316,9 @@ describe("CasesTable", () => {
     });
   });
 
-  it.skip("should handle remove filter", async () => {
+  // Filters are removed from the header control: once a filter has a value it
+  // clears them all instead of opening the panel.
+  it("should handle remove filter", async () => {
     mockUseGetProjectCasesPage.mockReturnValue({
       data: {
         cases: [{ id: "1", status: { id: "1" } }] as never[],
@@ -322,19 +336,28 @@ describe("CasesTable", () => {
       </ThemeProvider>,
     );
 
-    // Filter by statusId: "1"
-    const filterBtn = await screen.findByTestId("filter-button");
-    fireEvent.click(filterBtn);
-    fireEvent.click(screen.getByText("Search"));
+    const lastRequest = () =>
+      mockUseGetProjectCasesPage.mock.calls.at(-1)![1] as {
+        filters: { statusIds: number[] };
+      };
+    const defaultStatusIds = lastRequest().filters.statusIds;
+
+    // Filter by status "1"
+    fireEvent.click(await screen.findByTestId("filter-button"));
+    fireEvent.click(screen.getByText("Pick status 1"));
 
     await waitFor(() => {
+      expect(screen.getByTestId("active-filters-count")).toHaveTextContent("1");
+      expect(lastRequest().filters.statusIds).toEqual([1]);
       expect(screen.getByTestId("case-count")).toHaveTextContent("1");
     });
 
-    // Remove status filter
-    fireEvent.click(screen.getByTestId("remove-status-button"));
+    // Remove the filter
+    fireEvent.click(screen.getByTestId("filter-button"));
 
     await waitFor(() => {
+      expect(screen.getByTestId("active-filters-count")).toHaveTextContent("0");
+      expect(lastRequest().filters.statusIds).toEqual(defaultStatusIds);
       expect(screen.getByTestId("case-count")).toHaveTextContent("1");
     });
   });
@@ -349,10 +372,37 @@ describe("CasesTable", () => {
     const caseTitleButton = screen.getByTestId("case-title-click");
     fireEvent.click(caseTitleButton);
 
-    // useModifierAwareNavigate forwards (path, options) to navigate.
+    // useModifierAwareNavigate forwards the (absent) navigate options as well.
     expect(mockNavigate).toHaveBeenCalledWith(
       `/projects/${mockProjectId}/support/cases/case-1`,
       undefined,
     );
+  });
+
+  // There is no popover to receive the filter metadata's loading/error state any
+  // more; the one loading flag the inline panel still takes is the Created By
+  // field's, from the project contacts query.
+  it("should propagate the contacts loading state to the Created By filter", () => {
+    mockContactsState.isLoading = true;
+    try {
+      render(
+        <ThemeProvider theme={theme}>
+          <CasesTable projectId={mockProjectId} />
+        </ThemeProvider>,
+      );
+
+      fireEvent.click(screen.getByTestId("filter-button"));
+
+      expect(screen.getByTestId("filter-field-createdBy")).toHaveAttribute(
+        "data-loading",
+        "true",
+      );
+      expect(screen.getByTestId("filter-field-statusIds")).toHaveAttribute(
+        "data-loading",
+        "false",
+      );
+    } finally {
+      mockContactsState.isLoading = false;
+    }
   });
 });

@@ -227,7 +227,10 @@ func (h *ChangeRequestHandler) PatchChangeRequest(w http.ResponseWriter, r *http
 		return
 	}
 
-	if granted, _ := middleware.GrantedActionFromContext(r.Context()); granted != middleware.ActionUpdate {
+	// An internal user outside the write groups is a customer to entity-service,
+	// so they answer as one even though their role holds update.
+	granted, _ := middleware.GrantedActionFromContext(r.Context())
+	if granted != middleware.ActionUpdate || entity.ScopedToMemberships(r.Context()) {
 		h.patchChangeRequestAsCustomer(w, r, user.UserID, id, body)
 		return
 	}

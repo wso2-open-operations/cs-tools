@@ -37,6 +37,7 @@ import {
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
+import { Eye } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type ChangeEvent, type JSX, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router";
 import type { BeAuditLogEntry } from "@api/backend/types";
@@ -55,11 +56,17 @@ import {
   type AuditFilterState,
 } from "@features/csm-admin/audit-log/auditLogFormat";
 import { useGetAuditTableColumns, useSearchAuditLog } from "@features/csm-admin/audit-log/useAuditLog";
+import AuditIconAction from "@features/csm-admin/audit-log/AuditIconAction";
 import { auditShareUrl, useCopyLink } from "@features/csm-admin/audit-log/useCopyLink";
 
 const { DesktopDatePicker: DatePicker, LocalizationProvider } = DatePickers;
 
 const PAGE_SIZES = [25, 50, 100];
+
+/** The filters an address carries, as the address would spell them: two addresses with the same key search the same thing. */
+function filtersKeyOf(params: URLSearchParams): string {
+  return auditFiltersToParams(auditFiltersFromParams(params)).toString();
+}
 
 /** Today's UTC calendar date, as a local-midnight Date (see `parseDateOnly`): nothing
  * is logged in the future, so it is the upper bound of both dates. */
@@ -111,6 +118,20 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
   // The cursor that opens each page; the first page has none.
   const [cursors, setCursors] = useState<string[]>([""]);
   const [selected, setSelected] = useState<BeAuditLogEntry | null>(null);
+
+  // A link opened while this page is showing changes the address without remounting it, so
+  // the filters follow the address. The filter part of the address is compared, not `entry`,
+  // and Search and Reset record theirs, so only an address someone else set gets here.
+  const filtersKey = filtersKeyOf(params);
+  const [seenKey, setSeenKey] = useState(filtersKey);
+  if (filtersKey !== seenKey) {
+    const fromAddress = auditFiltersFromParams(params);
+    setSeenKey(filtersKey);
+    setDraft(fromAddress);
+    setApplied(fromAddress);
+    setCursors([""]);
+    setSelected(null);
+  }
   const filtersLink = useCopyLink();
   const linkedEntryId = params.get("entry");
 
@@ -147,6 +168,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
         JSON.stringify(buildAuditSearchRequest(applied, pageSize, ""));
     setApplied(next);
     setCursors([""]);
+    setSeenKey(filtersKeyOf(auditFiltersToParams(next)));
     setParams(auditFiltersToParams(next), { replace: true });
     if (sameRequest) void query.refetch();
   };
@@ -162,6 +184,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
     setDraft(fresh);
     setApplied(fresh);
     setCursors([""]);
+    setSeenKey(filtersKeyOf(new URLSearchParams()));
     setParams(new URLSearchParams(), { replace: true });
   };
 
@@ -311,7 +334,7 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
                 <TableCell>Before</TableCell>
                 <TableCell>After</TableCell>
                 <TableCell>Changed by</TableCell>
-                <TableCell align="right" />
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -373,16 +396,12 @@ export default function AuditLogViewer({ tableNames }: AuditLogViewerProps): JSX
                       </TableCell>
                       <TableCell align="right">
                         {/* The row also opens on a click, for a pointer; this is the way in from the keyboard. */}
-                        <Button
-                          size="small"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setSelected(entry);
-                          }}
-                          aria-label={`View the change to ${wholeRow ? "the whole row" : entry.fieldName} of ${entry.tableName} record ${entry.recordId}`}
-                        >
-                          View
-                        </Button>
+                        <AuditIconAction
+                          label="View"
+                          ariaLabel={`View the change to ${wholeRow ? "the whole row" : entry.fieldName} of ${entry.tableName} record ${entry.recordId}`}
+                          icon={<Eye size={16} />}
+                          onClick={() => setSelected(entry)}
+                        />
                       </TableCell>
                     </TableRow>
                   );

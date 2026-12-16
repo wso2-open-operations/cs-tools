@@ -60,7 +60,7 @@ describe("the reveal", () => {
     expect(screen.queryByText("cloud-1")).not.toBeInTheDocument();
     expect(postMock).toHaveBeenCalledWith(`/organizations/${ORG}/reveal`);
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide name and email" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reveal name and email", pressed: true }));
     expect(await screen.findByText("cloud-1")).toBeInTheDocument();
     expect(screen.getByText(MASKED_EMAIL)).toBeInTheDocument();
   });
@@ -86,6 +86,32 @@ describe("the reveal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reveal name and email" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Reveal name and email" })).toBeDisabled());
     expect(screen.getByText(MASKED_EMAIL)).toBeInTheDocument();
+  });
+
+  it.each([
+    [429, "Too many reveals; wait a moment"],
+    [503, "Reveal is not set up"],
+    [403, "You can't reveal identities"],
+    [500, "Couldn't reach the cloud just now. Click to try again"],
+    [undefined, "Couldn't reach the cloud just now. Click to try again"],
+  ])("explains a failed reveal (status %s) in the eye's description", async (status, text) => {
+    postMock.mockImplementation(async () => {
+      throw Object.assign(new Error("boom"), status ? { status } : {});
+    });
+    renderRow();
+    fireEvent.click(screen.getByRole("button", { name: "Reveal name and email" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reveal name and email" })).toHaveAccessibleDescription(text));
+  });
+
+  it("describes a disabled eye through its focusable wrapper", async () => {
+    answer(null);
+    renderRow();
+    fireEvent.click(screen.getByRole("button", { name: "Reveal name and email" }));
+    const eye = screen.getByRole("button", { name: "Reveal name and email" });
+    await waitFor(() => expect(eye).toBeDisabled());
+    const wrapper = eye.parentElement as HTMLElement;
+    expect(wrapper).toHaveAttribute("tabindex", "0");
+    expect(wrapper).toHaveAccessibleDescription("This organisation no longer exists");
   });
 
   it("never opens the row, even when the eye is disabled", async () => {

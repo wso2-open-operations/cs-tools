@@ -6,6 +6,10 @@ export type MeContextType = {
   isAdmin: boolean;
   /** WSO2 staff, as opposed to a customer or partner. */
   isInternalUser: boolean;
+  /** Staff outside the write groups; they cannot submit feedback. */
+  isReadOnly: boolean;
+  /** Projects the user is a registered contact of. Staff close cases only in these. */
+  contactProjectIds: string[];
   timezone?: string;
 };
 

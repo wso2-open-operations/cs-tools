@@ -202,12 +202,6 @@ describe("op-awareness (regression: the widgetPreviewUrl field~op bug)", () => {
     expect(round.excludeStates).toEqual(["closed"]);
   });
 
-  // `onboardingStatuses` has no `excludeOnboardingStatuses` counterpart --
-  // unlike `states`/`tags`, its domain is the 4 fixed values in
-  // `onboardingStatus.ts`, so a dashboard widget's `notIn` filter is folded
-  // into this same field's complement at the translation boundary
-  // (`translateCaseDashboardFilters`, see its own doc comment) rather than a
-  // second field/param this codec would need to keep distinct.
   it("`salesRegions` round-trips through the `salesRegions` param and counts as one active filter", () => {
     const filters: CasesFilters = {
       ...DEFAULT_CASES_FILTERS,
@@ -219,6 +213,9 @@ describe("op-awareness (regression: the widgetPreviewUrl field~op bug)", () => {
     expect(countActiveFilters(filters)).toBe(1);
   });
 
+  // `onboardingStatuses` has no `excludeOnboardingStatuses` counterpart --
+  // a dashboard widget's `notIn` filter is not translated into it (see
+  // `translateCaseDashboardFilters`'s doc comment).
   it("`onboardingStatuses` round-trips losslessly through the URL", () => {
     const filters: CasesFilters = {
       ...DEFAULT_CASES_FILTERS,

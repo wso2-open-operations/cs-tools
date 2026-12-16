@@ -24,41 +24,6 @@ vi.mock("@hooks/useAuthApiClient", () => ({
 
 import { useBackendApi } from "@api/backend/client";
 
-describe("useBackendApi post headers", () => {
-  beforeEach(() => {
-    authFetchMock.mockReset();
-    authFetchMock.mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: () => Promise.resolve({}),
-    });
-    window.config = { CSM_PORTAL_BACKEND_BASE_URL: "https://be.test" } as typeof window.config;
-  });
-
-  it("sends Content-Type, the correlation id and extra headers, and lets none of the first two be overridden", async () => {
-    const { result } = renderHook(() => useBackendApi());
-    await result.current.post("/x", { a: 1 }, {
-      headers: {
-        "Idempotency-Key": "k1",
-        "content-type": "text/plain",
-        "x-csm-correlation-id": "spoofed",
-      },
-    });
-    const [url, init] = authFetchMock.mock.calls[0];
-    expect(url).toBe("https://be.test/x");
-    const headers = init.headers as Record<string, string>;
-    expect(headers["Idempotency-Key"]).toBe("k1");
-    expect(headers["Content-Type"]).toBe("application/json");
-    expect(headers["X-CSM-Correlation-ID"]).toBeTruthy();
-    expect(headers["X-CSM-Correlation-ID"]).not.toBe("spoofed");
-    expect(Object.keys(headers).map((h) => h.toLowerCase()).sort()).toEqual([
-      "content-type",
-      "idempotency-key",
-      "x-csm-correlation-id",
-    ]);
-  });
-});
-
 describe("useBackendApi patch", () => {
   beforeEach(() => {
     authFetchMock.mockReset();

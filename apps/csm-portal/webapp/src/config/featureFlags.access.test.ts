@@ -45,8 +45,8 @@ describe("feature visibility by portal access", () => {
 
   // A plain `viewer` role set is exactly {viewer}, so this also exercises
   // canViewStaffSections's one false case (see that flag's own doc comment)
-  // -- Knowledge and Settings are hidden here alongside PLG (which a
-  // view-only role has never had access to). Team Schedule is hidden too,
+  // -- Knowledge and Settings are hidden here. PLG is offered, but only its
+  // Overview tab (see the PLG describe block below). Team Schedule is hidden too,
   // via the separate canViewTeamSchedule allow-list (cs_engineer/admin/
   // comment_updater), which a plain viewer holds none of. Usage Metrics is
   // also hidden: canViewUsageMetrics needs full access or
@@ -60,12 +60,11 @@ describe("feature visibility by portal access", () => {
   // (by 1, then by 3 more) every time an unrelated section was added to the
   // nav tree without this test being updated alongside it -- exactly the
   // kind of break a plain content comparison can't hide.
-  it("hides Operations, Security Center, PLG, Time cards, Team Schedule, Knowledge, Usage Metrics and Settings from a view-only role, and keeps the other sections", () => {
+  it("hides Operations, Security Center, Time cards, Team Schedule, Knowledge, Usage Metrics and Settings from a view-only role, and keeps the other sections", () => {
     const ids = visibleNavSections(viewer).map((s) => s.id);
     for (const hidden of [
       "operations",
       "security-center",
-      "plg",
       "time-cards",
       "team-schedule",
       "kb-articles",
@@ -81,10 +80,60 @@ describe("feature visibility by portal access", () => {
       "allocations",
       "announcements",
       "customers",
+      // The PLG Overview is open to every internal role; the rest of PLG is not (below).
+      "plg",
       // Updates is read-only, so the viewer role keeps it (Time cards stay hidden).
       "updates",
       "help",
     ]);
+  });
+
+  // PLG: every internal role may read the Overview dashboard (counts only); the
+  // worklist pages stay CS engineer and admin only, in the sidebar and as routes.
+  describe("PLG", () => {
+    const plg = () => navNodeById("plg")!;
+
+    it("offers a view-only role the Overview tab alone, and enables only that route", () => {
+      expect(visibleNavChildren(plg(), viewer).map((c) => c.id)).toEqual(["plg.overview"]);
+      expect(featureStateForPath("/plg/overview", viewer)).toBe("enabled");
+      for (const path of [
+        "/plg/work-queue",
+        "/plg/organizations",
+        "/plg/organizations/abc",
+        "/plg/new-registrations",
+        "/plg/playbooks",
+      ]) {
+        expect(featureStateForPath(path, viewer)).toBe("hidden");
+      }
+    });
+
+    it("offers every other internal role the Overview too", () => {
+      for (const role of [
+        "escalator", "attachment_downloader", "usage_metrics_viewer", "timecard_approver", "dashboard_designer", "security_team",
+      ]) {
+        const access = getPortalAccess([role]);
+        expect(visibleNavChildren(plg(), access).map((c) => c.id)).toEqual(["plg.overview"]);
+        expect(featureStateForPath("/plg/overview", access)).toBe("enabled");
+        expect(featureStateForPath("/plg/organizations", access)).toBe("hidden");
+      }
+    });
+
+    it("keeps every PLG page for a CS engineer and an admin", () => {
+      for (const access of [csEngineer, getPortalAccess(["admin"])]) {
+        expect(visibleNavChildren(plg(), access).map((c) => c.id)).toEqual([
+          "plg.overview", "plg.work-queue", "plg.organizations", "plg.new-registrations", "plg.playbooks",
+        ]);
+        expect(featureStateForPath("/plg/organizations", access)).toBe("enabled");
+      }
+    });
+
+    it("shows nothing of PLG to a role that grants no read access", () => {
+      for (const role of ["announcement_creator", "comment_updater", "onboarding_lead", "product_catalog_manager", "worknote_creator"]) {
+        const access = getPortalAccess([role]);
+        expect(visibleNavSections(access).map((s) => s.id)).not.toContain("plg");
+        expect(featureStateForPath("/plg/overview", access)).toBe("hidden");
+      }
+    });
   });
 
   // Customer Health is for the viewer role AND for cs_engineer/admin
@@ -113,7 +162,7 @@ describe("feature visibility by portal access", () => {
     ]);
   });
 
-  it("opens Customer Health to a CS engineer without the viewer role", () => {
+  it("opens Customer Health to a CS engineer as well as a viewer, and to no other role", () => {
     // Roles that hold neither viewer nor full access still do not see it.
     for (const role of ["escalator", "attachment_downloader", "usage_metrics_viewer", "timecard_approver", "dashboard_designer", "security_team"]) {
       const access = getPortalAccess([role]);
@@ -129,6 +178,21 @@ describe("feature visibility by portal access", () => {
     expect(featureStateForPath("/operations/incidents", viewer)).toBe("hidden");
     expect(featureStateForPath("/operations/incidents/INC0001", viewer)).toBe("hidden");
     expect(featureStateForPath("/operations/incidents", csEngineer)).toBe("enabled");
+  });
+
+  // The route guard resolves a path's gate from the single most-specific
+  // matching node. Runbooks used to declare no `routes`, so `/operations/runbooks`
+  // fell through to the Operations section itself, whose wider canViewIncidents
+  // gate let a product_team-only caller onto a tab the node's own
+  // canUseOperations denies.
+  it("gates every Operations tab route, Runbooks included, by its own requires for a product_team-only caller", () => {
+    const productTeam = getPortalAccess(["product_team"]);
+
+    expect(navNodeForPath("/operations/runbooks")?.id).toBe("operations.runbooks");
+    expect(featureStateForPath("/operations/runbooks", productTeam)).toBe("hidden");
+    expect(featureStateForPath("/operations/service-requests", productTeam)).toBe("hidden");
+    expect(featureStateForPath("/operations/incidents", productTeam)).toBe("enabled");
+    expect(featureStateForPath("/operations/runbooks", csEngineer)).toBe("enabled");
   });
 
   it("hides every Security Center tab and route along with the section, for every role but cs_engineer/admin", () => {
