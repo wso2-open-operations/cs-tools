@@ -15,6 +15,7 @@
 // under the License.
 
 import { useMemo } from "react";
+import { useParams } from "react-router";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 
 /**
@@ -320,16 +321,27 @@ export function hasCustomerPermission(
   return roles.some((r) => allowed.includes(r));
 }
 
+/** Project ids compared ignoring case and dashes (a route may carry either form). */
+function sameProjectId(a: string, b: string): boolean {
+  const norm = (v: string): string => v.replace(/-/g, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
 /**
  * Hook providing normalized roles, capability checkers, and persona flags.
  */
 export function useCustomerPermissions() {
   const { data: userDetails, isLoading, isError } = useGetUserDetails();
   const rawRoles = userDetails?.roles;
-  // Always false for a current backend (see UserDetails.isReadOnly); it only
-  // ever narrows a write action, so an older backend's true still hides writes.
+  // True for an internal account owner outside the staff groups (see
+  // UserDetails.isReadOnly). It only ever narrows a write action, and not on a
+  // project the user is a contact of (see `writesBlocked` below).
   const isReadOnly = userDetails?.isReadOnly === true;
   const contactProjectIds = userDetails?.contactProjectIds;
+  // The project the page is on, when the route has one. A read-only account
+  // owner acts as a customer on a project they are a contact of, so writes are
+  // judged against that project rather than refused wherever they are.
+  const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
 
   return useMemo(() => {
     const roles = normalizeCustomerRoles(rawRoles);
@@ -346,10 +358,19 @@ export function useCustomerPermissions() {
     // is for staff only stays hidden meanwhile.
     const isInternalUser = roles.includes("internal") || isAgent;
 
+    // The backend resolves a read-only owner's write as a customer on their
+    // contact projects and refuses it anywhere else, so writes stay available
+    // only on the project the page is on when the user is a contact of it.
+    const actsAsCustomerHere =
+      isReadOnly &&
+      !!routeProjectId &&
+      !!contactProjectIds?.some((id) => sameProjectId(id, routeProjectId));
+    const writesBlocked = isReadOnly && !actsAsCustomerHere;
+
     // isReadOnly only ever narrows a write action -- a read never needs the
     // write-role check, matching the backend's identical gate in rbac.go.
     const can = (module: CustomerModule, action: CustomerAction): boolean => {
-      if (isReadOnly && action !== "read") return false;
+      if (writesBlocked && action !== "read") return false;
       return hasCustomerPermission(roles, module, action);
     };
 
@@ -380,10 +401,17 @@ export function useCustomerPermissions() {
       canAccessTimeCards: can("time_cards", "read"),
       canAccessChangeRequests: can("change_requests", "read"),
       canManageContacts:
-        !isReadOnly &&
+        !writesBlocked &&
         hasAnyRole(["admin", "customer_admin", "partner_admin"]),
     };
-  }, [rawRoles, isLoading, isError, isReadOnly, contactProjectIds]);
+  }, [
+    rawRoles,
+    isLoading,
+    isError,
+    isReadOnly,
+    contactProjectIds,
+    routeProjectId,
+  ]);
 }
 
 export default useCustomerPermissions;
