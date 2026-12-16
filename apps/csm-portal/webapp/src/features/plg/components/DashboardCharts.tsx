@@ -1,4 +1,4 @@
-import { Grid, Stack, useTheme } from "@wso2/oxygen-ui";
+import { Grid, Stack, Typography, useTheme } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
 import { useNavigate } from "react-router";
 
@@ -167,6 +167,22 @@ export function DashboardCharts({
                     : undefined
                 }
               />
+            ) : (
+              <LoadingBlock />
+            )}
+          </SectionCard>
+        </Grid>
+      </Grid>
+
+      <Grid container spacing={2}>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <SectionCard fill title="Organisations by Activated Product">
+            <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
+              Created by tracking console access events: an organisation counts for a product the first time it
+              opens that product's console, within its trial.
+            </Typography>
+            {data ? (
+              <CountBarChart data={data.activationsByProduct} onSelect={pick("Activated product", "activatedProduct")} />
             ) : (
               <LoadingBlock />
             )}

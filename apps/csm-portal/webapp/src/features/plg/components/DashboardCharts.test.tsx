@@ -87,6 +87,7 @@ const data: DashboardAnalytics = {
   },
   registrationsByProduct: [{ label: "Choreo Cloud", count: 9 }],
   registrationsByEntryProduct: [{ label: "API Platform", count: 2 }],
+  activationsByProduct: [{ label: "Identity Platform", count: 4 }],
   registrationsByLifecycleStage: [],
   subscriptionMix: [],
   registrationsOverTime: {
@@ -114,7 +115,7 @@ const data: DashboardAnalytics = {
 };
 
 describe("DashboardCharts", () => {
-  it("draws the seven overview cards", () => {
+  it("draws the eight overview cards", () => {
     render(<DashboardCharts data={data} />);
     for (const title of [
       "Registration Trends",
@@ -124,6 +125,7 @@ describe("DashboardCharts", () => {
       "Email Classification by Registration",
       "Registration Qualification Overview",
       "Qualified Registrations with UTM Campaign",
+      "Organisations by Activated Product",
     ]) {
       expect(screen.getByText(title)).toBeInTheDocument();
     }
@@ -141,6 +143,9 @@ describe("DashboardCharts", () => {
     expect(screen.getByText("stack:google")).toBeInTheDocument();
     // The trend is the total first, then a line per region.
     expect(screen.getByText("lines:Choreo Cloud Registrations,sri lanka")).toBeInTheDocument();
+    // The activation chart says what it counts, and is a bar chart of the products.
+    expect(screen.getByText(/console access events/)).toBeInTheDocument();
+    expect(screen.getByText("bars:Identity Platform")).toBeInTheDocument();
     // The region bars read the folded remainder as words.
     expect(screen.getByText("bars:Sri Lanka,Other")).toBeInTheDocument();
   });
@@ -202,6 +207,16 @@ describe("DashboardCharts", () => {
       });
     });
 
+    it("opens the registrations of an activated product", () => {
+      render(<DashboardCharts data={data} drilldown={scope} />);
+      fireEvent.click(screen.getByRole("button", { name: "click bars Identity Platform" }));
+      expect(Object.fromEntries(last().params)).toMatchObject({
+        dimension: "activatedProduct",
+        label: "Identity Platform",
+        title: "Activated product: Identity Platform",
+      });
+    });
+
     it("stays on the overview: nothing is rendered under the charts", () => {
       render(<DashboardCharts data={data} drilldown={scope} />);
       fireEvent.click(screen.getByRole("button", { name: "click pie" }));
@@ -219,6 +234,7 @@ describe("DashboardCharts", () => {
       "Email Classification by Registration",
       "Registration Qualification Overview",
       "Qualified Registrations with UTM Campaign",
+      "Organisations by Activated Product",
     ].map((t) => screen.getByText(t));
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

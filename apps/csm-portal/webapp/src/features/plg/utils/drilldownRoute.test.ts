@@ -55,6 +55,11 @@ describe("drilldownRoute", () => {
     });
   });
 
+  it("opens an activated product's segment", () => {
+    const url = drilldownUrl({ dimension: "activatedProduct", label: "API Platform" }, "Activated product: API Platform", 7, "2026-12-08");
+    expect(parse(url)?.query).toEqual({ dimension: "activatedProduct", label: "API Platform", outcome: undefined, series: undefined });
+  });
+
   it("refuses an unknown chart or a missing label", () => {
     expect(parseDrilldown(new URLSearchParams("dimension=nope&label=x"))).toBeNull();
     expect(parseDrilldown(new URLSearchParams("dimension=region"))).toBeNull();

@@ -703,6 +703,8 @@ export interface DashboardAnalytics {
   registrationsByLifecycleStage: CountByLabel[];
   subscriptionMix: CountByLabel[];
   registrationsOverTime: TimeSeries;
+  /** Organisations that first opened each product's console in the period. */
+  activationsByProduct: CountByLabel[];
   /** By utm_campaign; NOT_RECORDED when none. */
   utmCampaigns: CountByLabel[];
   /** By signup region; NOT_RECORDED when none, OTHER the folded remainder. */
@@ -719,6 +721,7 @@ export interface DashboardAnalytics {
 export type DrilldownDimension =
   | "region"
   | "entryProduct"
+  | "activatedProduct"
   | "utmCampaign"
   | "emailClassification"
   | "qualification"
