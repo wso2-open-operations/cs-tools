@@ -23273,6 +23273,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /plg/analytics/eligible-corporate-registrations:
+    post:
+      summary: The weekly report's table of eligible corporate registrations.
+      description: "Each organisation's entry registration in the period whose owner's email is classified CORPORATE and whose registration outcome is ELIGIBLE, newest first, with the total the period holds. Rows carry the owner's Cloud user id, so this is for a service credential only (a user token gets 403); no name or email is stored here."
+      operationId: plgEligibleCorporateRegistrations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlgEligibleRegistrationsRequest"
+      responses:
+        "200":
+          description: The rows and the total.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlgEligibleRegistrationsResponse"
+        "400":
+          description: "Bad request: a malformed or inverted date, or a limit outside 0 to 1000."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden. Only a service credential may call this.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /plg/work-queue/search:
     post:
       summary: The work queue and its tiles.
@@ -44696,6 +44738,52 @@ components:
               type: integer
             offset:
               type: integer
+    PlgEligibleRegistrationsRequest:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        limit:
+          type: integer
+          description: Rows to return, default 200, at most 1000.
+    PlgEligibleRegistrationsResponse:
+      type: object
+      properties:
+        registrations:
+          type: array
+          items:
+            type: object
+            properties:
+              moesifCompanyId:
+                nullable: true
+                type: string
+              ownerUserId:
+                nullable: true
+                type: string
+                description: The owner's Cloud user id.
+              region:
+                nullable: true
+                type: string
+                description: The organisation's signup region, lower-cased.
+              registeredOn:
+                type: string
+                format: date-time
+              entryProduct:
+                type: string
+              utmCampaign:
+                nullable: true
+                type: string
+              subscriptionTier:
+                nullable: true
+                type: string
+        total:
+          type: integer
+        limit:
+          type: integer
     PlgDashboardDrilldownResponse:
       type: object
       properties:

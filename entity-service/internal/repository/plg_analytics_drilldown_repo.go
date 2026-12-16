@@ -213,3 +213,57 @@ func (r *analyticsRepository) DashboardDrilldown(ctx context.Context, req domain
 	}
 	return out, total, nil
 }
+
+// EligibleCorporateRegistrations lists each organisation's entry registration in the
+// period whose owner's email is classified CORPORATE and whose registration outcome is
+// ELIGIBLE, newest first, with the total the period holds. It is the dashboard's own
+// cohort (entryRegistrationOnly), read the way the drill-down reads it.
+func (r *analyticsRepository) EligibleCorporateRegistrations(ctx context.Context, rng domain.AnalyticsRange, limit int) ([]domain.EligibleRegistration, int, error) {
+	from, to := rangeBounds(rng)
+	b := &argBuilder{}
+	b.add(from)
+	b.add(to)
+	b.add(domain.TaskCodeEmailClassification)
+	b.add(domain.TaskCodeEligibilityOutcome)
+	corporate := b.add("CORPORATE")
+	eligible := b.add("ELIGIBLE")
+	lim := b.add(limit)
+
+	q := `
+		SELECT o.moesif_company_id, o.owner_user_id::TEXT, ` + organizationRegionSQL + `,
+		       v.registered_on, v.product_name, m.utm_campaign, op.subscription_tier::TEXT,
+		       COUNT(*) OVER()
+		FROM   plg_org_platform op
+		JOIN   plg_org_platform_v v ON v.org_platform_id = op.id
+		JOIN   plg_organization o ON o.id = op.organization_id
+		LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
+		` + taskValueJoin("$3", "ec") + `
+		` + taskValueJoin("$4", "oc") + `
+		WHERE  op.registered_on BETWEEN $1 AND $2
+		  ` + entryRegistrationOnly + `
+		  AND  ec.value_text = ` + corporate + `
+		  AND  oc.value_text = ` + eligible + `
+		ORDER  BY v.registered_on DESC, v.org_platform_id
+		LIMIT  ` + lim
+
+	rows, err := r.db.Query(ctx, q, b.list()...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("eligible corporate registrations: %w", err)
+	}
+	defer rows.Close()
+
+	out := []domain.EligibleRegistration{}
+	total := 0
+	for rows.Next() {
+		var it domain.EligibleRegistration
+		if err := rows.Scan(&it.MoesifCompanyID, &it.OwnerUserID, &it.Region, &it.RegisteredOn,
+			&it.EntryProduct, &it.UTMCampaign, &it.SubscriptionTier, &total); err != nil {
+			return nil, 0, fmt.Errorf("scan eligible registration: %w", err)
+		}
+		out = append(out, it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}

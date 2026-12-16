@@ -58,3 +58,21 @@ func TestDrilldownDimensionsCoverEveryChart(t *testing.T) {
 		}
 	}
 }
+
+func TestEligibleCorporateRegistrationsRefusesABadRequest(t *testing.T) {
+	s := &analyticsService{}
+	for name, req := range map[string]domain.EligibleRegistrationsRequest{
+		"a negative limit":  {Limit: -1},
+		"too many rows":     {Limit: maxEligibleRows + 1},
+		"a malformed from":  {From: "yesterday"},
+		"a malformed to":    {To: "2026-13-01"},
+		"an inverted range": {From: "2026-02-01", To: "2026-01-01"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := s.EligibleCorporateRegistrations(context.Background(), req)
+			if err == nil || strings.Contains(err.Error(), "nil pointer") {
+				t.Fatalf("expected a validation error, got %v", err)
+			}
+		})
+	}
+}

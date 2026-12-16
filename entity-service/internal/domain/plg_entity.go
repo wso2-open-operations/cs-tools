@@ -1237,6 +1237,38 @@ type DrilldownRegistration struct {
 	EligibilityOutcome  *string        `json:"eligibilityOutcome"`
 }
 
+// EligibleRegistrationsRequest is the body of POST /plg/analytics/eligible-corporate-registrations:
+// the weekly report's table. From and To are the dashboard's own period (YYYY-MM-DD,
+// both optional), and Limit caps the rows (default 200, at most 1000).
+type EligibleRegistrationsRequest struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Limit int    `json:"limit"`
+}
+
+// EligibleRegistration is one row of that table: an organisation's entry registration in
+// the period whose owner's email is CORPORATE and whose eligibility outcome is ELIGIBLE.
+// OwnerUserID is the owner's Cloud user id, for the report to look the email up; no name or
+// email is stored here, and this is a service-only route for that reason.
+type EligibleRegistration struct {
+	MoesifCompanyID *string   `json:"moesifCompanyId"`
+	OwnerUserID     *string   `json:"ownerUserId"`
+	Region          *string   `json:"region"`
+	RegisteredOn    time.Time `json:"registeredOn"`
+	EntryProduct    string    `json:"entryProduct"`
+	UTMCampaign     *string   `json:"utmCampaign"`
+	// SubscriptionTier is null until a CS engineer sets one.
+	SubscriptionTier *SubscriptionTier `json:"subscriptionTier"`
+}
+
+// EligibleRegistrationsResponse is the rows (newest first, at most Limit) and the number
+// the period holds in all.
+type EligibleRegistrationsResponse struct {
+	Registrations []EligibleRegistration `json:"registrations"`
+	Total         int                    `json:"total"`
+	Limit         int                    `json:"limit"`
+}
+
 // DashboardDrilldownResponse is one page of a drill-down.
 type DashboardDrilldownResponse struct {
 	Registrations []DrilldownRegistration `json:"registrations"`
