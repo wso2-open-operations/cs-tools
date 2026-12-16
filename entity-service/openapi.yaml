@@ -35195,9 +35195,9 @@ components:
           type: string
         type:
           type: string
-        hasAccounts:
+        accountTeam:
           type: boolean
-          description: True when an account names the team as its CRE or SRE team.
+          description: True when the team's id is also a `group` row, which an account's CRE or SRE team references.
 
     SearchTeamsResponse:
       type: object

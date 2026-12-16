@@ -157,7 +157,7 @@ func (r *teamRepo) SearchTeams(ctx context.Context, searchQuery string, limit, o
 	dataArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := r.db.Query(ctx, fmt.Sprintf(
 		`SELECT id::text, name, type,
-		        EXISTS (SELECT 1 FROM account a WHERE a.cre_team_id = team.id OR a.sre_team_id = team.id)
+		        EXISTS (SELECT 1 FROM "group" g WHERE g.id = team.id)
 		 FROM team%s ORDER BY name, id LIMIT $%d OFFSET $%d`,
 		where, len(args)+1, len(args)+2), dataArgs...)
 	if err != nil {
@@ -168,7 +168,7 @@ func (r *teamRepo) SearchTeams(ctx context.Context, searchQuery string, limit, o
 	teams := make([]domain.Team, 0, limit)
 	for rows.Next() {
 		var t domain.Team
-		if err := rows.Scan(&t.ID, &t.Name, &t.Type, &t.HasAccounts); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Type, &t.AccountTeam); err != nil {
 			return nil, 0, fmt.Errorf("scan team: %w", err)
 		}
 		teams = append(teams, t)

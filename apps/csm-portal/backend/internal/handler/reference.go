@@ -109,9 +109,9 @@ func (h *ReferenceHandler) SearchTeams(w http.ResponseWriter, r *http.Request) {
 			teams = append(teams, known)
 			continue
 		}
-		// An account-based type with no account on it is a rota-only team: no
+		// An account-based type that is no `group` row is a rota-only team: no
 		// account filter can use it, so it is left out of the pickers.
-		if accountTeamType(t.Type) && t.HasAccounts != nil && !*t.HasAccounts {
+		if accountTeamType(t.Type) && t.AccountTeam != nil && !*t.AccountTeam {
 			continue
 		}
 		teams = append(teams, teamResultFromRow(t))
@@ -131,8 +131,8 @@ type upstreamTeam struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Type string `json:"type"`
-	// HasAccounts is nil from an entity service that does not send it yet.
-	HasAccounts *bool `json:"hasAccounts"`
+	// AccountTeam is nil from an entity service that does not send it yet.
+	AccountTeam *bool `json:"accountTeam"`
 }
 
 // teamResultFromRow lists a `team` row the registry has no display name for.

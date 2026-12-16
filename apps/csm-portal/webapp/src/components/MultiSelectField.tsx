@@ -147,20 +147,22 @@ export default function MultiSelectField<T extends string>({
           // expects a single-line label) — with the popup now pinned to
           // the field's own width (see `menuWidth` above), a label longer
           // than that width needs to wrap onto a second line instead of
-          // just getting clipped at the edge. `alignItems: "flex-start"`
-          // keeps the checkbox pinned to the first line's height instead
-          // of centering against the item's full two-line height.
+          // just getting clipped at the edge. The checkbox is centred against
+          // the label, and the label drops ListItemText's own vertical margin:
+          // with that margin and the checkbox pinned to the top, a one-line
+          // name sat visibly lower than its checkbox.
           <MenuItem
             key={option.value}
             value={option.value}
-            sx={{ py: 0.5, alignItems: "flex-start", whiteSpace: "normal" }}
+            sx={{ py: 0.5, alignItems: "center", whiteSpace: "normal" }}
           >
             <Checkbox
               size="small"
               checked={values.includes(option.value)}
-              sx={{ mr: 1, p: 0.25, mt: "1px" }}
+              sx={{ mr: 1, p: 0.25 }}
             />
             <ListItemText
+              sx={{ my: 0 }}
               primary={option.label}
               slotProps={{
                 primary: { style: { fontSize: 13, whiteSpace: "normal", wordBreak: "break-word" } },

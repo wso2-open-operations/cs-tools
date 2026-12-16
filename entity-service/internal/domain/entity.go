@@ -6462,10 +6462,11 @@ type Team struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Type string `json:"type"`
-	// HasAccounts is true when an account names the team as its CRE or SRE team
-	// (account.cre_team_id / sre_team_id), which is what tells an account-based
-	// team from a rota-only one of the same type.
-	HasAccounts bool `json:"hasAccounts"`
+	// AccountTeam is true when the team's id is also a row of the `group` table,
+	// which is what an account's cre_team_id / sre_team_id reference. It tells an
+	// account-based team from a rota-only one of the same type, and does not
+	// depend on how many accounts use the team today.
+	AccountTeam bool `json:"accountTeam"`
 }
 
 // SearchTeamsFilters are the optional filters of POST /teams/search.
