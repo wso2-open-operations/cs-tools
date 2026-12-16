@@ -442,3 +442,29 @@ func TestReferenceHandler_SearchTeams_MatchesRegistryNamesIgnoringCase(t *testin
 		t.Errorf("teams = %+v, want the registry row for a differently-cased team name", got.Teams)
 	}
 }
+
+func TestReferenceHandler_SearchTeams_AccountBasedTeamNotInRegistry(t *testing.T) {
+	const sreID = "43A1B721-4774-07D0-5878-B2C4116D43A1"
+	fake := &fakeTeamSearchClient{resp: []byte(`{"teams":[` +
+		`{"id":"` + sreID + `","name":"unlisted sre","type":"sre-abt"},` +
+		`{"id":"22222222-2222-2222-2222-222222222222","name":"unlisted cre","type":"cre-abt"},` +
+		`{"id":"33333333-3333-3333-3333-333333333333","name":"unlisted other","type":"sre-iaas"}],"total":3}`)}
+	h := NewReferenceHandler(testDirectory(t)).WithEntityClient(fake)
+	w := httptest.NewRecorder()
+	h.SearchTeams(w, withUser(httptest.NewRequest(http.MethodPost, "/teams/search", strings.NewReader(`{}`))))
+
+	assertStatus(t, w, http.StatusOK)
+	got := decodeJSON[directory.SearchTeamsResponse](t, w).Teams
+	if len(got) != 3 {
+		t.Fatalf("teams = %+v, want 3", got)
+	}
+	if got[0].Family != "sre-abt" || got[0].SreGroupID != strings.ToLower(sreID) || got[0].CreGroupID != "" {
+		t.Errorf("sre-abt row = %+v, want family and its lower-cased id as sreGroupId", got[0])
+	}
+	if got[1].Family != "cre-abt" || got[1].CreGroupID != "22222222-2222-2222-2222-222222222222" || got[1].SreGroupID != "" {
+		t.Errorf("cre-abt row = %+v, want family and its id as creGroupId", got[1])
+	}
+	if got[2].Family != "" || got[2].SreGroupID != "" || got[2].CreGroupID != "" {
+		t.Errorf("other row = %+v, want no family or group id", got[2])
+	}
+}
