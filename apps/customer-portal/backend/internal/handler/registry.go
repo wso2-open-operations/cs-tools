@@ -84,8 +84,10 @@ func (h *RegistryHandler) isAdmin(roles []string) bool {
 //
 // Account admin roles count everywhere except Internal App Support projects.
 // An internal user who is the project's own Admin contact is an admin there
-// whatever their global role; an external user never is. If the contact read
-// fails the caller is a non-admin, so an owner can still manage their own tokens.
+// whatever their global role; an external user never is. A read-only account
+// owner is an admin only through that Admin contact, never through a global
+// role. If the contact read fails the caller is a non-admin, so an owner can
+// still manage their own tokens.
 func (h *RegistryHandler) isAdminFor(ctx context.Context, me entity.GetUserMeResponse, project entity.ProjectDetailsView, email string) bool {
 	for _, r := range me.Roles {
 		if r == h.adminRole {
@@ -93,7 +95,7 @@ func (h *RegistryHandler) isAdminFor(ctx context.Context, me entity.GetUserMeRes
 		}
 	}
 	internalApp := isInternalAppSupportType(project.SubscriptionType)
-	if !internalApp && hasAccountAdminRole(me.Roles) {
+	if !internalApp && !entity.ViewAllReadOnly(ctx) && hasAccountAdminRole(me.Roles) {
 		return true
 	}
 	if !internalApp && me.UserType != entity.UserTypeInternal {

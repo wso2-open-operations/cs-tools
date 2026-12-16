@@ -81,3 +81,28 @@ func TestRegistryIsAdminFor_ContactReadFailureIsNotAdmin(t *testing.T) {
 		t.Fatal("the configured WSO2 admin role must still count")
 	}
 }
+
+// TestRegistryIsAdminFor_ReadOnlyOwnerNeedsAdminContact: a read-only account
+// owner is a registry admin only through the project's Admin contact, not
+// through a global admin role.
+func TestRegistryIsAdminFor_ReadOnlyOwnerNeedsAdminContact(t *testing.T) {
+	ctx := entity.WithViewAllReadOnly(context.Background())
+	me := entity.GetUserMeResponse{Roles: []string{"customer_admin"}, UserType: entity.UserTypeInternal}
+	project := entity.ProjectDetailsView{ID: "p1", SubscriptionType: "regular_support"}
+	cases := []struct {
+		name     string
+		contacts []entity.ProjectContact
+		want     bool
+	}{
+		{"plain contact with a global admin role", []entity.ProjectContact{{Email: "me@example.com", Roles: []string{"USER"}}}, false},
+		{"project admin contact", []entity.ProjectContact{{Email: "me@example.com", Roles: []string{"ADMIN"}}}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewRegistryHandler(&fakeRegistryEntity{contacts: tc.contacts}, nil, "wso2_admin")
+			if got := h.isAdminFor(ctx, me, project, "me@example.com"); got != tc.want {
+				t.Fatalf("isAdminFor = %v; want %v", got, tc.want)
+			}
+		})
+	}
+}

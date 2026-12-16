@@ -41,7 +41,8 @@ func refuseReadOnlyOwner(w http.ResponseWriter, r *http.Request) bool {
 // project. An account owner is read only everywhere except the projects they
 // are a contact of, where they act as a customer, so a write there goes ahead
 // and the project's own role checks decide the rest. Anything short of a
-// confirmed REGISTERED membership (an invited or deactivated one is not one) (including a failed contact read) refuses.
+// REGISTERED membership refuses: an invited or deactivated row, or a failed
+// contact read.
 func refuseReadOnlyOwnerUnlessContact(w http.ResponseWriter, r *http.Request, lister projectContactLister, projectID, email string) bool {
 	if !entity.ViewAllReadOnly(r.Context()) {
 		return false
