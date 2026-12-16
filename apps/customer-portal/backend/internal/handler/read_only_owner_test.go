@@ -54,7 +54,7 @@ func TestReadOnlyOwner_RefusedOnWritesServedOutsideEntityService(t *testing.T) {
 // refused on every other project can write on one they are a contact of.
 func TestReadOnlyOwner_ActsAsCustomerOnAContactProject(t *testing.T) {
 	product := &fakeLicenseProductConsumptionClient{}
-	entityClient := &fakeProjectAccessChecker{contacts: []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"USER"}}}}
+	entityClient := &fakeProjectAccessChecker{contacts: []entity.ProjectContact{{Email: "customer@example.com", RegistrationState: "REGISTERED", Roles: []string{"USER"}}}}
 
 	license := authedRequest(http.MethodPost, "/projects/"+testLicenseProjectID+"/deployments/"+testLicenseDeploymentID+"/license", "")
 	license = license.WithContext(entity.WithViewAllReadOnly(license.Context()))
@@ -66,7 +66,7 @@ func TestReadOnlyOwner_ActsAsCustomerOnAContactProject(t *testing.T) {
 }
 
 func TestRefuseReadOnlyOwnerUnlessContact(t *testing.T) {
-	member := &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "me@example.com"}}}
+	member := &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "me@example.com", RegistrationState: "REGISTERED"}}}
 	stranger := &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "other@example.com"}}}
 	cases := []struct {
 		name     string
@@ -77,6 +77,8 @@ func TestRefuseReadOnlyOwnerUnlessContact(t *testing.T) {
 		{"not a read-only owner", false, stranger, false},
 		{"read-only owner, contact", true, member, false},
 		{"read-only owner, not a contact", true, stranger, true},
+		{"read-only owner, invited only", true, &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "me@example.com", RegistrationState: "INVITED"}}}, true},
+		{"read-only owner, deactivated", true, &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "me@example.com", RegistrationState: "DEACTIVATED"}}}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

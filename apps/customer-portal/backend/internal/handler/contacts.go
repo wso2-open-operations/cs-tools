@@ -83,6 +83,9 @@ const invitationStatusProcessing = "PROCESSING"
 // anything, compared case-insensitively against the contact list's status.
 const membershipStateDeactivated = "DEACTIVATED"
 
+// membershipStateRegistered is the state entity-service scopes a caller to.
+const membershipStateRegistered = "REGISTERED"
+
 // entityProjectResolver is the subset of the entity client ContactHandler
 // needs — just enough to resolve a project's Salesforce ID for the
 // downstream project-contact onboarding service, which is keyed on it.
