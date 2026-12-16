@@ -96,7 +96,7 @@ const data: DashboardAnalytics = {
       { label: "sri lanka", counts: [4] },
     ],
   },
-  utmSources: [
+  utmCampaigns: [
     { label: "google", count: 2 },
     { label: "NOT_RECORDED", count: 1 },
     { label: "OTHER", count: 4 },
@@ -110,7 +110,7 @@ const data: DashboardAnalytics = {
     { label: "UNKNOWN", count: 2 },
   ],
   qualificationOverview: [{ label: "ELIGIBLE", count: 1 }],
-  qualifiedByUtm: [{ label: "google", eligible: 1, monitor: 0, excluded: 0, notAssessed: 1, total: 2 }],
+  qualifiedByCampaign: [{ label: "google", eligible: 1, monitor: 0, excluded: 0, notAssessed: 1, total: 2 }],
 };
 
 describe("DashboardCharts", () => {
@@ -120,14 +120,14 @@ describe("DashboardCharts", () => {
       "Registration Trends",
       "Registrations by Region",
       "Registrations by Entry Product",
-      "UTM Sources of the Registrations",
+      "UTM Campaigns of the Registrations",
       "Email Classification by Registration",
       "Registration Qualification Overview",
-      "Qualified Registrations with UTM",
+      "Qualified Registrations with UTM Campaign",
     ]) {
       expect(screen.getByText(title)).toBeInTheDocument();
     }
-    // A registration with no UTM source and the folded remainder read as words, a real source as itself.
+    // A registration with no UTM campaign and the folded remainder read as words, a real campaign as itself.
     expect(screen.getByText("pie:google=2,Not recorded=1,Other=4")).toBeInTheDocument();
     // The validation's "could not tell" is not a class of email.
     // The four email classes are always listed; Unknown is left out.
@@ -178,15 +178,15 @@ describe("DashboardCharts", () => {
     it("sends a placeholder segment by the label the API uses and shows it as words", () => {
       render(<DashboardCharts data={data} drilldown={scope} />);
       fireEvent.click(screen.getByRole("button", { name: "click pie" }));
-      expect(last().params.get("dimension")).toBe("utmSource");
+      expect(last().params.get("dimension")).toBe("utmCampaign");
       expect(last().params.get("label")).toBe("google");
     });
 
-    it("asks for the outcome of the clicked segment of Qualified by UTM", () => {
+    it("asks for the outcome of the clicked segment of Qualified by campaign", () => {
       render(<DashboardCharts data={data} drilldown={scope} />);
       fireEvent.click(screen.getByRole("button", { name: "click stack" }));
       expect(Object.fromEntries(last().params)).toMatchObject({
-        dimension: "qualifiedByUtm",
+        dimension: "qualifiedByCampaign",
         label: "google",
         outcome: "NOT_ASSESSED",
       });
@@ -209,16 +209,16 @@ describe("DashboardCharts", () => {
     });
   });
 
-  it("orders the cards: region after the trends, UTM sources after the entry product, qualification after email classification", () => {
+  it("orders the cards: region after the trends, UTM campaigns after the entry product, qualification after email classification", () => {
     render(<DashboardCharts data={data} />);
     const order = [
       "Registration Trends",
       "Registrations by Region",
       "Registrations by Entry Product",
-      "UTM Sources of the Registrations",
+      "UTM Campaigns of the Registrations",
       "Email Classification by Registration",
       "Registration Qualification Overview",
-      "Qualified Registrations with UTM",
+      "Qualified Registrations with UTM Campaign",
     ].map((t) => screen.getByText(t));
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

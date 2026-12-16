@@ -700,32 +700,32 @@ export interface DashboardAnalytics {
   registrationsByLifecycleStage: CountByLabel[];
   subscriptionMix: CountByLabel[];
   registrationsOverTime: TimeSeries;
-  /** By utm_source; NOT_RECORDED when none. */
-  utmSources: CountByLabel[];
+  /** By utm_campaign; NOT_RECORDED when none. */
+  utmCampaigns: CountByLabel[];
   /** By signup region; NOT_RECORDED when none, OTHER the folded remainder. */
   registrationsByRegion: CountByLabel[];
   /** By email class; NOT_CLASSIFIED until set. */
   emailClassification: CountByLabel[];
   /** By eligibility outcome; NOT_ASSESSED until set. */
   qualificationOverview: CountByLabel[];
-  /** Eligibility outcomes per utm_source, busiest first. */
-  qualifiedByUtm: UtmQualification[];
+  /** Eligibility outcomes per utm_campaign, busiest first. */
+  qualifiedByCampaign: CampaignQualification[];
 }
 
 /** The clickable overview charts; the wire names of a drill-down's `dimension`. */
 export type DrilldownDimension =
   | "region"
   | "entryProduct"
-  | "utmSource"
+  | "utmCampaign"
   | "emailClassification"
   | "qualification"
-  | "qualifiedByUtm"
+  | "qualifiedByCampaign"
   | "registrationTrend";
 
 /**
  * The registrations behind one chart segment. `label` is the segment's raw label
  * as the dashboard returned it (not the humanised one on screen); `outcome`
- * narrows qualifiedByUtm; `series` narrows the trend to one region line.
+ * narrows qualifiedByCampaign; `series` narrows the trend to one region line.
  */
 export interface DashboardDrilldownRequest {
   dimension: DrilldownDimension;
@@ -747,7 +747,7 @@ export interface DrilldownRegistration {
   lifecycleStage: LifecycleStage;
   stageName: string;
   region: string | null;
-  utmSource: string | null;
+  utmCampaign: string | null;
   emailClassification: string | null;
   eligibilityOutcome: string | null;
 }
@@ -759,7 +759,7 @@ export interface DashboardDrilldownResponse {
   offset: number;
 }
 
-export interface UtmQualification {
+export interface CampaignQualification {
   label: string;
   eligible: number;
   monitor: number;

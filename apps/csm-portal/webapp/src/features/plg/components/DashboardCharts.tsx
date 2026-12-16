@@ -28,7 +28,7 @@ function emailClasses(rows: CountByLabel[]): CountByLabel[] {
 }
 
 /**
- * Reads a placeholder (or the folded OTHER) as words; a real value (a UTM source)
+ * Reads a placeholder (or the folded OTHER) as words; a real value (a UTM campaign)
  * stays as is. `raw` keeps the label the API sent, which is what a click on the
  * segment has to ask the drill-down for.
  */
@@ -36,7 +36,7 @@ function readable<T extends { label: string }>(rows: T[]): Array<T & { raw: stri
   return rows.map((r) => ({ ...r, raw: r.label, label: PLACEHOLDERS.has(r.label) ? humanizeEnum(r.label) : r.label }));
 }
 
-/** The outcome a Qualified-by-UTM segment stands for, as the drill-down names it. */
+/** The outcome a Qualified-by-campaign segment stands for, as the drill-down names it. */
 const OUTCOME_OF = {
   eligible: "ELIGIBLE",
   monitor: "MONITOR",
@@ -125,8 +125,8 @@ export function DashboardCharts({
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
-          <SectionCard fill title="UTM Sources of the Registrations">
-            {data ? <DonutChart data={readable(data.utmSources)} solid onSelect={pick("UTM source", "utmSource")} /> : <LoadingBlock />}
+          <SectionCard fill title="UTM Campaigns of the Registrations">
+            {data ? <DonutChart data={readable(data.utmCampaigns)} solid onSelect={pick("UTM campaign", "utmCampaign")} /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
@@ -152,16 +152,16 @@ export function DashboardCharts({
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 8 }}>
-          <SectionCard fill title="Qualified Registrations with UTM">
+          <SectionCard fill title="Qualified Registrations with UTM Campaign">
             {data ? (
               <StackedBarChart
-                rows={readable(data.qualifiedByUtm)}
+                rows={readable(data.qualifiedByCampaign)}
                 segments={segments}
                 onSelect={
                   drilldown
                     ? (r, seg) =>
                         open(
-                          { dimension: "qualifiedByUtm", label: r.raw, outcome: OUTCOME_OF[seg.key] },
+                          { dimension: "qualifiedByCampaign", label: r.raw, outcome: OUTCOME_OF[seg.key] },
                           `${r.label}: ${seg.label}`,
                         )
                     : undefined
