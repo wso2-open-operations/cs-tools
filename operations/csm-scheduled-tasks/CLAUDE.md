@@ -1144,8 +1144,8 @@ client in entity-service's `M2M_CLIENT_IDS`, and entity-service with `POST /plg/
 - **Period.** The `PLG_OVERVIEW_REPORT_DAYS` (default 7) days before the run's date, up to now, so a Monday run covers the
   week since the last one with a few hours' overlap and never a gap. Both reads take the same `from`.
 - **Body: HTML with the charts as inline images, no file attached.** The Overview's cards are drawn in Go as PNGs
-  (`plgoverview/charts.go`, on `github.com/wcharczuk/go-chart/v2`'s pure-Go renderer and its bundled font: no cgo, no
-  headless browser) at twice their shown size on an opaque white card, so they stay sharp on a dense screen and read the
+  (`plgoverview/charts.go`, on the standard library and `golang.org/x/image`'s vector rasteriser, OpenType reader and the Go
+  fonts it ships: pure Go, no cgo, no headless browser, and no dependency outside the Go project) at twice their shown size on an opaque white card, so they stay sharp on a dense screen and read the
   same when a client darkens the page: the daily trend, regions and UTM campaigns as donuts with a legend, entry products
   and activations by product (its subtitle says it is created by tracking console access events) as bars, email classes (the
   four, "unknown" left out) and qualification as donuts, and qualified registrations per campaign as stacked outcome bars.

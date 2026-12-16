@@ -19,11 +19,12 @@ go 1.26.6
 
 require (
 	github.com/adhocore/gronx v1.20.3
-	github.com/wcharczuk/go-chart/v2 v2.1.2
+	golang.org/x/image v0.49.0
 	golang.org/x/oauth2 v0.27.0
 )
 
 require (
-	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect
-	golang.org/x/image v0.49.0 // indirect
+	github.com/google/go-cmp v0.6.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
