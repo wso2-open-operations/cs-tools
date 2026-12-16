@@ -335,6 +335,11 @@ type Engine struct {
 	// tier sent before that would send no card or no team email, never
 	// retried. Released by IncidentTeamLookupsLoaded; also false unless held.
 	incidentSpacesPending atomic.Bool
+	// creHeadsMu guards creHeads -- set by cmd/server/main.go once at
+	// construction and again once the escalation configuration (heads.cre)
+	// has loaded, which happens after RunTicker has already started.
+	creHeadsMu sync.RWMutex
+	creHeads   CREHeadResolver
 }
 
 // WithIncidentSLAAlerts turns incident SLA clock registration and alerting on
@@ -376,6 +381,54 @@ func (e *Engine) IncidentRoutingReady() {
 	e.incidentRoutingPending.Store(false)
 }
 
+// CREHeadResolver names the CRE head, the breach email's stand-in recipient
+// for a case whose account has no CRE team (ABT) inbox. Satisfied by
+// paging.CREHeads, so the email and the CRE ladder's call reach the same
+// person.
+type CREHeadResolver interface {
+	CREHeadEmails(ctx context.Context) ([]string, error)
+}
+
+// SetCREHeads replaces the CRE head lookup. nil turns the fallback off.
+func (e *Engine) SetCREHeads(r CREHeadResolver) {
+	e.creHeadsMu.Lock()
+	e.creHeads = r
+	e.creHeadsMu.Unlock()
+}
+
+// creHeadLookupTimeout bounds the one entity-service read the fallback makes,
+// so a slow lookup cannot hold up the tick that is sending the alert.
+const creHeadLookupTimeout = 10 * time.Second
+
+// creHeadEmails resolves the CRE head's addresses, nil when no lookup is set
+// or it fails (logged; the alert's other recipients are still sent).
+func (e *Engine) creHeadEmails(ctx context.Context, caseID, clockType string, tier int) []string {
+	e.creHeadsMu.RLock()
+	r := e.creHeads
+	e.creHeadsMu.RUnlock()
+	if r == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, creHeadLookupTimeout)
+	defer cancel()
+	emails, err := r.CREHeadEmails(ctx)
+	if err != nil {
+		// An upstream error's text carries its response body, and so does an
+		// OAuth token error's; log only the status code, or the error's type,
+		// never the text.
+		attrs := []any{"caseId", caseID, "clockType", clockType, "tier", tier}
+		var apiErr *apierror.Error
+		if errors.As(err, &apiErr) {
+			attrs = append(attrs, "statusCode", apiErr.StatusCode)
+		} else {
+			attrs = append(attrs, "errType", fmt.Sprintf("%T", err))
+		}
+		slog.ErrorContext(ctx, "slaengine: failed to resolve the cre head for a case with no cre team email", attrs...)
+		return nil
+	}
+	return emails
+}
+
 // clock returns e.now(), or time.Now() when no clock is set.
 func (e *Engine) clock() time.Time {
 	if e.now != nil {
@@ -408,6 +461,11 @@ func NewEngine(store *Store, pub *eventbus.Producer, chat chatSender, links *rec
 // engine's Chat card can route to), there's exactly one real team this
 // email goes to, so there's nothing for an env var to usefully vary.
 const slaBreachAmericasTeamKey = "americas_cre_team"
+
+// noABTTeamLabel fills the breach email's Team row when the CRE head gets it
+// because the case's account has no ABT at all, so the reader sees why it
+// came to them.
+const noABTTeamLabel = "No ABT assigned (sent to the CRE head)"
 
 // SetTeamGroupEmails atomically replaces the team.key -> group_email lookup
 // table sendBreachEmails reads for the Americas overnight-coverage email
@@ -905,6 +963,20 @@ func (e *Engine) resumeShift(ctx context.Context, caseID, clockType string) {
 	if err := e.store.ShiftWake(ctx, caseID, clockType, delta, meta.ShiftedPauseSeconds, state.PauseDurationSeconds); err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to shift wake entries after resume", "caseId", caseID, "clockType", clockType, "deltaSeconds", delta, "err", err)
 	}
+}
+
+// businessPauseFromEntity reads a clock's completed business pause from
+// entity-service's single-clock state, for a bulk row that did not carry it.
+// ok is false when it cannot be had (no client, a failed call, no such row).
+func (e *Engine) businessPauseFromEntity(ctx context.Context, c activeSLAClock) (time.Duration, bool) {
+	if e.entity == nil {
+		return 0, false
+	}
+	state, err := e.entity.GetClockState(ctx, c.CaseID, c.ClockType, c.ID)
+	if err != nil || !state.Found {
+		return 0, false
+	}
+	return time.Duration(state.BusinessPauseDurationSeconds) * time.Second, true
 }
 
 // resumeShiftBusinessDays is resumeShift's 'WSO2 Business days' branch. A
@@ -1706,12 +1778,10 @@ func (e *Engine) sendIncidentBreachAlert(ctx context.Context, meta ClockMeta, in
 // constant's own doc comment) — on top of (not instead of) the Chat alert. A
 // no-op when e.email is nil (no SLA breach email reaction configured for
 // this deployment). Any recipient is skipped silently (logged at INFO, not
-// WARN/ERROR) when there's no address to send to for it (state.AssigneeEmail/
-// TeamEmail+OnboardingTeamEmail all empty, or slaBreachAmericasTeamKey not
-// yet resolved in teamGroupEmails) — a case with no assignee, or a team with
-// no configured group_email, is a normal state, not a misconfiguration this
-// engine can fix; production has no real address to send to in that case
-// regardless. The "team" email's own "to" list can carry two addresses, not
+// WARN/ERROR) when there's no address to send to for it (state.AssigneeEmail
+// empty, or slaBreachAmericasTeamKey not yet resolved in teamGroupEmails).
+// The team email is the exception: with no CRE team inbox (no ABT, or an ABT
+// with no group_email) it goes to the CRE head instead -- see the call site. The "team" email's own "to" list can carry two addresses, not
 // one — see its call site's own doc comment just below for why. isAmericas
 // is the SAME Resolve-computed decision sendBreachAlert's own Chat card used
 // to decide whether this breach posts to the chataudience.Americas Chat
@@ -1837,8 +1907,25 @@ func (e *Engine) sendBreachEmails(ctx context.Context, meta ClockMeta, caseID, c
 		// account CRE or onboarding team's.
 		teamEmails = nonEmptyUnique(state.incidentTeamEmails...)
 	}
-	send("team", teamEmails, meta.Team, func(intendedFor string) string {
-		d := data
+	teamRole, teamLabel, teamData := "team", meta.Team, data
+	// No CRE team inbox: the account has no ABT, or its ABT has no
+	// group_email. Cases only -- an incident blanks TeamEmail on purpose,
+	// its team email going to its SRE team(s) above. Without a stand-in only the assignee (if any) heard about
+	// the at-risk/breached SLA, so the CRE head gets the team email instead
+	// (alongside the onboarding team, when there is one). Only when
+	// entity-service actually answered (Found): a failed or empty lookup
+	// says nothing about the team, and treating it as "no ABT" would mail
+	// the head for every case during an entity-service outage.
+	if meta.CaseType != CaseTypeIncident && state.Found && state.TeamEmail == "" {
+		teamRole = "cre_head"
+		teamEmails = nonEmptyUnique(append(teamEmails, e.creHeadEmails(ctx, caseID, clockType, tier)...)...)
+		if meta.Team == "" {
+			teamLabel = "CRE head"
+			teamData.Team = noABTTeamLabel
+		}
+	}
+	send(teamRole, teamEmails, teamLabel, func(intendedFor string) string {
+		d := teamData
 		d.IntendedFor = intendedFor
 		return notifications.RenderSLABreachTeamEmail(state.TeamLeadName, d)
 	})
@@ -2300,6 +2387,8 @@ func (e *Engine) refreshAndReconcileClock(ctx context.Context, display activeSLA
 	c.StartedOn = state.StartedOn
 	c.PausedOn = state.PausedOn
 	c.PauseDurationSeconds = state.PauseDurationSeconds
+	businessPause := state.BusinessPauseDurationSeconds
+	c.BusinessPauseDurationSeconds = &businessPause
 	c.DurationSeconds = state.DurationSeconds
 	c.Schedule = state.Schedule
 	return true, e.reconcileClock(ctx, c, now)
@@ -2474,9 +2563,45 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	// during ordinary operation, just computed from scratch here instead of
 	// as a diff against a prior baseline (there IS no prior baseline right
 	// after a Redis wipe).
+	//
+	// A 'WSO2 Business days' clock must NOT use that flat total: its tier
+	// instants are business-day arithmetic (tierTime), which already skips
+	// every weekend, so adding wall-clock pause time on top counts the weekends
+	// inside the pause twice and pushes each remaining alert days too late (a
+	// real case's 75% alert was stored for the Sunday after the clock had been
+	// achieved on the Saturday and so never fired). For that schedule the
+	// offset is entity-service's business pause (the same value
+	// resumeShiftBusinessDays and tierDueAt use), plus the open segment
+	// measured in business time. An entity-service that does not send it
+	// leaves the clock's pause unknown: it is rebuilt without a pause (alerts
+	// may come early, never lost) and says so in the log.
+	businessSchedule := c.Schedule == slaScheduleWSO2BusinessDays
 	pauseOffset := time.Duration(c.PauseDurationSeconds) * time.Second
+	if businessSchedule {
+		pauseOffset = 0
+		switch {
+		case c.BusinessPauseDurationSeconds != nil:
+			pauseOffset = time.Duration(*c.BusinessPauseDurationSeconds) * time.Second
+		case c.PauseDurationSeconds > 0:
+			// A completed pause exists but its business part was not sent (an
+			// entity-service that predates the field). Rebuilding with zero would
+			// place every tier too early, and reconcileClock pre-completes a tier
+			// whose time has passed without sending it, so a real, still-upcoming
+			// alert would be lost for good. Ask for the single clock instead; if
+			// that cannot be had, leave the clock exactly as it is and report it
+			// not rebuilt so the repair pass tries again.
+			bp, ok := e.businessPauseFromEntity(ctx, c)
+			if !ok {
+				slog.WarnContext(ctx, "slaengine: reconcile: business pause of a paused business-day clock is unknown, leaving it unchanged", "caseId", c.CaseID, "clockType", c.ClockType)
+				return false
+			}
+			pauseOffset = bp
+		}
+	}
 	if c.IsPaused && c.PausedOn != nil {
-		if open := now.Sub(*c.PausedOn); open > 0 {
+		if businessSchedule {
+			pauseOffset += businessdays.Elapsed(*c.PausedOn, now)
+		} else if open := now.Sub(*c.PausedOn); open > 0 {
 			pauseOffset += open
 		}
 	}
@@ -2503,7 +2628,16 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	ok := true
 	highestPastTier := 0
 	for _, tier := range tierSequence {
-		at := tierTime(startedAt, tierDuration, tier, c.Schedule).Add(pauseOffset)
+		var at time.Time
+		if businessSchedule {
+			// Business pause is business time, so it joins the duration
+			// before the calendar is walked, exactly as resumeShiftBusinessDays
+			// and tierDueAt do; adding it to an already-converted instant as
+			// wall-clock time would skip no weekend that falls after it.
+			at = businessdays.AddBusinessDuration(startedAt, tierFraction(tierDuration, tier)+pauseOffset)
+		} else {
+			at = tierTime(startedAt, tierDuration, tier, c.Schedule).Add(pauseOffset)
+		}
 		if at.After(now) {
 			if err := e.store.AddWake(ctx, wakeMember(c.CaseID, c.ClockType, tier), at); err != nil {
 				slog.ErrorContext(ctx, "slaengine: reconcile: failed to schedule sla wake entry", "caseId", c.CaseID, "clockType", c.ClockType, "tier", tier, "err", err)
@@ -2542,8 +2676,14 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	// gives a resume delta of L-o -- exactly the portion of the segment this
 	// reconciliation pass hadn't yet observed -- for a correct total shift of
 	// o + (L-o) = L.
+	//
+	// For a business-day clock the baseline is the business pause, the same
+	// unit resumeShiftBusinessDays records (and reads back to claim the next
+	// resume), measured the same way as pauseOffset above.
 	baselineSeconds := c.PauseDurationSeconds
-	if c.IsPaused && c.PausedOn != nil {
+	if businessSchedule {
+		baselineSeconds = int64(pauseOffset / time.Second)
+	} else if c.IsPaused && c.PausedOn != nil {
 		if open := now.Sub(*c.PausedOn); open > 0 {
 			baselineSeconds += int64(open / time.Second)
 		}

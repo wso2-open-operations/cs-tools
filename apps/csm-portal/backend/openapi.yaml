@@ -11,14 +11,18 @@ info:
     |---|---|---|
     | (any authenticated caller) | `GET`/`PATCH /users/me` | none needed |
     | `view` | every other `GET`, `*/search` and `*/aggregate` | any role below |
-    | `view_operations` | the same reads under `/incidents`, `/change-requests`, `/problems`, `/incident-tasks`, `/outages`, `/alerts`, `/smart-alerts` | cs-engineer, admin |
+    | `view_operations` | the same reads under `/change-requests`, `/problems`, `/incident-tasks`, `/outages`, `/alerts`, `/smart-alerts` (`/incidents` reads are `view_incidents` instead, see below) | cs-engineer, admin |
+    | `view_incidents` | `POST /incidents/search`, `POST /incidents/aggregate`, `GET /incidents/create-defaults`, `GET /incidents/{id}`, `POST /incidents/{id}/comments/search`, `POST /incidents/{id}/activities/search` — the identical set `view_operations` grants, plus product-team | cs-engineer, admin, security-team, product-team |
     | `time_cards_and_updates` | every `/time-cards` route and `GET /updates/product-update-levels`, `POST /updates/levels/search` | cs-engineer, time-card-approver, admin |
     | `approve_time_card` | `PATCH /time-cards/{id}` when the body sets `state` (approve/reject) | time-card-approver, admin |
     | `escalate` | `POST /cases/{id}/escalations` with `action=ESCALATE` (the route itself needs only `view`) | cs_engineer, escalator, admin. De-escalating does not use this permission: it requires being one of the case's ABT team leads, with no other role beyond `view`, and holding `escalate` does not substitute |
     | `download_attachment` | `GET /attachments/download/{id}/content`, `GET /attachments/inline/{id}/content`, `GET /product-work-items/{id}/github-assets` | attachment-downloader, cs-engineer, admin |
     | `create_work_note` | `POST /cases/{id}/comments` with `type=work_note` (internal note) — and nothing else | worknote-creator, cs-engineer, admin |
+    | `assign_incident` | `PATCH /incidents/{id}` — a product-team-only caller may only assign the incident to themselves and change the state of an incident assigned to them (or an unassigned one they claim in the same patch), and not on a restricted project | product-team, cs-engineer, admin |
+    | `upload_attachment` | `POST /attachments/upload` and its chunk/confirm routes — a product-team-only caller may only upload onto an incident, and not on a restricted project | product-team, cs-engineer, admin |
+    | `create_incident_comment` | `POST /incidents/{id}/comments` — a product-team-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` | product-team, cs-engineer, admin |
     | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates; any other field in that body still needs `write` | onboarding-lead, admin |
-    | `write` | every other `POST`/`PATCH`/`DELETE`, including incident and change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
+    | `write` | every other `POST`/`PATCH`/`DELETE`, including change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
     | `admin` | `POST /users`, `GET /portal-banners/manage`, `POST /portal-banners`, `PUT /portal-banners/{id}`, `GET /sla-status/manage`, `POST /sla-engine/recalculate`, `POST /cases/{id}/sla/recalculate` | admin only |
     | `security_center` | `POST /products/vulnerabilities/search`, `GET /products/vulnerabilities/{id}`, `GET /products/vulnerabilities/meta`, and a `POST /cases/search`/`GET /cases/{id}` naming case type security_report_analysis | cs-engineer, admin |
 security:
@@ -2099,15 +2103,37 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
     patch:
-      summary: Update another user's profile (timezone and/or phone).
+      summary: Update another user's profile (timezone and/or phone), flip them to internal, or activate/deactivate them.
       description: >
         Restricted to cs_engineer or admin. Lets one of those roles update
         someone else's profile — unlike PATCH /users/me, which only ever
-        resolves the caller's own id from their token. Both fields are
-        optional but at least one must be present. Needed when reassigning a
-        team's lead (POST /teams/{id}/lead): the incident call-escalation
-        ladder dials the lead's own phone number, so a newly assigned lead
-        with none on file is a silent paging gap until this is set here.
+        resolves the caller's own id from their token. At least one of
+        timeZone, phone, makeInternal or active must be present. Needed when
+        reassigning a team's lead (POST /teams/{id}/lead): the incident
+        call-escalation ladder dials the lead's own phone number, so a newly
+        assigned lead with none on file is a silent paging gap until this is
+        set here.
+
+        makeInternal is narrower: admin-only (a cs_engineer reaches this
+        route via its PermWrite floor but is refused in-handler the moment
+        this field is present), and restricted to a @wso2.com target —
+        checked here (a fast, friendly 400) and again by entity-service
+        itself (the real enforcement boundary). It grants the user the
+        "internal" role and revokes the external-side role set
+        (external/customer/partner/customer_admin/partner_admin) — the only
+        way to actually change user_type, which is trigger-derived from role
+        membership. Combinable with timeZone/phone in the same call, or sent
+        alone.
+
+        active is admin-only the same way (403 for a cs_engineer the moment the
+        field is present): true activates and false deactivates the user. An
+        inactive user is refused by entity-service's access paths that read the
+        user's row (the Customer Portal and direct user-token callers), once no
+        other active row shares the user's email; a staff member signed in to the CSM Portal is resolved without reading the flag,
+        so deactivating staff does not remove their CSM Portal data access.
+        There is no @wso2.com restriction, but entity-service refuses (400) an admin
+        deactivating their own account. Setting the value the user already has
+        succeeds.
       operationId: updateUser
       parameters:
         - name: id
@@ -2130,7 +2156,7 @@ paths:
               schema:
                 type: object
         "400":
-          description: Bad request (malformed id, neither field present, or phone too long).
+          description: Bad request (malformed id, none of the four fields present, phone too long, makeInternal on a non-@wso2.com target, or active=false on the caller's own account).
           content:
             application/json:
               schema:
@@ -2142,7 +2168,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
-          description: Forbidden (cs_engineer or admin only).
+          description: Forbidden (cs_engineer or admin only; admin only for makeInternal and active).
           content:
             application/json:
               schema:
@@ -2161,17 +2187,18 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
 
   /users/{id}/roles:
-    post:
-      summary: Grant one or more portal permission roles to an existing user.
+    patch:
+      summary: Grant and revoke portal permission roles on an existing user in one call.
       description: >
-        Admin-only. The post-creation counterpart to POST /users' own grantRoles
-        field — grants a portal permission role (see GET /roles/grantable for the
-        exact set this deployment can grant) to a user who already exists via
-        SCIM, rather than only at the moment a new one is created. Every
-        requested role is attempted even if an earlier one fails to grant, so
-        one bad role never blocks the rest; the response reports exactly which
-        roles were granted and which were not.
-      operationId: grantUserRoles
+        Admin-only. Sends the changes only — keys to add and keys to remove — so a
+        role the user holds that is named in neither is left alone. Keys are the
+        ones GET /roles/grantable reports. A key backed by several real roles is
+        removed from all of them, since the user is reported as holding the key
+        while they hold any one. A role held through an identity-provider group is
+        not removed by this. Every change is attempted even if an earlier one
+        fails; the response says which were made. Only a wso2.com account has
+        portal roles, so any other target is a 400.
+      operationId: patchUserRoles
       parameters:
         - name: id
           in: path
@@ -2184,22 +2211,24 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GrantUserRolesPayload'
+              $ref: '#/components/schemas/PatchUserRolesPayload'
       responses:
         "200":
-          description: Every requested role was granted.
+          description: Every requested change was made.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "207":
-          description: Some, but not all, requested roles were granted.
+          description: Some, but not all, requested changes were made.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "400":
-          description: Bad request (malformed id, empty roles, or an unknown role key).
+          description: >-
+            Bad request (malformed id, nothing to change, an unknown role key, a key in both
+            lists, or a target that is not a wso2.com account).
           content:
             application/json:
               schema:
@@ -2223,11 +2252,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "502":
-          description: None of the requested roles could be granted (a SCIM failure).
+          description: None of the requested changes could be made (a SCIM failure). Retrying is safe.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GrantUserRolesResponse'
+                $ref: '#/components/schemas/PatchUserRolesResponse'
         "500":
           description: Internal server error.
           content:
@@ -2759,7 +2788,7 @@ paths:
                         tableName: { type: string }
                         recordId: { type: string }
                         fieldName: { type: string }
-                        action: { type: string, enum: [UPDATE, DELETE] }
+                        action: { type: string, enum: [INSERT, UPDATE, DELETE], description: "INSERT only in rows written by an older trigger." }
                         oldValue: { description: "The value before, as JSON (null when none)." }
                         newValue: { description: "The value after, as JSON (null for a delete)." }
                         createdBy: { type: string }
@@ -2770,6 +2799,12 @@ paths:
                   to: { type: string, format: date-time }
         "400":
           description: Bad request (the entity service's reason is kept, for example a period over 366 days).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
           content:
             application/json:
               schema:
@@ -2794,6 +2829,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:
@@ -2847,6 +2888,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:
@@ -2910,6 +2957,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /audit-log/requests:
     post:
       summary: Ask for a change to what is audited. Another admin has to approve it.
@@ -2961,6 +3014,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "401":
           description: "Unauthorized."
           content:
@@ -2987,6 +3046,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:
@@ -3061,6 +3126,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /audit-log/requests/{id}/approve:
     post:
       summary: Approve a request, which makes the change.
@@ -3108,6 +3179,12 @@ paths:
                   decisionNote: { type: string, nullable: true }
         "400":
           description: "Bad request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
           content:
             application/json:
               schema:
@@ -3199,6 +3276,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "401":
           description: "Unauthorized."
           content:
@@ -3225,6 +3308,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:
@@ -3279,6 +3368,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "401":
           description: "Unauthorized."
           content:
@@ -3305,6 +3400,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The service is temporarily unavailable; try again in a moment.
           content:
             application/json:
               schema:
@@ -3513,6 +3614,9 @@ paths:
         Returns a paginated list of users. When the entity-service data source is
         ServiceNow the response uses SNUser (name, timeZone, active, roles); for
         the postgres data source it uses User (firstName, lastName, userType).
+        A `filters.searchQuery` in UUID form also matches the user with that id, and
+        the user whose Asgardeo ID it is (resolved through SCIM; if SCIM cannot
+        answer, only the id match applies).
       operationId: postUsersSearch
       requestBody:
         description: User search payload
@@ -3678,6 +3782,132 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /accounts:
+    post:
+      summary: Create an account that has no Salesforce record.
+      description: |
+        Admin only. The body is passed to the entity service, which checks it.
+      operationId: postAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Another account with no Salesforce record has this name. The message says so.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /accounts/{id}/projects:
+    post:
+      summary: Create an Internal App Support project under an account made by POST /accounts.
+      description: |
+        Admin only. The body is passed to the entity service, which checks it.
+        A Production deployment is created with the project.
+      operationId: postAccountProject
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict, the key is taken
           content:
             application/json:
               schema:
@@ -3989,15 +4219,15 @@ paths:
         Request body is forwarded to the integration service as-is and the
         response is returned verbatim. At least one field must be provided;
         the integration service validates this and rejects an empty update.
-        Reachable by cs_engineer, onboarding_lead and admin; which fields a
+        Reachable by cs_engineer, onboarding_lead, project_state_manager and admin; which fields a
         caller may set is then decided per field. onboardingStatus and
         onboardingOwner and the five onboarding dates (onboardingStartDate,
         onboardingGoLivePlanDate, onboardingGoLiveDate, onboardingExpiryDate,
         onboardingProductionReadinessCompletionDate)
         need onboarding_lead or admin (a cs_engineer alone gets 403); every other field needs cs_engineer or admin (an onboarding_lead
-        alone gets 403); closureState and suspensionProcessOverridden need admin. A body mixing fields needs
+        alone gets 403); closureState and suspensionProcessOverridden need project_state_manager or admin. A body mixing fields needs
         every permission the fields it sets require. The caller also needs
-        read access to the project separately: onboarding_lead grants none.
+        read access to the project separately: onboarding_lead and project_state_manager grant none.
       operationId: patchProjectsId
       parameters:
         - name: id
@@ -4103,7 +4333,7 @@ paths:
 
   /projects/aggregate:
     post:
-      summary: Count projects per onboarding owner, onboarding status or region.
+      summary: Count projects per onboarding owner, onboarding status, region, licence download or published usage.
       description: >
         Forwarded as is to the entity service, which checks the filters exactly
         as POST /projects/search does and counts only projects the caller may
@@ -4124,7 +4354,15 @@ paths:
                     - $ref: '#/components/schemas/ProjectSearchPayload'
                 groupBy:
                   type: string
-                  enum: [onboardingOwner, onboardingStatus, region]
+                  enum: [onboardingOwner, onboardingStatus, region, licenseDownloaded, usagePublished]
+                  description: >
+                    licenseDownloaded and usagePublished give up to two buckets, keys
+                    "true" and "false" (only a bucket that has projects is returned).
+                    licenseDownloaded takes no licenseDownloaded or download window
+                    and usagePublished no usagePublished filter (400): the grouping
+                    already splits the projects by it. A usagePublished grouping's
+                    usagePublishedFrom/To and usageSource define its buckets and do
+                    not narrow the projects counted.
                 maxGroups:
                   type: integer
                   minimum: 0
@@ -5162,6 +5400,216 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /projects/{id}/contacts:
+    post:
+      summary: Invite a person to an Internal App Support project.
+      description: |
+        Admin only. Passed to the entity service: the address must be in an allowed domain and
+        nothing goes to Salesforce. Registered there only when portal writes are enabled.
+      operationId: postProjectContact
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict, already a member
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /projects/{id}/contacts/remove:
+    post:
+      summary: Remove a person from an Internal App Support project.
+      description: |
+        Admin only. The email is in the body so it stays out of URLs and access logs. Passed to the
+        entity service, which marks the contact DEACTIVATED and keeps the row. Refused with 400 for
+        a project that has a Salesforce record.
+      operationId: postProjectContactRemove
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        "204":
+          description: Removed
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /projects/{id}/contacts/roles:
+    post:
+      summary: Change a person's roles on an Internal App Support project.
+      description: |
+        Admin only. The email is in the body so it stays out of URLs and access logs. Replaces the
+        person's roles (at least one) in the entity service. Refused with 400 for a project that has
+        a Salesforce record.
+      operationId: postProjectContactRoles
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - roles
+              properties:
+                email:
+                  type: string
+                  format: email
+                roles:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+      responses:
+        "204":
+          description: Updated
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
           content:
             application/json:
               schema:
@@ -10198,6 +10646,17 @@ paths:
           application/json:
             schema:
               type: object
+              properties:
+                filters:
+                  type: object
+                  properties:
+                    ids:
+                      type: array
+                      maxItems: 200
+                      items:
+                        type: string
+                        format: uuid
+                      description: "Restrict the search to these service ids (UUIDs, at most 200). Absent or empty means no id filter and every service is eligible. A non-UUID value or more than 200 ids is a 400. Supported by the PostgreSQL data source only. The body is forwarded to the entity service unchanged."
       responses:
         "200":
           description: Matching IT services.
@@ -11832,6 +12291,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: Incident not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The incident cannot be ended while an outage is still open; the message names it. List it in `closeOutages` to close it with the change.
           content:
             application/json:
               schema:
@@ -15497,6 +15962,7 @@ paths:
     post:
       summary: Add a product to the catalogue.
       description: >
+        Creates a product (name and class required). Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
         Creates a product (name and class required). Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
       operationId: createProduct
       requestBody:
@@ -16105,6 +16571,56 @@ paths:
     post:
       summary: Search projects for the usage-metrics dashboard.
       operationId: searchUsageMetricsProjects
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — the caller's roles do not grant PermUsageMetricsViewer (usage_metrics_viewer, cs_engineer or admin).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: RequestEntityTooLarge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /usage-metrics/license-downloads/search:
+    post:
+      summary: Projects with the time their subscription file was last generated, filterable by download status and date.
+      operationId: searchUsageMetricsLicenseDownloads
       requestBody:
         required: true
         content:
@@ -17502,7 +18018,8 @@ paths:
         The Rota access tab. The entity service's payload, forwarded unchanged: `canManage`
         (`rotaAdmins` for a CSM or portal admin, `markerFamilies` for the families whose rota managers the
         caller may change, `markerTeams` for the teams they lead, `memberFamilies` for the families whose
-        teams' members they may add and remove), `rotaAdmins[]` and `markers[]`. A caller who may change nothing gets empty
+        teams' members they may add and remove, `memberTeams` for the SME teams they lead and may
+        add to and remove from), `rotaAdmins[]` and `markers[]`. A caller who may change nothing gets empty
         lists, which is how the page decides not to show the tab.
       responses:
         "200":
@@ -18021,7 +18538,8 @@ paths:
         by shift code), inviteRotations (whether each rotation's reminders carry a calendar
         invitation, by shift code), copyTo (copied on the reminder emails, never with the
         invitation), weekendCopyTo (copied on the weekend summary only), inviteCopyTo (copied on
-        the emails that carry an invitation or a cancellation only), updatedBy, updatedOn. 404 when nothing was saved: the reminders then
+        the emails that carry an invitation or a cancellation only), markCheckCopyTo (copied on
+        the rota-mark warning to the rota admins only), updatedBy, updatedOn. 404 when nothing was saved: the reminders then
         use their built-in settings, which the card shows.
       parameters:
         - name: family
@@ -18127,6 +18645,13 @@ paths:
                   description: >-
                     Copied (Cc) on the emails that carry a calendar invitation or its cancellation,
                     and on no other; never a guest. Optional: when absent the stored value is kept.
+                  maxItems: 20
+                  items: { type: string, format: email }
+                markCheckCopyTo:
+                  type: array
+                  description: >-
+                    Copied (Cc) on the rota-mark warning only: the "weekday rota is not complete"
+                    email to the rota admins. Optional: when absent the stored value is kept.
                   maxItems: 20
                   items: { type: string, format: email }
       responses:
@@ -19815,6 +20340,473 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
 
 
+  /team-schedule/sme-git-issue-alerts:
+    get:
+      summary: The SME leads called for a P0 Git issue opened from a CRE case, and the settings.
+      operationId: getSMEGitIssueAlerts
+      description: >
+        The entity service's payload, forwarded unchanged: `teams[]` (`key`, `name`, `repository`,
+        `products[]`, `leads[]` of `{userId, name, email, products[], hasPhone}`, where an empty
+        `products` means all of the team's products, and `members[]` of `{userId, name, email, hasPhone}`:
+        the people who may be made a lead), `settings` (`enabled`, `channel`
+        call|both|log, `initialWaitMinutes`, `intervalMinutes`, `rounds`, `updatedOn`, `updatedBy`)
+        and `canEdit` (an SME rota admin, the CS head or a portal admin). Internal staff only.
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad request, as the entity service answered it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not internal staff.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found, as the entity service answered it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The entity service is unavailable (it answered 502, 503 or 504, or could not be reached).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/sme-git-issue-alerts/settings:
+    put:
+      summary: Change the SME Git issue alert settings (every field required).
+      operationId: putSMEGitIssueSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, channel, initialWaitMinutes, intervalMinutes, rounds]
+              properties:
+                enabled: {type: boolean}
+                channel: {type: string, enum: [call, both, log]}
+                initialWaitMinutes: {type: integer, minimum: 0, maximum: 60}
+                intervalMinutes: {type: integer, minimum: 1, maximum: 30}
+                rounds: {type: integer, minimum: 1, maximum: 10}
+                priorities:
+                  type: array
+                  items: {type: string, enum: [P0, P1, P2, P3]}
+                  description: >
+                    The Git issue priorities that call the SME roster: P0 always, P1-P3 when listed.
+                    Absent keeps the stored ones. Passed through to the entity service.
+                expectedUpdatedOn:
+                  type: string
+                  format: date-time
+                  description: >
+                    The settings' `updatedOn` the edit was based on. When set and someone saved
+                    since, nothing is written and the answer is 409. Omit it to always write.
+      responses:
+        "200":
+          description: The stored settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A value out of range, or `expectedUpdatedOn` not a date-time; the entity service's reason is shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not an SME rota admin, the CS head or a portal admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: Not found, as the entity service answered it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The settings were saved by someone else after `expectedUpdatedOn`; the entity service's message names who. Reload, then save again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+      - name: userId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      summary: Make a person an SME lead of the team, for all or some of its products.
+      operationId: putSMEGitIssueLead
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                products:
+                  type: array
+                  items: {type: string}
+                  description: Empty or absent means all of the team's products.
+      responses:
+        "200":
+          description: The team with its leads.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad id, or a product the team does not have.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not allowed to change SME leads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No such team, or the person is not an active internal user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The person is not a member of the team; the entity service's message says to add them first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: Remove an SME lead from the team.
+      operationId: deleteSMEGitIssueLead
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          description: Bad team key or user id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not allowed to change SME leads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: The person is not an SME lead of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/sme-git-issue-alerts/teams:
+    post:
+      summary: Add a product SME team and the repository whose P0 Git issues call it.
+      operationId: createSMEGitIssueTeam
+      description: >
+        Creates a team of type `sme-<key>` owning `repository` (owner/repo); its products come from the
+        product repo mapping. An SME rota admin, the CS head or a portal admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, key, repository]
+              properties:
+                name: {type: string, maxLength: 255}
+                key: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+                repository: {type: string, description: "owner/repo"}
+      responses:
+        "201":
+          description: The new team, with no members or leads yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A blank name, a bad key or a repository that is not owner/repo; the entity service's reason is shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not an SME rota admin, the CS head or a portal admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: The key or the repository is already used by another team; the reason is shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+    patch:
+      summary: Rename a product SME team, re-point its repository, or both.
+      operationId: patchSMEGitIssueTeam
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string, maxLength: 255}
+                repository: {type: string, description: "owner/repo"}
+      responses:
+        "200":
+          description: The team as it now is.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: A bad team key, nothing to change, a blank name or a bad repository.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No such SME team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Another team owns the repository; the reason is shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}:
+    parameters:
+      - name: teamKey
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+      - name: userId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      summary: Put a person on a product SME team (a repeat changes nothing).
+      operationId: putSMEGitIssueMember
+      responses:
+        "200":
+          description: The team with its members.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Bad team key or user id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No such team, or the person is not an active internal user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: Take a person off a product SME team.
+      operationId: deleteSMEGitIssueMember
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          description: Bad team key or user id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Not allowed to change SME teams.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: The person is not a member of this team.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: "The person is a lead of this team: remove them as a lead first (the reason is shown)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: The entity service failed or could not be reached.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /team-schedule/paging-chain:
     get:
       summary: Who is on each tier of the Case Paging chain, and what the caller may change.
@@ -20068,6 +21060,259 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /call-alert-stops/permission:
+    get:
+      summary: Whether the caller may stop a running call chain by hand.
+      operationId: getCallAlertStopPermission
+      description: >
+        Decided by entity-service per target type: the portal admin and the CRE and CS heads for
+        any; a CRE rota admin or the Americas Team Lead for a case, an SRE rota admin for an
+        incident; any rota admin for a Git issue or an alert email; any of these people when
+        targetType is left out. No other team lead. The portal shows the Call alerts tab only when
+        it is true for that case or incident.
+      parameters:
+        - name: targetType
+          in: query
+          required: false
+          description: The kind of target asked about. Left out, the answer is whether the caller may stop any call alert.
+          schema:
+            type: string
+            enum: [case, incident, git_issue, mail_alert]
+      responses:
+        "200":
+          description: The caller's permission.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [canStop]
+                properties:
+                  canStop:
+                    type: boolean
+        "400":
+          description: "Unknown targetType."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: The caller has no portal access.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /call-alert-stops:
+    post:
+      summary: Stop one running call chain by hand.
+      operationId: stopCallAlerts
+      description: >
+        Records the stop with its reason and sends it to the notification service, which ends the
+        chain that is running now: a case's CRE and SRE calls, an incident's calls and its SME pages,
+        an SME Git issue's calls, or an alert email rule's ladders. Only the running chain stops; a
+        later event starts a new one as usual. Any signed-in portal user reaches entity-service,
+        which decides who may stop (a rota admin may hold only the view role); 403 for a caller who
+        may not stop calls, 503 when the stop could not be sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetType, targetId, reason]
+              properties:
+                targetType:
+                  type: string
+                  enum: [case, incident, git_issue, mail_alert]
+                targetId:
+                  type: string
+                  description: The case or incident id (UUID), owner/repo#number for a Git issue, or the alert email rule's name.
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 500
+      responses:
+        "202":
+          description: The stop is recorded and sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  targetType:
+                    type: string
+                  targetId:
+                    type: string
+                  reason:
+                    type: string
+                  requestedOn:
+                    type: string
+                    format: date-time
+                  status:
+                    type: string
+                    enum: [sent]
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The stop could not be sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /call-alert-chains:
+    get:
+      summary: A case's or an incident's call chains, newest first (the Call alerts tab).
+      operationId: listCallAlertChains
+      description: >
+        Each chain is csm-notification-service's last snapshot: its level, who
+        each level calls and how each call went, by name only. At most 10.
+        Only the people who may stop that target's calls may read them (the
+        portal admin and the CRE or CS head; a CRE rota admin or the Americas
+        Team Lead for a case, an SRE rota admin for an incident); the portal
+        shows the tab only to them.
+      parameters:
+        - name: targetType
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [case, incident]
+        - name: targetId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The chains.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chains]
+                properties:
+                  chains:
+                    type: array
+                    items:
+                      type: object
+                      required: [chainId, targetType, targetId, ladder, status, startedAt, reportedAt, levels]
+                      properties:
+                        chainId:
+                          type: string
+                        targetType:
+                          type: string
+                          enum: [case, incident]
+                        targetId:
+                          type: string
+                          format: uuid
+                        ladder:
+                          type: string
+                          enum: [CRE, SRE]
+                        reference:
+                          type: string
+                        priority:
+                          type: string
+                        channel:
+                          type: string
+                        status:
+                          type: string
+                          enum: [running, acknowledged, stopped, ended, finished, replaced]
+                        endReason:
+                          type: string
+                        startedAt:
+                          type: string
+                          format: date-time
+                        endedAt:
+                          type: string
+                          format: date-time
+                        nextAt:
+                          type: string
+                          format: date-time
+                        reportedAt:
+                          type: string
+                          format: date-time
+                        levels:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              level:
+                                type: string
+                              role:
+                                type: string
+                              at:
+                                type: string
+                                format: date-time
+                              calls:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    name:
+                                      type: string
+                                    attempt:
+                                      type: integer
+                                    at:
+                                      type: string
+                                      format: date-time
+                                    outcome:
+                                      type: string
+                                      enum: [scheduled, called, posted, failed, cancelled]
+                                    held:
+                                      type: boolean
+                              issues:
+                                type: array
+                                items:
+                                  type: string
+        "400":
+          description: An unknown target type or a target that is not a UUID.
+        "401":
+          description: Not signed in.
+        "403":
+          description: The caller may not see call alerts.
+        "500":
+          description: The call alerts could not be loaded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "503":
+          description: The entity service is unavailable; try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
   /team-schedule/paging-contacts/{userId}/test:
     post:
       summary: Place a test call to the number Case Alerts dials for a person.
@@ -20355,6 +21600,171 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/public-holidays:
+    get:
+      summary: The stored public holidays, for the holiday editor.
+      operationId: listTeamSchedulePublicHolidays
+      description: >
+        Every stored day in the window (at most 366 days), of one country when
+        `country` is given, with where it came from (CALENDAR: the daily
+        refresh; MANUAL: added in the portal), the countries in use and whether
+        the caller may add or remove holidays. Forwarded to the entity service;
+        a 400 keeps its reason.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: country, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: Ok.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [holidays, countries, canEdit]
+                properties:
+                  holidays:
+                    type: array
+                    items:
+                      type: object
+                      required: [country, date, title, source]
+                      properties:
+                        country: { type: string }
+                        date: { type: string, format: date }
+                        title: { type: string }
+                        source: { type: string, enum: [CALENDAR, MANUAL] }
+                        updatedBy: { type: string }
+                  countries: { type: array, items: { type: string } }
+                  canEdit: { type: boolean }
+        "400":
+          description: "Bad request: the message says what is wrong with the window."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    post:
+      summary: Add one country's public holidays by hand.
+      operationId: addTeamSchedulePublicHolidays
+      description: >
+        A portal admin or a rota admin of any family (the entity service
+        decides; a 403 keeps its reason). Up to 200 days, each stored as a
+        manual row that the daily refresh never deletes or retitles. A 400
+        names the day that is wrong. The coming weeks' Public holiday tags are
+        placed right after.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [country, holidays]
+              properties:
+                country: { type: string, maxLength: 100 }
+                holidays:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [date, title]
+                    properties:
+                      date: { type: string, format: date }
+                      title: { type: string, maxLength: 200 }
+      responses:
+        "201":
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stored]
+                properties:
+                  stored: { type: integer }
+        "400":
+          description: "Bad request: the message names the day that is wrong."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden: only a portal admin or a rota admin can change the public holidays."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /team-schedule/public-holidays/{country}/{date}:
+    delete:
+      summary: Remove one stored public holiday.
+      operationId: deleteTeamSchedulePublicHoliday
+      description: >
+        A portal admin or a rota admin of any family. Removes the day whether
+        it came from the calendar or by hand; its untouched Public holiday tags
+        go with it.
+      parameters:
+        - { name: country, in: path, required: true, schema: { type: string } }
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden: only a portal admin or a rota admin can change the public holidays."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No such day is stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
           content:
             application/json:
               schema:
@@ -21436,7 +22846,9 @@ paths:
         Proxied to entity-service. The body replaces the stored span. A null
         or missing startsOn switches it off (an endsOn without one is a 400);
         with a startsOn, a null or missing endsOn keeps it on until switched
-        off. Turns already set are not changed: regenerate every month the
+        off. Turns already set are not changed: regenerate every coming month
+        the old span or the new one touches (switching it off needs the months
+        it covered). Only SRE_SAAS. Entity-service decides who may: a lead of
         span touches. Only SRE_SAAS. Entity-service decides who may: a lead of
         one of the rota's teams, or an SRE rota admin.
       operationId: setTeamScheduleRotaSpecialRotation
@@ -21471,6 +22883,8 @@ paths:
           description: Not a lead of the rota's teams nor an SRE rota admin.
         "404":
           description: Not a rota with a special rotation.
+        "409":
+          description: The span was switched by someone else after this request read it; reload and try again.
   /team-schedule/rotas/{code}/generate:
     post:
       summary: Generate (or preview) a month of a rota from the availability marked on it.
@@ -21552,7 +22966,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "409":
-          description: The month is already generated; send regenerate.
+          description: >
+            The month is already generated (send regenerate), or the special
+            rotation changed while it was being generated (generate it again).
           content:
             application/json:
               schema:
@@ -22395,6 +23811,7 @@ paths:
     patch:
       summary: Edit a product.
       description: >
+        A present field sets it, null clears an optional one, an absent field is left alone. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
         A present field sets it, null clears an optional one, an absent field is left alone. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
       operationId: updateProduct
       parameters:
@@ -22462,6 +23879,7 @@ paths:
     post:
       summary: Add a version with all its deployment profiles.
       description: >
+        Creates one row per profile, all sharing one public listing (new, or the publicId given), in one transaction. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
         Creates one row per profile, all sharing one public listing (new, or the publicId given), in one transaction. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
       operationId: createProductVersions
       parameters:
@@ -22632,6 +24050,7 @@ paths:
     patch:
       summary: Edit a product version.
       description: >
+        Listing-wide fields apply to every live row of its public listing (same publicId); deploymentProfile and publicId change this row only. The EOL date may not be before the release date. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
         Listing-wide fields apply to every live row of its public listing (same publicId); deploymentProfile and publicId change this row only. The EOL date may not be before the release date. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
       operationId: updateProductVersion
       parameters:
@@ -22699,6 +24118,7 @@ paths:
     post:
       summary: Retire a version.
       description: >
+        Retires every live row of its public listing (only this row when it has no publicId), taking it off the catalogue and both public feeds. No body. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
         Retires every live row of its public listing (only this row when it has no publicId), taking it off the catalogue and both public feeds. No body. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
       operationId: retireProductVersion
       parameters:
@@ -22807,6 +24227,7 @@ paths:
     post:
       summary: Add a release line.
       description: >
+        Name required. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
         Name required. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
       operationId: createReleaseLine
       requestBody:
@@ -22863,6 +24284,7 @@ paths:
     patch:
       summary: Edit a release line.
       description: >
+        Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
         Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
       operationId: updateReleaseLine
       parameters:
@@ -22930,6 +24352,7 @@ paths:
     post:
       summary: Retire a release line.
       description: >
+        No body. Needs the product_catalog_manager or admin role (checked here, not again by entity-service). Applied at once. Responses are Cache-Control no-store.
         No body. Needs the product_catalog_manager or admin role; entity-service re-checks it. Applied at once. Responses are Cache-Control no-store.
       operationId: retireReleaseLine
       parameters:
@@ -25243,7 +26666,7 @@ components:
               tier:
                 type: string
                 enum: [L1, L2, L3]
-                description: Required on an escalation window that does not fix one (SRE_TZ1, SRE_TZ2, SRE_TZ3, the weekend SRE_WE_TZ1, IaaS Day/Night); not allowed on regular hours; a window that fixes a tier takes only that one.
+                description: Required on an escalation window that does not fix one (SRE_TZ1, SRE_TZ2, SRE_TZ3, the weekend SRE_WE_TZ1, SRE_WE_DAY and SRE_WE_NIGHT, IaaS Day/Night); not allowed on regular hours; a window that fixes a tier takes only that one.
               from: {type: string, format: date, description: Inside the period.}
               to: {type: string, format: date, description: Inside the period.}
               note: {type: string}
@@ -26887,7 +28310,9 @@ components:
         `acknowledge`, `type`, `subject`, `description`, `deploymentId`, `deployedProductId`,
         `relatedCaseId`, `autocloseHoldUntil`, `bestCaseFixEta`, `mostLikelyFixEta`, or
         `worstCaseFixEta` must be provided. `watchList`, `assigneeEmail`, and `parentId` are
-        supported only for the ServiceNow data source.
+        supported only for the ServiceNow data source. `addWatchers` / `removeWatchers` (one
+        exclusive field, sent alone or together) change the watch list by delta and are
+        supported only for the PostgreSQL data source.
         `resolutionCode`, `cause`, and `closeNotes` are optional resolution fields that may only be
         provided alongside `state: closed` or `state: solution_proposed`.
         `type` transfers the case to another type, ServiceNow only. Its companion fields carry
@@ -26901,6 +28326,9 @@ components:
         - required: [severity]
         - required: [workState]
         - required: [watchList]
+        - anyOf:
+            - required: [addWatchers]
+            - required: [removeWatchers]
         - required: [assigneeEmail]
         - required: [parentId]
         - required: [acknowledge]
@@ -26971,7 +28399,27 @@ components:
           items:
             type: string
             format: email
-          description: List of email addresses to set as the case watch list (ServiceNow only).
+          description: |
+            List of email addresses to set as the case watch list (ServiceNow only). Replaces the
+            whole list, so a caller with a stale copy drops watchers added since; to add or remove
+            people use `addWatchers` / `removeWatchers`.
+        addWatchers:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: |
+            Platform user ids to add to the watch list. Applied against the list stored at that
+            moment, so watchers others added meanwhile are kept; already watching is a no-op.
+            PostgreSQL data source only. Cannot be combined with another field.
+        removeWatchers:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: |
+            Platform user ids to remove from the watch list (not watching is a no-op). A user in
+            both `addWatchers` and `removeWatchers` is a 400.
         assigneeEmail:
           type: string
           format: email
@@ -29369,10 +30817,12 @@ components:
 
     BeUpdateUserRequest:
       type: object
-      description: At least one of timeZone or phone is required.
+      description: At least one of timeZone, phone, makeInternal or active is required.
       anyOf:
         - required: [timeZone]
         - required: [phone]
+        - required: [makeInternal]
+        - required: [active]
       properties:
         timeZone:
           type: string
@@ -29381,6 +30831,19 @@ components:
           description: >-
             Trimmed. At most 32 characters after trimming (400 otherwise).
             Empty (after trimming) clears the stored phone.
+        makeInternal:
+          type: boolean
+          description: >-
+            Admin-only, and only for a @wso2.com target. true grants the
+            "internal" role and revokes the external-side role set
+            (external/customer/partner/customer_admin/partner_admin) -- the
+            only way to actually change user_type. false/absent leave roles
+            untouched; there is no "make external" via this field.
+        active:
+          type: boolean
+          description: >-
+            Admin-only. true activates and false deactivates the user
+            (user.is_active). An admin cannot deactivate their own account.
 
     UserGroupRef:
       type: object
@@ -29460,6 +30923,15 @@ components:
         - $ref: '#/components/schemas/SNUser'
         - type: object
           properties:
+            sfId:
+              type: string
+              description: Id of the user's contact record in Salesforce. Omitted when the user has none.
+            salesforceUrl:
+              type: string
+              format: uri
+              description: >
+                Link to this record in Salesforce, built from sfId and the deployment's
+                SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
             groups:
               type: array
               items:
@@ -29491,6 +30963,13 @@ components:
                 left untouched. Present only for a wso2.com-email target, regardless of its
                 recorded userType; absent when the target's email is not wso2.com, when no
                 AccessGuard is configured, or when the SCIM lookup itself failed.
+            asgardeoUserId:
+              type: string
+              description: >
+                The user's own Asgardeo UUID, for support to copy. Taken from the SCIM
+                "internal" org lookup for a wso2.com-email target and from the "external" org
+                lookup for any other; omitted when the user has no account there or the lookup
+                failed.
 
     ExternalAccountStatus:
       type: object
@@ -29710,37 +31189,42 @@ components:
             A stable portal role key (e.g. "cs_engineer", "escalator") — pass this
             value, not a display name, in CreateUserPayload.grantRoles.
 
-    GrantUserRolesPayload:
+    PatchUserRolesPayload:
       type: object
-      required: [roles]
+      description: At least one of add or remove must name a role, and no key may be in both.
       properties:
-        roles:
+        add:
           type: array
-          minItems: 1
           items:
             type: string
-          description: >-
-            Portal role keys to grant via SCIM to the user named in the path —
-            see GET /roles/grantable for the exact set this deployment can
-            grant. At least one is required; an unknown key is a 400.
+          description: Portal role keys to grant.
+        remove:
+          type: array
+          items:
+            type: string
+          description: Portal role keys to revoke.
 
-    GrantUserRolesResponse:
+    PatchUserRolesResponse:
       type: object
-      required: [granted]
+      required: [added, removed]
       properties:
-        granted:
+        added:
           type: array
           items:
             type: string
-          description: Portal role keys that were successfully granted.
+          description: Portal role keys that were granted.
+        removed:
+          type: array
+          items:
+            type: string
+          description: Portal role keys that were revoked.
         failed:
           type: array
           items:
             type: string
           description: >-
-            Portal role keys that were requested but could not be granted (a
-            SCIM failure). Omitted entirely when every requested role was
-            granted.
+            Portal role keys whose change was not made, from either list. Omitted
+            entirely when every requested change was made.
 
     CreateUserPayload:
       type: object
@@ -29807,8 +31291,8 @@ components:
     UpdateAccountTeamsPayload:
       type: object
       description: >
-        At least one of creTeamId/sreTeamId must be provided. A field left out of the
-        request body leaves that team assignment unchanged; there is currently no way to
+        At least one of creTeamId/sreTeamId/isAiUseEnabled must be provided. A field left
+        out of the request body leaves that value unchanged; there is currently no way to
         clear an assignment back to no team once set.
       properties:
         creTeamId:
@@ -29819,6 +31303,9 @@ components:
           type: string
           nullable: true
           description: References an existing team by ID. Omit to leave the account's SRE team unchanged.
+        isAiUseEnabled:
+          type: boolean
+          description: Turns the AI tools on or off for the account (default on). Internal; the customer portal does not see it.
       anyOf:
         - required:
             - creTeamId
@@ -29830,6 +31317,11 @@ components:
           properties:
             sreTeamId:
               type: string
+        - required:
+            - isAiUseEnabled
+          properties:
+            isAiUseEnabled:
+              type: boolean
 
     AccountSearchResponse:
       type: object
@@ -29894,6 +31386,12 @@ components:
           type: string
         sfId:
           type: string
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
         name:
           type: string
         tier:
@@ -30026,6 +31524,14 @@ components:
         id:
           type: string
           format: uuid
+        sfId:
+          type: string
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
         name:
           type: string
         classification:
@@ -30088,6 +31594,9 @@ components:
           type: boolean
         hasKbReferences:
           type: boolean
+        isAiUseEnabled:
+          type: boolean
+          description: Whether the AI tools may be used for the account (default true). Internal staff only; absent when the data source does not have it. Changed with PATCH /accounts/{id}.
         createdOn:
           type: string
         createdBy:
@@ -30203,6 +31712,43 @@ components:
             Only projects with a production-readiness completion date on or before this date (yyyy-MM-dd,
             inclusive); a project with no such date never matches. Must not be
             before the matching From bound (400). Postgres data sources only.
+        licenseDownloaded:
+          type: boolean
+          description: >
+            true keeps projects whose licence (tracking) file has been generated,
+            false the ones that never were. false with licenseDownloadedFrom/To is
+            a 400. Postgres data sources only.
+        licenseDownloadedFrom:
+          type: string
+          format: date
+          description: >
+            Only projects whose licence file was generated on or after this UTC day
+            (yyyy-MM-dd, inclusive). Must not be after licenseDownloadedTo (400).
+        licenseDownloadedTo:
+          type: string
+          format: date
+          description: Only projects whose licence file was generated on or before this UTC day (yyyy-MM-dd, inclusive).
+        usagePublished:
+          type: boolean
+          description: >
+            true keeps projects that have published usage data, false the ones
+            that have none, counting only usage inside usagePublishedFrom/To and
+            of usageSource when those are set (a window or source alone reads as
+            true). Postgres data sources only.
+        usagePublishedFrom:
+          type: string
+          format: date
+          description: >
+            Counts only usage on or after this UTC day (yyyy-MM-dd, inclusive).
+            Must not be after usagePublishedTo (400).
+        usagePublishedTo:
+          type: string
+          format: date
+          description: Counts only usage on or before this UTC day (yyyy-MM-dd, inclusive).
+        usageSource:
+          type: string
+          enum: [API_CALL, FILE_UPLOAD]
+          description: Counts only usage reported live (API_CALL) or from an uploaded offline report (FILE_UPLOAD).
         closureStates:
           type: array
           items:
@@ -30522,6 +32068,15 @@ components:
               format: date-time
               nullable: true
               description: The project's onboarding actual go-live date (midnight UTC). Postgres data sources only; null elsewhere.
+            licenseDownloadedOn:
+              type: string
+              format: date-time
+              description: >
+                The recorded time the project's license (tracking) file was generated:
+                when it completed product-consumption setup, or a secret key changed after.
+                Not a confirmed download, and a legacy completed project can have none, so
+                absence does not prove no download occurred. Present only for internal
+                callers, and only when recorded; absent otherwise.
             goLivePlanDate:
               type: string
               format: date-time
@@ -30574,6 +32129,12 @@ components:
               $ref: '#/components/schemas/ProjectAccountRef'
             sfId:
               type: string
+            salesforceUrl:
+              type: string
+              format: uri
+              description: >
+                Link to this record in Salesforce, built from sfId and the deployment's
+                SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
             name:
               type: string
             key:
@@ -30707,6 +32268,9 @@ components:
           type: boolean
         kbReferencesEnabled:
           type: boolean
+        isAiUseEnabled:
+          type: boolean
+          description: Whether the AI tools may be used for the account (default true). Internal only; absent when not returned. Changed with PATCH /accounts/{id}.
 
     ProjectUpdatePayload:
       type: object
@@ -30715,8 +32279,8 @@ components:
         At least one field must be provided. hasAgent and hasKbReferences are
         simple toggles; the closure-state fields track sub-states of an
         Account Closure Process and are only applicable to projects sourced
-        from the backing data source. closureState requires the admin role;
-        suspensionProcessOverridden requires the admin role;
+        from the backing data source. closureState requires the project_state_manager or admin role;
+        suspensionProcessOverridden requires the project_state_manager or admin role;
         onboardingStatus, onboardingOwner and the five onboarding dates
         require the onboarding_lead or admin role; every other field requires the ordinary write permission
         (cs_engineer or admin).
@@ -30794,8 +32358,9 @@ components:
           description: >
             Directly overrides the project's overall closure status, bypassing
             the usual derivation from the three closure-state fields above.
-            Admin only — a caller holding only the ordinary write permission
-            gets a 403 if this field is present at all. A later request that
+            Requires the project_state_manager or admin role — a caller holding
+            only the ordinary write permission gets a 403 if this field is
+            present at all. A later request that
             sets any of the three fields above recomputes the overall status
             from them again, silently overwriting a manual override.
         suspensionProcessState:
@@ -31275,7 +32840,7 @@ components:
 
     DeployedProductCreatePayload:
       type: object
-      required: [projectId, productId, versionId]
+      required: [projectId, productId]
       properties:
         projectId:
           type: string
@@ -31288,7 +32853,7 @@ components:
         versionId:
           type: string
           format: uuid
-          description: UUID of the product version being deployed.
+          description: UUID of the product version being deployed. Required, except for an internal_app product, which has no versions.
         cores:
           type: integer
           description: Number of cores allocated for the product.
@@ -31383,6 +32948,12 @@ components:
         content:
           type: string
           description: Comment text
+        asSystem:
+          type: boolean
+          description: >-
+            Show the comment as written by "system". Only the announcement-update
+            fan-out sends it; entity-service honours it only for an announcement and
+            ignores it on any other case.
 
     RequestCaseUpdatePayload:
       type: object
@@ -34584,6 +36155,11 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/EntityRef'
+        service:
+          nullable: true
+          description: The incident's service; null when it has none.
+          allOf:
+            - $ref: '#/components/schemas/EntityRef'
         createdOn:
           type: string
           format: date-time
@@ -34780,6 +36356,31 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/EntityRef'
+        project:
+          description: >-
+            The incident's linked project, resolved via work_item.project_id.
+            Null when the incident has no project linked.
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+              nullable: true
+              description: Null when the project has no name recorded.
+            key:
+              type: string
+            subscriptionType:
+              type: string
+              nullable: true
+              description: >-
+                The project's type as a snake_case value derived from the
+                project type name; known values include
+                managed_cloud_subscription, and an unrecognized type passes
+                through as its derived string. Null when the project has no
+                type. The value PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES is
+                matched against; null is never restricted.
         contactType:
           description: >-
             How the incident was reported. Shown as "Channel" in the CSM portal
@@ -34988,6 +36589,40 @@ components:
           items:
             type: string
             format: uuid
+          description: |
+            The full watch list, replacing whatever is stored (so a stale caller overwrites watchers
+            added since). Prefer `addWatchers` / `removeWatchers`.
+        addWatchers:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: |
+            Platform user ids to add to the watch list, applied against the list stored at that
+            moment so concurrent changes are kept. PostgreSQL data source only. May be combined with
+            `removeWatchers` and other fields, not with `watchList`.
+        removeWatchers:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Platform user ids to remove from the watch list (not watching is a no-op).
+        closeOutages:
+          type: array
+          description: |
+            Open outages of this incident to close together with a move to RESOLVED, CLOSED or
+            CANCELLED. Every open outage must be listed, or the update is refused with a 409 naming
+            the outage. Only valid with one of those states.
+          items:
+            type: object
+            required: [outageId]
+            properties:
+              outageId:
+                type: string
+                format: uuid
+              end:
+                type: string
+                description: When service recovered (`YYYY-MM-DD HH:mm:ss` or ISO-8601); defaults to now.
 
     UpdateIncidentResponse:
       type: object
@@ -35229,11 +36864,14 @@ components:
                 properties:
                   field:
                     type: string
-                    enum: [state, assignmentGroupId]
+                    enum: [state, assignmentGroupId, serviceId, assignedUserId]
                     description: >-
                       `state` takes problem state values (NEW, ASSESS,
                       ROOT_CAUSE_ANALYSIS, FIX_IN_PROGRESS, RESOLVED, CLOSED);
-                      `assignmentGroupId` takes group UUIDs.
+                      `assignmentGroupId` takes group UUIDs; `serviceId` takes
+                      service UUIDs and matches the problem's own service,
+                      else its primary incident's; `assignedUserId` takes
+                      assigned-engineer user UUIDs.
                   op:
                     type: string
                     enum: [in]
@@ -35271,6 +36909,16 @@ components:
         assignedTo:
           $ref: '#/components/schemas/EntityRef'
           nullable: true
+        service:
+          type: object
+          nullable: true
+          description: The problem's own service, else its primary incident's.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
 
     CreateProblemPayload:
       type: object
@@ -36142,6 +37790,9 @@ components:
             preferredLanguage:
               type: string
               nullable: true
+            region:
+              type: string
+              nullable: true
         fieldsInherited:
           type: boolean
         platformCards:
@@ -36646,6 +38297,16 @@ components:
                 type: string
               count:
                 type: integer
+        registrationsByRegion:
+          type: array
+          description: Entry registrations by the region they were registered in.
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              count:
+                type: integer
         emailClassification:
           type: array
           description: Entry registrations by the owner's email classification; NOT_CLASSIFIED until the validation has answered.
@@ -37061,7 +38722,7 @@ components:
       properties:
         query:
           type: string
-          description: Matches the organisation name or registered email, ignoring case.
+          description: Cloud organisation id.
         organizationName:
           type: string
         registeredEmail:
@@ -37529,7 +39190,9 @@ components:
           type: string
         accountName:
           type: string
-        isGenAiUsageAllowed:
+        isNoveraChatEnabled:
+          type: boolean
+        isAiUseEnabled:
           type: boolean
         projectNumber:
           type: string

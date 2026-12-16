@@ -49,13 +49,9 @@ func TestNewGithubDeliveryService(t *testing.T) {
 	if got := newGithubDeliveryService(off, pool, nil); got != nil {
 		t.Error("flag off with no customer sync must stay nil")
 	}
-	// No database, or the ServiceNow data source: untouched too.
+	// No database: untouched too.
 	if got := newGithubDeliveryService(on, nil, inner); got != service.GithubSyncService(inner) {
 		t.Error("no database must return the customer sync untouched")
-	}
-	sn := &config.Config{GitInternalsEnabled: true, EngineeringEntityBaseURL: "http://eng.invalid", DataSource: config.DataSourceServiceNow}
-	if got := newGithubDeliveryService(sn, pool, inner); got != service.GithubSyncService(inner) {
-		t.Error("the ServiceNow data source must return the customer sync untouched")
 	}
 	// Flag on: wrapped, also when the customer sync is off (the route then exists for
 	// product discussions only).

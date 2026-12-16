@@ -590,6 +590,7 @@ func (e *Engine) processDueEmail(ctx context.Context, incidentID string, index i
 			"incidentId", incidentID, "priority", fresh.Plan.Trigger.Priority,
 			"rule", fresh.Plan.Trigger.Routing.Rule(), "reachedLevel", fresh.ReachedLevel(),
 			"placedCalls", fresh.PlacedCount())
+		e.reportChain(fresh, chainFinished, "", nil)
 		return e.store.Delete(ctx, incidentID)
 	}
 	return nil
@@ -610,6 +611,10 @@ func (e *Engine) sendRungEmail(ctx context.Context, st LadderState, i int) error
 	t := st.Plan.Trigger
 	email := st.Plan.Emails[i]
 	code, severity := emailSeverity(t.Priority)
+	if t.isSecurityReport() {
+		// Named by its case type, never S1: see Trigger.shownPriority.
+		code, severity = t.shownPriority(), t.shownPriority()
+	}
 
 	opening, sla, breached := e.rungEmailOpening(t, code, e.now())
 	night := isNightShift(t.Routing.Shift)

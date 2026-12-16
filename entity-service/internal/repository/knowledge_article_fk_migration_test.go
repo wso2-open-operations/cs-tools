@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Tests for migration 0262_knowledge_article_user_and_case_fks.sql, which gives
+// Tests for migration 0361_knowledge_article_user_and_case_fks.sql, which gives
 // knowledge_article the foreign keys on author_id, revised_by_id and
 // source_case_id that 0044 declares and the removed 000027 left out. Where
 // 000027 made the table first, 0044 (CREATE TABLE IF NOT EXISTS) never added
@@ -45,7 +45,7 @@ import (
 )
 
 const (
-	kaFKMigrationPath = "../../migrations/0262_knowledge_article_user_and_case_fks.sql"
+	kaFKMigrationPath = "../../migrations/0361_knowledge_article_user_and_case_fks.sql"
 	kbTables0044Path  = "../../migrations/0044_kb_tables.sql"
 )
 
@@ -309,8 +309,8 @@ func TestKnowledgeArticleFKMigrationKeepsRowsThatPointNowhere(t *testing.T) {
 	for run := 1; run <= 2; run++ {
 		kbManagerExec(t, ctx, tx, "run 0262", migration)
 		warnings.expectWarnings(t, fmt.Sprintf("run %d", run),
-			`knowledge_article.author_id: 1 row(s) match no row of "user", so knowledge_article_author_id_fkey stays NOT VALID until they are cleared or corrected (see 0262_knowledge_article_user_and_case_fks.sql)`,
-			`knowledge_article.source_case_id: 1 row(s) match no row of work_item, so knowledge_article_source_case_id_fkey stays NOT VALID until they are cleared or corrected (see 0262_knowledge_article_user_and_case_fks.sql)`)
+			`knowledge_article.author_id: 1 row(s) match no row of "user", so knowledge_article_author_id_fkey stays NOT VALID until they are cleared or corrected (see 0361_knowledge_article_user_and_case_fks.sql)`,
+			`knowledge_article.source_case_id: 1 row(s) match no row of work_item, so knowledge_article_source_case_id_fkey stays NOT VALID until they are cleared or corrected (see 0361_knowledge_article_user_and_case_fks.sql)`)
 		got := tableCatalog(t, ctx, tx, "ka_fk_mig_orphans", "knowledge_article") + "\n"
 		for _, line := range []string{
 			kaFKLine("author_id", `"user"`) + " NOT VALID",
@@ -370,7 +370,7 @@ func TestKnowledgeArticleFKMigrationLeavesExistingConstraintsAlone(t *testing.T)
 
 	kbManagerExec(t, ctx, tx, "run 0262", readMigration(t, kaFKMigrationPath))
 	warnings.expectWarnings(t, "run with existing constraints",
-		`knowledge_article.revised_by_id: constraint knowledge_article_revised_by_id_fkey already exists and is not a foreign key from this column to "user", so no foreign key was added for it (see 0262_knowledge_article_user_and_case_fks.sql)`)
+		`knowledge_article.revised_by_id: constraint knowledge_article_revised_by_id_fkey already exists and is not a foreign key from this column to "user", so no foreign key was added for it (see 0361_knowledge_article_user_and_case_fks.sql)`)
 
 	var fks []string
 	rows, err := tx.Query(ctx, `

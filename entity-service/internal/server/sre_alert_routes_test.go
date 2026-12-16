@@ -39,7 +39,7 @@ func TestSreAlertRoutesAreInternalOnly(t *testing.T) {
 		t.Fatalf("build pool: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	cfg := &config.Config{DataSource: config.DataSourcePostgres}
+	cfg := &config.Config{}
 	withTestAuth(t, cfg)
 	router, _ := NewRouter(pool, cfg)
 	const id = "22222222-0000-4000-8000-0000000000c1"

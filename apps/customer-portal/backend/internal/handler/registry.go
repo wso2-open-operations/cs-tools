@@ -109,6 +109,10 @@ func (h *RegistryHandler) CreateRegistryToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	if refuseReadOnlyOwner(w, r) {
+		return
+	}
+
 	projectID := r.PathValue("id")
 	if projectID == "" || !uuidRe.MatchString(projectID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
@@ -282,6 +286,10 @@ func (h *RegistryHandler) DeleteRegistryToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	if refuseReadOnlyOwner(w, r) {
+		return
+	}
+
 	// tokenID is not UUID-validated: the registry service's own token IDs are
 	// not UUID-shaped, so this route takes a plain `string` path param,
 	// unlike the project-scoped registry routes above.
@@ -309,6 +317,10 @@ func (h *RegistryHandler) RegenerateRegistryToken(w http.ResponseWriter, r *http
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+
+	if refuseReadOnlyOwner(w, r) {
 		return
 	}
 

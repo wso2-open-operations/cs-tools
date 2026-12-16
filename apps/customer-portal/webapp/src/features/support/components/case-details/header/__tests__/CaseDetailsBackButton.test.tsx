@@ -27,6 +27,8 @@ describe("CaseDetailsBackButton", () => {
         <CaseDetailsBackButton onClick={onClick} />
       </ThemeProvider>,
     );
+    // The component has rendered the label "Back" since it was added (3a79b8c81);
+    // the caller supplies any longer wording through its own page title.
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   });
 

@@ -52,13 +52,12 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 		repository.NewAlertProcessorRepository(repository.NewScoped(db)),
 		incidents,
 		service.AlertProcessorConfig{
-			Live:             cfg.AlertProcessorLive(),
-			CallerID:         cfg.AlertProcessorCallerID,
-			DefaultServiceID: cfg.IncidentDefaultServiceID,
-			MaxIncidentAge:   cfg.AlertProcessorMaxIncidentAge,
-			PortalBaseURL:    cfg.CSMPortalBaseURL,
-			// A note mirrored to ServiceNow must not carry a portal path ServiceNow would resolve against itself.
-			RelativeAlertLinks:    cfg.DataSource != config.DataSourcePostgresServiceNowDualWrite,
+			Live:                  cfg.AlertProcessorLive(),
+			CallerID:              cfg.AlertProcessorCallerID,
+			DefaultServiceID:      cfg.IncidentDefaultServiceID,
+			MaxIncidentAge:        cfg.AlertProcessorMaxIncidentAge,
+			PortalBaseURL:         cfg.CSMPortalBaseURL,
+			RelativeAlertLinks:    true,
 			RelatedIncidentWindow: cfg.AlertRelatedIncidentWindow,
 		},
 	)
@@ -70,10 +69,10 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 	var wg sync.WaitGroup
 	wg.Go(func() { alertConsumer.Run(ctx) })
 	if cfg.SmartIncidentsEnabled() {
-		smart := newSmartIncidentWorker(cfg, db, incidents)
+		smart := newSmartIncidentCreator(cfg, db, incidents)
 		wg.Go(func() { smart.Run(ctx) })
 		slog.Info("smart incidents running", "mode", cfg.AlertSmartIncidentMode, "window", cfg.AlertSmartGroupWindow,
-			"pollInterval", cfg.AlertSmartIncidentPollInterval, "page", cfg.AlertSmartIncidentPage,
+			"pollInterval", cfg.AlertSmartIncidentPollInterval, "byCall", cfg.SmartIncidentsByCall(),
 			"aiAuth", cfg.AlertSmartIncidentAITokenURL != "")
 	}
 	slog.Info("alert pipeline running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
@@ -88,28 +87,28 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 	}
 }
 
-// newSmartIncidentWorker builds the smart incident worker: it groups the stored alerts of one service and environment
+// newSmartIncidentCreator builds the smart incident creator: it groups the stored alerts of one service and environment
 // by window and raises one incident per root-cause group, from csm-ai-integration-service's analysis. It runs beside
 // the per-alert flow, which it never changes.
-func newSmartIncidentWorker(cfg *config.Config, db *pgxpool.Pool, incidents service.AlertIncidents) *service.SmartIncidentWorker {
+func newSmartIncidentCreator(cfg *config.Config, db *pgxpool.Pool, incidents service.AlertIncidents) *service.SmartIncidentCreator {
 	ai := smartincident.NewClient(cfg.AlertSmartIncidentAIURL, smartincident.Credentials{
 		TokenURL:     cfg.AlertSmartIncidentAITokenURL,
 		ClientID:     cfg.AlertSmartIncidentAIClientID,
 		ClientSecret: cfg.AlertSmartIncidentAIClientSecret,
 	})
-	return service.NewSmartIncidentWorker(
-		repository.NewSmartIncidentRepository(repository.NewScoped(db)),
+	return service.NewSmartIncidentCreator(
+		repository.NewSmartIncidentCreatorRepository(repository.NewScoped(db)),
 		ai,
 		incidents,
-		service.SmartIncidentConfig{
+		service.SmartIncidentCreatorConfig{
 			Mode:               domain.SmartIncidentMode(cfg.AlertSmartIncidentMode),
 			Window:             cfg.AlertSmartGroupWindow,
 			PollInterval:       cfg.AlertSmartIncidentPollInterval,
-			Page:               cfg.AlertSmartIncidentPage,
+			ByCall:             cfg.SmartIncidentsByCall(),
 			CallerID:           cfg.AlertProcessorCallerID,
 			DefaultServiceID:   cfg.IncidentDefaultServiceID,
 			PortalBaseURL:      cfg.CSMPortalBaseURL,
-			RelativeAlertLinks: cfg.DataSource != config.DataSourcePostgresServiceNowDualWrite,
+			RelativeAlertLinks: true,
 		},
 	)
 }

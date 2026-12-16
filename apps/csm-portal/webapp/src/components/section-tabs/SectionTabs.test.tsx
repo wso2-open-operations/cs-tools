@@ -34,6 +34,18 @@ vi.mock("@config/apiConfig", () => ({
   apiConfig: { backendUrl: "https://example.test" },
 }));
 
+// `LegacyQueryTabRedirect` resolves the caller's own access (Operations has
+// `requires`-gated child tabs), so the signed-in roles are supplied here,
+// through the real `getPortalAccess` resolution, and switched per test.
+const mockUser = vi.hoisted(() => ({ roles: ["cs_engineer"] as string[] }));
+vi.mock("@context/current-user/usePortalAccess", async () => {
+  const { getPortalAccess } = await import("@context/current-user/portalAccess");
+  return {
+    usePortalAccess: () => getPortalAccess(mockUser.roles),
+    useSafeCurrentUserId: () => undefined,
+  };
+});
+
 import { LegacyQueryTabRedirect } from "@components/section-tabs/SectionTabs";
 
 function setOverrides(value: unknown): void {
@@ -44,7 +56,10 @@ function setOverrides(value: unknown): void {
   resetFeatureStatesForTests();
 }
 
-beforeEach(() => setOverrides(undefined));
+beforeEach(() => {
+  setOverrides(undefined);
+  mockUser.roles = ["cs_engineer"];
+});
 afterEach(() => setOverrides(undefined));
 
 function LocationProbe(): JSX.Element {
@@ -122,5 +137,38 @@ describe("LegacyQueryTabRedirect", () => {
     expect(probe).toContain("severity=s1");
     expect(probe).not.toContain("tab=incidents");
     expect(probe).toContain("#top");
+  });
+
+  // The redirect must honour the caller's own `requires`-gated tabs, not just
+  // the deployment's flags: a product_team-only caller holds the Operations
+  // section (canViewIncidents) but none of the canUseOperations tabs, so both
+  // the bare path and a legacy link to such a tab must land on Incidents --
+  // the only tab the route guard would let them stay on.
+  describe("for a product_team-only caller", () => {
+    beforeEach(() => {
+      mockUser.roles = ["product_team"];
+    });
+
+    it("sends the bare section URL to Incidents, not to the first tab in nav order", () => {
+      renderAt("/operations");
+      expect(screen.getByTestId("location-probe")).toHaveTextContent(
+        "/operations/incidents",
+      );
+    });
+
+    it("redirects a legacy ?tab= link naming a tab their roles do not unlock to Incidents", () => {
+      renderAt("/operations?tab=service_requests");
+      expect(screen.getByTestId("location-probe")).toHaveTextContent(
+        "/operations/incidents",
+      );
+    });
+
+    it("still lands a cs_engineer on the first tab in nav order", () => {
+      mockUser.roles = ["cs_engineer"];
+      renderAt("/operations");
+      expect(screen.getByTestId("location-probe")).toHaveTextContent(
+        "/operations/service-requests",
+      );
+    });
   });
 });

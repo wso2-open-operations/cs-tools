@@ -580,6 +580,10 @@ type OrganizationIdentity struct {
 	RegisteredEmail  *string `json:"registeredEmail"`
 	// OwnerUserID resolves a cloud organisation's email.
 	OwnerUserID *string `json:"ownerUserId"`
+	// Region is the signup region (metadata.region, lower-cased) of the
+	// organisation's earliest registration that has one; nil when none. It picks
+	// which Cloud endpoint resolves the name and email.
+	Region *string `json:"region"`
 }
 
 // OrganizationIdentitiesResponse lists the organisations that exist; unknown ids are absent.
@@ -1232,6 +1236,9 @@ type DashboardAnalytics struct {
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
 	// UTMSources counts entry registrations by utm_source; NOT_RECORDED when none.
 	UTMSources []CountByLabel `json:"utmSources"`
+	// RegistrationsByRegion counts entry registrations by signup region, lower-cased; one with
+	// no region is left out; regions past the 10th are added together as OTHER.
+	RegistrationsByRegion []CountByLabel `json:"registrationsByRegion"`
 	// EmailClassification counts entry registrations by email class; NOT_CLASSIFIED until set.
 	EmailClassification []CountByLabel `json:"emailClassification"`
 	// QualificationOverview counts entry registrations by eligibility outcome; NOT_ASSESSED until set.
@@ -1280,6 +1287,17 @@ type Registration struct {
 	FirstName string `json:"firstName"`
 	LastName  string `json:"lastName"`
 
+	// ExistingOrganizationOnly adds the product to an organisation that is already
+	// registered and never creates one: an activation seen in a product's console is
+	// not the organisation's registration, so a company this service has not seen
+	// register is answered "skipped" and left alone (its entry product would be wrong).
+	ExistingOrganizationOnly bool `json:"existingOrganizationOnly,omitempty"`
+	// ActivationTrialDays is how long after the organisation registered a product can
+	// still be activated (the trial gives access to every product, then access turns
+	// read-only); an activation later than that is answered "expired". 0 means no limit.
+	// Only with ExistingOrganizationOnly.
+	ActivationTrialDays int `json:"activationTrialDays,omitempty"`
+
 	// Metadata is a Cloud signup's visit and UTM context; nil when none.
 	Metadata *RegistrationMetadata `json:"metadata,omitempty"`
 
@@ -1302,6 +1320,7 @@ type RegistrationMetadata struct {
 	InitialReferringDomain string `json:"initialReferringDomain,omitempty"`
 	SignInMethod           string `json:"signInMethod,omitempty"`
 	PreferredLanguage      string `json:"preferredLanguage,omitempty"`
+	Region                 string `json:"region,omitempty"`
 }
 
 // OrganizationRegistrationMetadata is RegistrationMetadata with null for unsent fields.
@@ -1316,6 +1335,7 @@ type OrganizationRegistrationMetadata struct {
 	InitialReferringDomain *string `json:"initialReferringDomain"`
 	SignInMethod           *string `json:"signInMethod"`
 	PreferredLanguage      *string `json:"preferredLanguage"`
+	Region                 *string `json:"region"`
 }
 
 // SourceTime is a timestamp as a source actually sends it.
@@ -1373,12 +1393,16 @@ func ParseSourceTime(raw string) (*SourceTime, error) {
 }
 
 // IngestResult reports what the portal did with one inbound payload.
+//
+// OrganizationID and PersonEmail are left out when unknown (a FAILED or skipped
+// record has no organisation; a Cloud organisation has no person), so the response
+// never carries an empty string where the schema promises a uuid or an email.
 type IngestResult struct {
 	Status           string  `json:"status"`
-	OrganizationID   string  `json:"organizationId"`
+	OrganizationID   string  `json:"organizationId,omitempty"`
 	OrganizationName string  `json:"organizationName"`
 	OrgPlatformID    *string `json:"orgPlatformId"`
-	PersonEmail      string  `json:"personEmail"`
+	PersonEmail      string  `json:"personEmail,omitempty"`
 	Message          string  `json:"message"`
 }
 

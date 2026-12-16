@@ -59,7 +59,7 @@ type project struct {
 	// here, and the notice then falls back to plain (unlinked) text.
 	SfID *string `json:"sfId"`
 	// SubscriptionType is the project's type, a lowercase snake_case value
-	// (entity-service's SubscriptionType enum); see ineligibleSubscriptionTypes.
+	// (entity-service's SubscriptionType enum); see DefaultExcludedProjectTypes.
 	// Nil when the response has none.
 	SubscriptionType *string `json:"subscriptionType"`
 	// SuspensionProcessOverridden is the CSM project record's "suspension
@@ -334,7 +334,7 @@ type Result struct {
 	// recorded, or a suspension attempted (what ACP_DAILY_LIMIT caps).
 	ProjectsActed int
 	// ProjectsFiltered counts projects read but not decided because the
-	// selection filter excludes them (see ineligibleSubscriptionTypes). They
+	// selection filter excludes them (see DefaultExcludedProjectTypes). They
 	// are included in ProjectsEvaluated, which counts every project read.
 	ProjectsFiltered int
 	// ProjectsFilteredOverridden counts projects whose suspension process is
@@ -357,7 +357,20 @@ type Result struct {
 	// NotEvaluatedByLimit counts listed projects left unevaluated because
 	// the limit was reached.
 	NotEvaluatedByLimit int
-	Failures            []ProjectFailure
+	// ProjectsOverdueWarned counts the internal overdue warnings sent for
+	// projects found past their end date with no 7-day notice recorded (see
+	// gateOverdueSuspension). Such a project is not suspended in that run.
+	ProjectsOverdueWarned int
+	// ProjectsOverdueWarningUndelivered counts overdue warnings that reached
+	// nobody (no usable internal recipient, or a notifier that only logs):
+	// nothing is recorded for them, so they are tried again next run and the
+	// project is not suspended meanwhile.
+	ProjectsOverdueWarningUndelivered int
+	// ProjectsCustomerEmailSkippedOld counts suspensions made without the
+	// customer notice because the end date was too far back (see
+	// applyCustomerEmailAgeLimit).
+	ProjectsCustomerEmailSkippedOld int
+	Failures                        []ProjectFailure
 	// Skipped are projects whose own record is unusable (dataError): logged
 	// and left for someone to fix, without failing the run.
 	Skipped []ProjectFailure

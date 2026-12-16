@@ -46,3 +46,46 @@ func TestPlgIngestRoutesRefuseAPerson(t *testing.T) {
 		}
 	}
 }
+
+// identities returns a registered email, owner user id and organisation name:
+// a caller that is not internal gets 403 from the wrapper, and an internal
+// person (the portal forwards the user's token) is let through to the handler.
+func TestPlgIdentitiesIsInternalOnly(t *testing.T) {
+	call := func(access fakeAccess) int {
+		mux := http.NewServeMux()
+		// No pool: the handler either is refused first, or fails on the empty body.
+		registerPLGRoutes(mux, nil, access)
+		req := httptest.NewRequest(http.MethodPost, "/plg/organizations/identities", strings.NewReader(`{}`))
+		req = req.WithContext(auth.WithIdentity(req.Context(), auth.Identity{Validated: true, UserEmail: "someone@example.com"}))
+		rec := httptest.NewRecorder()
+		func() {
+			defer func() { _ = recover() }() // an admitted request reaches the handler's nil pool
+			mux.ServeHTTP(rec, req)
+		}()
+		return rec.Code
+	}
+	if got := call(fakeAccess{scope: service.AccessScope{ViewerEmail: "customer@example.com"}}); got != http.StatusForbidden {
+		t.Errorf("non-internal caller: status %d, want 403", got)
+	}
+	if got := call(fakeAccess{scope: service.AccessScope{Unrestricted: true}}); got == http.StatusForbidden {
+		t.Errorf("internal person was refused with 403; the reveal flow forwards a user token")
+	}
+}
+
+// The validation job's two routes are service-only: a person gets 403.
+func TestPlgValidationRoutesRefuseAPerson(t *testing.T) {
+	mux := http.NewServeMux()
+	registerPLGRoutes(mux, nil, fakeAccess{scope: service.AccessScope{Unrestricted: true}})
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodPost, "/plg/registrations/validation-queue"},
+		{http.MethodPut, "/plg/pairings/00000000-0000-0000-0000-000000000001/registration-validation"},
+	} {
+		req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(`{}`))
+		req = req.WithContext(auth.WithIdentity(req.Context(), auth.Identity{Validated: true, UserEmail: "engineer@example.com"}))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s as a person: status %d, want 403", rt.method, rt.path, rec.Code)
+		}
+	}
+}

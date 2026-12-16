@@ -108,7 +108,7 @@ func TermsFilter(field string, values []string) map[string]any {
 }
 
 // SearchEvents pages through the matching events. more is true when MaxPages
-// was reached before the window was exhausted.
+// was reached and a probe (size 1, after the last hit) finds another event.
 func (c *Client) SearchEvents(ctx context.Context, q Query) (hits []Hit, more bool, err error) {
 	size, pages := q.PageSize, q.MaxPages
 	if size <= 0 {
@@ -133,7 +133,12 @@ func (c *Client) SearchEvents(ctx context.Context, q Query) (hits []Hit, more bo
 			return hits, false, nil
 		}
 	}
-	return hits, true, nil
+	// The last allowed page was full: more only if one more event exists.
+	extra, err := c.searchPage(ctx, q, 1, after)
+	if err != nil {
+		return nil, false, err
+	}
+	return hits, len(extra) > 0, nil
 }
 
 type rawHit struct {
@@ -142,44 +147,11 @@ type rawHit struct {
 	Sort   []any          `json:"sort"`
 }
 
-func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any) ([]rawHit, error) {
-	body := map[string]any{
-		"post_filter": q.Filter,
-		"size":        size,
-		// _id breaks ties between events with the same millisecond, so search_after never skips one.
-		// Checked against Moesif's search: it accepts this sort and returns both keys for search_after.
-		"sort": []map[string]any{{"request.time": map[string]any{"order": "asc", "unmapped_type": "long"}}, {"_id": map[string]any{"order": "asc"}}},
-	}
-	if len(q.Fields) > 0 {
-		body["_source"] = q.Fields
-	}
-	if after != nil {
-		body["search_after"] = after
-	}
-	raw, err := c.postSearch(ctx, q.From, q.To, body)
-	if err != nil {
-		return nil, err
-	}
-
-	var parsed struct {
-		Hits struct {
-			Hits []rawHit `json:"hits"`
-		} `json:"hits"`
-	}
-	// UseNumber keeps sort keys exact when echoed as search_after.
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&parsed); err != nil {
-		return nil, errors.New("moesif: event search response is unreadable")
-	}
-	return parsed.Hits.Hits, nil
-}
-
 // AggregateEvents runs an aggregation over the events in [from, to) and returns Moesif's "aggregations" object
 // (numbers decoded as json.Number). No event is returned (size 0), so only what the aggregations compute leaves
 // Moesif. aggs is the Elasticsearch-style "aggs" body.
 func (c *Client) AggregateEvents(ctx context.Context, from, to time.Time, aggs map[string]any) (map[string]any, error) {
-	raw, err := c.postSearch(ctx, from, to, map[string]any{"size": 0, "aggs": aggs})
+	raw, err := c.search(ctx, from, to, map[string]any{"size": 0, "aggs": aggs})
 	if err != nil {
 		return nil, err
 	}
@@ -194,9 +166,9 @@ func (c *Client) AggregateEvents(ctx context.Context, from, to time.Time, aggs m
 	return parsed.Aggregations, nil
 }
 
-// postSearch POSTs body to the event search and returns the response body of a 200. The body is never logged or
-// put in an error: it can carry personal data.
-func (c *Client) postSearch(ctx context.Context, from, to time.Time, body map[string]any) ([]byte, error) {
+// search posts one event-search body for [from, to) and returns the response,
+// which is never logged: it can carry personal data.
+func (c *Client) search(ctx context.Context, from, to time.Time, body map[string]any) ([]byte, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("moesif: encode query: %w", err)
@@ -229,6 +201,39 @@ func (c *Client) postSearch(ctx context.Context, from, to time.Time, body map[st
 		return nil, fmt.Errorf("moesif: event search returned %d", resp.StatusCode)
 	}
 	return raw, nil
+}
+
+func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any) ([]rawHit, error) {
+	body := map[string]any{
+		"post_filter": q.Filter,
+		"size":        size,
+		// _id breaks ties between events with the same millisecond, so search_after never skips one.
+		// Checked against Moesif's search: it accepts this sort and returns both keys for search_after.
+		"sort": []map[string]any{{"request.time": map[string]any{"order": "asc", "unmapped_type": "long"}}, {"_id": map[string]any{"order": "asc"}}},
+	}
+	if len(q.Fields) > 0 {
+		body["_source"] = q.Fields
+	}
+	if after != nil {
+		body["search_after"] = after
+	}
+	raw, err := c.search(ctx, q.From, q.To, body)
+	if err != nil {
+		return nil, err
+	}
+
+	var parsed struct {
+		Hits struct {
+			Hits []rawHit `json:"hits"`
+		} `json:"hits"`
+	}
+	// UseNumber keeps sort keys exact when echoed as search_after.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil {
+		return nil, errors.New("moesif: event search response is unreadable")
+	}
+	return parsed.Hits.Hits, nil
 }
 
 // Text reads a dotted path from an event, as a literal key first, then nested.

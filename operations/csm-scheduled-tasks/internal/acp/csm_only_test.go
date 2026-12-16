@@ -104,6 +104,7 @@ func csmEntityService(t *testing.T, customer bool) (*entity.Client, *[]string) {
 	end := time.Now().AddDate(0, 0, -1).Format(time.RFC3339)
 	project := `{"id":"p1","name":"Example Project","key":"EXAMPLE","sfId":"a0dP","subscriptionType":"subscription","suspensionProcessOverridden":false,` +
 		`"startDate":"2025-01-01T00:00:00Z","endDate":"` + end + `","closureState":"Open","endDateClosureState":"Open","invoiceDueDateClosureState":"Open",` +
+		`"suspensionProcessState":{"based_on_subscription_end_date":{"event_type":"7_days_notice"}},` +
 		`"account":{"id":"acc1","name":"Example Corp","isPartner":false}}`
 	accounts := `{"accounts":[],"total":0,"hasMore":false}`
 	if customer {

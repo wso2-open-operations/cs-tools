@@ -111,7 +111,6 @@ func TestProductLeadDashboardRoutesInTheRealRouter(t *testing.T) {
 	t.Cleanup(pool.Close)
 	build := func(gitInternals bool) http.Handler {
 		cfg := &config.Config{
-			DataSource:              config.DataSourcePostgres,
 			SalesEntityBaseURL:      "https://example.invalid",
 			SalesEntityTokenURL:     "https://example.invalid/oauth2/token",
 			SalesEntityClientID:     "test-client",

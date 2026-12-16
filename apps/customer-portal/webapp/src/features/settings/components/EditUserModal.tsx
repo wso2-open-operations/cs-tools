@@ -33,7 +33,12 @@ import {
   useTheme,
 } from "@wso2/oxygen-ui";
 import { Crown, Monitor, Settings, Shield, Star, X } from "@wso2/oxygen-ui-icons-react";
-import { NULL_PLACEHOLDER } from "@features/settings/constants/settingsConstants";
+import {
+  INTERNAL_APP_ALLOWED_ROLE_IDS,
+  INTERNAL_APP_ROLES_HINT,
+  NULL_PLACEHOLDER,
+} from "@features/settings/constants/settingsConstants";
+import { isInternalAppSupportProject } from "@utils/permission";
 import { getAvatarColor, getInitials } from "@features/settings/utils/settings";
 import type { EditUserModalProps } from "@features/settings/types/settings";
 import { joinStaffName } from "@utils/staffNameMarker";
@@ -82,10 +87,12 @@ export default function EditUserModal({
   open,
   contact,
   isSubmitting = false,
+  projectTypeLabel,
   onClose,
   onSubmit,
 }: EditUserModalProps): JSX.Element {
   const theme = useTheme();
+  const isInternalApp = isInternalAppSupportProject(projectTypeLabel);
   const [selectedRoles, setSelectedRoles] = useState<Set<EditableRoleId>>(new Set());
 
   const getInitialRoles = useCallback(() => {
@@ -242,11 +249,20 @@ export default function EditUserModal({
         <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
           Membership Roles
         </Typography>
+        {isInternalApp && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+            {INTERNAL_APP_ROLES_HINT}
+          </Typography>
+        )}
 
         <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
           {EDITABLE_ROLES.map((role, index) => {
             const RoleIcon = role.Icon;
             const isChecked = selectedRoles.has(role.id);
+            // A role the project type does not take is shown disabled; one the
+            // person already holds can still be switched off.
+            const isLocked =
+              isInternalApp && !INTERNAL_APP_ALLOWED_ROLE_IDS.includes(role.id) && !isChecked;
             const resolvedColor =
               role.color === "secondary"
                 ? (colors.purple?.[600] ?? "#7c3aed")
@@ -260,7 +276,7 @@ export default function EditUserModal({
                     <Checkbox
                       checked={isChecked}
                       onChange={() => !isSubmitting && handleRoleToggle(role.id)}
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || isLocked}
                       size="small"
                       sx={{
                         color: resolvedColor,

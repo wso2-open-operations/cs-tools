@@ -72,6 +72,24 @@ type Trigger struct {
 	// EscalatedBy and EscalatedFrom fill the SME space's "Incident Escalated" card: who escalated it, and the SRE team it left.
 	EscalatedBy   string `json:",omitempty"`
 	EscalatedFrom string `json:",omitempty"`
+	// CaseType is set only on a chain for a case that is not a support case
+	// but is paged anyway: caseTypeSecurityReport. Empty is a support case,
+	// which is also what every chain saved before it existed is.
+	CaseType string `json:",omitempty"`
+}
+
+// isSecurityReport reports whether the chain is for a security report
+// analysis case.
+func (t Trigger) isSecurityReport() bool { return t.CaseType == caseTypeSecurityReport }
+
+// shownPriority is what cards, the call script, the stop reply and the rung
+// emails show for the priority. A security report runs on S1's priority but is
+// shown by its case type: it has no severity of its own.
+func (t Trigger) shownPriority() string {
+	if t.isSecurityReport() {
+		return notifications.SecurityReportAnalysisLabel
+	}
+	return t.Priority
 }
 
 // What a ladder pages about. CRE paging starts from customer cases (S0-S4),
@@ -553,7 +571,10 @@ func (t Trigger) VoiceSpeech() notifications.Speech {
 		sentence(notifications.Say(supportAlertOpening())),
 		sentence(notifications.Say(fmt.Sprintf("Trigger Type - %s.", t.Kind))),
 	}
-	if t.Priority != "" {
+	switch {
+	case t.isSecurityReport():
+		sentences = append(sentences, sentence(notifications.Say(fmt.Sprintf("Case Type - %s.", t.shownPriority()))))
+	case t.Priority != "":
 		sentences = append(sentences, sentence(notifications.Say(fmt.Sprintf("Priority - %s.", t.Priority))))
 	}
 	if t.Account != "" {
@@ -680,7 +701,7 @@ func (p Plan) executionSummary(placed []bool, failed []string, cancelledAt *time
 		if cancelledAt != nil && !b.opensA.Before(*cancelledAt) {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("[%s][%s][OK][Start : Escalation Step]", b.opensA.Format(stamp), b.level))
+		lines = append(lines, fmt.Sprintf("[%s][%s][OK][Start : Call level]", b.opensA.Format(stamp), b.level))
 		for ii, is := range b.issues {
 			lines = append(lines, fmt.Sprintf("[%s][%s][ERROR][%s][%s]",
 				is.At.Format(stamp), is.Level, is.Reason, is.Detail))
@@ -776,7 +797,7 @@ func (p Plan) WorkNote(placed []bool, failed []string, cancelledAt *time.Time, r
 	const stamp = "2006-01-02 15:04:05"
 	var b strings.Builder
 	lines, problems := p.executionSummary(placed, failed, cancelledAt, reason)
-	b.WriteString("Execution Summary Of the Escalation Flow\n\n")
+	b.WriteString("Call alert summary\n\n")
 	if problems > 0 {
 		b.WriteString(callProblemsLine(problems))
 	}
@@ -863,7 +884,10 @@ func (t Trigger) VoiceMessagePlain() string {
 		supportAlertOpening(),
 		fmt.Sprintf("Trigger type, %s.", t.Kind),
 	}
-	if t.Priority != "" {
+	switch {
+	case t.isSecurityReport():
+		parts = append(parts, fmt.Sprintf("Case type, %s.", t.shownPriority()))
+	case t.Priority != "":
 		parts = append(parts, fmt.Sprintf("Priority, %s.", t.Priority))
 	}
 	if t.Account != "" {

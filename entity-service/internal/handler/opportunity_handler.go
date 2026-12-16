@@ -25,8 +25,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
 
-// OpportunityHandler handles HTTP requests for the opportunity resource, backed by the
-// ServiceNow data source only.
+// OpportunityHandler handles HTTP requests for the opportunity resource.
 type OpportunityHandler struct {
 	svc service.OpportunityService
 }

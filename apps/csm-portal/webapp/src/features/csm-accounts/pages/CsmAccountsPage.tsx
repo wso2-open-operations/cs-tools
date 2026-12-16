@@ -34,6 +34,7 @@ import { useMemo, useState, type ChangeEvent, type JSX, type KeyboardEvent, type
 import { useLocation } from "react-router";
 import ColumnCustomizerButton from "@components/column-customizer/ColumnCustomizerButton";
 import QueryErrorState from "@components/QueryErrorState";
+import SalesforceIdLink from "@components/SalesforceIdLink";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
@@ -112,7 +113,7 @@ function renderAccountCell(id: AccountColumnId, a: Account): ReactNode {
         </Typography>
       );
     case "sfId":
-      return a.sfId || "—";
+      return <SalesforceIdLink sfId={a.sfId} salesforceUrl={a.salesforceUrl} />;
     case "tier": {
       const tier = resolveAccountTier(a);
       return tier ? (

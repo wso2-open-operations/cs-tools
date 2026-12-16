@@ -63,7 +63,7 @@ describe("AttachmentListItem", () => {
     expect(
       screen.getByText(/Uploaded by user@example.com/),
     ).toBeInTheDocument();
-    // Rendered through formatDateTime (locale/timezone dependent), not the raw string.
+    // The row shows the created time through formatDateTime (since 66f799ddd), not the raw API string.
     expect(
       screen.getByText(formatDateTime(mockAttachment.createdOn)),
     ).toBeInTheDocument();

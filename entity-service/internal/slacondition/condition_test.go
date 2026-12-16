@@ -379,7 +379,7 @@ func TestWaitsOnAndGithubStateAreKnownFields(t *testing.T) {
 	}
 }
 
-// "acknowledged" is a product-discussion field (migration 0312_product_discussions.sql): known to the grammar, and
+// "acknowledged" is a product-discussion field (migration 0383_product_discussions.sql): known to the grammar, and
 // absent for facts that do not answer it (case and incident facts), so it never matches there.
 func TestAcknowledgedIsKnownAndAbsentFactsNeverMatch(t *testing.T) {
 	for _, raw := range []string{"acknowledgedISEMPTY", "acknowledgedISNOTEMPTY", "priority=P1^stateNOT INRESOLVED,CLOSED^acknowledgedISEMPTY", "acknowledgedISNOTEMPTY^ORstateINRESOLVED,CLOSED"} {

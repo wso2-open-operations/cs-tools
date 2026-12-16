@@ -95,7 +95,7 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 }
 
 // PatchCase handles PATCH /cases/{id}.
-// Accepts stateKey, severityKey, workStateKey (both data sources), or watchList, assigneeEmail (ServiceNow only).
+// Accepts stateKey, severityKey, workStateKey, watchList or assigneeEmail.
 // Exactly one field must be provided per request.
 //
 // ActorEmail follows the same M2M trust gate as CreateCaseComment/AddCaseTag's

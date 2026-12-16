@@ -25,16 +25,18 @@ import {
 } from "@features/project-details/utils/usageMetrics";
 
 describe("formatIsoDateForUsageChart", () => {
+  // Axis labels are MM/DD on every screen size since 59fb98ef2 (the year and the
+  // month name were dropped to stop the X-axis labels overlapping).
   it("formats the date as MM/DD on large screens", () => {
     expect(formatIsoDateForUsageChart("2024-06-15", false)).toBe("06/15");
   });
 
-  it("uses the same MM/DD label on small screens", () => {
+  it("formats the date as MM/DD on small screens too", () => {
     expect(formatIsoDateForUsageChart("2024-06-15", true)).toBe("06/15");
   });
 
-  it("falls back to the MM-DD slice of an unparseable date", () => {
-    expect(formatIsoDateForUsageChart("2024-13-45")).toBe("13-45");
+  it("falls back to the MM-DD part of an unparseable date", () => {
+    expect(formatIsoDateForUsageChart("2024-13-45", false)).toBe("13-45");
   });
 });
 

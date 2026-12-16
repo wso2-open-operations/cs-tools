@@ -34,7 +34,7 @@ import (
 // stop working.
 //
 // KEEP THIS IN STEP WITH work_item_type_is_internal_only() in migration
-// 100030_product_discussions_rls.sql, the SQL list the row-level security policy uses
+// 100037_product_discussions_rls.sql, the SQL list the row-level security policy uses
 // (a later internal-only type redefines that function in a new migration and is
 // added here too). TestInternalOnlyWorkItemTypesMatchTheSQLFunction fails when
 // the two disagree.

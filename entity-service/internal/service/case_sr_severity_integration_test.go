@@ -120,7 +120,12 @@ func seedSRSeverityFixture(t *testing.T, pool *pgxpool.Pool) {
 	exec(`INSERT INTO deployment (id, created_on, updated_on, created_by, updated_by, number, name, is_active, project_id) VALUES ($1, $2, $2, 't', 't', 'SRS-DEP', 'SRS prod', true, $3)`, srsDeployment, now, srsProjectID)
 	exec(`INSERT INTO deployed_product (id, created_on, updated_on, created_by, updated_by, number, deployment_id) VALUES ($1, $2, $2, 't', 't', 'SRS-DP', $3)`, srsDeployed, now, srsDeployment)
 	exec(`INSERT INTO "user" (id, created_on, updated_on, user_name, email, user_type) VALUES ($1, $2, $2, 'srs-customer', $3, 'EXTERNAL'), ($4, $2, $2, 'srs-staff', $5, 'INTERNAL')`, srsCustomerID, now, srsCustomer, srsStaffID, srsStaff)
-	exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id) VALUES ($1, $2, $2, 't', 't', 'Jane Doe', $3)`, srsContactID, now, srsAccountID)
+	// The user_type inserted above is recomputed from roles by a trigger, and these
+	// users hold no role, so it lands on NOT_AVAILABLE. A membership grants only to a
+	// linked, active EXTERNAL or INTERNAL user, so set the types back and link the contact.
+	exec(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, srsCustomerID)
+	exec(`UPDATE "user" SET user_type = 'INTERNAL'::user_type_enum WHERE id = $1`, srsStaffID)
+	exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id) VALUES ($1, $2, $2, 't', 't', 'Jane Doe', $3, $4)`, srsContactID, now, srsAccountID, srsCustomerID)
 	exec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state) VALUES (gen_random_uuid(), $1, $1, 't', 't', $2, $3, $4, 'REGISTERED')`, now, srsCustomer, srsContactID, srsProjectID)
 
 	workItem := func(id, number, typ string) {

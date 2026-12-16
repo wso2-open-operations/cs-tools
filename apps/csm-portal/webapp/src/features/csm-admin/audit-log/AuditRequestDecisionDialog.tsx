@@ -34,7 +34,7 @@ interface AuditRequestDecisionDialogProps {
 const COPY: Record<AuditDecision, { title: string; button: string; busy: string; done: string; color: "primary" | "error" | "inherit" }> = {
   approve: { title: "Approve the request", button: "Approve", busy: "Approving…", done: "Approved: the change was made.", color: "primary" },
   reject: { title: "Reject the request", button: "Reject", busy: "Rejecting…", done: "Rejected: nothing was changed.", color: "error" },
-  cancel: { title: "Cancel your request", button: "Cancel the request", busy: "Cancelling…", done: "Your request was cancelled.", color: "inherit" },
+  cancel: { title: "Cancel your request", button: "Cancel the request", busy: "Cancelling…", done: "Your request was cancelled.", color: "primary" },
 };
 
 /**

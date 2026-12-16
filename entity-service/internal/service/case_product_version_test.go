@@ -19,7 +19,6 @@ package service
 import (
 	"context"
 	"errors"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -139,33 +138,5 @@ func TestCaseService_AggregateCases_ByProductVersion(t *testing.T) {
 		if called {
 			t.Errorf("%s: the repository was called", name)
 		}
-	}
-}
-
-// TestSNCaseService_RefusesProductVersion: the ServiceNow data source has no
-// version filter or grouping, so it refuses both before any call.
-func TestSNCaseService_RefusesProductVersion(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
-		t.Fatalf("ServiceNow must not be called")
-	})
-	svc := NewServiceNowCaseService(newTestSNClient(t, mux), nil, nil, nil, nil, "", nil)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	versioned := domain.SearchCasesFilters{Filters: []domain.CaseFieldFilter{productFilter("WSO2 API Manager"), versionFilter("4.3.0")}}
-	const filterRefused = `field "productVersion" is not supported by this data source`
-
-	var ve *apierror.ValidationError
-	_, err := svc.SearchCases(ctx, domain.SearchCasesRequest{Filters: versioned, Pagination: domain.Pagination{Limit: 10}})
-	if !errors.As(err, &ve) || ve.Msg != filterRefused {
-		t.Errorf("search: err = %v, want the version filter refusal", err)
-	}
-	_, err = svc.AggregateCases(ctx, domain.AggregateCasesRequest{GroupBy: "state", Filters: versioned})
-	if !errors.As(err, &ve) || ve.Msg != filterRefused {
-		t.Errorf("aggregate with a version filter: err = %v, want the version filter refusal", err)
-	}
-	_, err = svc.AggregateCases(ctx, domain.AggregateCasesRequest{GroupBy: "productVersion",
-		Filters: domain.SearchCasesFilters{Filters: []domain.CaseFieldFilter{productFilter("WSO2 API Manager")}}})
-	if !errors.As(err, &ve) || ve.Msg != `groupBy "productVersion" is not supported by this data source` {
-		t.Errorf("aggregate by version: err = %v, want the version grouping refusal", err)
 	}
 }

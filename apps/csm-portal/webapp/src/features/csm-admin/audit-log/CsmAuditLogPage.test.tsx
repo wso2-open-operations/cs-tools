@@ -16,9 +16,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import type { ReactNode } from "react";
+import type { JSX, ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 
 const getMock = vi.fn();
 const postMock = vi.fn();
@@ -120,6 +120,43 @@ describe("CsmAuditLogPage: the log", () => {
     expect(path).toBe("/audit-log/search");
     expect(body.pagination).toEqual({ limit: 25 });
     expect(Date.parse(body.filters.to) - Date.parse(body.filters.from)).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
+  it("connects the selected tab to its panel", async () => {
+    mockApi([{ entries: [], nextCursor: "" }]);
+    renderPage();
+    const tab = await screen.findByRole("tab", { name: "Log" });
+    const panel = await screen.findByRole("tabpanel");
+    expect(tab).toHaveAttribute("aria-controls", panel.id);
+    expect(panel).toHaveAttribute("aria-labelledby", tab.id);
+    fireEvent.click(screen.getByRole("tab", { name: "Audit settings" }));
+    expect(await screen.findByRole("tabpanel")).toHaveAttribute("aria-labelledby", screen.getByRole("tab", { name: "Audit settings" }).id);
+  });
+
+  it("follows a link opened while the page is showing", async () => {
+    mockApi([{ entries: [], nextCursor: "" }]);
+    function GoToLink(): JSX.Element {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate("/?table=account&action=DELETE")}>open link</button>;
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <QueryClientProvider client={queryClient}>
+          <GoToLink />
+          <CsmAuditLogPage />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("tab", { name: "Log" });
+    await waitFor(() => expect(searchCalls()).toHaveLength(1));
+
+    fireEvent.click(screen.getByText("open link"));
+    await waitFor(() => expect(searchCalls().length).toBeGreaterThan(1));
+    expect(screen.getByLabelText("Table")).toHaveValue("account");
+    const body = searchCalls()[searchCalls().length - 1][1] as { filters: { tableName: string; action: string } };
+    expect(body.filters.tableName).toBe("account");
+    expect(body.filters.action).toBe("DELETE");
   });
 
   it("shows a delete as one row that opens in full", async () => {
@@ -317,7 +354,7 @@ describe("CsmAuditLogPage: audited tables", () => {
 
   async function openTables(): Promise<void> {
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Audit settings" }));
     await screen.findByText("widget");
   }
 
@@ -365,6 +402,25 @@ describe("CsmAuditLogPage: audited tables", () => {
     expect(await screen.findByText(/Another admin has to approve it before anything changes/)).toBeInTheDocument();
   });
 
+  it("asks for an edit with the table's own keys and without settings for columns it no longer has", async () => {
+    await openTables();
+    // "account" is registered with excluded and masked columns the table does not have now.
+    const row = screen.getByText("account").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: /Request edit/ }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByLabelText("Hide the value of secret");
+    fireEvent.click(within(dialog).getByLabelText("Leave out name"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
+    await waitFor(() => expect(requestCalls()).toHaveLength(1));
+    expect(requestCalls()[0][1]).toEqual({
+      tableName: "account",
+      action: "EDIT",
+      keyColumns: ["id"],
+      excludedColumns: ["name"],
+      maskedColumns: [],
+    });
+  });
+
   it("asks to stop auditing only with a reason", async () => {
     await openTables();
     const row = screen.getByText("account").closest("tr") as HTMLElement;
@@ -408,7 +464,7 @@ describe("CsmAuditLogPage: audited tables", () => {
     // The page reads the waiting requests once; load it again with one waiting.
     cleanup();
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: /Audited tables/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Audit settings/ }));
     await screen.findByText("widget");
     const row = screen.getByText("widget").closest("tr") as HTMLElement;
     expect(await within(row).findByText("Waiting for approval")).toBeInTheDocument();
@@ -419,7 +475,7 @@ describe("CsmAuditLogPage: audited tables", () => {
     getMock.mockImplementation(async (path: string) => (path === "/audit-log/tables" ? null : { columns }));
     renderPage();
     expect(await screen.findByText(/audit log is not available/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Audit settings" }));
     expect(await screen.findByText("Could not load the tables.")).toBeInTheDocument();
   });
 
@@ -440,7 +496,7 @@ describe("CsmAuditLogPage: audited tables", () => {
       path === "/audit-log/tables" ? { tables: [{ ...tables[0], triggerPresent: false }] } : { columns },
     );
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Audit settings" }));
     expect(await screen.findByText("Trigger missing")).toBeInTheDocument();
   });
 
@@ -451,7 +507,7 @@ describe("CsmAuditLogPage: audited tables", () => {
     }));
     getMock.mockImplementation(async (path: string) => (path === "/audit-log/tables" ? { tables: many } : { columns }));
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Audit settings" }));
     expect(await screen.findByText("t_00")).toBeInTheDocument();
     expect(screen.getByText("t_24")).toBeInTheDocument();
     expect(screen.queryByText("t_25")).not.toBeInTheDocument();
@@ -570,7 +626,7 @@ describe("CsmAuditLogPage: requests", () => {
       return { columns };
     });
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "Audited tables" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Audit settings" }));
     expect(await screen.findByText(/Could not check which requests are waiting/)).toBeInTheDocument();
   });
 
@@ -579,5 +635,80 @@ describe("CsmAuditLogPage: requests", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Requests" }));
     expect(await screen.findByText("Nothing is waiting for approval.")).toBeInTheDocument();
+  });
+
+  it("copies a link to one request for another admin", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await openRequests();
+    const row = screen.getByText("widget").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const url = new URL(writeText.mock.calls[0][0]);
+    expect(url.searchParams.get("view")).toBe("requests");
+    expect(url.searchParams.get("request")).toBe("0199bbbb-0000-7000-8000-000000000001");
+    expect([...url.searchParams.keys()].sort()).toEqual(["request", "view"]);
+    expect(await within(row).findByRole("button", { name: "Link copied" })).toBeInTheDocument();
+  });
+
+  it("says so on the row when the browser refuses to copy", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockRejectedValue(new Error("no")) }, configurable: true });
+    await openRequests();
+    const row = screen.getByText("widget").closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Copy link" }));
+    expect(await within(row).findByText(/could not be copied/)).toBeInTheDocument();
+    const box = within(row).getByLabelText("Link to this request") as HTMLInputElement;
+    expect(new URL(box.value).searchParams.get("request")).toBe("0199bbbb-0000-7000-8000-000000000001");
+  });
+
+  it("opens a shared link on the Requests tab with that request marked, even if it is decided", async () => {
+    const all = [
+      changeRequest({ id: "0199bbbb-0000-7000-8000-000000000001", tableName: "widget" }),
+      changeRequest({ id: "0199bbbb-0000-7000-8000-000000000003", tableName: "gadget", status: "APPROVED", decidedBy: "other@example.com", decidedOn: "2026-12-04T08:00:00Z" }),
+    ];
+    // Like the server: a PENDING query leaves out the approved one.
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/audit-log/tables") return { tables };
+      if (path.startsWith("/audit-log/requests")) {
+        return { requests: path.includes("status=PENDING") ? all.filter((r) => r.status === "PENDING") : all };
+      }
+      return { columns };
+    });
+    renderPage("/?view=requests&request=0199bbbb-0000-7000-8000-000000000003");
+    const row = (await screen.findByText("gadget")).closest("tr") as HTMLElement;
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(screen.getByText("widget").closest("tr")).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("tab", { name: /Requests/ })).toHaveAttribute("aria-selected", "true");
+    const listCalls = getMock.mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/audit-log/requests"));
+    expect(listCalls.some((p) => p.includes("status=ALL") || !p.includes("status="))).toBe(true);
+  });
+
+  it("goes back to the log when the address loses its view", async () => {
+    function Go(): JSX.Element {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate("/")}>clear link</button>;
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={["/?view=requests"]}>
+        <QueryClientProvider client={queryClient}>
+          <Go />
+          <CsmAuditLogPage />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("tab", { name: /Requests/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByText("clear link"));
+    expect(screen.getByRole("tab", { name: "Log" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("says so when the request in a shared link is not there", async () => {
+    renderPage("/?view=requests&request=0199bbbb-0000-7000-8000-0000000000ff");
+    expect(await screen.findByText(/The request in this link was not found/)).toBeInTheDocument();
+  });
+
+  it("does not mention a link when none was opened", async () => {
+    await openRequests();
+    expect(screen.queryByText(/The request in this link was not found/)).not.toBeInTheDocument();
   });
 });
