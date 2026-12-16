@@ -127,8 +127,7 @@ export function DashboardCharts({
         <Grid size={{ xs: 12, md: 6 }}>
           <SectionCard fill title="Organisations by Activated Product">
             <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
-              Created by tracking console access events: an organisation counts for a product the first time it
-              opens that product's console, within its trial.
+              Created by tracking console access events.
             </Typography>
             {data ? (
               <CountBarChart data={data.activationsByProduct} onSelect={pick("Activated product", "activatedProduct")} />
