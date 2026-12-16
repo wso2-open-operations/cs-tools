@@ -516,7 +516,7 @@ func NewAnalyticsService(repo repository.AnalyticsRepository) AnalyticsService {
 
 // drilldownDimensions are the chart segments entity-service can list.
 var drilldownDimensions = map[string]bool{
-	"region": true, "entryProduct": true, "utmCampaign": true, "emailClassification": true,
+	"region": true, "entryProduct": true, "activatedProduct": true, "utmCampaign": true, "emailClassification": true,
 	"qualification": true, "qualifiedByCampaign": true, "registrationTrend": true,
 }
 

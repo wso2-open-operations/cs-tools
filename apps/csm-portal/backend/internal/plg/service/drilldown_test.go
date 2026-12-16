@@ -46,6 +46,7 @@ func TestDashboardDrilldownValidatesBeforeForwarding(t *testing.T) {
 		ok   bool
 	}{
 		{"valid", domain.DashboardDrilldownRequest{Dimension: "region", Label: "us"}, true},
+		{"activated product", domain.DashboardDrilldownRequest{Dimension: "activatedProduct", Label: "API Platform"}, true},
 		{"label keeps its spaces", domain.DashboardDrilldownRequest{Dimension: "utmCampaign", Label: " spring "}, true},
 		{"label at the stored cap", domain.DashboardDrilldownRequest{Dimension: "utmCampaign", Label: strings.Repeat("é", 255)}, true},
 		{"unknown dimension", domain.DashboardDrilldownRequest{Dimension: "bogus", Label: "x"}, false},

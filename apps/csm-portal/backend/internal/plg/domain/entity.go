@@ -1006,6 +1006,7 @@ type RegistrationPlatform struct {
 const (
 	DrilldownRegion              = "region"
 	DrilldownEntryProduct        = "entryProduct"
+	DrilldownActivatedProduct    = "activatedProduct"
 	DrilldownUTMCampaign         = "utmCampaign"
 	DrilldownEmailClass          = "emailClassification"
 	DrilldownQualification       = "qualification"
@@ -1311,6 +1312,9 @@ type DashboardAnalytics struct {
 	RegistrationsOverTime         TimeSeries       `json:"registrationsOverTime"`
 	// RegistrationsByEntryProduct counts each organisation once, under its earliest registration's product.
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
+	// ActivationsByProduct counts, per product, the organisations that first opened its
+	// console in the period.
+	ActivationsByProduct []CountByLabel `json:"activationsByProduct"`
 	// UTMCampaigns counts entry registrations by the utm_campaign of the landing URL.
 	UTMCampaigns []CountByLabel `json:"utmCampaigns"`
 	// RegistrationsByRegion counts entry registrations by the region they were registered in.
