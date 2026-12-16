@@ -629,6 +629,29 @@ func (h *ContactHandler) requireProjectAdmin(w http.ResponseWriter, r *http.Requ
 	return true
 }
 
+// projectContactLister is the one membership read the Internal App Support
+// admin check needs.
+type projectContactLister interface {
+	ListProjectContacts(ctx context.Context, projectID string) ([]entity.ProjectContact, error)
+}
+
+// internalAppProjectAdmin reports whether project is an Internal App Support
+// project and, if so, whether email holds that project's own Admin role. An
+// account-wide customer_admin/partner_admin does not count there: on that
+// project type every admin-only action belongs to the project's Admin group.
+// For any other project type it returns (false, false, nil) without reading
+// the contacts, and the caller keeps its existing role-based decision.
+func internalAppProjectAdmin(ctx context.Context, lister projectContactLister, project entity.ProjectDetailsView, email string) (internalApp, projectAdmin bool, err error) {
+	if !isInternalAppSupportType(project.SubscriptionType) {
+		return false, false, nil
+	}
+	contacts, err := lister.ListProjectContacts(ctx, project.ID)
+	if err != nil {
+		return true, false, err
+	}
+	return true, hasProjectAdminRole(contacts, email), nil
+}
+
 // isInternalAppSupportType reports whether the entity-service subscription type
 // is Internal App Support (stored lowercase with underscores).
 func isInternalAppSupportType(subscriptionType string) bool {

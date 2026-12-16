@@ -36,6 +36,7 @@ import (
 type entityUserProjectClient interface {
 	GetMe(ctx context.Context) (entity.GetUserMeResponse, error)
 	GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error)
+	ListProjectContacts(ctx context.Context, projectID string) ([]entity.ProjectContact, error)
 }
 
 // registryClient abstracts the registry service operations used by RegistryHandler.
@@ -77,6 +78,31 @@ func (h *RegistryHandler) isAdmin(roles []string) bool {
 		}
 	}
 	return false
+}
+
+// isAdminFor is isAdmin for a specific project. On an Internal App Support
+// project the account-wide admin roles do not count: only the project's own
+// Admin (or the configured WSO2 adminRole) is an admin there.
+//
+// It cannot fail. If the contact read fails, the caller is treated as a
+// non-admin rather than the request being refused, so an ordinary owner keeps
+// the owner-only path (list, delete or regenerate their own token) to contain
+// a leaked credential. An unknown answer never grants admin.
+func (h *RegistryHandler) isAdminFor(ctx context.Context, roles []string, project entity.ProjectDetailsView, email string) bool {
+	if !isInternalAppSupportType(project.SubscriptionType) {
+		return h.isAdmin(roles)
+	}
+	for _, r := range roles {
+		if r == h.adminRole {
+			return true
+		}
+	}
+	_, projectAdmin, err := internalAppProjectAdmin(ctx, h.entity, project, email)
+	if err != nil {
+		slog.WarnContext(ctx, "registry admin check fell back to non-admin: project contacts unavailable", "projectID", project.ID, "err", summarizeErr(err))
+		return false
+	}
+	return projectAdmin
 }
 
 // writeUpstreamMessage maps err to an HTTP response using the upstream
@@ -139,17 +165,17 @@ func (h *RegistryHandler) CreateRegistryToken(w http.ResponseWriter, r *http.Req
 		mapUpstreamError(w, err, "Failed to retrieve user data.")
 		return
 	}
-	isAdmin := h.isAdmin(userDetails.Roles)
-
-	if !isAdmin && req.TokenType == registry.TokenTypeService {
-		writeError(w, http.StatusForbidden, "Only admins can create service tokens.")
-		return
-	}
 
 	project, err := h.entity.GetProject(r.Context(), projectID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
+		return
+	}
+	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+
+	if !isAdmin && req.TokenType == registry.TokenTypeService {
+		writeError(w, http.StatusForbidden, "Only admins can create service tokens.")
 		return
 	}
 
@@ -211,7 +237,6 @@ func (h *RegistryHandler) SearchRegistryTokens(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, "Failed to retrieve user data.")
 		return
 	}
-	isAdmin := h.isAdmin(userDetails.Roles)
 
 	project, err := h.entity.GetProject(r.Context(), projectID)
 	if err != nil {
@@ -219,6 +244,7 @@ func (h *RegistryHandler) SearchRegistryTokens(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
 		return
 	}
+	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
 
 	req := registry.TokenSearchPayload{SnProjectID: projectID, SnAccountID: project.Account.ID, IsAdmin: isAdmin}
 	if !isAdmin {
@@ -262,13 +288,14 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
-	isAdmin := h.isAdmin(userDetails.Roles)
 
-	if _, err := h.entity.GetProject(r.Context(), info.SnProjectID); err != nil {
+	project, err := h.entity.GetProject(r.Context(), info.SnProjectID)
+	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", info.SnProjectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
+	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
 
 	if !isAdmin && (info.TokenType == registry.TokenTypeService || info.CreatedFor != user.Email) {
 		writeError(w, http.StatusForbidden, "You don't have the necessary permissions to "+failureNoun+" this registry token.")

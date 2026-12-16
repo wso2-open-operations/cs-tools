@@ -67,6 +67,7 @@ func patchProjectTargetsClosureState(body []byte) bool {
 type entityProjectClient interface {
 	SearchProjects(ctx context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error)
 	GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error)
+	ListProjectContacts(ctx context.Context, projectID string) ([]entity.ProjectContact, error)
 	UpdateProject(ctx context.Context, id string, req entity.UpdateProjectRequest) (entity.UpdateProjectResponse, error)
 }
 
@@ -140,7 +141,8 @@ func (h *ProjectHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 
 // PatchProject handles PATCH /projects/{id}: the AI chat assistant (Novera)
 // settings for a project. The route is gated on projects:update, which only
-// customer_admin holds.
+// customer_admin holds; on an Internal App Support project the caller must
+// also be that project's own Admin (a global customer_admin alone is refused).
 //
 // EXACTLY ONE FIELD PER REQUEST. entity-service rejects anything else, and the
 // Ballerina backend this replaces checked the same thing before calling it
@@ -196,6 +198,24 @@ func (h *ProjectHandler) PatchProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.FieldCount() != 1 {
 		writeError(w, http.StatusBadRequest, "Only one field can be updated at a time.")
+		return
+	}
+
+	// On an Internal App Support project the AI and verification settings
+	// belong to the project's own Admin, not to an account-wide customer_admin.
+	project, err := h.entity.GetProject(r.Context(), id)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", id, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to retrieve project details.")
+		return
+	}
+	if internalApp, projectAdmin, err := internalAppProjectAdmin(r.Context(), h.entity, project, user.Email); err != nil {
+		slog.ErrorContext(r.Context(), "entity ListProjectContacts failed", "userID", user.UserID, "projectID", id, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to retrieve project contacts.")
+		return
+	} else if internalApp && !projectAdmin {
+		slog.WarnContext(r.Context(), "project settings update refused: caller is not the Internal App Support project's Admin", "userID", user.UserID, "projectID", id)
+		writeError(w, http.StatusForbidden, ErrMsgForbidden)
 		return
 	}
 
