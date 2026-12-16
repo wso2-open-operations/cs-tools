@@ -996,13 +996,13 @@ type RegistrationPlatform struct {
 
 // Dashboard drill-down dimensions: one per clickable overview chart.
 const (
-	DrilldownRegion         = "region"
-	DrilldownEntryProduct   = "entryProduct"
-	DrilldownUTMSource      = "utmSource"
-	DrilldownEmailClass     = "emailClassification"
-	DrilldownQualification  = "qualification"
-	DrilldownQualifiedByUTM = "qualifiedByUtm"
-	DrilldownTrend          = "registrationTrend"
+	DrilldownRegion              = "region"
+	DrilldownEntryProduct        = "entryProduct"
+	DrilldownUTMCampaign         = "utmCampaign"
+	DrilldownEmailClass          = "emailClassification"
+	DrilldownQualification       = "qualification"
+	DrilldownQualifiedByCampaign = "qualifiedByCampaign"
+	DrilldownTrend               = "registrationTrend"
 )
 
 // DashboardDrilldownRequest is the body of POST /analytics/dashboard/registrations:
@@ -1028,7 +1028,7 @@ type DrilldownRegistration struct {
 	LifecycleStage      LifecycleStage `json:"lifecycleStage"`
 	StageName           string         `json:"stageName"`
 	Region              *string        `json:"region"`
-	UTMSource           *string        `json:"utmSource"`
+	UTMCampaign         *string        `json:"utmCampaign"`
 	EmailClassification *string        `json:"emailClassification"`
 	EligibilityOutcome  *string        `json:"eligibilityOutcome"`
 }
@@ -1303,21 +1303,21 @@ type DashboardAnalytics struct {
 	RegistrationsOverTime         TimeSeries       `json:"registrationsOverTime"`
 	// RegistrationsByEntryProduct counts each organisation once, under its earliest registration's product.
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
-	// UTMSources counts entry registrations by the utm_source of the landing URL.
-	UTMSources []CountByLabel `json:"utmSources"`
+	// UTMCampaigns counts entry registrations by the utm_campaign of the landing URL.
+	UTMCampaigns []CountByLabel `json:"utmCampaigns"`
 	// RegistrationsByRegion counts entry registrations by the region they were registered in.
 	RegistrationsByRegion []CountByLabel `json:"registrationsByRegion"`
 	// EmailClassification counts entry registrations by the owner's email classification.
 	EmailClassification []CountByLabel `json:"emailClassification"`
 	// QualificationOverview counts entry registrations by eligibility outcome.
 	QualificationOverview []CountByLabel `json:"qualificationOverview"`
-	// QualifiedByUTM breaks the outcomes down by utm_source, entry registrations only;
-	// sources past the 10th are added together as OTHER.
-	QualifiedByUTM []UTMQualification `json:"qualifiedByUtm"`
+	// QualifiedByCampaign breaks the outcomes down by utm_campaign, entry registrations only;
+	// campaigns past the 10th are added together as OTHER.
+	QualifiedByCampaign []CampaignQualification `json:"qualifiedByCampaign"`
 }
 
-// UTMQualification is one utm_source's registrations by eligibility outcome.
-type UTMQualification struct {
+// CampaignQualification is one utm_campaign's registrations by eligibility outcome.
+type CampaignQualification struct {
 	Label       string `json:"label"`
 	Eligible    int    `json:"eligible"`
 	Monitor     int    `json:"monitor"`

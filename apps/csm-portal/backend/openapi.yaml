@@ -33587,9 +33587,9 @@ components:
                     type: array
                     items:
                       type: integer
-        utmSources:
+        utmCampaigns:
           type: array
-          description: Entry registrations by utm_source of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Entry registrations by utm_campaign of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -33627,9 +33627,9 @@ components:
                 type: string
               count:
                 type: integer
-        qualifiedByUtm:
+        qualifiedByCampaign:
           type: array
-          description: Eligibility outcomes per utm_source (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Eligibility outcomes per utm_campaign (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -33788,7 +33788,7 @@ components:
       properties:
         dimension:
           type: string
-          enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
+          enum: [region, entryProduct, utmCampaign, emailClassification, qualification, qualifiedByCampaign, registrationTrend]
         label:
           type: string
           maxLength: 255
@@ -33796,7 +33796,7 @@ components:
         outcome:
           type: string
           enum: [ELIGIBLE, MONITOR, EXCLUDED, NOT_ASSESSED]
-          description: Only for qualifiedByUtm.
+          description: Only for qualifiedByCampaign.
         series:
           type: string
           maxLength: 255
@@ -33851,7 +33851,7 @@ components:
               region:
                 nullable: true
                 type: string
-              utmSource:
+              utmCampaign:
                 nullable: true
                 type: string
               emailClassification:
