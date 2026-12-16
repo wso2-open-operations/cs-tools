@@ -413,6 +413,17 @@ describe("LogTimeCardDialog — multiple approvers", () => {
     expect(input).not.toHaveProperty("approver");
   });
 
+  it("does not submit the card when Enter is pressed on an approver candidate", () => {
+    const onSubmit = renderCreate();
+    fillRequiredFields();
+    pick("Priya Lead");
+    fireEvent.change(search(), { target: { value: "lead" } });
+    const candidate = screen.getAllByTestId("approver-candidate")[0];
+    fireEvent.keyDown(candidate, { key: "Enter" });
+
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("removes an approver when its chip is deleted, and offers it again", () => {
     const onSubmit = renderCreate();
     fillRequiredFields();

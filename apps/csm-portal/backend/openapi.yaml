@@ -23851,7 +23851,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TimeCardRef'
-          description: All users eligible to approve this time card (one or more), in full, not just the first.
+          description: All users eligible to approve this time card, in full, not just the first. Omitted when the card has no approvers.
         user:
           $ref: '#/components/schemas/TimeCardRef'
         approvedBy:
@@ -23934,7 +23934,7 @@ components:
           items:
             type: string
             format: uuid
-          description: When present, replaces the whole eligible-approver list (one or more). Forwarded unchanged to the entity service, which validates it.
+          description: When present, replaces the whole eligible-approver list. An empty list clears all approvers; omitting the field leaves them unchanged. Forwarded unchanged to the entity service, which validates it.
         isBillable:
           type: boolean
         issueComplexity:

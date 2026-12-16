@@ -455,7 +455,10 @@ export default function LogTimeCardDialog({
       e.key === "Enter" &&
       !e.shiftKey &&
       target.tagName !== "TEXTAREA" &&
-      !target.isContentEditable
+      !target.isContentEditable &&
+      // A focused button (an approver candidate, a chip's remove icon, Cancel)
+      // activates itself on Enter; submitting here would skip that action.
+      !target.closest("button, [role='button']")
     ) {
       e.preventDefault();
       handleSubmit();
