@@ -121,13 +121,16 @@ const (
 	HealthNone    HealthState = "NONE"
 	HealthHealthy HealthState = "HEALTHY"
 	HealthAtRisk  HealthState = "AT_RISK"
+	// HealthSuspended marks a pairing whose service is suspended. It is a status,
+	// not a risk: nothing counts it as at risk and it offers the playbooks HEALTHY does.
+	HealthSuspended HealthState = "SUSPENDED"
 )
 
 // HealthStateOrder is the display order for filters and tiles.
-var HealthStateOrder = []HealthState{HealthNone, HealthHealthy, HealthAtRisk}
+var HealthStateOrder = []HealthState{HealthNone, HealthHealthy, HealthAtRisk, HealthSuspended}
 
 // ValidHealthState is the allow-list checked in the service layer.
-var ValidHealthState = map[HealthState]bool{HealthNone: true, HealthHealthy: true, HealthAtRisk: true}
+var ValidHealthState = map[HealthState]bool{HealthNone: true, HealthHealthy: true, HealthAtRisk: true, HealthSuspended: true}
 
 // PlaybookType is what a playbook is trying to do.
 type PlaybookType string
@@ -259,17 +262,19 @@ const (
 	// thing to know about a conversation that is running long.
 	TierTrialExtended SubscriptionTier = "TRIAL_EXTENDED"
 	TierPayg          SubscriptionTier = "PAYG"
+	// TierEnterprise is a customer on a negotiated contract. It has no trial dates.
+	TierEnterprise SubscriptionTier = "ENTERPRISE"
 )
 
 // SubscriptionTierOrder is the display order for filters and the donut. It is
 // the commercial progression: arrive, try, try a bit longer, pay.
 var SubscriptionTierOrder = []SubscriptionTier{
-	TierFree, TierTrial, TierTrialExtended, TierPayg,
+	TierFree, TierTrial, TierTrialExtended, TierPayg, TierEnterprise,
 }
 
 // ValidSubscriptionTier is the allow-list checked in the service layer.
 var ValidSubscriptionTier = map[SubscriptionTier]bool{
-	TierFree: true, TierTrial: true, TierTrialExtended: true, TierPayg: true,
+	TierFree: true, TierTrial: true, TierTrialExtended: true, TierPayg: true, TierEnterprise: true,
 }
 
 // DatedTier reports whether a tier has an end date to record. Only TRIAL and
@@ -404,10 +409,12 @@ type OrganizationSearchFilters struct {
 	ProductCodes      []string           `json:"productCodes"`
 	LifecycleStages   []LifecycleStage   `json:"lifecycleStages"`
 	SubscriptionTiers []SubscriptionTier `json:"subscriptionTiers"`
-	OwnerIDs          []string           `json:"ownerIds"`
-	RegisteredFrom    *time.Time         `json:"registeredFrom"`
-	RegisteredTo      *time.Time         `json:"registeredTo"`
-	Unowned           *bool              `json:"unowned"`
+	// HealthStates matches an organisation with a pairing in any of these health states.
+	HealthStates   []HealthState `json:"healthStates"`
+	OwnerIDs       []string      `json:"ownerIds"`
+	RegisteredFrom *time.Time    `json:"registeredFrom"`
+	RegisteredTo   *time.Time    `json:"registeredTo"`
+	Unowned        *bool         `json:"unowned"`
 	// OwnerEmails matches the organisation's PLG CS owner by email address,
 	// any of them, trimmed and ignoring case, so a dashboard can name an
 	// owner without their user id. A registration matches by its
