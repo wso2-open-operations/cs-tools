@@ -86,7 +86,8 @@ describe("formatReleasedDate", () => {
   });
 
   it("formats a valid timestamp as a day, month and year", () => {
-    const text = formatReleasedDate(Date.UTC(2026, 10, 4, 12));
+    // Local noon, so the day is the 4th in every time zone the tests may run in.
+    const text = formatReleasedDate(new Date(2026, 10, 4, 12).getTime());
     expect(text).toMatch(/2026/);
     expect(text).toMatch(/04/);
   });
