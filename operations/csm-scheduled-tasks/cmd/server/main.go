@@ -66,6 +66,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/moesif"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/opencases"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgoverview"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgsignups"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgvalidation"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/queryhours"
@@ -1902,6 +1903,20 @@ func main() {
 		}
 	}
 
+	// The weekly PLG overview: the Overview's charts for the last week and a table of the corporate,
+	// eligible registrations in it, mailed to the task's own SUB_CRON_RECIPIENTS entry. OFF unless
+	// PLG_OVERVIEW_REPORT_ENABLED=true. registry.Task.To/Cc stay nil, as for the other reports.
+	var plgOverviewRecipientTasks []string
+	plgOverviewEnabled := envBool("PLG_OVERVIEW_REPORT_ENABLED", false)
+	if plgOverviewEnabled {
+		task, hasRecipients := plgOverviewReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
+			entityServiceScopes, emailClient, alertsEnabled, scheduleOverrides, recipientOverrides)
+		tasks = append(tasks, task)
+		if hasRecipients {
+			plgOverviewRecipientTasks = append(plgOverviewRecipientTasks, plgoverview.TaskName)
+		}
+	}
+
 	var tasksWithRecipients []string
 	for _, t := range tasks {
 		if !gronx.IsValid(t.Schedule) {
@@ -1926,6 +1941,7 @@ func main() {
 	// checked here by name instead.
 	reportTasksWithOwnRecipients := append(append([]string{}, regressionTasksWithRecipients...), eolUsageTaskWithRecipients...)
 	reportTasksWithOwnRecipients = append(reportTasksWithOwnRecipients, acpExcludedRecipientTasks...)
+	reportTasksWithOwnRecipients = append(reportTasksWithOwnRecipients, plgOverviewRecipientTasks...)
 	if alertsEnabled && emailBaseURL == "" && (len(alertRecipients) > 0 || len(tasksWithRecipients) > 0 || len(reportTasksWithOwnRecipients) > 0) {
 		slog.Error("failure alert recipients are configured but EMAIL_BASE_URL is not; refusing to start since those alerts could never actually send",
 			"alertRecipientsSet", len(alertRecipients) > 0, "tasksWithOwnRecipients", tasksWithRecipients,
@@ -1939,6 +1955,9 @@ func main() {
 	runNowReportTasks := reportTaskNames()
 	if acpExcludedEnabled {
 		runNowReportTasks = append(runNowReportTasks, acpexcludedscan.TaskName)
+	}
+	if plgOverviewEnabled {
+		runNowReportTasks = append(runNowReportTasks, plgoverview.TaskName)
 	}
 	if missing := tasksMissingReportRunNow(tasks, runNowReportTasks); len(missing) > 0 {
 		slog.Error("report tasks without the run-now recipient override", "tasks", missing)
@@ -2089,6 +2108,55 @@ func acpExcludedProjectsReportTask(entityServiceBaseURL, oauthTokenURL, oauthCli
 		RunNowNarrow: reportRunNow(email, emailClient,
 			func(sender notify.Sender, rec []string) func(ctx context.Context) error {
 				return acpexcludedscan.SendReport(client, sender, orRecipients(to, rec), cc, opts)
+			}),
+	}, len(to) > 0
+}
+
+// plgOverviewReportTask builds the plg_overview_report task. Called only when
+// PLG_OVERVIEW_REPORT_ENABLED=true. The bool says whether the task has a configured audience, for
+// the EMAIL_BASE_URL check.
+//
+// The owners' emails come from the Cloud Directory (the CLOUD_API_* settings of the registration
+// validation); without CLOUD_API_BASE_URL the table is sent without them and says so.
+// PLG_OVERVIEW_REPORT_DAYS (default 7) and PLG_OVERVIEW_REPORT_MAX_ROWS (default 200) tune it.
+func plgOverviewReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
+	emailClient notify.Sender, alertsEnabled bool,
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients) (registry.Task, bool) {
+	client, err := plgoverview.NewClient(plgoverview.Config{
+		BaseURL:      entityServiceBaseURL,
+		TokenURL:     oauthTokenURL,
+		ClientID:     oauthClientID,
+		ClientSecret: oauthClientSecret,
+		Scopes:       entityServiceScopes,
+	})
+	if err != nil {
+		slog.Error("invalid entity-service configuration for the PLG overview report; refusing to start", "err", err)
+		os.Exit(1)
+	}
+	// A typed nil in an interface would not be nil, so the directory is set only when there is one.
+	var directory plgoverview.Directory
+	if os.Getenv("CLOUD_API_BASE_URL") != "" {
+		directory = newRegionalDirectory()
+	} else {
+		slog.Warn("PLG overview report: CLOUD_API_BASE_URL is not set; the table is sent without the owners' emails")
+	}
+
+	to, cc := recipientsFor(recipientOverrides, plgoverview.TaskName)
+	email := notify.ForReport(emailClient, debugFor(recipientOverrides, plgoverview.TaskName))
+	opts := plgoverview.Options{
+		EmailsEnabled: alertsEnabled,
+		Days:          envInt("PLG_OVERVIEW_REPORT_DAYS", 0),
+		MaxRows:       envInt("PLG_OVERVIEW_REPORT_MAX_ROWS", 0),
+	}
+	return registry.Task{
+		Name:     plgoverview.TaskName,
+		Schedule: scheduleFor(scheduleOverrides, plgoverview.TaskName, plgoverview.DefaultSchedule),
+		Handler:  plgoverview.SendReport(client, directory, email, to, cc, opts, time.Now),
+		// --recipients/--cc of a manual run-now only; see reportRunNow.
+		RunNowFlags: reportRunNowFlags,
+		RunNowNarrow: reportRunNow(email, emailClient,
+			func(sender notify.Sender, rec []string) func(ctx context.Context) error {
+				return plgoverview.SendReport(client, directory, sender, orRecipients(to, rec), cc, opts, time.Now)
 			}),
 	}, len(to) > 0
 }

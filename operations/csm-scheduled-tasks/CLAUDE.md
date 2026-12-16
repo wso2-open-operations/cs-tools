@@ -961,7 +961,7 @@ csm-scheduled-tasks --run-now=cs_worklogs_weekly_report --from-date=2030-01-07 -
 
 **Recipient override (`--recipients`, `--cc`).** Valid for every report task: the two CS Worklogs reports,
 `migration_case_report`, `open_cases_report`, `stale_cases_report`, `unresolved_products_digest`, the three
-`product_regression_report_*`, `eol_product_usage_report`, `deprecated_product_usage_report`, `account_manager_product_usage_report` and the two `query_hours_*` tasks (`reportTaskNames` in `cmd/server/runnow.go`; startup
+`product_regression_report_*`, `eol_product_usage_report`, `deprecated_product_usage_report`, `account_manager_product_usage_report`, `plg_overview_report` (when enabled) and the two `query_hours_*` tasks (`reportTaskNames` in `cmd/server/runnow.go`; startup
 refuses to run if one of them is registered without the hook, `tasksMissingReportRunNow`). One mechanism: each task's
 `RunNowNarrow` is `reportRunNow(normal, raw, build)` (the CS Worklogs ones `worklogsRunNow`, which also takes the window
 flags), and `build` is the task's own handler constructor, so the scheduled `Handler` is untouched. With
@@ -1003,7 +1003,7 @@ reading the handlers' code and doc comments (a judgement, not a test):
   `cloud_status_webhooks` (a handled item leaves the due or pending set; documented idempotent per period);
   `rota_manual_reminder` (claims waiting requests, each reported once).
 - **Not idempotent (will send again):** the report and digest emails, whose handlers send a mail on every run:
-  `stale_cases_report`, `open_cases_report`, `migration_case_report`, `cs_worklogs_daily_report`,
+  `stale_cases_report`, `open_cases_report`, `plg_overview_report`, `migration_case_report`, `cs_worklogs_daily_report`,
   `cs_worklogs_weekly_report`, `query_hours_weekly_report`, the `product_regression_report_<key>` monthly reports,
   `eol_product_usage_report` (a run-now sends whatever the date),
   `time_card_report` (customer-facing: a repeat mails every contact of the project again).
@@ -1128,6 +1128,36 @@ summary total, registrations by product, lifecycle stage and subscription mix co
 - **`internal/moesif`** is the shared Management API client (event search with `search_after` paging, sorted on `request.time` then `_id` so same-millisecond events are not skipped at a page edge).
   Later Moesif sub-crons (activity data) reuse it and `MOESIF_API_KEY`; keep their runs bounded, since
   sub-crons run one after another.
+
+## Weekly PLG overview report
+
+`internal/plgoverview.SendReport`, registered as **`plg_overview_report`**, mails the PLG Overview's charts for the
+last week and a table of the corporate, eligible registrations in it. **Off unless `PLG_OVERVIEW_REPORT_ENABLED=true`**
+(default false); its audience is only its own `SUB_CRON_RECIPIENTS` entry (`{"plg_overview_report": {"to": [...], "cc": [...]}}`),
+unrelated to `ALERT_RECIPIENTS`, and with no `to` (or `ALERTS_ENABLED=false`) it sends nothing and succeeds. It needs the shared `OAUTH2_*`
+client in entity-service's `M2M_CLIENT_IDS`, and entity-service with `POST /plg/analytics/eligible-corporate-registrations`
+(deploy it first: against an older one the run fails with a 404 and alerts).
+
+- **When.** Default `30 3 * * 1`: Monday 09:00 Colombo (03:30 UTC), after the activation task's 03:00 run so the week's
+  activations are in. Cron is read in the container's time zone (`TZ=UTC`, as for every task), and the schedule is
+  changed by `SUB_CRON_SCHEDULES` (`{"plg_overview_report": "<cron>"}`) without a code change.
+- **Period.** The `PLG_OVERVIEW_REPORT_DAYS` (default 7) days before the run's date, up to now, so a Monday run covers the
+  week since the last one with a few hours' overlap and never a gap. Both reads take the same `from`.
+- **Body (HTML, no attachment).** The Overview's cards drawn as bars made of table cells (an email client runs no script
+  and often drops SVG): the daily trend, regions, entry products, activations by product (noted as created by tracking
+  console access events), UTM campaigns, email classes (the four, "unknown" left out), qualification, and qualified
+  registrations per campaign as stacked outcome bars. Then the table: company id, owner user id, region, email,
+  registered, entry product, UTM campaign and tier. `notify.RenderPlgOverviewReport`, template `plg_overview_report.html`
+  (listed in `logoTemplates()`). It is sent even when the table is empty: the charts are the report.
+- **The email is masked here.** entity-service stores no email: a row carries the owner's Cloud user id, and the task
+  looks each one up in the Cloud Directory of the organisation's signup region (`CLOUD_API_*`, the registration
+  validation's client, so US by default and EU with its own three settings) and shows only the domain,
+  `***@example.com` (`MaskEmail`; anything that is not one plain address shows a dash). The address is never logged or
+  put in the mail, and a lookup that fails leaves that row's email a dash and does not fail the run (a note says how many).
+  Without `CLOUD_API_BASE_URL` the table goes without emails and says so.
+- **Rows.** At most `PLG_OVERVIEW_REPORT_MAX_ROWS` (default 200), newest first, with "Showing the newest N of TOTAL"
+  above it when the period holds more (entity-service caps a request at 1000).
+- **Not idempotent** (a repeat sends again): `--run-now=plg_overview_report` takes `--recipients`/`--cc` like every report.
 
 ## PLG registration validation
 
@@ -1380,6 +1410,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `CSM_AI_SERVICE_BASE_URL` / `CSM_AI_SERVICE_SCOPES` | No | The CSM AI service, called with the shared `OAUTH2_*` credentials, for the registration validation's email classification |
 | `CLOUD_API_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` / `_USER_EMAIL_PATH` | With `CLOUD_API_BASE_URL` (path default `/users/{userId}/email`) | The US (default) Cloud Directory API (the CSM portal's Directory client) for the owner's email. The secret is a Choreo secret: never commit it |
 | `CLOUD_API_EU_BASE_URL` / `_EU_TOKEN_URL` / `_EU_CLIENT_SECRET` | No; all three or none | The EU Cloud Directory API, used for an organisation whose signup region is `eu` (client id, scopes and path are the shared ones above). Without them EU organisations are looked up on the US Cloud. The secret is a Choreo secret |
+| `PLG_OVERVIEW_REPORT_ENABLED` / `_DAYS` / `_MAX_ROWS` | No (default `false` / `7` / `200`) | Registers and tunes `plg_overview_report` (its audience is its `SUB_CRON_RECIPIENTS` entry; the owners' emails need `CLOUD_API_*`) — see "Weekly PLG overview report" above |
 | `MIGRATION_CASE_REPORT_OLDER_THAN_DAYS` | No (default `180`) | Plain integer number of days a migration must have been open before the `migration_case_report` sub-cron lists it — see "Per-task report emails" below |
 | `TIME_CARD_REPORT_PROJECT_KEYS` | No (default empty) | Comma-separated project keys the `time_card_report` sub-cron mails each month (spaces trimmed, empties and duplicates dropped). Empty or unset: the task is registered but does nothing, with a log line, so a deployment sends nothing until it names its projects. Needs `EMAIL_BASE_URL` when set (checked at startup) — see "Monthly time card report" below |
 | `MIGRATION_CASE_REPORT_LINK_BASE_URL` | No | The support portal's case page prefix (https), for the links in the migration case scan (`<prefix>/<case UUID>`). Unset renders plain text |

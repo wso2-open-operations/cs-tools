@@ -1,0 +1,230 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package plgoverview
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+var runAt = time.Date(2026, 12, 21, 3, 30, 0, 0, time.UTC) // a Monday
+
+func str(s string) *string { return &s }
+
+type fakeSource struct {
+	dash        *Dashboard
+	eligible    *Eligible
+	dashErr     error
+	eligibleErr error
+	froms       []string
+	limit       int
+}
+
+func (f *fakeSource) Dashboard(_ context.Context, from string) (*Dashboard, error) {
+	f.froms = append(f.froms, from)
+	return f.dash, f.dashErr
+}
+
+func (f *fakeSource) EligibleRegistrations(_ context.Context, from string, limit int) (*Eligible, error) {
+	f.froms = append(f.froms, from)
+	f.limit = limit
+	return f.eligible, f.eligibleErr
+}
+
+type fakeDirectory struct {
+	emails map[string]string
+	calls  []string
+}
+
+func (f *fakeDirectory) UserEmail(_ context.Context, region, userID string) (string, error) {
+	f.calls = append(f.calls, region+"/"+userID)
+	if e, ok := f.emails[userID]; ok {
+		return e, nil
+	}
+	return "", errors.New("not found")
+}
+
+type sent struct {
+	to, cc        []string
+	subject, body string
+}
+
+type fakeEmail struct{ got []sent }
+
+func (f *fakeEmail) SendEmail(_ context.Context, to, cc []string, subject, body string) error {
+	f.got = append(f.got, sent{to, cc, subject, body})
+	return nil
+}
+
+func sample() *fakeSource {
+	return &fakeSource{
+		dash: &Dashboard{
+			RegistrationsOverTime: TimeSeries{
+				Buckets: []string{"2026-12-19", "2026-12-20"},
+				Series: []Series{
+					{Label: "Choreo Cloud Registrations", Counts: []int{4, 9}},
+					{Label: "sri lanka", Counts: []int{1, 2}},
+				},
+			},
+			RegistrationsByRegion:       []CountByLabel{{"us", 8}, {"OTHER", 2}},
+			RegistrationsByEntryProduct: []CountByLabel{{"API Platform", 5}},
+			ActivationsByProduct:        []CountByLabel{{"Identity Platform", 3}},
+			UTMCampaigns:                []CountByLabel{{"launch", 6}, {"NOT_RECORDED", 4}},
+			EmailClassification:         []CountByLabel{{"CORPORATE", 7}, {"UNKNOWN", 2}},
+			QualificationOverview:       []CountByLabel{{"NOT_ASSESSED", 1}, {"ELIGIBLE", 3}},
+			QualifiedByCampaign:         []CampaignQualification{{Label: "launch", Eligible: 2, NotAssessed: 1}},
+		},
+		eligible: &Eligible{Total: 2, Registrations: []Row{
+			{MoesifCompanyID: str("co-1"), OwnerUserID: str("u-1"), Region: str("us"), RegisteredOn: runAt.Add(-24 * time.Hour),
+				EntryProduct: "API Platform", UTMCampaign: str("launch"), SubscriptionTier: str("TRIAL_EXTENDED")},
+			{MoesifCompanyID: str("co-2"), OwnerUserID: str("u-2"), RegisteredOn: runAt.Add(-48 * time.Hour), EntryProduct: "Identity Platform"},
+		}},
+	}
+}
+
+func send(t *testing.T, src Source, dir Directory, to []string, opts Options) []sent {
+	t.Helper()
+	e := &fakeEmail{}
+	opts.EmailsEnabled = true
+	if err := SendReport(src, dir, e, to, []string{"cc@example.com"}, opts, func() time.Time { return runAt })(context.Background()); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	return e.got
+}
+
+func TestTheReportShowsTheChartsAndTheTableWithMaskedEmails(t *testing.T) {
+	src := sample()
+	dir := &fakeDirectory{emails: map[string]string{"u-1": "Jane.Doe@Example.COM", "u-2": "ops@acme.example"}}
+	got := send(t, src, dir, []string{"lead@example.com"}, Options{})
+	if len(got) != 1 {
+		t.Fatalf("sent %d mails, want 1", len(got))
+	}
+	m := got[0]
+	if m.subject != "PLG Overview: weekly report (2026-12-14 to 2026-12-21)" || m.to[0] != "lead@example.com" || m.cc[0] != "cc@example.com" {
+		t.Errorf("mail = %q to %v cc %v", m.subject, m.to, m.cc)
+	}
+	// The period: the week up to the run, asked of both reads from the same day.
+	if len(src.froms) != 2 || src.froms[0] != "2026-12-14" || src.froms[1] != "2026-12-14" || src.limit != DefaultMaxRows {
+		t.Errorf("reads = %v limit %d, want both from 2026-12-14 and %d rows", src.froms, src.limit, DefaultMaxRows)
+	}
+	for _, want := range []string{
+		"Registration trends", "Registrations by region", "Organisations by activated product", "console access events",
+		"UTM campaigns of the registrations", "Qualified registrations with UTM campaign", "Eligible corporate registrations",
+		"2026-12-20", "Identity Platform", "Not recorded", "Other", "Not assessed",
+		"co-1", "u-1", "launch", "Trial extended", "2026-12-20 ", // the first row registered a day before the run
+		"***@example.com", "***@acme.example",
+	} {
+		if !strings.Contains(m.body, strings.TrimSpace(want)) {
+			t.Errorf("the mail does not contain %q", want)
+		}
+	}
+	// Never the address, only its masked form; "unknown" is not a class of email.
+	for _, leak := range []string{"jane.doe", "Jane.Doe", "ops@acme", "UNKNOWN", "Unknown"} {
+		if strings.Contains(m.body, leak) {
+			t.Errorf("the mail contains %q", leak)
+		}
+	}
+	if len(dir.calls) != 2 || dir.calls[0] != "us/u-1" || dir.calls[1] != "/u-2" {
+		t.Errorf("directory lookups = %v, want one per owner, by the organisation's region", dir.calls)
+	}
+}
+
+func TestAnOwnerWhoCannotBeLookedUpShowsADashAndDoesNotFailTheRun(t *testing.T) {
+	dir := &fakeDirectory{emails: map[string]string{"u-1": "jane@example.com"}} // u-2 is not found
+	got := send(t, sample(), dir, []string{"lead@example.com"}, Options{})
+	if len(got) != 1 || !strings.Contains(got[0].body, "The email of 1 owner could not be looked up") {
+		t.Fatalf("mail = %+v, want one that says one email could not be looked up", got)
+	}
+	if !strings.Contains(got[0].body, "***@example.com") {
+		t.Errorf("the owner who was found is not masked in the table")
+	}
+}
+
+func TestWithNoDirectoryTheTableSaysWhyItHasNoEmails(t *testing.T) {
+	got := send(t, sample(), nil, []string{"lead@example.com"}, Options{})
+	if len(got) != 1 || !strings.Contains(got[0].body, "no Cloud Directory is configured") || strings.Contains(got[0].body, "***@") {
+		t.Errorf("mail = %+v, want the note and no masked address", got)
+	}
+}
+
+func TestAnEmptyTableIsStillSentWithTheCharts(t *testing.T) {
+	src := sample()
+	src.eligible = &Eligible{}
+	got := send(t, src, &fakeDirectory{}, []string{"lead@example.com"}, Options{})
+	if len(got) != 1 || !strings.Contains(got[0].body, "is both corporate and eligible") || !strings.Contains(got[0].body, "Registration trends") {
+		t.Errorf("mail = %+v, want the charts and the note that no registration qualifies", got)
+	}
+}
+
+func TestMoreRowsThanTheCapSaysSo(t *testing.T) {
+	src := sample()
+	src.eligible.Total = 250
+	got := send(t, src, &fakeDirectory{}, []string{"lead@example.com"}, Options{MaxRows: 2})
+	if len(got) != 1 || !strings.Contains(got[0].body, "Showing the newest 2 of 250") || src.limit != 2 {
+		t.Errorf("mail = %+v limit %d, want the cap in the note and asked of entity-service", got, src.limit)
+	}
+}
+
+func TestNothingIsSentWithoutAnAudienceOrWithEmailsOff(t *testing.T) {
+	src := sample()
+	e := &fakeEmail{}
+	if err := SendReport(src, nil, e, nil, nil, Options{EmailsEnabled: true}, func() time.Time { return runAt })(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := SendReport(src, nil, e, []string{"lead@example.com"}, nil, Options{}, func() time.Time { return runAt })(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.got) != 0 || len(src.froms) != 0 {
+		t.Errorf("mails %d, reads %d; want none of either", len(e.got), len(src.froms))
+	}
+}
+
+func TestAReadFailureFailsTheRun(t *testing.T) {
+	for name, src := range map[string]*fakeSource{
+		"the dashboard": {dashErr: errors.New("down")},
+		"the table":     func() *fakeSource { s := sample(); s.eligibleErr = errors.New("down"); return s }(),
+	} {
+		e := &fakeEmail{}
+		err := SendReport(src, nil, e, []string{"lead@example.com"}, nil, Options{EmailsEnabled: true}, func() time.Time { return runAt })(context.Background())
+		if err == nil || len(e.got) != 0 {
+			t.Errorf("%s failing: err %v, mails %d; want an error and no mail", name, err, len(e.got))
+		}
+	}
+}
+
+func TestMaskEmailShowsOnlyTheDomain(t *testing.T) {
+	for in, want := range map[string]string{
+		"jane@example.com":        "***@example.com",
+		" Jane.Doe@Example.COM ":  "***@example.com",
+		"a+b@sub.example.co.uk":   "***@sub.example.co.uk",
+		"":                        "",
+		"not an email":            "",
+		"@example.com":            "",
+		"jane@":                   "",
+		"Jane <jane@example.com>": "",
+		"a@b.com, c@d.com":        "",
+		"jane@exa mple.com":       "",
+		`"jane@x"@example.com`:    "", // a quoted local part is refused, as the other reports refuse it
+	} {
+		if got := MaskEmail(in); got != want {
+			t.Errorf("MaskEmail(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
