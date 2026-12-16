@@ -20,13 +20,14 @@ See `CLAUDE.md` for what lives here and what stays in the backend.
 | `PORT` | `8080` | Listen port |
 | `ANTHROPIC_API_KEY` | (none) | Key for the model calls (a secret). Unset: the service starts, model calls are off |
 | `CLAUDE_BASE_URL` | (none) | **Required with the key**: the URL of the CSM AI gateway the key belongs to (absolute http(s) URL; an internal address, keep it out of committed files). No fallback to the Anthropic API |
+| `CLAUDE_API_KEY_HEADER` | `x-api-key` | The header the gateway reads the key from. An Agent Manager AI gateway reads the one its provider's Security tab names (`API-Key` by default), and answers 401 to a key in `x-api-key`. When set, `x-api-key` is not sent |
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | Model id |
 | `CLAUDE_TIMEOUT` | `45s` | One model call's timeout (Go duration, > 0) |
 | `EMAIL_DOMAIN_MODEL` | `claude-haiku-5-5` | Model asked about email domains the rules leave open |
-| `SMART_INCIDENT_MODEL` | `claude-opus-5-5` | Model that groups a window of SRE alerts by root cause (`POST /ai/smart-incidents/analyse`) |
+| `SMART_INCIDENT_MODEL` | `claude-haiku-5-5` | Model that groups a window of SRE alerts by root cause (`POST /ai/smart-incidents/analyse`) |
 | `SMART_INCIDENT_TIMEOUT` | `90s` | That call's own timeout (Go duration, > 0); keep it under entity-service's client timeout (120s) |
 
-A bad value or a key without `CLAUDE_BASE_URL` fails the start.
+A bad value (a header name with a space, colon or line break included) or a key without `CLAUDE_BASE_URL` fails the start.
 
 The dashboard catalogue is built into the binary (`internal/catalogue/catalogue.md`): a change to it ships
 with the next build. `CATALOGUE_DIR` and `CATALOGUE_FILE` are no longer read; left set, they are ignored

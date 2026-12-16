@@ -55,9 +55,9 @@ type SmartIncidentCreatorConfig struct {
 	Window time.Duration
 	// PollInterval is how often the worker assigns alerts and closes a due window.
 	PollInterval time.Duration
-	// Page lets a smart incident page like any other (ALERT_SMART_INCIDENT_PAGE); off, its incident.created says
-	// suppressPaging.
-	Page bool
+	// ByCall lets a smart incident place calls like any other incident (ALERT_SMART_INCIDENT_BY_CALL); off, its
+	// incident.created says suppressPaging.
+	ByCall bool
 	// CallerID and DefaultServiceID are the alert processor's.
 	CallerID         string
 	DefaultServiceID string
@@ -673,7 +673,7 @@ func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.Sm
 		ContactType:    alertContactType(types[0].first.Source),
 		CorrelationID:  &tag,
 		Environment:    &env,
-		SuppressPaging: !w.cfg.Page,
+		SuppressPaging: !w.cfg.ByCall,
 	}
 	createCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: smartIncidentActor})
 	resp, err := w.incidents.CreateIncident(createCtx, req)
@@ -684,7 +684,7 @@ func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.Sm
 		return "", errors.New("create smart incident: no incident id in the response")
 	}
 	slog.InfoContext(ctx, "smart incident: created", "windowId", win.ID, "group", rec.GroupIndex,
-		"incidentId", resp.Incident.ID, "incidentNumber", resp.Incident.Number, "alertTypes", len(types), "paging", w.cfg.Page)
+		"incidentId", resp.Incident.ID, "incidentNumber", resp.Incident.Number, "alertTypes", len(types), "byCall", w.cfg.ByCall)
 	return resp.Incident.ID, nil
 }
 

@@ -579,7 +579,7 @@ func TestOnCreatesOneIncidentPerGroupOnceAndQuietly(t *testing.T) {
 		t.Errorf("correlation id %v", req.CorrelationID)
 	}
 	if !req.SuppressPaging {
-		t.Error("a smart incident must not page while ALERT_SMART_INCIDENT_PAGE is off")
+		t.Error("a smart incident must not place calls while ALERT_SMART_INCIDENT_BY_CALL is off")
 	}
 	if req.Subject != "Database outage" || req.ServiceID != "svc-checkout" || req.CallerID != "caller" {
 		t.Errorf("request %+v", req)
@@ -603,14 +603,14 @@ func TestOnCreatesOneIncidentPerGroupOnceAndQuietly(t *testing.T) {
 	}
 }
 
-func TestOnPagesWhenConfigured(t *testing.T) {
+func TestOnCallsWhenConfigured(t *testing.T) {
 	repo := newFakeSmartRepo()
 	repo.due = dueWindow(1)
 	repo.windowAll = threeTypes()
 	incidents := &fakeSmartIncidents{repo: repo}
 	ai := &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{{Title: "Database outage", AlertIDs: []string{"a1", "a2"}}}}}
 	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents)
-	w.cfg.Page = true
+	w.cfg.ByCall = true
 	if _, err := w.FlushOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}

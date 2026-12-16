@@ -34,6 +34,11 @@
 #   alert-e2e.sh observe    sends nothing: traces the real alerts an environment received (ALERT_E2E_DATABASE_URL, read
 #                           access), each through gateway, tier, stored and incident. ALERT_E2E_OBSERVE_SINCE (default
 #                           30m), ALERT_E2E_OBSERVE_FOLLOW=10m keeps watching while you fire a test alert at a source
+#   alert-e2e.sh smart      local: up, then S16 against the real model: the smart incident flow on, csm-ai-integration-service
+#                           calling Claude with the key in ALERT_E2E_AI_ENV_FILE (a file outside the repository holding
+#                           ANTHROPIC_API_KEY and CLAUDE_BASE_URL; passed to compose, never printed). Billed: normally one
+#                           model call per run; a retried call (the SDK's one retry, or entity-service retrying a failed
+#                           window) is billed again. ALERT_E2E_KEEP=1 keeps everything afterwards
 #   alert-e2e.sh up | run | down   the local steps one at a time
 #
 # Local needs the base stack's postgres (docker compose up -d postgres); with its kafka running too, incident.created
@@ -116,7 +121,8 @@ copy_db() {
   psql_db -d "$DB" -c "DROP TABLE IF EXISTS sre_alert CASCADE" -c "DROP SEQUENCE IF EXISTS sre_alert_seq" \
     -c "DROP TABLE IF EXISTS alert CASCADE" -c "DROP SEQUENCE IF EXISTS alert_seq"
   for f in 0377_alert.sql 0378_alert_columns.sql 0379_alert_drop_unused_columns.sql 0380_incident_open_alert_correlation_idx.sql \
-    0381_incident_resolved_alert_correlation_idx.sql 0384_alert_pipeline.sql 0385_alert_trim_pipeline_columns.sql 0386_alert_rename_columns.sql 100036_alert_rls.sql; do
+    0381_incident_resolved_alert_correlation_idx.sql 0384_alert_pipeline.sql 0385_alert_trim_pipeline_columns.sql 0386_alert_rename_columns.sql 100036_alert_rls.sql \
+    0387_smart_incident_tables.sql 0388_smart_incident_plan_and_retention.sql 100038_smart_incident_rls.sql; do
     psql_db -d "$DB" < "entity-service/migrations/$f" 2>&1 | grep -v 'NOTICE' || true
   done
 }
@@ -225,6 +231,71 @@ run() {
   log "all scenarios passed"
 }
 
+# check_ai_env_file stops unless ALERT_E2E_AI_ENV_FILE is a readable file outside the repository. Both paths are
+# resolved first (realpath), so a symlink outside the repository to a file inside it, a symlinked directory into it, or
+# the repository reached through a symlink is still refused.
+check_ai_env_file() {
+  : "${ALERT_E2E_AI_ENV_FILE:?set ALERT_E2E_AI_ENV_FILE to a file outside the repository holding ANTHROPIC_API_KEY and CLAUDE_BASE_URL}"
+  if [ ! -f "$ALERT_E2E_AI_ENV_FILE" ] || [ ! -r "$ALERT_E2E_AI_ENV_FILE" ]; then
+    echo "ALERT_E2E_AI_ENV_FILE ($ALERT_E2E_AI_ENV_FILE) is not a readable file" >&2
+    exit 2
+  fi
+  local file root
+  file="$(realpath "$ALERT_E2E_AI_ENV_FILE")" && root="$(realpath "$ROOT")" || exit 2
+  case "$file" in
+    "$root"/*) echo "ALERT_E2E_AI_ENV_FILE is inside the repository; keep the model key outside it" >&2; exit 2 ;;
+  esac
+}
+
+# smart runs S16: the smart incident flow end to end with the real model. The e2e entity-service is restarted with the
+# smart overlay (mode on, a short window, the AI service's URL), and csm-ai-integration-service gets the model key from
+# ALERT_E2E_AI_ENV_FILE through compose's --env-file, so the key is never on a command line or in a log.
+smart() {
+  check_ai_env_file
+  require_base
+  # shellcheck disable=SC1091
+  set -a; . "$WORK/ids.env"; set +a
+  local ai=(docker compose --env-file "$ALERT_E2E_AI_ENV_FILE" -f docker-compose.yml -f scripts/csm-compose/alert-e2e.compose.yml)
+  # down stops an AI service this run started, and puts back the stack's own configuration (no model key from the
+  # file) on one that was already running, so the run never leaves the test's key and gateway behind.
+  if "${COMPOSE[@]}" ps --status running --services | grep -qx csm-ai-integration-service; then
+    touch "$WORK/replaced-ai-service"
+  else
+    touch "$WORK/started-ai-service"
+  fi
+  log "starting csm-ai-integration-service with the model key from ALERT_E2E_AI_ENV_FILE"
+  "${ai[@]}" up -d --build --force-recreate --no-deps csm-ai-integration-service >/dev/null
+  wait_for 120 "csm-ai-integration-service" curl -sf http://127.0.0.1:8087/health
+  if ! "${COMPOSE[@]}" logs csm-ai-integration-service 2>&1 | grep 'model calls' | tail -1 | grep -q 'enabled=true'; then
+    echo "csm-ai-integration-service started without a model key: check ALERT_E2E_AI_ENV_FILE" >&2
+    exit 1
+  fi
+
+  COMPOSE+=(-f scripts/csm-compose/alert-e2e.smart.compose.yml)
+  start_service v2
+  log "harness: smart (S16, real model)"
+  local rc=0
+  (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE=smart ALERT_E2E_TARGET=local \
+    ALERT_E2E_DATABASE_URL="postgres://postgres:devpassword@127.0.0.1:5433/$DB?sslmode=disable" \
+    ALERT_E2E_ENTITY_URL="http://127.0.0.1:${ALERT_E2E_ENTITY_PORT:-8095}" ALERT_E2E_OIDC_URL=http://127.0.0.1:9100 \
+    ALERT_E2E_SMART_WINDOW="${ALERT_E2E_SMART_WINDOW:-20s}" \
+    AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=us-east-1 \
+    ALERT_E2E_SQS_PRIORITY_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-priority-e2e \
+    ALERT_E2E_SQS_STANDARD_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-standard-e2e \
+    ALERT_E2E_SQS_DLQ_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-dlq-e2e \
+    ALERT_E2E_SERVICEBUS="$SB_LOCAL" ALERT_E2E_SB_PRIORITY=alert-priority-e2e ALERT_E2E_SB_STANDARD=alert-standard-e2e \
+    go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 15m) || rc=$?
+  log "model calls: token usage and estimated cost (counts only)"
+  "${COMPOSE[@]}" logs --no-log-prefix csm-ai-integration-service 2>&1 | grep 'smart incident analyse: token usage' || echo "no model call was made"
+  if [ "$rc" -ne 0 ]; then
+    echo "--- entity-service log (smart incident lines)" >&2
+    "${COMPOSE[@]}" logs alert-entity-service 2>&1 | grep -i 'smart incident' | tail -20 >&2
+    echo "--- csm-ai-integration-service log (last 20 lines; counts only, never alert text)" >&2
+    "${COMPOSE[@]}" logs --tail 20 csm-ai-integration-service >&2
+    return "$rc"
+  fi
+}
+
 dev() {
   : "${ALERT_E2E_DATABASE_URL:?set ALERT_E2E_DATABASE_URL to the dev database; read access is enough}"
   if [ "${ALERT_E2E_DEV_CONFIRM:-}" != yes ]; then
@@ -260,6 +331,13 @@ ci() {
 
 down() {
   "${COMPOSE[@]}" rm -sfv alert-entity-service alert-servicebus alert-sqledge alert-localstack >/dev/null 2>&1 || true
+  if [ -f "$WORK/started-ai-service" ]; then
+    "${COMPOSE[@]}" rm -sfv csm-ai-integration-service >/dev/null 2>&1 || true
+  elif [ -f "$WORK/replaced-ai-service" ]; then
+    # Recreated from docker-compose.yml alone: its settings come from the shell and the stack's .env again, not from
+    # ALERT_E2E_AI_ENV_FILE.
+    docker compose -f docker-compose.yml up -d --force-recreate --no-deps csm-ai-integration-service >/dev/null 2>&1 || true
+  fi
   psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   echo "alert e2e removed"
@@ -272,6 +350,12 @@ case "${1:-all}" in
   dev) dev ;;
   observe) observe ;;
   ci) ci ;;
+  smart)
+    check_ai_env_file
+    if [ "${ALERT_E2E_KEEP:-}" != 1 ]; then trap down EXIT; fi
+    up
+    smart
+    ;;
   all)
     if [ "${ALERT_E2E_KEEP:-}" != 1 ]; then trap down EXIT; fi
     up
