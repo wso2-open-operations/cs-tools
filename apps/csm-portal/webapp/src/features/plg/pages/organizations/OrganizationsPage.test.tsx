@@ -67,6 +67,27 @@ describe("OrganizationsPage", () => {
     expect(lastFilters().lifecycleStages).toBeUndefined();
   });
 
+  it("filters by tier, offering Enterprise, and by health, offering Suspended; Clear drops both", () => {
+    render(<OrganizationsPage />);
+    const lastFilters = () =>
+      (page.requests[page.requests.length - 1] as {
+        filters: { subscriptionTiers?: string[]; healthStates?: string[] };
+      }).filters;
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Subscription tier" }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toContain("Enterprise");
+    fireEvent.click(screen.getByRole("option", { name: "Enterprise" }));
+    expect(lastFilters().subscriptionTiers).toEqual(["ENTERPRISE"]);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Health" }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "All health states", "None", "Healthy", "At risk", "Suspended",
+    ]);
+    fireEvent.click(screen.getByRole("option", { name: "Suspended" }));
+    expect(lastFilters().healthStates).toEqual(["SUSPENDED"]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(lastFilters().subscriptionTiers).toBeUndefined();
+    expect(lastFilters().healthStates).toBeUndefined();
+  });
+
   it("sends the typed organisation id and Clear drops it", () => {
     render(<OrganizationsPage />);
     const lastFilters = () =>
