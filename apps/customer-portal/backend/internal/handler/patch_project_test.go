@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/middleware"
 )
 
 // fakeEntityProjectClient records the UpdateProjectRequest it received.
@@ -71,7 +72,7 @@ func TestPatchProject_RouteExists(t *testing.T) {
 	mux.HandleFunc("PATCH /projects/{id}", NewProjectHandler(fake).PatchProject)
 
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasAgent":true}`))
+	mux.ServeHTTP(rec, withRoleGrant(authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasAgent":true}`)))
 
 	if rec.Code == http.StatusNotFound {
 		t.Fatal("PATCH /projects/{id} returned 404: the route is not registered")
@@ -116,7 +117,7 @@ func TestPatchProject_ExactlyOneField(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeEntityProjectClient{}
 			rec := httptest.NewRecorder()
-			req := authedRequest(http.MethodPatch, "/projects/"+testProjectID, tt.body)
+			req := withRoleGrant(authedRequest(http.MethodPatch, "/projects/"+testProjectID, tt.body))
 			req.SetPathValue("id", testProjectID)
 
 			NewProjectHandler(fake).PatchProject(rec, req)
@@ -137,7 +138,7 @@ func TestPatchProject_ExactlyOneField(t *testing.T) {
 func TestPatchProject_ReturnsTheProject(t *testing.T) {
 	fake := &fakeEntityProjectClient{}
 	rec := httptest.NewRecorder()
-	req := authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasKbReferences":true}`)
+	req := withRoleGrant(authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasKbReferences":true}`))
 	req.SetPathValue("id", testProjectID)
 
 	NewProjectHandler(fake).PatchProject(rec, req)
@@ -209,22 +210,34 @@ func TestPatchProject_RejectsUnknownFields(t *testing.T) {
 	}
 }
 
-// TestPatchProject_InternalAppSupportNeedsProjectAdmin: the route gate lets a
-// global customer_admin through, but on an Internal App Support project the AI
-// settings belong to the project's own Admin. Other project types are unchanged.
-func TestPatchProject_InternalAppSupportNeedsProjectAdmin(t *testing.T) {
+// withRoleGrant marks the request as one the route let through because the
+// caller holds projects:update (a global customer_admin).
+func withRoleGrant(r *http.Request) *http.Request {
+	return r.WithContext(middleware.WithGrantedAction(r.Context(), middleware.ActionUpdate))
+}
+
+// TestPatchProject_WhoMayUpdate: a global customer_admin may update a project
+// that is not Internal App Support; the project's own Admin contact may update
+// any project type, with or without the global role; on an Internal App Support
+// project the global role alone is refused.
+func TestPatchProject_WhoMayUpdate(t *testing.T) {
 	admin := []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"ADMIN"}}}
 	member := []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"USER"}}}
 	cases := []struct {
 		name     string
 		subType  string
+		role     bool
 		contacts []entity.ProjectContact
 		want     int
 		wantCall bool
 	}{
-		{"internal, project admin", "internal_app_support", admin, http.StatusOK, true},
-		{"internal, global admin only", "internal_app_support", member, http.StatusForbidden, false},
-		{"other type, global admin only", "regular_support", member, http.StatusOK, true},
+		{"internal, project admin with global role", "internal_app_support", true, admin, http.StatusOK, true},
+		{"internal, project admin without global role", "internal_app_support", false, admin, http.StatusOK, true},
+		{"internal, global role only", "internal_app_support", true, member, http.StatusForbidden, false},
+		{"other type, global role only", "regular_support", true, member, http.StatusOK, true},
+		{"other type, project admin without global role", "regular_support", false, admin, http.StatusOK, true},
+		{"other type, project member without any admin", "regular_support", false, member, http.StatusForbidden, false},
+		{"other type, not a member at all", "regular_support", false, nil, http.StatusForbidden, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -233,6 +246,9 @@ func TestPatchProject_InternalAppSupportNeedsProjectAdmin(t *testing.T) {
 				contacts: tc.contacts,
 			}
 			req := authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasAgent":true}`)
+			if tc.role {
+				req = withRoleGrant(req)
+			}
 			req.SetPathValue("id", testProjectID)
 			rec := httptest.NewRecorder()
 			NewProjectHandler(fake).PatchProject(rec, req)

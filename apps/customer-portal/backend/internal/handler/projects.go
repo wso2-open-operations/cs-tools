@@ -140,9 +140,9 @@ func (h *ProjectHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // PatchProject handles PATCH /projects/{id}: the AI chat assistant (Novera)
-// settings for a project. The route is gated on projects:update, which only
-// customer_admin holds; on an Internal App Support project the caller must
-// also be that project's own Admin (a global customer_admin alone is refused).
+// settings for a project. The caller must be a global customer_admin
+// (projects:update) or the project's own Admin contact; on an Internal App
+// Support project only the project's own Admin counts.
 //
 // EXACTLY ONE FIELD PER REQUEST. entity-service rejects anything else, and the
 // Ballerina backend this replaces checked the same thing before calling it
@@ -201,22 +201,29 @@ func (h *ProjectHandler) PatchProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// On an Internal App Support project the AI and verification settings
-	// belong to the project's own Admin, not to an account-wide customer_admin.
+	// Who may change these settings: a global customer_admin (the route records
+	// it as the granted projects:update action), or the project's own Admin
+	// contact on any project type. On an Internal App Support project the
+	// global role does not count, only the project's own Admin.
+	_, roleHeld := middleware.GrantedActionFromContext(r.Context())
 	project, err := h.entity.GetProject(r.Context(), id)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", id, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
 		return
 	}
-	if internalApp, projectAdmin, err := internalAppProjectAdmin(r.Context(), h.entity, project, user.Email); err != nil {
-		slog.ErrorContext(r.Context(), "entity ListProjectContacts failed", "userID", user.UserID, "projectID", id, "err", summarizeErr(err))
-		mapUpstreamError(w, err, "Failed to retrieve project contacts.")
-		return
-	} else if internalApp && !projectAdmin {
-		slog.WarnContext(r.Context(), "project settings update refused: caller is not the Internal App Support project's Admin", "userID", user.UserID, "projectID", id)
-		writeError(w, http.StatusForbidden, ErrMsgForbidden)
-		return
+	if !roleHeld || isInternalAppSupportType(project.SubscriptionType) {
+		contacts, err := h.entity.ListProjectContacts(r.Context(), id)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "entity ListProjectContacts failed", "userID", user.UserID, "projectID", id, "err", summarizeErr(err))
+			mapUpstreamError(w, err, "Failed to retrieve project contacts.")
+			return
+		}
+		if !isActiveProjectMember(contacts, user.Email) || !hasProjectAdminRole(contacts, user.Email) {
+			slog.WarnContext(r.Context(), "project settings update refused: caller is not the project's Admin", "userID", user.UserID, "projectID", id)
+			writeError(w, http.StatusForbidden, ErrMsgForbidden)
+			return
+		}
 	}
 
 	result, err := h.entity.UpdateProject(r.Context(), id, req)

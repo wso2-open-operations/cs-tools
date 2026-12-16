@@ -34,9 +34,9 @@ func (f *fakeRegistryEntity) ListProjectContacts(context.Context, string) ([]ent
 	return f.contacts, f.err
 }
 
-// TestRegistryIsAdminFor: on an Internal App Support project a global
-// customer_admin is not a registry admin; the project's own Admin is. Other
-// project types keep the role-based answer.
+// TestRegistryIsAdminFor: the project's own Admin is a registry admin on every
+// project type; a global customer_admin is one everywhere except an Internal
+// App Support project.
 func TestRegistryIsAdminFor(t *testing.T) {
 	admin := []entity.ProjectContact{{Email: "me@example.com", Roles: []string{"ADMIN"}}}
 	member := []entity.ProjectContact{{Email: "me@example.com", Roles: []string{"USER"}}}
@@ -51,7 +51,8 @@ func TestRegistryIsAdminFor(t *testing.T) {
 		{"internal, project admin", "internal_app_support", []string{"customer_user"}, admin, true},
 		{"internal, wso2 admin role", "internal_app_support", []string{"wso2_admin"}, member, true},
 		{"other type, global admin", "regular_support", []string{"customer_admin"}, member, true},
-		{"other type, project admin only", "regular_support", []string{"customer_user"}, admin, false},
+		{"other type, project admin only", "regular_support", []string{"customer_user"}, admin, true},
+		{"other type, plain member", "regular_support", []string{"customer_user"}, member, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

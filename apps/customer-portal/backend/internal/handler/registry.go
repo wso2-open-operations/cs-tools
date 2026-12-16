@@ -80,29 +80,30 @@ func (h *RegistryHandler) isAdmin(roles []string) bool {
 	return false
 }
 
-// isAdminFor is isAdmin for a specific project. On an Internal App Support
-// project the account-wide admin roles do not count: only the project's own
-// Admin (or the configured WSO2 adminRole) is an admin there.
+// isAdminFor is isAdmin for a specific project. A project's own Admin contact
+// is an admin there on every project type. The account-wide admin roles count
+// everywhere except an Internal App Support project, where only the project's
+// own Admin (or the configured WSO2 adminRole) is an admin.
 //
 // It cannot fail. If the contact read fails, the caller is treated as a
 // non-admin rather than the request being refused, so an ordinary owner keeps
 // the owner-only path (list, delete or regenerate their own token) to contain
 // a leaked credential. An unknown answer never grants admin.
 func (h *RegistryHandler) isAdminFor(ctx context.Context, roles []string, project entity.ProjectDetailsView, email string) bool {
-	if !isInternalAppSupportType(project.SubscriptionType) {
-		return h.isAdmin(roles)
-	}
 	for _, r := range roles {
 		if r == h.adminRole {
 			return true
 		}
 	}
-	_, projectAdmin, err := internalAppProjectAdmin(ctx, h.entity, project, email)
+	if !isInternalAppSupportType(project.SubscriptionType) && hasAccountAdminRole(roles) {
+		return true
+	}
+	contacts, err := h.entity.ListProjectContacts(ctx, project.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "registry admin check fell back to non-admin: project contacts unavailable", "projectID", project.ID, "err", summarizeErr(err))
 		return false
 	}
-	return projectAdmin
+	return isActiveProjectMember(contacts, email) && hasProjectAdminRole(contacts, email)
 }
 
 // writeUpstreamMessage maps err to an HTTP response using the upstream
