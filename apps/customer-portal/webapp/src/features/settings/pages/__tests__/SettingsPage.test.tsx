@@ -166,6 +166,16 @@ describe("SettingsPage", () => {
       expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "true");
     });
 
+    it("treats the admin role as internal too", () => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "me@wso2.com", roles: ["admin"] } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label: "Managed Cloud Support" } } });
+      useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@wso2.com", isCsAdmin: true }] });
+      consumePendingSettingsTabMock.mockReturnValue(null);
+      render(<SettingsPage />);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "true");
+    });
+
     it("keeps staff who are a plain contact read only", () => {
       renderStaff([{ email: "me@wso2.com", isCsAdmin: false }]);
       expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");

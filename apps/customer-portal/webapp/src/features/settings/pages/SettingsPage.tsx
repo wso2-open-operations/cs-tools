@@ -78,7 +78,7 @@ export default function SettingsPage(): JSX.Element {
   // the account-wide roles as the only signal, as before.
   const isStaff = useMemo(() => {
     const roles = normalizeCustomerRoles(userDetails?.roles);
-    return roles.includes("internal") || roles.includes("agent");
+    return roles.includes("internal") || roles.includes("agent") || roles.includes("admin");
   }, [userDetails?.roles]);
   const internalProjectAdmin = isStaff && isProjectAdminContact;
   const { can } = useCustomerPermissions();
