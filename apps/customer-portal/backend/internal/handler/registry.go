@@ -80,23 +80,29 @@ func (h *RegistryHandler) isAdmin(roles []string) bool {
 	return false
 }
 
-// isAdminFor is isAdmin for a specific project. A project's own Admin contact
-// is an admin there on every project type. The account-wide admin roles count
-// everywhere except an Internal App Support project, where only the project's
-// own Admin (or the configured WSO2 adminRole) is an admin.
+// isAdminFor is isAdmin for a specific project. The account-wide admin roles
+// count everywhere except an Internal App Support project. An INTERNAL-type
+// user (WSO2 staff, owners) who is the project's own Admin contact is an admin
+// there too, whatever their global role; an external user is never promoted by
+// a contact row alone. On Internal App Support only the project's own Admin (or
+// the configured WSO2 adminRole) is an admin.
 //
 // It cannot fail. If the contact read fails, the caller is treated as a
 // non-admin rather than the request being refused, so an ordinary owner keeps
 // the owner-only path (list, delete or regenerate their own token) to contain
 // a leaked credential. An unknown answer never grants admin.
-func (h *RegistryHandler) isAdminFor(ctx context.Context, roles []string, project entity.ProjectDetailsView, email string) bool {
-	for _, r := range roles {
+func (h *RegistryHandler) isAdminFor(ctx context.Context, me entity.GetUserMeResponse, project entity.ProjectDetailsView, email string) bool {
+	for _, r := range me.Roles {
 		if r == h.adminRole {
 			return true
 		}
 	}
-	if !isInternalAppSupportType(project.SubscriptionType) && hasAccountAdminRole(roles) {
+	internalApp := isInternalAppSupportType(project.SubscriptionType)
+	if !internalApp && hasAccountAdminRole(me.Roles) {
 		return true
+	}
+	if !internalApp && me.UserType != entity.UserTypeInternal {
+		return false
 	}
 	contacts, err := h.entity.ListProjectContacts(ctx, project.ID)
 	if err != nil {
@@ -173,7 +179,7 @@ func (h *RegistryHandler) CreateRegistryToken(w http.ResponseWriter, r *http.Req
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
 		return
 	}
-	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+	isAdmin := h.isAdminFor(r.Context(), userDetails, project, user.Email)
 
 	if !isAdmin && req.TokenType == registry.TokenTypeService {
 		writeError(w, http.StatusForbidden, "Only admins can create service tokens.")
@@ -245,7 +251,7 @@ func (h *RegistryHandler) SearchRegistryTokens(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
 		return
 	}
-	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+	isAdmin := h.isAdminFor(r.Context(), userDetails, project, user.Email)
 
 	req := registry.TokenSearchPayload{SnProjectID: projectID, SnAccountID: project.Account.ID, IsAdmin: isAdmin}
 	if !isAdmin {
@@ -302,7 +308,7 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 	if refuseReadOnlyOwnerUnlessContact(w, r, h.entity, info.SnProjectID, user.Email) {
 		return false
 	}
-	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+	isAdmin := h.isAdminFor(r.Context(), userDetails, project, user.Email)
 
 	if !isAdmin && (info.TokenType == registry.TokenTypeService || info.CreatedFor != user.Email) {
 		writeError(w, http.StatusForbidden, "You don't have the necessary permissions to "+failureNoun+" this registry token.")

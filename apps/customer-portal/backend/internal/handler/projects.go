@@ -68,6 +68,7 @@ type entityProjectClient interface {
 	SearchProjects(ctx context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error)
 	GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error)
 	ListProjectContacts(ctx context.Context, projectID string) ([]entity.ProjectContact, error)
+	GetMe(ctx context.Context) (entity.GetUserMeResponse, error)
 	UpdateProject(ctx context.Context, id string, req entity.UpdateProjectRequest) (entity.UpdateProjectResponse, error)
 }
 
@@ -141,8 +142,8 @@ func (h *ProjectHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 
 // PatchProject handles PATCH /projects/{id}: the AI chat assistant (Novera)
 // settings for a project. The caller must be a global customer_admin
-// (projects:update) or the project's own Admin contact; on an Internal App
-// Support project only the project's own Admin counts.
+// (projects:update) or, if INTERNAL-type, the project's own Admin contact; on an
+// Internal App Support project only the project's own Admin counts.
 //
 // EXACTLY ONE FIELD PER REQUEST. entity-service rejects anything else, and the
 // Ballerina backend this replaces checked the same thing before calling it
@@ -202,9 +203,10 @@ func (h *ProjectHandler) PatchProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Who may change these settings: a global customer_admin (the route records
-	// it as the granted projects:update action), or the project's own Admin
-	// contact on any project type. On an Internal App Support project the
-	// global role does not count, only the project's own Admin.
+	// it as the granted projects:update action), or, for an INTERNAL-type user,
+	// the project's own Admin contact. On an Internal App Support project the
+	// global role does not count, only the project's own Admin. An external user
+	// without the global role is refused, as before.
 	_, roleHeld := middleware.GrantedActionFromContext(r.Context())
 	project, err := h.entity.GetProject(r.Context(), id)
 	if err != nil {
@@ -213,6 +215,19 @@ func (h *ProjectHandler) PatchProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !roleHeld || isInternalAppSupportType(project.SubscriptionType) {
+		if !isInternalAppSupportType(project.SubscriptionType) {
+			me, err := h.entity.GetMe(r.Context())
+			if err != nil {
+				slog.ErrorContext(r.Context(), "entity GetMe failed", "userID", user.UserID, "err", summarizeErr(err))
+				mapUpstreamError(w, err, "Failed to retrieve user data.")
+				return
+			}
+			if me.UserType != entity.UserTypeInternal {
+				slog.WarnContext(r.Context(), "project settings update refused: caller lacks projects:update", "userID", user.UserID, "projectID", id)
+				writeError(w, http.StatusForbidden, ErrMsgForbidden)
+				return
+			}
+		}
 		contacts, err := h.entity.ListProjectContacts(r.Context(), id)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "entity ListProjectContacts failed", "userID", user.UserID, "projectID", id, "err", summarizeErr(err))

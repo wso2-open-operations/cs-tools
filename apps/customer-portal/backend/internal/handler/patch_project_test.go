@@ -39,6 +39,11 @@ type fakeEntityProjectClient struct {
 	// project and contacts feed the Internal App Support admin check.
 	project  entity.ProjectDetailsView
 	contacts []entity.ProjectContact
+	userType string
+}
+
+func (f *fakeEntityProjectClient) GetMe(context.Context) (entity.GetUserMeResponse, error) {
+	return entity.GetUserMeResponse{UserType: f.userType}, nil
 }
 
 func (f *fakeEntityProjectClient) GetProject(_ context.Context, id string) (entity.ProjectDetailsView, error) {
@@ -217,33 +222,38 @@ func withRoleGrant(r *http.Request) *http.Request {
 }
 
 // TestPatchProject_WhoMayUpdate: a global customer_admin may update a project
-// that is not Internal App Support; the project's own Admin contact may update
-// any project type, with or without the global role; on an Internal App Support
-// project the global role alone is refused.
+// that is not Internal App Support; an INTERNAL-type user who is the project's
+// own Admin contact may too, with or without the global role; an external user
+// is never promoted by a contact row; on an Internal App Support project the
+// global role alone is refused.
 func TestPatchProject_WhoMayUpdate(t *testing.T) {
 	admin := []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"ADMIN"}}}
 	member := []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"USER"}}}
+	in, ext := entity.UserTypeInternal, "EXTERNAL"
 	cases := []struct {
 		name     string
 		subType  string
+		userType string
 		role     bool
 		contacts []entity.ProjectContact
 		want     int
 		wantCall bool
 	}{
-		{"internal, project admin with global role", "internal_app_support", true, admin, http.StatusOK, true},
-		{"internal, project admin without global role", "internal_app_support", false, admin, http.StatusOK, true},
-		{"internal, global role only", "internal_app_support", true, member, http.StatusForbidden, false},
-		{"other type, global role only", "regular_support", true, member, http.StatusOK, true},
-		{"other type, project admin without global role", "regular_support", false, admin, http.StatusOK, true},
-		{"other type, project member without any admin", "regular_support", false, member, http.StatusForbidden, false},
-		{"other type, not a member at all", "regular_support", false, nil, http.StatusForbidden, false},
+		{"internal app, project admin with global role", "internal_app_support", in, true, admin, http.StatusOK, true},
+		{"internal app, project admin without global role", "internal_app_support", in, false, admin, http.StatusOK, true},
+		{"internal app, global role only", "internal_app_support", in, true, member, http.StatusForbidden, false},
+		{"other type, global role only", "regular_support", ext, true, member, http.StatusOK, true},
+		{"other type, internal project admin without global role", "regular_support", in, false, admin, http.StatusOK, true},
+		{"other type, internal plain member", "regular_support", in, false, member, http.StatusForbidden, false},
+		{"other type, internal non-member", "regular_support", in, false, nil, http.StatusForbidden, false},
+		{"other type, external project admin without global role", "regular_support", ext, false, admin, http.StatusForbidden, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeEntityProjectClient{
 				project:  entity.ProjectDetailsView{SubscriptionType: tc.subType},
 				contacts: tc.contacts,
+				userType: tc.userType,
 			}
 			req := authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasAgent":true}`)
 			if tc.role {

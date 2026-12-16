@@ -34,30 +34,34 @@ func (f *fakeRegistryEntity) ListProjectContacts(context.Context, string) ([]ent
 	return f.contacts, f.err
 }
 
-// TestRegistryIsAdminFor: the project's own Admin is a registry admin on every
-// project type; a global customer_admin is one everywhere except an Internal
-// App Support project.
+// TestRegistryIsAdminFor: the account-wide admin roles count everywhere except
+// an Internal App Support project; the project's own Admin contact counts there,
+// and on other project types only for an INTERNAL-type user.
 func TestRegistryIsAdminFor(t *testing.T) {
 	admin := []entity.ProjectContact{{Email: "me@example.com", Roles: []string{"ADMIN"}}}
 	member := []entity.ProjectContact{{Email: "me@example.com", Roles: []string{"USER"}}}
+	in, ext := entity.UserTypeInternal, "EXTERNAL"
 	cases := []struct {
 		name     string
 		subType  string
+		userType string
 		roles    []string
 		contacts []entity.ProjectContact
 		want     bool
 	}{
-		{"internal, global admin only", "internal_app_support", []string{"customer_admin"}, member, false},
-		{"internal, project admin", "internal_app_support", []string{"customer_user"}, admin, true},
-		{"internal, wso2 admin role", "internal_app_support", []string{"wso2_admin"}, member, true},
-		{"other type, global admin", "regular_support", []string{"customer_admin"}, member, true},
-		{"other type, project admin only", "regular_support", []string{"customer_user"}, admin, true},
-		{"other type, plain member", "regular_support", []string{"customer_user"}, member, false},
+		{"internal app, global admin only", "internal_app_support", in, []string{"customer_admin"}, member, false},
+		{"internal app, project admin", "internal_app_support", in, []string{"customer_user"}, admin, true},
+		{"internal app, wso2 admin role", "internal_app_support", in, []string{"wso2_admin"}, member, true},
+		{"other type, global admin", "regular_support", ext, []string{"customer_admin"}, member, true},
+		{"other type, internal project admin", "regular_support", in, []string{"customer_user"}, admin, true},
+		{"other type, internal plain member", "regular_support", in, []string{"customer_user"}, member, false},
+		{"other type, external project admin only", "regular_support", ext, []string{"customer_user"}, admin, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := NewRegistryHandler(&fakeRegistryEntity{contacts: tc.contacts}, nil, "wso2_admin")
-			got := h.isAdminFor(context.Background(), tc.roles, entity.ProjectDetailsView{ID: "p1", SubscriptionType: tc.subType}, "me@example.com")
+			me := entity.GetUserMeResponse{Roles: tc.roles, UserType: tc.userType}
+			got := h.isAdminFor(context.Background(), me, entity.ProjectDetailsView{ID: "p1", SubscriptionType: tc.subType}, "me@example.com")
 			if got != tc.want {
 				t.Fatalf("isAdminFor = %v; want %v", got, tc.want)
 			}
@@ -70,10 +74,10 @@ func TestRegistryIsAdminFor(t *testing.T) {
 func TestRegistryIsAdminFor_ContactReadFailureIsNotAdmin(t *testing.T) {
 	h := NewRegistryHandler(&fakeRegistryEntity{err: errors.New("boom")}, nil, "wso2_admin")
 	project := entity.ProjectDetailsView{ID: "p1", SubscriptionType: "internal_app_support"}
-	if h.isAdminFor(context.Background(), []string{"customer_admin"}, project, "me@example.com") {
+	if h.isAdminFor(context.Background(), entity.GetUserMeResponse{Roles: []string{"customer_admin"}}, project, "me@example.com") {
 		t.Fatal("contact read failure must not grant admin")
 	}
-	if !h.isAdminFor(context.Background(), []string{"wso2_admin"}, project, "me@example.com") {
+	if !h.isAdminFor(context.Background(), entity.GetUserMeResponse{Roles: []string{"wso2_admin"}}, project, "me@example.com") {
 		t.Fatal("the configured WSO2 admin role must still count")
 	}
 }
