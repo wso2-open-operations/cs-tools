@@ -205,6 +205,12 @@ func (d *Dispatcher) reserveReactivation(ctx context.Context, ledger Reactivatio
 // addresses in one of the internal domains, each once. A dropped one is
 // counted in a WARN, never logged by address.
 func (d *Dispatcher) reactivationRecipients(ctx context.Context, recipients []string, logAttrs []any) []string {
+	return d.internalRecipients(ctx, "project.reactivated", recipients, logAttrs)
+}
+
+// internalRecipients is reactivationRecipients for any event type: the
+// well-formed addresses in an internal domain, each once.
+func (d *Dispatcher) internalRecipients(ctx context.Context, eventType string, recipients []string, logAttrs []any) []string {
 	domains := internalDomainSuffixes(d.acpInternalDomains)
 	var out []string
 	invalid, external := 0, 0
@@ -222,7 +228,7 @@ func (d *Dispatcher) reactivationRecipients(ctx context.Context, recipients []st
 		}
 	}
 	if invalid > 0 || external > 0 {
-		slog.WarnContext(ctx, "dispatch: project.reactivated recipients dropped",
+		slog.WarnContext(ctx, "dispatch: "+eventType+" recipients dropped",
 			append(logAttrs, "invalid", invalid, "notInternal", external, "kept", len(out))...)
 	}
 	return out

@@ -75,6 +75,12 @@ var projectContactRegisteredTemplate string
 //go:embed templates/project_reactivated.html
 var projectReactivatedTemplateRaw string
 
+//go:embed templates/approval_requested.html
+var approvalRequestedTemplateRaw string
+
+//go:embed templates/approval_decided.html
+var approvalDecidedTemplateRaw string
+
 // wso2LogoURL is WSO2's own official logo asset, served from wso2.cachefly.net
 // (WSO2's public CDN for site assets — not third-party hosting). An earlier
 // version embedded the logo as an inline base64 data: URI instead, avoiding
@@ -121,6 +127,9 @@ var (
 	projectContactAddedInternalTemplate   = bakeLogo(projectContactAddedInternalTemplateRaw)
 
 	projectReactivatedTemplate = bakeLogo(projectReactivatedTemplateRaw)
+
+	approvalRequestedTemplate = bakeLogo(approvalRequestedTemplateRaw)
+	approvalDecidedTemplate   = bakeLogo(approvalDecidedTemplateRaw)
 )
 
 // logoTemplates lists every template that carries a logo URL.
@@ -133,7 +142,7 @@ func logoTemplates() []*string {
 		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&projectReactivatedTemplate, &slaBreachTeamTemplate, &slaBreachAssigneeTemplate,
 		&caseEscalatedTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
-		&casePagingTemplate,
+		&casePagingTemplate, &approvalRequestedTemplate, &approvalDecidedTemplate,
 	}
 }
 
@@ -340,6 +349,7 @@ func companyNameTemplates() []*string {
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
 		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&casePagingTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
+		&approvalRequestedTemplate, &approvalDecidedTemplate,
 	}
 }
 
