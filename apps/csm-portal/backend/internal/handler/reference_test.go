@@ -468,3 +468,25 @@ func TestReferenceHandler_SearchTeams_AccountBasedTeamNotInRegistry(t *testing.T
 		t.Errorf("other row = %+v, want no family or group id", got[2])
 	}
 }
+
+func TestReferenceHandler_SearchTeams_UnusedAccountTeamTypeIsLeftOut(t *testing.T) {
+	fake := &fakeTeamSearchClient{resp: []byte(`{"teams":[` +
+		`{"id":"11111111-1111-1111-1111-111111111111","name":"apollo","type":"sre-abt","hasAccounts":true},` +
+		`{"id":"22222222-2222-2222-2222-222222222222","name":"SaaS Night cover","type":"sre-abt","hasAccounts":false},` +
+		`{"id":"33333333-3333-3333-3333-333333333333","name":"iaas","type":"sre-iaas","hasAccounts":false},` +
+		`{"id":"44444444-4444-4444-4444-444444444444","name":"older entity","type":"cre-abt"}],"total":4}`)}
+	h := NewReferenceHandler(testDirectory(t)).WithEntityClient(fake)
+	w := httptest.NewRecorder()
+	h.SearchTeams(w, withUser(httptest.NewRequest(http.MethodPost, "/teams/search", strings.NewReader(`{}`))))
+
+	assertStatus(t, w, http.StatusOK)
+	var names []string
+	for _, tm := range decodeJSON[directory.SearchTeamsResponse](t, w).Teams {
+		names = append(names, tm.Name)
+	}
+	// A lower-case name is capitalised; an account-based type nobody uses is dropped;
+	// another type is kept whatever its flag; a response with no flag is not filtered.
+	if want := []string{"Apollo", "iaas", "Older entity"}; !slices.Equal(names, want) {
+		t.Errorf("names = %v, want %v", names, want)
+	}
+}

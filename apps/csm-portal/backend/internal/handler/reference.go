@@ -24,6 +24,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/directory"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
@@ -107,6 +109,11 @@ func (h *ReferenceHandler) SearchTeams(w http.ResponseWriter, r *http.Request) {
 			teams = append(teams, known)
 			continue
 		}
+		// An account-based type with no account on it is a rota-only team: no
+		// account filter can use it, so it is left out of the pickers.
+		if accountTeamType(t.Type) && t.HasAccounts != nil && !*t.HasAccounts {
+			continue
+		}
 		teams = append(teams, teamResultFromRow(t))
 	}
 	writeJSONValue(w, http.StatusOK, directory.SearchTeamsResponse{
@@ -124,6 +131,8 @@ type upstreamTeam struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// HasAccounts is nil from an entity service that does not send it yet.
+	HasAccounts *bool `json:"hasAccounts"`
 }
 
 // teamResultFromRow lists a `team` row the registry has no display name for.
@@ -133,6 +142,9 @@ type upstreamTeam struct {
 // registry vanished from the Cases CRE/SRE Team dropdowns.
 func teamResultFromRow(t upstreamTeam) directory.TeamResult {
 	r := directory.TeamResult{ID: t.ID, Name: t.Name}
+	if accountTeamType(t.Type) {
+		r.Name = displayTeamName(t.Name)
+	}
 	groupID := strings.ToLower(t.ID)
 	switch strings.ToLower(strings.TrimSpace(t.Type)) {
 	case string(directory.FamilyCREAbt):
@@ -212,4 +224,23 @@ func (h *ReferenceHandler) decodeSearch(w http.ResponseWriter, r *http.Request) 
 		return directory.SearchRequest{}, false
 	}
 	return req, true
+}
+
+// accountTeamType reports whether a `team` row type is an account-based CRE or SRE team.
+func accountTeamType(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case string(directory.FamilyCREAbt), string(directory.FamilySREAbt):
+		return true
+	}
+	return false
+}
+
+// displayTeamName capitalises a team name stored all lower case ("apollo"), as
+// the registry spells its display names; any other spelling is kept.
+func displayTeamName(name string) string {
+	if name == "" || name != strings.ToLower(name) {
+		return name
+	}
+	r, size := utf8.DecodeRuneInString(name)
+	return string(unicode.ToUpper(r)) + name[size:]
 }
