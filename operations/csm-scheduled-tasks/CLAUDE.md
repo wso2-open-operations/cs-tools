@@ -1083,8 +1083,8 @@ registration, by company id, user id and product (the entry product),
 posted to entity-service's `POST /plg/registrations/ingest`. entity-service maps the product name to a
 portal product. The subscription events a signup also emits (one per product) are not read by default, so
 each organisation gets one registration; add `cloud-core.billing.select-subscription-plan` to
-`PLG_MOESIF_SYNC_EVENTS` to read them. The six Overview charts (trend, entry product, UTM, email,
-qualification, qualified by UTM) count each organisation once, by its earliest registration. The API's
+`PLG_MOESIF_SYNC_EVENTS` to read them. The Overview's charts (trend, entry product, UTM campaign, email,
+qualification, qualified by UTM campaign) count each organisation once, by its earliest registration; the seventh, Organisations by Activated Product, counts the activation time below. The API's
 summary total, registrations by product, lifecycle stage and subscription mix count registrations
 (pairings), so they also include pairings earlier syncs stored from subscription events until those are cleared. **Off unless `PLG_MOESIF_SYNC_ENABLED=true`**; `MOESIF_API_KEY` is then required.
 
@@ -1103,22 +1103,20 @@ summary total, registrations by product, lifecycle stage and subscription mix co
 - **Activations (`plg_product_activation`; optional, `PLG_MOESIF_SYNC_ACTIVATION_ENABLED=true`, off by default, needs the sync enabled).** Its own
   task, **weekly by default** (`0 3 * * 1`, `plgsignups.DefaultActivationSchedule`; override with `SUB_CRON_SCHEDULES`; `--run-now=plg_product_activation`
   runs it on demand), not part of the 15-minute sync: it reads the whole trial every run, so it needs no more often. It adds a product to an
-  organisation the first time its console is opened. It does **not** read every console event: one Moesif aggregation
+  organisation the first time its console is opened, and records when (entity-service's `plg_org_platform.activated_on`, which the Overview's activations chart counts). It does **not** read every console event: one Moesif aggregation
   (`moesif.Client.FirstSeen`: the events of `PLG_MOESIF_SYNC_ACTIVATION_EVENTS`, grouped by `metadata.platform` and `company_id`, with the
   minimum `request.time`) returns one row, the earliest event, per organisation and product. The default events are the Agent Manager and
-  Integration Platform `*.console.session.start` and the Identity Platform `*.organization.overview-view` under both its `iam-platform` and
-  `identity-platform` prefixes. The product comes from the event's **`metadata.platform`** display name, mapped by
-  `PLG_MOESIF_SYNC_PLATFORM_PRODUCTS` (case-insensitive; the defaults cover all four, API Platform included, so only its event name is
-  missing until it publishes one: add it to the events list). Each row is sent with `existingOrganizationOnly`, with **no user and no
+  Integration Platform `*.console.session.start`, the Identity Platform `*.organization.overview-view` under both its `iam-platform` and
+  `identity-platform` prefixes, and the API Platform's `apip.admin.landing-page-open` (its admin console's landing page). The product comes from the event's **`metadata.platform`** display name, mapped by
+  `PLG_MOESIF_SYNC_PLATFORM_PRODUCTS` (case-insensitive; the defaults cover all four, API Platform included). Setting `PLG_MOESIF_SYNC_ACTIVATION_EVENTS` replaces the default list, so a deployment that sets it must add `apip.admin.landing-page-open` itself. Each row is sent with `existingOrganizationOnly`, with **no user and no
   metadata** (whoever opened a console is not necessarily the owner), and an activation never creates an organisation: entity-service
-  answers `skipped` for an unknown company. **A product already marked** (the pairing exists) is answered `unchanged` and nothing is
-  written, so an activation is done once; a new product adds a pairing in Registration (shown in New Registrations), up to a week after the
+  answers `skipped` for an unknown company. **A product that already has its pairing** (its entry product, or one an earlier activation added) is not added again: entity-service only records `activated_on` on it (status `updated`), and only ever earlier, so a repeat or an older event changes nothing (`unchanged`) and an activation is done once; a new product adds a pairing in Registration (shown in New Registrations), up to a week after the
   console was opened, with the first event's time as its registration time. **The trial bounds it:** registering gives access to every product
   for `PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS` (30), then access is read-only and nothing can be activated. So the read looks back that many days,
   and each activation carries `activationTrialDays`; entity-service answers `expired` for an event later than the organisation's registration
   plus that, so a read-only visit after the trial never activates anything. There is no cursor, so startup refuses a trial shorter than the
   schedule's longest gap plus `DRIVER_INTERVAL` (a missed run would lose activations; a week is far inside 30 days, so one missed run is covered).
-  The "done" line counts `added`, `alreadyMarked`, `skippedNotRegistered` and `afterTheTrial`; an unmapped platform is warned about by name. A
+  **Backfill.** The read looks back over the trial, so activations from before the task ran are missed unless one run reads further: set `PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM=YYYY-MM-DD` (the oldest PLG registration; the earliest event Moesif still keeps bounds it) and run `--run-now=plg_product_activation`, then unset it (a malformed date refuses to start; startup warns while it is set). The read still returns each organisation's earliest event, and entity-service still ignores one later than that organisation's own trial, so an organisation that activated in its trial is dated correctly however long ago; nothing is lost by repeating it. Raise `PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS` for it: a product over the cap fails the run after sending what it read. The "done" line counts `activated` (a product added or its time recorded), `alreadyMarked`, `skippedNotRegistered` and `afterTheTrial`; an unmapped platform is warned about by name. A
   product with more organisations in the window than `PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS` (5000), or more than 100 distinct platform names in it, fails the run after sending what it read (Moesif reports the cut-off groups, so a configured product is never silently skipped). A pairing an activation adds is validated like any other (the entity-service queue also reaches recently stored rows).
 - **Visit and UTM metadata.** Each registration also carries the event's `utm_source` / `utm_medium` /
   `utm_campaign` (the landing URL of the visit that led to the signup), `initial_utm_*` (the first visit,

@@ -1540,6 +1540,16 @@ func main() {
 					os.Exit(1)
 				}
 			}
+			var backfillFrom time.Time
+			if raw := strings.TrimSpace(os.Getenv("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM")); raw != "" {
+				var perr error
+				if backfillFrom, perr = time.Parse("2006-01-02", raw); perr != nil {
+					slog.Error("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM must be a date, YYYY-MM-DD", "err", perr)
+					os.Exit(1)
+				}
+				slog.Warn("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM is set: activation runs read back to that date; unset it once the backfill has run",
+					"from", raw)
+			}
 			trialDays := envInt("PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS", 0)
 			if trialDays <= 0 {
 				trialDays = plgsignups.DefaultActivationTrialDays
@@ -1564,6 +1574,7 @@ func main() {
 					Events:           events,
 					PlatformProducts: platformProducts,
 					TrialDays:        trialDays,
+					BackfillFrom:     backfillFrom,
 					MaxOrganisations: envInt("PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS", 0),
 					BatchSize:        plgCfg.SyncBatchSize,
 				}, time.Now),
