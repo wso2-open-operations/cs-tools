@@ -1182,13 +1182,13 @@ type AnalyticsRange struct {
 // Dashboard drill-down dimensions: one per clickable overview chart. The
 // values are the wire names of the request's Dimension.
 const (
-	DrilldownRegion         = "region"
-	DrilldownEntryProduct   = "entryProduct"
-	DrilldownUTMSource      = "utmSource"
-	DrilldownEmailClass     = "emailClassification"
-	DrilldownQualification  = "qualification"
-	DrilldownQualifiedByUTM = "qualifiedByUtm"
-	DrilldownTrend          = "registrationTrend"
+	DrilldownRegion              = "region"
+	DrilldownEntryProduct        = "entryProduct"
+	DrilldownUTMCampaign         = "utmCampaign"
+	DrilldownEmailClass          = "emailClassification"
+	DrilldownQualification       = "qualification"
+	DrilldownQualifiedByCampaign = "qualifiedByCampaign"
+	DrilldownTrend               = "registrationTrend"
 )
 
 // DashboardDrilldownRequest is the body of POST /plg/analytics/dashboard/registrations:
@@ -1197,9 +1197,9 @@ const (
 // total equals the number on the chart.
 //
 // Label is the segment's raw label as the dashboard returned it (a lower-cased
-// region or UTM source, NOT_RECORDED, OTHER, a product name, an email class,
+// region or UTM campaign, NOT_RECORDED, OTHER, a product name, an email class,
 // an outcome, or for the trend a YYYY-MM-DD day). Outcome narrows
-// qualifiedByUtm to one outcome. Series narrows the trend to one region line
+// qualifiedByCampaign to one outcome. Series narrows the trend to one region line
 // and is empty for the total line.
 type DashboardDrilldownRequest struct {
 	Dimension  string     `json:"dimension"`
@@ -1224,7 +1224,7 @@ type DrilldownRegistration struct {
 	LifecycleStage      LifecycleStage `json:"lifecycleStage"`
 	StageName           string         `json:"stageName"`
 	Region              *string        `json:"region"`
-	UTMSource           *string        `json:"utmSource"`
+	UTMCampaign         *string        `json:"utmCampaign"`
 	EmailClassification *string        `json:"emailClassification"`
 	EligibilityOutcome  *string        `json:"eligibilityOutcome"`
 }
@@ -1292,8 +1292,8 @@ type DashboardAnalytics struct {
 	RegistrationsOverTime         TimeSeries       `json:"registrationsOverTime"`
 	// RegistrationsByEntryProduct counts each organisation once, under its earliest registration's product.
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
-	// UTMSources counts entry registrations by utm_source; NOT_RECORDED when none.
-	UTMSources []CountByLabel `json:"utmSources"`
+	// UTMCampaigns counts entry registrations by utm_campaign; NOT_RECORDED when none.
+	UTMCampaigns []CountByLabel `json:"utmCampaigns"`
 	// RegistrationsByRegion counts entry registrations by signup region, lower-cased; one with
 	// no region is left out; regions past the 10th are added together as OTHER.
 	RegistrationsByRegion []CountByLabel `json:"registrationsByRegion"`
@@ -1301,13 +1301,13 @@ type DashboardAnalytics struct {
 	EmailClassification []CountByLabel `json:"emailClassification"`
 	// QualificationOverview counts entry registrations by eligibility outcome; NOT_ASSESSED until set.
 	QualificationOverview []CountByLabel `json:"qualificationOverview"`
-	// QualifiedByUTM breaks the outcomes down by utm_source, entry registrations only, busiest
-	// first; sources past the 10th are added together as OTHER.
-	QualifiedByUTM []UTMQualification `json:"qualifiedByUtm"`
+	// QualifiedByCampaign breaks the outcomes down by utm_campaign, entry registrations only, busiest
+	// first; campaigns past the 10th are added together as OTHER.
+	QualifiedByCampaign []CampaignQualification `json:"qualifiedByCampaign"`
 }
 
-// UTMQualification is one utm_source's registrations by eligibility outcome.
-type UTMQualification struct {
+// CampaignQualification is one utm_campaign's registrations by eligibility outcome.
+type CampaignQualification struct {
 	Label       string `json:"label"`
 	Eligible    int    `json:"eligible"`
 	Monitor     int    `json:"monitor"`

@@ -170,10 +170,10 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 		return nil, err
 	}
 
-	// utm_source is free text a visitor sets in the landing URL, so the number of
+	// utm_campaign is free text a visitor sets in the landing URL, so the number of
 	// distinct values is unbounded: the busiest are kept and the rest folded into OTHER.
-	if out.UTMSources, err = r.countBy(ctx, `
-		SELECT COALESCE(LOWER(m.utm_source), 'NOT_RECORDED'), COUNT(*)::INT
+	if out.UTMCampaigns, err = r.countBy(ctx, `
+		SELECT COALESCE(LOWER(m.utm_campaign), 'NOT_RECORDED'), COUNT(*)::INT
 		FROM   plg_org_platform op
 		LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
 		WHERE  op.registered_on BETWEEN $1 AND $2
@@ -181,7 +181,7 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 		GROUP  BY 1 ORDER BY 2 DESC, 1`, from, to); err != nil {
 		return nil, err
 	}
-	out.UTMSources = foldRemainder(out.UTMSources, maxUTMSources, realOtherLabel)
+	out.UTMCampaigns = foldRemainder(out.UTMCampaigns, maxUTMCampaigns, realOtherLabel)
 
 	// region is free text from the feed too, so it is capped the same way; a
 	// registration with no region is left out.
@@ -217,7 +217,7 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 		return nil, err
 	}
 
-	if out.QualifiedByUTM, err = r.qualifiedByUTM(ctx, from, to); err != nil {
+	if out.QualifiedByCampaign, err = r.qualifiedByCampaign(ctx, from, to); err != nil {
 		return nil, err
 	}
 
@@ -245,10 +245,10 @@ const registrationTaskValue = `LEFT JOIN LATERAL (
 		    ` + registrationRunOrder + `
 		    LIMIT  1) x ON TRUE`
 
-// maxUTMSources bounds the UTM charts: both keep the busiest sources and fold the
-// rest into OTHER, so they stay readable and add up to the same cohort. Sources are
-// compared lower-cased ("Google" and "google" are one).
-const maxUTMSources = 10
+// maxUTMCampaigns bounds the UTM charts: both keep the busiest campaigns and fold the
+// rest into OTHER, so they stay readable and add up to the same cohort. Campaigns are
+// compared lower-cased ("Spring" and "spring" are one).
+const maxUTMCampaigns = 10
 
 // maxRegions bounds the registrations-by-region chart the same way.
 const maxRegions = 10
@@ -258,11 +258,11 @@ const maxTrendRegions = 5
 
 // otherLabel is the label of the folded remainder of a capped breakdown. A real
 // value that a visitor named the same is kept apart under its breakdown's own
-// label (realOtherLabel for a UTM source, realOtherRegionLabel for a region), so
+// label (realOtherLabel for a UTM campaign, realOtherRegionLabel for a region), so
 // the two never share a label.
 const (
 	otherLabel           = "OTHER"
-	realOtherLabel       = "OTHER (utm_source)"
+	realOtherLabel       = "OTHER (utm_campaign)"
 	realOtherRegionLabel = "OTHER (region)"
 )
 
@@ -290,18 +290,18 @@ func foldRemainder(rows []domain.CountByLabel, n int, realOther string) []domain
 
 // foldQualificationRemainder is foldRemainder for the outcomes per source: the
 // rows after the first n are added together, outcome by outcome, as OTHER.
-func foldQualificationRemainder(rows []domain.UTMQualification, n int) []domain.UTMQualification {
+func foldQualificationRemainder(rows []domain.CampaignQualification, n int) []domain.CampaignQualification {
 	if len(rows) <= n {
 		return rows
 	}
-	kept := make([]domain.UTMQualification, n, n+1)
+	kept := make([]domain.CampaignQualification, n, n+1)
 	copy(kept, rows[:n])
 	for i := range kept {
 		if strings.EqualFold(kept[i].Label, otherLabel) {
 			kept[i].Label = realOtherLabel
 		}
 	}
-	rest := domain.UTMQualification{Label: otherLabel}
+	rest := domain.CampaignQualification{Label: otherLabel}
 	for _, r := range rows[n:] {
 		rest.Eligible += r.Eligible
 		rest.Monitor += r.Monitor
@@ -312,11 +312,11 @@ func foldQualificationRemainder(rows []domain.UTMQualification, n int) []domain.
 	return append(kept, rest)
 }
 
-// qualifiedByUTM counts eligibility outcomes per utm_source, over each
+// qualifiedByCampaign counts eligibility outcomes per utm_campaign, over each
 // organisation's entry registration only (its earliest, as in the entry-product chart).
-func (r *analyticsRepository) qualifiedByUTM(ctx context.Context, from, to time.Time) ([]domain.UTMQualification, error) {
+func (r *analyticsRepository) qualifiedByCampaign(ctx context.Context, from, to time.Time) ([]domain.CampaignQualification, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT COALESCE(LOWER(m.utm_source), 'NOT_RECORDED'),
+		SELECT COALESCE(LOWER(m.utm_campaign), 'NOT_RECORDED'),
 		       COUNT(*) FILTER (WHERE x.value_text = 'ELIGIBLE')::INT,
 		       COUNT(*) FILTER (WHERE x.value_text = 'MONITOR')::INT,
 		       COUNT(*) FILTER (WHERE x.value_text = 'EXCLUDED')::INT,
@@ -330,22 +330,22 @@ func (r *analyticsRepository) qualifiedByUTM(ctx context.Context, from, to time.
 		  `+entryRegistrationOnly+`
 		GROUP  BY 1 ORDER BY 6 DESC, 1`, from, to, domain.TaskCodeEligibilityOutcome)
 	if err != nil {
-		return nil, fmt.Errorf("analytics qualified by utm: %w", err)
+		return nil, fmt.Errorf("analytics qualified by campaign: %w", err)
 	}
 	defer rows.Close()
 
-	out := []domain.UTMQualification{}
+	out := []domain.CampaignQualification{}
 	for rows.Next() {
-		var q domain.UTMQualification
+		var q domain.CampaignQualification
 		if err := rows.Scan(&q.Label, &q.Eligible, &q.Monitor, &q.Excluded, &q.NotAssessed, &q.Total); err != nil {
-			return nil, fmt.Errorf("scan qualified by utm: %w", err)
+			return nil, fmt.Errorf("scan qualified by campaign: %w", err)
 		}
 		out = append(out, q)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return foldQualificationRemainder(out, maxUTMSources), nil
+	return foldQualificationRemainder(out, maxUTMCampaigns), nil
 }
 
 func (r *analyticsRepository) countBy(ctx context.Context, q string, from, to time.Time, extra ...any) ([]domain.CountByLabel, error) {

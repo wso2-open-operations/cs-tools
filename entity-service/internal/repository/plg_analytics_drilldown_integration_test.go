@@ -26,7 +26,7 @@ import (
 )
 
 // Every segment a chart draws must open as many registrations as the chart
-// counted, including the folded OTHER bars. More distinct UTM sources and
+// counted, including the folded OTHER bars. More distinct UTM campaigns and
 // regions than the charts keep force the fold.
 func TestDrilldownRowsEqualTheChartCountForEverySegment(t *testing.T) {
 	pool := requireDB(t)
@@ -36,9 +36,9 @@ func TestDrilldownRowsEqualTheChartCountForEverySegment(t *testing.T) {
 	const owner = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b"
 
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
-	for i := 0; i < maxUTMSources+3; i++ {
+	for i := 0; i < maxUTMCampaigns+3; i++ {
 		n := strconv.Itoa(i)
-		meta := &domain.RegistrationMetadata{UTMSource: "dd-utm-" + n + "-" + suffix, Region: "dd-region-" + n + "-" + suffix}
+		meta := &domain.RegistrationMetadata{UTMCampaign: "dd-utm-" + n + "-" + suffix, Region: "dd-region-" + n + "-" + suffix}
 		if _, err := ingest.Register(ctx, domain.Registration{CompanyID: "dd-company-" + n + "-" + suffix, UserID: owner, InitiatingProduct: "identity-platform", Metadata: meta}, nil); err != nil {
 			t.Fatalf("register %d: %v", i, err)
 		}
@@ -74,7 +74,7 @@ func TestDrilldownRowsEqualTheChartCountForEverySegment(t *testing.T) {
 	}
 	check(domain.DrilldownRegion, dash.RegistrationsByRegion)
 	check(domain.DrilldownEntryProduct, dash.RegistrationsByEntryProduct)
-	check(domain.DrilldownUTMSource, dash.UTMSources)
+	check(domain.DrilldownUTMCampaign, dash.UTMCampaigns)
 	check(domain.DrilldownEmailClass, dash.EmailClassification)
 	check(domain.DrilldownQualification, dash.QualificationOverview)
 
@@ -86,16 +86,16 @@ func TestDrilldownRowsEqualTheChartCountForEverySegment(t *testing.T) {
 		}
 		return false
 	}
-	if !hasOther(dash.UTMSources) || !hasOther(dash.RegistrationsByRegion) {
-		t.Fatalf("the fixture did not force the OTHER fold (utm %v, region %v)", dash.UTMSources, dash.RegistrationsByRegion)
+	if !hasOther(dash.UTMCampaigns) || !hasOther(dash.RegistrationsByRegion) {
+		t.Fatalf("the fixture did not force the OTHER fold (utm %v, region %v)", dash.UTMCampaigns, dash.RegistrationsByRegion)
 	}
 
-	for _, q := range dash.QualifiedByUTM {
+	for _, q := range dash.QualifiedByCampaign {
 		for outcome, want := range map[string]int{
 			"ELIGIBLE": q.Eligible, "MONITOR": q.Monitor, "EXCLUDED": q.Excluded, "NOT_ASSESSED": q.NotAssessed,
 		} {
-			if got := count(domain.DrilldownQualifiedByUTM, q.Label, outcome); got != want {
-				t.Errorf("qualifiedByUtm %q %s: table has %d, chart says %d", q.Label, outcome, got, want)
+			if got := count(domain.DrilldownQualifiedByCampaign, q.Label, outcome); got != want {
+				t.Errorf("qualifiedByCampaign %q %s: table has %d, chart says %d", q.Label, outcome, got, want)
 			}
 		}
 	}
@@ -121,9 +121,9 @@ func TestDrilldownRowsEqualTheChartCountForEverySegment(t *testing.T) {
 	}
 
 	// A page past the end has no rows to carry the total, but still reports it.
-	for _, r := range dash.UTMSources {
+	for _, r := range dash.UTMCampaigns {
 		rows, total, err := analytics.DashboardDrilldown(ctx, domain.DashboardDrilldownRequest{
-			Dimension: domain.DrilldownUTMSource, Label: r.Label, Pagination: domain.Pagination{Limit: 25, Offset: 1000},
+			Dimension: domain.DrilldownUTMCampaign, Label: r.Label, Pagination: domain.Pagination{Limit: 25, Offset: 1000},
 		}, rng)
 		if err != nil {
 			t.Fatalf("past-end page %q: %v", r.Label, err)

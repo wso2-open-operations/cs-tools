@@ -66,9 +66,9 @@ func (s *analyticsService) WorkQueue(ctx context.Context, req domain.SearchWorkQ
 
 // drilldownDimensions are the chart segments a drill-down can open.
 var drilldownDimensions = map[string]bool{
-	domain.DrilldownRegion: true, domain.DrilldownEntryProduct: true, domain.DrilldownUTMSource: true,
+	domain.DrilldownRegion: true, domain.DrilldownEntryProduct: true, domain.DrilldownUTMCampaign: true,
 	domain.DrilldownEmailClass: true, domain.DrilldownQualification: true,
-	domain.DrilldownQualifiedByUTM: true, domain.DrilldownTrend: true,
+	domain.DrilldownQualifiedByCampaign: true, domain.DrilldownTrend: true,
 }
 
 // maxDrilldownLabelRunes is the longest value ingest stores for a region or UTM source.
@@ -87,8 +87,8 @@ func (s *analyticsService) DashboardDrilldown(ctx context.Context, req domain.Da
 	if strings.TrimSpace(req.Label) == "" || utf8.RuneCountInString(req.Label) > maxDrilldownLabelRunes {
 		return nil, &apierror.ValidationError{Msg: "label is required and at most 255 characters"}
 	}
-	if req.Outcome != "" && (req.Dimension != domain.DrilldownQualifiedByUTM || !drilldownOutcomes[req.Outcome]) {
-		return nil, &apierror.ValidationError{Msg: "outcome applies only to qualifiedByUtm: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED"}
+	if req.Outcome != "" && (req.Dimension != domain.DrilldownQualifiedByCampaign || !drilldownOutcomes[req.Outcome]) {
+		return nil, &apierror.ValidationError{Msg: "outcome applies only to qualifiedByCampaign: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED"}
 	}
 	if req.Series != "" && (req.Dimension != domain.DrilldownTrend || utf8.RuneCountInString(req.Series) > maxDrilldownLabelRunes) {
 		return nil, &apierror.ValidationError{Msg: "series applies only to registrationTrend, at most 255 characters"}
