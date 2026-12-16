@@ -33723,7 +33723,7 @@ components:
           enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
         label:
           type: string
-          maxLength: 200
+          maxLength: 255
           description: "The segment's raw label; for registrationTrend a `YYYY-MM-DD` day."
         outcome:
           type: string
@@ -33731,6 +33731,7 @@ components:
           description: Only for qualifiedByUtm.
         series:
           type: string
+          maxLength: 255
           description: "Only for registrationTrend: the region line, empty for the total line."
         from:
           type: string
