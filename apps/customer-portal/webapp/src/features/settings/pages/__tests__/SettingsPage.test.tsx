@@ -177,10 +177,10 @@ describe("SettingsPage", () => {
     });
   });
 
-  describe("a project's own Admin contact without the global customer_admin role", () => {
+  describe("an internal user who is a project's own Admin contact without the global customer_admin role", () => {
     const renderAs = (label: string, isCsAdmin: boolean, tab: string) => {
       useParamsMock.mockReturnValue({ projectId: "p-1" });
-      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@acme.com", roles: ["customer_user"] } });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@acme.com", roles: ["internal"] } });
       useGetProjectDetailsMock.mockReturnValue({ data: { type: { label } } });
       useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@acme.com", isCsAdmin }] });
       consumePendingSettingsTabMock.mockReturnValue(tab);
@@ -200,6 +200,16 @@ describe("SettingsPage", () => {
     it("has registry-token admin powers on their project", () => {
       renderAs("Managed Cloud Support", true, "registryTokens");
       expect(screen.getByText("registry-settings")).toHaveAttribute("data-is-admin", "true");
+    });
+
+    it("gives an external user no admin powers from the contact row alone", () => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@acme.com", roles: ["customer_user"] } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label: "Managed Cloud Support" } } });
+      useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@acme.com", isCsAdmin: true }] });
+      consumePendingSettingsTabMock.mockReturnValue("ai");
+      render(<SettingsPage />);
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "false");
     });
 
     it("has no admin powers as a plain contact", () => {

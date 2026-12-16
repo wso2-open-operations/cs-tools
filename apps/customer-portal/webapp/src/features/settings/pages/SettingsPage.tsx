@@ -63,11 +63,7 @@ export default function SettingsPage(): JSX.Element {
   // holds the project's own Admin group there manages its users, and only there.
   const isInternalApp = isInternalAppSupportProject(projectDetails?.type?.label);
   const { data: projectContacts } = useGetProjectContacts(projectId || "");
-  // The caller's own Admin membership on THIS project (any project type). It
-  // makes them that project's admin whatever their global role is: a customer
-  // without the account-wide customer_admin role, WSO2 staff or an account
-  // owner alike. The global admin role still counts too, except on an Internal
-  // App Support project, where only the project's own Admin does.
+  // The caller's own Admin membership on THIS project (any project type).
   const isProjectAdminContact = useMemo(() => {
     const me = userDetails?.email?.trim().toLowerCase();
     return (
@@ -77,12 +73,26 @@ export default function SettingsPage(): JSX.Element {
       )
     );
   }, [projectContacts, userDetails?.email]);
+  // Internal users (WSO2 staff, account owners) are the only ones a project
+  // Admin contact row promotes, whatever their global role. External users keep
+  // the account-wide roles as the only signal, as before.
+  const isStaff = useMemo(() => {
+    const roles = normalizeCustomerRoles(userDetails?.roles);
+    return roles.includes("internal") || roles.includes("agent");
+  }, [userDetails?.roles]);
+  const internalProjectAdmin = isStaff && isProjectAdminContact;
   const { can } = useCustomerPermissions();
   const isPartnerAdmin = normalizeCustomerRoles(userDetails?.roles).includes("partner_admin");
-  const canManageUsers = isProjectAdminContact || (!isInternalApp && (isCustomerAdmin || isPartnerAdmin));
-  // The AI Assistant settings save through PATCH /projects/{id}: the backend
-  // accepts a global customer_admin (projects:update) or the project's own Admin.
-  const canUpdateProject = isProjectAdminContact || (!isInternalApp && can("projects", "update"));
+  // On an Internal App Support project the account-wide admin roles do not
+  // count: only the project's own Admin does.
+  const canManageUsers = isInternalApp
+    ? isProjectAdminContact
+    : isCustomerAdmin || isPartnerAdmin || internalProjectAdmin;
+  // PATCH /projects/{id}: the backend accepts a global customer_admin
+  // (projects:update) or an internal user who is the project's own Admin.
+  const canUpdateProject = isInternalApp
+    ? isProjectAdminContact
+    : can("projects", "update") || internalProjectAdmin;
 
   const isRestricted = isProjectRestricted(projectDetails?.closureState);
 
@@ -170,7 +180,7 @@ export default function SettingsPage(): JSX.Element {
       {displayTab === SettingsPageTabId.REGISTRY_TOKENS && (
         <SettingsRegistryTokens
           projectId={projectId}
-          isAdmin={canManageUsers}
+          isAdmin={isInternalApp ? isProjectAdminContact : isCustomerAdmin || internalProjectAdmin}
           isRestricted={isRestricted}
         />
       )}
