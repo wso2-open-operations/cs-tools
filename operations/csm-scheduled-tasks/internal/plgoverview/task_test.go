@@ -17,11 +17,15 @@
 package plgoverview
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
 )
 
 var runAt = time.Date(2026, 12, 21, 3, 30, 0, 0, time.UTC) // a Monday
@@ -64,12 +68,18 @@ func (f *fakeDirectory) UserEmail(_ context.Context, region, userID string) (str
 type sent struct {
 	to, cc        []string
 	subject, body string
+	images        []notify.Attachment
 }
 
 type fakeEmail struct{ got []sent }
 
 func (f *fakeEmail) SendEmail(_ context.Context, to, cc []string, subject, body string) error {
-	f.got = append(f.got, sent{to, cc, subject, body})
+	f.got = append(f.got, sent{to: to, cc: cc, subject: subject, body: body})
+	return nil
+}
+
+func (f *fakeEmail) SendEmailWithAttachments(_ context.Context, to, cc []string, subject, body string, a []notify.Attachment) error {
+	f.got = append(f.got, sent{to, cc, subject, body, a})
 	return nil
 }
 
@@ -124,11 +134,32 @@ func TestTheReportShowsTheChartsAndTheTableWithMaskedEmails(t *testing.T) {
 	if len(src.froms) != 2 || src.froms[0] != "2026-12-14" || src.froms[1] != "2026-12-14" || src.limit != DefaultMaxRows {
 		t.Errorf("reads = %v limit %d, want both from 2026-12-14 and %d rows", src.froms, src.limit, DefaultMaxRows)
 	}
+	// Every chart is a real PNG carried inline, and the email refers to each by its Content-ID.
+	if len(m.images) != 8 {
+		t.Fatalf("%d images, want the eight charts", len(m.images))
+	}
+	for _, a := range m.images {
+		if _, err := png.Decode(bytes.NewReader(a.Content)); err != nil || !a.Inline || a.ContentType != "image/png" {
+			t.Errorf("%s is not an inline PNG (%v)", a.ContentName, err)
+		}
+		if !strings.Contains(m.body, `src="cid:`+a.ContentID+`"`) {
+			t.Errorf("the email does not refer to %s", a.ContentID)
+		}
+	}
+	// The words a client shows when it blocks images carry the figures.
 	for _, want := range []string{
-		"Registration trends", "Registrations by region", "Organisations by activated product", "console access events",
-		"UTM campaigns of the registrations", "Qualified registrations with UTM campaign", "Eligible corporate registrations",
-		"2026-12-20", "Identity Platform", "Not recorded", "Other", "Not assessed",
-		"co-1", "u-1", "launch", "Trial extended", "2026-12-20 ", // the first row registered a day before the run
+		"Registration trends: 2026-12-19 4, 2026-12-20 9", "Registrations by region: us 8, Other 2",
+		"Organisations by activated product (created by tracking console access events): Identity Platform 3", "UTM campaigns of the registrations: launch 6, Not recorded 4",
+		"Email classification by registration: Corporate 7, Personal 0, Disposable 0, Internal 0",
+		"Registration qualification overview: Not assessed 1, Eligible 3", "Qualified registrations with UTM campaign: launch 3",
+	} {
+		if !strings.Contains(m.body, want) {
+			t.Errorf("the alt text does not contain %q", want)
+		}
+	}
+	for _, want := range []string{
+		"console access events", "Eligible corporate registrations",
+		"co-1", "u-1", "launch", "Trial extended", "2026-12-20", // the first row registered a day before the run
 		"***@example.com", "***@acme.example",
 	} {
 		if !strings.Contains(m.body, strings.TrimSpace(want)) {
@@ -168,7 +199,7 @@ func TestAnEmptyTableIsStillSentWithTheCharts(t *testing.T) {
 	src := sample()
 	src.eligible = &Eligible{}
 	got := send(t, src, &fakeDirectory{}, []string{"lead@example.com"}, Options{})
-	if len(got) != 1 || !strings.Contains(got[0].body, "is both corporate and eligible") || !strings.Contains(got[0].body, "Registration trends") {
+	if len(got) != 1 || !strings.Contains(got[0].body, "is both corporate and eligible") || len(got[0].images) != 8 {
 		t.Errorf("mail = %+v, want the charts and the note that no registration qualifies", got)
 	}
 }

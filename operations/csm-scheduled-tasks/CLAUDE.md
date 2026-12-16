@@ -1143,12 +1143,20 @@ client in entity-service's `M2M_CLIENT_IDS`, and entity-service with `POST /plg/
   changed by `SUB_CRON_SCHEDULES` (`{"plg_overview_report": "<cron>"}`) without a code change.
 - **Period.** The `PLG_OVERVIEW_REPORT_DAYS` (default 7) days before the run's date, up to now, so a Monday run covers the
   week since the last one with a few hours' overlap and never a gap. Both reads take the same `from`.
-- **Body (HTML, no attachment).** The Overview's cards drawn as bars made of table cells (an email client runs no script
-  and often drops SVG): the daily trend, regions, entry products, activations by product (noted as created by tracking
-  console access events), UTM campaigns, email classes (the four, "unknown" left out), qualification, and qualified
-  registrations per campaign as stacked outcome bars. Then the table: company id, owner user id, region, email,
-  registered, entry product, UTM campaign and tier. `notify.RenderPlgOverviewReport`, template `plg_overview_report.html`
-  (listed in `logoTemplates()`). It is sent even when the table is empty: the charts are the report.
+- **Body: HTML with the charts as inline images, no file attached.** The Overview's cards are drawn in Go as PNGs
+  (`plgoverview/charts.go`, on `github.com/wcharczuk/go-chart/v2`'s pure-Go renderer and its bundled font: no cgo, no
+  headless browser) at twice their shown size on an opaque white card, so they stay sharp on a dense screen and read the
+  same when a client darkens the page: the daily trend, regions and UTM campaigns as donuts with a legend, entry products
+  and activations by product (its subtitle says it is created by tracking console access events) as bars, email classes (the
+  four, "unknown" left out) and qualification as donuts, and qualified registrations per campaign as stacked outcome bars.
+  A chart lists at most 12 parts (the Overview's ten busiest, "Other" and one more); two charts in a row are drawn the same
+  height. They go as inline attachments (`notify.Attachment` `Inline` + `ContentID`, sent as `inline`/`contentId`, which the
+  email service's `POST /send-email` takes; `notify.redirected` passes them through a debug or run-now redirect) and the HTML
+  refers to each as `cid:plg-overview-<name>@report`, never a `data:` URI or SVG, which Gmail drops. Each image has alt text
+  carrying its figures, for a client that blocks images, and a sender that cannot attach files sends the email without them.
+  Then the table: company id, owner user id, region, email, registered, entry product, UTM campaign and tier.
+  `notify.RenderPlgOverviewReport`, template `plg_overview_report.html` (listed in `logoTemplates()`; the halves stack on a narrow
+  screen). It is sent even when the table is empty: the charts are the report. The eight images are about 0.5 MB together.
 - **The email is masked here.** entity-service stores no email: a row carries the owner's Cloud user id, and the task
   looks each one up in the Cloud Directory of the organisation's signup region (`CLOUD_API_*`, the registration
   validation's client, so US by default and EU with its own three settings) and shows only the domain,

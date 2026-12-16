@@ -29,16 +29,11 @@ var plgOverviewReportTemplateRaw string
 
 var plgOverviewReportTemplate = bakeLogo(plgOverviewReportTemplateRaw)
 
-// PlgOverviewBar is one bar of a count chart in the weekly PLG overview report.
-type PlgOverviewBar struct {
-	Label string
-	Count int
-}
-
-// PlgOverviewStack is one row of the qualified-by-campaign chart: its registrations by outcome.
-type PlgOverviewStack struct {
-	Label                                    string
-	Eligible, Monitor, Excluded, NotAssessed int
+// PlgOverviewImage is one chart of the weekly PLG overview email: an inline image the email
+// carries (referenced as cid:ContentID) and the words a client shows in its place when it blocks images.
+type PlgOverviewImage struct {
+	ContentID string
+	Alt       string
 }
 
 // PlgOverviewRow is one registration of the report's table, every field already in the words
@@ -48,12 +43,12 @@ type PlgOverviewRow struct {
 }
 
 // PlgOverviewReport is what the weekly PLG overview email shows: the Overview's charts for the
-// period, then the eligible corporate registrations of it.
+// period as images, then the eligible corporate registrations of it as a table.
 type PlgOverviewReport struct {
 	// From and To are the period's first and last day (YYYY-MM-DD).
-	From, To                                                                           string
-	Trend, Regions, EntryProducts, Activations, Campaigns, EmailClasses, Qualification []PlgOverviewBar
-	QualifiedByCampaign                                                                []PlgOverviewStack
+	From, To string
+	// The charts, in the order the Overview draws them. Each is shown only when it has a ContentID.
+	Trend, Regions, EntryProducts, Activations, Campaigns, EmailClasses, Qualification, QualifiedByCampaign PlgOverviewImage
 	// Rows are the table's rows, at most what the caller asked for; TotalRows is what the period holds.
 	Rows      []PlgOverviewRow
 	TotalRows int
@@ -61,32 +56,21 @@ type PlgOverviewReport struct {
 	EmailNote string
 }
 
-// The outcome colours match the Overview's own chart.
-const (
-	plgBarColor      = "#2f6fdb"
-	plgEligibleColor = "#2e9e5b"
-	plgMonitorColor  = "#e0a030"
-	plgExcludedColor = "#d64545"
-	plgNotAssessed   = "#9aa3ad"
-)
-
 // RenderPlgOverviewReport fills in the weekly PLG overview email: an introduction, the Overview's
-// cards drawn as bars made of table cells (an email client runs no script and often drops
-// SVG), then the eligible corporate registrations as a table. Everything is HTML-escaped: the
-// labels and ids are untrusted. [YEAR] is today's year, the footer-only detail every template here has.
+// charts as inline images (an email client runs no script, and Gmail drops SVG and data: images),
+// two to a row where they are half width, then the eligible corporate registrations as a table.
+// Everything is HTML-escaped: the labels and ids are untrusted. [YEAR] is today's year, the
+// footer-only detail every template here has.
 func RenderPlgOverviewReport(r PlgOverviewReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<p style="margin:0 0 10px;">Here is the PLG overview for %s to %s.</p>`, escapeHTML(r.From), escapeHTML(r.To))
-	fmt.Fprintf(&b, `<p style="margin:0 0 6px; font-size:13px; color:#8a8f98;">Charts count each organisation once, by its first registration in the period.</p>`)
+	fmt.Fprintf(&b, `<p style="margin:0 0 14px; font-size:13px; color:#8a8f98;">Charts count each organisation once, by its first registration in the period.</p>`)
 
-	plgBarSection(&b, "Registration trends", "Choreo Cloud registrations per day.", r.Trend, false)
-	plgBarSection(&b, "Registrations by region", "", r.Regions, true)
-	plgBarSection(&b, "Registrations by entry product", "", r.EntryProducts, true)
-	plgBarSection(&b, "Organisations by activated product", "Created by tracking console access events.", r.Activations, true)
-	plgBarSection(&b, "UTM campaigns of the registrations", "", r.Campaigns, true)
-	plgBarSection(&b, "Email classification by registration", "", r.EmailClasses, true)
-	plgBarSection(&b, "Registration qualification overview", "", r.Qualification, true)
-	plgStackSection(&b, "Qualified registrations with UTM campaign", r.QualifiedByCampaign)
+	plgFull(&b, r.Trend)
+	plgPair(&b, r.Regions, r.Campaigns, "")
+	plgPair(&b, r.EntryProducts, r.Activations, "")
+	plgPair(&b, r.EmailClasses, r.Qualification, "")
+	plgFull(&b, r.QualifiedByCampaign)
 
 	fmt.Fprintf(&b, `<h3 style="margin:28px 0 6px; font-size:16px; color:#0B1633;">Eligible corporate registrations</h3>`)
 	shown := len(r.Rows)
@@ -112,103 +96,35 @@ func RenderPlgOverviewReport(r PlgOverviewReport) string {
 	return replacer.Replace(plgOverviewReportTemplate)
 }
 
-func plgHeading(b *strings.Builder, title, note string) {
-	fmt.Fprintf(b, `<h3 style="margin:28px 0 2px; font-size:16px; color:#0B1633;">%s</h3>`, escapeHTML(title))
-	if note != "" {
-		fmt.Fprintf(b, `<p style="margin:0 0 8px; font-size:12px; color:#8a8f98;">%s</p>`, escapeHTML(note))
+// plgImage is the <img> of one chart, as wide as its cell.
+func plgImage(i PlgOverviewImage) string {
+	if i.ContentID == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<img src="cid:%s" alt="%s" width="100%%" style="display:block; width:100%%; height:auto; border:0;" />`,
+		escapeHTML(i.ContentID), escapeHTML(i.Alt))
+}
+
+// plgFull is a chart across the whole width.
+func plgFull(b *strings.Builder, i PlgOverviewImage) {
+	if img := plgImage(i); img != "" {
+		fmt.Fprintf(b, `<table border="0" cellpadding="0" cellspacing="0" width="100%%" style="margin:0 0 14px;"><tr><td>%s</td></tr></table>`, img)
 	}
 }
 
-// plgPercent is part as a whole percentage of whole, at least 1 for a part that is not zero so a
-// small bar stays visible.
-func plgPercent(part, whole int) int {
-	if whole <= 0 || part <= 0 {
-		return 0
-	}
-	p := part * 100 / whole
-	if p < 1 {
-		return 1
-	}
-	return p
-}
-
-// plgBarSection draws one count chart as a row per bar: label, a bar sized against the largest
-// count, and the count (with its share of the total when asked).
-func plgBarSection(b *strings.Builder, title, note string, bars []PlgOverviewBar, share bool) {
-	plgHeading(b, title, note)
-	if len(bars) == 0 {
-		fmt.Fprintf(b, `<p style="margin:0 0 6px; font-size:13px; color:#8a8f98;">Nothing to show for the period.</p>`)
+// plgPair is two charts side by side, stacking on a narrow screen. The caption, when there is
+// one, goes under the pair.
+func plgPair(b *strings.Builder, left, right PlgOverviewImage, caption string) {
+	l, r := plgImage(left), plgImage(right)
+	if l == "" && r == "" {
 		return
 	}
-	largest, total := 0, 0
-	for _, bar := range bars {
-		total += bar.Count
-		if bar.Count > largest {
-			largest = bar.Count
-		}
-	}
-	b.WriteString(`<table class="reportTable" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed; font-size:12px; border-collapse:collapse;">`)
-	for _, bar := range bars {
-		count := strconv.Itoa(bar.Count)
-		if share && total > 0 {
-			count += fmt.Sprintf(" (%d%%)", bar.Count*100/total)
-		}
-		fmt.Fprintf(b, `<tr><td width="30%%" style="padding:4px 10px 4px 0; word-wrap:break-word;">%s</td>`+
-			`<td width="58%%" style="padding:4px 0;">`, escapeHTML(bar.Label))
-		if w := plgPercent(bar.Count, largest); w > 0 {
-			fmt.Fprintf(b, `<table border="0" cellpadding="0" cellspacing="0" width="%d%%"><tr><td height="14" bgcolor="%s" style="background-color:%s; font-size:1px; line-height:14px;">&nbsp;</td></tr></table>`,
-				w, plgBarColor, plgBarColor)
-		}
-		fmt.Fprintf(b, `</td><td width="12%%" align="right" style="padding:4px 0 4px 10px;">%s</td></tr>`, escapeHTML(count))
-	}
-	b.WriteString(`</table>`)
-}
-
-// plgStackSection draws the outcomes per campaign as one bar per row split into the four outcomes,
-// each row sized against the largest total, with a legend.
-func plgStackSection(b *strings.Builder, title string, rows []PlgOverviewStack) {
-	plgHeading(b, title, "")
-	if len(rows) == 0 {
-		fmt.Fprintf(b, `<p style="margin:0 0 6px; font-size:13px; color:#8a8f98;">Nothing to show for the period.</p>`)
-		return
-	}
-	segments := []struct {
-		label, color string
-		of           func(PlgOverviewStack) int
-	}{
-		{"Eligible", plgEligibleColor, func(s PlgOverviewStack) int { return s.Eligible }},
-		{"Monitor", plgMonitorColor, func(s PlgOverviewStack) int { return s.Monitor }},
-		{"Excluded", plgExcludedColor, func(s PlgOverviewStack) int { return s.Excluded }},
-		{"Not assessed", plgNotAssessed, func(s PlgOverviewStack) int { return s.NotAssessed }},
-	}
-	largest := 0
-	for _, r := range rows {
-		if t := r.Eligible + r.Monitor + r.Excluded + r.NotAssessed; t > largest {
-			largest = t
-		}
-	}
-	b.WriteString(`<p style="margin:0 0 8px; font-size:12px;">`)
-	for i, s := range segments {
-		if i > 0 {
-			b.WriteString(" &nbsp; ")
-		}
-		fmt.Fprintf(b, `<span style="color:%s;">&#9632;</span> %s`, s.color, escapeHTML(s.label))
-	}
-	b.WriteString(`</p><table class="reportTable" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed; font-size:12px; border-collapse:collapse;">`)
-	for _, r := range rows {
-		total := r.Eligible + r.Monitor + r.Excluded + r.NotAssessed
-		fmt.Fprintf(b, `<tr><td width="30%%" style="padding:4px 10px 4px 0; word-wrap:break-word;">%s</td><td width="58%%" style="padding:4px 0;">`, escapeHTML(r.Label))
-		if w := plgPercent(total, largest); w > 0 {
-			fmt.Fprintf(b, `<table border="0" cellpadding="0" cellspacing="0" width="%d%%"><tr>`, w)
-			for _, s := range segments {
-				if n := s.of(r); n > 0 {
-					fmt.Fprintf(b, `<td width="%d%%" height="14" bgcolor="%s" style="background-color:%s; font-size:1px; line-height:14px;" title="%s: %d">&nbsp;</td>`,
-						plgPercent(n, total), s.color, s.color, escapeHTML(s.label), n)
-				}
-			}
-			b.WriteString(`</tr></table>`)
-		}
-		fmt.Fprintf(b, `</td><td width="12%%" align="right" style="padding:4px 0 4px 10px;">%d</td></tr>`, total)
+	b.WriteString(`<table border="0" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 14px;"><tr>`)
+	fmt.Fprintf(b, `<td class="half" width="50%%" valign="top" style="padding:0 7px 0 0;">%s</td>`, l)
+	fmt.Fprintf(b, `<td class="half" width="50%%" valign="top" style="padding:0 0 0 7px;">%s</td>`, r)
+	b.WriteString(`</tr>`)
+	if caption != "" {
+		fmt.Fprintf(b, `<tr><td colspan="2" style="padding:6px 0 0; font-size:12px; color:#8a8f98;">%s</td></tr>`, escapeHTML(caption))
 	}
 	b.WriteString(`</table>`)
 }
@@ -217,8 +133,8 @@ func plgStackSection(b *strings.Builder, title string, rows []PlgOverviewStack) 
 func plgRowsTable(b *strings.Builder, rows []PlgOverviewRow) {
 	b.WriteString(`<table class="reportTable" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed; font-size:12px; border-collapse:collapse;"><thead><tr>`)
 	for _, h := range []struct{ label, width string }{
-		{"Company id", "16%"}, {"Owner user id", "16%"}, {"Region", "8%"}, {"Email", "13%"},
-		{"Registered", "9%"}, {"Entry product", "13%"}, {"UTM campaign", "15%"}, {"Tier", "10%"},
+		{"Company id", "12%"}, {"Owner user id", "23%"}, {"Region", "7%"}, {"Email", "19%"},
+		{"Registered", "9%"}, {"Entry product", "12%"}, {"UTM campaign", "10%"}, {"Tier", "8%"},
 	} {
 		fmt.Fprintf(b, `<th align="left" width="%s" style="padding:8px 6px; background-color:#f1f3f5; color:#465868; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">%s</th>`,
 			h.width, escapeHTML(h.label))
