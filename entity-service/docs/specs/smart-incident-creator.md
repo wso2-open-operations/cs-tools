@@ -52,7 +52,8 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   alerts (linked like the processor's notes) and their incidents, and says when the grouping is AI generated; it
   carries none of the model's text. The AI's title, summary, reasoning and root causes are kept in `smart_incident`
   and shown by the portal.
-- **Paging** (`ALERT_SMART_INCIDENT_PAGE`, default false): off, `incident.created` carries `suppressPaging: true`, so
+- **Calls** (`ALERT_SMART_INCIDENT_BY_CALL`: `on` or `off`, `true`/`false` accepted, default off; it replaced
+  `ALERT_SMART_INCIDENT_PAGE`, which is no longer read): off, `incident.created` carries `suppressPaging: true`, so
   csm-notification-service posts the Chat card and starts the SLA clocks but places no call and starts no ladder. A
   later priority raise pages as usual. **Deploy csm-notification-service first**: it decodes the payload strictly.
 - **Resolving a smart incident resolves its linked incidents**: the open incidents its alerts raised are resolved in

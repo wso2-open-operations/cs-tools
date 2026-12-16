@@ -124,6 +124,18 @@ func TestConfig_ValidateAlerting(t *testing.T) {
 			smartIncidents(SmartIncidentModeShadow)(c)
 		}, wantErr: "needs ALERTING_VERSION hybrid or v2"},
 		{name: "an unknown smart incident mode", change: func(c *Config) { c.AlertSmartIncidentMode = "live" }, wantErr: "must be off, shadow or on"},
+		{name: "smart incidents by call", change: func(c *Config) {
+			c.AlertingVersion = AlertingVersionV2
+			smartIncidents(SmartIncidentModeOn)(c)
+			c.AlertSmartIncidentByCall = "true"
+		}},
+		{name: "a by-call value that is neither on nor off", change: func(c *Config) {
+			smartIncidents(SmartIncidentModeShadow)(c)
+			c.AlertSmartIncidentByCall = "yes"
+		}, wantErr: "ALERT_SMART_INCIDENT_BY_CALL must be on or off"},
+		{name: "a by-call value that is neither on nor off, smart incidents off", change: func(c *Config) {
+			c.AlertSmartIncidentByCall = "1"
+		}, wantErr: "ALERT_SMART_INCIDENT_BY_CALL must be on or off"},
 		{name: "smart incidents with no window", change: func(c *Config) {
 			smartIncidents(SmartIncidentModeShadow)(c)
 			c.AlertSmartGroupWindow = 0
@@ -271,30 +283,57 @@ func TestLoad_AlertingSettings(t *testing.T) {
 }
 
 func TestLoad_SmartIncidentDefaults(t *testing.T) {
-	for _, key := range []string{"ALERT_SMART_INCIDENT_MODE", "ALERT_SMART_INCIDENT_POLL_INTERVAL", "ALERT_SMART_INCIDENT_PAGE", "ALERT_SMART_INCIDENT_AI_URL"} {
+	for _, key := range []string{"ALERT_SMART_INCIDENT_MODE", "ALERT_SMART_INCIDENT_POLL_INTERVAL", "ALERT_SMART_INCIDENT_BY_CALL", "ALERT_SMART_INCIDENT_AI_URL"} {
 		t.Setenv(key, "")
 	}
 	c := Load()
 	if c.AlertSmartIncidentMode != SmartIncidentModeOff || c.SmartIncidentsEnabled() {
 		t.Errorf("mode %q (enabled %v), want off", c.AlertSmartIncidentMode, c.SmartIncidentsEnabled())
 	}
-	if c.AlertSmartIncidentPollInterval != 15*time.Second || c.AlertSmartIncidentPage {
-		t.Errorf("poll %s, page %v; want 15s and no paging", c.AlertSmartIncidentPollInterval, c.AlertSmartIncidentPage)
+	if c.AlertSmartIncidentPollInterval != 15*time.Second || c.SmartIncidentsByCall() {
+		t.Errorf("poll %s, by call %v; want 15s and no calls", c.AlertSmartIncidentPollInterval, c.SmartIncidentsByCall())
 	}
+}
+
+// ALERT_SMART_INCIDENT_BY_CALL takes on or off, and true or false; anything else is refused at validation. The old
+// ALERT_SMART_INCIDENT_PAGE is not read any more.
+func TestLoad_SmartIncidentByCall(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false}, {"off", false}, {"OFF", false}, {"false", false}, {" False ", false},
+		{"on", true}, {" On ", true}, {"true", true}, {"TRUE", true},
+	} {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Setenv("ALERT_SMART_INCIDENT_BY_CALL", tt.value)
+			c := Load()
+			if got := c.SmartIncidentsByCall(); got != tt.want {
+				t.Errorf("by call %v for %q, want %v", got, tt.value, tt.want)
+			}
+		})
+	}
+	t.Run("the old ALERT_SMART_INCIDENT_PAGE is not read", func(t *testing.T) {
+		t.Setenv("ALERT_SMART_INCIDENT_BY_CALL", "")
+		t.Setenv("ALERT_SMART_INCIDENT_PAGE", "true")
+		if c := Load(); c.SmartIncidentsByCall() {
+			t.Error("ALERT_SMART_INCIDENT_PAGE=true placed calls; only ALERT_SMART_INCIDENT_BY_CALL may")
+		}
+	})
 }
 
 func TestLoad_SmartIncidentSettings(t *testing.T) {
 	t.Setenv("ALERTING_VERSION", "v2")
 	t.Setenv("ALERT_SMART_INCIDENT_MODE", " ON ")
 	t.Setenv("ALERT_SMART_INCIDENT_POLL_INTERVAL", "5s")
-	t.Setenv("ALERT_SMART_INCIDENT_PAGE", "true")
+	t.Setenv("ALERT_SMART_INCIDENT_BY_CALL", " ON ")
 	t.Setenv("ALERT_SMART_INCIDENT_AI_URL", " http://ai:8080/ ")
 	c := Load()
 	if c.AlertSmartIncidentMode != SmartIncidentModeOn || !c.SmartIncidentsEnabled() {
 		t.Errorf("mode %q (enabled %v), want on", c.AlertSmartIncidentMode, c.SmartIncidentsEnabled())
 	}
-	if c.AlertSmartIncidentPollInterval != 5*time.Second || !c.AlertSmartIncidentPage {
-		t.Errorf("poll %s, page %v; want 5s and paging", c.AlertSmartIncidentPollInterval, c.AlertSmartIncidentPage)
+	if c.AlertSmartIncidentPollInterval != 5*time.Second || !c.SmartIncidentsByCall() {
+		t.Errorf("poll %s, by call %v; want 5s and calls", c.AlertSmartIncidentPollInterval, c.SmartIncidentsByCall())
 	}
 	if c.AlertSmartIncidentAIURL != "http://ai:8080" {
 		t.Errorf("AI URL %q, want it trimmed, without the trailing slash", c.AlertSmartIncidentAIURL)

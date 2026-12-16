@@ -7525,7 +7525,7 @@ type CreateIncidentRequest struct {
 	// included). Also persisted on this service's own Postgres incident row.
 	Environment *string `json:"environment,omitempty"`
 	// SuppressPaging marks incident.created so csm-notification-service places no call and starts no call ladder for
-	// it. Set only in process, by the smart incident flow while ALERT_SMART_INCIDENT_PAGE is off: a smart incident
+	// it. Set only in process, by the smart incident flow while ALERT_SMART_INCIDENT_BY_CALL is off: a smart incident
 	// groups alerts whose own incidents already paged. Never read from a request body.
 	SuppressPaging bool `json:"-"`
 }

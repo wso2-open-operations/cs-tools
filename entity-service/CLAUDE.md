@@ -126,7 +126,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_SMART_GROUP_WINDOW` | no | `2m` | How far either side of an incident's first alert its deployment panel (`GET /incidents/{id}/deployment-alerts`) looks for other alerts of the same service and environment. At most 1h; a value that does not parse keeps the default. Read only, so it applies under every `ALERTING_VERSION`. See "Smart incidents, slice 1" in `docs/specs/sre-alerts-v2.md` |
 | `ALERT_SMART_INCIDENT_MODE` | no | `off` | Smart incidents: `off`; `shadow` (needs `hybrid` or `v2`) analyses and records each window's grouping, raising nothing; `on` (needs `v2`) raises one incident per group of two or more alert types with one root cause. Any other value refuses to start. See "Smart incidents, phase 2 part 1" in `docs/specs/sre-alerts-v2.md` |
 | `ALERT_SMART_INCIDENT_POLL_INTERVAL` | no | `15s` | How often the worker windows new alerts and closes due windows; 1s to 5m |
-| `ALERT_SMART_INCIDENT_PAGE` | no | `false` | Let a smart incident page. Off, its `incident.created` carries `suppressPaging` (Chat card and SLA clocks, no call, no ladder). Deploy csm-notification-service first |
+| `ALERT_SMART_INCIDENT_BY_CALL` | no | `off` | Let a smart incident place calls: `on` or `off` (`true`/`false` accepted, anything else refuses to start). Off, its `incident.created` carries `suppressPaging` (Chat card and SLA clocks, no call, no ladder). Replaces `ALERT_SMART_INCIDENT_PAGE`, which is no longer read. Deploy csm-notification-service first |
 | `ALERT_SMART_INCIDENT_AI_URL` | shadow/on | — | csm-ai-integration-service base URL, an http(s) URL with a host; https when the credentials below are set. Only cleaned alert fields are sent |
 | `ALERT_SMART_INCIDENT_AI_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` | no | — | OAuth2 client credentials for it; all or none; the token URL must be https |
 | `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
@@ -861,7 +861,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   `ALERT_SMART_INCIDENT_MODE`): beside the processor, never changing it. Alerts of one deployment are windowed
   (`ALERT_SMART_GROUP_WINDOW`); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
-  (`[smart:<window>:<group>]`), paging only with `ALERT_SMART_INCIDENT_PAGE`. Resolving it resolves the open incidents
+  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. Resolving it resolves the open incidents
   its alerts raised (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry
   raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/smart-incident-creator.md`; the
