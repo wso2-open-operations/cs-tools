@@ -78,7 +78,10 @@ type outageView struct {
 	Status                   *string              `json:"status"`
 	Begin                    string               `json:"begin"`
 	End                      *string              `json:"end"`
+	CreatedOn                string               `json:"createdOn"`
+	CreatedBy                string               `json:"createdBy"`
 	UpdatedOn                string               `json:"updatedOn"`
+	UpdatedBy                string               `json:"updatedBy"`
 	Name                     string               `json:"name"`
 	Public                   bool                 `json:"public"`
 	PublicMessage            *outagePublicMessage `json:"publicMessage"`
@@ -102,7 +105,10 @@ type upstreamOutage struct {
 	AffectedConfigurationItems []outageRef     `json:"affectedConfigurationItems"`
 	PublishesToStatusPage      bool            `json:"publishesToStatusPage"`
 	Impact                     *string         `json:"impact"`
+	CreatedOn                  string          `json:"createdOn"`
+	CreatedBy                  string          `json:"createdBy"`
 	UpdatedOn                  string          `json:"updatedOn"`
+	UpdatedBy                  string          `json:"updatedBy"`
 }
 
 func (u upstreamOutage) view() outageView {
@@ -112,7 +118,8 @@ func (u upstreamOutage) view() outageView {
 	}
 	v := outageView{
 		ID: u.ID, Number: u.Number, Type: u.Type, Impact: u.Impact, Status: u.Status,
-		Begin: u.Begin, End: u.End, UpdatedOn: u.UpdatedOn, Name: u.ShortDescription,
+		Begin: u.Begin, End: u.End, Name: u.ShortDescription,
+		CreatedOn: u.CreatedOn, CreatedBy: u.CreatedBy, UpdatedOn: u.UpdatedOn, UpdatedBy: u.UpdatedBy,
 		Public: u.PublishesToStatusPage, AffectedServiceOfferings: affected,
 	}
 	if u.ConfigurationItem != nil {

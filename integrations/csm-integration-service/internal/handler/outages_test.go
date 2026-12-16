@@ -46,7 +46,7 @@ const (
 func assertNoInternalFields(t *testing.T, body string) {
 	t.Helper()
 	for _, banned := range []string{
-		"createdBy", "updatedBy", "someone@example.com", "SNAlertName", "shortDescription",
+		"SNAlertName", "shortDescription",
 		"notifyInternalStakeholders", "outageCommunication", "statusPageCloud", "communicationCounts",
 		"Investigating", "className", "duration",
 	} {
@@ -135,6 +135,10 @@ func TestSearchOutages(t *testing.T) {
 		o := resp["outages"].([]any)[0].(map[string]any)
 		if o["number"] != "OUT0000001" || o["name"] != "Compute degraded" || o["public"] != true || o["impact"] != "Full" || o["status"] != "in_progress" {
 			t.Errorf("outage = %v", o)
+		}
+		if o["createdBy"] != "someone@example.com" || o["updatedBy"] != "someone.else@example.com" ||
+			o["createdOn"] != "2026-12-12 14:06:00" || o["updatedOn"] != "2026-12-12 15:00:00" {
+			t.Errorf("audit fields = %v", o)
 		}
 		if so := o["serviceOffering"].(map[string]any); so["name"] != "Region A" {
 			t.Errorf("serviceOffering = %v", so)

@@ -2996,10 +2996,9 @@ components:
     Outage:
       type: object
       description: >
-        An allow-listed view of an outage, safe to show to tenants. It carries
-        none of the internal fields entity-service holds (who created or changed
-        it, notification flags, internal and additional communications, the
-        linked incident's subject).
+        An allow-listed view of an outage. It carries none of the internal fields
+        entity-service holds (notification flags, internal and additional
+        communications, the linked incident's subject).
       properties:
         id:
           type: string
@@ -3024,11 +3023,17 @@ components:
         end:
           type: string
           nullable: true
+        createdOn:
+          type: string
+        createdBy:
+          type: string
         updatedOn:
           type: string
           description: >
             Last change to the outage record itself. A new public message does not
             change it, so compare publicMessage as well when polling.
+        updatedBy:
+          type: string
         name:
           type: string
           description: The outage's short description.
