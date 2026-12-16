@@ -288,3 +288,6 @@ failure class turns up during review that isn't on this list, add it here in the
       `description: Bad request: an unknown target type...` made the whole spec unparseable, and the
       OpenAPI spec check failed on two PRs although the precommit check's Redocly step passed.
 - [ ] A new invitation-validator rejection goes through `reject` so it logs a reason code: a refused invitation was untraceable until someone dug through several systems to find the inviter's account had no domain list.
+- [ ] When an optional analysis (an AI call) fails beside a flow that already covers its input, it records the failure and
+      raises nothing: the smart incident fallback raised one incident of every firing type on top of the alerts' own
+      incidents, and resolving it would have resolved unrelated ones.

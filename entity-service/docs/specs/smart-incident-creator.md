@@ -38,8 +38,10 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   body, the alert identifier, the gateway's delivery id or any incident data (`client_test.go` pins the 10 keys).
 - **AI failure.** A retryable failure (5xx, 429, timeout) releases the window to be tried again (a minute, doubling
   per attempt, at most 30), 3 attempts; then, or at once for a refusal (400, 422, not configured) or more than 50
-  types, the window falls back to one smart incident of every firing type (`analysis_status` `FALLBACK`, not marked
-  AI generated). A failure because the service is stopping is neither: the window is given back, claimable at once,
+  types, the window is left to the default flow: it closes `NO_GROUP` with `analysis_status` `FALLBACK` and raises no
+  smart incident, since every alert already has its own incident from the processor. (It used to raise one
+  "analysis unavailable" incident of every firing type; its resolve cascaded to unrelated incidents. Such incidents
+  and stored plans from before still read and raise as they are.) A failure because the service is stopping is neither: the window is given back, claimable at once,
   and the attempt is not counted.
 - **Create failure.** A create that fails is tried again on the same wait, against the same attempts; on the
   window's last attempt the window is closed `FAILED` with its error (`last_error`), each group recorded with the
