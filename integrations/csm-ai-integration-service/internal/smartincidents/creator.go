@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"regexp"
@@ -658,9 +659,48 @@ func capRunes(s string, max int) string {
 // logUsage writes the token usage line for one call: counts only, never an
 // alert field or any of the model's text.
 func logUsage(ctx context.Context, model, outcome string, stopReason anthropic.StopReason, usage anthropic.Usage, took time.Duration, alerts, groups int) {
-	slog.InfoContext(ctx, "smart incident analyse: token usage",
-		"model", model, "outcome", outcome, "stopReason", stopReason,
+	attrs := []any{"model", model, "outcome", outcome, "stopReason", stopReason,
 		"inputTokens", usage.InputTokens, "cacheCreationInputTokens", usage.CacheCreationInputTokens,
 		"cacheReadInputTokens", usage.CacheReadInputTokens, "outputTokens", usage.OutputTokens,
-		"durationMs", took.Milliseconds(), "alerts", alerts, "groups", groups)
+		"durationMs", took.Milliseconds(), "alerts", alerts, "groups", groups}
+	if cost, known := estimateCostUSD(model, usage); known {
+		attrs = append(attrs, "estimatedCostUSD", cost)
+	} else {
+		attrs = append(attrs, "costEstimate", "unknown model")
+	}
+	slog.InfoContext(ctx, "smart incident analyse: token usage", attrs...)
+}
+
+// modelPrice is a model's list price in US dollars per million tokens.
+type modelPrice struct{ input, output, cacheWrite, cacheRead float64 }
+
+// modelPrices are the list prices (2026-12) of the models this call is expected to run. A cache write is 1.25 times
+// the input price (the 5-minute cache this call uses); a cache read is 0.05 times on Opus 5.5 and Sonnet 5.5, and
+// taken as 0.1 times on Haiku 5.5, whose published rate was not checked. Update this table when a price changes.
+var modelPrices = map[string]modelPrice{
+	"claude-opus-5-5":   {input: 4, output: 20, cacheWrite: 5, cacheRead: 0.20},
+	"claude-sonnet-5-5": {input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.10},
+	"claude-haiku-5-5":  {input: 0.10, output: 0.50, cacheWrite: 0.125, cacheRead: 0.01},
+}
+
+// haikuLongPrompt is Haiku 5.5's price for a prompt over haikuLongPromptTokens.
+var (
+	haikuLongPromptTokens int64 = 100_000
+	haikuLongPrompt             = modelPrice{input: 0.50, output: 2.50, cacheWrite: 0.625, cacheRead: 0.05}
+)
+
+// estimateCostUSD is what one call cost at list price, from its token usage; known is false for a model not in
+// modelPrices (a gateway may also charge differently). It is for the log only: nothing is billed or limited by it.
+func estimateCostUSD(model string, usage anthropic.Usage) (cost float64, known bool) {
+	p, ok := modelPrices[model]
+	if !ok {
+		return 0, false
+	}
+	if model == "claude-haiku-5-5" && usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens > haikuLongPromptTokens {
+		p = haikuLongPrompt
+	}
+	perToken := func(tokens int64, perMillion float64) float64 { return float64(tokens) * perMillion / 1e6 }
+	cost = perToken(usage.InputTokens, p.input) + perToken(usage.OutputTokens, p.output) +
+		perToken(usage.CacheCreationInputTokens, p.cacheWrite) + perToken(usage.CacheReadInputTokens, p.cacheRead)
+	return math.Round(cost*1e9) / 1e9, true
 }

@@ -857,7 +857,7 @@ from `routes.go` after the incident service is fully built, and stopped first in
   consumer, which retries and then gives the queue message back (see above); an alert that is not stored, or a create
   refused as invalid, is logged at ERROR and not retried. No mute rules yet.
 - **Not audited.** 0315 excludes `alert` from the audit log.
-- **Smart incidents** (`service/smart_incident_creator.go`, migrations 0323, 0324 and 100031, off unless
+- **Smart incidents** (`service/smart_incident_creator.go`, migrations 0387, 0388 and 100038, off unless
   `ALERT_SMART_INCIDENT_MODE`): beside the processor, never changing it. Alerts of one deployment are windowed
   (`ALERT_SMART_GROUP_WINDOW`); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
@@ -878,7 +878,7 @@ without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go`, `alert
 `sre_alert_deployment_integration_test.go` (the deployment panel).
 
 **End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
-`internal/server/alert_e2e_harness_test.go` (S1-S15, narrated step by step) through the three flow diagrams: alerts are
+`internal/server/alert_e2e_harness_test.go` (S1-S15, and S16 for smart incidents with the real model, `alert-e2e.sh smart`; narrated step by step) through the three flow diagrams: alerts are
 POSTed to the Alert Edge (locally a stand-in, `alert_e2e_edge_test.go`, since the real edge is Cloudflare and gateway
 configuration outside cs-tools), queued, stored by the consumer and decided by the processor up to the incident. It runs
 locally (`postgres` from the base stack, LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as

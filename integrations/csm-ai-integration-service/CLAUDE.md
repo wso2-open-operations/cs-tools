@@ -131,8 +131,8 @@ alerts by root cause (one smart incident per group) instead of describing the wi
   retry) per request.
 - **Timeout** `SMART_INCIDENT_TIMEOUT`, default 90s, its own (each attempt and the whole call), not `CLAUDE_TIMEOUT`:
   this call is the longest. Keep it under entity-service's smart incident client timeout (120s).
-- **Model** `SMART_INCIDENT_MODEL`, default `claude-opus-5-5` (accuracy matters most here), up to 8192 output
-  tokens, the system prompt cached.
+- **Model** `SMART_INCIDENT_MODEL`, default `claude-haiku-5-5` (chosen for its cost per window, 2026-12-15; set
+  `claude-opus-5-5` for the most capable grouping), up to 8192 output tokens, the system prompt cached.
 - **Logs** hold counts only (alerts, groups, tokens, outcome, duration), never an alert field or the model's text.
 
 ### `POST /ai/email-domains/classify`
@@ -183,7 +183,10 @@ of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
 
 `ANTHROPIC_API_KEY` (a secret) and `CLAUDE_BASE_URL` go together: the key is the CSM AI gateway's, so
 **`CLAUDE_BASE_URL` is required whenever the key is set**, and a key without it fails the start
-(`loadConfig`). There is deliberately no fallback to the Anthropic API's own address: with the gateway's
+(`loadConfig`). `CLAUDE_API_KEY_HEADER` names the header the gateway reads the key from (default `x-api-key`,
+the SDK's): an Agent Manager AI gateway reads the one its provider's Security tab names, `API-Key` by default,
+and answers 401 "Valid API key required" to a key in `x-api-key`. When it is set, `x-api-key` is not sent
+(`claude.NewClient`), so the key goes no further than the gateway. There is deliberately no fallback to the Anthropic API's own address: with the gateway's
 key it would start looking healthy and fail every call. Without a key the service still starts with model
 calls off (the AI routes answer 503 `not_configured`), so a local stack needs no secrets. In Choreo both
 are set per environment in Configs & Secrets (the key as a secret).
@@ -218,6 +221,7 @@ its outcome, since every reply spends tokens:
 | `cacheCreationInputTokens`, `cacheReadInputTokens` | input written to / read from the prompt cache: the system prompt, on a call that found no cache / within its lifetime |
 | `outputTokens` | the reply's |
 | `durationMs` | the model call alone, the SDK's retry included |
+| `estimatedCostUSD` | smart incident line only: the call's cost at list price, from the four token counts and `modelPrices` in `internal/smartincidents/creator.go` (Haiku 5.5's higher price over a 100K-token prompt included). An estimate for the log, not a bill: a gateway may charge differently. A model not in the table logs `costEstimate: unknown model` instead; add its price there |
 
 The line goes to the service's log (stderr), like every other line, so in Choreo it is under the
 component's Observability -> Logs; search for `token usage`, or a `userID`. No file is written: a

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/claude"
 )
 
@@ -519,5 +521,77 @@ func TestAnalyzeLogsNoAlertContent(t *testing.T) {
 		if strings.Contains(logs, leak) {
 			t.Errorf("logs hold %q: %s", leak, logs)
 		}
+	}
+}
+
+func TestEstimateCostUSD(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		model string
+		usage anthropic.Usage
+		want  float64
+		known bool
+	}{
+		// 900 x $4 + 300 x $20 + 1200 x $0.20 per million tokens.
+		{"opus", "claude-opus-5-5", anthropic.Usage{InputTokens: 900, OutputTokens: 300, CacheReadInputTokens: 1200}, 0.00984, true},
+		// 900 x $0.10 + 300 x $0.50 + 1200 x $0.01 + 2000 x $0.125 per million tokens.
+		{"haiku", "claude-haiku-5-5", anthropic.Usage{InputTokens: 900, OutputTokens: 300, CacheReadInputTokens: 1200, CacheCreationInputTokens: 2000}, 0.000502, true},
+		// A prompt over 100K tokens is priced at $0.50 / $2.50: 150000 x $0.50 + 1000 x $2.50.
+		{"haiku over 100K", "claude-haiku-5-5", anthropic.Usage{InputTokens: 150000, OutputTokens: 1000}, 0.0775, true},
+		{"sonnet", "claude-sonnet-5-5", anthropic.Usage{InputTokens: 1000, OutputTokens: 1000}, 0.012, true},
+		{"no tokens", "claude-haiku-5-5", anthropic.Usage{}, 0, true},
+		{"unknown model", "claude-something-else", anthropic.Usage{InputTokens: 1000}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, known := estimateCostUSD(tc.model, tc.usage)
+			if known != tc.known || math.Abs(got-tc.want) > 1e-9 {
+				t.Errorf("estimateCostUSD = %v, %v; want %v, %v", got, known, tc.want, tc.known)
+			}
+		})
+	}
+}
+
+func TestAnalyzeLogsTheEstimatedCost(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	_, err := newTestAnalyzer(t, &fakeModel{reply: twoGroups}).Analyze(context.Background(),
+		request(alert("a1", "m1", StateFiring, 0), alert("a2", "m2", StateFiring, 0), alert("a3", "m3", StateFiring, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var line map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(raw), &m) == nil && m["msg"] == "smart incident analyse: token usage" {
+			line = m
+		}
+	}
+	if line == nil {
+		t.Fatalf("no usage line: %s", buf.String())
+	}
+	// The fake model answers 900 input, 300 output and 1200 cache-read tokens; the test analyzer runs Opus 5.5.
+	if got, ok := line["estimatedCostUSD"].(float64); !ok || math.Abs(got-0.00984) > 1e-9 {
+		t.Errorf("estimatedCostUSD = %v, want 0.00984", line["estimatedCostUSD"])
+	}
+}
+
+func TestAnalyzeLogsNoCostForAnUnknownModel(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	srv := httptest.NewServer(&fakeModel{reply: twoGroups})
+	t.Cleanup(srv.Close)
+	client := claude.NewClient(claude.Config{APIKey: "test", BaseURL: srv.URL, Timeout: 5 * time.Second})
+	_, err := NewAnalyzer(&client, "claude-something-else", 5*time.Second).Analyze(context.Background(),
+		request(alert("a1", "m1", StateFiring, 0), alert("a2", "m2", StateFiring, 0), alert("a3", "m3", StateFiring, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := buf.String()
+	if strings.Contains(logs, "estimatedCostUSD") || !strings.Contains(logs, `"costEstimate":"unknown model"`) {
+		t.Errorf("want no cost and costEstimate=unknown model: %s", logs)
 	}
 }
