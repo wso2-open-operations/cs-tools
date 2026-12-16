@@ -202,43 +202,14 @@ func (h *ProjectHandler) PatchProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Who may change these settings: a global customer_admin (the route records
-	// it as the granted projects:update action), or, for an INTERNAL-type user,
-	// the project's own Admin contact. On an Internal App Support project the
-	// global role does not count, only the project's own Admin. An external user
-	// without the global role is refused, as before.
-	_, roleHeld := middleware.GrantedActionFromContext(r.Context())
 	project, err := h.entity.GetProject(r.Context(), id)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", id, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
 		return
 	}
-	if !roleHeld || isInternalAppSupportType(project.SubscriptionType) {
-		if !isInternalAppSupportType(project.SubscriptionType) {
-			me, err := h.entity.GetMe(r.Context())
-			if err != nil {
-				slog.ErrorContext(r.Context(), "entity GetMe failed", "userID", user.UserID, "err", summarizeErr(err))
-				mapUpstreamError(w, err, "Failed to retrieve user data.")
-				return
-			}
-			if me.UserType != entity.UserTypeInternal {
-				slog.WarnContext(r.Context(), "project settings update refused: caller lacks projects:update", "userID", user.UserID, "projectID", id)
-				writeError(w, http.StatusForbidden, ErrMsgForbidden)
-				return
-			}
-		}
-		contacts, err := h.entity.ListProjectContacts(r.Context(), id)
-		if err != nil {
-			slog.ErrorContext(r.Context(), "entity ListProjectContacts failed", "userID", user.UserID, "projectID", id, "err", summarizeErr(err))
-			mapUpstreamError(w, err, "Failed to retrieve project contacts.")
-			return
-		}
-		if !isActiveProjectMember(contacts, user.Email) || !hasProjectAdminRole(contacts, user.Email) {
-			slog.WarnContext(r.Context(), "project settings update refused: caller is not the project's Admin", "userID", user.UserID, "projectID", id)
-			writeError(w, http.StatusForbidden, ErrMsgForbidden)
-			return
-		}
+	if !h.requireSettingsAccess(w, r, user, project) {
+		return
 	}
 
 	result, err := h.entity.UpdateProject(r.Context(), id, req)
@@ -251,4 +222,45 @@ func (h *ProjectHandler) PatchProject(w http.ResponseWriter, r *http.Request) {
 
 	// The Ballerina resource returns response.project, not the whole envelope.
 	writeJSONValue(w, http.StatusOK, dto.MapUpdatedProject(result.Project))
+}
+
+// requireSettingsAccess refuses with 403 unless the caller may change the
+// project's settings. It writes the error response itself.
+//
+// Allowed: a global customer_admin (the route records projects:update), or an
+// internal user who is the project's own Admin contact. On an Internal App
+// Support project only the project's own Admin counts.
+func (h *ProjectHandler) requireSettingsAccess(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, project entity.ProjectDetailsView) bool {
+	ctx := r.Context()
+	_, hasRole := middleware.GrantedActionFromContext(ctx)
+	internalApp := isInternalAppSupportType(project.SubscriptionType)
+	if hasRole && !internalApp {
+		return true
+	}
+
+	if !internalApp {
+		me, err := h.entity.GetMe(ctx)
+		if err != nil {
+			slog.ErrorContext(ctx, "entity GetMe failed", "userID", user.UserID, "err", summarizeErr(err))
+			mapUpstreamError(w, err, "Failed to retrieve user data.")
+			return false
+		}
+		if me.UserType != entity.UserTypeInternal {
+			writeError(w, http.StatusForbidden, ErrMsgForbidden)
+			return false
+		}
+	}
+
+	contacts, err := h.entity.ListProjectContacts(ctx, project.ID)
+	if err != nil {
+		slog.ErrorContext(ctx, "entity ListProjectContacts failed", "userID", user.UserID, "projectID", project.ID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to retrieve project contacts.")
+		return false
+	}
+	if !hasProjectAdminRole(contacts, user.Email) {
+		slog.WarnContext(ctx, "project settings update refused: caller is not the project's Admin", "userID", user.UserID, "projectID", project.ID)
+		writeError(w, http.StatusForbidden, ErrMsgForbidden)
+		return false
+	}
+	return true
 }
