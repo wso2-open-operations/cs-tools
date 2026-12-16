@@ -19,9 +19,13 @@ package handler
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/registry"
 )
 
 type fakeRegistryEntity struct {
@@ -102,6 +106,47 @@ func TestRegistryIsAdminFor_ReadOnlyOwnerNeedsAdminContact(t *testing.T) {
 			h := NewRegistryHandler(&fakeRegistryEntity{contacts: tc.contacts}, nil, "wso2_admin")
 			if got := h.isAdminFor(ctx, me, project, "me@example.com"); got != tc.want {
 				t.Fatalf("isAdminFor = %v; want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+type fakeTokenRegistry struct {
+	registryClient
+	token registry.Token
+	err   error
+}
+
+func (f *fakeTokenRegistry) GetTokenByID(context.Context, string) (registry.Token, error) {
+	return f.token, f.err
+}
+
+// TestAuthorizeTokenAction_ReadOnlyOwnerSeesOnly403 checks that a read-only
+// owner cannot tell a missing token from a malformed one: both are 403,
+// while any other caller still gets the specific error.
+func TestAuthorizeTokenAction_ReadOnlyOwnerSeesOnly403(t *testing.T) {
+	cases := []struct {
+		name     string
+		token    registry.Token
+		err      error
+		readOnly bool
+		want     int
+	}{
+		{"lookup fails, read-only owner", registry.Token{}, errors.New("not found"), true, http.StatusForbidden},
+		{"bad description, read-only owner", registry.Token{Description: "bad"}, nil, true, http.StatusForbidden},
+		{"bad description, other caller", registry.Token{Description: "bad"}, nil, false, http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewRegistryHandler(&fakeRegistryEntity{}, &fakeTokenRegistry{token: tc.token, err: tc.err}, "wso2_admin")
+			req := httptest.NewRequest(http.MethodDelete, "/registry-tokens/t1", nil)
+			if tc.readOnly {
+				req = req.WithContext(entity.WithViewAllReadOnly(req.Context()))
+			}
+			rec := httptest.NewRecorder()
+			h.authorizeTokenAction(rec, req, &middleware.UserInfo{UserID: "u1", Email: "me@example.com"}, "t1", "delete")
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d; want %d", rec.Code, tc.want)
 			}
 		})
 	}

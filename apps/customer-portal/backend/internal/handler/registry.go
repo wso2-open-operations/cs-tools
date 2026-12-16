@@ -271,10 +271,15 @@ func (h *RegistryHandler) SearchRegistryTokens(w http.ResponseWriter, r *http.Re
 // that project. Returns ok=false (having already written a response) if any
 // step fails or the caller lacks permission — matching the shared
 // authorization pattern of both DeleteRegistryToken and RegenerateRegistryToken.
+// A read-only owner gets the same 403 for every failure, so the lookups do not
+// reveal which tokens exist.
 func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, tokenID, failureNoun string) (ok bool) {
 	token, err := h.registry.GetTokenByID(r.Context(), tokenID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "registry GetTokenByID failed", "userID", user.UserID, "tokenID", tokenID, "err", summarizeErr(err))
+		if refuseReadOnlyOwner(w, r) {
+			return false
+		}
 		writeUpstreamMessage(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
@@ -282,6 +287,9 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 	info, err := registry.DeriveTokenInfoFromDescription(token.Description)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "registry DeriveTokenInfoFromDescription failed", "userID", user.UserID, "tokenID", tokenID, "err", summarizeErr(err))
+		if refuseReadOnlyOwner(w, r) {
+			return false
+		}
 		writeError(w, http.StatusInternalServerError, "Failed to "+failureNoun+" token")
 		return false
 	}
@@ -289,6 +297,9 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 	userDetails, err := h.entity.GetMe(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetMe failed", "userID", user.UserID, "err", summarizeErr(err))
+		if refuseReadOnlyOwner(w, r) {
+			return false
+		}
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
@@ -296,6 +307,9 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 	project, err := h.entity.GetProject(r.Context(), info.SnProjectID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", info.SnProjectID, "err", summarizeErr(err))
+		if refuseReadOnlyOwner(w, r) {
+			return false
+		}
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
