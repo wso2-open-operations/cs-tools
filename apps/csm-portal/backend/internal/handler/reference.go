@@ -99,14 +99,15 @@ func (h *ReferenceHandler) SearchTeams(w http.ResponseWriter, r *http.Request) {
 
 	// A team the registry knows keeps its registry key as id, plus its family and
 	// group ids, because every consumer of a team id resolves it by key. One it
-	// does not know is listed by its `team` id and name alone.
+	// does not know is listed by its `team` id and name, and, for an account-based
+	// team (type cre-abt / sre-abt), its family and group id read off the row.
 	teams := make([]directory.TeamResult, 0, len(upstreamTeams))
 	for _, t := range upstreamTeams {
 		if known, ok := h.dir.TeamResultByGroupName(t.Name); ok {
 			teams = append(teams, known)
 			continue
 		}
-		teams = append(teams, directory.TeamResult{ID: t.ID, Name: t.Name})
+		teams = append(teams, teamResultFromRow(t))
 	}
 	writeJSONValue(w, http.StatusOK, directory.SearchTeamsResponse{
 		Teams: teams, Total: total, Offset: page.Offset, Limit: page.Limit,
@@ -122,6 +123,24 @@ var errUnreadableTeams = errors.New("unreadable team search response")
 type upstreamTeam struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// teamResultFromRow lists a `team` row the registry has no display name for.
+// An account-based team's row id is the group id its accounts reference
+// (account.cre_team_id / sre_team_id), so the case-search team filters can use
+// it directly; without this a team missing from, or renamed against, the
+// registry vanished from the Cases CRE/SRE Team dropdowns.
+func teamResultFromRow(t upstreamTeam) directory.TeamResult {
+	r := directory.TeamResult{ID: t.ID, Name: t.Name}
+	groupID := strings.ToLower(t.ID)
+	switch strings.ToLower(strings.TrimSpace(t.Type)) {
+	case string(directory.FamilyCREAbt):
+		r.Family, r.CreGroupID = string(directory.FamilyCREAbt), groupID
+	case string(directory.FamilySREAbt):
+		r.Family, r.SreGroupID = string(directory.FamilySREAbt), groupID
+	}
+	return r
 }
 
 // searchEntityTeams reads page from the entity service's `team` table, one
