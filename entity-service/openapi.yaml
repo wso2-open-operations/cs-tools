@@ -44670,7 +44670,7 @@ components:
       properties:
         dimension:
           type: string
-          enum: [region, entryProduct, utmCampaign, emailClassification, qualification, qualifiedByCampaign, registrationTrend]
+          enum: [region, entryProduct, activatedProduct, utmCampaign, emailClassification, qualification, qualifiedByCampaign, registrationTrend]
         label:
           type: string
           maxLength: 255
@@ -45107,6 +45107,16 @@ components:
                     type: array
                     items:
                       type: integer
+        activationsByProduct:
+          type: array
+          description: Organisations that first opened each product's console in the period (the pairing's activated_on, set from console events within the organisation's trial), busiest first.
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              count:
+                type: integer
         utmCampaigns:
           type: array
           description: Entry registrations by utm_campaign of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest campaigns are listed and the rest are added together as OTHER.

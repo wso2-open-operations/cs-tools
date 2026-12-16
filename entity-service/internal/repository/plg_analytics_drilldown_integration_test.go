@@ -44,6 +44,15 @@ func TestDrilldownRowsEqualTheChartCountForEverySegment(t *testing.T) {
 		}
 	}
 
+	// Some organisations open consoles: one product it did not register on, one it did.
+	for i, product := range []string{"api-platform", "api-platform", "identity-platform"} {
+		if _, err := ingest.Register(ctx, domain.Registration{
+			CompanyID: "dd-company-" + strconv.Itoa(i) + "-" + suffix, InitiatingProduct: product, ExistingOrganizationOnly: true,
+		}, nil); err != nil {
+			t.Fatalf("activate %d: %v", i, err)
+		}
+	}
+
 	from := time.Now().UTC().AddDate(0, 0, -1)
 	rng := domain.AnalyticsRange{From: &from}
 	dash, err := analytics.Dashboard(ctx, rng)
@@ -77,6 +86,14 @@ func TestDrilldownRowsEqualTheChartCountForEverySegment(t *testing.T) {
 	check(domain.DrilldownUTMCampaign, dash.UTMCampaigns)
 	check(domain.DrilldownEmailClass, dash.EmailClassification)
 	check(domain.DrilldownQualification, dash.QualificationOverview)
+	check(domain.DrilldownActivatedProduct, dash.ActivationsByProduct)
+	activated := 0
+	for _, r := range dash.ActivationsByProduct {
+		activated += r.Count
+	}
+	if activated < 3 {
+		t.Errorf("activations by product = %v, want at least the three the fixture opened", dash.ActivationsByProduct)
+	}
 
 	hasOther := func(rows []domain.CountByLabel) bool {
 		for _, r := range rows {

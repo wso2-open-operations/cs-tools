@@ -1191,6 +1191,7 @@ type AnalyticsRange struct {
 const (
 	DrilldownRegion              = "region"
 	DrilldownEntryProduct        = "entryProduct"
+	DrilldownActivatedProduct    = "activatedProduct"
 	DrilldownUTMCampaign         = "utmCampaign"
 	DrilldownEmailClass          = "emailClassification"
 	DrilldownQualification       = "qualification"
@@ -1299,6 +1300,9 @@ type DashboardAnalytics struct {
 	RegistrationsOverTime         TimeSeries       `json:"registrationsOverTime"`
 	// RegistrationsByEntryProduct counts each organisation once, under its earliest registration's product.
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
+	// ActivationsByProduct counts, per product, the organisations that first opened its
+	// console in the period (a pairing's activated_on), busiest first.
+	ActivationsByProduct []CountByLabel `json:"activationsByProduct"`
 	// UTMCampaigns counts entry registrations by utm_campaign; NOT_RECORDED when none.
 	UTMCampaigns []CountByLabel `json:"utmCampaigns"`
 	// RegistrationsByRegion counts entry registrations by signup region, lower-cased; one with

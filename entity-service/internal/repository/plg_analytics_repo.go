@@ -170,6 +170,17 @@ func (r *analyticsRepository) Dashboard(ctx context.Context, rng domain.Analytic
 		return nil, err
 	}
 
+	// A pairing is activated when its console is first opened (activated_on), so an
+	// organisation counts once per product it opened, in the period it first did.
+	if out.ActivationsByProduct, err = r.countBy(ctx, `
+		SELECT pr.name, COUNT(*)::INT
+		FROM   plg_org_platform op
+		JOIN   plg_product pr ON pr.id = op.product_id
+		WHERE  op.activated_on BETWEEN $1 AND $2
+		GROUP  BY pr.name ORDER BY 2 DESC, 1`, from, to); err != nil {
+		return nil, err
+	}
+
 	// utm_campaign is free text a visitor sets in the landing URL, so the number of
 	// distinct values is unbounded: the busiest are kept and the rest folded into OTHER.
 	if out.UTMCampaigns, err = r.countBy(ctx, `

@@ -90,15 +90,30 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 			switch {
 			case act.orgID == "":
 				return &domain.IngestResult{Status: "skipped", Message: "organisation has not registered yet"}, nil
-			case act.pairingID != "":
-				// Already marked: nothing is written, not even a timestamp.
-				return &domain.IngestResult{Status: "unchanged", OrganizationID: act.orgID, OrgPlatformID: &act.pairingID,
-					Message: "product is already marked as activated"}, nil
 			case in.ActivationTrialDays > 0 && registeredOn.After(act.registeredOn.AddDate(0, 0, in.ActivationTrialDays)):
 				// The trial gives access to every product for a while, then turns read-only: a console
 				// event after that is not an activation.
 				return &domain.IngestResult{Status: "expired", OrganizationID: act.orgID,
 					Message: "the organisation's trial had ended"}, nil
+			case act.pairingID != "":
+				// The product is already there (its entry product, or one an earlier activation
+				// added). The pairing is left as it is; only when its console was first opened is
+				// recorded, and only ever earlier.
+				changed, err := markActivated(ctx, tx, act.pairingID, registeredOn, act.pairingOn)
+				if err != nil {
+					return nil, err
+				}
+				if err := tx.Commit(ctx); err != nil {
+					return nil, fmt.Errorf("commit activation: %w", err)
+				}
+				res := &domain.IngestResult{Status: "unchanged", OrganizationID: act.orgID, OrgPlatformID: &act.pairingID,
+					Message: "product is already marked as activated"}
+				if changed {
+					// "updated", as for a product added: the task counts both as an activation, and
+					// an older task knows no other word for it.
+					res.Status, res.Message = "updated", "recorded when the product's console was first opened"
+				}
+				return res, nil
 			}
 			// A console event cannot come before the organisation registered: if it appears to
 			// (clock skew, or the event reached us before the registration did), the product is
@@ -143,6 +158,12 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 			return nil, err
 		}
 		res.OrgPlatformID, pairingCreated = &pairID, created
+		if in.ExistingOrganizationOnly {
+			// A product added by its first console event is activated from that event.
+			if _, err := markActivated(ctx, tx, pairID, registeredOn, registeredOn); err != nil {
+				return nil, err
+			}
+		}
 		if err := upsertRegistrationMetadata(ctx, tx, pairID, in.Metadata); err != nil {
 			return nil, err
 		}
@@ -216,6 +237,8 @@ func isCloudPlatform(ctx context.Context, tx pgx.Tx, platform string) (bool, err
 type activationState struct {
 	orgID, pairingID string    // "" when absent
 	registeredOn     time.Time // when the organisation registered (its earliest registration)
+	// pairingOn is when the product's own pairing registered; the zero time without one.
+	pairingOn time.Time
 	// entryOn is when its earliest pairing registered (the entry product's); the zero time when it has none.
 	entryOn time.Time
 }
@@ -232,14 +255,16 @@ func lookupActivation(ctx context.Context, tx pgx.Tx, companyID, platform string
 		pairing *string
 		entryOn *time.Time
 	)
+	var pairingOn *time.Time
 	err := tx.QueryRow(ctx, `
 		SELECT o.id::TEXT, op.id::TEXT, o.created_on,
-		       (SELECT MIN(e.registered_on) FROM plg_org_platform e WHERE e.organization_id = o.id)
+		       (SELECT MIN(e.registered_on) FROM plg_org_platform e WHERE e.organization_id = o.id),
+		       op.registered_on
 		FROM   plg_organization o
 		LEFT   JOIN plg_org_platform op
 		       ON op.organization_id = o.id
 		      AND op.product_id = (SELECT p.id FROM plg_product p WHERE p.code = $2)
-		WHERE  o.moesif_company_id = $1`, companyID, platform).Scan(&out.orgID, &pairing, &out.registeredOn, &entryOn)
+		WHERE  o.moesif_company_id = $1`, companyID, platform).Scan(&out.orgID, &pairing, &out.registeredOn, &entryOn, &pairingOn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return activationState{}, nil
 	}
@@ -252,7 +277,28 @@ func lookupActivation(ctx context.Context, tx pgx.Tx, companyID, platform string
 	if entryOn != nil {
 		out.entryOn = *entryOn
 	}
+	if pairingOn != nil {
+		out.pairingOn = *pairingOn
+	}
 	return out, nil
+}
+
+// markActivated records when a pairing's console was first opened: activated_on is
+// only ever set or moved earlier, never later, so a repeated or older event is safe
+// to apply again. An event can not come before the pairing it opens (clock skew), so
+// the time is held at the pairing's own registration; the zero time means no bound.
+// It reports whether the column changed.
+func markActivated(ctx context.Context, tx pgx.Tx, pairingID string, at, notBefore time.Time) (bool, error) {
+	if !notBefore.IsZero() && at.Before(notBefore) {
+		at = notBefore
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE plg_org_platform SET activated_on = $2
+		WHERE  id = $1::UUID AND (activated_on IS NULL OR activated_on > $2)`, pairingID, at)
+	if err != nil {
+		return false, fmt.Errorf("mark activated: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // upsertCloudOrganization lands a registration keyed on the company id. No name,

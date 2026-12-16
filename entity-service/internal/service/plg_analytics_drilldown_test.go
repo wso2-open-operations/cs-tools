@@ -45,3 +45,16 @@ func TestDashboardDrilldownRefusesWhatNoChartCanSend(t *testing.T) {
 		})
 	}
 }
+
+// Every clickable chart has a dimension the service accepts, the activations chart's included.
+func TestDrilldownDimensionsCoverEveryChart(t *testing.T) {
+	for _, d := range []string{
+		domain.DrilldownRegion, domain.DrilldownEntryProduct, domain.DrilldownActivatedProduct,
+		domain.DrilldownUTMCampaign, domain.DrilldownEmailClass, domain.DrilldownQualification,
+		domain.DrilldownQualifiedByCampaign, domain.DrilldownTrend,
+	} {
+		if !drilldownDimensions[d] {
+			t.Errorf("dimension %q is not accepted", d)
+		}
+	}
+}

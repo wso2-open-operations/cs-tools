@@ -109,6 +109,8 @@ func (r *analyticsRepository) DashboardDrilldown(ctx context.Context, req domain
 		pred = "v.product_name = " + b.add(req.Label)
 	case domain.DrilldownUTMCampaign:
 		pred = utmPredicate(b, req.Label)
+	case domain.DrilldownActivatedProduct:
+		pred = "v.product_name = " + b.add(req.Label)
 	case domain.DrilldownEmailClass:
 		pred = valuePredicate(b, "ec.value_text", req.Label, "NOT_CLASSIFIED")
 	case domain.DrilldownQualification:
@@ -145,14 +147,23 @@ func (r *analyticsRepository) DashboardDrilldown(ctx context.Context, req domain
 	limit := b.add(req.Pagination.Limit)
 	offset := b.add(req.Pagination.Offset)
 	// The cohort every segment is cut from, shared by the page and its count.
+	//
+	// An activation is cut from its own cohort: the pairings whose console was first
+	// opened in the period, not each organisation's entry registration.
+	cohort := `op.registered_on BETWEEN $1 AND $2
+		  ` + entryRegistrationOnly
+	orderBy := `v.registered_on DESC, v.org_platform_id`
+	if req.Dimension == domain.DrilldownActivatedProduct {
+		cohort = `op.activated_on BETWEEN $1 AND $2`
+		orderBy = `op.activated_on DESC, v.org_platform_id`
+	}
 	body := `
 		FROM   plg_org_platform op
 		JOIN   plg_org_platform_v v ON v.org_platform_id = op.id
 		LEFT   JOIN plg_registration_metadata m ON m.org_platform_id = op.id
 		` + taskValueJoin("$3", "ec") + `
 		` + taskValueJoin("$4", "oc") + `
-		WHERE  op.registered_on BETWEEN $1 AND $2
-		  ` + entryRegistrationOnly + `
+		WHERE  ` + cohort + `
 		  AND  ` + pred + `
 		`
 	q := `
@@ -163,7 +174,7 @@ func (r *analyticsRepository) DashboardDrilldown(ctx context.Context, req domain
 		       NULLIF(TRIM(m.region), ''), m.utm_campaign, ec.value_text, oc.value_text,
 		       COUNT(*) OVER()
 		` + body + `
-		ORDER  BY v.registered_on DESC, v.org_platform_id
+		ORDER  BY ` + orderBy + `
 		LIMIT  ` + limit + ` OFFSET ` + offset
 
 	rows, err := r.db.Query(ctx, q, b.list()...)

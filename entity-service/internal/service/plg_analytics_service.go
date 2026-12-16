@@ -66,7 +66,7 @@ func (s *analyticsService) WorkQueue(ctx context.Context, req domain.SearchWorkQ
 
 // drilldownDimensions are the chart segments a drill-down can open.
 var drilldownDimensions = map[string]bool{
-	domain.DrilldownRegion: true, domain.DrilldownEntryProduct: true, domain.DrilldownUTMCampaign: true,
+	domain.DrilldownRegion: true, domain.DrilldownEntryProduct: true, domain.DrilldownActivatedProduct: true, domain.DrilldownUTMCampaign: true,
 	domain.DrilldownEmailClass: true, domain.DrilldownQualification: true,
 	domain.DrilldownQualifiedByCampaign: true, domain.DrilldownTrend: true,
 }
