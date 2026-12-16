@@ -4,6 +4,9 @@ Go HTTP server (`net/http`, standard library only) that owns all core CS-platfor
 
 ## Architecture
 
+> PostgreSQL is the only data source; there is no `DATA_SOURCE` setting. The `sn_writeback_failures` table and the `sn_*` id columns remain in the
+> schema (migrations are forward-only); nothing writes the table.
+
 > **`cmd/` holds exactly one directory: `cmd/api`.** Never add a second
 > `package main` there — Choreo's build picks this service's main package from
 > `cmd/`, and a second directory fails the pipeline. It also drags dev-only
@@ -54,12 +57,11 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `SERVER_READ_TIMEOUT` | no | `60s` | Main API server read timeout (Go duration, e.g. `60s`); must be > 0 |
 | `SERVER_WRITE_TIMEOUT` | no | `60s` | Main API server write timeout; must be > 0 |
 | `REQUEST_TIMEOUT` | no | `60s` | Per-request context timeout; must be > 0 |
-| `UPSTREAM_CLIENT_TIMEOUT` | no | `60s` | Data-source HTTP client timeout; must be > 0 |
+| `UPSTREAM_CLIENT_TIMEOUT` | no | `60s` | Still parsed and validated (must be > 0), but nothing reads it since the ServiceNow HTTP client was removed |
 | `EVENT_HUB_BROKER` | no | — | Kafka-compatible bootstrap address; feature-gates `EventPublisherService` (see "Event Hub publishing" below) |
 | `EVENT_HUB_CONNECTION_STRING` | no* | — | Event Hub namespace Shared Access Policy connection string. *Required once `EVENT_HUB_BROKER` is set |
 | `EVENT_HUB_TOPIC` | no* | — | Event Hub (Kafka topic) name. *Required once `EVENT_HUB_BROKER` is set |
 | `EVENT_PUBLISHING_ENABLED` | no | `false` | Must be `"true"` for `EventPublisherService` to actually get constructed, even with `EVENT_HUB_BROKER` fully configured — a separate safe-by-default kill switch |
-| `CUSTOMER_ROLES` | no | — | Comma-separated ServiceNow role names whose presence on a case comment's resolved author marks a customer reply, `DATA_SOURCE=servicenow` only; the Postgres data sources decide this from the caller's identity instead — see "Customer-reply state transition" below |
 | `SALES_ENTITY_BASE_URL` | no* | — | REST `sales/sales-entity-service` base URL (not GraphQL `sales/entity-graphql-service`). *Required once any `SALES_ENTITY_*` var is set |
 | `SALES_ENTITY_TOKEN_URL` | no* | — | OAuth2 token endpoint (client_credentials grant) |
 | `SALES_ENTITY_CLIENT_ID` | no* | — | Choreo connection client id |
@@ -94,7 +96,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `CSM_AUDIT_LOG_MONTHS_AHEAD` | no | `3` | Months past the current one that get an audit log partition when `POST /audit-log/maintenance` runs (see "Audit log maintenance" below). Must be 2 to 24: below 2 the log's own health check reports a problem every day. Any other value falls back to 3, with a warning naming it |
 | `CSM_AUDIT_LOG_RETENTION_MONTHS` | no | `18` | How long audit rows are kept. Each weekly `POST /audit-log/maintenance` run deletes (detaches and drops) the monthly partitions that ended at least this many months ago; nothing is archived. Must be 12 to 120: the floor stops a typo from deleting recent history. Any other value falls back to 18, with a warning naming it |
 | `SALESFORCE_INGEST_RETRY_INTERVAL` | no | `5m` | How often the Salesforce ingest retry worker re-runs memberships whose DATABASE step FAILED because their project or account was not in CSM yet, and how old such a failure must be before it is re-run (see "Salesforce ingest ledger and the delayed-retry job" below). `0` disables the job, and so does an unparseable or negative value (logged as a warning; it fails closed rather than falling back to `5m`). Only runs when `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=true` |
-| `CSM_MIGRATION_PORTAL_WRITES_ENABLED` | no | `false` | Must be `"true"` to register the four portal-driven membership write routes under `/projects/{id}/contacts` (see "Portal-driven membership writes" below). Also needs `DATA_SOURCE=postgres`, a pool, and the full `SALES_ENTITY_*` set (`Config.HasPortalMembershipWrites`). Off means the routes are **not registered at all**, not 403 |
+| `CSM_MIGRATION_PORTAL_WRITES_ENABLED` | no | `false` | Must be `"true"` to register the four portal-driven membership write routes under `/projects/{id}/contacts` (see "Portal-driven membership writes" below). Also needs a pool and the full `SALES_ENTITY_*` set (`Config.HasPortalMembershipWrites`). Off means the routes are **not registered at all**, not 403 |
 | `SALESFORCE_DEFERRED_WRITES_ENABLED` | no | `false` | Must be `"true"` to let a portal invitation survive a sales-entity-service outage: the rows commit with NULL `sf_id`, a `salesforce_write_request` row is recorded, and `salesforce.membership_write.requested` is published for this service's own consumer to finish (see "Deferred Salesforce writes" under "Portal-driven membership writes"). Also needs `HasPortalMembershipWrites` and `EVENT_HUB_BROKER` + `EVENT_PUBLISHING_ENABLED=true`; without them it is logged and stays off. Off = an outage fails the invitation with 503 as before |
 | `SALESFORCE_WRITE_EVENT_HUB_TOPIC` | no | `salesforce-writes` | Topic the deferred-write **commands** are published to, consumed by sales-entity-service (digiops-sales, `membershipwrite`). The Event Hub must exist or every deferred invitation's publish fails (recorded in `event_publish_failures`, the request stays unpublished) |
 | `SALESFORCE_WRITE_RESULTS_TOPIC` / `SALESFORCE_WRITE_RESULTS_DLQ_TOPIC` | no | `salesforce-write-results` / `…-dlq` | Topics sales-entity-service **answers** on (`salesforce.membership_write.completed` / `.failed`) and this service's dead-letter copy of them. Both must exist |
@@ -124,7 +126,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ALERT_SMART_GROUP_WINDOW` | no | `2m` | How far either side of an incident's first alert its deployment panel (`GET /incidents/{id}/deployment-alerts`) looks for other alerts of the same service and environment. At most 1h; a value that does not parse keeps the default. Read only, so it applies under every `ALERTING_VERSION`. See "Smart incidents, slice 1" in `docs/specs/sre-alerts-v2.md` |
 | `ALERT_SMART_INCIDENT_MODE` | no | `off` | Smart incidents: `off`; `shadow` (needs `hybrid` or `v2`) analyses and records each window's grouping, raising nothing; `on` (needs `v2`) raises one incident per group of two or more alert types with one root cause. Any other value refuses to start. See "Smart incidents, phase 2 part 1" in `docs/specs/sre-alerts-v2.md` |
 | `ALERT_SMART_INCIDENT_POLL_INTERVAL` | no | `15s` | How often the worker windows new alerts and closes due windows; 1s to 5m |
-| `ALERT_SMART_INCIDENT_PAGE` | no | `false` | Let a smart incident page. Off, its `incident.created` carries `suppressPaging` (Chat card and SLA clocks, no call, no ladder). Deploy csm-notification-service first |
+| `ALERT_SMART_INCIDENT_BY_CALL` | no | `off` | Let a smart incident place calls: `on` or `off` (`true`/`false` accepted, anything else refuses to start). Off, its `incident.created` carries `suppressPaging` (Chat card and SLA clocks, no call, no ladder). Replaces `ALERT_SMART_INCIDENT_PAGE`, which is no longer read. Deploy csm-notification-service first |
 | `ALERT_SMART_INCIDENT_AI_URL` | shadow/on | — | csm-ai-integration-service base URL, an http(s) URL with a host; https when the credentials below are set. Only cleaned alert fields are sent |
 | `ALERT_SMART_INCIDENT_AI_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` | no | — | OAuth2 client credentials for it; all or none; the token URL must be https |
 | `<SOURCE>_ALERT_CONFIG` | no | per source | Each source transform's own settings, read as alert-ingestion reads them (`internal/alertsource`, `utils.AlertConfigRaw`) |
@@ -139,21 +141,117 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `HOLIDAY_CALENDAR_BASE_URL` / `HOLIDAY_CALENDAR_TOKEN_URL` / `HOLIDAY_CALENDAR_CLIENT_ID` / `HOLIDAY_CALENDAR_CLIENT_SECRET` | no* | — | Choreo connection to the calendar-events service the leave app reads holidays from (`GET /holidays`). All four or none (`Validate`). Unset: no holidays are fetched; the roster shows what is stored. See "Team Schedule public holidays" |
 | `HR_ENTITY_BASE_URL` / `HR_ENTITY_TOKEN_URL` / `HR_ENTITY_CLIENT_ID` / `HR_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection to the HR entity GraphQL service (the GraphQL endpoint URL), for each member's location. All four or none. Unset: every member falls back to their team's country |
 
-\* `DB_USER`/`DB_PASSWORD`/`DB_NAME` are required when `DATA_SOURCE=postgres`
-and **optional** when `DATA_SOURCE=servicenow`, where entity reads and writes
-go to the SN integration service instead. They are all-or-nothing in both
-modes — `Config.Validate` rejects a partial set, so a typo can't silently
-disable the Postgres-only endpoints. With `DATA_SOURCE=servicenow` and no
-database, `Config.HasDatabase` is false, `cmd/api/main.go` opens no pool, and
-`NewRouter` skips registering the two Postgres-only feature sets
-(`/event-publish-failures*`, `/sla-status`), which then 404.
-A failed Event Hub publish is logged instead of recorded — see
-`EventPublisherService.Publish`'s nil-`failures` branch.
+\* `DB_USER`/`DB_PASSWORD`/`DB_NAME` are all required: `Config.Validate` fails
+startup without them. (`NewRouter still tolerates a nil pool, which tests rely on.)
 
 `CSM_TEAM_REGISTRY` and `CSM_USER_ROLES` are **not read here**. The team registry
 and the assignable-role allow-list are organisation vocabulary and live in the CSM
 portal backend (`apps/csm-portal/backend`), resolved once at startup. This service
 holds no organisation vocabulary at all — do not reintroduce it.
+
+## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
+
+Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE case Git issues".
+Two choices to keep:
+
+- **The three product SME teams are typed `sme-integration`, `sme-apim`, `sme-iam`** and belong
+  to the CRE case flow, not the SRE -> SME incident page. `routeGroupWhere` (Alert Settings route
+  and room options) leaves out every team in `sme_git_issue_team`; a new reader of SME teams for
+  the incident flow must leave them out the same way. Since 0321 each has an SME roster (its own
+  rota, Day and Night windows, L1-L3 turns), so the Roster, the catalogue and the paging
+  readiness SME teams include them. The catalogue reads their members from `sme_git_issue_member`
+  (lead from `sme_git_issue_lead`), active internal users only (`smeGitIssueActiveInternal`), and so
+  do `UserInTeam`, the lead lookups (`LeadsTeam`, `LeadTeamsFor`, `LeadFamiliesFor`) and the Rota
+  Manager checks (`RotaMarkerTeamsFor`, `ListRotaMarkers`). Removing a member also removes
+  their upcoming turns on the team (`DeleteMember`, one transaction), and a turn write that puts
+  someone on the team holds that member's row (`lockSMEGitIssueMember`, `FOR KEY SHARE`, 409
+  `sme_team_not_member`) so it and a removal serialize: a new turn (`CreateAssignment`), a turn given
+  to another person (`UpdateAssignment`'s swap) and a range apply. An edit that keeps the same person
+  and a window clear put nobody new on the team and take no lock. The ordinary `team_member` writes refuse these teams (409 `sme_git_issue_team`), and a
+  new team whose `sme-<key>` type is taken is a 409 (one rota per type, so it would share one), and the worklog report's
+  rota reads leave out every turn on these teams. `POST .../teams` adds the rota in its own
+  transaction (`team_schedule_ensure_sme_git_issue_rota`). Settings `rounds` is fixed at 3.
+  Settings `priorities` (0323, `TEXT[]`, default `{P0}`, a check keeps it within P0-P3 and with
+  P0) is which Git issue priorities call: P0 always, P1-P3 when switched on. A save without it keeps
+  the stored set (`COALESCE`), so an older page cannot reset it; `canonicalSMEPriorities` adds P0
+  and orders the rest, and refuses anything else with a 400.
+- **Their members live in `sme_git_issue_member`, not `team_member`** (0313). `team_member` is read
+  by rotas, worklog/timesheet reports, CR approvals, escalations and profiles; a product SME put on
+  one of these teams must not appear in any of them through `team_member`. Their own team's SME
+  roster (0321, above) is the one rota they do appear on, read from `sme_git_issue_member`. A lead must be a member, and the database holds
+  it: `sme_git_issue_lead (team_id, user_id)` references the member row (0313), so a racing lead
+  write and member delete can't both commit (the delete answers "is a lead", the lead write "not a
+  member"). Re-pointing a team's repository is refused (409 `sme_team_scoped_leads`) while a lead is
+  called for a product the new repository has not got; a lead write takes the same team-row lock and
+  re-checks its products against the current repository (409 `sme_team_repository_changed`), so the
+  two can't race past each other. A blank product entry is a 400, never "all
+  products". The SME writes refuse a body that is not a JSON object (`decodeSMEObject`): `null`
+  decodes into an empty request, which for a lead would mean all products.
+- **Their settings live in `sme_git_issue_setting`, not `paging_ladder_value`.**
+  csm-notification-service decodes the saved ladder values strictly, so a key it does not know
+  yet would make it refuse every saved setting, CRE and SRE included.
+- **The `case.github_issue_opened` event is queued in `event_outbox`, never only published.**
+  A P0 issue whose one publish failed would otherwise call nobody. `Record` writes the queue
+  row in the record's transaction; the service publishes it at once and
+  `CaseGitIssueOpenedDrainer` retries what failed (`OutboxDrainer` / `OutboxQueue`, shared with
+  the ACP reactivation notices, by entity type). Every `event_outbox` drainer filters on its
+  own `entity_type`, so a new type there needs its own drainer and nothing else.
+- **An issue seen on GitHub calls too, case or no case** (`WithSMEGitIssueTrigger`, in front of
+  the issue sync on `POST /github/deliveries`). An `issues` delivery that opens an issue with a
+  priority label (P0-P3, the highest when there are several), or adds one, in a repository in
+  `sme_git_issue_team` queues the same event with that priority. Every priority is queued:
+  csm-notification-service calls only those switched on (P0 always), and keeps nothing for one that
+  is off, so a P2 seen while P2 is off does not stop the issue calling once it is raised to P0
+  (`QueueObservedGitIssue`), with the case if the portal recorded the issue. It runs before the sync
+  because the sync skips unmapped repositories and our own account's issues. If the event cannot be
+  queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
+  redelivered (the sync answers the redelivery as already applied); a failed publish is the
+  drainer's to retry and fails nothing.
+- **The stop check reads what the webhooks stored, not GitHub** (migration 0315,
+  `WithSMEGitIssueStateRecorder`, `GET /sme-git-issues/status`, service credential
+  only). The calls stop when the issue is assigned and "In Progress" on a project
+  board, or closed. The recorder wraps the P0 trigger on the delivery handler and
+  records every `issues` / `issue_comment` delivery for an SME repository (state,
+  assignees, node id) and every `projects_v2_item` delivery for one of those issues'
+  board items, with or without an event publisher. Board events come only from an
+  **organization** webhook (GitHub sends them to no repository webhook), which sends
+  every board in the organization: an event whose issue's node id is not yet in
+  `sme_git_issue_state` is held in `sme_git_issue_board_pending` (0322) and applied
+  when the issue is first recorded (GitHub does not deliver in order; dropping it
+  lost an "In Progress" set in that window), and held rows go after 3 days. Record
+  and RecordBoard take an advisory lock on the issue node id, so a held event can't
+  commit after its issue already took the held ones. A failed write fails the delivery before the
+  trigger and the sync run (every write is safe to repeat). Ordered by GitHub's own
+  `updated_at`; it is whole seconds, so an issue snapshot with an equal one keeps
+  only what both say (the assignees both name; closed only when both are). Board
+  events at an equal second likewise never depend on arrival order: removed if
+  either says so, a value kept only if both agree (else cleared). A held event
+  past 3 days is never applied. A deleted or archived item is kept, marked removed, and an edit never
+  brings it back. Only the board field named "Status" counts (recorder and `Status()`,
+  ignoring case and leading or trailing spaces): its option "In Progress" (`smeGitIssueInProgress`) takes
+  the issue, and another field with an "In Progress" option does not. Another field's
+  edit is passed as `RenameOnly` and records that field's name (GitHub sends no
+  rename event, so a renamed Status field stops counting at its next edit) and its
+  value, in order: for a recorded issue it is stored like a Status edit, so an
+  older "In Progress" delivered after it never comes back once another item's edit
+  names the field Status again; for an issue not recorded yet only a held value is
+  updated (`recordRenameOnly`, which takes the issue locks before the field-name
+  row, in `RecordBoard`'s order). A field's
+  name is kept per field (`sme_git_issue_board_field`, 0324), ordered by `updated_at`
+  like a value: a delayed older delivery never renames it back, a Status edit made
+  before a rename never brings the old name back, and two at one second stay Status
+  only if both say Status, whichever arrives first. `Status()` reads that name (the
+  value's own copy only for rows from before 0324). A draft item's Status edits are
+  held under `draft:<item>` and move to the issue on `converted`; the conversion is
+  remembered for 3 days (`sme_git_issue_board_conversion`, 0324), so a draft edit
+  delivered after it goes to the issue instead of being held for nobody.
+- **Only an active internal user counts as a lead.** `smeLeadSelect` joins on `is_active` and
+  `user_type = 'INTERNAL'`; the pager reads that list, so a lead who leaves or becomes external is
+  never called. The row stays, so one who comes back is a lead again. Only the delivery handler is wrapped: `githubSync`
+  stays unwrapped because the `WithGithub*` options set fields on it in place. Needs the GitHub
+  integration on (the route), each SME repository's webhook sending Issues events, and the
+  organization webhook sending Projects v2 items, both to `operations/csm-webhooks/github`
+  with its one secret.
 
 ## Team Schedule public holidays
 
@@ -174,7 +272,23 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   with `POST /team-schedule/public-holidays/refresh` (service credential, 202, background).
   One run at a time per process. It upserts the current and next year for every country in
   use plus the two fallbacks. A failed or empty country-year keeps what is stored, so a
-  transient answer never wipes a year. Re-running is safe.
+  transient answer never wipes a year. Re-running is safe. The daily run starts **always**,
+  calendar configured or not: with neither `HOLIDAY_CALENDAR_*` nor `HR_ENTITY_*` it fetches
+  nothing but still places the Public holiday tags for the stored (manual) days.
+- **Added by hand** (migration 0293, `team_schedule_public_holiday.source` = `CALENDAR` /
+  `MANUAL`, `updated_by`): where no calendar is configured (prod today) this is the only
+  source. `GET /team-schedule/public-holidays?from&to&country` (internal staff, at most 366
+  days) lists the stored days with their source, the countries (stored ones plus Sri Lanka
+  and India) and `canEdit`; `POST /team-schedule/public-holidays {country, holidays:[{date,
+  title}]}` (up to 200 days, last year to two years ahead) stores them as MANUAL, a day
+  already stored taking the new title; `DELETE /team-schedule/public-holidays/{country}/{date}`
+  removes any stored day (404 when none). Writes are for a portal admin or a rota admin of
+  any family (`HolidayEditorCheck`, `schedule_holiday_editor.go`); a lead or Rota Manager may
+  not, because a holiday is per country and shared by every family. Each write places the
+  tags again in the background (`placeSoon`, past the request deadline), which also takes
+  away a removed day's untouched tags. **The refresh replaces only CALENDAR rows**
+  (`ReplaceCountryRange`): it never deletes a manual day or retitles one, so a calendar
+  configured later cannot wipe what was added by hand.
 - **Read:** `POST /team-schedule/public-holidays/search` reads only the stored copy, so the
   roster works while the services are down. A holiday is not leave and moves no shift.
 - **Working on a public holiday (CRE only)**, `service/holiday_availability_service.go`,
@@ -183,8 +297,11 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   - **The tag.** After every successful refresh (`WithHolidayTagPlacer`) the Team Schedule
     places a `PH` "Public holiday" tag (ALLOCATION, `excludes_from_timesheet`, family CRE,
     colour EXC, note "<title> — public holiday in <country>", actor `team-schedule-holidays`)
-    on every member of a rostered CRE team (management left out) for each weekday holiday of
-    their country in the next 21 days. Like every tag it takes the day off the timesheet (the
+    on every member of a rostered CRE team (management left out) for each coming weekday holiday
+    of their country, however far ahead (two years at most, a guard against a mistyped year), so
+    the roster shows a holiday's tags as soon as it is stored; a past day is never tagged. Leave
+    marked later over a tagged day cuts the tag out (`ApplyAbsence`), so an early tag blocks
+    nobody, and since the placement is recorded the tag does not come back. Like every tag it takes the day off the timesheet (the
     worklog's `worklogLeaveQuery` rule) and the person off the rota (`absenceOn`), so Case
     Alerts does not call them. A lead or rota manager makes somebody available by removing the
     tag; then the person is on the rota and called as usual. No worklog or Case Alerts code
@@ -193,7 +310,18 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
     placement and is kept after the tag is removed, so a removed tag is never placed again. A
     day the person already has any tag on (leave wins) is skipped and tried again the next day.
     A weekend holiday gets no tag. A holiday the calendar drops takes away its tags that nobody
-    touched (still one day, created and updated by the actor) and forgets the placements.
+    touched (still one day, created and updated by the actor) and forgets the placements. So does
+    a tag whose country is no longer the person's (location changed, the India team became known)
+    or whose person left CRE (`RemoveMisplacedHolidayTags`, every run); their own country's holiday
+    is then placed. An empty member read removes nothing.
+    **Removal versus a run already placing:** `PlaceHolidayTag` tags only a day still stored and
+    holds that holiday row `FOR SHARE` until the tag commits, so a removal (by hand or by the
+    calendar) waits for it and the cleanup it starts sees the tag; and the cleanup never
+    forgets a placement whose tag is still standing untouched (one committed after its read),
+    so the next run removes that tag instead of leaving it with no record. A tag the cleanup
+    removes has its placement forgotten by its tag id in the same transaction, so a holiday
+    stored again meanwhile cannot leave a placement with no tag. Both are covered by
+    `TestHolidayAvailabilityRepository_RemovedHolidayRace`.
   - **Fully marked** = every rota turn (`is_rotation` assignment) the team holds that day has
     its person available (no tag that day) **and** the team is confirmed
     (`team_schedule_holiday_confirmation`, one row per team and day). Confirm
@@ -201,19 +329,172 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
     (`DELETE`) need a user token of whoever may change the team's rota (`RotaWriterCheck`: its
     lead, its rota manager, a CRE rota admin or the CRE/CS head, a portal or CSM admin); a
     confirm is refused with 409 `holiday_turns_uncovered`, naming the turns, while a turn has
-    nobody. A turn that loses its person after the confirm reads `NEEDS_ATTENTION` and the
-    reminders resume. Statuses: `NEEDS_MARKING`, `AWAITING_CONFIRMATION`, `CONFIRMED`,
-    `NEEDS_ATTENTION`.
+    nobody. Statuses: `NEEDS_MARKING`, `AWAITING_CONFIRMATION`, `CONFIRMED`,
+    `NEEDS_ATTENTION`. **Nothing uses the confirmation any more**: the portal dropped the
+    "Public holidays coming up" card that offered it (adding the holiday places the tags, and a
+    lead removes the tag from whoever works), and it no longer decides any reminder. The routes
+    and the table stay until they are removed on purpose.
   - **Reads.** `POST /team-schedule/holiday-availability/search` (internal staff, at most 70
     days): one entry per team and day with each member's status (TAGGED / AVAILABLE / AWAY),
     the uncovered turns, the confirmation and `canConfirm` for the caller.
   - **Reminders** (service credential only, for csm-scheduled-tasks'
     `holiday_availability_reminder`): `POST .../reminders/due {today}` lists, per team and
-    holiday in the next 14 days, the latest stage whose day has come -- `notice` (14 days
-    before, always), `week` (7 days), `two_days` / `one_day` (working days; a Monday holiday:
-    Thursday and Friday) only while not fully marked -- not yet recorded, with the team's
-    leads and rota managers; `PUT .../reminders/{teamKey}/{date}/{stage}` records one
-    (`team_schedule_holiday_reminder_sent`). A stage whose day passed unsent is not caught up.
+    holiday in the next 14 days, the one `notice` not yet recorded (whether or not the team is
+    marked; a holiday stored within 14 days still gets it), with the team's leads and rota
+    managers; `PUT .../reminders/{teamKey}/{date}/{stage}` records it
+    (`team_schedule_holiday_reminder_sent`). The `week` / `two_days` / `one_day` follow-ups are
+    no longer due; they stay valid to record, as older rows carry them. The task copies the
+    CRE rota admins on each notice.
+
+## Case emails say who is a project contact (`customerRecipients`)
+
+The five `case.*` email events (created, comment added, status changed, assigned, severity changed) carry `customerRecipients`, the part of `recipients` who get the customer-portal link: the case's watchers who are contacts of its project in state `REGISTERED`, `INVITED` or `RE-INVITED` (so an external user is never sent the CSM link; a `DEACTIVATED` contact or one with no state is not a contact, and an external watcher who is neither is left off the watch list, by `fetchCaseWatchers` and again by the pre-send `filterActiveWatchListUsers`, which keeps the same three states; `WatchListUser.IsProjectContact`, read by `fetchCaseWatchers` through `account_contact.user_id`), whatever their user type, so an internal user added as a contact is treated as a customer. A default watcher is never one (the five stakeholders and the onboarding owner, even when also a contact), nor is the case's assigned engineer (`withAssignedEngineer`: an internal user who is both gets the CSM link, since work notes exist only there; a customer project's engineer is not a contact, so nothing changes), nobody is one on an internal case (`work_item.is_internal`, hidden from the customer portal, so a customer link could not open it), and for an announcement every recipient resolved from the project's contacts is. Always sent (`caseCustomerRecipients`, never nil): `[]` means nobody is a contact. csm-notification-service sends them the customer link and everyone else the CSM link; a consumer without the field classifies by role. The events also carry `recipientUserIds` (lowercased email to user id, from the watch list, stakeholders included), which the consumer logs instead of addresses. Deploy csm-notification-service first, it decodes strictly.
+
+## Announcements never name their author
+
+An announcement's own `createdBy` is `domain.SystemUserReference()` (`email: "system"`, `name: "System"`) on
+`GET /cases/{id}`, case search and the registry rows. The real creator stays in `work_item.created_by`.
+
+Comments show their real author, except an announcement update the CSM portal fans out to each case. That one
+sends `asSystem: true` on `POST /cases/{id}/comments`. It is honoured only for the CSM portal backend
+(`CSM_PORTAL_BACKEND_CLIENT_ID`) and only on an announcement; otherwise it is ignored (the ServiceNow data
+source ignores it too: announcement requests have no ServiceNow equivalent). The stored `created_by`
+is then `system` (the poster stays in `announcement_request_updates`) and the create response says `system`
+too. Reads map it with
+`domain.NewAuthorReference`. Comments fanned out before this keep their real author.
+
+## Audit log maintenance
+
+Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_audit_log` (one row per changed field, one partition per UTC month) and `audit_config` (the tables that are audited). A table is audited only after `register_audit()` is called for it, normally in the migration that creates it.
+
+### What is logged
+
+- **Updates and deletes only.** Every audit trigger is `AFTER UPDATE OR DELETE`, `audit_config` included. An update logs each changed field (old and new value). A delete logs one row per record (migration `0307`): `field_name` is `__row__` and `old_value` holds the whole old row as a JSON object, so the record can still be read after it is gone. NULL, excluded and `updated_on` / `updated_by` columns are left out of it, a masked column reads `[hidden]`, and a value over 8192 bytes reads `[value too large]`, each column on its own so one large field does not hide the rest.
+- **`updated_on` and `updated_by` are never logged**, on any table. `audit_log_row_change` always leaves them out: each log row already has the actor and the time, and jobs that rewrite them on every run (the Salesforce ingest) would only add noise. An update that changes only those two logs nothing.
+- **Who added or changed a row is the row's own columns** (`created_by`, `created_on`, `updated_by`, `updated_on`), not the log. An audited table must carry them or an equivalent: `work_item`'s cover the 14 type tables that share its id, `case_attachment` has `uploaded_by`, `plg_note_revision` has `edited_by` / `edited_on`.
+- **Adding the columns to a table that lacks them** goes in a migration of its own, as `0304` did: nullable, `created_on DEFAULT now()`, `created_by DEFAULT audit_actor()`, and a `BEFORE UPDATE` trigger `csm_stamp_update` (`audit_stamp_update()`) that sets `updated_on` / `updated_by`. It is an ordinary trigger, so it does not fire under `session_replication_role = replica`; the audit trigger does.
+- **`created_by` is mandatory on `role`, `team`, `team_member`, `"user"` and `user_role`** (`0305`): `NOT NULL` with `DEFAULT audit_actor()`, so an insert that leaves it out is stamped instead of failing. A table that still holds a NULL stops the migration, naming the table and the row count.
+- **Staff on the customer portal.** For an INTERNAL-only user, `ResolveScope` (customer portal backend client id only) has two outcomes, and no tab or flag is involved. (1) The backend sends `x-scope-to-memberships: true` for a user outside its write groups: `ProjectIDs` from `RegisteredProjectIDs`, `HasInternalAccess` false, so they are a customer on their contact projects and see nothing else. (2) Otherwise they are staff (`Unrestricted`) with `ContactProjectIDs` filled in, and on a case whose project is in that list they are treated as the customer: the customer state table, no resolution fields (`UpdateCase`) and the customer-reply move to Waiting on WSO2. Everywhere else they keep their staff rules, except that closing a case outside their contact projects is refused (403). Every other caller, client id or user type ignores the header, and it can only narrow. (3) An **account owner** outside the write groups: the backend sends `x-view-all-read-only: true` (`auth.Identity.ViewAllReadOnly`) instead; `scopeForUser` (`internalViewOwnerReadOnly`) asks `OwnsAccount` (the user is in any of `customer_success_manager_id`, `technical_owner_id`, `secondary_technical_owner_id`, `account_manager_id`, `renewal_account_manager_id` of a non-deleted account, fixed text, no setting) and returns `Unrestricted` + `ReadOnly`: every project for a read (read-only transaction, `viewerProjectIDsStatement`). A write is different: `callerIdentityMiddleware` drops the header and sets `ScopeToMemberships`, so the owner is a customer on their contact projects (writable there, refused elsewhere). A non-owner falls back to (1); `x-scope-to-memberships` wins when both headers are sent, so the My projects filter still narrows. `GET /users/me` reports `ownsAccounts` for an INTERNAL user. See `docs/specs/internal-users-in-customer-portal.md`.
+- **Who is the actor.** The trigger reads `app.audit_actor`, then `app.viewer_email`, then the database role. `repository.WithSystemIdentity` clears the viewer, so it keeps the person in `SearchScope.AuditActor`, and `queueIdentity` / `setCallerIdentity` set `app.audit_actor` with `app.viewer_email`. `ResolveScope` fills `AuditActor` for staff on any portal and for an `M2M_CLIENT_IDS` service that forwards a user token. A job with no request has no person, so its rows name the database role.
+- **A failing log insert does not fail the business write** (migration `0306`, which replaces the function `0295` installed; `0295` is not edited because prod had already applied it). `audit_log_row_change` runs its work in a block with an `EXCEPTION WHEN OTHERS` handler (a subtransaction per audited row change), so an error while logging (disk full, a damaged log table, a fault in the function) becomes one WARNING per row change, `audit: could not log UPDATE on public.user record <record id> columns [first_name, last_name]: <error> (SQLSTATE <code>)`, and the update or delete goes through. It names the table, the record (the audit key) and every column that was to be logged, never a value; it carries no actor, as an email is personal data. If working those out fails too, they read `(unknown)`. That change's log rows are all skipped, never half written. The cost is silent gaps in the history, so alert on that WARNING in the database log, on disk space and on `audit_partition_health()`. Measured on 10,000 audited updates, the handler adds no visible time. A transaction that logs more than 64 row changes holds more than 64 subtransaction ids; PostgreSQL then slows other sessions' snapshots until it ends (not measured here), so keep bulk jobs to short transactions. A missed month is not such an error: its rows go to the catch-all partition.
+- The `INSERT` branch in `audit_log_row_change` and `'INSERT'` in the action check are unused but kept: a database with older INSERT triggers keeps working while it is converted.
+
+### Tables that are audited
+
+| Migration | Tables |
+|---|---|
+| `0296`, `0297` | `work_item` and its 14 types, every column |
+| `0298` | `account`, `account_contact`, `project`, `project_contact`, `project_contact_group`, `user`, `role`, `user_role`; `account.sync_time_stamp` left out |
+| `0299` | `case_attachment`, `case_escalation`, `comment`, `comment_attachment`, `customer_call`, `sla`, `time_card`, `work_item_attachment`, `work_item_feedback`, `work_item_watcher` |
+| `0300` | `deployed_product`, `deployment`, `deployment_attachment`, `product`, `product_version`, `product_vulnerability`, `project_group`, `project_group_role`, `project_role`, `project_type` |
+| `0301`, `0302` | `case_escalation_notification_list`; `team`, `team_member` |
+| `0303` | `sf_invoice`, `sf_opportunity`, `sf_opportunity_link`, `sf_opportunity_product` (`sync_time_stamp` and `updated_on` left out), `sla_policy`, `plg_note_revision` |
+
+Other tables are added in their own migration when wanted. The Salesforce ingest writes the `sf_*` tables, so a bulk run pays the audit cost per row, and its rows name the ingest's database role. A column added to an audited table later is recorded with no change. Exclusions, masks and the binary-column rule are fixed by column name at registration: a `bytea` column added later is recorded, and renaming an excluded or masked column starts recording it, so call `register_audit` again after either.
+
+### The weekly upkeep
+
+`POST /audit-log/maintenance` (`serviceOnly`; `service.AuditLogMaintenanceService`) is called by `operations/csm-scheduled-tasks`, weekly (Mondays) by default, (its `audit_log_maintenance` sub-cron, which retries a failed run and mails the failure). This service has no scheduler for it, and one must not be added.
+
+- **Off unless `CSM_AUDIT_LOG_ENABLED=true`** (default false): the route is not registered and answers 404. Turning it on does not audit any table.
+- **Steps, in order:** create the coming partitions (`CSM_AUDIT_LOG_MONTHS_AHEAD`, default 3), reconcile triggers, delete expired partitions, delete expired catch-all rows, check health. Every step runs even if an earlier one fails. The SQL functions take an advisory lock, so a repeated or concurrent call is harmless.
+- **200 means the request was handled, not that all is well.** The body lists `partitionsDeleted`, `defaultRowsDeleted`, `healthProblems`, `repairedTriggers` (were missing, disabled or different from their registration, so the history had a gap), `unresolvedTriggers` (need a person) and `stepErrors` (a step that could not run, with no database detail; the full error is in this service's log). The scheduled task turns any problem into a failure and mails it. A 500 means only that the request was cancelled.
+- **Reconcile runs twice**, with repair on and then off. What the second call still lists is unresolved. A table that cannot be repaired logs a WARNING and does not stop the others.
+- **Locks are bounded.** The partition functions and a repairing `audit_reconcile` set a 2s `lock_timeout` first, so it covers the wait for the advisory lock too. A timeout is a step error, and the next weekly run tries again.
+- **Health** (`audit_partition_health(p_months_ahead)`) reports rows in the catch-all partition, and the current month and any of the next `CSM_AUDIT_LOG_MONTHS_AHEAD` months with no monthly partition, checked month by month, so a missed month is reported on the next run. Data past retention is not reported: a failed deletion is already a step error, and a second alert would cost more than the storage it protects. `SELECT count(*) FROM audit_partition_health()` (2 months ahead) works for a monitoring role even if the scheduled task is down.
+
+### The admin screen (CSM portal)
+
+Migration `0318` adds three `SECURITY DEFINER` readers (`0320` adds the change-request functions below), so the application role reads the log without any privilege on the tables: `audit_log_search` (one page, newest first, keyset cursor, a window of at most 366 days, 30 by default, so Postgres skips the partitions outside it), `audit_table_overview` (every table of the schema as `AUDITED`, `NOT_AUDITED` or `UNREGISTERED`) and `audit_table_columns`. Code: `service/audit_log_admin_service.go`, `repository/audit_log_admin_repo.go`, `handler/audit_log_admin_handler.go`; routes behind `CSM_AUDIT_LOG_ENABLED`.
+
+- **`audit_table_columns` marks only the primary key's key columns** (`0319`), not columns that ride along in its `INCLUDE` list, the same as `register_audit` chooses its default key.
+- **Only csm-portal-backend, for a signed-in internal person**, as for the de-escalators: whether they are an admin is that backend's own check, not a role list here. Responses carry `Cache-Control: no-store` because rows hold old and new values.
+- `POST /audit-log/search` (filters are exact matches: table, record id, field, action, actor, window), `GET /audit-log/tables`, `GET /audit-log/tables/{table}/columns`, and the change requests below.
+- **Changing what is audited needs a second admin** (migration `0320`, table `audit_change_request`). There is no route that registers or stops a table directly. An admin asks with `POST /audit-log/requests` `{tableName, action}`: `START` a table never audited, `EDIT` or `STOP` an audited one (a reason is required), `RESUME` a stopped one (it comes back with the settings it has when approved). START and EDIT carry the excluded and masked columns, checked now against the table (they must exist, a key cannot be excluded, masked or binary, a column is not both). Another admin then calls `POST /audit-log/requests/{id}/approve`; `reject` needs a note; only the asker can `cancel`. The asker approving or rejecting their own request is a 403 (compared by email, ignoring case): this rule is here, not only in the screen, because it is the whole point. A table has one open request (a second is a 409, from a unique index) and an open request expires after 7 days (`audit_change_request_expire`, run by every list, create and take, so there is no job to schedule). `GET /audit-log/requests?status=` lists them, newest first, 200 at most; `truncated: true` says older ones were left out and the status filter narrows the list. Resuming checks the stored settings against the table again at approval, like a start or edit (a dropped column is a 409). `audit_change_request_lock` reads the clock again once the row is locked and closes a request that ran out while it waited as expired, so an expired request is never applied.
+- **An approval is one transaction**: the request row is locked (`audit_change_request_lock`, `FOR UPDATE`, so two admins deciding at once cannot both win), the rules run on it as it is now, the table is checked again (a change in its state or columns since the request is a 409 and nothing happens), `register_audit` / `unregister_audit` run with a 2 s `lock_timeout` (a busy table is a 503 and the request stays open, try again), and `audit_change_request_decide` closes it. The change to `audit_config` and to the request are logged under the approver; the asker is in `requested_by`. **A logged value cannot be taken back**, so the screen asks for exclusions before the first request.
+- The call runs with the person as the audit actor, so the change to `audit_config` is itself logged under them.
+
+### Retention: 18 months, set in configuration
+
+`CSM_AUDIT_LOG_RETENTION_MONTHS` (default 18, from 12 to 120) is the only place the period is set. The SQL functions take it as an argument. Nothing is archived, and nothing is deleted row by row.
+
+- **Old partitions:** `audit_delete_expired_partitions` detaches and drops each monthly partition that ended at least that many months ago, in one transaction, so a failed drop puts it back. A partition that ended exactly 18 months ago goes; one that ended 17 months ago stays.
+- **Catch-all rows:** `audit_delete_expired_default_rows` handles the default partition, which is not a range. The log is append-only, so a DELETE is refused. It swaps the partition instead, in one transaction: detach it, create a fresh one with its TRUNCATE guard, copy the younger rows back with one `INSERT ... SELECT`, check that kept plus expired equals the total (else roll back), and drop the old table. With no expired row, the usual case, it takes no table lock. It takes the advisory lock first, so the check and the swap are one decision.
+- **Shared rules:** `audit_retention_cutoff` refuses a retention below 1 month, which would delete everything. Younger rows stay in the catch-all and keep raising a health problem, so a missed month is still alerted.
+- **Cost:** a detach briefly blocks audit writes, so each deletion gives up after the lock timeout and retries the next day. Tables an admin detached by hand earlier are not tracked: drop them yourself.
+
+### Operating it
+
+- **Grants.** The application role needs `EXECUTE` on `audit_create_partitions(int)`, `audit_partition_health(int)`, `audit_reconcile(boolean)`, `audit_delete_expired_partitions(int, text)` and `audit_delete_expired_default_rows(int, text)`, and nothing on the audit tables. The admin screen (below) also needs `EXECUTE` on `register_audit(text, text, text[], text[], text[])`, `unregister_audit(text, text, text)`, `audit_change_request_submit(text, text, text[], text[], text[], text, text, int)`, `audit_change_request_list(text, int)`, `audit_change_request_lock(uuid)`, `audit_change_request_decide(uuid, text, text, text)`, `audit_change_request_expire()`, `audit_log_search(text, text, text, text, text, timestamptz, timestamptz, timestamptz, uuid, int)`, `audit_table_overview()` and `audit_table_columns(text)`. The functions are `SECURITY DEFINER` and revoked from `PUBLIC`, as is the trigger function `audit_log_row_change()` (a trigger needs no grant to run). The role must not own the audit tables, or it could drop the trigger or insert rows. Without the five maintenance grants the weekly run fails and mails. The admin screen's grants are not exercised by that run (it never calls them), so no mail confirms them: after granting them, open the screen and check that the log, the table list and a request all load. Re-running `0295` drops a function whose name or signature changed, and its grant goes with it.
+- **Who may read the log.** It holds old and new field values, so `0295` revokes everything on `csm_audit_log` and `audit_config` from `PUBLIC` and grants `SELECT` on `csm_audit_log` only to the login-less role `csm_audit_reader`. It creates that role only when the migration role has `CREATEROLE`; otherwise it prints a notice and nobody but the owner can read. In prod a DBA runs this, adding only named people, never the application role or `PUBLIC`:
+
+  ```sql
+  CREATE ROLE csm_audit_reader NOLOGIN;  -- skip if it exists
+  GRANT SELECT ON csm_audit_log TO csm_audit_reader;
+  GRANT csm_audit_reader TO <person_role>, <person_role>;
+  ```
+
+  Members read through `csm_audit_log` (new partitions are covered; a query on a partition itself is refused), cannot read `audit_config` and cannot change anything. To review access:
+
+  ```sql
+  SELECT DISTINCT grantee FROM information_schema.role_table_grants
+   WHERE table_name = 'csm_audit_log' AND privilege_type = 'SELECT';
+  SELECT member::regrole FROM pg_auth_members WHERE roleid = 'csm_audit_reader'::regrole;
+  ```
+
+- **A database that applied an older `0295`** keeps the old functions and INSERT-firing triggers, because an applied migration does not re-run. To convert it: re-run the edited `0295` (safe to repeat), apply `0306` (the fail-open trigger) and then `0307` (a delete as one row), in the schema that holds the audit log (`make migrate` runs both for a database that is behind and skips one already recorded in `csm_migration_applied_migration`; a database that ran the dist script by hand may not have them recorded), rebuild the other tables' triggers, then redo the grants above. Read the registry into an array first: a loop still reading `audit_config` fails on its own row ("being used by active queries").
+
+  ```sql
+  DO $$
+  DECLARE cfgs audit_config[]; c audit_config;
+  BEGIN
+      SELECT array_agg(a) INTO cfgs FROM audit_config a WHERE a.enabled;
+      FOREACH c IN ARRAY cfgs LOOP
+          PERFORM register_audit(c.schema_name, c.table_name, c.key_columns, c.excluded_columns, c.masked_columns);
+      END LOOP;
+  END $$;
+  ```
+
+- **Rows in the catch-all block their month.** Creating a monthly partition fails while rows for that month sit in `csm_audit_log_default`, so `audit_create_partitions` skips that month with a WARNING and `healthProblems` reports the rows. An admin moves them in one transaction (rename first: the old table must not keep the name `csm_audit_log_default`):
+
+  ```sql
+  BEGIN;
+  SET LOCAL lock_timeout = '5s';
+  -- Block audit writes first, so the count below stays true until COMMIT.
+  LOCK TABLE csm_audit_log IN SHARE MODE;
+  CREATE TEMP TABLE audit_rows_before ON COMMIT DROP AS SELECT count(*) AS n FROM csm_audit_log;
+  ALTER TABLE csm_audit_log DETACH PARTITION csm_audit_log_default;
+  ALTER TABLE csm_audit_log_default RENAME TO csm_audit_log_default_old;
+  CREATE TABLE csm_audit_log_default PARTITION OF csm_audit_log DEFAULT;
+  CREATE TRIGGER csm_audit_log_no_truncate BEFORE TRUNCATE ON csm_audit_log_default
+      FOR EACH STATEMENT EXECUTE FUNCTION audit_log_reject_change();
+  SELECT audit_create_partitions(<months>);   -- current and coming months only
+  -- Past months: one partition each, explicit UTC bounds, with the TRUNCATE guard.
+  CREATE TABLE csm_audit_log_2026_09 PARTITION OF csm_audit_log
+      FOR VALUES FROM ('2026-09-01 00:00:00+00') TO ('2026-10-01 00:00:00+00');
+  CREATE TRIGGER csm_audit_log_no_truncate BEFORE TRUNCATE ON csm_audit_log_2026_09
+      FOR EACH STATEMENT EXECUTE FUNCTION audit_log_reject_change();
+  INSERT INTO csm_audit_log SELECT * FROM csm_audit_log_default_old;
+  -- Verify: this must return true, else ROLLBACK (everything above is undone).
+  SELECT count(*) = (SELECT n FROM audit_rows_before) AS all_rows_moved FROM csm_audit_log;
+  DROP TABLE csm_audit_log_default_old;
+  COMMIT;
+  ```
+
+  The lock holds audit writes (and the business writes behind them) until `COMMIT`, which is why the lock timeout is short; if it times out, run it again. `audit_create_partitions` covers only the current and coming months, so a past month with rows in the catch-all needs its own `CREATE TABLE … PARTITION OF` as above. Rows whose month still has no partition land in the new catch-all.
+
+### Rules for new code
+
+- `register_audit` refuses a key column that is also excluded or masked, or that is binary (`bytea`, which is left out of the fields but would still go into the record id): the record id is built from the key columns and stored in clear. It also refuses a column name with a comma, which the trigger's comma-separated lists would split. A key is the primary key's key columns only, not its `INCLUDE` columns. A one-column key is the plain value (`42`); a composite key is a JSON array (`["acme","prod"]`), so two keys never share an id.
+- `exclude_from_audit` on a registered table also drops its trigger, as `unregister_audit` does.
+- Every partition carries its own `csm_audit_log_no_truncate` guard, because a statement trigger on the parent does not reach them. `audit_create_partitions` adds it to each new month.
+- Everything lives in the schema the migration runs in (`current_schema()`), so the audit log works in `public` or in a `DB_SCHEMA`. The `SECURITY DEFINER` functions are installed through `DO` blocks that fill the schema into their search path and table names (`__SCHEMA__` / `__SCHEMA_LIT__`). A new function that touches the audit tables must be added the same way, never with `public` written in. Inside `format()` pass the schema as an argument (`%I`), never inside the format string. Their search path ends with `pg_temp`, so a caller's temp table cannot stand in for `audit_config`.
+- A migration that replaces an audit function (`0306`, `0307`) must run in the schema that holds the audit log: from a session whose `search_path` points elsewhere (`public` when the log is in `DB_SCHEMA`) it would install a second, unused copy, or fail with "permission denied for schema public". `0307` checks first and stops with a message naming the schema; run `SET search_path TO <schema>;` before it.
+- The new-table warning (an event trigger, needs superuser) watches that schema only.
+
+### Tests
+
+`audit_log_maintenance_service_test.go` (service, fake repository). Real Postgres with the migration applied, skipped without `ENTITY_TEST_DATABASE_URL`: `audit_log_migration_integration_test.go` (triggers and registration), `audit_log_retention_integration_test.go` (deletion, health, lock timeouts), `audit_log_columns_integration_test.go` (created and updated columns, the actor), and `audit_log_repo_integration_test.go`.
 
 ## Audit log maintenance
 
@@ -382,7 +663,7 @@ listener rather than a second basePath.
 Conventions to preserve when touching these:
 
 - **Only a deployment that has a pool can fail `DatabaseCheck`.** This probe alerts on a
-  *PostgreSQL* outage; a no-pool deployment (`DATA_SOURCE=servicenow`) has no PostgreSQL to be
+  *PostgreSQL* outage; a no-pool deployment (tests only; `DB_*` are mandatory) has no PostgreSQL to be
   out, so it answers `200` with `database: "not_configured"`. A 503 there would alert
   continuously against a database that is not supposed to exist. The distinct `database` value
   is what keeps the case visible to anyone reading the body.
@@ -417,6 +698,31 @@ incident by calling the same `POST /incidents` through csm-integration-service
 in-process; see "SRE alert pipeline (v2)"), so an alert-born incident is exactly the entity the `incident.*` events
 describe. csm-notification-service's call-escalation ladder escalates it like
 any other.
+
+**`IncidentView` carries the incident's linked project (`project.id`/`name`/`key`/`subscriptionType`),
+sourced via `work_item.project_id`** — the same column every other `work_item` type already carries,
+incident included (`incident.id = work_item.id`), but one the `incident` table and `IncidentView`
+never surfaced on their own before. `subscriptionType` is the project's `project_type.name`
+(`project.project_type_id`) run through the same `projectTypeNameToSubscriptionType` mapping
+`ProjectView.SubscriptionType` already uses — not re-derived, the one function reused. Nil/zero
+when the incident has no project linked (a valid, pre-existing state, the same as
+`CaseView.ProjectDetails`); `name` is `null` (a `*string`) for a linked project with no name,
+since `project.name` is nullable, unlike `project.key`; `subscriptionType` is likewise `null` (a `*SubscriptionType`) when the project has no project type, and an unrecognized type name passes through as its derived string (the schema is a plain string, not a closed enum). Only `GetIncidentByID` (the detail read) populates it today;
+`SearchIncidents`/`SearchIncidentView` do not carry it yet. Added so a consumer can match an
+incident to its project's `key`/`subscriptionType` without a second lookup — see
+`apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.
+
+## An open outage only exists under an open incident
+
+Enforced where the rows are written, so the portal, bulk edit and the API all meet it (requirements CHG-229, CUS-611 to CUS-613).
+
+- **Ending the incident** (`updateIncidentLifecycleTx`, state to RESOLVED / CLOSED / CANCELED from another state): every open outage (`outage.work_item_id` = the incident, `end_on IS NULL`) must be named in the request's `closeOutages`, or the update is a 409 "Close outage <n> before resolving this incident." and nothing is saved. Named ones are closed in the same transaction (end time given, else now; duration set like an outage's own update, so the outage notice and outbox triggers fire as for a close from the outage page). An id that is not an outage of the incident is a 400; one already closed is skipped. A move to another state never checks, and `closeOutages` with one is a 400. A re-send of the state the incident is already in is not checked, but a `closeOutages` list sent with it is acted on. A listed outage with no end is closed at now, held to the same "not before its start" rule as a given end (an open outage can start in the future).
+- **Outage writes** (`insertOutage`, `guardOpenUnderEndedIncident`): create under a Resolved/Closed/Canceled incident needs an end (400); reopening a closed outage (end set to null), or moving an open outage to such an incident, is a 409 worded per state. An outage already open under an ended incident (data from before the rule) stays editable and can be closed.
+- **Lock order is the contract.** Both sides take the incident row first (`FOR UPDATE` in the incident update, `FOR SHARE` in `lockIncidentState`) and the outage rows after, so a resolve racing an outage create or reopen serializes instead of leaving one open (and never deadlocks). A new writer that opens an outage or changes an incident's state must keep that order.
+
+## Problem service: the problem's own, else its incident's
+
+`problem.service_id` is set on only a small share of problems (the incident-report flow, and since the portal create copies it, new ones from an incident), but most problems have a primary incident that has a service. So the `serviceId` search filter and the `service` on a search row read `COALESCE(problem.service_id, primary incident.service_id)` (the `psv` join in `problemFromJoins`) rather than the column alone, which would match almost nothing; nothing is backfilled. A new reader that lists or counts problems per service must use the same expression.
 
 ## Event Hub publishing
 
@@ -551,14 +857,15 @@ from `routes.go` after the incident service is fully built, and stopped first in
   consumer, which retries and then gives the queue message back (see above); an alert that is not stored, or a create
   refused as invalid, is logged at ERROR and not retried. No mute rules yet.
 - **Not audited.** 0315 excludes `alert` from the audit log.
-- **Smart incidents** (`service/smart_incident_worker.go`, migrations 0323, 0324 and 100031, off unless
+- **Smart incidents** (`service/smart_incident_creator.go`, migrations 0387, 0388 and 100038, off unless
   `ALERT_SMART_INCIDENT_MODE`): beside the processor, never changing it. Alerts of one deployment are windowed
   (`ALERT_SMART_GROUP_WINDOW`); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
-  (`[smart:<window>:<group>]`), paging only with `ALERT_SMART_INCIDENT_PAGE`. Resolving it resolves the open incidents
+  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. Resolving it resolves the open incidents
   its alerts raised (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry
-  raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/sre-alerts-v2.md`.
+  raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/smart-incident-creator.md`; the
+  flows and their naming convention (`smart_incident_<flow>` in every layer): `docs/specs/smart-incidents.md`.
 - **Deployment panel** (`GET /incidents/{id}/deployment-alerts`, `SreAlertRepository.DeploymentAlerts`): other alerts of
   the incident's first alert's service and environment (lower case, trimmed) within `ALERT_SMART_GROUP_WINDOW` of it.
   Read only; the deployment key is computed in that query alone. See `docs/specs/sre-alerts-v2.md`.
@@ -571,7 +878,7 @@ without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go`, `alert
 `sre_alert_deployment_integration_test.go` (the deployment panel).
 
 **End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
-`internal/server/alert_e2e_harness_test.go` (S1-S15, narrated step by step) through the three flow diagrams: alerts are
+`internal/server/alert_e2e_harness_test.go` (S1-S15, and S16 for smart incidents with the real model, `alert-e2e.sh smart`; narrated step by step) through the three flow diagrams: alerts are
 POSTed to the Alert Edge (locally a stand-in, `alert_e2e_edge_test.go`, since the real edge is Cloudflare and gateway
 configuration outside cs-tools), queued, stored by the consumer and decided by the processor up to the incident. It runs
 locally (`postgres` from the base stack, LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as
@@ -582,6 +889,82 @@ an environment received, each to its incident, from the database alone. Scenario
 settings and what is not covered: `docs/specs/sre-alerts-v2-e2e.md`. A new behaviour of the pipeline gets a scenario
 there.
 
+## Stopping call alerts by hand (`POST /call-alert-stops`, migration 0325)
+
+`CallAlertStopService` (`internal/service/call_alert_stop_service.go`) lets an allowed person stop a
+call chain that is ringing now. Routes (registered with the paging chain routes in `routes.go`):
+`GET /call-alert-stops/permission[?targetType=]` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
+reason}` → 202 with the saved stop). The CSM portal backend proxies both behind `PermView` (a rota
+admin may hold only the view role), so this check is the only one.
+
+- **Who**: `canStopCalls(targetType)` over the paging caller authority (`pagingAuthority`). The portal
+  admin and a head (CRE or CS) may stop anything; so may a holder of an `AUTH_ADMIN_ROLES` token role
+  (`holdsAnyRole`, read as portal admin, as `rota_access_service` checks admins). Otherwise the rota
+  admin of the family whose calls they are: a CRE rota admin a `case`'s, an SRE rota admin an
+  `incident`'s; a `git_issue`'s or `mail_alert`'s any CRE/SRE/SME rota admin. A `case`'s calls also
+  the Americas Team Lead (`americas_team_lead` on any team, `pagingAuthority.americasLead`), at any
+  hour: they cover CRE at night with nobody else there to stop a false alarm. No `targetType` on the
+  permission read ("may stop anything?") is any of these people. So an SRE rota admin is refused on a
+  case, and a CRE rota admin or the Americas Team Lead on an incident (403 naming who may). No other
+  team lead: a stop silences the calls for everyone. The caller must be internal with an email (403 otherwise). An unknown `targetType` on the
+  permission read is a 400. The Call alerts tab (`GET /call-alert-chains`) uses the same check.
+- **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
+  `owner/repo#n` (lower-cased, the SME pager's schedule id, at most 300 characters: the column), `mail_alert` a rule name (trimmed, at most
+  200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
+  is a 400 before anything is saved.
+- **Order**: the row is saved in `call_alert_stop` (migration 0325: target, reason, requester email,
+  `requested_on`, `published_on`), then `paging.stop_requested` is published on the main topic keyed by
+  the target, then `published_on` is set. `requestedAt` is RFC 3339 with its fraction of a second, so the
+  notification service can tell a chain started later in the stop's own second. A publish failure is a 503 and leaves the row without
+  `published_on`; no publisher configured is a 503 before saving. A failed `published_on` write only logs.
+- **The event names the person by name** (`requestedBy`, the `"user"` row's name; empty, or one holding
+  `@`, becomes "someone"), never by email. The notification service no longer shows it: its card, case
+  note and the Call alerts tab say only "Stopped manually: <reason>". The person stays in `call_alert_stop`.
+- What stops, and that only the running chain stops, is the notification service's
+  (`integrations/csm-notification-service/CLAUDE.md`, "Stopping calls by hand"). It decodes the event
+  strictly: **deploy it first**.
+- Logs carry the stop id and target type, never the target id, reason or email.
+- Tests: `call_alert_stop_service_test.go` (who may, targets, refusals, the published payload, never an
+  email as the name).
+
+## Call alert chains (`/call-alert-chains`, migration 0326)
+
+`CallAlertChainService` (`internal/service/call_alert_chain_service.go`) keeps the latest snapshot of each
+case and incident call chain for the portal's Call alerts tab. csm-notification-service pushes it (its
+`CLAUDE.md`, "Reporting call chains to entity-service"); the live state stays in its Redis.
+
+- `PUT /call-alert-chains/{chainId}` (`serviceOnly`, and an internal caller with no user token): 204. The id
+  is `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>` and must match the body (Unix seconds
+  still accepted from an older sender; milliseconds keep two chains started within one second apart). `validateChainReport`
+  bounds everything (levels `L0`-`L9`, issue codes `^[A-Z_]{1,40}$`, known outcomes and statuses, names
+  required and never holding `@`, at most 200 calls a level), so a bad report is a 400 and nothing is stored.
+- **Upsert** (`call_alert_chain_repo.go`, one transaction, under an advisory lock on target and ladder so two
+  processes reporting at once cannot both leave a chain running): only a `running` row takes an update, and only from
+  a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain.
+  **Call outcomes only move forward** (`writeChainRow`, `mergeChainOutcomes`; the stored row is read
+  `FOR UPDATE` and merged in Go): a call `called`, `posted` or `failed` in either report wins over
+  `scheduled` or `cancelled` in the other (matched by level, attempt, time and name, and among calls
+  alike in all four, two people with one display name, by their order in the level), in both
+  directions, so a running report never undoes one and an ended or newer row still takes one. That
+  is how a call that went out while the chain was being stopped (its end froze it as cancelled) is
+  shown called, whichever report arrives first. Nothing else about an ended row changes. Then
+  any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start). A
+  report under the seconds id (an older sender) is stored under the millisecond id
+  (`millisecondChainID`, from `started_on`), and a row stored under the seconds id before (same prefix,
+  same second, same `started_on`), running or ended, is renamed to the millisecond id, so the chain has
+  one row whichever form arrives first. When both ids are already stored (reported before that), the
+  seconds row is folded in before it is deleted (`foldLegacyChainRow`): it replaces a running
+  millisecond row when it ended or was reported later, an ended millisecond row keeps its end, and no
+  call outcome is lost either way.
+- `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
+  `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
+  CRE rota admin or the Americas Team Lead, an incident's for an SRE rota admin, both for the portal
+  admin and the heads; anyone else 403.
+- Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
+- Tests: `call_alert_chain_service_test.go`; the merge in `call_alert_chain_outcome_test.go`; the lock in
+  `call_alert_chain_repo_integration_test.go`, late outcomes and the fold in
+  `call_alert_chain_outcome_integration_test.go` (real Postgres).
+
 ## Service request events (`sr.*`)
 
 `SRNoticeService` (`internal/service/sr_notice_service.go`) ports ServiceNow's
@@ -591,24 +974,13 @@ sre-events), not the case topic: SRs belong to SRE. Types and payloads are in
 `internal/events/service_request.go`; csm-notification-service turns them into
 Chat cards in the SR's SRE-team space.
 
-- `sr.created`: every SR created on the plain-Postgres path
-  (`caseService.CreateCase`). Under dual-write the SR is created in ServiceNow
-  first and its own flow still runs there, so nothing happens here.
+- `sr.created`: every SR created
+  (`caseService.CreateCase`).
   **An SR created from a GitHub issue** (`githubSyncService`; numbered natively -- CS number and
   `<KEY>-<n>` id -- when the repository maps to a project, `SR-GH-` series otherwise) gets the same `OnCreated` -- assignment, acknowledgement and
-  `sr.created` -- in every mode (`WithGithubSRNotices`, routes.go): it exists
+  `sr.created` -- (`WithGithubSRNotices`, routes.go): it exists
   only in Postgres, so no ServiceNow flow ever announces it. Only a new record;
   a delivery that finds the issue's record already there announces nothing.
-  **A ServiceNow-first one** (dual-write with `GITHUB_SR_SERVICENOW_FIRST=true`,
-  `github_sn_case.go`) is created through the ServiceNow integration service's
-  `POST /github-cases` -- ServiceNow's GitHub case API, which needs only account and
-  project, run as the integration service's M2M user (no token is sent, as for an
-  alert's incident) -- and takes ServiceNow's sys_id, CS number and WSO2 Case ID like a
-  portal SR. `OnCreated` still runs (no ServiceNow flow is relied on), as
-  `OnCreatedMirrored`: the acknowledgement also goes to the case through `POST /comments`;
-  the assignment stays Postgres-only (the case API has no group). Its description is
-  ServiceNow's HTML (the workflow's FORMATTED_DESCRIPTION, ported byte for byte), kept on
-  edits; issue edits go to `PATCH /github-cases`, issue comments to `POST /comments`.
 - `sr.acknowledged`: when the SR's account SRE team is in
   `SR_ALERT_SRE_TEAM_IDS`, the SR is first assigned to that team, then gets
   ServiceNow's acknowledgement comment (word for word) and is moved to OPEN --
@@ -617,7 +989,7 @@ Chat cards in the SR's SRE-team space.
   `setWorkflow(false)`. ServiceNow acknowledges only when its card was sent;
   here the gate is the team being listed (product decision, 2026-10-07).
 - `sr.comment_added`: every comment or work note on an SR, from
-  `createCaseCommentAs` (plain and dual-write), independent of
+  `createCaseCommentAs`, independent of
   `case.comment_added`'s recipient gate. Carries the author and the SR's tags;
   the consumer decides the devops-sm customer-comment alert.
 
@@ -642,7 +1014,7 @@ depends only on the `service.UserCache`/`service.UserCacheInvalidator`
 interfaces in `interfaces.go`. `rdb.Close()` runs from `closePublishers` at
 shutdown.
 
-Keys (all under `entity:v1:user:`; bump `v1` when a cached shape changes):
+Keys (all under `entity:v2:user:`; bump `v2` when a cached shape changes):
 
 | Key | Value |
 |---|---|
@@ -793,8 +1165,7 @@ Backs a dashboard's MTTR numbers: for each severity band (`S1-S4`, `S1-S3`, `S1`
 trailing window: `months` (`1`/`3`/`6`/`12`) or `days` (`7`), exactly one of them -- anything else is a 400; the response's `windowMonths` is 0 and `windowDays` set for a day window. An optional
 repeated `creTeamId` query param restricts to cases whose account's CRE team
 (`account.cre_team_id`) is one of the given `"group"` ids; omitted, every team is included.
-`internalOnly`-gated at the route, like `/reports/long-open-cases`, and not registered at all
-under `DATA_SOURCE=servicenow` -- it reads the Postgres case/`work_item_activity` tables only.
+`internalOnly`-gated at the route, like `/reports/long-open-cases`. It reads the Postgres case/`work_item_activity` tables only.
 
 **Filtered by when a case was resolved, not when it was created.** An earlier case-created-date
 filter was considered and rejected: a case opened four months ago and resolved last month should
@@ -853,13 +1224,31 @@ caller is refused. A grant needs an active internal user; both changes are idemp
 it can be removed) and is left out of `deescalators`. Escalating is unchanged (any internal engineer).
 entity-service does not enforce de-escalation itself, as before: csm-portal-backend decides from this response.
 
+## Account AI tool setting (`account.ai_tool_use_enabled`)
+
+Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE`: whether the AI tools may be used for the account. It is separate from the Novera chat flag (`ai_gen_response_enabled`, returned as `agentEnabled`).
+
+- **Internal only.** It is returned as `isAiUseEnabled` on `GET /accounts/{id}` (an internal-only route, so internal staff and internal service clients) and as `account.isAiUseEnabled` on `GET /projects/{id}`, the project one only for internal staff on an internal portal (`scope.Unrestricted && !scope.ViaCustomerPortal`, like the onboarding price), so the customer portal's backend never receives it and its DTOs do not carry it. Both are read by their own query, so a database that has not applied the migration still serves the account and the project: only a missing column (SQLSTATE `42703`) leaves the field out; any other failure on the account read is an error, so a stored `false` never reads as enabled. It is on no search or other customer-facing shape.
+- **Changed through the existing `PATCH /accounts/{id}`** (`isAiUseEnabled`, alone or with the team fields). A request that carries it is admitted only for the CSM portal backend's client id acting for a signed-in person (`WithAIToolUsageAdmin`, the same split as who may de-escalate: its `PermAdmin` route gate is the one admin check); any other caller gets a 403. A request with only team fields keeps the old rule (any internal caller), and its SQL never names the new column, so team edits work on a database that has not applied the migration yet.
+- **Salesforce never writes it** (`TestUpdateAccountFromSalesforceQuery_ColumnSet` pins that).
+
+## Internal accounts and projects (no Salesforce record)
+
+`POST /accounts` and `POST /accounts/{id}/projects` (CSM portal backend acting for a person only, `requireCSMPortalAdminCaller`) create an account and an `Internal App Support` project (with its `Production` `PRIMARY_PRODUCTION` deployment, written in the same statement) that exist only here. Products of the new `INTERNAL_APP` class (`product_category_enum`, migration 0327) have no product versions. Their `sf_id` is NULL and `account.is_internal` (migration 0343) is the one marker for "no Salesforce record" (a project is internal when its account is); the account number starts with `ACCT`; `created_by` is the caller's email. A project can only be added under an `is_internal` account. Internal account names are unique among live internal accounts (partial index `account_internal_name_uq`, migration 0343, backing the friendlier check in `createAccountQuery`; a race maps to the same 409), and Salesforce's link-by-number step skips `is_internal` rows.
+
+- **Own routes, no flag:** the CSM portal adds, removes and re-roles internal people through `POST /projects/{id}/internal-contacts`, `.../internal-contacts/remove` and `.../internal-contacts/roles` (`InternalMemberService`, `InternalMemberHandler`). They are registered whenever there is a database, need neither `CSM_MIGRATION_PORTAL_WRITES_ENABLED` nor the Sales Entity settings, and refuse a project that has a Salesforce record with a 400, so customer onboarding is untouched. The `/contacts` routes keep their internal branch for the Customer Portal. An internal project takes only the `Portal user` and `Admin` roles on every one of these paths (invite, add, re-role; `checkInternalProjectRoles`, a 400 for any other), so Security Contact and Lead cannot be given there even by a direct API call.
+- **Who can be invited:** `Invite` on such a project (`inviteInternalUser`, `InternalMembershipRepository`) accepts an address in one of the domains in `metadata` key `internal_invitation_allowed_domains` (comma-separated, migration 0329, audited; read per invite, so an admin changes it without a deploy); anything else is a 400. The user is created if needed (an existing one is left as it is, and an integration user is refused) and given the `internal` role at invite time, never removed when the membership is deactivated (it is the domain allow-list that vouches for the person, as for `CreateUser`), `account_contact` (no `sf_id`, the table needs one) and `project_contact` (+ groups) are written `REGISTERED` at once (the person already has an account, so there is no invitation to accept). A user who was deactivated on purpose (`is_active = FALSE`) is refused with a 400 until reactivated through user management: adding never reactivates anyone, and nothing goes to Salesforce. The `project_contact.invited` event is still published, now with `isInternalMember: true` (set by the internal-invite path, which runs only when `account.is_internal`) and `projectId`, with the user's stored first and last name (an existing user keeps their own, so the email greets them by name, not by the address prefix), so csm-notification-service skips the Asgardeo step and sends an "added to the project" email linking to the project in the Customer Portal; it is keyed by `domain.InternalMembershipKey` (`CSM_INTERNAL-<project_contact id>`) because the consumer needs a membership id and only checks it is non-empty and equals the entity id; the same key is used for its onboarding steps.
+- **Deployed products:** an Internal App Support project takes only `INTERNAL_APP` products and those go nowhere else; `versionId` is empty for them and required for every other product (`checkInternalAppRules`); a project counts as internal by its account's `is_internal`, not its type name. The type has both `has_deployment_*_access` flags off (migration 0328), so the Customer Portal hides them. The flags are only returned as project features; no write endpoint checks them.
+- **Registration and resend:** `POST /users/me/memberships/register` first runs `RegisterInternalMemberships`, one `UPDATE ... RETURNING` that now only catches contacts added before people were registered on being added: it moves the caller's INVITED / RE-INVITED contacts on such projects to `REGISTERED` (matched on email, case-insensitively), records the `REGISTRATION` step and publishes `project_contact.registered` (Welcome email), both keyed by `InternalMembershipKey` and best effort. It touches no Salesforce and runs even when the person has no Salesforce membership; the route's existing switches (`CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` and the Salesforce clients it is gated on) still decide whether it is registered at all. Resend publishes the invited event with the same key and skips the Salesforce-id checks.
+- **Update roles, deactivate and the dry run** (`UpdateRoles`, `Deactivate`, `ValidateInvitation`) take the same branch (`isInternalProject`): the groups are replaced or the contact set `DEACTIVATED` in this database (`SetInternalMemberGroups`, `DeactivateInternalMember`), nothing goes to Salesforce, and an unknown address is a 404. Every internal write re-derives the account-level `customer_admin` from the person's groups (`syncInternalAdminRole`), so an `Admin` member holds it and losing the group or the membership takes it away. The dry run applies the domain and existing-contact rules and writes nothing.
+- **Account names:** `POST /accounts` refuses a name another internal account already has (ignoring case and surrounding spaces) with a 409, checked in the INSERT itself and not by a constraint (the database stays free to hold duplicates, e.g. from Salesforce); two requests at the same instant can still both pass. The account search takes `internalOnly` (`is_internal`) so the portal can list just these accounts.
+- **Request limits:** `isCsIntegrationUser: true` on an invite is a 400. A project key clash is a 409 only for the `project_key_key` constraint; account `name` and project `name` limits count characters (VARCHAR(255)).
+
 ## Salesforce Account ingest
 
 `POST /salesforce/events` accepts the ASB envelope `{eventType, entity, referenceId}`
-from `sales-apex-trigger-subscriber`, which dual-forwards every envelope to
-ServiceNow and to this endpoint. The subscriber has no `dataSource` switch.
-Wired in `internal/server/routes.go` only when entity-service
-`DATA_SOURCE=postgres`, a pool is available, and all four `SALES_ENTITY_*`
+from `sales-apex-trigger-subscriber`, which forwards every envelope to this endpoint (and, while it still ran, to ServiceNow).
+Wired in `internal/server/routes.go` only when a pool is available and all four `SALES_ENTITY_*`
 vars are set — the same optional all-or-nothing style as Event Hub.
 `Config.Validate` rejects a partial REST sales-entity-service set at startup.
 
@@ -904,7 +1293,7 @@ the list.
   (`Keep*` flags on `SalesforceAccountUpsert`, `$33`-`$35`); the event still succeeds.
 - Never written: `number` on an existing row (a new row gets the Salesforce Id,
   decision D9), `cre_team_id`, `sre_team_id`, `support_tier`, `support_timezone`,
-  `suspension_process_state`, the two AI flags, `drive_location`.
+  `suspension_process_state`, the AI flags (`ai_gen_response_enabled`, `smart_knowledge_base_suggestions_enabled`, `ai_tool_use_enabled`), `drive_location`.
 - Person references resolve by email against `"user"` (`LookupUserIDByEmail`); an
   email with no user logs a WARN with the role and email, and writes NULL
   (`account_manager_id`, `technical_owner_id`) or keeps the stored value (the three
@@ -941,7 +1330,7 @@ reads false. Its only reader is ACP's CSM-only mode (`ACP_SALES_ENTITY_READS=off
 csm-scheduled-tasks), where it moves an invoice suspend date. Both reads also return
 `lifeCycle` (`account.life_cycle`), and the opportunity and project-opportunity link
 reads return `sfId` (`sf_opportunity.sf_id`, `sf_opportunity_link.link_sf_id`), all
-`null` on the ServiceNow data source.
+`null` when not set.
 
 **Backfill after 0291: `POST /salesforce/accounts/{sfId}/refresh`, not replayed events.**
 A replayed `UPDATED` event for an account the ledger already holds at that version is
@@ -1351,48 +1740,7 @@ ignored). Code: `internal/service/salesforce_project_ingest.go` (`WithProjectIng
   project CSM does not have is `NotFoundError` "project not found for sfId ..." plus a FAILED
   ledger row, which the delayed-retry job re-runs. On, it is inserted with
   `is_active = TRUE` and an id chosen as in the next bullet.
-- **Insert id (datasource switch):** the row id is `gen_random_uuid()` in plain
-  `DATA_SOURCE=postgres` (no lookup, nothing else changes). Under
-  `DATA_SOURCE=postgres-servicenow-dual-write`, where the backing system keeps its own copy
-  of every project (fed by another subscriber), a project that has to be INSERTED takes the
-  id that system already uses, so ids converge and a later backing-system-first write that
-  addresses the project by id lands on a real record. The datasource is the only switch (no
-  env var). Mechanics:
-  - `ProjectIngest.IDResolver` (`service.ProjectIDResolver`, nil unless dual-write; `routes.go`
-    builds it and panics if dual-write has no integration client, since a nil resolver would
-    silently insert random ids). The adapter is `internal/service/sn_project_id_resolver.go`
-    (`POST /projects/search` with `filters.searchQuery = key`, id = `sysidToUUID(sys_id)`);
-    the ingest sees only the generic interface.
-  - **Pre-check, no transaction open:** before the upsert, `ProjectExists(sf_id, key)` (the
-    same two arms the write resolves by). Only when neither row exists is the resolver
-    called, so updates, replays and duplicates make no call. The id goes in
-    `SalesforceProjectUpsert.InsertID`; the write still takes the `"project-sf:"+sfId`
-    advisory lock and re-resolves, so two concurrent events for one project cannot make two
-    rows: the loser finds the winner's row and updates it (its `InsertID` is ignored).
-  - **Miss:** the backing system has no such key (or the lookup identity cannot see it):
-    `NotFoundError` "project not found in the backing system for key ... yet", FAILED ledger
-    row, so `IsMissingParentError` matches and the retry worker re-runs it (12 attempts, 5m
-    ticks by default). `RequireInsertID` makes the write refuse an insert without an id too:
-    in this mode a random id is never used. A lookup error (backing system down, malformed
-    id, ambiguity) is not a "project not found" and is not retried by the worker; it is
-    redelivered by the bus and visible as FAILED.
-  - **Exact key match:** the endpoint's `searchQuery` is a substring match on name and key,
-    so results are filtered in Go to `TrimSpace(key) ==` the Salesforce key,
-    case-sensitive (as `project.key = $2` is). A key that differs only in case is a miss
-    (logged), not a match. Up to 10 pages of 50 are scanned; more candidates is an error.
-    Two distinct ids for one key is a `ConflictError`: nothing is guessed or written.
-  - **Derived-id collision:** if a row already holds the derived id but matched neither the
-    sf_id nor the key, it is never overwritten: the write returns a `ConflictError` naming
-    both keys, inserts nothing and writes no ledger row in that transaction (the service
-    records FAILED). Not retried by the worker; it needs a person.
-  - **Lookup identity:** the ingest has no end-user token, so the call carries only the
-    service bearer and the integration service uses its own service identity, which must see
-    every project (the endpoint restricts a non-privileged caller to its own projects, so an
-    under-privileged identity looks like a permanent miss). The endpoint also only returns
-    projects with a key, a Salesforce id and a type recorded, so a project the backing system
-    has not fully populated yet is a miss until it is.
-  - **Cutover:** switching `DATA_SOURCE` away from dual-write (to plain `postgres`) removes
-    the resolver: new projects then get random ids and no backing-system call is made.
+- **Insert id:** a project that has to be INSERTED gets `gen_random_uuid()` (no lookup).
 - **Empty `Project_Key__c` (decision D5):** refused: FAILED ledger row with the reason,
   event acknowledged (no retry can fix it).
 - **DELETED:** `is_active = FALSE` on every row with the (18-character) `sf_id` plus a DELETED
@@ -1473,8 +1821,7 @@ SUSPENDED`). It never reopens one. The previous process reopened automatically o
 payment ("Back to Open state" email); this ports that. Code: `internal/service/acp_reopen.go` (flow
 and the daily check), `acp_reopen_rules.go` (the ACP rules), `acp_reactivation_drainer.go` (the
 email), `internal/repository/acp_reopen_repo.go`, `acp_reactivation_outbox_repo.go`,
-`internal/salesentity/acp_reopen.go`. Off unless `CSM_ACP_REOPEN_ENABLED=true` (with a database, a
-Postgres-authoritative `DATA_SOURCE` and the `SALES_ENTITY_*` client, else a startup warning says it
+`internal/salesentity/acp_reopen.go`. Off unless `CSM_ACP_REOPEN_ENABLED=true` (with a database and the `SALES_ENTITY_*` client, else a startup warning says it
 stays off), and dry run unless `CSM_ACP_REOPEN_DRY_RUN=false`.
 
 **Go live with the daily check.** `CSM_ACP_REOPEN_DRY_RUN=false` here and `ACP_REOPEN_CHECK_ENABLED=true`
@@ -1507,18 +1854,22 @@ reopen logs a WARN at every start as the reminder.
   not link the invoice to a project yet (the invoice, its opportunity or the link is missing), it falls
   back to "does any project have one", so the local tables can only narrow the check. A `Project__c` event costs one database read when the project
   is not ACP-suspended.
+- **Inactive projects are skipped.** A project soft-deleted by a DELETED event (`is_active = FALSE`;
+  NULL counts as active) is not listed by the daily check and not counted by the invoice pre-check:
+  the data source no longer returns it, so checking it would fail every day. The event path still
+  reads it (`GetProjectBySfID`): a Salesforce event names a record that exists, and a RESTORED event
+  must reach the check even with the Project ingest off, which is what reactivates the row. A RESTORED
+  event or a later upsert sets it active again and daily scanning resumes (with the Project ingest
+  off, the row stays inactive until it is turned on, so only the event path reopens it). A scanned
+  project that errors still fails the check: only this filter is quiet.
 - **Suspension process overridden (`project.suspension_process_overridden`, migration 0281).** A
   CSM-owned `BOOLEAN NOT NULL DEFAULT FALSE`: when true, ACP must not evaluate the project. Exposed as
   `suspensionProcessOverridden` (always present, `false` by default) on `GET /projects/{id}` and
   `POST /projects/search` (carried by `domain.ProjectClosureFields`). **Writable** via `PATCH /projects/{id}`
-  (`suspensionProcessOverridden`, boolean; null or omitted leaves it unchanged). It is Postgres only: the
-  legacy data source rejects it with a 400, and in dual-write mode it is written to Postgres and never
-  forwarded to the legacy source (a request with only this field has nothing to mirror and succeeds).
-  Setting it touches no closure state or `suspension_process_state`; it stamps `updated_by`/`updated_on`
+  (`suspensionProcessOverridden`, boolean; null or omitted leaves it unchanged).   Setting it touches no closure state or `suspension_process_state`; it stamps `updated_by`/`updated_on`
   and the PATCH response echoes the stored value. Admin-only is enforced in the BFF, not here (this
-  service only authorises the caller against the project). The legacy data source's own ACP does not see
-  this flag, so until the legacy process is switched off, setting it in CSM does not exempt the project
-  there. The legacy data source reads `false` always. This reopen check does not read it yet.
+  service only authorises the caller against the project). The legacy ACP does not see
+  this flag. This reopen check does not read it yet.
 - **Only what ACP suspended.** A track is a candidate only when its closure state is suspended AND
   its `suspension_process_state` section (`based_on_subscription_end_date` /
   `based_on_due_invoices`) has `event_type: "suspend"`, which ACP writes when it suspends. A project
@@ -1526,7 +1877,14 @@ reopen logs a WARN at every start as the reminder.
   was set by hand** (the admin "Edit closure state" action: `wso2_closure_state` differs from what
   `wso2ClosureStateRule` gives for its sub-states) is left alone too, checked before any Salesforce
   call and again under the row lock. Such a skip is a WARN and is counted in the daily check's
-  `skippedSetByHand`. Migrated rows whose overall state the legacy system computed differently match
+  `skippedSetByHand`. **Except a closure state set by hand to Open** (`acpSetByHandBlocks`): the
+  portal's dialog changes only the overall state, so reopening a project by hand there leaves the
+  ACP-suspended track underneath. The person wanted it open, so once the track is renewed or paid it
+  is reopened as usual (track Open, Salesforce Open, the notice), but only when that leaves the whole
+  project Open: the transaction recomputes the overall state from the tracks, and a track still due
+  would store Suspended over the person's Open (a WARN, counted as `skippedSetByHand`). Not yet
+  renewed or paid: `still suspended`, nothing written, the person's Open kept. A project set by hand
+  to anything else is held on purpose and stays untouched. Migrated rows whose overall state the legacy system computed differently match
   too, without anyone having touched them. **Before going live**, count them read-only; if the count is
   not near zero, fix the rule or the data first:
 
@@ -1557,7 +1915,8 @@ reopen logs a WARN at every start as the reminder.
     date is later. A Partner account with no primary partner has no invoice track, so it is clear. A
     date that cannot be read keeps the track suspended.
 - **Writes, in one transaction** (`ACPReopenRepository.Reopen`): lock the project row, re-check under
-  the lock (still ACP-suspended, not set by hand), set the track to `OPEN`, set its section to
+  the lock (still ACP-suspended, not set by hand, and the overall closure state unchanged since the
+  decision, so an admin's edit in between is decided again later), set the track to `OPEN`, set its section to
   `{"event_type":"open"}` (every other section kept byte for byte) so ACP's reminders start over,
   `updated_by = acp-reopen`, recompute `wso2_closure_state` with `wso2ClosureStateRule`. Then, still
   inside the transaction and **only when the overall state is now OPEN** (every track, compliance
@@ -1567,12 +1926,9 @@ reopen logs a WARN at every start as the reminder.
   commit failure after Salesforce accepted leaves the project suspended in CSM: the daily check
   reopens it and sets Salesforce Open again, which is harmless. Finally, in the same transaction, the
   notice is queued (below).
-- **Dual-write.** On `DATA_SOURCE=postgres-servicenow-dual-write` a committed reopen is copied to the
-  previous system's project through the shared `SNWritebackDispatcher`, with the fields PATCH
-  /projects/{id} copies for ACP's suspension (`endDateClosureState` / `invoiceDueDateClosureState`
-  "Open", `suspensionProcessState`); a failed copy lands in `sn_writeback_failures`.
 - **A project a person set back to Open.** When a person sets the remaining suspended track to Open
-  (PATCH /projects/{id}), the project is Open in CSM but Salesforce still says Suspended, no email
+  (PATCH /projects/{id} with the track field; the portal's "Edit closure state" dialog sets only the
+  overall state, the case above), the project is Open in CSM but Salesforce still says Suspended, no email
   went out, and the section still says "suspend". The daily check finishes it: sections set to
   "open", Salesforce Open, the notice queued with no reason ("The following project has been
   reopened."), and the copy to the previous system. It reads the Salesforce project first: one
@@ -1763,10 +2119,8 @@ yet, retry". A 400 (Salesforce rejected the write) stays a `DownstreamError`.
 `SalesEntityMembershipClient` so the ingest cannot accidentally gain write
 access to Salesforce; `*salesentity.Client` satisfies both.
 
-Ten call sites publish today, all ServiceNow-data-source-only (`DATA_SOURCE=servicenow`;
-there is no Postgres-backed equivalent for any of them). There is also one
-Postgres-only exception, but it is **not** an Event Hub publish at all, and
-it lives entirely in `case_repo.go`, not the service layer:
+Separately from the Event Hub publishers below, one Postgres-side effect is **not** an Event Hub
+publish at all, and it lives entirely in `case_repo.go`, not the service layer:
 `CaseRepository.UpdateCase`'s severity branch and `AddCaseTag`'s "patch"
 branch both call `recomputeTimeCardsBillable`, which sets every time_card
 row under a case to `isLow && !hasPatchTag` — entering LOW/S4 severity
@@ -1824,374 +2178,153 @@ full Postgres CRUD (`time_card_repo.go`/`time_card_service.go`) — the
 commented-out event design rested on was stale by the time any of this was
 revisited.
 
-- **`snCaseService.CreateCase`** publishes `case.created` via a private
-  `publishCaseCreated` helper, called after the SN create call succeeds.
-  Rather than building the payload from `req`/the create response (which
-  carries only a few fields — see `snCreateCaseResponse`), it re-fetches the
-  case via `GetCaseByID`, whose own SN response already resolves the
-  reporter's display name, the project's name, and each watcher's email —
-  exactly what `events.CaseCreatedPayload` needs. A case created with no
-  recipients (either way, see below) is a normal state, not an error, so
-  publishing is silently skipped rather than sending a payload
-  `csm-notification-service`'s `events.Validate` would reject anyway for an
-  empty `recipients` list.
+Publishers (all best-effort and logged on failure, none fails the request):
 
-  **`CaseCreatedPayload.EngagementType`** mirrors `CommentAddedPayload.EngagementType`'s
-  own convention (`cv.EngagementType`'s lowercase value, e.g. `"migration"`; `""`
-  for every non-engagement case-like type) — added so `csm-notification-service`'s
-  SLA engine can tell a migration engagement apart from any other the same way
-  `dispatch.checkFrustration` already can from `CommentAddedPayload`'s own copy
-  of this field (see that repo's own `CLAUDE.md`, "SLA breach-alerting engine",
-  for what this closes: a clock can get attached to an engagement via clock
-  re-evaluation, which has no `case_type` gate the way registration at creation
-  does, and its breach must be suppressed the same way a service request's is).
-  Deploy `csm-notification-service` before this field starts being sent, or its
-  strict decode rejects every `case.created` event outright.
+- **`caseService.CreateCase`** publishes `case.created` via `publishCaseCreatedEvent`. The
+  payload is built from a `GetCaseByID` re-read (reporter's display name, the project's name,
+  each watcher's email). A case created with no recipients is a normal state, so publishing is
+  silently skipped rather than sending a payload `csm-notification-service`'s `events.Validate`
+  would reject.
 
-  **Only `type: "case"` requires a severity to publish at all.**
-  `CaseCreatedPayload.Priority` has no `omitempty` (a consumer always
-  expects a real value) and `""` is not a real priority, so a nil severity
-  used to skip the whole publish — but severity is a `"case"`-only column
-  (`validateCreateCaseRequest`), so that gate previously meant the other
-  four types `publishCaseCreatedEvent` also serves —
-  `engagement`/`service_request`/`security_report_analysis`/`announcement`
-  — never published `case.created` at all. **Fixed at explicit request**:
-  the severity gate now only applies when `req.Type == "case"`; the other
-  four publish regardless, with `Priority` simply left `""`
-  (`csm-notification-service` already renders that gracefully — see its own
-  `CLAUDE.md`).
+  **`CaseCreatedPayload.EngagementType`** mirrors `CommentAddedPayload.EngagementType`
+  (`cv.EngagementType`'s lowercase value, e.g. `"migration"`; `""` for every non-engagement
+  case-like type), so `csm-notification-service`'s SLA engine can tell a migration engagement
+  apart from any other (see that repo's `CLAUDE.md`, "SLA breach-alerting engine"). Deploy
+  `csm-notification-service` before this field is sent, or its strict decode rejects every
+  `case.created` event.
 
-  **`Recipients` depends on `req.Type`.** For `case`/`engagement`/
-  `service_request`/`security_report_analysis` it's the case's own resolved
-  watch list emails, unioned with the account's default-watcher
-  stakeholders resolved fresh via `CaseRepository.AccountDefaultWatcherEmails`
-  — see "Case watch list" below for why those are resolved at publish
-  time rather than read from the persisted watch list. For `announcement`,
-  `publishCaseCreatedEvent` instead resolves the audience via
-  `CaseService.ProjectContactEmailsByRole` — every `project_contact`
-  currently holding the `SECURITY_CONTACT` project role when
-  `req.IsSecurityAnnouncement` is true, else every contact holding
-  `PORTAL_USER` — bypassing the watch-list mechanism entirely, since a
-  project contact often has no matching `"user"` row to add as a
-  `work_item_watcher` (`work_item_watcher.user_id` is `NOT NULL`). Falls
-  back to the case's own watch-list emails (still unioned with the account's
-  default watchers) when no contact holds the requested role for that
-  project — a project with nobody in the requested role must still notify
-  someone, not silently notify no one. `ProjectContactEmailsByRole` is Postgres-only
-  (`project_contact`/`project_role` have no ServiceNow equivalent); on
-  `snCaseService` it delegates to `pgFallback` when configured, else
-  returns empty (no error) — same "can't resolve, skip" posture as every
-  other Postgres-only gap in this file.
+  **Only `type: "case"` requires a severity to publish.** `CaseCreatedPayload.Priority` has no
+  `omitempty` and `""` is not a real priority, but severity is a `"case"`-only column, so the
+  severity gate applies only when `req.Type == "case"`; the other four types
+  (`engagement`/`service_request`/`security_report_analysis`/`announcement`) publish with
+  `Priority` left `""` (`csm-notification-service` renders that gracefully).
 
-  `csm-notification-service`'s own `handleCaseCreated` mirrors this split
-  on the Chat side: its Google Chat alert is skipped entirely for these
-  same four non-`"case"` types (an exclude-list keyed on
-  `CaseCreatedPayload.CaseType`) — those types notify by email only, per
-  the same explicit request. See that service's own `CLAUDE.md`.
-- **`snIncidentService.CreateIncident`** publishes `incident.created` via
-  `publishIncidentCreated`, called the same way. `Title`/`ShortDescription`
-  come straight from `req.Subject`/`req.AdditionalComments` (the latter
-  falling back to `Subject` when absent), and `Number`/`ReportedAt` from the
-  create response. The **escalation fields** need one best-effort
-  `GetIncidentByID` read: `csm-notification-service`'s call-escalation ladder
-  (its `internal/paging`) is keyed on the incident's *priority*, which
-  ServiceNow derives from impact and urgency and which neither `req` nor the
-  create response carries, and on the assigned team's display name, where
-  `req` has only a sys_id. That read is deliberately not fatal and not even
-  required: if it fails, the event goes out with exactly the fields it
-  carried before the ladder existed (every escalation field is `omitempty`
-  on both sides), the direct call still happens, and the ladder simply
-  doesn't start — losing the page would be strictly worse than losing the
-  ladder. `Account`/`ABTEligible` are declared on the payload but **never
-  populated** here: incidents have no account field in this domain model,
-  and this service has no product→BU mapping to derive ABT eligibility from.
-  `ABTEligible` is a `*bool` for exactly that reason — an absent value must
-  stay absent rather than decoding as an explicit `false`, which would claim
-  an answer nobody gave — see that service's own `CLAUDE.md` for what the
-  missing flag does to the USA_WEEKEND routing rule.
-  On `DATA_SOURCE=postgres` (`NewIncidentServiceWithPublisher`, with no
-  ServiceNow behind it) later work notes also go through `PATCH /incidents/{id}`
-  -- an alert-born SRE incident's follow-up alerts from `sre-alert-core-service`
-  -- written as comments in one transaction (`CreateIncidentNotes`: a work note
-  and a comment commit together or not at all), with no ServiceNow mirror. That
-  create path publishes the same enriched `incident.created` (the read-back is a
-  Postgres `GetIncidentByID`), so an alert-born incident reaches the ladder with
-  its priority and team. The same update sends `incident.acknowledged`/
-  `incident.assigned` when it moves the incident out of NEW or sets an assignee
-  (`publishIncidentStopSignals`).
-  `incident.created` has two reactions on the receiving side: a Twilio voice
-  call and an "Incident Reported" Google Chat card in the assignment group's
-  space (`INCIDENT_CHAT_SPACES` there), for which the event also carries
-  `category`/`state`/`service`/`environment`; `incident.assigned` carries
-  `number`/`team`/`updatedBy` (the incident view's last updater) for the
-  threaded "Incident Acknowledged." reply. The consumer decodes strictly:
-  deploy csm-notification-service before this. The escalation ladder's own `chat` channel is a different thing and
-  is unaffected: it posts a card per *rung* of a climbing escalation, not one
-  on creation. This service does not build or send an `IncidentLink` at all —
-  it stays strictly a publisher of the fact that an incident was created;
-  `csm-notification-service` builds its own portal link from the event's
-  `EntityID` (`recipientlinks.Resolver.IncidentLink`), the same way it
-  already builds `case.created`'s. `CallTo` (on-call number) is never set
-  from this service either — per explicit decision, all notification-routing
-  resolution belongs entirely in `csm-notification-service`, which
-  substitutes its own configured `INCIDENT_DEFAULT_CALL_TO` when it is absent
-  from the payload. `Product` is still accepted on the wire (decode
-  compatibility) but no longer read by `csm-notification-service` at all.
-  Consuming events and sending emails/Chat alerts/calls is never this
-  service's job — only publishing the raw fact that something happened is.
-- **`incidentService.createIncidentPortal`** (plain `DATA_SOURCE=postgres`)
-  publishes the same `incident.created`, through the same
-  `publishIncidentCreatedEvent` the dual-write path uses, once the insert
-  has committed. That create reproduces ServiceNow's
-  `IncidentUtils.createIncident`: state New, priority from impact × urgency
-  (`incidentPriorityFor`), the optional fields it sets (subcategory,
-  assigned engineer, `cmdb_ci_id`, watch list), and `additionalComments` /
+  **`Recipients` depends on `req.Type`.** For `case`/`engagement`/`service_request`/
+  `security_report_analysis` it is the case's own resolved watch-list emails, unioned with the
+  account's default-watcher stakeholders resolved fresh via
+  `CaseRepository.AccountDefaultWatcherEmails` (see "Case watch list" below). For `announcement`
+  it is `CaseService.ProjectContactEmailsByRole`: every `project_contact` currently holding the
+  `SECURITY_CONTACT` project role when `req.IsSecurityAnnouncement` is true, else every contact
+  holding `PORTAL_USER`, bypassing the watch-list mechanism (a project contact often has no
+  matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). It falls back to the
+  case's own watch-list emails (still unioned with the account's default watchers) when no
+  contact holds the requested role.
+
+  `csm-notification-service`'s `handleCaseCreated` mirrors this split on the Chat side: its Google
+  Chat alert is skipped for these four non-`"case"` types; they notify by email only.
+- **`incidentService.CreateIncident`** publishes `incident.created` via
+  `publishIncidentCreatedEvent`, once the insert has committed. `Title`/`ShortDescription` come
+  from `req.Subject`/`req.AdditionalComments` (the latter falling back to `Subject`), and
+  `Number`/`ReportedAt` from the created row. The **escalation fields** need one best-effort
+  `GetIncidentByID` read: the call-escalation ladder (`csm-notification-service`'s
+  `internal/paging`) is keyed on the incident's *priority* and the assigned team's display name.
+  If that read fails, the event goes out without them and the ladder does not start, which beats
+  losing the page. `Account`/`ABTEligible` are declared on the payload but **never populated**
+  (incidents have no account field and there is no product-to-BU mapping); `ABTEligible` is a
+  `*bool` so an absent value stays absent (see that service's `CLAUDE.md` for the USA_WEEKEND
+  routing rule). Work notes of an alert-born SRE incident (follow-up alerts from
+  `sre-alert-core-service`) go through `PATCH /incidents/{id}` and are written in one
+  transaction (`CreateIncidentNotes`: a work note and a comment commit together or not at all).
+  The same update sends `incident.acknowledged`/`incident.assigned` when it moves the incident
+  out of NEW or sets an assignee (`publishIncidentStopSignals`).
+  `incident.created` has two reactions on the receiving side: a Twilio voice call and an
+  "Incident Reported" Google Chat card in the assignment group's space (`INCIDENT_CHAT_SPACES`
+  there), for which the event also carries `category`/`state`/`service`/`environment`;
+  `incident.assigned` carries `number`/`team`/`updatedBy` for the threaded "Incident
+  Acknowledged." reply. The consumer decodes strictly: deploy csm-notification-service first.
+  The escalation ladder's own `chat` channel is unaffected. This service builds no
+  `IncidentLink` (`csm-notification-service` builds it from the event's `EntityID`) and never
+  sets `CallTo`; all notification-routing resolution belongs to `csm-notification-service`.
+  `Product` is still accepted on the wire but no longer read. Consuming events and sending
+  emails/Chat alerts/calls is never this service's job.
+  `incidentService.createIncidentPortal` reproduces ServiceNow's `IncidentUtils.createIncident`:
+  state New, priority from impact x urgency (`incidentPriorityFor`), the optional fields it sets
+  (subcategory, assigned engineer, `cmdb_ci_id`, watch list), and `additionalComments` /
   `workNotes` as COMMENT / WORK_NOTE rows, all in one transaction.
-- **`incidentService.createIncidentSNFirst`** (dual-write, ServiceNow writes on)
-  writes the same fields to Postgres as the plain create
-  (`CreateIncidentFromServiceNow`): assignment group, assigned engineer,
-  subcategory, `cmdb_ci_id`, the watch list and the journal rows. The CSM
-  database is the record of truth, so nothing is left for a later sync to fill
-  in. `configurationItemId` is accepted on this path; it used to be a 400,
-  because Postgres had no column for it. Before ServiceNow is called,
-  `CheckIncidentFromServiceNow` runs that same insert under a placeholder id and
-  number, in a transaction that is always rolled back. A request Postgres would
-  refuse (an id it does not hold, a subcategory of another category, an unknown
-  watcher) is then refused before anything exists, and never leaves an incident
-  in ServiceNow with no CSM row. Its rules are the insert's own, so the two
-  cannot drift. A watch-list entry is checked for shape before any lookup,
-  with the same wording as `watchListEmails`. An unknown one is named by its
-  position, never its value, because an entry can be a third party's email
-  and `writeServiceError` logs every ValidationError. Tests:
-  - repository: `TestIncidentCreate_FromServiceNowPersistsEveryField`,
-    `TestIncidentCreate_CheckFromServiceNow`;
-  - service: `TestIncidentService_CreateIncident_ChecksPostgresBeforeServiceNow`,
-    `..._StoresEveryFieldInPostgres`.
-- **`snCaseService.CreateCaseComment`** publishes `case.comment_added` via
-  `publishCommentAdded`, called after the SN comment-create call succeeds.
-  Enriches via `GetCaseByID` for `ProjectID`/`CaseTitle`/`Recipients`, the
-  same as `publishCaseCreated`. `events.CommentAddedPayload.Name` (the
-  comment author's resolved display name) is the one field that call can't
-  supply: ServiceNow's create-comment response (`snCreateCommentResponse`)
-  carries only a raw, unresolved `CreatedBy` string, and every other
-  resolved-author-name lookup in this file goes through a GET/search
-  response, never a bare create-acknowledgment one. `publishCommentAdded`
-  resolves it via a second call, `resolveCommentAuthorName`
-  (`SearchCaseComments`, matching the just-created comment by id in a
-  bounded first page — `resolveCommentAuthorNameSearchLimit`, currently 20;
-  the new comment is essentially certain to be within that many of the
-  case's most recent regardless of `SearchCaseComments`' own sort order,
-  which this service doesn't control). If that lookup doesn't find it (an
-  unlikely ordering edge case), publishing is skipped rather than sending an
-  event with an empty or fabricated author name — same "skip rather than
-  send something `events.Validate` would reject" precedent as an empty
-  `Recipients` list. When `req.Type` is `domain.CommentTypeWorkNote` (an
-  internal note — never meant for a customer to see), `Recipients` is
-  filtered down to `wso2EmailDomain` (`@wso2.com`) addresses only via
-  `filterWso2Emails`, regardless of who else is on the case's watch list —
-  a case's watch list can include customer watchers, and an internal note
-  must never notify them just because they happen to be watching the case.
-  `wso2EmailDomain` mirrors `apps/csm-portal/backend`'s own constant of the
-  same name. `events.CommentAddedPayload.IsInternalNote` is set to
-  `req.Type == domain.CommentTypeWorkNote` on every publish — `csm-notification-service`
-  renders a distinct email layout for it (`RenderInternalNoteEmail`, see
-  that service's own `CLAUDE.md`), so it needs to know the comment's type,
-  not just receive an already-filtered recipient list. `CommentAddedPayload`
-  also carries `AuthorEmail` (the same resolved author identity as `Name`,
-  just the address rather than the display name — `author.Email`/`actorEmail`
-  at each of this payload's two call sites), `Product` (`caseProductName(cv)`),
-  and `Team`/`IsEvaluationAccount`/`ProjectOnboardingStatus` — purely for
-  `csm-notification-service`'s own consumption: `AuthorEmail` lets that
-  service classify whether a new comment is customer-authored before running
-  it through its frustration-detection step (see that service's own
-  `CLAUDE.md`, "Frustration detection"), and `Team`/`IsEvaluationAccount`/
-  `ProjectOnboardingStatus` let a resulting Chat alert route through
-  `chataudience.Resolve` the same team-first way an SLA breach alert does,
-  rather than always the fixed `Incident Monitor` audience. The latter two are
-  resolved via the new `CaseRepository.ProjectOnboardingInfo(ctx, projectID)`
-  (a small, on-demand `project`/`project_type` join — the same two facts
-  `sla_status_repo.go`'s own bulk join already resolves for `GET
-  /sla-status`, just read here per-comment instead of in bulk), reached from
-  `snCaseService` via the same `pgFallback`-delegation pattern as
-  `AccountDefaultWatcherEmails` just above (empty/`false` with no error on a
-  pure-ServiceNow deployment with no Postgres pool). A lookup failure here is
-  logged and the fields are simply left at their zero value — the email
-  reaction `publishCommentAddedEvent` exists to drive must never be blocked
-  by this enrichment failing.
+- **`caseService.createCaseCommentAs`** publishes `case.comment_added` via
+  `publishCommentAddedEvent`. It enriches via `GetCaseByID` for `ProjectID`/`CaseTitle`/
+  `Recipients`. When `req.Type` is `domain.CommentTypeWorkNote` (an internal note), `Recipients`
+  is filtered down to `wso2EmailDomain` (`@wso2.com`) addresses via `filterWso2Emails`, since a
+  case's watch list can include customers and an internal note must never notify them.
+  `wso2EmailDomain` mirrors `apps/csm-portal/backend`'s constant of the same name.
+  `events.CommentAddedPayload.IsInternalNote` is `req.Type == domain.CommentTypeWorkNote` on every
+  publish (`csm-notification-service` renders a distinct layout, `RenderInternalNoteEmail`).
+  `CommentAddedPayload` also carries `AuthorEmail` (lets that service classify a comment as
+  customer-authored before its frustration-detection step), `Product` (`caseProductName(cv)`),
+  and `Team`/`IsEvaluationAccount`/`ProjectOnboardingStatus` (so a Chat alert routes through
+  `chataudience.Resolve` team-first like an SLA breach alert). The latter two come from
+  `CaseRepository.ProjectOnboardingInfo(ctx, projectID)` (a small on-demand
+  `project`/`project_type` join); a lookup failure is logged and the fields are left at their
+  zero value, never blocking the email reaction.
+- **`incidentService.UpdateIncident`** publishes the two signals that start and stop a call
+  escalation, via `publishEscalationSignals`: `incident.acknowledged` when the incident genuinely
+  **leaves NEW**, and `incident.priority_elevated` when its priority **strictly increases in
+  urgency**. A change to `Impact` or `Urgency` counts as a priority change (priority is derived
+  from them). Both are guarded against a no-op re-PATCH like `publishSeverityChanged`, which needs
+  the incident as it was *before* the update, so `UpdateIncident` fetches a baseline first, but
+  only when the request touches `State`, `Priority` or `AssignedEngineerID`. A failed baseline
+  fetch publishes nothing rather than guessing at a transition. The elevated payload carries the
+  same optional escalation fields as `incident.created`, from the post-update view, plus
+  `ElevatedAt`. Neither carries an actor. A third signal, **`incident.assigned`**
+  (`publishIncidentAssigned`), goes out when `AssignedEngineerID` genuinely changes the assignee
+  to someone (`incidentAssignment`: not on a re-send, not when cleared), carrying the assignee's
+  id and display name. It is the SRE escalation ladder's stop signal; the CRE ladder ignores it.
+- **The reference-generic comment service** publishes `incident.comment_added` via
+  `publishIncidentCommentAdded` whenever a comment lands on an `incident`-type reference. This is
+  the **only** stop signal an elevation-triggered ladder has (its acknowledgement gesture is a
+  *public comment*, and an elevated incident has normally already left NEW). Work notes are
+  published too, with `IsPublic: false`; the consumer decides that only a public comment
+  acknowledges. The payload carries **no author**, a recorded known gap: incidents have no
+  customer-portal surface today. The service takes an optional `publisher EventPublisherService`
+  wired from `routes.go`'s `eventPublisher`.
 
-- **`snIncidentService.UpdateIncident`** publishes the two signals that
-  start and stop a call escalation, via `publishEscalationSignals`:
-  `incident.acknowledged` when the incident genuinely **leaves NEW** (the
-  specification's acknowledgement gesture for a newly reported incident), and
-  `incident.priority_elevated` when its priority **strictly increases in
-  urgency** (the second trigger, keyed on the new priority). A change to
-  `Impact` or `Urgency` counts as a priority change for both purposes:
-  ServiceNow derives priority from them — `CreateIncident` requires both and
-  accepts no priority at all — so a PATCH raising urgency raises the priority
-  just as surely as one naming it. Both are guarded
-  against a no-op re-PATCH the same way `publishSeverityChanged` is, which
-  needs the incident as it was *before* the PATCH — so `UpdateIncident`
-  fetches a baseline first, but only when the request touches `State` or
-  `Priority`, so every other PATCH pays no extra round trip. A failed
-  baseline fetch publishes nothing rather than guessing at a transition. The
-  elevated payload carries the same optional escalation fields as
-  `incident.created`, from the post-PATCH view, plus `ElevatedAt` (`now`,
-  the instant the ladder's offsets run from). Neither carries an actor:
-  `UpdateIncidentRequest` has none and this service cannot resolve who
-  performed an update. A third signal, **`incident.assigned`**
-  (`publishIncidentAssigned`), goes out when `AssignedEngineerID` genuinely
-  changes the assignee to someone (`incidentAssignment`: not on a re-send of
-  the same assignee, not when it is cleared), carrying the assignee's id and
-  display name from the post-PATCH view. It is the SRE escalation ladder's
-  stop signal ("assignee set on incident"); the CRE ladder ignores it. It
-  shares the pre-PATCH baseline fetch, which an `AssignedEngineerID` PATCH now
-  also triggers.
-- **`snCommentSearchService.CreateComment`** (the reference-generic comment
-  service, ServiceNow branch only) publishes `incident.comment_added` via
-  `publishIncidentCommentAdded` whenever a comment lands on an
-  `incident`-type reference. This is the **only** stop signal an
-  elevation-triggered ladder has: the specification's acknowledgement gesture
-  for a priority elevation is a *public comment*, and an elevated incident
-  has normally already left NEW, so `incident.acknowledged` can never fire
-  for it again. Work notes are published too, with `IsPublic: false` — the
-  consumer decides that only a public comment acknowledges, keeping the event
-  a statement of fact rather than baking a notification policy into the
-  service that owns the data. The payload carries **no author**, a recorded
-  known gap: incidents have no customer-portal surface today, so a public
-  comment on one is written by internal staff in practice; if that ever
-  changes, an author must be added and checked (see
-  `snCaseService.resolveCommentAuthor` for the lookup it would need). The
-  comment service gained an optional `publisher EventPublisherService` for
-  this, wired from `routes.go`'s existing `eventPublisher`; the Postgres
-  comment service publishes nothing, same as every other publisher here.
+`publishCaseCreatedEvent`, `publishCommentAddedEvent`, `publishStatusChangedEvent` and
+`publishCaseAssigned` (every `case.*` publisher, not the incident ones) also set `CaseNumber`
+(`cv.Number`/`before.Number`, the case's human-readable reference, e.g. `"CS0023001"`) and
+`WSO2CaseID` (`cv.InternalID`/`before.InternalID`, the CSM portal's own case identifier, e.g.
+`"WSO2-1000"`) alongside `CaseID` (the UUID); `csm-notification-service` displays
+`WSO2CaseID`/`CaseNumber` in every subject line instead of the UUID. `CaseID` is unchanged for
+anything link-related. `publishStatusChangedEvent`/`publishCaseAssigned` additionally set
+`CaseTitle` (`before.Subject`), needed because every `case.*` email subject follows
+`"[WSO2 Support] (<wso2 case id>/<case number>) <title>"` (see that service's `CLAUDE.md`,
+`dispatch.subjectLine`). `publishStatusChangedEvent` also sets `PreviousStatus` (the display
+label of `before.State`, empty when unknown) so a consumer can tell whether the change is
+visible to a given audience: customers see Work In Progress and Waiting On WSO2 as one "In
+Progress" state, so `csm-notification-service` skips the customer email for a move between the
+two. Entity-service itself never merges the states.
 
-`publishCaseCreated`, `publishCommentAdded`, `publishStatusChanged`, and
-`publishCaseAssigned` — every `case.*` publisher above, not
-`snIncidentService.CreateIncident` — also set `CaseNumber`
-(`cv.Number`/`before.Number`, the case's human-readable ServiceNow
-reference, e.g. `"CS0023001"`) and `WSO2CaseID` (`cv.InternalID`/
-`before.InternalID`, ServiceNow's `u_wso2_case_id` custom field — the CSM
-portal's own case identifier, e.g. `"WSO2-1000"`, distinct from
-`CaseNumber`) alongside `CaseID` (the UUID) — `csm-notification-service`
-displays `WSO2CaseID`/`CaseNumber` in every subject line and template slot
-instead of the UUID, which is meaningless to an end user (a real, reported
-bug before these fields existed at all); `CaseID` is unchanged for anything
-link-related. `publishStatusChanged`/`publishCaseAssigned` additionally set
-`CaseTitle` (`before.Subject`) — neither `case.status_changed` nor
-`case.assigned` originally carried one at all, needed once
-`csm-notification-service` started requiring every
-`case.*` email's subject to follow one explicit standard format,
-`"[WSO2 Support] (<wso2 case id>/<case number>) <title>"` (see that
-service's own `CLAUDE.md`, `dispatch.subjectLine`).
-`publishStatusChangedEvent` also sets `PreviousStatus` (the display label of
-`before.State`, empty when the prior state is unknown) so a consumer can tell
-whether the change is visible to a given audience: customers see Work In
-Progress and Waiting On WSO2 as one "In Progress" state, so
-`csm-notification-service` skips the customer email for a move between the two.
-Entity-service itself never merges the states; it only supplies the previous one.
-- **`snCaseService.UpdateCase`** publishes `case.status_changed` via
-  `publishStatusChanged`, called only when the PATCH's own `req.State` was
-  set (a `nil` `State` — e.g. an `assigneeEmail`-only PATCH — never
-  triggers this; `State`/`Severity`/`WorkState`/`WatchList`/`AssigneeEmail`/
-  `ParentID`/`Acknowledge` are already mutually exclusive per request, so a
-  single `UpdateCase` call can never be both a status change and something
-  else). `NewStatus` is the raw ServiceNow state label from the update
-  response (`snResp.Case.State.Label`, e.g. `"Work In Progress"`) rather
-  than `domain.CaseState`'s own enum conversion
-  (`snCaseStateLabelToEnum`) — the enum conversion silently leaves the
-  domain value unset on an unrecognized label, while the raw label is
-  always present whenever `snResp.Case.State` is non-nil. `Recipients`/
-  `ProjectID` need a fresh `GetCaseByID` call regardless:
-  `snUpdateCaseResponse`'s own `WatchList` has emails but no project
-  reference at all.
-
-- **`snCaseService.UpdateCase`** also publishes `case.assigned` via
-  `publishCaseAssigned`, called only when `req.AssigneeEmail` was set (the
-  mirror image of the `case.status_changed` path above — `State`/
-  `AssigneeEmail` are mutually exclusive per request, so a single
-  `UpdateCase` call is never both). This was blocked for a while on
-  identity: `csm-notification-service`'s `CaseAssignedPayload` used to
-  require a non-empty `AssignerName`/`AssignerEmail` — the person who
-  *performed* the assignment — and this service has no inbound-auth/
-  identity layer able to resolve that (the `x-user-id-token` header
-  `middleware.UserIDTokenFromContext` forwards is opaque, just a
-  pass-through to ServiceNow, not a decodable identity). The actual
-  unblock was realizing that's the wrong question: `req.AssigneeEmail` (the
-  new assignee, not the assigner) is directly on the update request with
-  no resolution needed at all, and `csm-notification-service`'s payload was
-  renamed `AssigneeName`/`AssigneeEmail` to match — see that service's own
-  `CLAUDE.md`. `publishCaseAssigned`'s `AssigneeName` comes from
-  `snResp.Case.AssignedTo.Name` (ServiceNow's own resolved display name
-  from the PATCH response), falling back to the email if that's empty;
-  `AssigneeEmail` is `*req.AssigneeEmail` verbatim — guaranteed correct
-  since it's exactly what the caller requested. Same pre-PATCH
-  `GetCaseByID` no-op guard as `case.status_changed`: a caller re-PATCHing
-  the case's own current assignee must not send every watcher a false
-  "case assigned" email — compares `cv.AssignedEngineer.Email` against
-  `*req.AssigneeEmail` before the PATCH, same as `cv.State` there.
-
-- **`snCaseService.UpdateCase`** also publishes `case.acknowledged` via
-  `publishCaseAcknowledged`, called only when `req.Acknowledge` was true and
-  the acknowledge genuinely claimed the case for the first time —
-  `resp.Case.AlreadyAcknowledged` distinguishes that from a repeat
-  `Acknowledge:true` call that succeeded without changing anything (see
-  `UpdateCaseRequest.Acknowledge`'s own doc comment); only the former is a
-  real event worth a Chat alert. Chat-only, like `case.assigned` used to be
-  blocked and now isn't — but `case.acknowledged` has no email reaction at
-  all, ever, so its own `events.CaseAcknowledgedPayload` has no
-  `Recipients`/watch-list concept whatsoever, unlike every other `case.*`
-  payload. Re-fetches via `GetCaseByID` rather than trusting the PATCH
-  response, same "re-fetch rather than trust a narrow response" precedent
-  as `publishCaseCreated`: `snUpdateCaseResponse`'s acknowledge path only
-  ever echoes `Number`/`AlreadyAcknowledged`/`AcknowledgedBy`, none of which
-  cover `CaseNumber`/`WSO2CaseID`/`Severity`/`Product` — everything
-  `csm-notification-service`'s Chat alert needs to display (see that
-  service's own `CLAUDE.md` for the card's exact shape). Also sets
-  `CaseType` (`strings.ToUpper(derefString(cv.Type))`, the same convention
-  `publishCaseCreated`'s own `CaseType` uses) — added so
-  `csm-notification-service` can render a security_report_analysis
-  acknowledgement with its own dedicated, no-severity card instead of
-  showing "Unknown" where a severity would be (that type never carries
-  one). `caseService.publishCaseAcknowledged` (the plain-Postgres path) sets
-  the identical field the same way. **`CaseType` is new on this payload, and
-  `csm-notification-service`'s own event decoding rejects an unknown field —
-  deploy that service's build that declares `CaseType` before deploying this
-  one**, or an overlapping rollout has every `case.acknowledged` event fail
-  validation there, retry, dead-letter, and eventually drop (see that
-  service's own `CLAUDE.md`/`events.go` for the matching note).
-
-- **`snCaseService.UpdateCase`** also publishes `case.severity_changed` via
-  `publishSeverityChanged`, called only when `req.Severity` was set AND
-  actually differs from the case's prior severity — the same pre-PATCH
-  `GetCaseByID` no-op guard `case.status_changed`/`case.assigned` use
-  (`req.State`/`req.Severity`/`req.AssigneeEmail` are already mutually
-  exclusive per request, so this and the status/assignee blocks never both
-  fire for the same call). Unlike `case.acknowledged`, this has both an
-  email reaction (`Recipients`, the same watch-list-emails audience as
-  `case.status_changed`/`case.assigned`) and a Chat alert (`Product`, same
-  `caseProductName(before)` reasoning as `publishCaseCreated`/
-  `publishCaseAcknowledged`) — `csm-notification-service`'s `dispatch`
-  package fans this one payload out to both channels. `OldSeverity` comes
-  from the pre-PATCH `GetCaseByID` enrichment (`before.Severity`);
-  `NewSeverity` from the PATCH response's own echoed severity
-  (`resp.Case.Severity`, only set when `snResp.Case.Severity != nil`) — no
-  second `GetCaseByID` needed the way `publishCaseAcknowledged` needs one,
-  since `UpdateCase`'s existing pre-PATCH enrichment already supplies
-  everything this payload needs (`CaseNumber`/`WSO2CaseID`/`CaseTitle`/
-  `Product`/`Recipients` all come from that same `before` `CaseView`). Same
-  "empty `Recipients` list skips the whole publish" precedent as
-  `publishCaseCreated` — including the Chat alert, since this event has no
-  Chat-only path the way `case.acknowledged` does; a severity change with
-  no watchers has nobody to notify by design.
+- **`caseService.UpdateCase`** publishes `case.status_changed` only when the request's own
+  `req.State` was set (`State`/`Severity`/`WorkState`/`WatchList`/`AssigneeEmail`/`ParentID`/
+  `Acknowledge` are mutually exclusive per request, so one call is never both a status change and
+  something else). `Recipients`/`ProjectID` come from a `GetCaseByID` call.
+- **`caseService.UpdateCase`** also publishes `case.assigned` (`publishCaseAssigned`) only when
+  `req.AssigneeEmail` was set. `AssigneeEmail` is `*req.AssigneeEmail` verbatim and `AssigneeName`
+  is the resolved display name, falling back to the email. A pre-update `GetCaseByID` no-op guard
+  means re-assigning the case's current assignee sends no false "case assigned" email.
+- **`caseService.UpdateCase`** also publishes `case.acknowledged` (`publishCaseAcknowledged`) only
+  when the acknowledge genuinely claimed the case for the first time (`alreadyAcknowledged`
+  distinguishes a repeat call). Chat-only: `case.acknowledged` has no email reaction, so
+  `events.CaseAcknowledgedPayload` has no `Recipients`. It re-fetches via `GetCaseByID` for
+  `CaseNumber`/`WSO2CaseID`/`Severity`/`Product`, and sets `CaseType`
+  (`strings.ToUpper(derefString(cv.Type))`) so `csm-notification-service` can render a
+  security_report_analysis acknowledgement with its own no-severity card. **`CaseType` is new on
+  this payload, and `csm-notification-service`'s event decoding rejects an unknown field: deploy
+  that service's build that declares `CaseType` first**, or every `case.acknowledged` event fails
+  validation, retries, dead-letters and drops.
+- **`caseService.UpdateCase`** also publishes `case.severity_changed` (`publishSeverityChanged`)
+  only when `req.Severity` was set AND differs from the prior severity (the same pre-update
+  `GetCaseByID` no-op guard). It has both an email reaction (`Recipients`, the same watch-list
+  audience as `case.status_changed`/`case.assigned`) and a Chat alert (`Product`, same
+  `caseProductName(before)` reasoning); `csm-notification-service`'s `dispatch` fans this one
+  payload out to both. `OldSeverity` is `before.Severity`, `NewSeverity` the new value. An empty
+  `Recipients` list skips the whole publish, Chat alert included.
 
 `caseProductName(cv)` (a small shared helper) resolves
 `cv.DeployedProductDetails.Product.Name` (e.g. `"WSO2 API Manager"`, `""`
 when the case has no deployed product) — used by `publishCaseCreated`,
 `publishCaseAcknowledged`, and `publishSeverityChanged` to populate their
 payloads' `Product` field, a purely-display value in
-`csm-notification-service`'s Chat cards. `CaseCreatedPayload.Product` was
-previously never populated at all ("this service has no data source for it
-yet"); it plays no role in Chat routing on the receiving side —
+`csm-notification-service`'s Chat cards. `CaseCreatedPayload.Product` plays no role in Chat routing on the receiving side —
 `csm-notification-service` removed its earlier per-product Chat-space
 routing (`GoogleChatConfig.Spaces`, `DEFAULT_CHAT_PRODUCT`) once it became
 clear this deployment has no real per-product Chat space need:
@@ -2206,16 +2339,9 @@ publishers to populate their payloads' `Team` field, also purely display in
 `csm-notification-service`'s Chat cards for these three event types (SLA
 breach alerts are the one place a case's team genuinely drives Chat
 routing — see `csm-notification-service`'s own `CLAUDE.md`, "SLA
-breach-alerting engine"). `cv.AccountDetails` (and its `CreTeam`) is
-resolved by `GetCaseByID` from the case's own embedded ServiceNow account
-object at no extra request cost — but as of this field's introduction,
-that embedded object's `creTeam`/`sreTeam` are documented in
-`snCaseAccount`'s own doc comment as not yet guaranteed to be populated by
-the ServiceNow integration, even though the standalone accounts endpoint
-does return them. `Team` may therefore come back empty in practice until
-that catches up — not a bug in this service if so.
+breach-alerting engine").
 
-**`caseService.UpdateCase` (the Postgres data source) supports
+**`caseService.UpdateCase` supports
 `Acknowledge`/`AssigneeEmail` too** — `caseService.acknowledgeCase`/
 `updateCaseAssignee` (own branches in `UpdateCase`, alongside
 `updateCaseWatchList`/`updateCaseParent`/`updateCaseFields`) write
@@ -2229,63 +2355,42 @@ the same case can't both believe they were first; it returns
 same "user" join regardless of which branch actually ran. `UpdateCaseAssignee`
 has no such guard at all — it unconditionally writes `assigned_to_id` every
 call, no no-op detection in the repository layer.
-- **This service's own contribution on top of that**: neither
-  `acknowledgeCase` nor `updateCaseAssignee` originally published a
-  `case.acknowledged`/`case.assigned` event on the Postgres data source at
-  all — Acknowledge/AssigneeEmail worked (the write itself succeeded,
-  ServiceNow-mirror dispatch fired under dual-write mode), but
-  `csm-notification-service` never heard about either one unless
-  `DATA_SOURCE=servicenow`. Closing that gap added:
+- **Events on top of that**: `acknowledgeCase` and `updateCaseAssignee` publish
+  `case.acknowledged`/`case.assigned` so `csm-notification-service` hears about them:
   - **`updateCaseAssignee`'s own no-op detection**, done at the service
     layer since the repository doesn't do it: a `GetCaseByID` fetch right
     before the write (gated on `s.publisher != nil`, so a deployment with no
     Event Hub configured pays nothing extra) compares
     `cv.AssignedEngineer.Email` against the requested `AssigneeEmail`
-    case-insensitively — the same guard `snCaseService.UpdateCase`'s own
-    AssigneeEmail path applies, just done here instead of in SQL.
-  - **`publishCaseAcknowledged`/`publishCaseAssigned`**, reusing the exact
-    same shared helpers/payload shapes ServiceNow's own versions do
+    case-insensitively.
+  - **`publishCaseAcknowledged`/`publishCaseAssigned`**, using the shared helpers/payload shapes
     (`caseProductName`/`caseTeamName`/`watchListUserEmails`,
-    `events.CaseAcknowledgedPayload`/`CaseAssignedPayload`) — both live in
-    the same `service` package, so nothing needed duplicating.
+    `events.CaseAcknowledgedPayload`/`CaseAssignedPayload`).
     `publishCaseAcknowledged` only fires when `!alreadyAcknowledged` (a
     repeat `Acknowledge:true` against an already-claimed case changed
-    nothing, so nothing to publish — the same distinction
-    `snCaseService.publishCaseAcknowledged`'s own call site makes) and takes
+    nothing, so nothing to publish) and takes
     `acknowledgerName` straight from `AcknowledgeCase`'s own return value, no
     second lookup. `publishCaseAssigned` re-fetches the case via
     `GetCaseByID` *after* the write (the pre-write fetch above exists only
     to detect the no-op, not to reuse as a payload source) and guards
-    `cv.ProjectDetails` as nilable — unlike ServiceNow's `CaseView`, which
-    always has one, this data source's does not (see `GetCaseByID`'s own
-    comment on why project/deployment joins are `LEFT JOIN`s here).
+    `cv.ProjectDetails` as nilable (see `GetCaseByID`'s own
+    comment on why project/deployment joins are `LEFT JOIN`s).
   - **`GetCaseByID`'s query now also joins `acknowledged_by_user_id`**
     (`LEFT JOIN "user" ack ON ack.id = wi.acknowledged_by_user_id`, same
     pattern as its pre-existing `assigned_to_id`/`ae` join) to populate
-    `CaseView.AcknowledgedBy` — previously always nil on this data source
-    even after a successful Acknowledge, since nothing read the column back
-    for display outside `AcknowledgeCase`'s own one-off query.
-- **Not carried over from the ServiceNow path**: there is no elevated-role
-  check on `Acknowledge` here — `acknowledgeCase`'s own doc comment notes
-  this is deliberate, not an oversight: no Postgres-side permission model
-  exists yet, so this data source only requires a known authenticated
-  caller, same as every other Postgres case mutation. `SearchCaseView` still
-  has no `AcknowledgedBy` field either (matching ServiceNow's own
-  `SearchCaseView`-equivalent, which doesn't surface it there either — only
-  `GetCaseByID` does).
+    `CaseView.AcknowledgedBy` .
+- **No elevated-role check on `Acknowledge`** — `acknowledgeCase`'s own doc comment notes
+  this is deliberate: no Postgres-side permission model exists yet, so it only requires a
+  known authenticated caller, same as every other case mutation. `SearchCaseView` has no
+  `AcknowledgedBy` field; only `GetCaseByID` does.
 
-**`work_item_activity` (migration 0055) now gets written to on the
-Postgres data source too.** `SearchCaseActivities`' own `field_change` branch
+**`work_item_activity` (migration 0055) is written on case changes.** `SearchCaseActivities`' own `field_change` branch
 already rendered any `field_name` generically (`caseActivityFieldChangeLabel`
 title-cases it, e.g. `"assigned_to_id"` → `"Assigned To Id"`) — the table was
 fully wired up on the read side, but **nothing in this codebase ever wrote to
-it** on this data source (the ServiceNow data source's own case activity
-comes from a live upstream call instead, not this table; this table appears
-to exist for the ServiceNow data source's own sync process to populate,
-which this data source has no equivalent of). The practical symptom: a
-Postgres-native state/severity/workState/assign/acknowledge/parent change
-produced no entry in the case's own activity feed at all — a real, reported
-gap ("with servicenow data source all are shown").
+it** originally. The practical symptom: a
+state/severity/workState/assign/acknowledge/parent change
+produced no entry in the case's own activity feed at all — a real, reported gap.
 - **`CaseRepository.RecordCaseFieldChangeActivity(ctx, caseID, fieldName,
   oldValue, newValue, actorEmail)`** is the missing write half — a plain
   `INSERT INTO work_item_activity`. `caseService.recordFieldChangeActivity`
@@ -2295,8 +2400,7 @@ gap ("with servicenow data source all are shown").
   report the request as failed. A blank `actorEmail` skips the write
   entirely (no anonymous rows) rather than inserting one with an empty
   `user_email`.
-- **Old/new value convention, since there's no ServiceNow sync to match
-  against**: `state`/`severity`/`work_state` store the raw lowercase domain
+- **Old/new value convention**: `state`/`severity`/`work_state` store the raw lowercase domain
   enum value (e.g. `"work_in_progress"`), the same representation the JSON
   API already uses for these fields — no separate display-label map
   invented purely for this. `assigned_to_id`/`acknowledged_by_user_id`
@@ -2309,8 +2413,7 @@ gap ("with servicenow data source all are shown").
   the write in `updateCaseParent` (rare operation, so the extra round trips
   are an acceptable cost) — an empty string if that lookup fails.
 - **Call sites**: `updateCaseAssignee`/`acknowledgeCase`/`updateCaseParent`
-  already resolve an `actor` for other reasons (ServiceNow mirror
-  attribution, first-write-wins claiming) and reuse `actor.Email` directly.
+  already resolve an `actor` for other reasons (first-write-wins claiming) and reuse `actor.Email` directly.
   The main `UpdateCase` body's state/severity/workState branch is the one
   exception — it has never required an authenticated caller before (no
   permission model exists for Postgres-side case mutations at all yet), so
@@ -2325,8 +2428,7 @@ gap ("with servicenow data source all are shown").
   `workaround_provided_on` (set stores the new timestamp, recall stores the
   prior timestamp as old and an empty new; a recall of an unset workaround
   logs nothing). It reads the prior stamp via `GetCaseWorkaroundProvidedOn`
-  (`GetCaseByID` does not populate `WorkaroundProvidedOn` on this data
-  source) only when `WorkaroundProvided` is in the request; a failed read is
+  (`GetCaseByID` does not populate `WorkaroundProvidedOn`) only when `WorkaroundProvided` is in the request; a failed read is
   logged and never fails the update. `updateCaseMarkFixIssued` logs `fix_issued_on` as
   "Update Released" only when `!alreadySet`. Timestamps are RFC 3339 UTC so
   the feed renders them as date-times. `best_case_eta`/`most_likely_eta`/
@@ -2352,7 +2454,7 @@ is), each bounded by its own 5s `context.WithTimeout`
 (`publishCaseCreatedTimeout`/`publishIncidentCreatedTimeout`/
 `publishCommentAddedTimeout`/`publishStatusChangedTimeout`/
 `publishSeverityChangedTimeout`) so a slow
-ServiceNow or Event Hub round trip can't consume this service's own
+Event Hub round trip can't consume this service's own
 request timeout — a deliberate simplicity trade-off over the async+
 `WaitGroup`-drain pattern, made because this service (unlike that backend)
 has no existing per-handler struct to hold a drain hook, and adding one
@@ -2361,7 +2463,7 @@ well under a second) justifies. Revisit if that latency turns out to matter
 in practice. Every helper's failure — enrichment or the publish call itself
 — is logged (`slog.Error`/`slog.Warn`) and does **not** fail
 `CreateCase`/`CreateCaseComment`/`UpdateCase`/`CreateIncident`'s own
-response: the case/comment/incident already exists in ServiceNow by that
+response: the case/comment/incident already exists by that
 point, so a notification-side hiccup must not be reported to the caller as a
 failed
 create.
@@ -2386,16 +2488,13 @@ Routes, registered only when `db != nil` (otherwise 404): `POST /attachments/upl
 **Listing, and what no longer exists.** `POST /attachments/search` (always registered, PostgreSQL only)
 lists metadata for a case, change request, incident, conversation or deployment (`deployment_attachment`);
 it never lists a pending, failed or deleted row. Attachments have no data source switch: the
-`ATTACHMENT_DATA_SOURCE` setting, the ServiceNow attachment dual-write (`caseAttachmentDualWriteService`),
-the ServiceNow attachment calls in `snCaseService`, the legacy routes (`POST /attachments`,
+`ATTACHMENT_DATA_SOURCE` setting, the ServiceNow attachment dual-write, the legacy routes (`POST /attachments`,
 `POST /attachments/{id}/confirm`, `GET /attachments/{id}`, `GET /attachments/{id}/content`,
 `GET /attachments/{id}/case`, `PATCH /attachments/{id}`, `DELETE /attachments/{id}`) and the base64
 `attachments` array of `POST /cases` were all removed. Every request decoder rejects an unknown field, so
 a client that still sends `attachments` on create-case gets a 400; a case is created without files and
-they are uploaded afterwards. With `DATA_SOURCE=servicenow` the search is answered by PostgreSQL through
-the service's own fallback. A comment image is authorized through `GET /attachments/inline/{id}/location`,
-not through the removed parent-case route. The case activity feed follows `DATA_SOURCE` like every other
-case route.
+they are uploaded afterwards. A comment image is authorized through `GET /attachments/inline/{id}/location`,
+not through the removed parent-case route.
 
 **The storage key is internal.** `authorize`, `locate` and `inline/{id}/location` return a
 `storageKey`. It is for the portal backend that asked and **must never be sent to a browser**: a
@@ -2482,17 +2581,14 @@ that no list shows (every list joins `work_item`). The chunks and the confirm ar
 `POST /cases` carries `attachmentIds`: `validateReportDrafts` checks them BEFORE anything is created (each a
 COMPLETE draft of that project uploaded by the caller, not linked, at most `MaxCreateAttachments` = 10) and,
 for a `security_report_analysis` created by a user, refuses a request with none (400, `reportRequiredMessage`);
-the link itself differs by data source. **Plain `postgres`: atomic.** `createCaseTx` calls `linkReportDraftsTx` in the
+the link is atomic: `createCaseTx` calls `linkReportDraftsTx` in the
 create transaction (the service passes the email it validated as `ReportDraftOwnerEmail`): one guarded UPDATE
 takes only rows that are still COMPLETE drafts of that project uploaded by that email, and unless it takes every
 named file the create fails with a 400 and rolls back, so a case never exists without the files it was created
 with. Two creates naming the same file cannot both succeed: the second UPDATE waits on the row, then finds it
 taken (`TestCaseCreateMemberRLS_LinksReportDraftsAtomically` races two creates). The UPDATE is internal-only, so the
 transaction is marked internal for that one statement, as `insertAsCheckedProjectMember` does for the insert.
-**Dual-write (`createCaseSNFirst`): not atomic, on purpose.** ServiceNow already has the case when the Postgres row
-is written, and that insert must not fail (an orphaned ServiceNow case is the worse outcome, see
-`CreateCaseFromServiceNow`), so `linkReportDrafts` runs after it, best effort: a link that fails leaves a case
-whose file is still a draft and is logged at ERROR with the ids. A machine caller (no user token) is not held to the minimum.
+A machine caller (no user token) is not held to the minimum.
 A linked file keeps its `workitems/drafts/attachments/` storage key (the row holds the key, nothing moves).
 **An abandoned draft is cleaned up.** A PENDING one is marked FAILED by the ordinary cleanup after 24 hours. A
 COMPLETE one whose case was never created is handed over by `POST /attachments/uploads/cleanup` in `orphans`
@@ -2521,7 +2617,7 @@ the draft key stays valid. Authorize/confirm resolve the parent through
 member; a LINKED description image (`comment_id` NULL, `description_image` true, `work_item_id` set) is
 visible to anyone who can see the work item's project, except a CHANGE REQUEST's (internal-only: the customer-visibility rule cannot be restated in RLS); an external INSERT of a draft must be PENDING, no
 `storage_key`, `created_by` = their email, project member. UPDATE/DELETE stay internal-only.
-Every create path with a rich-text description (`caseService.CreateCase`, both plain and dual-write, so all of
+Every create path with a rich-text description (`caseService.CreateCase`, so all of
 case/service_request/engagement/security_report_analysis/announcement, and `changeRequestService.CreateChangeRequest`)
 calls `validateDescriptionImages` BEFORE creating anything (`ValidateDescriptionImages`: at most 5 distinct
 images, total within the limit, each a COMPLETE draft of that project uploaded by the caller and not linked
@@ -2531,7 +2627,7 @@ right after the record exists (`LinkDescriptionImages`, best effort: one guarded
 email). Both are free for a description without an image reference. `data:image` base64 images are NOT
 refused (other callers still send them) but count against the same 5-image and total-size limits when a
 user typed them (`ValidateEmbeddedImages`; a machine caller is not checked). Incidents and problems have no project on their create request, so
-they take no draft images; the ServiceNow-only data source stores no images.
+they take no draft images.
 `LinkInlineImages` (comments) never takes a `description_image` row.
 
 **Cleanup.** Nothing here deletes a blob, so cleanup is a two-step handoff to a caller that can both
@@ -2676,6 +2772,9 @@ by the ingest's duplicate guard.
 | `POST /projects/{id}/contacts/validate` | `{email, inviterEmail?}` | **200** + `ProjectMembershipValidation` (`valid:false` + `reason` CONFLICT/FORBIDDEN/INVALID + `message` for a refusal; INVALID with the generic support message when a Salesforce id is missing) | 400 bad address, 403 not internal, 404, 503 |
 | `PATCH /projects/{id}/contacts/{email}` | `{roles: []}` | **200** + `ProjectMembership` | 400, 403, 404, 409 missing Salesforce id, 503 |
 | `DELETE /projects/{id}/contacts/{email}` | — | **204** | 400, 403, 404, 409 missing Salesforce id, 503 |
+| `POST /projects/{id}/internal-contacts` | same body as the invite | **201** + `ProjectMembership` | 400 not an internal project / domain not allowed / deactivated user, 403, 404, 409. Internal projects only; **not** behind `CSM_MIGRATION_PORTAL_WRITES_ENABLED` or the Sales Entity settings |
+| `POST /projects/{id}/internal-contacts/remove` | `{email}` | **204** | 400 not an internal project, 403, 404. Email in the body, not the URL; same ungated registration |
+| `POST /projects/{id}/internal-contacts/roles` | `{email, roles}` (at least one role) | **200** + `ProjectMembership` | 400 not an internal project / unknown, no or not-allowed roles (only Portal user and Admin), 403, 404. Email in the body; same ungated registration (the `PATCH .../contacts/{email}` route is behind the Salesforce-write flag) |
 | `POST /projects/{id}/contacts/{email}/resend-invitation` | — | **204** | 400, 403, 404, 409 not INVITED or missing Salesforce id, **429** inside the cooldown, 503 |
 
 - **Invite** resolves the project and its account, finds the Salesforce
@@ -2738,7 +2837,7 @@ already there (role change, deactivate, re-invite, resend) also needs that
 membership's `project_contact.sf_id` and its contact's Salesforce id. If any
 is NULL or blank, `requireSalesforceLinks` (resend: an inline check) refuses
 the call with a **409** carrying a generic, per-operation message ("This
-contact can't be updated right now. Please contact WSO2 support.") **before any
+contact can't be updated right now. Please contact Choreo Labs support.") **before any
 Salesforce call**, and logs the operation, the project and membership ids and
 which ids were missing. The alternative was worse on every path: a NULL
 `project.sf_id` failed the target read with a raw driver error (bare 500); a
@@ -2970,8 +3069,7 @@ are across the account. It is read from `user_role`/`role` (where
 five names this write path owns — `external`, `customer`/`partner`,
 `customer_admin`/`partner_admin` — so an internal role a staff account happens
 to hold can never leak into a customer-facing contact list. Empty for a row
-with no linked `"user"`, and always empty on the ServiceNow data source, which
-has no notion of this role set. The point of it is the admin entry: both
+with no linked `"user"`. The point of it is the admin entry: both
 portals can render an Admin badge on a contact list without a second call per
 row.
 
@@ -3349,9 +3447,7 @@ half of enabling that: true when a comment is a public comment
 `CSEngineerRole` — computed once per comment and shared by both the
 CSM-native SLA engine's own response-clock completion and this new payload
 flag, via `case_service.go`'s `isSupportEngineerAuthor` (Postgres,
-`UserRepository.GetUserRoles`) and `sn_case_service.go`'s
-`isSupportEngineerAuthorSN` (ServiceNow, `SNUserService.SearchUsers`) —
-see `CS_ENGINEER_ROLE`'s own `.env.example` doc comment. This lets
+`UserRepository.GetUserRoles`) — see `CS_ENGINEER_ROLE`'s own `.env.example` doc comment. This lets
 `csm-notification-service` complete a case's own response clock the moment
 a qualifying reply lands, with no role/identity resolution of its own —
 the one signal entity-service is uniquely positioned to compute, since it
@@ -3465,7 +3561,7 @@ rewritten to evaluate the real, decoded `sla_policy` conditions directly
 rows). That whole subsection is **historical**: kept because the low-level
 repository mechanics it documents (`CompleteClock`'s real elapsed-time math,
 `SetPaused`'s accumulated pause duration, the `is_active`/`BREACHED`-is-not-
-terminal fixes, the dual-write FK-ordering fix) are still true of the new
+terminal fixes) are still true of the new
 engine, which builds directly on that same `sla_engine_repo.go` — only the
 *resolution* mechanism (how a policy is chosen) and `ApplyCaseStateEffects`
 (how state changes are applied) actually changed. Read this section first;
@@ -3523,11 +3619,11 @@ the Query/SecReport Analysis family) on no severity at all.
   longer how this works. `RegisterCaseClocks`/`ReviseCaseClocks` override
   `CaseFacts.Severity` from their own `severity *domain.CaseSeverity`
   parameter (a caller's in-flight value may be more current than a fresh
-  read, e.g. on the ServiceNow dual-write path); `ApplyCaseStateEffects`
+  read); `ApplyCaseStateEffects`
   overrides `CaseFacts.State` from its own `state` parameter the same way.
   **`case_type` can only ever be
   `case`/`engagement`/`service_request`/`security_report_analysis`/
-  `announcement` on this data source** — `hosting`/`hosting_query`/
+  `announcement`** — `hosting`/`hosting_query`/
   `hosting_task` are real values in the sync job's own decoded vocabulary
   but `work_item_type_enum` has no matching label at all, so no Postgres
   `work_item` row can ever carry one; a policy conditioned on one of those
@@ -3577,10 +3673,9 @@ the Query/SecReport Analysis family) on no severity at all.
   matches is logged and treated as "no clock registered", exactly like the
   old design's absent map entry.
 - **Clock registration at CREATE time is scoped to `slaClockEligibleCreateTypes`
-  (`sla_engine_service.go`)**, not every case-like `req.Type` — checked at all
-  three creation call sites (`case_service.go`'s `CreateCase` and
-  `createCaseSNFirst`, `sn_case_service.go`'s `CreateCase`) before calling
-  `RegisterCaseClocks`/`registerCaseSLAClocksEvent`. This used to be
+  (`sla_engine_service.go`)**, not every case-like `req.Type` — checked at the
+  creation call site (`case_service.go`'s `CreateCase`) before calling
+  `RegisterCaseClocks`. This used to be
   hardcoded to `"case"` alone, on the (now outdated) assumption that no other
   type had sla_policy coverage this resolver could cleanly match.
   `security_report_analysis` and `service_request` have since been confirmed
@@ -3712,7 +3807,7 @@ the Query/SecReport Analysis family) on no severity at all.
   own doc comment, still accurate on the mechanism even though the column
   itself is gone. At the cutover migration `0268` ships with, that sync job
   stops writing SLA rows into this table at all, so there is only ever one
-  writer left (`sla_engine_repo.go`, under every `DATA_SOURCE` mode) and
+  writer left (`sla_engine_repo.go`) and
   nothing left to tag a row by. Every row already in the table at cutover —
   regardless of what it was previously tagged — is simply adopted in place:
   its own `start_on`/`duration`/`pause_duration` already reflect genuine
@@ -3730,8 +3825,7 @@ the Query/SecReport Analysis family) on no severity at all.
   `resume`/`cancel_condition` text verbatim on every delta sync and full
   backfill — a one-time data migration that rewrites the stored text into
   readable form would be silently reverted the next time that job runs.
-  `service.translateSLACondition` (`sn_sla_condition_translate.go`, the one
-  adapter file in this package that names the previous system) instead
+  `service.translateSLACondition` (the one adapter in this package that names the previous system) instead
   converts a policy's raw condition text — sys_ids, `u_`-prefixed field
   names, numeric state/priority codes, the trailing `EQ` terminator — into
   `internal/slacondition`'s own neutral predicate vocabulary on every read,
@@ -3739,7 +3833,7 @@ the Query/SecReport Analysis family) on no severity at all.
   assumed already-neutral and parsed as-is, so a future admin-authored
   policy per the SLA admin-configuration work is never translated). The
   case_type/product/project_type sys_id maps are hand-maintained Go tables,
-  same convention as `sn_case_service.go`'s own `snCaseTypeSysidMap` — a
+  a
   value added upstream with no entry here fails closed (never matches), not
   silently. `slacondition.Condition.UnknownClauses()` is logged as a WARN
   whenever a translated condition still contains an unrecognized clause, so
@@ -3896,15 +3990,13 @@ the Query/SecReport Analysis family) on no severity at all.
   entity-service (`GetClockState`), with only a short, bounded retry for
   "not found yet" — publishing first can let that read race ahead of this
   service's own write, and the retry doesn't cover "found, but reflecting
-  the pre-transition state" at all. `sn_case_service.go`'s `CreateCase`/
-  `UpdateCase` and `case_service.go`'s `createCasePostgres`/
-  `createCaseSNFirst`/`UpdateCase` (the severity-changed branch) all register
+  the pre-transition state" at all. `case_service.go`'s `createCasePostgres`/`UpdateCase` (the severity-changed branch) all register
   or revise clocks (and, for a state change, apply SLA effects) before
   calling their own `publishCaseCreated`/`publishStatusChanged`/
   `publishSeverityChanged`.
 
 - **`POST /cases/{id}/sla/recalculate` (CaseSLARecalcService, admin-only) corrects a case's stored pause_duration/business_pause_duration by replaying its real history, not by trusting what's currently on the row.** A single clock's own `start_on`/`pause_duration`/`business_pause_duration` are write-path state, accumulated incrementally at each live pause/resume event (`setPaused`) — if any one of those writes was ever wrong (the exact class of bug the business-day-elapsed-time fixes elsewhere in this file exist to close), nothing afterward self-corrects it; this action is the one place that does, by rebuilding the total from scratch. Decision order mirrors `applyCaseStateEffectsForPolicy` exactly (`decidePauseTransition`, `sla_case_recalc_service.go`) — stop/cancel/pause/resume, in that order, evaluated against the case's REAL state at each point in its own `work_item_activity` history, with every other fact (severity, product, etc.) pinned to today's current value. That's not an approximation: anything that would make a different fact change mid-clock (a severity revision, a case-type transfer) already cancels the clock outright and registers a fresh one (`ReviseCaseClocks`) rather than merely pausing the old one, so within one clock's own lifetime state is structurally the only fact that can ever matter to its own pause/resume decision.
-  - **The ServiceNow-backed case path writes none of this history at all.** `work_item_activity` (migration 0055) is only ever populated by `caseService`'s own Postgres-native write path — `snCaseService` (what this deployment's real `DATA_SOURCE` actually uses for real cases) never calls `RecordCaseFieldChangeActivity`. A case with zero state-activity rows has `HasHistory: false` in the response and every one of its clocks is left exactly as it is — never guessed at from an empty log. This is the common case for a real case today, not a rare edge case.
+  - **A case with no history is left alone.** A case with zero state-activity rows has `HasHistory: false` in the response and every one of its clocks is left exactly as it is — never guessed at from an empty log. This is the common case for a real case today, not a rare edge case.
   - **A later severity/case-type-change activity row (after the clock's own `start_on`) disqualifies that clock from correction entirely**, reported with a reason rather than corrected: if one happened, the real engine would already have cancelled this clock and registered a different one in its place, so finding one here means this row is either stale or something else is inconsistent.
   - **Both `IN_PROGRESS` and `PAUSED` clocks are corrected — only a terminal one (`COMPLETED`/`ACHIEVED`/`CANCELLED`/`BREACHED`) is skipped.** A `PAUSED` clock's own `business_elapsed_percentage`/`business_duration`/`remaining_business_duration` were frozen using its pause total at the exact moment it was written (`setPausedFlat`/`setPausedBusinessDays`); correcting `pause_duration`/`business_pause_duration` underneath it without also recomputing that frozen snapshot would leave the two disagreeing, so this recomputes and overwrites all five columns together (`UpdateClockPausedSnapshot`), using the exact same freeze formula those two functions already use, anchored on the clock's own `paused_on` instant rather than `NOW()`. The replay's own still-open trailing segment (from the last known state change up to now) is never folded into a `PAUSED` clock's total — only completed pause spans are, the same way the live engine's own incremental accumulation only ever grows on resume.
   - **If the replay itself concludes something the live engine disagrees with** (the clock should already have stopped/been cancelled partway through its own history, or its paused/running state at the end of the replay doesn't match what the live row says), that clock is reported and skipped, never force-corrected — a genuine disagreement needs a person, not a guess.
@@ -3917,11 +4009,8 @@ the Query/SecReport Analysis family) on no severity at all.
 `internal/service/sla_engine_service.go` (`SLAEngineService`) is what actually
 keeps the `sla` table populated for a case-like work item this deployment
 creates itself — real, durable rows, not a value ServiceNow's
-own sync computes. This exists specifically for the dual-write pilot (and,
-in principle, any future pure-Postgres mode): a case created there has no
-ServiceNow-synced `sla` row of its own to read `GET /sla-status` from, so
-without this engine it would simply never get SLA tracking at all,
-regardless of severity.
+own sync computes. A case created here has no ServiceNow-synced `sla` row of its own
+to read `GET /sla-status` from, so without this engine it would never get SLA tracking.
 
 - **(Historical.) Durations used to come from deterministic, severity-keyed
   `sla_policy` rows this engine seeded itself** (migration
@@ -4110,63 +4199,22 @@ regardless of severity.
   own stage filter is a no-op for whichever clock(s) already reached a
   genuine completion (an engineer's reply, an earlier close) before this
   ran.
-- **`RegisterCaseClocks`/`ReviseCaseClocks`/`CompleteResponseClock`/
-  `ApplyCaseStateEffects`** are all called directly, in-process, from
-  `snCaseService`'s own case-lifecycle hooks (create/severity-change/
-  qualifying-comment/state-change) — best-effort, same "must never fail the
-  actual mutation" reasoning `publishCaseCreatedEvent` follows.
-- **A real, fixed bug: SLA clock registration must run only after this
-  case's Postgres `work_item` row actually exists.** `sla.work_item_id` has
-  a hard, non-deferrable foreign key on `work_item(id)` (migration `0048`).
-  `snCaseService.CreateCase` calls `registerCaseSLAClocks` right after its
-  own ServiceNow POST succeeds — fine for plain `DATA_SOURCE=servicenow`,
-  since that path has no Postgres insert of its own to wait for at all. But
-  in dual-write mode, `caseService.createCaseSNFirst` reaches
-  `snCaseService.CreateCase` *as its mirror*, calling it **before**
-  `caseService`'s own `CreateCaseFromServiceNow` insert — so every
-  dual-write case creation tried to insert an `sla` row referencing a
-  `work_item_id` that didn't exist yet, failing with a foreign-key violation
-  (`SQLSTATE 23503`), logged (`"sla engine: register clock failed"`) and
-  silently dropped (best-effort, never retried, never surfaced) — meaning no
-  SLA breach alert ever fired for any dual-write-created case. Fixed the
-  same way this exact problem was already solved for the `case.created`
-  publish (see `publishCaseCreatedEvent`'s own doc comment): `routes.go`
-  constructs `snCaseMirrorSvc` with a **nil `slaEngine`**, so its own
-  embedded registration call is a no-op when reached via the mirror path
-  (mirroring its existing nil `publisher`), and `caseService` registers the
-  clocks itself — `registerCaseSLAClocksEvent` (`sn_case_service.go`,
-  factored out the same way `publishCaseCreatedEvent` was) — right after its
-  own insert succeeds. Any future change that gives `snCaseMirrorSvc` a
-  non-nil `slaEngine` again, or that adds another consumer of
-  `snCaseService.CreateCase` as a mirror/pass-through, needs the same
-  "does the referenced Postgres row exist yet at this call site"
-  check — see `TestCaseService_CreateCase_RegistersSLAClocksOnlyAfterPostgresSucceeds`
-  for the regression test.
-- **The same "wired into `snCaseService` only" gap existed for every other
-  `SLAEngineService` hook too, not just registration — all now fixed in
-  `caseService` directly.** `snCaseService.applyResponseSLAOnComment`/
-  `applyCaseStateSLAEffects`/`reviseCaseSLAClocks` are the plain-ServiceNow-
-  mode's own hooks; `caseService.createCaseCommentAs`/`UpdateCase` (the
-  active, Postgres-primary path in dual-write mode) had no equivalents at
-  all — a support engineer's reply never completed the response clock, no
-  state transition ever paused/resumed/completed workaround or resolution,
-  and no severity change ever revised a case's clocks, for any dual-write
-  case, full stop. Each is now its own hook on `caseService`:
+- **`caseService` hooks.** `SLAEngineService` is driven from `caseService`'s own
+  lifecycle hooks (create / severity-change / qualifying-comment / state-change), best-effort,
+  and SLA clock registration runs only after the case's `work_item` row exists
+  (`sla.work_item_id` has a hard foreign key on `work_item(id)`, migration `0048`):
   - **`completeResponseSLAOnComment`** (`createCaseCommentAs`) — gated on
     the same `CSEngineerRole` (`CS_ENGINEER_ROLE`) config
-    `snCaseService.applyResponseSLAOnComment` already uses, shared rather
-    than duplicated: "CS engineer" and "support engineer" are the same
-    real-world role, just checked against a different role vocabulary here
-    (`repository.UserRepository.GetUserRoles`, Postgres' own `user_role`
-    table) than `snCaseService`'s own lookup. Resolves the
+    ("CS engineer" and "support engineer" are the same role), checked
+    against `repository.UserRepository.GetUserRoles` (Postgres' own `user_role`
+    table). Resolves the
     comment author via `userRepo.GetUserByEmail` then `GetUserRoles` —
     tolerates both failing (the M2M `CreateCaseCommentAs` path has no
     guaranteed user row, per that method's own doc comment) by skipping,
     the same "can't confirm, skip" posture `CSEngineerRole` itself uses
     when unconfigured.
   - **`ApplyCaseStateEffects`** (`UpdateCase`) — fires unconditionally
-    whenever `req.State != nil`, not gated on a genuine change, matching
-    `snCaseService`'s own call site exactly: every effect it applies is
+    whenever `req.State != nil`, not gated on a genuine change: every effect it applies is
     idempotent, so a no-op re-PATCH just harmlessly re-applies the same
     effect.
   - **`ReviseCaseClocks`** (`UpdateCase`) — gated on a genuine severity
@@ -4190,53 +4238,29 @@ regardless of severity.
   evaluation `ApplyCaseStateEffects` already runs on a state change, just
   triggered by a field change instead, with no state override and no
   CLOSED safety net (see that method's own doc comment). Called from both
-  `caseService.updateCaseFields` and `snCaseService.UpdateCase` whenever the
+  `caseService.updateCaseFields` whenever the
   PATCH sets `WorkaroundProvided` or any of the three fix-ETA fields. One
   side benefit: a workaround RECALL (`WorkaroundProvided` back to `false`)
   is now picked up for free by the same policies' own `resume_condition`
   (`"u_workaround_providedISEMPTY^..."`) — there's no separate "uncomplete a
   clock" gap to accept any more, since nothing completes it in the first
   place.
-- **That only fixed this engine's own Postgres-side clock — reported live as
-  a separate, distinct gap: `csm-notification-service`'s own, independent
-  Redis-based SLA engine had no way to hear about a workaround being
-  provided at all.** Setting `workaroundProvided:true` published no event
-  whatsoever — `updateCaseFields`/`snCaseService.UpdateCase`'s own
-  `ApplyCaseFieldEffects` call above is deliberately independent of
-  `s.publisher` (it never touches Event Hub), and no other code path
-  published anything either, unlike response (a qualifying comment, already
-  carried by `case.comment_added`'s own `IsSupportEngineerResponse`) or
-  resolution (a status change to Closed, already carried by
-  `case.status_changed`). So that service's own workaround clock could still
-  fire a breach alert well after a workaround had genuinely been provided —
-  the exact bug class `ApplyStateEffects`'s own "pause, don't complete"
-  workaround treatment on close was already confirmed safe against (see
-  that repo's own `CLAUDE.md`), just via a different trigger this time.
-  Fixed with a new, minimal event, `case.workaround_provided`
-  (`events.WorkaroundProvidedPayload`, carrying only the case id — no
-  `Recipients`/email reaction and no Chat alert, a pure tracking signal),
-  published by the shared `publishWorkaroundProvidedEvent` function
-  (`sn_case_service.go`) from both `caseService.updateCaseFields` and
-  `snCaseService.UpdateCase`, gated on `WorkaroundProvided != nil &&
-  *req.WorkaroundProvided` — narrower than the `ApplyCaseFieldEffects` call
-  above, which also fires on `false` (a recall) to let the matching
-  `resume_condition` run; `false` is never published here, since
-  csm-notification-service's own Redis engine has no recall handling to
-  trigger (see that repo's own `CLAUDE.md`). `csm-notification-service`
-  consumes it directly via a
-  new `dispatch.handleWorkaroundProvided` → `slaengine.Engine.
-  CompleteWorkaroundClock`, the same direct-call wiring `RegisterClocks`/
-  `ApplyStateEffects`/`CompleteResponseClock` already get — see that repo's
-  own `CLAUDE.md` for the consuming side.
+- **`csm-notification-service`'s own Redis-based SLA engine** has to hear about a workaround
+  being provided too. Setting `workaroundProvided:true` publishes a minimal event,
+  `case.workaround_provided` (`events.WorkaroundProvidedPayload`, only the case id, no
+  recipients, no Chat alert), via `publishWorkaroundProvidedEvent` from
+  `caseService.updateCaseFields`, gated on `WorkaroundProvided != nil && *req.WorkaroundProvided`
+  (narrower than the `ApplyCaseFieldEffects` call above, which also fires on `false` so the
+  `resume_condition` can run; a recall is never published, since that service has no recall
+  handling). `csm-notification-service` consumes it via `dispatch.handleWorkaroundProvided` ->
+  `slaengine.Engine.CompleteWorkaroundClock`; see that repo's own `CLAUDE.md`.
 - **`fix_eta_shared` used to be answered from `work_item.eta_shared_on` — a
   confirmed bug, now answered from the ETA values themselves.**
   `repository.CaseFacts.FixEtaShared` (the fact behind every policy's own
   `"...fix_eta_sharedISNOTEMPTY"` clause) used to be
   `wi.eta_shared_on IS NOT NULL`. `eta_shared_on` records a separate,
   explicit "Share fix ETA with customer" action (`domain.CaseView.
-  EtaSharedOn`'s own doc comment — there is no equivalent column on
-  ServiceNow's own `GET /cases/{id}` at all, unlike `BestCaseFixEta`/
-  `MostLikelyFixEta`/`WorstCaseFixEta`, which are real ServiceNow fields),
+  EtaSharedOn`'s own doc comment),
   with no reliable connection to when the ETA values themselves were set —
   a case can sit for a long time with an ETA set but not yet shared, during
   which the real policy text already expects the clock to stop. Confirmed
@@ -4255,23 +4279,8 @@ regardless of severity.
   read back into `CaseView.EtaSharedOn` for display — only the SLA
   condition fact changed what it's derived from.
 - **`ApplyCaseFieldEffects` takes two overrides, `workaroundProvidedOverride`/
-  `fixEtaSharedOverride` — a CodeRabbit-caught gap on `snCaseService`'s own
-  call site specifically.** `snCaseService.UpdateCase` PATCHes the previous
-  system first; entity-service's own Postgres mirror of that same case is
-  only caught up by a separate, continuously-running sync job on its own
-  schedule, not synchronously within this request. A fresh
-  `repository.CaseFacts` read taken immediately after that PATCH can
-  therefore still see the OLD workaround/fix-ETA value — the same mirror-lag
-  reason `RegisterCaseClocks`'/`ApplyCaseStateEffects`' own severity/state
-  parameters already exist for, which this call had no equivalent of at
-  first. `snCaseService.UpdateCase` now passes `req.WorkaroundProvided`
-  straight through as its own override, and `true` for `fixEtaSharedOverride`
-  whenever any of the three fix-ETA fields is set in that same request (the
-  one it didn't touch keeps the fresh read's value, already correct). Both
-  are always `nil` on `caseService`'s own identical call site: the write
-  that just happened there IS this service's own Postgres row, already
-  committed by the time `ApplyCaseFieldEffects` runs, so a fresh read is
-  already correct and needs no override.
+  `fixEtaSharedOverride`**, always `nil` on `caseService`'s call site: the write that just happened
+  there IS this service's own Postgres row, already committed, so a fresh read is already correct.
 - **Incidents are now wired into this same condition-driven engine too —
   previously case-only.** `repository.IncidentFacts`/`GetIncidentFacts`
   (small, no project/product/account-presence/response-comment concepts at
@@ -4283,19 +4292,15 @@ regardless of severity.
   methods — `RegisterIncidentClocks`/`ReviseIncidentClocks`/
   `ApplyIncidentStateEffects` — mirroring `RegisterCaseClocks`/
   `ReviseCaseClocks`/`ApplyCaseStateEffects` exactly. Wired into incident
-  CREATE (`incidentService.createIncidentPortal`/`createIncidentSNFirst`,
-  `snIncidentService.CreateIncident`) and UPDATE (both services' own
-  `UpdateIncident`, gated on `req.State`/a genuine priority change the same
+  CREATE (`incidentService.createIncidentPortal`) and UPDATE (`UpdateIncident`, gated on `req.State`/a genuine priority change the same
   way the case side gates on a genuine severity change). `slaEngineRepo`'s
   write operations (`RegisterClock`/`CancelClock(ByPolicy)`/
   `CompleteClock(ByPolicy)`/`SetPaused(ByPolicy)`/`ActiveClockPolicies`/
   `ReviseClocks`) needed **no changes at all** — they were already generic
   over `workItemID`, since `sla` is keyed by `work_item_id`, not anything
-  case-specific. `WithIncidentSLAEngine` is one decorator handling both
-  `*incidentService` and `*snIncidentService` (type switch), not a
-  constructor parameter on either — both constructors already have several
-  positional-argument test call sites, unlike `caseService`'s/
-  `snCaseService`'s own `slaEngine` constructor parameters.
+  case-specific. `WithIncidentSLAEngine` is a decorator, not a
+  constructor parameter (the constructor already has several
+  positional-argument test call sites).
 
   **A separate translator was required, not a branch in the existing
   one — a real vocabulary collision, not a style choice.** Case and
@@ -4350,44 +4355,11 @@ regardless of severity.
 
 ## Customer-reply state transition
 
-Unrelated to SLA tracking above, but lives in the same file and used to be
-documented alongside it: `sn_case_service.go`'s `CreateCaseComment` calls
-`applyCustomerReplyStateTransition` for every comment. When a
-customer-visible comment arrives while the case is `Awaiting Info`/
-`Solution Proposed`, from an author holding one of the configurable
-`CUSTOMER_ROLES` env var (comma-separated ServiceNow role names,
-deliberately no committed default — organisation-specific vocabulary, same
-reasoning `apps/csm-portal/backend`'s own `CSM_TEAM_REGISTRY` uses; resolved
-the same way as every other author-role check in this file, since this
-service has no auth/identity layer of its own and the `x-user-id-token` it
-forwards is opaque), this calls `s.UpdateCase` with `State: WaitingOnWSO2`
-**in-process**, not a second, separate ServiceNow PATCH — reusing
-`UpdateCase`'s own `publishStatusChanged` call rather than duplicating it.
-Requires its own `GetCaseByID` call to read the case's current state —
-nothing else in `CreateCaseComment`'s flow surfaces it (`publishCommentAdded`
-fetches one for its own purpose but never shares it, and is itself skipped
-when `s.publisher` is nil).
-
-**KNOWN GAP**: the read (this function's own `GetCaseByID`) and the write
-(`UpdateCase`'s PATCH) are not atomic — a case moved to some other state
-(e.g. closed) in that window still gets unconditionally set back to
-`Waiting on WSO2`. Not unique to this function: every `UpdateCase` caller
-that sets `State`/`Severity`/`AssigneeEmail` has the same read-then-PATCH
-race, since ServiceNow is the sole source of truth (no local row/version)
-and the Choreo integration's PATCH has no conditional-update mechanism
-(ETag/version/`sys_mod_count`) to close it with. Fixing this needs that
-integration to expose one first — a cross-team dependency, not addressed
-here.
-
-### The same rule on the Postgres data sources
-
 `case_service.go`'s `createCaseCommentAs` (behind `CreateCaseComment`,
 `CreateInternalCaseComment` and the M2M `CreateCaseCommentAs`, so every
 client — customer webapp, microapp — gets it) calls its own
 `applyCustomerReplyStateTransition` last, after every other side effect of
-the comment, for `DATA_SOURCE=postgres` and `postgres-servicenow-dual-write`.
-Same semantics as the previous system's function above, ported rather than
-reinvented:
+the comment. It is a port of ServiceNow's rule:
 
 - only a customer-visible comment (`type: comment`); a work note never
   triggers it;
@@ -4403,8 +4375,8 @@ reinvented:
   caller" `UpdateCase`'s resolution-fields requirement uses — is a registered
   portal contact posting through the customer portal, so a customer. WSO2
   staff, a mixed identity that still has internal access, the system
-  identity and an M2M client never trigger it. `CUSTOMER_ROLES` is
-  deliberately **not** consulted on this path, although the Postgres user
+  identity and an M2M client never trigger it. No role list is
+  consulted on this path, although the Postgres user
   record carries roles (`UserRepository.GetUserRoles`): a resolved identity
   leaves it nothing to decide, and when no identity can be resolved the move
   could not be made anyway (`GetCaseByID` and every `Scoped` repository
@@ -4414,10 +4386,9 @@ reinvented:
   called **in-process** on the customer's own request context after the
   comment is committed — so the `work_item_activity` lifecycle entry
   (`State: Awaiting Info -> Waiting on WSO2`, `user_email` = the customer),
-  `case.status_changed` (after `case.comment_added`, the order the
-  previous system's function produces), `SLAEngineService.ApplyCaseStateEffects`
-  and the dual-write `patchCaseFields` mirror of the one state write all
-  happen exactly as for a manual `PATCH`, with no logic of the rule's own.
+  `case.status_changed` (after `case.comment_added`) and
+  `SLAEngineService.ApplyCaseStateEffects`
+  all happen exactly as for a manual `PATCH`, with no logic of the rule's own.
   A failed read or move is logged at ERROR with the case id and never fails
   the comment, which is already written.
 - **One rule, no type-specific logic.** It never reads the record's type: a
@@ -4426,7 +4397,7 @@ reinvented:
   exists (`caseLikeRowTypeColumn`), so a work item whose `work_item.type`
   disagrees with its row moves too.
 
-The previous system's function's **KNOWN GAP** applies here unchanged: the
+**KNOWN GAP**: the
 rule's own `GetCaseByID` and `UpdateCase`'s write (its own `GetCaseByID`
 only decides whether to publish/record the change; the `UPDATE` is
 unconditional) are not atomic, so a record moved to another state in that
@@ -4434,36 +4405,14 @@ window is still set to `Waiting on WSO2`. Postgres could close it with a
 conditional `UPDATE`, but that lives on the `UpdateCase` path this rule
 deliberately reuses unchanged; flagged, not half-closed.
 
-**One concrete failure mode of this race is fixed, though, not just
-flagged: the dual-write mirror no longer re-sends a state the downstream
-data source already holds.** Reported live via a dual-write failure record:
-`Invalid transition from 'Waiting On WSO2' to stateKey 1003. Allowed
-transitions: Closed.` — stateKey 1003 is `Waiting On WSO2` itself, so this
-was a self-transition: the case was already in that state and a mirror
-PATCH tried to set it there again, which that system's own workflow
-doesn't list as a legal move (only `-> Closed` is). Root cause: `UpdateCase`'s
-dual-write mirror dispatch (the `switch` over `State`/`Severity`/`WorkState`
-a few paragraphs above "Customer tags/watch list/...") fired on every
-`req.State != nil`, with no "did the state actually change" guard — unlike
-the sibling activity-log and `case.status_changed`-publish blocks in the
-same method, which both already check `before.State != *req.State` first.
-Combined with this rule's own race above, two near-simultaneous customer
-replies (or a duplicate delivery of one) can both read the case as
-`Awaiting Info`/`Solution Proposed` and both call `UpdateCase` with the
-same target state before either write commits: the first mirror PATCH
-succeeds, and the second — now a same-state no-op against the downstream
-system — is rejected exactly as observed. The dispatch now skips the
-mirror call whenever `before.State` already equals the requested state, the
-same no-op check its sibling blocks use. This does not close the general
-race (a case moved to a genuinely *different* state in the window is still
-set back to `Waiting on WSO2`, per the gap above) — only the specific,
-reported self-transition case, which is also the one this rule's own
-duplicate-firing race actually produces.
+`UpdateCase` skips the state write's follow-ups when `before.State` already equals the
+requested state (like its sibling activity-log and `case.status_changed` blocks), so two
+near-simultaneous customer replies do not produce a self-transition.
 
 Tests: `case_service_customer_reply_test.go` (the recording repository: a
 CASE and a SERVICE_REQUEST in the same table, every state, work note, staff /
 mixed / M2M callers, unresolved identity, a failed move logged with the
-comment still succeeding, and the dual-write mirror + SLA effect) and
+comment still succeeding, and the SLA effect) and
 `case_service_customer_reply_integration_test.go` (the real service and
 repositories over `ENTITY_TEST_DATABASE_URL`, run as the superuser and as
 `csm_app`: both record types from both states move with the lifecycle entry,
@@ -4482,7 +4431,7 @@ comment through the mutation repository and so never reaches the case
 service (wired with `WithGithubCaseStates` in `routes.go`). Both call
 `caseService.MoveAwaitingInfoToWaitingOnWSO2`, which reads and moves the case
 under the system identity through the ordinary `UpdateCase`, so the
-activity entry, `case.status_changed`, SLA effects and the dual-write mirror
+activity entry, `case.status_changed` and SLA effects
 happen as for a manual move. With a user token the move is that user's;
 without one (the webhook relay) the context carries `withSystemActor` ("System
 user"), so the activity entry is still written. Unlike `withAutoclosureActor`
@@ -4500,8 +4449,7 @@ ServiceNow sync does not pass through here. Tests:
 state for `operations/csm-scheduled-tasks` — a single Choreo Scheduled Task
 that internally fans out to any number of independently-scheduled sub-crons
 on one shared driver cadence. Like `event_publish_failures`, it has no
-ServiceNow equivalent and is always backed by Postgres regardless of
-`DATA_SOURCE`.
+ServiceNow equivalent.
 
 `taskName` is a caller-defined registry key, not a fixed enum: which
 sub-crons exist, and on what schedule, is a policy decision made entirely by
@@ -4581,13 +4529,11 @@ Exposed at:
 and `time_card`/`time_card_approver` (migration 0041) had tables from the
 start but no repository/service ever queried them — every route backed by
 these entities (`/comments*`, `/products/vulnerabilities/*`, `/time-cards/*`,
-`/cases/time-cards/search`) was ServiceNow-only regardless of
-`cfg.DataSource`. `comment_repo.go`/`comment_service.go`,
+`/cases/time-cards/search`) were first served by ServiceNow.
+`comment_repo.go`/`comment_service.go`,
 `product_vulnerability_repo.go`/`product_vulnerability_service.go`, and
-`time_card_repo.go`/`time_card_service.go` wire up a Postgres-backed
-implementation for each, following the same `routes.go` "SN branch vs.
-Postgres branch, same service interface" pattern `caseRepo`/`projectRepo`
-already use — no route path, request, or response shape changed.
+`time_card_repo.go`/`time_card_service.go` are the Postgres-backed
+implementation for each.
 
 - **Comments**: `comment.work_item_id` is a foreign key into `work_item(id)`,
   so only reference types that are themselves work_item subtypes can be
@@ -4595,8 +4541,8 @@ already use — no route path, request, or response shape changed.
   `repository.ReferenceTypeToWorkItemType`. **`"case"` maps to all five
   case-like work_item types** (`CASE`/`ENGAGEMENT`/`SERVICE_REQUEST`/
   `SECURITY_REPORT_ANALYSIS`/`ANNOUNCEMENT`), not just literal `CASE` — found
-  live as a real bug via a HAR comparison against the ServiceNow data
-  source: a `CS`-numbered work_item whose real type was `SERVICE_REQUEST`
+  live as a real bug via a HAR comparison against the ServiceNow-era response:
+  a `CS`-numbered work_item whose real type was `SERVICE_REQUEST`
   returned zero comments through `POST /comments/search` (which
   `csm-portal-backend`'s case-scoped comment endpoint forwards to, injecting
   `referenceType:"case"`) even though it had real comment rows, because this
@@ -4610,7 +4556,7 @@ already use — no route path, request, or response shape changed.
   `CreateComment` also refuses to write `CommentTypeActivity`
   (`comment_type_enum`'s `APPROVAL_HISTORY` label is reserved for
   ServiceNow's own audit trail, never a caller-authored comment) but still
-  accepts it as a search filter, for reading rows a future SN-sourced ETL
+  accepts it as a search filter, for reading rows an ETL
   might load. `comment.created_by` is a free-text `VARCHAR`, not a foreign
   key into `"user"` (it mirrors ServiceNow's `sys_journal_field` author
   string, which can be a non-user integration account) — the Postgres path
@@ -4663,11 +4609,10 @@ already use — no route path, request, or response shape changed.
   together and cost no extra round trip): `caseRepo.CreateCaseComment`
   (`POST /cases/{id}/comments`, the route Request update and every case reply
   take; it takes the id of ANY work item, a customer BFF forwards whatever id it
-  is given) and `commentRepo.CreateComment` (`POST /comments`; on this data source
-  it also accepts `referenceType: case`, the refusal of that reference type lives
-  only in the ServiceNow service, and it serves change request, incident and
+  is given) and `commentRepo.CreateComment` (`POST /comments`; it also accepts
+  `referenceType: case`, and serves change request, incident and
   conversation references). They are separate code and must be kept in step.
-  Every comment type counts, work notes included, as in ServiceNow.
+  Every comment type counts, work notes included.
   Limits, each on purpose:
   - **Case-like work items only** (`caseLikeWorkItemTypes`; for `CreateComment`
     the reference must be `case`). A change request's `updated_by` names who
@@ -4677,19 +4622,15 @@ already use — no route path, request, or response shape changed.
     30 days" count reads; an incident's `updated_by` is the last updater its events
     report. Comments on those keep exactly the behaviour they had.
   - **A live comment only.** A comment carrying its own past `createdOn` is
-    ServiceNow history being mirrored in at dual-write case creation
-    (`mirrorInitialSNComments`), or the description written as a case's first
-    comment on the plain PostgreSQL create (`addDescriptionAsFirstComment`), not
-    something happening now, so it does not move `updated_on`.
-- **A case starts with its description as the first comment, on every data source.**
-  ServiceNow's case-creation rules write the description as the case's first comment;
-  dual-write copies it (`mirrorInitialSNComments`). With no ServiceNow behind the create
-  (`DATA_SOURCE=postgres`) nothing wrote it, so a new case's activity started without its
-  description. `caseService.addDescriptionAsFirstComment` now writes it right after the
+    the description written as a case's first comment (`addDescriptionAsFirstComment`),
+    not something happening now, so it does not move `updated_on`.
+- **A case starts with its description as the first comment.**
+  ServiceNow's case-creation rules wrote the description as the case's first comment, so
+  `caseService.addDescriptionAsFirstComment` does too right after the
   insert: a `COMMENT` holding the description HTML unchanged, by the creator, at the case's
   own `created_on`, through `CreateCaseCommentAsSystem` (no `case.comment_added`, no SLA
   response, no watcher, no `updated_on`). Skipped for an announcement (its description is
-  shown already; the mirror drops ServiceNow's repeat too) and a blank description. Best
+  shown already) and a blank description. Best
   effort: the insert has its own 5s deadline (so the SLA clocks and `case.created` after it
   keep their time), and a failure is logged by SQLSTATE or class only (`dbFailureReason`: a
   pgx connection error names the host, user and database) while the create still succeeds. Cases created before this have
@@ -4747,12 +4688,7 @@ already use — no route path, request, or response shape changed.
   labels straight from Postgres's own enum catalog
   (`pg_enum`/`ListSeverities`) rather than hardcoding them, so it can never
   drift from the migration that defines the type.
-  `SyncProductVulnerabilities` follows `DATA_SOURCE` (see
-  `newProductVulnerabilityService` in `internal/server`): `servicenow`
-  delegates everything to the ServiceNow service; `postgres` and
-  `postgres-servicenow-dual-write` write to Postgres only and never call
-  ServiceNow, even when a ServiceNow client exists for SLA/attachment reads.
-  The Postgres sync is a full replace in ONE transaction under an advisory
+  The sync is a full replace in ONE transaction under an advisory
   lock (the table has no `UNIQUE` index besides `id`): the item's `wso2Id` is
   matched to `business_key`, matches are updated, absent keys inserted, and
   every row whose key is not submitted (or has no key) is deleted. The service
@@ -4770,8 +4706,7 @@ already use — no route path, request, or response shape changed.
   enforces "only editable while `submitted`" and `DeleteTimeCard` enforces
   "only the submitter, only while `submitted`" itself, in the repository's
   `WHERE` clause (`state = 'submitted'` / `user_id = $2 AND state =
-  'submitted'`) — the ServiceNow-backed implementation instead trusts SN to
-  enforce both, since it just forwards the caller's token.
+  'submitted'`).
   `TransitionTimeCardState` (approve/reject) similarly requires the actor to
   be an eligible approver (a `time_card_approver` row for this specific
   card) **or** a holder of the global `admin` role (`role.name = 'admin'`,
@@ -4858,14 +4793,12 @@ the search, or a different total from the search's `totalTime`; keep it that way
   (`aggregateTimeCardsByTeam`). A card counts in every one of the teams its engineer is on, so
   unlike the other groupings the buckets may overlap: `totalRecords` and `totalMinutes` are the
   buckets' sums, not the search's total. `measure` and `maxGroups` apply as for `user`.
-- **`DATA_SOURCE=servicenow`:** refused with 400, because the ServiceNow integration has no
-  time card aggregate. Its time card search refuses `teamIds` (400) too.
 - **Access:** the route is not `internalOnly`, the same as the search. `time_card` RLS
   (migration 0144) scopes both. The CSM backend decides who may call it (see the backend's
   `CLAUDE.md`).
 
 Tests: `time_card_aggregate_service_test.go` (validation, the default cap, the caller
-check, the ServiceNow refusal, `teamIds` and `team`), `time_card_aggregate_integration_test.go`
+check, `teamIds` and `team`), `time_card_aggregate_integration_test.go`
 and `time_card_team_filter_integration_test.go` (both `CASE_STATS_TEST_DSN`; the latter seeds
 teams with a duplicated member, a shared member and no members). The integration fixture is built so that ranking by count and
 ranking by minutes disagree, it has a card with all five minute columns NULL, and the
@@ -4874,25 +4807,20 @@ search-parity test compares both counts and minutes with `SearchTimeCards`.
 ## Linking a case to its originating conversation, and the activity feed's work-note count
 
 Reported live: a case created from a Novera chat ("create case" from an
-active conversation) showed no chat history at all on its Activity tab — on the Postgres and
-dual-write data sources only, not ServiceNow. `work_item.conversation_id` (migration 0021) is a
+active conversation) showed no chat history at all on its Activity tab. `work_item.conversation_id (migration 0021) is a
 real, already-indexed self-reference into `work_item` — exactly the mechanism needed — but
-nothing on this data source ever wrote or read it: `CreateCaseRequest.ConversationID` reached
-`caseService.CreateCase`/`createCaseSNFirst` and the shared `CreateCaseRequest` struct, but
-neither `case_repo.go`'s `create*PortalQuery` (plain Postgres) nor its `create*FromServiceNowQuery`
-(dual-write mirror insert) ever included `conversation_id` in their INSERT, and `GetCaseByID`
-never selected or joined it back into `CaseView.Conversation`. The ServiceNow data source has
-always worked, because `snCaseService.CreateCase`/`GetCaseByID` round-trip this through
-ServiceNow's own API instead — this gap was Postgres-only. The webapp's own Activity tab
+nothing ever wrote or read it: `CreateCaseRequest.ConversationID` reached
+`caseService.CreateCase`, but `case_repo.go`'s `create*PortalQuery` never included
+`conversation_id` in its INSERT, and `GetCaseByID`
+never selected or joined it back into `CaseView.Conversation`. The webapp's own Activity tab
 (`CaseDetailsActivityPanel.tsx`) already merges in `GET /conversations/{id}/messages` whenever
 it sees a non-null `conversation.id` on the case detail — it needed no changes at all once
 entity-service started actually populating the field.
 
-**Fix, no migration needed (the column already existed):** `createCaseTx`/`CreateCaseFromServiceNow`
-now bind `req.ConversationID` into every create query's `conversation_id` column, and
+**Fix, no migration needed (the column already existed):** `createCaseTx`
+now binds `req.ConversationID` into every create query's `conversation_id` column, and
 `GetCaseByID` resolves it back via a `LEFT JOIN work_item conv ON conv.id = wi.conversation_id`,
-populating `CaseView.Conversation` with the conversation's own `subject` as its display name —
-exactly the shape `snCaseService.GetCaseByID` already produces. Only applies going forward: a
+populating `CaseView.Conversation` with the conversation's own `subject` as its display name. Only applies going forward: a
 case created before this shipped has no stored link and cannot get one retroactively.
 
 **A CodeRabbit-equivalent security review caught a real gap in the first version of this fix**:
@@ -4905,7 +4833,7 @@ already uses elsewhere for a caller-supplied cross-table reference (see `caseLik
 existence checks, and the IDOR fix on `SearchCaseActivities`/`SearchIncidentActivities`
 documented above):
 
-- **Write side, plain Postgres (`createCaseTx`)**: before anything is inserted, one
+- **Write side (`createCaseTx`)**: before anything is inserted, one
   `SELECT EXISTS (... WHERE id = $1 AND type = 'CONVERSATION'::work_item_type_enum AND
   project_id = $2::uuid)` requires the conversation to belong to the *same project* the case is
   being created under — a real conversation's `project_id` always matches the project it was
@@ -4914,13 +4842,6 @@ documented above):
   conversation in this project") — one message for "doesn't exist" and "exists but wrong
   project" alike, so the error itself can't be used to probe for other projects' conversation
   ids.
-- **Write side, dual-write mirror (`CreateCaseFromServiceNow`)**: the new
-  `conversationRefOrNil` applies the identical type+project check but resolves a mismatch to
-  `nil` (silently skips the link, logs a warning) rather than failing the create outright —
-  consistent with this method's own established posture for `deployment`/`deployed_product`
-  (see `existingRefOrNil`'s doc comment): ServiceNow has already committed the case by the time
-  this runs, so refusing the Postgres insert over a bad conversation reference would orphan it
-  the same way an unmirrored deployment id would.
 - **Read side, defense in depth (`GetCaseByID`)**: the `conv` join itself now also requires
   `conv.type = 'CONVERSATION'::work_item_type_enum AND conv.project_id = wi.project_id`, so even
   a row that somehow ended up with a mismatched link (a legacy row, a future bug elsewhere)
@@ -4945,9 +4866,7 @@ forces it server-side rather than trusting the request body — see that repo's 
 
 ## Case tags, case watch list, account/project contacts, and user roles
 
-A second round of wiring previously-ServiceNow-only routes up to Postgres,
-following the same "SN branch vs. Postgres branch, same service interface"
-pattern as the section above — no route path, request, or response shape
+A second round of Postgres-backed routes; no route path, request, or response shape
 changed.
 
 - **Case tags** (`tag`/`work_item_tag`, migration 0026): `CaseService.
@@ -4961,15 +4880,27 @@ changed.
   LOW/S4 severity also flips the case's time cards non-billable, inside the
   same transaction as the attach — see "Event Hub publishing" above
   (`recomputeTimeCardsBillable`) for the full design and the race it fixes.
+- **Watch list by delta** (`AddWatchers` / `RemoveWatchers` on `PATCH /cases/{id}`,
+  `updateCaseWatchDelta`, `CaseRepository.ChangeCaseWatchers`): `WatchList` replaces the
+  whole list (`SetCaseWatchList` deletes every row, then inserts), so a caller holding a stale
+  copy silently drops a watcher added meanwhile. The delta fields run in one transaction against
+  what is stored then: `DELETE ... user_id = ANY(...)`, then `INSERT ... ON CONFLICT DO NOTHING`
+  (re-adding and removing a non-watcher are no-ops). One exclusive field, so not combinable with
+  `watchList` or anything else; the same user in both lists, or a non-UUID, is a 400. Only
+  newly added users get the project-contact check, as in the replace branch. Both portals use
+  these for add/remove; `watchList` stays for create-time and bulk replace.
+  **Incidents have the same fields** on `PATCH /incidents/{id}` (`UpdateIncidentRequest.AddWatchers` /
+  `RemoveWatchers`, `changeIncidentWatchers`): there they are record fields of the update's own
+  transaction, so they combine with the other fields and with each other but not with `watchList`.
+  The add side checks every id is a user (400 otherwise) and inserts with `ON CONFLICT DO NOTHING`;
+  the remove side is a `DELETE ... user_id = ANY(...)`.
 - **Case watch list** (`work_item_watcher`, migration 0042):
-  `UpdateCase`'s `WatchList` field, previously rejected outright on this
-  data source, now has its own branch (`updateCaseWatchList`) — split out
+  `UpdateCase`'s `WatchList` field has its own branch (`updateCaseWatchList`) — split out
   with an early return specifically so it can't disturb the pre-existing
   `state`/`severity`/`workState` branch (including its billable-status side
   effect). Mutually exclusive with `State`/`Severity`/`WorkState` per
-  request, same as ServiceNow — and, same as ServiceNow, with every other
-  `UpdateCaseRequest` field that's ServiceNow-only regardless of `WatchList`
-  (`AssigneeEmail`, `EngagementPaymentType`, `IssueType`, `ResolutionCode`,
+  request, and with every other `UpdateCaseRequest` field that's
+  rejected regardless of `WatchList` (`AssigneeEmail`, `EngagementPaymentType`, `IssueType`, `ResolutionCode`,
   `Cause`, `CloseNotes`, `AddPublicComment`, `Product`, `PublicTicket`,
   `Acknowledge`, `WorkaroundProvided`, and the rest of the existing
   unconditional rejection list) — a caller can no longer combine, say,
@@ -4978,48 +4909,30 @@ changed.
   `fetchCaseWatchers` helper `SetCaseWatchList` uses to read back its own
   result; both build each `WatchListUser.User` with an empty id
   (`domain.NewUserReference("", ...)`), never the watcher's own resolved id
-  — `WatchListUser.User`'s own doc comment requires that field to stay null
-  regardless of whether this data source happens to know it.
+  — `WatchListUser.User`'s own doc comment requires that field to stay null.
 
-  **A new case always gets no watchers at all on the SN-first create
-  path.** `CreateCaseFromServiceNow`'s insert only ever writes `work_item`/
-  the type-specific extension table — never `work_item_watcher` — so every
-  Postgres-sourced read of a freshly created case (`GetCaseByID`,
-  `SearchCases`) showed no watchers, and `publishCaseCreatedEvent`'s own
-  `Recipients` (built from a `GetCaseByID` call) went out to nobody. An
-  earlier revision of this fix mirrored `req.WatchList` (whatever the
-  caller sent, forwarded to ServiceNow via `s.snMirror.CreateCase`) into
-  `work_item_watcher` — deliberately replaced: that design still routed the
-  default watch list through ServiceNow-shaped concepts (email vs. UUID
-  resolution, `userRepo.GetUserByEmail` lookups) for something this schema
-  can answer directly. `createCaseSNFirst` calls `addRequestedWatchers`
-  right after `CreateCaseFromServiceNow` succeeds and before
-  `publishCaseCreatedEvent`: it persists `req.WatchList` (whatever the
-  caller explicitly asked for) via `CaseRepository.SetCaseWatchList`,
-  nothing more — `req.WatchList` itself is unaffected by any of this; it's
-  still forwarded to ServiceNow as part of the create request the normal
-  way, this addition is purely about what the Postgres mirror also
-  guarantees.
+  **A new case's requested watchers are persisted on create.** `addRequestedWatchers` runs
+  right after the insert and before `publishCaseCreatedEvent`: it persists `req.WatchList`
+  (whatever the caller explicitly asked for) via `CaseRepository.SetCaseWatchList`, nothing more,
+  so a freshly created case reads back its watchers and `publishCaseCreatedEvent`'s `Recipients`
+  (built from a `GetCaseByID` call) are not empty.
 
-  **The case's own creator is always added as a watcher on create, on
-  every data source and every case-like type** (`subscribeCreatorToWatchList`,
-  called from both `CreateCase`'s plain-Postgres branch and
-  `createCaseSNFirst`, right alongside `addRequestedWatchers`) — via
+  **The case's own creator is always added as a watcher on create, for
+  every case-like type** (`subscribeCreatorToWatchList`, called from `CreateCase`
+  right alongside `addRequestedWatchers`) — via
   `CaseRepository.AddCaseWatcherByEmailIfAbsent`, a single insert statement
   that matches `"user"` by EITHER id (as text) or email, whichever
   `c.CreatedBy` turns out to hold. It can't be assumed to already be a
   resolved platform id the way `subscribeCommenterToWatchList`'s own
   `AddCaseWatcherIfAbsent` call can (that one always has a real id, from its
-  own `userRepo.GetUserByEmail` call): on `createCaseSNFirst`, `c.CreatedBy`
-  is ServiceNow's own raw actor string, forwarded as-is into the VARCHAR
-  `work_item.created_by` column with no lookup; on the plain-Postgres path it
+  own `userRepo.GetUserByEmail` call): `c.CreatedBy`
   is normally `req.CreatedBy` resolved from the caller's token, but a real
-  staging case showed the same column holding an email there too — this
-  isn't reliably one shape across every create path or deployment. Matching
+  staging case showed the same column holding an email — this
+  isn't reliably one shape. Matching
   either way in one statement means an identity that resolves to no platform
   user simply inserts nothing rather than guessing or failing on a type
   mismatch against the real UUID `user_id` column (caught on review, then
-  found live for the plain path too, before this shipped as one robust
+  found live too, before this shipped as one robust
   method rather than two shape-specific ones). Unconditional either way: the
   creator is added whether or not they named themselves (or anyone else) in
   `watchList`, and regardless of whether they are internal or external —
@@ -5126,8 +5039,7 @@ changed.
 
   **A case's watch list now also gains whoever comments on it, scoped to
   that one case.** `caseService.createCaseCommentAs` (the Postgres comment
-  path — `work_item_watcher` has no ServiceNow equivalent, so this doesn't
-  apply to the pure-ServiceNow data source) calls
+  path) calls
   `subscribeCommenterToWatchList` right after the comment itself is
   successfully written: it resolves the commenter's own `"user"` row via
   `userRepo.GetUserByEmail` and, if that resolves, calls the new
@@ -5160,22 +5072,27 @@ changed.
   membership immediately before each `case.*` email goes out, for
   everything except case creation.** `validateWatchListProjectMembership`
   only ever ran once, when a watcher was first added — someone who later
-  left the project (deactivated, or never finished registering) kept being
-  emailed indefinitely, since nothing re-checked. `filterActiveWatchListUsers`/
-  `isActiveProjectWatcher` (`case_service.go`) re-run that same two-part
-  check (INTERNAL staff, or a REGISTERED `project_contact` on the case's
-  project) against `cv.WatchList`/`before.WatchList` right before each of
+  left the project (deactivated) kept being emailed indefinitely, since
+  nothing re-checked. `filterActiveWatchListUsers`/
+  `isActiveProjectWatcher` (`case_service.go`) re-run a two-part check
+  (INTERNAL staff, or a REGISTERED, INVITED or RE-INVITED `project_contact`
+  on the case's project: an invited contact keeps getting the emails, while
+  adding a watcher still needs a REGISTERED one) against `cv.WatchList`/`before.WatchList` right before each of
   `publishCommentAddedEvent`/`publishStatusChangedEvent`/
   `publishSeverityChangedEvent`/`publishCaseAssigned`'s own Postgres-path
   call sites, silently dropping (logged at INFO, not an error) anyone no
   longer eligible. Deliberately NOT applied to case creation — a watcher
   requested in the same `CreateCase` call couldn't possibly have gone stale
-  within that same request — and deliberately NOT applied on the
-  plain-ServiceNow data source, which has no Postgres `project_contact`
-  table to check a ServiceNow-sourced watch list's (non-Postgres-UUID)
-  ids against in the first place. A repository error while checking a
+  within that same request. A repository error while checking a
   given watcher keeps that watcher rather than risk silently dropping a
-  real recipient over a transient failure.
+  real recipient over a transient failure. A rejected new watcher's 400
+  (`watcherRejectionMessage`) mentions "(and internal users)" except for a
+  customer-portal caller (`scope.ViaCustomerPortal`) or an unresolvable scope,
+  who are told only that registered contacts can be added. A customer-portal
+  caller (`scope.ViaCustomerPortal`) also cannot remove a watcher who is not a
+  live contact of the case's project (`guardCustomerWatcherRemoval`, on both the
+  replace and the add/remove path): a 400 "Support engineers cannot be removed
+  from the watch list." The customer portal editor applies the same rule.
 - **Account contacts** (`account_contact`, migration 0026) and **project
   contacts** (`project_contact` + `project_contact_group`/`project_group`/
   `project_group_role`/`project_role`, migrations 000022-000025): new
@@ -5255,11 +5172,8 @@ Until this was added, `caseService.UpdateCase`'s only check on a requested `stat
 the case's current state was a legal move for the caller's own tier. A customer-facing BFF
 forwarding a caller's own `stateKey` unchecked could move any case to any state (confirmed live:
 `apps/customer-portal/backend` did exactly this before its own BFF-level fix landed first).
-ServiceNow's real instance already enforces this natively via its own workflow business rules (the
-`ALLOWED_STATE_TRANSITIONS`/`SUPERUSER_STATE_TRANSITIONS` scoped-app tables this file's
-`caseStateTransitionsExternal`/`caseStateTransitionsInternal` port directly) -- so `sn_case_service.go`
-needs no equivalent check of its own; this is Postgres-only enforcement of a rule ServiceNow already
-applies upstream.
+`caseStateTransitionsExternal`/`caseStateTransitionsInternal` port ServiceNow's
+`ALLOWED_STATE_TRANSITIONS`/`SUPERUSER_STATE_TRANSITIONS` scoped-app tables directly.
 
 - **Two tables, selected by caller tier** -- `isInternalCaller` (`scope.Unrestricted ||
   scope.HasInternalAccess`, the exact same two-flag test the resolutionCode/cause/closeNotes
@@ -5309,24 +5223,11 @@ never selected back by any read query -- write-only by design, not shown in any 
 
 ## PATCH /cases/{id}: assignee, acknowledge, parent, and the combinable field bundle
 
-Found live: assigning a case ("Assign to me") and acknowledging one both
-400'd on this data source with a generic "Invalid request payload." (the
-CSM/customer portal backend's own catch-all for any upstream 400) --
-`AssigneeEmail` and `Acknowledge` were on `UpdateCase`'s unconditional
-"only supported for the ServiceNow data source" rejection list even though
-neither actually needs anything ServiceNow-specific: `work_item.
-assigned_to_id` (migration 0039) and `work_item.acknowledged_by_user_id`
-(migration 0021) are both real, direct columns, already read elsewhere
-(`assignedUserId` search filter, `GetCaseByID`'s own `AssignedEngineer`).
-Prompted by that bug report, this pass re-derived `UpdateCase`'s *entire*
-field-combination contract from `sn_case_service.go`'s own UpdateCase --
-the actual, currently-enforced source of truth for which fields may be
-combined -- rather than re-guessing it, since the Postgres and ServiceNow
-data sources must accept the same PATCH shapes.
-
-**The exclusive/combinable split now mirrors ServiceNow's exactly**, down to
-the variable names (`exclusiveCount`/`combinableCount` in both files' own
-`UpdateCase`):
+`UpdateCase`'s field-combination contract: `work_item.assigned_to_id` (migration 0039) and
+`work_item.acknowledged_by_user_id` (migration 0021) are real, direct columns, already read
+elsewhere (`assignedUserId` search filter, `GetCaseByID`'s own `AssignedEngineer`), so "Assign to
+me" and acknowledge are plain writes. The contract was ported from the old ServiceNow service's
+`UpdateCase` (`exclusiveCount`/`combinableCount`):
 - **Exclusive** (at most one per request, and none may be combined with
   anything else, including each other): `state`/`severity`/`workState` (one
   of the three), `watchList`, `assigneeEmail`, `parentId`, `acknowledge`.
@@ -5344,17 +5245,24 @@ the variable names (`exclusiveCount`/`combinableCount` in both files' own
   `"case"` for `relatedCaseId` alone) built from exactly the non-nil pointers
   `req` carries. `UpdatedCase` only has an echo slot for the fix-ETA trio
   (see each field's own doc comment, "Present only when the update set X");
-  every other field in this bundle follows ServiceNow's own "a plain field
-  write only returns `{id, updatedOn, updatedBy}`" contract -- the caller
+  every other field in this bundle returns only `{id, updatedOn, updatedBy}` -- the caller
   re-reads via `GetCaseByID` to see the new value.
 - **Closing a plain `case`** (state `closed` or `solution_proposed`) requires `resolutionCode`, `cause` and non-blank
   `closeNotes` from an internal caller and refuses any of them from an external caller, before anything is written
   (`case_service.go`; the auto-closure job sends all three). Other case-like types are not required to send them, and
   neither is a request for the state the case is already in.
+- **Closing a plain `case`** (state `closed` or `solution_proposed`) requires `resolutionCode`, `cause` and non-blank
+  `closeNotes` from an internal caller and refuses any of them from an external caller, before anything is written
+  (`case_service.go`; the auto-closure job sends all three). Other case-like types are not required to send them, and
+  neither is a request for the state the case is already in. **When closing (`closed` only), WSO2 staff who are a registered
+  project contact of the case's project and call through the customer portal (`scope.ViaCustomerPortal`,
+  `scope.ContactProjectIDs`) are treated as the customer:** the customer's transitions, none of the three fields. Staff
+  who are not a contact of that project are refused a close with a 403 (they close from the CSM portal). Moving to
+  `solution_proposed` follows the staff rules for everyone, a registered contact included, so the three fields are required.
 - **`resolutionCode`/`cause`/`closeNotes` are deliberately NOT in either
-  group above.** `sn_case_service.go`'s own UpdateCase only allows them
+  group above.** They are only allowed
   alongside a `state` transition, and only to `closed` or
-  `solution_proposed` (`snResolutionStates`) -- so they ride inside the
+  `solution_proposed`  -- so they ride inside the
   existing `state`/`severity`/`workState` branch's own `"case"` `UPDATE`
   (`updateCaseQuery`'s new `$5`/`$6`/`$7`), gated by the identical
   restriction, rather than living in the free-standing combinable bundle.
@@ -5363,9 +5271,9 @@ the variable names (`exclusiveCount`/`combinableCount` in both files' own
   write there (clearing existing notes), unlike an enum column where `''` is
   never valid anyway.
 - **`issueType`/`engagementType`/`engagementPaymentType`/`catalogId`/
-  `catalogItemId`/`variables` stay rejected**, for the mirror-image reason:
-  `sn_case_service.go` only accepts them when `type` is also provided (a
-  full type transfer) -- `"engagementType, engagementPaymentType, issueType,
+  `catalogItemId`/`variables` stay rejected**, because
+  they are only accepted when `type` is also provided (a
+  full type transfer): `"engagementType, engagementPaymentType, issueType,
   catalogId, catalogItemId, and variables are only allowed when type is also
   provided"`. Those companions ride only with a type transfer, which now has
   its own path (see "Case type transfer" below); sent without `type`, or to a
@@ -5391,39 +5299,6 @@ declares. `caseResolutionCodeToEnum`/`caseResolutionCodeFromEnum`
 hold the mapping both directions now, same "flag the mismatch explicitly
 rather than guess" precedent as severity's own S0..S4 mapping.
 
-**The SN-mirror-writeback pattern was extended to match**, so
-`DATA_SOURCE=postgres-servicenow-dual-write` doesn't drift on these fields
-either: `patchCaseAssignee`/`patchCaseAcknowledge`/`patchCaseParent`/
-`patchCaseFieldsBundle` (`sn_case_service.go`) are bare ServiceNow PATCHes
-with none of `UpdateCase`'s own enrichment reads or no-op detection --
-exactly `patchCaseFields`/`patchCaseWatchList`'s own established shape,
-reached through four new narrow interfaces
-(`snAssigneePatcher`/`snAcknowledgePatcher`/`snParentPatcher`/
-`snFieldsBundlePatcher`). The acknowledge mirror only fires when this call's
-own claim actually succeeded (`!alreadyAcknowledged`) -- a repeat
-`Acknowledge:true` against an already-acknowledged case changed nothing in
-Postgres, so there's nothing new to mirror.
-
-**`patchCaseFieldsBundle` mirrors only four of the nine combinable
-fields.** `snUpdateCasePayload`'s own field comments say
-`Title`/`Description`/`DeploymentID`/`DeployedProductID`/`RelatedCaseID`
-are each "not yet available in the backing service" -- a first version of
-this mirror sent them anyway (Subject onto the payload's `Title`,
-`DeploymentID`/`DeployedProductID`/`RelatedCaseID` converted to sysids),
-which a CodeRabbit review on PR #1986 caught: sending a field the backing
-service doesn't implement either gets silently ignored or fails the whole
-PATCH, neither of which leaves ServiceNow any better synced than not
-mirroring it. Only `BestCaseFixEta`/`MostLikelyFixEta`/`WorstCaseFixEta`/
-`WorkaroundProvided` are confirmed available (their own doc comments say
-so) and actually forwarded; the function returns `nil` without a PATCH
-call at all when a request sets none of those four, rather than sending an
-empty no-op. All nine fields still write to Postgres via
-`CaseRepository.UpdateCaseFields` regardless -- this only narrows what the
-*ServiceNow mirror* attempts. The `sn_writeback_failures` payload for this
-branch (`updateCaseFields`'s own `Dispatch` call) records the actual values
-of those same four fields, not a fixed field-name placeholder, so a failed
-mirror can actually be replayed by hand.
-
 **`resolutionCode`/`cause`/`closeNotes`'s state-gating check runs before
 the branch dispatch, not after.** The same CodeRabbit review caught that
 neither `exclusiveCount` nor `combinableCount` counts these three fields at
@@ -5437,29 +5312,17 @@ validation and before any branch (`WatchList`/`AssigneeEmail`/`ParentID`/
 
 ## Case type transfer (`PATCH /cases/{id}` with `type`)
 
-The CSM portal's "Change case type" sends `{type, ...companions}` and used to fail
-on every case on the `postgres` and `postgres-servicenow-dual-write` data sources:
-`caseService.UpdateCase` refused any `type` ("... are only supported for the
-ServiceNow data source"), because only `snCaseService` could transfer one, and the
-portal showed only its generic "Could not change the case type." Code:
+The CSM portal's "Change case type" sends `{type, ...companions}`. Code:
 `case_type_transfer_service.go` (`caseService.transferCaseType`, wired by
 `service.WithCaseTypeTransfer` in `routes.go`) and
-`repository/case_type_transfer_repo.go` (`TransferCaseType`). Without the wiring the
-old refusal still applies; `DATA_SOURCE=servicenow` is unchanged.
+`repository/case_type_transfer_repo.go` (`TransferCaseType`). Without the wiring,
+`caseService.UpdateCase` refuses any `type`.
 
-- **Internal callers only** (`RequireInternalCaller`, 403 otherwise). ServiceNow decides
-  this by the roles it holds; here there is no such layer, and a customer's session must
+- **Internal callers only** (`RequireInternalCaller`, 403 otherwise). There is no
+  role layer here, and a customer's session must
   not be able to re-type a case through whatever PATCH the customer portal forwards.
-- **One transaction, ServiceNow asked inside it.** The Postgres statements run first, the
-  dual-write service's remote step (`snMirror.UpdateCase`, which validates and PATCHes
-  ServiceNow) runs after them and before the commit. ServiceNow refusing rolls Postgres
-  back; a Postgres failure (a missing row, a constraint) is found before ServiceNow is
-  asked. Only a failed COMMIT after ServiceNow succeeded leaves the two stores apart; it
-  is logged at ERROR with the case id and the next sync of the case corrects Postgres.
-  This is the opposite order from the Postgres-first, asynchronously mirrored updates on
-  purpose: a transfer has no "stale field, retry later" form, and ServiceNow's own
-  validation (catalog item, missing answers) is something the engineer must see.
-  The state ServiceNow reports afterwards is written to the new row.
+- **One transaction.** The Postgres statements run in a single transaction; a failure (a
+  missing row, a constraint) rolls all of it back. The state of the new row is carried from the old one.
 - **A write picks its extension table from the row that exists, not from `work_item.type`.**
   `work_item.type` and the extension row disagree on some synced rows (a `CASE` work item whose
   only row is a service request's, and the reverse -- see the data caveats under the search
@@ -5487,25 +5350,24 @@ old refusal still applies; `DATA_SOURCE=servicenow` is unchanged.
   converted and not touched. The related-case link needed a migration for that to hold:
   `"case".related_case_id` was a foreign key into `"case"` with `ON DELETE SET NULL` and was read
   through a `"case"` join, so replacing the converted ticket's `"case"` row would have cleared the
-  link on every other ticket pointing at it (about 2.5% of cases carry one on staging) and, in
-  dual-write, left ServiceNow holding a link Postgres could no longer store.
+  link on every other ticket pointing at it (about 2.5% of cases carry one on staging).
   `0211_case_related_case_references_work_item.sql` points it at `work_item(id)` (same
   `ON DELETE SET NULL`; found by what it references, `NOT VALID` then validated, idempotent), the
   two case reads (`GetCaseByID`, the list search) read the related ticket straight from
   `work_item` (so it shows as an engagement once converted), and `UpdateCaseFields` checks that a
   `relatedCaseId` is a case-like ticket (the key now accepts any work item). Until 0211 is applied
   the transfer notices the old key (`pg_constraint`) and refuses a ticket others relate to, with a
-  409 naming them, before ServiceNow is asked anything; with 0211 it goes through. The converted
+  409 naming them; with 0211 it goes through. The converted
   ticket's OWN outgoing related link is not carried (an engagement has no column for it, as a
-  native one never has; ServiceNow keeps it).
+  native one never has).
 - **Incident (S0-S3) and Query (S4) are both a `"case"`.** Postgres has no separate type;
-  severity decides which one ServiceNow makes. Both directions are tested for both. S4 has
+  severity decides which one it is. Both directions are tested for both. S4 has
   two consequences: time cards (the same LOW/S4 line `UpdateCase` applies on a severity
   change: moving an S4 case out of `"case"`, or any case into S4, re-marks them via
   `recomputeTimeCardsBillable`, in a savepoint inside the transfer) and SLA clocks (moving
   INTO `"case"` calls `ReviseCaseClocks` with the new severity, a Query only gets the
   response clock; moving OUT calls it with no severity, which cancels the CSM clocks).
-- **Validation is the ServiceNow service's, restated** (`validateCaseTypeTransfer`): type
+- **Validation** (`validateCaseTypeTransfer`): type
   aliases resolved first; nothing else rides along but the transfer's own companions;
   `case` needs severity AND issue type, `engagement` needs both engagement fields,
   `service_request` needs a catalog, a catalog item and at least one answer (the answers are
@@ -5529,16 +5391,6 @@ old refusal still applies; `DATA_SOURCE=servicenow` is unchanged.
   went with the old insert paths, which are gone (see "Attachment files held by the portal
   backends"): nothing writes `case_attachment` any more, so the rows that remain are only moved
   with their ticket.
-- **A slow or failing ServiceNow call does not decide the outcome by guessing.** The call is
-  bounded so about 20 s of the request's deadline remain afterwards. A refusal (400/401/403/
-  404/409 from the integration service) is final and rolls back. Anything else (a deadline, a
-  dropped connection, a 5xx) does not say whether ServiceNow applied the transfer, so the
-  service asks ServiceNow for the case, on a context detached from the request's cancellation
-  (the request may be what just ran out of time) with its own 10 s bound: if ServiceNow already
-  holds the new type the transfer completes in Postgres, otherwise it rolls back and the
-  original error is returned. This removes the worst outcome, a case that is one type in
-  ServiceNow and another in the portal because of a timeout. The transaction (and a row lock on
-  that one work item) stays open for the length of the ServiceNow call.
 - **After the commit, best-effort, never undoing it:** an activity entry ("Type: Case ->
   Engagement") and the SLA clocks above. **`case.type_changed` (`publishCaseTypeChanged`) now
   also publishes here, but only when `"case"` is the previous or the new type** (`result.Type ==
@@ -5562,25 +5414,20 @@ old refusal still applies; `DATA_SOURCE=servicenow` is unchanged.
   label) — `customer-portal`'s backend-v2 already maps that lowercase value through its own
   `caseEngagementTypeRef` into a human `{id: "1", label: "Migration"}`, so no change was needed
   on that side, only here.
-- Tests: `case_type_transfer_service_test.go` (validation rules, internal-only, ServiceNow
-  inside the transaction and its refusal leaving nothing, ambiguous ServiceNow failures, SLA per
+- Tests: `case_type_transfer_service_test.go` (validation rules, internal-only, SLA per
   direction), `case_type_transfer_repo_integration_test.go` (real Postgres as a non-superuser,
   run with `CASE_STATS_TEST_DSN`; every source type to every target, Incident and Query, carried
-  columns, billable flag, attachments, remote state, rollback) and
+  columns, billable flag, attachments, rollback) and
   `case_type_transfer_production_integration_test.go` (another ticket's related link, linked
   change requests / child cases / watchers / tags / comments untouched, a ticket with thousands
   of comments and time cards, a transferred Migration ticket through its normal life).
 
-## Auto-closure hold (`autocloseHoldUntil`) on the Postgres data sources
+## Auto-closure hold (`autocloseHoldUntil`)
 
 `PATCH /cases/{id} {autocloseHoldUntil}` is the CSM portal's "Hold auto-closure"
-action. It used to 400 on `postgres` and `postgres-servicenow-dual-write` ("only
-supported for the ServiceNow data source", the portal showing only "Could not
-hold auto-closure."), because the Postgres service listed it among fields with
-"no backing column". That was wrong: `"case"`, `service_request`, `engagement`
-and `security_report_analysis` all carry `autoclosure_step VARCHAR(50)` and
-`autoclosure_state_on TIMESTAMPTZ` (migrations 0023/0024), the very columns
-csm-sync-service fills from ServiceNow's `u_autoclosure_step` /
+action. `"case"`, `service_request`, `engagement` and `security_report_analysis` all carry
+`autoclosure_step VARCHAR(50)` and `autoclosure_state_on TIMESTAMPTZ` (migrations 0023/0024),
+the columns csm-sync-service filled from ServiceNow's `u_autoclosure_step` /
 `u_autoclosure_state_time` (staging holds `DEFAULT`, `FIRST_COMMENT`, `ON_HOLD`,
 `SECOND_COMMENT`; the `ON_HOLD` rows carry midnight-UTC dates). `announcement`
 has neither column, so a hold on one is a 400, never a silent no-op.
@@ -5588,49 +5435,34 @@ has neither column, so a hold on one is a 400, never a silent no-op.
 - **Write** (`setAutocloseHoldTx`, called from `updateCaseFieldsTx`, same
   transaction as the other plain fields): `autoclosure_step = 'ON_HOLD'` and
   `autoclosure_state_on` = the UTC calendar day at midnight, on whichever
-  extension table owns the row. The hold has day granularity, and midnight UTC is
-  what the ServiceNow mirror sends (`formatSNDateOnly`) and what the sync reads
-  back, so the two stores never disagree about the day.
+  extension table owns the row. The hold has day granularity.
 - **The date contract: the day is the UTC date of `autocloseHoldUntil`, so a
   client sends the chosen day at 00:00 UTC.** The CSM portal used to send the end
   of the picked local day converted to UTC, which is the *next* UTC day for anyone
   west of UTC: 23:59 on 22 Oct in New York is 03:59 on 23 Oct UTC, so the hold
-  landed on 23 Oct (a day late), on the ServiceNow data source too, since July.
+  landed on 23 Oct (a day late), (the same under ServiceNow, since July).
   East of UTC it was harmless (23:59 on 22 Oct in Colombo is 18:29 on 22 Oct UTC).
   The portal now sends `2026-10-22T00:00:00.000Z`, and reads the stored day back
   with the UTC date. This service keeps taking the UTC date, so a deployed older
   portal behaves exactly as before: nothing here changes with deploy order.
 - **It is a plain combinable field**, counted in `combinableCount`, so it obeys
   the same "never with an exclusive field" rule as `subject`.
-- **Mirror (dual-write)**: `patchCaseFieldsBundle` forwards it as
-  `autocloseHoldUntil` (date only) and the `sn_writeback_failures` replay payload
-  records it. This is the write that decides anything: ServiceNow's own flow is
-  what closes -- or doesn't close -- the case, so a hold stored only in Postgres
-  would stop nothing. The next sync brings ServiceNow's own step/time back.
 - **Read**: `GetCaseByID` returns `autoclosureStep` / `autoclosureStateTime` from
-  `caseLikeAutoclosureStepColumn` / `caseLikeAutoclosureStateOnColumn`, as the
-  ServiceNow data source always did. A case with no step omits both. **This puts
+  `caseLikeAutoclosureStepColumn` / `caseLikeAutoclosureStateOnColumn`. A case with no step omits both. **This puts
   `FIRST_COMMENT` / `SECOND_COMMENT` on about 5,800 staging cases that showed
   nothing before**; only `ON_HOLD` is a hold, and the CSM webapp's chip and dialog
   prefill key on `ON_HOLD` for that reason.
-- Not done: the case *search* views carry no auto-closure fields on any data
-  source, and nothing here releases a hold early or moves a case between the
+- Not done: the case *search* views carry no auto-closure fields, and nothing here releases a hold early or moves a case between the
   other steps (the raw step stays unsettable by design).
 - Tests: `case_repo_autoclose_hold_integration_test.go` (real Postgres, run as a
   non-superuser so row-level security is in force; `CASE_STATS_TEST_DSN`),
-  `TestCaseService_UpdateCase_AcceptsAutocloseHold` / `_AutocloseHoldIsMirroredToServiceNow`,
-  `TestSNCaseService_PatchCaseFieldsBundle_*`, and
-  `TestCaseService_UpdateCase_AutocloseHoldReachesServiceNowOverHTTP`, which runs
-  the real production chain (case service, writeback dispatcher, a real
-  `snCaseService` mirror) against a fake ServiceNow server and asserts the PATCH
-  it receives: the case's sysid, only `autocloseHoldUntil` as a date, the caller's
-  token forwarded.
+  `TestCaseService_UpdateCase_AcceptsAutocloseHold`.
 
 ## Case auto-closure (reminders and automatic closure)
 
 Tickets that sit in **Awaiting Info** or **Solution Proposed** with no activity are reminded twice and
-then closed. This is native to this service (Postgres only): nothing in it reads or writes ServiceNow,
-and it replaces ServiceNow's "Auto Close Resolved Cases" flow rather than mirroring it. It is switched on by the scheduler (`AUTOCLOSURE_ENABLED`); `AUTOCLOSURE_SYSTEM_USER_EMAIL` is **optional**. It needs a Postgres data source (`postgres` or `postgres-servicenow-dual-write`, where the case writes are mirrored to ServiceNow like any other). The two routes are always registered; where the feature cannot run (`DATA_SOURCE=servicenow`) they answer an explicit `503` naming the reason, so an enabled scheduler fails with that sentence in its alert instead of a bare 404. See "Dual-write rollout" below. It is driven
+then closed. This is native to this service: nothing in it reads or writes ServiceNow,
+and it replaces ServiceNow's "Auto Close Resolved Cases" flow It is switched on by the scheduler (`AUTOCLOSURE_ENABLED`); `AUTOCLOSURE_SYSTEM_USER_EMAIL` is **optional**. It is driven
 by `operations/csm-scheduled-tasks`'s `case_autoclosure` task (see that component's CLAUDE.md).
 
 | Env var | Meaning |
@@ -5745,12 +5577,7 @@ window this cannot close is a hard process kill between the claim and the commen
 reminded without having been. It is rare, visible in the audit table (no `ADVANCED` row for the new step), and a
 sweep that re-opens such tickets is the follow-up if it is ever seen.
 
-**Data source and the ServiceNow mirror.** The workflow acts through the deployment's normal case service (`activeCaseSvc`), so its comments, state change and close follow the data source like every other case write: Postgres only on `DATA_SOURCE=postgres`; on `postgres-servicenow-dual-write`, Postgres first with the asynchronous, best-effort ServiceNow mirror (a failed mirror is recorded in `sn_writeback_failures` for replay and never fails or repeats a stage). Its own position (`autoclosure_step` / `autoclosure_state_on`) and the audit table are Postgres-only: ServiceNow has no field that mirror accepts for them. Verified by `TestAutoclosureIntegration_DualWrite*` (dual-write case service wired in):
-- A close carries `resolutionCode`, `cause` (Unknown when the ticket has none) and `closeNotes`, which the dual-write validation requires of an internal caller; a Solution Proposed ticket with no stored resolution code is refused by it (`FAILED`, quarantined after 3).
-- The mirrored close and comments reach ServiceNow as the integration's own M2M user (the scheduled task has no user token), not as the system user; the Postgres rows carry the system user.
-- A failing mirror neither fails the stage nor lets it repeat: the retry is `skipped`.
-- Dry run never reaches the case service, so it is honoured in this mode.
-Needs a decision from the team before enabling under dual-write (not verifiable from this repository): how ServiceNow's own auto-close flow is switched off per state, so both do not act on one ticket (suggest Solution Proposed first); whether ServiceNow accepts the mirrored Awaiting Info -> Closed move (a refusal lands in `sn_writeback_failures`, Postgres stays closed); and whether csm-sync-service writes `u_autoclosure_step` / `u_autoclosure_state_time` back over a claimed step.
+**Data source.** The workflow acts through the deployment's normal case service (`activeCaseSvc`), so its comments, state change and close are ordinary case writes. A close carries `resolutionCode`, `cause` (Unknown when the ticket has none) and `closeNotes`. Its own position (`autoclosure_step` / `autoclosure_state_on`) and the audit table are Postgres.
 
 **Comment text** lives in `autoclosureDefaultTemplates` (`awaiting_info.` / `solution_proposed.` x
 `first_reminder` / `second_reminder` / `closure`). A caller may send overrides by key in `templates`; the
@@ -5762,8 +5589,7 @@ for contacting us." No default may say "Support Team". An override is posted ver
 transformed, so it must carry its own tags.
 Closing keeps the case's existing close notes when it has any (as the legacy process did, which never wrote its
 message there), and only when there are none does it set the plain-text form of the closure wording
-(`autoclosurePlainText`: any `<br>` to a newline, the end of a list item to a newline, the end of any other block element such as `p`/`div`/`ul` to a blank line, other tags dropped, entities left as they are), because closing an
-internal-caller case in dual-write requires non-empty close notes. The closure message itself is the
+(`autoclosurePlainText`: any `<br>` to a newline, the end of a list item to a newline, the end of any other block element such as `p`/`div`/`ul` to a blank line, other tags dropped, entities left as they are), . The closure message itself is the
 customer-visible HTML comment posted after the close.
 
 **Decisions worth knowing.**
@@ -5890,17 +5716,16 @@ page.
 
 ## Change requests
 
-Tests: `entity-service/docs/change-request-tests.md` maps change request scenarios to Go and Playwright tests, lists Vitest coverage, and says how to list and run them.
+Tests: `entity-service/docs/specs/change-request-tests.md` maps change request scenarios to Go and Playwright tests, lists Vitest coverage, and says how to list and run them.
 
 `change_request` (migration 0043) is a shared-PK extension of `work_item`,
 same pattern as `"case"` (`change_request.id` IS `work_item.id`). `SearchChangeRequests`,
 `AggregateChangeRequests`, `GetChangeRequest`, and `PatchChangeRequest` are
 wired up to it (`change_request_repo.go`/`change_request_service.go`).
 `changeRequestService.SearchChangeRequests` validates `req.SortBy` against
-the same `validChangeRequestSortField`/`validChangeRequestSortOrder` maps
-`sn_change_request_service.go` already used, so an unrecognized `sortBy`
-value is a 400 on both data sources instead of silently falling back to
-`created_on DESC` only on Postgres.
+the `validChangeRequestSortField`/`validChangeRequestSortOrder` maps, so an
+unrecognized `sortBy` value is a 400 instead of silently falling back to
+`created_on DESC`.
 
 ### Tags
 
@@ -5920,7 +5745,6 @@ change-request-specific was added beyond the field on the read model:
   entity read itself, not only in the customer portal's BFF (whose typed DTO
   drops the key anyway: `TestMapChangeRequestDetails_ExposesOnlyTheCustomerFields`
   pins that a `tags` key from this service never reaches the customer). The
-  ServiceNow data source leaves it null (nothing reads tags there).
 - **Write**: `CaseRepository.AddCaseTag` / `RemoveCaseTag` / `SearchTags`
   (`POST /cases/{id}/tags`, `DELETE /cases/{id}/tags/{tagId}`, `POST
   /tags/search`) take a work item id and accept a change request's -- they
@@ -5929,16 +5753,6 @@ change-request-specific was added beyond the field on the read model:
   portal tags a change request through exactly these routes, under the BFF's
   existing `PermWrite` / `PermView`. `rejectHiddenChangeRequest` still guards
   both writes: a customer who may not see the change request gets 404.
-- **Never mirrored to the previous system.** On the dual-write data source the
-  case path mirrors a tag change (`"case_tag"` add / remove writebacks, see
-  "Case tags" above). That dispatch is gated on
-  `CaseRepository.IsCaseLikeWorkItem` (`readCaseLikeType`: one of the five
-  case-like types) by `caseService.tagMirrorApplies`: for a change request
-  nothing is dispatched -- no mirror call, no `sn_writeback_failures` row, and
-  `RemoveCaseTag` skips the `sn_sys_id` lookup the mirror feeds. The gate fails
-  closed (a type lookup error means no mirror, logged). A case's mirror is
-  unchanged. `TestCaseService_AddCaseTag_ChangeRequestIsNotMirrored` /
-  `..._RemoveCaseTag_ChangeRequestIsNotMirrored`.
 - **Migrated rows.** The sync writes `tag` / `work_item_tag` rows with
   sys_id-derived ids, `created_by` `sn-sync` / `system` and nothing else
   (`sn_sys_id` set or NULL); nothing here reads anything only a portal-written
@@ -6038,9 +5852,8 @@ lowercase.
 `normal`, `emergency` (ServiceNow's own "What type of change is required?":
 Normal "requires one or more approvals", Standard "does not require approval",
 Emergency "must be implemented as soon as possible"). `type` is **required** on
-create: `repository.ValidateCreateChangeRequestType` is applied by both
-Postgres creates, the ServiceNow-first (dual-write) path *before* ServiceNow is
-called, the pure ServiceNow service, and the csm-portal BFF. `azure`/`infra`/…
+create: `repository.ValidateCreateChangeRequestType` is applied by the
+create and the csm-portal BFF. `azure`/`infra`/…
 still exist on synced legacy rows and read back fine but cannot be chosen at
 create. **The type is locked by state, like the Customer Project and the two boxes** (rule 2b of
 "Customer requirements lock", `checkChangeTypeEdit`): free while the change is New (a NULL state counts
@@ -6090,12 +5903,9 @@ Emergency changes are acted on without the customer's consent: they do not tick
 the customer boxes, and cannot (see "Emergency: one CAB stage, no customer step" below).
 Same rule for every door: the PATCH, the decision route (a
 caller decides only their own `REQUESTED` row), create and clone (always New), the
-GitHub sync's `SetState` (refuses to leave a customer state), the dual-write mirror
-(a refused PATCH is never mirrored) and the pure ServiceNow data source (its
-offered states are filtered the same way).
+GitHub sync's `SetState` (refuses to leave a customer state).
 
-* **The transition graph of `PATCH {state}`** (`change_request_transitions.go`; Postgres and
-  dual-write -- a pure ServiceNow source forwards the PATCH and ServiceNow is the authority).
+* **The transition graph of `PATCH {state}`** (`change_request_transitions.go`).
   One table, `changeRequestForwardNextStates` + `changeRequestRollbackFrom` + Cancel from every
   non-final state, is read twice: `legalChangeRequestNextStates` renders it as `legalNextStates`
   and `checkStaffStateRequest` enforces it in `patchChangeRequestTx` (right after the row lock),
@@ -6176,11 +5986,7 @@ offered states are filtered the same way).
   approval can only be given by the customer in the Customer Portal` (likewise
   `isCustomerReviewed`; `refuseStaffCustomerOutcomeFlags`) -- refused, not
   ignored. The CSM portal has no "Bypass customer approval" / "Bypass customer
-  review" entries in its "Change state" menu any more. The ServiceNow data
-  source's own offered states are filtered the same way
-  (`withoutCustomerOutcomeStates`: `scheduled` from no state, `closed` not from
-  `customer_review`; what ServiceNow itself returns is unchanged, and a PATCH on
-  that source is forwarded to ServiceNow, which is the authority there).
+  review" entries in its "Change state" menu any more.
   `legalNextStates` per state (the single source of truth the webapp renders): new
   `[assess, canceled]`, assess `[canceled]` (the peer approval moves it on), authorize
   `[canceled]` (the CAB approval does),
@@ -6262,9 +6068,7 @@ offered states are filtered the same way).
   Close do the same since "An approval is only actionable in its stage's state"
   (below): every `closed` / `canceled` / `rollback` change has no `REQUESTED` row
   left, internal stages included (this supersedes the earlier "Cancel does not
-  cancel the internal stages' pending approvers"). The ServiceNow data source
-  replays `stateKey` 2 like any other state and `withoutCustomerOutcomeStates` does not
-  strip `rollback`. Project stats "outstanding" counting is unchanged by this.
+  cancel the internal stages' pending approvers"). Project stats "outstanding" counting is unchanged by this.
 * **An approval is only actionable in its stage's state** (bug: an internal
   reviewer kept Approve / Reject on the *Review* stage of a change that was
   already `closed`, and while it waited at `customer_review` for the customer).
@@ -6356,12 +6160,12 @@ offered states are filtered the same way).
   the `Devops Approval` fallback), the CAB group and the Review pool. The
   same test is applied again at decision time (`approverDecisionBlock`, also what
   drives `canDecide`): a non-internal user holding an internal-stage row is
-  refused with a 403 (`only active internal (WSO2) users can approve or reject
+  refused with a 403 (`only active internal (Choreo Labs) users can approve or reject
   the <stage> stage ...`) and gets `canDecide=false`. The customer stages
   (below) are the exception: their approvers are the project's registered
   customer contacts, external by nature. An internal stage whose group has
   members but no eligible internal one is a 400 that says so (`... has no active
-  internal (WSO2) members to provision as <stage> approvers: external/customer
+  internal (Choreo Labs) members to provision as <stage> approvers: external/customer
   users and inactive users cannot approve an internal stage`).
 * **Approver pools.**
   * *Peer Approval* — Normal only. **Every active internal member of the change's
@@ -6534,7 +6338,7 @@ offered states are filtered the same way).
   decide it (not creator; an active internal user on an internal stage; and the
   change is in the state the row's stage belongs to -- see "An approval is only
   actionable in its stage's state"). Additive, advisory; the
-  decision endpoint re-checks. Postgres data source only.
+  decision endpoint re-checks.
 * **Rejections** of the internal stages keep the existing behaviour: siblings
   cancelled, no state change in either direction. (A *customer contact's*
   rejection does move the change — see "Customer Group" below.)
@@ -6700,7 +6504,7 @@ assigned team of the Review stage yields nobody, it now ends with counts of that
 members and why none counted -- by `user_type` (`NOT_AVAILABLE`, `EXTERNAL`, `SYSTEM`, none),
 inactive, no user record, the creator -- never names
 (`describeExcludedMembers`/`noInternalMembersError`), e.g. `the "CAB Approval" group has no
-active internal (WSO2) members to provision as CAB Approval approvers: external/customer users
+active internal (Choreo Labs) members to provision as CAB Approval approvers: external/customer users
 and inactive users cannot approve an internal stage (the "CAB Approval" group: 14 members, none
 eligible: 9 user_type NOT_AVAILABLE, 3 inactive, 1 external, 1 creator)`. The peer pool lists
 each group it tried (the assigned group, then `Devops Approval`).
@@ -6767,14 +6571,14 @@ The Approval tab's *Assignment group* is a link: it opens the group the stage wa
 provisioned from and lists who is in it, like ServiceNow's group form and its
 "Group Members" tab. Code: `group_detail_repo.go` (`GetGroupDetail`),
 `service/group_detail_service.go`, `handler/group_detail_handler.go`; route in
-`routes.go`. PostgreSQL data source only (the route is not registered without a
-pool, like `GET /teams/{id}/members`).
+`routes.go`. The route is not registered without a
+pool, like `GET /teams/{id}/members`.
 
 * **`GET /change-requests/{id}/approvals` gained `assignmentGroup`** on each stage:
   `{id, name}` of `approval_stage.assignment_group_id`, **`null` for the Customer
   Approval / Customer Review stages** (recorded against no group: their approvers are
   the project's registered contacts) and for any stage with no group. Additive:
-  `approverName` is unchanged, and the ServiceNow data source always returns `null`.
+  `approverName` is unchanged.
 * **`GET /groups/{id}`** (`id` is a `"group"` id -- the same id space `POST
   /groups/search` lists, since both read the `"group"` table; not a `team` id) returns `{id, name, description, email,
   manager: {id, name}|null, members: [{id, name, email, userType, role}], total}`;
@@ -6824,7 +6628,7 @@ Group** (see the next section), **Additional comments** (customer visible) and
 **Work notes**. Code: `change_request_links.go` (all rules), `change_request_repo.go`
 (create / `patchChangeRequestTx` / `GetChangeRequestByID`); migrations
 `0191_change_request_project_links.sql` and
-`0192_change_request_drop_environments.sql`. PostgreSQL data source only.
+`0192_change_request_drop_environments.sql`.
 
 **There is no Environments field.** A deployment already *is* an environment
 instance of a project (its role, Primary production / Staging / QA …, is
@@ -6891,12 +6695,10 @@ itself moves in New only**: see "Customer requirements lock" below. Category and
 journal entries are not windowed. A refused
 PATCH writes nothing (all in the PATCH transaction). `comment` / `workNote` append a
 row each; blank is refused on PATCH and ignored on create. `durationInput` is still
-unsupported on this data source.
+unsupported.
 
 *Create* runs validation, the insert, the two join tables and the two journal rows in
-one transaction (all-or-nothing). The ServiceNow-first path refuses the removed
-fields and validates the selection
-(`ChangeRequestRepository.ValidateChangeRequestLinks`) **before** calling ServiceNow.
+one transaction (all-or-nothing).
 
 *Lookup.* `POST /change-requests/link-options {projectId, deploymentIds?}` →
 `{deployments:[{id,name,type}], deploymentProducts:[{id,name,deployment}], customerContacts:[{id,name,email?}]}`
@@ -6908,79 +6710,20 @@ contacts (the read-only Customer Group, name order, `[]` when none). The route i
 project id and returns that project's deployments and customer contacts, so an
 external caller must not be able to enumerate other projects through it.
 
-*ServiceNow mirror (dual-write).* `customerGroupId` and `environmentIds` are **no
-longer forwarded** (they are no longer accepted, so there is nothing to forward; the
-ServiceNow-only service refuses them with the same 400 instead of sending them, and
-no longer maps `customerGroup` / `environments` from a ServiceNow read). The ServiceNow
-client types still carry `categoryKey`, `comment`, `workNote` (create) and `projectId`,
-`comment`, `workNote` (PATCH), which keep being forwarded. They do **not** carry a
-project or a deployment *list* (create has neither; PATCH has the single
-`deploymentId`/`deployedProductId`), and the product ids PostgreSQL derives are not
-ServiceNow records, whose field names and reference tables are not discoverable from
-this repository. So `projectId` (create), `deploymentIds` and `deploymentProductIds`
-are **stripped from the mirror** like the customer gate flags
-(`changeRequestService.createChangeRequestSNFirst` / `PatchChangeRequest`); the
-ServiceNow-only service refuses `projectId`/`deploymentIds` instead of dropping them.
-Wire them once the ServiceNow field names are known. A change request created in
-dual-write mode also gets its comment rows in PostgreSQL; if csm-sync-service syncs
-the ServiceNow journal back it may add its own copies.
+### Assignment group on create
 
-### Assignment group and assignee on create (dual-write)
-
-`POST /change-requests` under `DATA_SOURCE=postgres-servicenow-dual-write` creates in ServiceNow
-first, so every id it sends must be one ServiceNow issued. Two ids the form could offer were not
-always: **a group** (the group picker used to list the hand-curated `team` registry, and a team
-added by hand, such as an approval team, had no `"group"` row and no ServiceNow group; since
-`POST /groups/search` reads `"group"` itself the picker only offers real groups, but a stale form
-or a direct API call can still send one) and **a person** (`"user".id` is the ServiceNow sys_id only
-for a row synced from there; a user created in this database, a load-test user or one added through
-`POST /users`, has a random id). ServiceNow answers either with a bare 404, which the portal backend
-shows as "The requested resource was not found!" with nothing naming the field. Found live (CAB
-Approval as the group; a `dev-load` user as the assignee), each alone is enough to fail the create.
-
-- **Group** (`groupId`): checked with the rest of the links (`resolveChangeRequestLinks`,
-  `ChangeRequestLinkSelection.AssignmentGroupID`) in both the plain-Postgres and the
-  ServiceNow-first create, ahead of the write: it must be a row of `"group"`, else a 400 worded
-  for the person on the form (`unusableAssignmentGroupMessage`): `The selected assignment group
-  cannot be used: it is not an assignment group in ServiceNow, and a change request is created in
-  ServiceNow first, so it cannot be assigned to it. Choose another group in "Assignment group".`
-  Before this the plain path surfaced the foreign key's own message, which quotes the table.
-- **People** (`assignedEngineerId`, `requestedById`), dual-write only
-  (`resolveServiceNowPeople`, `WithChangeRequestSNUserLookup`, wired in `routes.go`): one
-  ServiceNow user search by id for the distinct ids; an id ServiceNow knows (a deactivated user
-  included: an id lookup lifts the active-only default) is sent as it is, so nothing that worked
-  can start failing. Any other id is looked up by the `"user"` row's email in ServiceNow (active
-  users only) and that account's id is sent instead; none found is a 400 that says who, why and
-  which field to change: `The change request was not created: <name> (<email>) has no ServiceNow
-  account, so they cannot be assigned this change request. A change request is created in
-  ServiceNow first, and ServiceNow does not know them. Choose someone else in "Assigned to".`
-  (`... the requester of this change request ... "Requested by"` for `requestedById`; a `"user"` row
-  that no longer exists says so). PostgreSQL keeps the caller's own ids (the foreign key is to
-  `"user"`). Cost: one extra ServiceNow call per create that names a person (a second only for one
-  ServiceNow does not know by id). Only a positive "ServiceNow has no such person" refuses: a lookup
-  that fails or cannot answer (ServiceNow slow or down, an upstream error, the `"user"` row
-  unreadable) is logged and that id goes to ServiceNow exactly as the caller sent it (not trimmed,
-  not lower-cased), as before this check existed, so it cannot stop a create that used to work. A
-  refusal is its own return value, not an error: the ServiceNow client reports an upstream 400 as a
-  `ValidationError` too, which must not be taken for one. The lookups share a bound of their own
-  (`snPeopleLookupTimeout`, 8s) so a slow user search cannot eat the request's 60s that the create
-  needs. An id that is padded or not a UUID is refused up front, as the create always refused it, so
-  ServiceNow never gets a clean id while PostgreSQL gets padded text.
-- **Whatever ServiceNow still does not recognise**: a "not found" from ServiceNow's create cannot
-  be about the change request (it does not exist yet), so `createChangeRequestSNFirst` returns it
-  as a 400 (`serviceNowUnknownRecordMsg`: "ServiceNow did not recognise one of the records it refers
-  to (the assignment group, the person ..., the service, the service offering or the configuration
-  item) ... Change one of those fields and try again.") instead of letting the portal show "The
-  requested resource was not found!". Nothing has been written to PostgreSQL at that point. Every
-  other ServiceNow failure passes through unchanged.
-- **Not covered**: `PATCH` `assignedEngineerId` / `assignedTeamId` is Postgres-first with an
-  asynchronous ServiceNow mirror, so a person or group ServiceNow lacks is recorded as a failed
-  write-back rather than shown to the user (a team without a `"group"` row is refused by the foreign
-  key as `assignedTeamId does not refer to an existing record`). The incident and problem create
-  and edit forms use the same group picker and are not changed here.
-- Tests: `change_request_sn_people_test.go` (every branch, against a fake ServiceNow directory),
-  `change_request_links_group_test.go`, and, against real Postgres (`CHANGE_REQUEST_TEST_DSN`),
-  `TestChangeRequestCreateIntegration_AGroupThatIsNotAServiceNowGroupIsRefusedInWords`.
+`POST /change-requests` checks the chosen group (`groupId`) with the rest of the links
+(`resolveChangeRequestLinks`, `ChangeRequestLinkSelection.AssignmentGroupID`) ahead of the
+write: it must be a row of `"group"` (a stale form or a direct API call can still send a
+`team` registry id with no `"group"` row, e.g. an approval team added by hand), else a 400 worded
+for the person on the form (`unusableAssignmentGroupMessage`, whose text still says the group "is
+not an assignment group in ServiceNow"; the wording is kept as is). Before this the create
+surfaced the foreign key's own message, which quotes the table. `PATCH` `assignedTeamId` with a
+group that has no `"group"` row is refused by the foreign key as
+`assignedTeamId does not refer to an existing record`. The incident and problem create and edit
+forms use the same group picker and are not changed here.
+Tests: `change_request_links_group_test.go` and, against real Postgres (`CHANGE_REQUEST_TEST_DSN`),
+`TestChangeRequestCreateIntegration_AGroupThatIsNotAServiceNowGroupIsRefusedInWords`.
 
 ### Customer Approval / Customer Review checkboxes
 
@@ -6991,23 +6734,16 @@ Approval** and **Customer Review**. They are implemented as
 false`, idempotent) and the API fields **`customerApprovalRequired`** /
 **`customerReviewRequired`** — accepted on `POST /change-requests` and
 `PATCH /change-requests/{id}`, returned on the detail response (and the PATCH
-receipt). Postgres data source only.
+receipt).
 
 * **They are NOT `is_customer_approval_required` / `is_customer_review_required`.** Those two
   record the customer's *outcome* ("the customer has confirmed"): stamped only by
   the customer's own answer (`applyCustomerStageOutcome`, true only: never by staff,
-  see "The customer's outcome flags are the customer's alone" below), and in the ServiceNow scripted API
-  only writable while the change is in the matching state (`isCustomerApproved:
-  false` there moves it to Cancelled, `isCustomerReviewed: false` to Rollback —
-  see `EditChangeRequestDialog.tsx`'s doc comment). The new columns are the
+  see "The customer's outcome flags are the customer's alone" below). The new columns are the
   *requirement*. No code or comment in this repo ties the form's checkboxes to
   the existing columns (the older note that two records with both booleans
   `false` offered different branches points the other way), so they got columns
-  of their own. The ServiceNow field names of the two checkboxes are **not
-  discoverable from this repo** (the SN client talks to a Choreo API whose
-  source is not here), so they are not mirrored: the dual-write mirror strips
-  them from the PATCH it replays (and skips the mirror entirely when nothing
-  else is in the PATCH); the pure ServiceNow data source ignores them.
+  of their own.
 * **Approval gate.** Wherever the flow moves a change to Scheduled — CAB
   approval in `DecideChangeRequestApproval` (`approvalGateTarget`), or Request
   Approval on a Standard change (`requestApprovalDestination`; Standard has no
@@ -7020,8 +6756,7 @@ receipt). Postgres data source only.
   `{state: "scheduled"}` is refused (400, from every state, with or without
   `isCustomerApproved`, with or without anybody asked). Cancel is staff's side of
   the customer declining; the customer's own rejection also cancels. The
-  `isCustomerApproved: false → Cancelled` behaviour belongs to the ServiceNow
-  scripted API and, on the Postgres path, to the customer's own answer.
+  `isCustomerApproved: false → Cancelled` behaviour is the customer's own answer.
 * **Review gate.** `review` offers `[customer_review, rollback, canceled]` when
   `customerReviewRequired`, else `[closed, rollback, canceled]` (**a behaviour change for
   rows that predate the checkbox: they default to false and Review now offers
@@ -7254,7 +6989,7 @@ on the lock and only then commits the first one: the edit must be refused, and t
 | Writer | What the lock does |
 |---|---|
 | `PATCH /change-requests/{id}` (`patchChangeRequestTx`) | the only code that updates `work_item.project_id` / the two requirement columns of an existing change: all the rules above (1-7, including 4b) |
-| `POST /change-requests` and `CreateChangeRequestFromServiceNow` (SN-first create) | create in New: free (a ticked box with no project, or on a project nobody can be asked on, is accepted; Request Approval is what refuses it). **Clone** is a create. |
+| `POST /change-requests` | create in New: free (a ticked box with no project, or on a project nobody can be asked on, is accepted; Request Approval is what refuses it). **Clone** is a create. |
 | GitHub `CreateFromIssue` | creates in New with the project the issue maps to |
 | GitHub `SetState` (`github_mutation_repo.go`) | writes `state` by SQL (it could write NEW); **no caller exists** in the repository; it refuses to move a change out of Customer Approval / Customer Review (a label or an issue event must not answer for the customer), and is otherwise not guarded and not a lock concern until a caller exists |
 | `DecideChangeRequestApproval` / `applyCustomerStageOutcome` | write the `is_customer_*_required` **outcome stamps** (true only) and the state moves; never the requirement columns or the project |
@@ -7273,41 +7008,8 @@ path).
 `TestChangeRequestLockIntegration_OutcomeFlagsStayOneWay`,
 `TestChangeRequestNoBypassIntegration_*`.
 
-**ServiceNow dual-write and the sync -- how these writes happen, and the decision.**
+**The sync, and the decision.**
 
-* *PATCH is PostgreSQL-first.* `changeRequestService.PatchChangeRequest` calls the repository,
-  all rules above run inside its transaction, and only **after commit** is the asynchronous
-  mirror dispatched (`snWriteback.Dispatch` -> `snMirror.PatchChangeRequest`) with the request
-  minus the PostgreSQL-only fields (both boxes, `deploymentIds`, `deploymentProductIds`, the
-  expected window). A refusal returns before the dispatch: **nothing is mirrored and no writeback
-  failure is recorded** (`TestChangeRequestService_PatchChangeRequest_RefusalIsNeverMirrored`).
-  `projectId` is forwarded as before; it can only arrive as a resend after New. The mirror now
-  also gets `plannedStartOn` / `plannedEndOn` in the previous system's `YYYY-MM-DD HH:MM:SS` (UTC) layout
-  (`repository.PlannedTimestampForServiceNow`): PostgreSQL accepts RFC 3339 too, which
-  the service in front of that system refused, so an RFC 3339 PATCH used to commit and then fail every mirror write.
-  **That service takes RFC 3339 itself now** (`snPlannedTimestamp`, which calls
-  `repository.StrictMirrorPlannedTimestamp`, the strict sibling of that function for a value nobody has
-  judged): on a PATCH (`plannedStartOn` / `plannedEndOn`) and on a create (`plannedStartDate` /
-  `plannedEndDate`, and the `durationInput` cross-check) a value with a zone designator is converted to
-  the zoneless UTC layout before it is forwarded (whole seconds), a `YYYY-MM-DD HH:MM:SS` value is
-  forwarded as sent, and everything else is a 400 with no downstream call: `infinity`, `now`,
-  `tomorrow`, a date alone, a zone name (`<field> must follow the format: YYYY-MM-DD HH:mm:ss`); a year
-  outside 2000 to 2100 in EITHER layout, the range PostgreSQL holds every planned window to (`... (the
-  year must be in 2000 to 2100)`; a zoneless year used to be forwarded as typed); and a ZONELESS value
-  with a fractional second (`... (whole seconds only, no fractional second)`: Go's parser takes one
-  although the layout has none, so `1999-01-01 00:00:00.5` used to travel as typed and fail downstream
-  with an opaque pattern error; an RFC 3339 value with a fraction is an instant and is still converted
-  to whole seconds). The mirror's own conversion is unchanged (it hands back what it
-  cannot read, right for a window PostgreSQL already judged). The create that writes the previous
-  system first hands it the window converted the same way the PATCH mirror does (what PostgreSQL
-  accepted, including a zoneless fraction, reaches it as whole seconds, never refused there) and
-  PostgreSQL the request as sent. So the data source that talks to the previous system directly and that
-  first-writing create accept both layouts, as the PostgreSQL data source does
-  (`TestSNPlannedTimestamp`, `TestStrictMirrorPlannedTimestamp`,
-  `TestSNChangeRequestService_PatchChangeRequest_PlannedWindowLayouts`,
-  `TestSNChangeRequestService_CreateChangeRequest_PlannedWindowLayouts`,
-  `TestChangeRequestService_CreateChangeRequest_SNFirstValidatesTheWindowBeforeServiceNow`). The expected window of a
-  customer's answer is still PostgreSQL's alone: the service in front of the previous system ignores the two fields.
 * *The read prints the fraction the write kept.* The planned window, `customerUpdatedOn` and the work window of the detail
   and the list are printed as RFC 3339 in UTC **with the fractional seconds the stored value has** (`fmtInstantPtr`, RFC 3339 with
   nanosecond digits trimmed: `2030-03-01T09:00:00.123456Z`; a whole second prints as always, so every value the previous
@@ -7319,10 +7021,6 @@ path).
   silently change what a client wrote, and the proposal read model (`customerProposal.startOn`) already printed the fraction.
   `TestChangeRequestTimestampEchoIntegration_*` echoes a microsecond window through every one of those answers, on a native and
   a migrated-shaped row.
-* *Create is ServiceNow-first* (`createChangeRequestSNFirst`): type, scope and (new) the planned
-  window are validated before ServiceNow is called; ServiceNow gets no project / deployments / boxes;
-  the PostgreSQL insert (`CreateChangeRequestFromServiceNow`, now normalising the window like the
-  portal create) is in New, where nothing is locked.
 * *csm-sync-service is a separate service* (its repository is not in this checkout; what is known
   is from the 0190 / 0205 migration headers and entity-service's own notes): it writes its tables
   with plain SQL as an internal caller (`app.is_internal = true`) and **never goes through
@@ -7343,7 +7041,7 @@ path).
 Tests: `change_request_customer_lock_test.go` (the truth table, rule order, case-insensitive
 project resend, the Request Approval guard), `change_request_customer_lock_integration_test.go`
 (everything above against Postgres, as the superuser and as `csm_app`),
-`change_request_service_lock_test.go` (a refusal is never mirrored). Old tests that encoded the
+`change_request_service_lock_test.go`. Old tests that encoded the
 earlier rule were changed, not deleted: the two "editable until the gate" tests (an untick after New
 is now a 400), `CloseFromReviewHonoursTheFlagInTheSamePatch` (unticking in the closing PATCH is
 refused; the way on is Customer Review), `PatchEditWindow` (the project moves in New only),
@@ -7397,8 +7095,7 @@ after `validateCreationPhaseEdits`), `CodeChangeRequestApprovedReadOnly` (`chang
   make an edit possible, so their words would mislead. **This supersedes the earlier "a customer box is
   add-only until the gate it controls"** after the approval: the review box can no longer be ticked in
   Scheduled / Implement / Review.
-- **Not enforced:** the data source that talks to the previous system directly (the PATCH goes there and
-  that system decides), and csm-sync-service's own SQL writes. The CSM webapp and microapp disable their
+- **Not enforced:** csm-sync-service's own SQL writes. The CSM webapp and microapp disable their
   Edit forms for these states (the webapp keeps a work-note field, and the deviation from Implement on); the backend is the
   authority.
 - Tests: `change_request_approved_lock_test.go` (states, fields, query, message and its tail per state),
@@ -7414,7 +7111,7 @@ in a field of its own, "Deviation from the implementation plan", that is not und
 final once the change request reaches a final state (closed, canceled or rolled back), and is copied by a clone. The
 deviation is only relevant during implementation, so it is recorded from Implement on, and a clone's carried-over
 one has to be folded into the new change's plan and cleared before its Request Approval. Code:
-`change_request_deviation.go`; migration `0245_change_request_implementation_deviation.sql`
+`change_request_deviation.go`; migration `0352_change_request_implementation_deviation.sql`
 (`change_request.implementation_deviation TEXT`, `ADD COLUMN IF NOT EXISTS`, safe to re-run). Apply it before deploying
 the build, as usual: the detail read and both create inserts name the column, so the build fails every change request
 read and create on a database without it (the older build never names it, so the migration first is safe).
@@ -7544,7 +7241,7 @@ outcome). Code: `change_request_links.go`
   value, `null` included): 400 `customerGroupId is no longer accepted: the customer
   group is derived from the customer project's registered contacts`
   (`RejectRemovedCreateFields` / `RejectRemovedPatchFields`: in the service before
-  anything else — so before ServiceNow is called — and again in the repository).
+  anything else — and again in the repository).
   The detail response drops `customerGroup` for `customerContacts:
   [{id (project_contact.id), name, email?}]` (name order).
 * **Eligible approvers** = the contacts' active users minus the CR's creator (listed
@@ -7607,7 +7304,6 @@ outcome). Code: `change_request_links.go`
   `legalNextStates` offers `authorize` (Re-schedule / Propose a different time, `customer_approval`
   only; the state does not move) and `canceled` (the manual `scheduled` / `closed` is refused, with
   or without a live stage).
-  The ServiceNow workflow is the same shape (customer-side approvers answer in ServiceNow).
 * **The customer's two ways to answer are one decision.** The customer portal's
   backend-v2 reaches entity-service with the customer's own `x-user-id-token` through
   either `POST /change-requests/{id}/approvals/decision` or `PATCH
@@ -7656,14 +7352,6 @@ outcome). Code: `change_request_links.go`
   PATCH -> nothing. A stage already approved/rejected is never re-provisioned.
   (`TestChangeRequestFlowIntegration_CustomerGroupFollowsTheProject`; it used to move
   the project around while a stage was live, which the lock refuses.)
-* **ServiceNow.** Not mirrored beyond the existing decision replay
-  (`approval_decision` writeback); no ServiceNow field names for customer-group
-  approvals are guessed. The pure ServiceNow data source's offered states are filtered
-  like PostgreSQL's (`withoutCustomerOutcomeStates` offers no `scheduled`, and no `closed`
-  from `customer_review`); the rest of that source is unchanged.
-* **ServiceNow impact.** The dual-write mirror used to forward `customerGroupId`;
-  it no longer does (nothing to send). Pure-ServiceNow reads no longer map
-  `customerGroup`.
 * Seed: `scripts/csm-compose/seed-entity-service.sql` seeds two customers — Example
   Corp (project 401, registered contacts dave.mendis and erin.jayawardena) and Other Corp
   (project 402, registered contact sam.other) with the `PORTAL_USER` role /
@@ -7714,12 +7402,9 @@ the calendar, the exports -- and **404 `change request not found`** on every by-
 read and write (detail, approvals, decision, PATCH of any field, comments, attachments),
 the same answer for a change request that does not exist, so an id cannot be probed.
 This supersedes the earlier interim state narrowing (backend-v2's
-`restrictToCustomerVisibleStates`, the webapp's `EXCLUDED_ALLOWED`) **on the Postgres
-data source**, where it must be removed with it -- left in, it would keep hiding a
+`restrictToCustomerVisibleStates`, the webapp's `EXCLUDED_ALLOWED`), where it must be removed with it -- left in, it would keep hiding a
 designated change request in Authorize: with this rule a designated change request in
-Authorize is shown and a non-designated one in Customer Approval is not. The ServiceNow
-data source has no designation, so the state list stays there, applied by this service
-(see "The ServiceNow data source" below), not by a BFF or a webapp.
+Authorize is shown and a non-designated one in Customer Approval is not.
 
 **Where it is enforced: Go SQL, not a row-level-security policy.** The legacy test needs
 the state, the creation time and a configured instant; a policy would need a new session
@@ -7781,59 +7466,6 @@ request or its approvals neither applies the fragment / guard nor carries a
 `// crvis:<reason>` comment, and when a method of the customer-facing interfaces is
 unclassified.
 
-**The ServiceNow data source (`DATA_SOURCE=servicenow`, the pure one).** Nothing is
-designated to a customer there (ServiceNow runs the approvals; this service asks nobody),
-so every change request is legacy by definition and the rule is only its state list:
-everything past Authorize, **never New / Assess / Authorize**. ServiceNow's own search
-does not apply that list: it returns every state a caller names and, for a caller that
-names none, every state there is. The customer portals used to hide the three by never
-asking for them (the webapp's allowed-state list), which no caller that asks differently
-(the microapp's "all" tab sends no state at all, a direct API call) was held to, so
-`sn_change_request_customer_view.go` applies the rule here, for every caller that is not
-staff:
-
-* a search or aggregate is sent only the visible states (`customerChangeRequestStates`):
-  the requested ones that are visible, **every visible state when none is named** (never
-  "no state filter"), and a request that names only hidden states is answered with an
-  empty page without a request to ServiceNow; validation (a malformed state is still a
-  400) runs first;
-* what ServiceNow answers is checked again: a change request in a state that is not in the
-  visible list (also one this service has no word for) is dropped and not counted, and the
-  number dropped is logged (`dropHiddenChangeRequests`; nothing is expected to be dropped);
-* `GET /projects/{id}/metadata` leaves New, Assess and Authorize out of
-  `changeRequestStates` (by ServiceNow key or by label), so the state filter a BFF builds
-  from it cannot name them, and `GET /projects/{id}/change-requests/stats` leaves their
-  rows out of `stateCount`.
-
-"Staff" is a request whose scope is `Unrestricted`: `callerIdentityMiddleware` already
-resolves every request once (`AccessService.ResolveScope`: the CSM portal's backend for a
-user of `CSM_PORTAL_USER_DOMAIN`, the `M2M_CLIENT_IDS` clients, an INTERNAL user where a
-database is there to look them up) and attaches the scope to the context, and
-`customerViewApplies` reads it. **Every other request, including one for which no scope
-could be resolved (no identity, an unknown client, the customer portal's client with no
-database to look the user up in), gets the customer view: fail closed**; the customer
-portal's own client is never unrestricted, even if it is also listed as machine-to-machine
-(`ResolveScope` checks it first). This is the line the Postgres rule draws (`crViewer`), so
-a deployment of the data source that talks to the previous system directly shows its staff New / Assess / Authorize exactly when they resolve
-as unrestricted for every other scoped endpoint; `TestServiceNowRouter_*` drive the real
-router and fail if that stops being true. They run without a database, where a customer's
-scope is never resolved at all, so the case of a customer whose scope *is* resolved (a
-deployment of that data source that also has a database to look the user up in) is pinned
-separately: `TestCallerIdentityMiddleware_*` (`identity_middleware_test.go`) fail if the
-middleware hands such a scope on as anything but restricted.
-
-Not changed on this data source, by design or for want of a source: the by-id reads and
-writes (detail, approvals, decision, PATCH, comments) stay ServiceNow's own decision (a
-customer needs the id, which only a list gives them; ids are not guessable); the counters
-of the change request stats (`totalCount`, `outstandingCount`, `activeCount`,
-`actionRequiredCount`) are computed by ServiceNow over every state and are passed through
-(backend-v2 leaves the same three *rows* of `stateCount` out too, by ServiceNow key, as a
-second line). Tests:
-`sn_change_request_customer_view_test.go` and `server/sn_change_request_customer_view_route_test.go`
-(a fake ServiceNow that answers every state whatever it was asked; the second drives the
-real router), and `TestChangeRequestVisibilityIntegration_NamingAStateNeverWidens*` for the
-Postgres data source (naming a state only narrows).
-
 **Legacy and `CR_STRICT_VISIBILITY_FROM`.** Change requests migrated or synced from
 ServiceNow, and the ones raised before this rule, were never asked through our flow:
 they carry no customer-stage rows (and `customer_approval_required` /
@@ -7885,16 +7517,14 @@ and the caller is a registered `PORTAL_USER` contact of its own project;
 provision exactly once (`..._LegacyInFlightGetsItsStage/two_customers_answering_at_once`),
 never reopens a stage that was decided, and a refused act rolls its provisioning back with
 it. `customerCanAnswer` is **true** for the contacts such a stage would ask, computed
-read-only (`legacyStageWouldBeProvisioned`; `GET` never writes). Nothing is backfilled and
-the pure ServiceNow data source never reaches this code. **Unverified:** whether
+read-only (`legacyStageWouldBeProvisioned`; `GET` never writes). Nothing is backfilled. **Unverified:** whether
 csm-sync-service's `delete_sync` covers `approval_stage_approver` (its repository is not
 in this checkout): if it removes our rows, the change request reverts to legacy / hidden
 (fail closed) and the next customer act provisions the stage again. All registered
 contacts of the project are designated at the first touch (accepted).
 
-**ServiceNow dual-write and the sync.** The visibility rule is a **read** filter: it adds
-no write refusals, so the PostgreSQL-first PATCH and its asynchronous ServiceNow mirror
-are unaffected, a 404 returns before the mirror is dispatched, and csm-sync-service
+**The sync.** The visibility rule is a **read** filter: it adds
+no write refusals, a 404 returns before any write, and csm-sync-service
 (which writes SQL as `app.is_internal = true`, never through these validators) is not
 touched. The fragment reads the change request's *current* `project_id`, so a project the
 sync moves a change request to strands stale designations (fail closed).
@@ -7963,8 +7593,7 @@ change either way): (1) whether `customer_updated_on` on rows the previous syste
 its own Agree moves `start_on` to it (the user is checking this against the migrated data; the code
 treats it as a start, and the predicate cannot read a finished conversation as a waiting one whichever way the
 answer goes, because a waiting proposal needs the change to be in Customer Approval with no answer); (2) whether
-the previous system's change request API accepts a manual Scheduled out of Customer Approval and has any field for the two
-columns (Accept's mirror is best effort, a proposal is not mirrored: see "What is mirrored" below).
+the previous system's change request API accepted a manual Scheduled out of Customer Approval (no longer relevant: nothing is mirrored).
 
 Code: `change_request_customer_proposal.go`. The user's rule: *WSO2 accepts the customer's rescheduled
 time from WSO2's end; it must not go through CAB again as there is no change to the CR; accepted, the CR
@@ -8018,7 +7647,7 @@ stored time (see **Who proposed it**), so it can never count as a proposal of th
   change request`; 409 `the customer's proposed time changed after you opened this change request (it is now <RFC 3339>);
   read it again before responding`; 409 `the planned implementation time of this change request changed after you opened
   it (it is now <start> to <end>); read it again before responding`; 409 `nobody is recorded as having proposed this time
-  (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose
+  (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose
   a different time" to ask the customer to approve a time` (**`errorCode: change_request_proposer_not_recorded`**: no
   staff action stands in for the customer's consent, so a time that no registered contact of the project is recorded as
   having proposed is never accepted; see **Who proposed it**); 400 `change request is on hold; take it off hold
@@ -8072,7 +7701,7 @@ read, and what comes out is a handful of derived facts, never a row. `legalNextS
 M1a-M10e, and the database-free
 `change_request_proposer_test.go`). The predicate says a time is stored and unanswered; it
 cannot say who wrote it, and the previous system lets WSO2 users write the same column. **The proposal records its proposer**
-(migration `0249_change_request_customer_proposer.sql`): three columns on `change_request`, written by `proposeCustomerTime` in
+(migration `0353_change_request_customer_proposer.sql`): three columns on `change_request`, written by `proposeCustomerTime` in
 the same UPDATE that writes `customer_updated_on`:
 
 * `customer_proposed_by_user_id` -- the proposing contact's `"user"` id (`REFERENCES "user"(id) ON DELETE SET NULL`, pinned
@@ -8210,25 +7839,7 @@ against it, a request with no window is a 400 ("there is no proposal to decline"
 customers again, who then approve that time. The customer can also propose a different start, which records them afresh (the
 stored time itself is refused to them: "that time is already stored ... although nobody is recorded as having proposed it").
 
-**What is mirrored / what is not** (`DATA_SOURCE=postgres-servicenow-dual-write`): the previous system's PATCH API has no field for
-the two columns, so **proposals and WSO2's answers are PostgreSQL-only until the sync stops, and while the sync runs it can
-rewrite `customer_updated_on`, the confirmation, `state`, `start_on` and `end_on` on its next pass** (true of every
-PostgreSQL-only write in the dual run). The mirror is decided for these acts only (`mirrorOfTheTimeConversation`):
-**a PATCH from an external (customer) caller never mirrors its window** (`repository.IsExternalCaller(ctx)`, the very test
-the repository used to decide what the request was: a customer's window is a proposal, the plan did not move, the previous system has
-no field for it). It is decided from WHO SENT the request, not from the read model the PATCH receipt carries: that read
-(`GetChangeRequestByID` -> `fillCustomerProposal`) runs after the commit in another transaction, logs and swallows its errors
-(`customerProposal` then stays unset) and can see a conversation WSO2 has already answered, so a mirror that depended on it
-could send a customer's proposed time to the previous system as the plan (a second guard on the read model remains, for any caller,
-and can only add to this). Accept mirrors `{state: scheduled, plannedStartOn, plannedEndOn}` from the committed result
-(UNVERIFIED that the previous system accepts a manual Scheduled out of Customer Approval: a refusal lands in the mirror's write-back failure record,
-PostgreSQL stays committed); a Re-schedule / counter mirrors the window and not the state (the previous system stays in Customer
-Approval like PostgreSQL). Every other PATCH, from any staff identity, an internal client credential or no identity, mirrors
-byte for byte as before (`TestChangeRequestService_PatchChangeRequest_EveryOtherPatchMirrorsAsBefore`, run under each
-identity; `..._ACustomersWindowIsNeverMirrored` feeds the receipt of a failed read, of an answer WSO2 gave in between and of a
-colleague's later proposal; `TestFillCustomerProposal_AFailedReadLeavesTheFieldUnset` pins that the failed read is real). The data source that talks to
-the previous system directly refuses `confirmCustomerUpdatedDate` / `expectedCustomerUpdatedOn` up front (it says the customer's
-proposed date is answered in that system) and forwards proposals and Re-schedules as ever. Notices (`CR_NOTICES_ENABLED`, off by
+**Writes.** Proposals and WSO2's answers are PostgreSQL-only. While the sync runs it can rewrite `customer_updated_on`, the confirmation, `state`, `start_on` and `end_on` on its next pass. Notices (`CR_NOTICES_ENABLED`, off by
 default): the existing `planDateNotice` turns apply unchanged and no notice kind or table was added -- a proposal tells
 the "Devops Approval" team (a team nobody belongs to in this database has no recipient: the banner and the Awaiting chip are
 the signal). That notice's actor -- the name it carries, and the test that suppresses it for a wso2.com address -- is
@@ -8286,7 +7897,7 @@ decline, repeated cycles, NoExtraRows, races, RLS comment, migrated shape, refus
 The customer portal was built against ServiceNow, where the customer's answer is
 `PATCH /change-requests/{id}` with `{isCustomerApproved: true|false}` in Customer
 Approval, `{isCustomerReviewed: true|false}` in Customer Review, or
-`{plannedStartOn}` to propose a new implementation time (which waits for WSO2's answer). On this data source those
+`{plannedStartOn}` to propose a new implementation time (which waits for WSO2's answer). Those
 requests and the Approvals-tab decisions are **one mechanism with two doors**.
 Code: `change_request_customer_outcome.go` (`classifyExternalPatch`,
 `answerCustomerStageViaPatch`; the proposal is `proposeCustomerTime` in
@@ -8386,8 +7997,8 @@ decision route on their own `REQUESTED` row, like anyone.
   `changeRequestCreatorsForApprover`, `callerIsRegisteredPortalContact`), the
   same ones `markCanDecide` is built on for the Approvals tab, so the three cannot
   drift. A `*bool` with `omitempty`: **present (true/false) only for an external
-  caller on the PostgreSQL data source**; **absent** for staff / internal callers /
-  the system identity, for the ServiceNow data source and when the check itself
+  caller**; **absent** for staff / internal callers /
+  the system identity and when the check itself
   failed (logged) -- absent means unknown, which is not false, and a client then
   keeps what it did before the field existed. Never on search rows, and nothing else
   about the approvals (approver identities, stages) is added to the customer's
@@ -8444,8 +8055,8 @@ decision route on their own `REQUESTED` row, like anyone.
   plannedEndOn must be <RFC 3339>, or be left out`: the portal's dialog sends the derived end so a
   server that still takes a whole window keeps working); the start is not the planned start (400
   `plannedStartOn is the planned start already: propose a different start`), nor the standing
-  proposal (400 `that time is already proposed and is waiting for WSO2's response`) nor one WSO2
-  already declined (400 `WSO2 asked for a different time than that one: propose another start`).
+  proposal (400 `that time is already proposed and is waiting for Choreo Labs' response`) nor one WSO2
+  already declined (400 `Choreo Labs asked for a different time than that one: propose another start`).
   Then ONE write: `customer_updated_on = start`, the answer cleared, and the record of who
   proposed it (`customer_proposed_by_user_id` / `_for` / `_on`, see **Who proposed it** above).
   The change stays in Customer Approval; the planned window, every stage and approver row and
@@ -8536,7 +8147,7 @@ here at all.)
 `PatchChangeRequestRequest.ServiceID`/`ServiceOfferingID`. `service`/
 `service_offering` also got their own Postgres implementations
 (`it_service_repo.go`/`service_offering_repo.go`) backing `POST /services/
-search` and `POST /service-offerings/search`, previously ServiceNow-only.
+search` and `POST /service-offerings/search`.
 
 **`AssignedTeamID` is now read** — `work_item.assignment_group_id` (migration
 0075, a FK into `group`), via `changeRequestFromJoins`' own `"group" ag`
@@ -8544,7 +8155,7 @@ join, back as `domain.ChangeRequest.AssignedTeam`. A real, reported bug: the
 CSM Portal's own action bar at the time required `assignedTeam` to be set
 before it would let a change request advance to Assess at all, and since
 this was never read, *no* change request could ever be promoted past New
-through the portal on this data source — confirmed live against a real
+through the portal — confirmed live against a real
 change request with a genuine ServiceNow Assignment group ("Devops"), whose
 `AssignedEngineer` synced and displayed correctly while `AssignedTeam`
 always showed empty. This proved `csm-sync-service` already populates
@@ -8580,8 +8191,7 @@ survives a reload; setting it to a well-formed but unknown id produces a
 clean `assignedTeamId does not refer to an existing record` validation error
 instead of a raw Postgres error. Writing it at **create** time
 (`CreateChangeRequestRequest.GroupID`) remains unwired — a separate,
-different field with no confirmed equivalence to this one (see this file's
-own comment on `CreateChangeRequestFromServiceNow`). Filtering search
+different field with no confirmed equivalence to this one. Filtering search
 results by it (the parsed filter array's `assignmentGroupId`) is also still
 unwired — see `changeRequestWhereClause`'s own comment.
 
@@ -8748,7 +8358,7 @@ stages' approvers are independently correct and neither clobbers the other.
 
 **Wired into both of Authorize's real entry points, with deliberately
 different failure handling at each.** A change request reaches Authorize
-two ways on this data source, mirroring the two ways Assess provisioning
+two ways, mirroring the two ways Assess provisioning
 already triggers (a direct `{state: "assess"}` PATCH, generically, and
 nothing else — Assess has no cascade of its own):
 
@@ -8763,8 +8373,8 @@ nothing else — Assess has no cascade of its own):
    compulsory gate, then approval), a team is already guaranteed to be on
    the record, so inventing a second hard gate here would be redundant
    product surface for a case that shouldn't occur. A direct PATCH that
-   skips Assess entirely (this data source enforces no legal-transition
-   order — see this file's own "LegalNextStates" history above) with no team
+   skips Assess entirely (no legal-transition
+   order is enforced — see this file's own "LegalNextStates" history above) with no team
    ever assigned is still caught: `provisionApprovalStage`'s own "no
    members" check treats a nil/empty team the same as an assigned-but-empty
    group, so the whole PATCH is rejected with the same `ValidationError`
@@ -8893,13 +8503,11 @@ display format to render it in.
 
 **`LegalNextStates` used to be on the list above too ("a ServiceNow
 workflow-engine computation with nothing to derive it from here") — it no
-longer is.** Its absence on this data source was reported live: a change
-request could be created (`DATA_SOURCE=postgres-servicenow-dual-write` is
-ServiceNow-first on create), but the CSM Portal's own lifecycle action bar
+longer is.** Its absence was reported live: a change
+request could be created, but the CSM Portal's own lifecycle action bar
 (`ChangeRequestActionBar.tsx`) renders nothing at all when
 `legalNextStates` is empty — the reported symptom was "create works, but no
-way to promote it," for every change request on this data source, not just
-one. `changeRequestForwardNextStates`/`legalChangeRequestNextStates`
+way to promote it," for every change request, not just one. `changeRequestForwardNextStates`/`legalChangeRequestNextStates`
 (`change_request_repo.go`) now compute it: a forward-only graph
 (New→Assess→Authorize→{Scheduled, Customer Approval}→Implement→
 Review→{Closed, Customer Review}→Closed). Every edge except
@@ -8939,10 +8547,8 @@ each of these two states rather than guessing which one applies to a given
 record. This means an engineer can be offered an action ServiceNow's own
 workflow would consider illegal for that specific record — an accepted
 risk here, matching `PatchChangeRequest`'s own pre-existing lack of a
-legal-transition check on this data source (any enum value is accepted and
-written directly; this map doesn't change that) — the offered action still
-gets ServiceNow's own real rejection reason back on the attempt
-(`mapUpstreamError` surfaces it) rather than silently succeeding wrong.
+legal-transition check (any enum value is accepted and
+written directly; this map doesn't change that).
 Revisit if the real gating field is ever identified.
 
 **This risk only actually reaches an engineer for the Review branch.** The
@@ -8962,21 +8568,13 @@ state despite specifically checking, so both are inferred by sequence
 position (`CustomerApproval` precedes `Scheduled`; `CustomerReview`
 precedes `Closed`) rather than confirmed live.
 
-**Change request creation now always sets `state = 'NEW'` explicitly** —
-`createChangeRequestFromServiceNowQuery` previously left `change_request.state`
-unset entirely (the column has no `NOT NULL`/`DEFAULT`), reasoned at the
-time as: ServiceNow's own create response carries no state field to
-confirm what its workflow engine actually assigned, so writing
-`req.State` straight through risked recording a value ServiceNow silently
-overrode. That reasoning was sound but produced a worse bug, reported
+**Change request creation always sets `state = 'NEW'` explicitly.** The column has
+no `NOT NULL`/`DEFAULT`; leaving it unset produced a bug reported
 live: a freshly created change request had `state = NULL`, and
 `legalChangeRequestNextStates(nil)` returns `nil` — so a brand new change
 request offered no promote action whatsoever, not even the one every
-change request always starts with. The org's own Change Management
-process flow resolves the original uncertainty directly: every change
-request begins at New unconditionally, with no branch or caller input that
-changes that — so `'NEW'` is not a guess at what ServiceNow decided, it is
-the one value ServiceNow's real workflow always assigns on create.
+change request always starts with. Every change
+request begins at New unconditionally (the org's Change Management process flow).
 `CreateChangeRequestRequest.State` is still accepted on the wire (it's
 shared with `PatchChangeRequestRequest`) but has no effect at creation and
 is intentionally ignored by this insert.
@@ -9114,10 +8712,7 @@ approver looking for their own pending decision gained nothing from first
 finding "their" stage card and expanding it) — and now renders as one flat
 table (State/Approver/Assignment group/Comments/Created/Approved on),
 matching real ServiceNow's own Approvers list layout exactly, with every
-approver from every stage shown together rather than grouped. Both new
-fields are always null on the ServiceNow-backed data source: the Choreo
-`GET /change-requests/{id}/approvals` response has no equivalent fields to
-populate them from.
+approver from every stage shown together rather than grouped.
 
 **Linking** — `CaseID` (`work_item.parent_id`, the generic self-reference, migration
 0039, not case-specific) and `AssignedEngineerID` are still PATCH-only. The
@@ -9278,15 +8873,7 @@ so that function, and the internal caller's right to stamp the flags, are gone:
   refuses to send a change there (rule 7 of the customer requirements lock, same test as the
   provisioning), so this is a legacy row or the residual edge (every contact deactivated after
   Request Approval).
-- **The ServiceNow-backed data source** is a different mechanism (its scripted API's
-  dedicated `patchCustomerApproved` / `patchCustomerReviewed` handlers gate flipping either
-  field on the change sitting in the matching state, and the "off" direction there drives a
-  real state transition: `isCustomerApproved: false` -> Cancelled, `isCustomerReviewed: false`
-  -> Rollback; see `EditChangeRequestDialog.tsx`'s doc comment). `sn_change_request_service.go`
-  forwards the PATCH to ServiceNow, which is the authority there (this service cannot tell
-  staff from the customer on that source without an identity lookup); the CSM BFF refuses
-  the two flags from its staff callers for every data source. Only the offered states are
-  filtered on that source (`withoutCustomerOutcomeStates`).
+- The CSM BFF refuses the two flags from its staff callers.
 - **Tests**: `change_request_no_bypass_integration_test.go` (`TestChangeRequestNoBypassIntegration_*`),
   `change_request_repo_integration_test.go` (`TestChangeRequestIntegration_PatchCustomerFlag*`:
   staff refused whatever is stored; the registered contact, a contact of another project, a
@@ -9639,21 +9226,10 @@ product, account, deployment, deployed_product, split across
     (a real, direct column — migration 0021) rather than derived
     transitively through the project, since work_item has its own.
 
-    **`work_item.account_id` was never populated at create time, on any of
-    the five SN-first create paths.** `CreateCaseFromServiceNow`'s five
-    `create*FromServiceNowQuery` inserts (case/announcement/service_request/
-    engagement/security_report_analysis) all wrote `project_id`/
-    `deployment_id`/`deployed_product_id` but never `account_id` — so a case
-    created on `DATA_SOURCE=postgres-servicenow-dual-write` always showed a
-    blank Account on its overview card, even though its project has one.
-    `CreateCaseRequest` has no `accountId` field for a caller to supply
-    (ServiceNow's own create response doesn't return one either — there was
-    genuinely nothing to write), so every insert now derives it with
-    `(SELECT account_id FROM project WHERE id = $7)`, `$7` being the
-    already-bound `project_id` parameter — no new bind parameter needed. The
-    plain-Postgres-only `CreateCase` (still 503s on `work_item.number` — see
-    "CreateCase and case numbers" below) got the same fix via a `LEFT JOIN
-    project` for consistency, even though it can't be exercised yet.
+    **`work_item.account_id` is derived at create time.** `CreateCaseRequest` has no
+    `accountId` field, so every create insert derives it with
+    `(SELECT account_id FROM project WHERE id = $7)`, `$7` being the already-bound
+    `project_id` parameter. Without it a case showed a blank Account on its overview card.
   - `CreateCaseComment`/`SearchCaseComments`: now target the real
     generic `comment` table (migration 0040, keyed by `work_item_id`, not
     `case_id`) instead of the nonexistent `case_comments` — sharing the
@@ -9770,7 +9346,7 @@ query and scan:
 
 `ProjectClosureFields.ClosureState`'s own doc comment used to say "(ServiceNow data source only)"
 -- stale even before this fix, since `project.wso2_closure_state` was always a real column; only
-the query never read it. Corrected to say it's populated on both data sources now.
+the query never read it. Corrected.
 
 `POST /projects/search` had the same gap for `closureState` specifically, but through a second,
 independent bug on top of the first: `project_repo.go`'s `SearchProjects` query never selected
@@ -9823,15 +9399,8 @@ set a project's closure state directly" feature.
   that depends on surviving a sub-state write afterward -- the same "don't build for a regression
   that doesn't exist yet" judgment call this file's own usage-metrics fix made earlier (see "Instances
   and usage tracking" above).
-- **`hasStoredProjectFields` now includes `ClosureState`**, so a request naming only it is recognized
-  as having something to write (previously would have hit the "at least one field must be provided"
-  validation error). **`hasSNMirrorableProjectFields` is the older check, kept separate and used only
-  to gate the dual-write ServiceNow mirror dispatch** -- `ClosureState` is deliberately excluded from
-  it: it has no ServiceNow equivalent at all (`snProjectUpdateService`'s own payload struct doesn't
-  carry it), so a `postgres-servicenow-dual-write` request naming only `closureState` must not
-  dispatch a mirror write — one would only ever fail against `snProjectUpdateService`'s own "at least
-  one field must be provided" check, recorded as a pointless, permanently-failing
-  `sn_writeback_failures` row for a field that system was never going to support.
+- **`hasStoredProjectFields` includes `ClosureState`**, so a request naming only it is recognized
+  as having something to write (previously it hit the "at least one field must be provided" error).
 - **No admin-only enforcement at this layer.** Same posture as every other field on this request:
   entity-service only authorizes the caller against the project itself (`authorizeProject`); which
   *human roles* may set `closureState` specifically is enforced entirely in `apps/csm-portal/backend`
@@ -9873,15 +9442,13 @@ reached the query -- confirmed live, and this wasn't a rare edge case: the
 very first unfiltered page (most-recently-created projects first) already
 contained one. Fixed by making `Project.AccountID`/`StartDate`/`EndDate`
 pointers, matching `ProjectDetailsView`'s own already-pointer `StartDate`/
-`EndDate` (which already carries a doc comment for exactly this "ServiceNow
-may legitimately leave either unset" reality). Also fixed a second, smaller
+`EndDate` (which already carries a doc comment for exactly this
+"may legitimately be unset" reality). Also fixed a second, smaller
 gap found in the same pass: `project_service.go`'s mapping into `ProjectView`
 never set `StartDate` at all (only `EndDate`), even though `ProjectView.
 StartDate` is a real, already-documented field -- both now pass through
 directly rather than being re-boxed through a local copy. `ProjectView.
-Account` staying `nil` for Postgres-sourced results is unrelated and
-unchanged -- that one's already documented as "(ServiceNow data source
-only)", a deliberate scope boundary, not a bug. Verified by paging through
+Account` stays `nil`: a deliberate scope boundary, not a bug. Verified by paging through
 all 1956 projects (every NULL row included) with no error afterward.
 
 ## SearchProjects silently dropped GoLiveDate -- only GetProjectByID selected it
@@ -9935,7 +9502,7 @@ with a real-Postgres RLS integration test
 inactive deployment without bypassing project-membership scoping) and
 against the live staging account the bug was found on.
 
-## CreateCase and case numbers (Postgres data source)
+## CreateCase and case numbers
 
 **Table names are fixed.** `caseRepo.CreateCase` used to `INSERT INTO cases`, a
 table that does not exist (staging has no plural entity tables: it is `work_item`
@@ -9948,7 +9515,7 @@ an unknown creator is a validation error. Verified against the real schema with
 `PREPARE` on staging and end to end on a local database built from all
 migrations.
 
-**Update: plain-Postgres creates now use ServiceNow's number format.** `case_repo.go`'s
+**Creates use ServiceNow's number format.** `case_repo.go`'s
 five `create*PortalQuery` statements (case, announcement, service request, engagement,
 security report analysis) call `next_work_item_number('<TYPE>')` (`CS0000123`, one shared
 `cs_number_seq`) and `next_wso2_id(project)` (`<project key>-<n>`, `project.wso2_id_counter`)
@@ -9971,8 +9538,7 @@ example seeding the counters well above ServiceNow's range, as incident tasks do
 counter starts at 0/1, so each database must run `scripts/cutover/seed_native_numbering.sql`
 (dry run by default; `-v apply=1` to apply) right before this build is deployed to it, or a
 new case's `<key>-1` collides with an existing synced id and a `CS` number does once the
-sequence reaches a synced one. The dual-write create path takes ServiceNow's own number and
-is unaffected. Existing `CS-PORTAL-` records are not renamed. (3) While the seed runs, stop every native
+sequence reaches a synced one. Existing `CS-PORTAL-` records are not renamed. (3) While the seed runs, stop every native
 allocator -- the entity-service API **and its background workers** (for example the incident report
 drainer, which creates `TASK`-numbered tasks) -- wait for in-flight work to finish, and keep them stopped
 until the seed has committed: `setval()` is not atomic with the maximum it was computed from, so an
@@ -10021,18 +9587,12 @@ not global. Both functions `RAISE EXCEPTION` on a bad input (an unknown
 on `req.Type` to one of five `*PortalQuery` consts (`createCasePortalQuery`/
 `createAnnouncementPortalQuery`/`createServiceRequestPortalQuery`/
 `createEngagementPortalQuery`/`createSecurityReportAnalysisPortalQuery`),
-each a near-identical CTE to its already-existing `*FromServiceNowQuery`
-sibling (used by the dual-write mirror path, `CreateCaseFromServiceNow`) --
-the only real difference is identity: `gen_random_uuid()`/
-`next_work_item_number('<TYPE>')`/`next_wso2_id($N)` generate it here (before the update above:
-`next_portal_work_item_number()`/`next_portal_wso2_id($N)`),
-rather than taking it from a prior ServiceNow response. Every initial state
+which generate identity with `gen_random_uuid()`/
+`next_work_item_number('<TYPE>')`/`next_wso2_id($N)` (before the update above:
+`next_portal_work_item_number()`/`next_portal_wso2_id($N)`). Every initial state
 literal (`'OPEN'`) was confirmed against the live enum catalog for each of
 the five state enums, not assumed from case's own convention.
-`caseService.CreateCase`'s own type switch no longer treats
-announcement/service_request/engagement/security_report_analysis as
-dual-write-only -- all five types work identically on the plain `postgres`
-data source and `postgres-servicenow-dual-write` alike now.
+`caseService.CreateCase`'s own type switch handles all five types.
 
 What the data still says, for context on the format choice:
 - Real synced `number` is `CS` + 7 digits in **one series shared by every
@@ -10116,19 +9676,16 @@ that gap was checked deliberately rather than left as an oversight:
 
 ## GetCaseByID's CloseNotes was silently swapped with ResolutionNotes
 
-Found via a HAR comparison against the ServiceNow data source for the same
+Found via a HAR comparison against the ServiceNow-era response for the same
 case: `closeNotes` was always `null` in every Postgres `GetCaseByID`
 response, while `resolutionNotes` held what was actually close-notes data.
 `caseLikeCloseNotesColumn` (`COALESCE(c.close_notes, eng.close_notes,
 sr.close_notes, sra.close_notes, ann.close_notes)`) was scanned into a
 local variable named `resolutionNotes` and assigned to
 `cv.ResolutionNotes` -- but this schema has no separate `resolution_notes`
-column anywhere (only `close_notes`, on all five case-like tables), and the
-ServiceNow-backed path (`sn_case_service.go`) treats `CloseNotes`/
-`ResolutionNotes` as genuinely distinct fields from two different upstream
-values. Fixed by scanning into `closeNotes` and assigning it to
-`cv.CloseNotes`; `cv.ResolutionNotes` now correctly stays `nil` on this data
-source (no confirmed column for it), rather than being double-filled from
+column anywhere (only `close_notes`, on all five case-like tables). Fixed by scanning into `closeNotes` and assigning it to
+`cv.CloseNotes`; `cv.ResolutionNotes` now correctly stays `nil`
+(no confirmed column for it), rather than being double-filled from
 `close_notes`.
 
 ## CaseView.ProjectDetails / SearchCaseView.Project are now optional
@@ -10141,9 +9698,7 @@ class of bug the deployment/deployed-product/product joins had (see the
 enum-casing/false-404s section above), just for a required rather than
 optional field, so fixing it required a response contract change: both
 fields are now `*EntityRef`, `null` when absent, and `project` is a
-`LEFT JOIN` in both queries. The ServiceNow-backed paths
-(`sn_case_service.go`) always populate a value, so they only needed the
-pointer wrap, not a nil-check.
+`LEFT JOIN` in both queries.
 
 ## Case-like work_item types, GetMe roles/groups, and groups
 
@@ -10304,7 +9859,7 @@ decision, not overlooked.
 
 `POST /incidents` decides the incident's group once, before anything is written, in
 `resolveAssignmentGroup` (`internal/service/incident_assignment_group.go`), the same for
-every caller and every `DATA_SOURCE`:
+every caller:
 
 1. `assignmentGroupId` sent: used when it is in the **support-group set**, else 400
    `assignmentGroupId must be an active group incidents can be assigned to` with `errorCode`
@@ -10325,19 +9880,11 @@ reads `"group"`, not the `team` registry) share the incident-assignable set, so 
 offers a group the create refuses. `filters.incidentExtraGroupsOnly` (`SearchIncidentExtraGroups`,
 `incidentExtraGroupSQL`) narrows the search to the active allowlisted groups alone (empty allowlist:
 empty result; wins over `supportGroupsOnly`; the set may include a group that is also a service's
-support group, so it can overlap `supportGroupsOnly`; the ServiceNow service returns an empty result). The case-alert route options (`case_alert_settings_repo.go`) keep
+support group, so it can overlap `supportGroupsOnly`). The case-alert route options (`case_alert_settings_repo.go`) keep
 reading plain `supportGroupSetSQL` and never gain the extra groups. The allowlist reaches the
 repositories through `NewIncidentRepository` / `NewGroupRepository` (variadic ids). A work note records the choice ("Assignment group set from service X's
 support group" / "Assignment group chosen by <actor>" / "Service X has no support group; assigned
-to the default team (G)"), after the caller's own `workNotes`. Dual-write decides on Postgres before
-the ServiceNow create (the mirror never looks one up), so both stores get the same group and a
-refused group never reaches ServiceNow; Postgres keeps no create work notes in that mode (an older
-gap), so the note lands in ServiceNow only. `DATA_SOURCE=servicenow` uses the same function over
-ServiceNow's services (`scanSNServices`: only a complete scan may conclude "not there"); the service
-list carries no group's active flag, so that set cannot leave out an inactive group. On that data
-source the create check also accepts the allowlisted ids (no lookup, no active check possible), but
-the `supportGroupsOnly` picker does NOT yet list them: the group search cannot fetch a group's name
-by id, so listing them needs a design choice (open).
+to the default team (G)"), after the caller's own `workNotes`.
 `GET /incidents/create-defaults` (internal only) reports the default service and its group.
 
 ## Case Alerts group routes reference the assignment group (migration 0243)
@@ -10348,7 +9895,7 @@ by id, so listing them needs a design choice (open).
 `IF NOT EXISTS` throughout, re-runnable. `SaveRoute` with a `groupId` (Alert Settings picks it from
 `routeOptions.assignmentGroups`, the active support groups, `supportGroupSetSQL`) stores the
 group's own name and id, 400 when the id is not one of them. `ListRoutes`/`Runtime` read the
-group's current name through `group_id`, so a rename in ServiceNow keeps its route.
+group's current name through `group_id`, so a rename of the group keeps its route.
 `CaseAlertSettings.unmappedGroups` (SRE viewers only) lists the support groups no enabled SRE route
 covers, no team is named after and the running config does not route (an alias or a default group in
 the notifier's last report, `running.groups.SRE`; without a report only routes and team names count):
@@ -10380,17 +9927,16 @@ for CRE and SRE), so they follow the same per-family rule.
 `incident_task`, `change_request`, `outage` and `cloud_monitor` reference it
 via `service_id`, `service_offering` via `parent_id`, and its five group
 columns (migration 0075) reference `"group"`. `ITServiceRepository.SearchITServices`
-(`it_service_repo.go`) wires `POST /services/search` up to it on Postgres;
-previously this route only existed on the ServiceNow data source.
+(`it_service_repo.go`) backs `POST /services/search`.
 `domain.ITService.Class` is mapped from `service.category` (a free-text
 `VARCHAR`) — the same choice already made for `product.category` ->
 `domain.Product.Class` in `product_repo.go`, since there's no column
 literally named "class". `BusinessCriticality` maps 1:1 (case-folded) via
 `itServiceBusinessCriticalityFromEnum`. `ServiceClassification`
-(business_service/technology_management_service/application_service on the
-ServiceNow data source) has no corresponding column on `service` at all —
+(business_service/technology_management_service/application_service in
+ServiceNow) has no corresponding column on `service` at all —
 `category`/`subcategory` are free text, not drawn from that three-value set
-— so it is always left `nil` on Postgres rather than guessed at.
+— so it is always left `nil` rather than guessed at.
 
 **`SupportGroup` comes from `service.support_group_id`** (LEFT JOIN `"group"`).
 It was never selected before, so the CSM portal's Create Incident page — which
@@ -10405,8 +9951,7 @@ The incident's own group belongs on `work_item.assignment_group_id`.
 ### Searching services: ranked, not newest-first (the "Choreo" incident)
 
 `POST /services/search` used to return the newest `limit` matches of a name substring
-(`ORDER BY created_on DESC` on Postgres; ServiceNow's own creation order, 50 per page,
-on `DATA_SOURCE=servicenow`). The CSM portal's Create Incident "Service" picker shows
+(`ORDER BY created_on DESC`). The CSM portal's Create Incident "Service" picker shows
 20, so a service whose name is also the prefix of many newer records could not be
 picked. Found on production (digiops-cs#3338): searching "Choreo" matches 55 records,
 45 of them `service_offering` rows ("Choreo EU - DP ... Service Offering"), and the
@@ -10416,44 +9961,22 @@ assigned to the SRE group and the Choreo alerts never fired.
 
 With a non-empty query the results are now ranked: exact name, then name prefix, then a
 word of the name starts with it, then anywhere (`itServiceMatchTier`); within a tier
-services come before service offerings (ServiceNow data source only: on Postgres
-offerings live in the separate `service_offering` table), and equal ranks keep the
-source's order. Matching is case-insensitive on both data sources; the ServiceNow path also
-ignores runs of whitespace (one real offering is spelled "Choreo  EU" with two spaces), the
-Postgres path does not. The query is trimmed before it goes anywhere, so a whitespace-only query
+services come before service offerings (not needed: offerings live in the separate
+`service_offering` table), and equal ranks keep `created_on DESC` order. Matching is
+case-insensitive and does not ignore runs of whitespace. The query is trimmed before it goes anywhere, so a whitespace-only query
 is an empty one and lists everything.
 
-- **Postgres** (`it_service_repo.go`): a `CASE` expression ahead of `created_on DESC`.
+- A `CASE` (`it_service_repo.go`) expression ahead of `created_on DESC`.
   Its four bound parameters (the query, then the prefix, word-prefix and hyphen-prefix patterns) go after the filter's and only into the data query; the
   count query binds none of them (Postgres rejects an unreferenced parameter).
-- **ServiceNow** (`sn_it_service_service.go`): the upstream only does `name CONTAINS`,
-  so ranking needs the matches. `fetchITServiceRankWindow` fetches page 0 (50, the
-  upstream's ceiling), reads `totalRecords` and fetches the rest concurrently, up to
-  `snITServiceRankPages` (5) pages = 250 matches, ranks that window and cuts the
-  requested page from it. `Total` stays the upstream's count. A query with more than 250
-  matches is ranked among the first 250; narrow it by typing more.
-- **Passed through unranked:** an empty query (nothing to rank by) and a page whose
-  `offset` is at or past the window. The window is exactly the upstream's first 250
-  matches, so a caller that walks the result page by page (`sre-alert-core-service`'s
-  `SearchService` resolves a label that way) continues where the window ends with nothing
-  skipped or repeated (`..._WalkingPastTheRankedWindowStillReachesEveryMatch`). The one page that
-  crosses the window's end is completed from the upstream rows right after it (one more call), so
-  every page is full and a caller that steps by its page size, whatever it is, reaches every match
-  once (`..._FixedStrideWalkReachesEveryMatchForAnyPageSize`; a short straddling page lost rows for
-  page sizes that do not divide 250).
-- **Cost:** a searched page is up to 5 upstream calls (2 for a query with 51-100 matches,
-  1 for fewer), the later ones in parallel, instead of 1; 6 for the page that crosses the
-  window's end. A caller that walks a many-match query page by page pays that per page, so a
-  walk for a label with no exact match costs several times what it did (about 26 calls for
-  300 matches, against 6); a label that exists is found on its first page. An upstream failure
-  on any page fails the search rather than returning a partly ranked list. The pages are
-  fetched at slightly different moments, so a record created in between could repeat the row at
-  a seam; the window is deduplicated by id, and a page that leaves short (the window then
-  holds 249 of its 250 rows) is filled from the rows right after the window like the page
-  that crosses its end, never asking the upstream for more than its page ceiling of 50.
+**`filters.ids` (resolve ids to names).** `POST /services/search` also accepts
+`filters.ids`, an array of service UUIDs (max 200, `validateUUIDs` + a
+`ValidationError` over the cap), so the CSM portal can turn a service id restored from a
+URL back into a name. It is ANDed with `searchQuery`; absent or `[]` means no id filter
+(same convention as `SearchDeploymentsRequest.IDs`); unknown ids are ignored. SQL is
+`s.id = ANY($n::uuid[])`.
 
-Tests: `sn_it_service_service_test.go` (a fake upstream shaped like production, with
-the 55 "Choreo" matches), `it_service_repo_integration_test.go` (real Postgres in a
+Tests: `it_service_repo_integration_test.go` (real Postgres in a
 private schema; `IT_SERVICE_TEST_DSN`, skipped without it).
 
 ## time_card.state/issue_complexity became real enums; case_id now targets work_item
@@ -10497,7 +10020,7 @@ codebase has hit repeatedly:
 The same migration batch added `case_escalation`/
 `case_escalation_notification_list`, finally giving `EscalationService`
 (and the case-scoped `CaseEscalationService` wrapper over it) something to
-read on Postgres -- previously entirely ServiceNow-only.
+read on Postgres.
 `escalation_repo.go`/`escalation_service.go` implement `SearchEscalations`
 only; `CreateEscalation` stays a `ServiceUnavailableError` on Postgres,
 since neither an escalation-level-transition rule (does `ESCALATE` always
@@ -10507,15 +10030,7 @@ engineer? an account's own escalation contacts?) exists anywhere in this
 schema to derive from -- guessing either would be inventing business logic,
 not reading it off a table. `domain.ChoiceListItem.Label` for an escalation
 level is set to the same plain `"0".."5"` id as `ID` (`case_escalation_level_enum`'s
-`EL` prefix stripped) rather than a fabricated display string this data
-source has no real source for -- unlike the ServiceNow data source, which
-gets both `id` and `label` directly from ServiceNow's own choice-list
-payload.
-
-`routes.go`'s `caseEscalationHandler`/`escalationHandler` are now
-constructed unconditionally (Postgres or ServiceNow), since
-`CaseEscalationService` is already a thin, fully generic wrapper over
-whichever `EscalationService` it's given -- no changes needed there at all.
+`EL` prefix stripped) rather than a fabricated display string there is no real source for.
 
 **Not yet verifiable against real data**: `case_escalation`/
 `case_escalation_notification_list`'s migration hasn't actually been
@@ -10557,9 +10072,7 @@ declared OpenAPI schema and every other consumer's expectations). The panic
 is fixed entirely on the scan side: `GetCaseByID`/`SearchCases`/
 `scanUpdatedCase` (`case_repo.go`) scan `wso2_id` into a `*string` local,
 then `stringOrEmpty(...)` converts it to `""` for the response -- crash-safe
-internally, contract-identical externally. No changes needed on the
-ServiceNow-backed path (`sn_case_service.go`), since its raw case struct
-already carries `InternalID` as a plain string with no equivalent nil risk.
+internally, contract-identical externally.
 
 **`CaseView`/`Case`.`Severity`/`IssueType`/`State` are now optional too --
 a much bigger version of the same problem.** A direct query against
@@ -10580,14 +10093,7 @@ above, `recomputeTimeCardsBillable` — which treats a nil severity as "not
 LOW" on either side of the comparison rather than crashing or silently
 comparing against `""`).
 
-The ServiceNow-backed path (`sn_case_service.go`) always supplies a real
-value for these three, so its many read sites (map lookups keyed by
-severity/state, string conversions, equality checks against
-`domain.CaseSeverityLow` and friends) needed dereferencing rather than a
-contract change of their own -- `derefSeverity`/`derefState`/
-`ptrOfCaseSeverity`/`ptrOfCaseIssueType` (`user_service.go`) bridge that
-without introducing a second parallel set of nil-handling logic on the SN
-side. `domain.UpdatedCase.State`/`Severity` (the `PATCH /cases/{id}`
+`domain.UpdatedCase.State`/`Severity` (the `PATCH /cases/{id}`
 response) became pointers too, matching the sibling `WorkState` field's
 existing pointer convention there.
 
@@ -10601,13 +10107,9 @@ batch. None of these 11 tables exist on the staging database this was
 developed against yet (checked directly) -- same recurring gap as several
 other recently-merged migrations. `change_task`/`communication_plan`/
 `communication_task_definition`/`incident_alert`/`incident_alert_task` have
-**no existing endpoint on any data source** to wire up at all (no
-`sn_*_service.go` for any of them) and are left entirely unimplemented --
-nothing to back. `Incident`/`Problem`/`IncidentTask`/`Conversation` do have
-existing ServiceNow-only endpoints; new `incident_repo.go`/`problem_repo.go`/
-`incident_task_repo.go`/`conversation_repo.go` (+ matching `*_service.go`)
-wire up the read side of all four, following the standard "SN branch vs.
-Postgres branch, same service interface" pattern.
+**no endpoint** and are left unimplemented.
+`incident_repo.go`/`problem_repo.go`/`incident_task_repo.go`/`conversation_repo.go`
+(+ matching `*_service.go`) back `Incident`/`Problem`/`IncidentTask`/`Conversation`.
 
 **`IncidentView`/`SearchIncidentView`/`ProblemDetail`/`SearchProblemView`/
 `IncidentTaskDetail` render State/Priority/Category/Subcategory/ContactType/
@@ -10625,7 +10127,7 @@ three real, easy-to-miss mismatches:
   `domain.IncidentStateCancelled`'s `"CANCELLED"` (two Ls).
 - `incident_priority_enum` has no `'PLANNING'` label at all (only
   `CRITICAL`/`HIGH`/`MODERATE`/`LOW`) -- `domain.IncidentPriorityPlanning`
-  is rejected with a `ValidationError` on this data source rather than
+  is rejected with a `ValidationError` rather than
   silently dropped or bound into an invalid enum cast.
 - `conversation_state_enum`'s closed label is `'CLOSE'` (no D), not
   `domain.ConversationStateClosed`'s `"CLOSED"`.
@@ -10639,31 +10141,25 @@ by identity (a rarer case in this codebase where no mapping was needed at
 all).
 
 **`ParseIncidentFieldFilters`/`ParseProblemFieldFilters`/
-`ParseIncidentTaskFieldFilters` (the existing `incident_filters.go`/
-`problem_filters.go`/`incident_task_filters.go`) are NOT reused for the
-Postgres data source's "state" filter.** All three translate a caller's
-`domain.IncidentState`/`ProblemState` value into ServiceNow's own raw
-numeric state keys (`parsedIncidentFilters.StateKeys` and siblings) --
-correct for that data source, meaningless for Postgres's own clean enum
-columns. Each new `*_service.go` has its own
+`ParseIncidentTaskFieldFilters` are NOT reused for the "state" filter.** All three
+translate a caller's `domain.IncidentState`/`ProblemState` value into ServiceNow's raw
+numeric state keys (`parsedIncidentFilters.StateKeys` and siblings), which mean nothing
+for Postgres's enum columns. Each `*_service.go` has its own
 `parse*FieldFiltersPostgres` that reuses those files' field/op allow-lists,
-`requireFilterValues`/`badFilterCombo` helpers, and (for Incident)
-`parseIncidentFilterDate`/`parseIncidentFilterBool` (both fully
-data-source-agnostic), but maps `"state"` through the Postgres-specific enum
-functions above instead. `incident_task`'s SN state choice list has no
-confirmed-complete, unambiguous enum at all (see
-`parsedIncidentTaskFilters.StateKeys`'s own doc comment) -- Postgres's own
-`incident_task_state_enum` has no such ambiguity, so that data source
-accepts the enum's own label strings (case-insensitive) directly in the
-`"state"` filter, a deliberate, documented divergence from SN's
-raw-integer convention for the same field.
+`requireFilterValues`/`badFilterCombo` helpers and the date/bool parsers, but maps `"state"`
+through the Postgres enum functions above. `incident_task` has no unambiguous state key
+list, so its `"state"` filter takes the `incident_task_state_enum` label strings
+(case-insensitive) directly.
+
+**Incident `productName` is applied, by the incident's service name.** An incident has no product of its own, so the filter matches `inc.service_id` against the `service` rows whose name (trimmed, case-insensitive) is one of the values, as a union; an incident with no service never matches. It was once accepted and ignored, which made the Product filter on the incidents list return every incident. Incident `assignmentGroupId` is applied too (`wi.assignment_group_id`).
+
+**The incident search result carries `service`** (`SearchIncidentView.Service`, from `LEFT JOIN service ssv ON ssv.id = inc.service_id` in `incidentSearchGroupJoin`, selected last in `incidentSelectColumns`). It was only on the detail view, so the CSM list had no Service column and nothing to export. An incident with no service reads `null`; the count query does not join `service`, so it is unaffected.
 
 **Filters with no backing column are accepted, validated, and silently not
 applied** (never rejected outright) -- matching `changeRequestWhereClause`'s
 own established precedent for the identical class of gap (e.g.
-`change_request`'s own `assignmentGroupId`): `assignmentGroupId` on all
-three of Incident/Problem/IncidentTask, `configurationItemId`, and
-`productName` on Incident. **`incidentStateKeys` is not one of them**: it is
+`change_request`'s own `assignmentGroupId`): `assignmentGroupId` on
+Problem/IncidentTask and `configurationItemId`. **`incidentStateKeys` is not one of them**: it is
 ServiceNow's legacy `incident_state` field, which this schema has no column
 for, but ignoring it is not harmless -- a request for the New and In Progress
 incidents of a service then answers with every incident the service ever had
@@ -10698,9 +10194,7 @@ have an `"attachment"` kind entry.
 message the way csm-sync-service lands ServiceNow's `u_initial_message`:
 `work_item.subject` (first 100 runes) and `work_item.description` (in full).
 `InitialMessage` on reads is that description, falling back to the earliest
-comment. Under dual-write it is ServiceNow-first and synchronous, like
-`createProblemSNFirst`, so the row carries ServiceNow's id and later comment
-mirrors target a conversation ServiceNow knows. Migration 0190 replaced
+comment. Migration 0190 replaced
 0146's internal-only INSERT policy on `conversation` with `conversation_write`
 (internal or project member, same as `case_write`); the work_item and
 conversation rows are inserted as two statements in one transaction because
@@ -10722,26 +10216,17 @@ COUNT or the inner page query. `conversation_repo_search_integration_test.go` re
 previous SQL as an oracle against a real RLS-forced database (internal caller, project member and
 stranger, every filter, both sorts, page by page) and `TestConversationSearchQueries` pins the shape.
 
-**`CreateProblem`/`CreateIncident` are now implemented on the plain-Postgres
-data source too**, via `next_work_item_number('PROBLEM')` /
+**`CreateProblem`/`CreateIncident`** take their numbers from `next_work_item_number('PROBLEM')` /
 `next_work_item_number('INCIDENT')` (migration 0180; originally
-`next_portal_work_item_number()`, migration 0140 --
-see "CreateCase and case numbers" above): `ProblemRepository.CreateProblem`/
-`IncidentRepository.CreateIncident`, called from `problemService`/
-`incidentService`'s own `CreateProblem`/`CreateIncident` when `s.snMirror ==
-nil`, alongside the pre-existing `createProblemSNFirst`/`createIncidentSNFirst`
-dual-write paths (which already worked this whole time under
-`DATA_SOURCE=postgres-servicenow-dual-write`, taking id/number from
-ServiceNow's own response instead of generating them -- the plain-Postgres
-gap this closes was specific to a deployment with no ServiceNow mirror at
-all). Neither needs `wso2_id`: both are excluded from
+`next_portal_work_item_number()`, migration 0140 -- see "CreateCase and case numbers" above):
+`ProblemRepository.CreateProblem`/`IncidentRepository.CreateIncident`, called from
+`problemService`/`incidentService`. Neither needs `wso2_id`: both are excluded from
 `work_item_wso2_id_required_by_type`. `problem.state` has no column default
 of its own (unlike `incident.state`, which defaults to `'NEW'`), so
-`CreateProblem`'s portal path hardcodes it to `'NEW'::problem_state_enum`
-explicitly. `CreateConversation` followed later -- see above.
+`CreateProblem` hardcodes it to `'NEW'::problem_state_enum`
+explicitly. `CreateConversation` is described above.
 
-**`HandOffIncidentToSpecialist` is implemented on Postgres** and writes
-Postgres only -- no ServiceNow call, in dual-write mode too.
+**`HandOffIncidentToSpecialist`**
 `incident_handoff_service.go` ports `IncidentHandoffUtils.handOff` (the
 "Escalate to Special Ops" UI action): eligibility as 409s, and one
 transaction that moves `work_item.assignment_group_id`, clears the assignee,
@@ -10800,26 +10285,23 @@ A handoff needs an assignee: an unassigned incident is a 409 `incident_handoff_n
 which the SME page compares alerts against. Off without the topic; unknown to the consumer
 until it adds the type (`HandleShared` skips unknown types on sre-events).
 
-**`UpdateProblem` is also not implemented here**: `UpdateProblem.Transition` is validated
-server-side by ServiceNow's own workflow engine with no fixed, confirmed
+**`UpdateProblem` is not implemented here**: `UpdateProblem.Transition` has no fixed, confirmed
 transition rule set to reimplement (see that field's own doc comment --
 deliberately not a closed enum for exactly this reason).
-**`UpdateIncident` is** (`incidentService.UpdateIncident`, dual-write and plain Postgres): the
-state transition, work notes / comments, and the record's own fields -- everything
-`snIncidentService.UpdateIncident` accepts, written in one transaction
-(`IncidentRepository.UpdateIncidentLifecycle`) and mirrored to ServiceNow as sent. A change to
+**`UpdateIncident` is** (`incidentService.UpdateIncident`): the
+state transition, work notes / comments, and the record's own fields, written in one transaction
+(`IncidentRepository.UpdateIncidentLifecycle`). A change to
 impact or urgency recomputes priority with ServiceNow's lookup; a new category that does not hold
 the current subcategory clears it; `watchList` replaces `work_item_watcher`. A field sent as
-`null` is ignored, as on the ServiceNow path; only `parentIncidentId` and `environment` can be
-cleared (`UpdateIncidentRequest.UnmarshalJSON` keeps their explicit `null` apart from an omitted
-field; the ServiceNow mirror sends it as a real `null`).
+`null` is ignored; only `parentIncidentId` and `environment` can be cleared (`UpdateIncidentRequest.UnmarshalJSON`
+keeps their explicit `null` apart from an omitted field).
 
 `IncidentView.WatchList` is read from `work_item_watcher` (`incidentWatchers`), the
 table `UpdateIncidentLifecycle`'s `watchList` replaces. The CSM list's bulk edit adds
 people to, or removes them from, the list it reads, so an empty read would replace
 the stored watchers instead. `TestIncidentUpdateIntegration_DetailReadsWatchList`
-holds the round trip. `LinkedServiceRequests` is still always an empty slice on this
-data source (never populated) -- `work_item.parent_id` reverse lookups could back it,
+holds the round trip. `LinkedServiceRequests` is still always an empty slice
+(never populated) -- `work_item.parent_id` reverse lookups could back it,
 matching the pattern `ProblemRepository.GetProblem`'s `LinkedIncidents` already uses
 for `incident.problem_id`'s own reverse lookup -- left as a known, flagged gap.
 
@@ -10867,9 +10349,7 @@ read on `SearchChangeRequestView` and writable via `PatchChangeRequestRequest.Ty
 previously had none of (`CaseRepository.SearchCaseActivities`'s own doc
 comment used to say exactly that). `SearchCaseActivities` now adds a third
 `UNION ALL` branch over it, gated on `req.IncludeFieldChanges`, following
-the same "SN branch vs. Postgres branch, same service interface" pattern --
-no route/request/response shape changed, this just makes an existing,
-previously-inert request field actually work. Each `work_item_activity` row
+the same service interface -- no route/request/response shape changed. Each `work_item_activity` row
 is one single field mutation with no confirmed grouping key (e.g. a shared
 timestamp) to bundle several simultaneous changes into one activity entry
 the way a ServiceNow journal entry might, so each row becomes its own
@@ -10889,34 +10369,17 @@ tracking (`deployment_node`, `deployment_information`, `hourly_usage_summary`,
 shape. `project_daily_summary` was dropped from this cluster (it never had a
 consuming endpoint -- see the "not wired up" note below) to match the
 identically-named table's removal from `operations/csm-sync-service`'s own
-copy of this schema. This finally gives the previously ServiceNow-only "instance" concept
+copy of this schema. It backs the "instance" concept
 (`InstanceService`, `POST /instances/*`) and the two
-`/deployed-products/{id}/metrics*` endpoints something to read on Postgres.
-`instance_repo.go`/`instance_service.go` are new; `deployed_product_repo.go`/
-`deployed_product_service.go` gained the two metrics methods (previously
-unconditional `ServiceUnavailableError` stubs).
+`/deployed-products/{id}/metrics*` endpoints (`instance_repo.go`/`instance_service.go`;
+`deployed_product_repo.go`/`deployed_product_service.go`).
 
 **All five read paths (`InstanceService`'s own five methods, plus
 `DeployedProductService.SearchDeployedProductMetrics`/
-`SearchDeployedProductUsageCounts`) are deliberately always Postgres-backed,
-by explicit product decision, regardless of `DATA_SOURCE` -- including under
-`postgres-servicenow-dual-write`.** A later change had both read paths fall
-back to the previous system under dual-write, reasoning that `deployment_node`
-rows had no real link to a deployment/deployed product anywhere in this
-database -- true only because the underlying rows genuinely weren't linked
-correctly yet (`deployment_node.deployment_number`/`product_version_id` and
-`deployed_product.product_id` have to agree with the real `deployment`/
-`deployed_product` rows for `instanceRefJoins`/`resolveDeployedProductNodes`
-to resolve anything -- see those functions' own doc comments). Once linked
-correctly, Postgres has the real data and must be read from directly; the
-fallback is removed (`routes.go`'s `activeInstanceSvc` wiring, and both
-methods on `deployedProductService` no longer check `s.snMirror`) rather
-than kept as a standing workaround for what is a one-time data-linkage
-problem, not a structural gap. `DATA_SOURCE=servicenow` (no Postgres pool at
-all) is the one real exception for both services -- `activeInstanceSvc` and
-`activeDeployedProductSvc` each still route to the previous system under
-that one `DATA_SOURCE` value, same as every other entity this service backs
-with it.
+`SearchDeployedProductUsageCounts`) are always Postgres-backed**, by explicit product decision.
+They need `deployment_node.deployment_number`/`product_version_id` and `deployed_product.product_id`
+to agree with the real `deployment`/`deployed_product` rows for `instanceRefJoins`/
+`resolveDeployedProductNodes` to resolve anything -- see those functions' own doc comments.
 
 Also fixed in this same pass: `resolveDeployedProductNodes` (the shared node
 resolution both `deployed_product_service.go` methods above call) resolved
@@ -10929,18 +10392,6 @@ deployed product with no product reference could still resolve its nodes
 and return real usage/metrics data, even though that same record is treated
 everywhere else as having no product at all. The resolver's own lookup now
 requires `product_id IS NOT NULL` too.
-
-**`PRODUCT_CONSUMPTION_DATA_READ_MODE` (`postgres` default, or `legacy`) -- added because production is
-not yet ready for the Postgres-only read path under dual-write.** `postgres` is the
-behaviour described above. `legacy` restores the previous routing for exactly those
-seven methods and only under `DATA_SOURCE=postgres-servicenow-dual-write`: the five
-`InstanceService` methods are wired through `NewInstanceServiceWithSNFallback` and the
-two `DeployedProductService` methods delegate to the mirror (`WithLegacyUsageReads`).
-The decision is made in one place, `Config.UsageReadRoute()` (DATA_SOURCE x
-PRODUCT_CONSUMPTION_DATA_READ_MODE), and `routes.go` only switches on its result. `DATA_SOURCE=postgres`
-and `DATA_SOURCE=servicenow` ignore the flag. An invalid value fails startup in
-`Config.Validate`. The repository-level fixes below stay in the Postgres queries and
-are simply not reached under `legacy`.
 
 Two real bugs were also found and fixed in `SearchInstanceMetricsStats`
 while reconciling this against the real upstream aggregation logic it is
@@ -11129,6 +10580,30 @@ signatures with `GET /projects/{key}/secret-key` (`instance_ingestion_*.go`).
   transaction so a busy day never holds thousands of advisory locks at once; the monthly one
   serialises runs of the same month (`monthly_usage_summary` has no unique key). Keep
   `usage_count_type_is_counter` in step with the Go counter rule.
+- **Projects can be searched and counted by licence download and published usage** (for the CSM
+  portal's dashboards, `projects.md` PRJ-106/107). `POST /projects/search` and `/projects/aggregate`
+  take `licenseDownloaded` (`project.consumption_tracking_file_generated_on` set or not),
+  `licenseDownloadedFrom`/`To`, `usagePublished`, `usagePublishedFrom`/`To` and `usageSource`; the
+  aggregate also groups by `licenseDownloaded` and `usagePublished` (one or two buckets, keys `true` /
+  `false`, only those that have projects, and `maxGroups` folds the smaller into `othersCount`). A grouping
+  refuses the filters it already splits the projects by (400: `licenseDownloaded` takes no `licenseDownloaded`
+  or download window, `usagePublished` no `usagePublished`), because a dropped filter would draw both groups
+  for a tile meant to show one, and "not downloaded" inside a window (never, or outside it) is not
+  reproducible by a search. The usage grouping's window and source define its groups and are taken out of the
+  WHERE clause (`projectGroupingFilters`), or a window would hide the `false` bucket. Usage is an `EXISTS` over `daily_usage_summary` joined to `deployment_node` **by
+  `project_key = project.key`**, never through `deployment` or `deployed_product` (a node that
+  matches a project but no deployment still counts, which is most of them on staging); it is
+  `daily_usage_summary`, not hourly, because only the daily table holds uploaded (`FILE_UPLOAD`)
+  days. All of it is days in UTC (the usage day, `summary_date`, not the upload day: a file uploaded today can
+  hold earlier days). The key match is exact: the ingest trims `project_key` but keeps its case, so a node
+  reporting a key in another case, or one that is not a project's, is not found and its project reads as "No
+  usage published" with nothing marking a data problem (the instance listing matches the same way;
+  `projectUsageExistsSQL` has the query that lists such nodes). Internal callers only (403 otherwise, checked in the service
+  before the repository). The filters return nothing new about a project's secrets or an uploader's email. The one
+  row field is `licenseDownloadedOn` on `POST /projects/search` (`project.consumption_tracking_file_generated_on`,
+  selected beside the owner columns): `SearchProjects` sets it on the view only when `scope.Unrestricted`, and it is
+  `omitempty`, so a customer's response has no such key at all.
+  `sortBy: "licenseDownloadedOn"` orders by that column (never-downloaded projects last; internal callers only, 403 otherwise, like the filters), so the portal's License Download Status list can show the latest download first.
 - **A retried report is stored once.** `hourly_usage_summary` has no unique key, and counters are
   summed, so `InsertUsageStats` skips a row whose node, count type and `counted_on` are already
   there (under the node lock, so it cannot race). Both sums (the live recompute and
@@ -11206,22 +10681,19 @@ fails part-way.
 
 ## Service offerings and task SLAs
 
-`service_offering` (migration 0045) is now Postgres-backed
-(`service_offering_repo.go`): `POST /service-offerings/search`, previously
-ServiceNow-only. `parent_id` (FK into `service`, migration 0044) maps to
+`service_offering` (migration 0045) is Postgres-backed
+(`service_offering_repo.go`): `POST /service-offerings/search`. `parent_id` (FK into `service`, migration 0044) maps to
 `ServiceOffering.Service`; `SearchServiceOfferingsFilters.ServiceIDs` filters
 on it.
 
 `sla`/`sla_policy` (migrations 0047/0048) back `TaskSlaService`
-(`task_sla_repo.go`) -- previously ServiceNow-only `POST /task-slas/search`/
+(`task_sla_repo.go`): `POST /task-slas/search`/
 `GET /task-slas/{id}`. Both tables are real and populated in the staging
 database (66 `sla_policy` rows, 128k+ `sla` rows at the time this was
 checked) -- unlike several other recently-added tables in this codebase,
 this one could be verified against live data. `sla.stage`/`sla_policy`'s
 various enum columns are rendered as space-separated title case
-(`"IN_PROGRESS"` -> `"In Progress"`) to match the ServiceNow-backed
-implementation's own display convention (`view.Stage = t.Stage.Label`, a
-human SN label, not a raw enum).
+(`"IN_PROGRESS"` -> `"In Progress"`) as a human label, not a raw enum.
 
 **`BusinessTimeLeft`/`BusinessElapsedTime`/`TaskSlaDefinitionDetail.Duration`
 are now populated**, via `formatDurationSeconds` (`task_sla_repo.go`),
@@ -11258,34 +10730,15 @@ is mapped to `PauseCondition`), but `TaskSlaDefinitionDetail` has no field
 for it at all -- a real, minor gap, left unselected rather than adding a
 new response field speculatively.
 
-## GET /metadata and GET /projects/{id}/metadata now have Postgres support
+## GET /metadata and GET /projects/{id}/metadata
 
-Both were entirely ServiceNow-only (their handlers were only wired when
-`DATA_SOURCE=servicenow`), which broke `apps/customer-portal/backend`'s
-`/filters` and `/features` endpoints in Postgres mode -- its own CLAUDE.md
-says both are built purely from `GetProjectMetadata`, with no fallback.
+`apps/customer-portal/backend`'s `/filters` and `/features` endpoints are built purely from
+`GetProjectMetadata`, with no fallback.
 
-**`GetProjectMetadata` lives on `ProjectStatsService`, a 7-method interface
-bundled with all the `/projects/{id}/stats/*` endpoints -- and only this one
-method got a Postgres implementation.** Rather than stub the other 6
-(`GetProjectStats`, `GetProjectCaseStats`, `GetProjectConversationStats`,
-`GetProjectDeploymentStats`, `GetProjectTimeCardStats`,
-`GetProjectChangeRequestStats`) with fake "not implemented" errors -- which
-would have turned their routes from a clean 404 in Postgres mode into a
-misleading 4xx, breaking the `TestPostgresOnlyRoutesAreAbsentWithoutAPool`-style
-convention this codebase already relies on for signaling "this route doesn't
-exist on this data source" -- `GetProjectMetadata` was split out into its own
-narrower interface, `service.ProjectMetadataService`, and its own handler,
-`ProjectMetadataHandler` (`internal/handler/project_metadata_handler.go`).
-`GET /projects/{id}/metadata` is now registered unconditionally in
-`routes.go`, backed by `projectMetadataService` (Postgres) or reusing the
-already-constructed `snProjectStatsSvc` value (ServiceNow) -- Go interfaces
-being structural, `snProjectStatsService` satisfies `ProjectMetadataService`
-without any change. `ProjectStatsHandler`/`ProjectStatsService` are
-unchanged and still ServiceNow-only for the remaining 6 stats methods. If a
-future entity-service method needs the same treatment (real Postgres support
-for one method of an otherwise-ServiceNow-only bundled interface), follow
-this same split-interface-and-handler pattern rather than stubbing the rest.
+**`GetProjectMetadata` has its own narrow interface**, `service.ProjectMetadataService`, and its own
+handler, `ProjectMetadataHandler` (`internal/handler/project_metadata_handler.go`), separate from the
+`/projects/{id}/stats/*` endpoints' `ProjectStatsService`. `GET /projects/{id}/metadata` is registered
+in `routes.go` and backed by `projectMetadataService`.
 
 **`ReferenceDataRepository`** (`internal/repository/reference_data_repo.go`)
 backs both endpoints:
@@ -11325,16 +10778,14 @@ choice list. See "Call requests and the service-request catalog" below.
 table** (`value`, `label`, `utc_offset`, `dst`; 39 rows at the time this was
 wired up) via `ReferenceDataRepository.ListTimeZones`, mapped `value -> id`/
 `label -> label` into the same `{id, label}` `domain.ChoiceListItem` shape
-the ServiceNow-backed response already used -- no wire-contract change.
+the response already uses.
 **The table is the sync's**: `0121_timezone_table.sql` (mirrored from
 csm-sync-service) creates it, with the four columns above and no rows -- the rows
 are ServiceNow's, so a local database gets stand-ins from
 `scripts/csm-compose/fixtures/0121_timezone_table.sql`. Its column names/types
 were first confirmed by querying the live staging database directly
 (`information_schema.columns`), before that migration was mirrored. Deliberately
-not reconciled against the ServiceNow choice list's own 54-entry version
-(confirmed, by hand, against a live HAR capture of the ServiceNow-backed
-`GET /metadata` response) -- the
+not reconciled against the old ServiceNow choice list's 54-entry version -- the
 two lists disagree in both size and some labels (e.g. ServiceNow's separate
 `Asia/Shanghai`="China" and `Asia/Singapore`="Singapore / Malaysia /
 Philippines" entries are one consolidated `Asia/Singapore` row here), which
@@ -11347,9 +10798,7 @@ nothing consumes yet.
 implementation** -- cross-entity project+case search is a materially larger
 feature (its own query/ranking design across two tables) than the
 reference-data reads `GetSystemMetadata` serves, so it returns a
-`ValidationError` explaining the gap in Postgres mode rather than 404 (the
-route itself is now registered in both modes, since `GetSystemMetadata`
-needed to be) or a silently-empty result.
+`ValidationError` explaining the gap rather than 404 or a silently-empty result.
 
 ## Token validation and caller-scoped access
 
@@ -11511,19 +10960,6 @@ not one shared allow-list -- see `AccessClientConfig`'s own doc comment:
   project outside their own scope gets zero rows, never someone else's data,
   and gets the same narrowing even with no project filter of their own.
 
-**This applies to the Postgres data source only.** In ServiceNow mode
-`GetProjectByID`/`GetCaseByID` (and the search endpoints) go to ServiceNow
-itself with the forwarded `x-user-id-token`, so what a caller may see there is
-ServiceNow's own decision, and `AccessService` is not consulted. Note that
-`snProjectService`/`snCaseService` *hold* a `pgFallback` (their constructor
-doc comments say by-id reads use it), but their `GetProjectByID`/`GetCaseByID`
-bodies don't call it -- do not assume this scoping reaches ServiceNow mode
-because of that field. Tokens are still validated on every request in both
-modes; only the per-caller project/case scoping is Postgres-only. Bringing
-ServiceNow mode under the same scoping would mean routing those two reads
-through the Postgres services, which changes where their data comes from --
-a separate decision, not made here.
-
 **Deploy prerequisite: machine-to-machine callers.** Any service that calls a
 scoped endpoint directly with only a client-credentials token (no
 `x-user-id-token`) gets a 401 unless its client id is in `M2MClientIDs`.
@@ -11541,7 +10977,7 @@ project's client secret and HMAC secret keys and the update replaces them, so ev
 member of the project must not read or change them. Their one caller is the
 subscription service (`choreo-subscription-on-project-create`), whose client id must
 be in `M2M_CLIENT_IDS`; customers reach provisioning only through it (customer
-portal backend → subscription service). They are registered on both data sources.
+portal backend → subscription service).
 
 **Not yet wired**: every other project/case-adjacent read (comments,
 time cards, attachments, conversations, change requests,
@@ -11551,7 +10987,7 @@ above actually call `AccessService`. Extending it further is follow-up work,
 not done in this pass.
 
 **Exception, added later**: `POST /escalations` / `POST /cases/{id}/escalations`
-(`EscalationService.CreateEscalation`, Postgres data source) DOES call
+(`EscalationService.CreateEscalation`) DOES call
 `AccessService.ResolveScope` and authorizes `caseId` through
 `CaseRepository.GetCaseByID` before mutating anything -- an out-of-scope
 case is a `NotFoundError`, same convention as the by-id reads above. This was
@@ -11564,8 +11000,7 @@ not a decision that case mutations are scoped now.
 
 ## Project list counts on `POST /search`
 
-The customer portal's project list (the table behind "View more", and the project results of its search box) shows **Action Required**, **Outstanding** and **Active Chats** for each project. On the Postgres
-data source they used to be hard-coded to 0 (`activeChatsCount` / `actionRequiredCount` / `outstandingCount`
+The customer portal's project list (the table behind "View more", and the project results of its search box) shows **Action Required**, **Outstanding** and **Active Chats** for each project. They used to be hard-coded to 0 (`activeChatsCount` / `actionRequiredCount` / `outstandingCount`
 on `GlobalSearchProject`, left as a TODO), so every project read 0 in all three (digiops-cs#3373).
 
 `globalService.fillProjectActivityCounts` now fills them for the page of projects a search returns, from
@@ -11674,7 +11109,7 @@ project of the dev database (Customer 3 Project) they disagreed three ways: Outs
   a customer only, but the customer portal's change request list shows Authorize to a staff user as well, so a staff
   account saw 7 on the Outstanding card and 16 in the list. `AccessScope.ViaCustomerPortal` (set in `ResolveScope` for
   the customer portal backend's client id, whoever the user is; the data scope is unchanged) makes the card count
-  Authorize for staff on that path too. Staff on the CSM portal, and machine clients, keep the ServiceNow grouping.
+  Authorize for staff on that path too. Staff on the CSM portal, and machine clients, keep the plain grouping.
   Without `CUSTOMER_PORTAL_BACKEND_CLIENT_ID` configured the flag is never set (no change). Tests:
   `TestAccessService_ResolveScope_ViaCustomerPortal`,
   `TestProjectChangeRequestStats_AuthorizeIsOutstandingForStaffOnTheCustomerPortal`.
@@ -11688,10 +11123,9 @@ project of the dev database (Customer 3 Project) they disagreed three ways: Outs
 - **Resolved via Chat (Last 30d) is really 30 days.** A conversation has no resolved-on column, so "resolved in the
   last 30 days" is state `RESOLVED` and `work_item.updated_on` within 30 days (a resolved chat is rarely touched
   again). The card is `ProjectConversationStatsResponse.ResolvedPastThirtyDays` (`ResolvedConversationsPastThirtyDays`,
-  Postgres only; a pointer, absent on ServiceNow and on older builds, where the portal backend falls back to the
+  a pointer, absent on older builds, where the portal backend falls back to the
   Resolved entry of `stateCount`, which has no period). The list is `SearchConversations` with
-  `filters.startUpdatedDate` / `endUpdatedDate` (inclusive; an end before the start is a 400; the ServiceNow-backed
-  search does not forward them). The customer portal's list sends only the start. Test:
+  `filters.startUpdatedDate` / `endUpdatedDate` (inclusive; an end before the start is a 400). The customer portal's list sends only the start. Test:
   `TestConversationResolvedWindowIntegration`.
 - **Deploy:** entity-service first (card counts, the closed-date filter, the 30-day figure and filter), then the
   customer portal backend (Active Chats, Resolved via Chat), then the webapp (the list's window). Entity-service
@@ -11701,9 +11135,8 @@ project of the dev database (Customer 3 Project) they disagreed three ways: Outs
 
 Six tables landed together (`customer_call`, `sr_category`, `catalog_item`,
 `catalog_item_category`, `catalog_variable`, `sr_category_routing_rule`) and
-each backs a previously ServiceNow-only feature. Both feature groups' routes
-are now registered for **both** data sources (`callRequestRepo`/`catalogRepo`
-in `routes.go`, same wiring shape as every other dual-source entity).
+each backs a call-request / catalog feature (`callRequestRepo`/`catalogRepo`
+in `routes.go`).
 
 **Verification status**: the six tables exist in staging with exactly the
 migrations' columns/types/enum labels, but are all **empty (0 rows)** -- so
@@ -11797,16 +11230,13 @@ migration file). Timestamps are RFC3339 UTC like the rest of the Postgres code.
   format -- returned as `""`); `cancellationReason` is **rejected with a 400**
   rather than accepted-and-dropped (no column: `reason` is the request's own
   reason -- note the customer portal passes it through, so cancelling *with* a
-  reason fails on this data source until a column exists); `closed_on`/`closed_by_id`
+  reason fails until a column exists); `closed_on`/`closed_by_id`
   are never set (which states count as "closed" is unspecified); state
   transitions aren't validated against the current state, with one exception.
 - **"Mark as completed" (digiops-cs#3350)** is `PATCH state: concluded` with no
   notes, one click in the CSM portal. The "notes is required when state is
-  concluded" rule was dropped for it (in `callRequestService` and in
-  `snCallRequestService`, whose local validation also runs for the dual-write
-  mirror, so keeping it there would fail every such mirror before ServiceNow saw
-  it). What replaces it, in `callRequestRepo.UpdateCallRequest`, on the Postgres
-  data source:
+  concluded" rule was dropped for it (in `callRequestService`). What replaces it, in
+  `callRequestRepo.UpdateCallRequest`:
   - **Staff only.** A conclude with no (or blank) notes from anyone but an
     internal (`Unrestricted`) caller is a `ForbiddenError` (403), answered before
     any lookup. This matters: the customer portal's backend forwards whatever
@@ -11821,11 +11251,6 @@ migration file). Timestamps are RFC3339 UTC like the rest of the Postgres code.
     a 404.
   - **Blank notes are none**: never written, so completing a call cannot erase the
     notes it already has. Concluding WITH notes ("Send call notes") is not guarded.
-  - **The pure ServiceNow data source has neither the staff-only rule nor the state
-    guard** -- it forwards to ServiceNow, which applies its own rules. Whether
-    ServiceNow accepts a notes-less conclude is its decision; under dual-write the
-    Postgres change commits first and a refused mirror is only recorded in
-    `sn_writeback_failures`, so check that table after rolling this out.
 
 ### Service-request catalog -- `catalog_repo.go`/`catalog_service.go`
 
@@ -11846,13 +11271,11 @@ migration file). Timestamps are RFC3339 UTC like the rest of the Postgres code.
   `validation_name`/`validation_regex`/`validation_message` columns and the
   sibling `catalog_variable_choice` table (migration 0125) back
   `readOnly`/`hidden`/`maxLength`/`referenceTable`/`validation`/`choices` on
-  this data source now -- a NULL `read_only`/`hidden` reads as `false`, and
+  now -- a NULL `read_only`/`hidden` reads as `false`, and
   `Choices` is only set when the variable has at least one `is_inactive IS NOT
   TRUE` choice row (an inactive choice is excluded entirely, not flagged). This
   data is kept current by a separate sync service, not written here. A NULL
-  `is_active` counts as active. Under `postgres-servicenow-dual-write`, this
-  one endpoint reads Postgres directly (unlike `SearchCatalogs`, which still
-  falls back to ServiceNow -- see `catalogService.snMirror`'s own doc comment).
+  `is_active` counts as active.
 
 ## Case search `stateEntered` / `stateEnteredOn`: cases that entered a state in a window
 
@@ -11870,11 +11293,9 @@ date forms and relative placeholders) answer the first: `buildCaseSearchWhere` a
 - **Meaning:** whatever the case's state is now, and once per case however many times it entered
   (`EXISTS`). Add `state in` for "entered today and still there".
 - **Rules:** `stateEnteredOn` needs `stateEntered`; a `lte` before its `gte` is refused; both are top
-  level only (`rejectUnsupportedOrGroupFields`). `snCaseService` (the legacy data source) refuses both
-  (search and aggregate) before any call: it keeps no history, and dropping them would widen the result.
+  level only (`rejectUnsupportedOrGroupFields`).
 - **Coverage:** only what was logged, so a period reaching further back undercounts.
-  - The history starts when the portal began logging (2026-10-11). Whether csm-sync-service copies
-    changes made in the legacy data source into this table is not known here.
+  - The history starts when the portal began logging (2026-10-11).
   - `caseService.UpdateCase` logs every state change made through the portal, including the automatic
     moves to Waiting on WSO2 on a customer's reply or attachment, best effort: a failed write is
     logged and dropped, and `recordFieldChangeActivity` skips the row when no actor email is resolved.
@@ -11886,8 +11307,7 @@ date forms and relative placeholders) answer the first: `buildCaseSearchWhere` a
   2-3 ms, and "this month" takes ~25 ms. There is no `updated_on` pre-filter, because it is not confirmed
   that every writer bumps `updated_on` with the state.
 
-Tests: `service/case_state_entered_filter_test.go` (parsing, refusals, the legacy data source's
-refusal) and `repository/case_state_entered_integration_test.go` (`CASE_STATS_TEST_DSN`, run locally:
+Tests: `service/case_state_entered_filter_test.go` (parsing, refusals) and `repository/case_state_entered_integration_test.go` (`CASE_STATS_TEST_DSN`, run locally:
 no CI workflow runs the entity-service Go tests; left again, entered twice, yesterday, an upper-case
 label, a non-state row and a change out of the state, created in the state with no history row, window
 edges, the aggregate, and a customer caller inside and outside the case's project, since
@@ -11909,7 +11329,7 @@ page query at all. Rejected together with `SkipTotal` (`caseService.SearchCases`
 `&apierror.ValidationError`) -- there would be nothing left for either flag to skip. Implemented
 in `caseRepo.SearchCases` as the exact mirror of the existing `if req.SkipTotal { ... } else {
 eg.Go(...) }` shape, just applied to the page-query goroutine instead of the count one, and
-returning before `dataQuery` is even built. Postgres data source only, cases only -- unlike
+returning before `dataQuery` is even built. Cases only -- unlike
 `SkipTotal`, no other search request type declares it, since no other entity's dashboard widgets
 needed this (see `TestSearchCasesRequestDeclaresCountOnly`, the cases-only sibling of
 `TestSearchRequestsDeclareSkipTotal`).
@@ -11928,7 +11348,7 @@ exactly as `skipTotal` always has.
 
 **The `projectOnboardingStatus` `in` filter is rewritten as an exclusion-list id lookup**, the
 same technique `caseLikeStateLookupClause` already uses for the `state` filter (see "Case search
-filters on the Postgres data source" below) -- but only for `in`, and only after revisiting that
+filters" below) -- but only for `in`, and only after revisiting that
 section's own earlier reasoning for why the state-filter technique wasn't applied here too. That
 reasoning held a general `in` filter is usually highly selective (a couple of statuses out of the
 full set), so building an id array to check membership against costs more than the simple
@@ -11967,41 +11387,29 @@ above exactly: the rewritten plan's `project` access is a single `Seq Scan` Init
 12-row excluded-id array once, with no further per-row access to `project` at all, where the
 original plan's `Merge Join` touched it once per matching `work_item` row.
 
-## Case search filters on the Postgres data source
+## Case search filters
 
 `caseRepo.SearchCases` implements `tag`, `projectOnboardingStatus` (in/notIn),
 `taskSLABusinessElapsedPercent` (gte/lte), `escalationLevel`, `escalation`
 (isEmpty/isNotEmpty), `parentId` (eq), `product`, `creTeam`/`sreTeam` (in), and
-`anyOf`. The rest of the ServiceNow-shaped filters are still rejected with a 400
+`anyOf`. The rest of the filters in the old ServiceNow vocabulary are rejected with a 400
 by `caseService.SearchCases` (`projectType`, `slaBreached`,
 `accountEscalationActive`, ...) because dropping one would silently widen the
 result set.
 
-- **`product` (in)** was rejected outright even though `SearchCases`'s own
-  joins already carry `prod` (the deployed product's catalog row, used for
-  every result's `ProductName`) -- found alongside `creTeam`/`sreTeam` below
-  by proactively auditing `caseService.SearchCases`'s remaining rejections
-  for real backing columns rather than waiting for another live report.
-  Matches on `prod.name = ANY(...)`, an exact match against the same value
+- **`product` (in)** matches on `prod.name = ANY(...)`, an exact match against the same value
   already selected into each row.
-- **`creTeam`/`sreTeam` (in)** were rejected the same way, but `SearchCases`
-  had no `account`/`"group"` join to filter on at all -- only `GetCaseByID`
-  had it (`account a` -> `"group" cre`/`"group" sre` via
-  `a.cre_team_id`/`a.sre_team_id`). Added the identical joins to
-  `SearchCases` and matched on `cre.id`/`sre.id = ANY(...)`. **Still blocked
-  on data, not schema, the same caveat as before this fix**: staging's
+- **`creTeam`/`sreTeam` (in)** join `account a` -> `"group" cre`/`"group" sre` via
+  `a.cre_team_id`/`a.sre_team_id` and match on `cre.id`/`sre.id = ANY(...)`. **Blocked
+  on data, not schema**: staging's
   `group` table was empty as of the investigation that first found this (the
   sync has no job for the full group source), so every group FK is NULL --
   confirm `group` is actually populated in the target environment before
   expecting this filter to return anything.
 
-- **`parentId eq`** was accepted by `ParseCaseFieldFilters` (the customer/CSM
-  portals' "Linked Items" tab sends it to find a case's child cases) but
-  unconditionally rejected by `caseService.SearchCases` with "not supported
-  by this data source", even though nothing about it is actually
-  ServiceNow-specific: `work_item.parent_id` (migration 0039) is the exact
-  same generic self-reference `GetCaseByID`'s own `ParentCase` already reads
-  in the other direction. Fixed with a plain `wi.parent_id = $N::uuid`
+- **`parentId eq`** is sent by the customer/CSM portals' "Linked Items" tab to find a case's
+  child cases. `work_item.parent_id` (migration 0039) is the same self-reference
+  `GetCaseByID`'s own `ParentCase` reads in the other direction. It is a plain `wi.parent_id = $N::uuid`
   predicate in `SearchCases`'s `WHERE` clause — not routed through the
   shared `caseFieldPredicates` (top-level + `anyOf` branches), since
   `rejectUnsupportedOrGroupFields` already refuses `parentId` inside an
@@ -12013,8 +11421,8 @@ result set.
   deployment, assignee, state, severity, issue type, engagement type, work state,
   escalation level and tags. The top-level search and each `anyOf` branch both use
   it, so a fix in one cannot miss the other (the state bug below is what happens
-  otherwise). Only the ServiceNow adapter used to parse `anyOf` into
-  `Parsed.OrGroups`; `caseService.SearchCases` now does too and runs the same value
+  otherwise). `caseService.SearchCases` parses `anyOf` into
+  `Parsed.OrGroups` and runs the same value
   validation (`validateCaseFieldValues`) on each branch. A branch is the AND of its
   fields, branches are OR'd, and the whole is ANDed with the top-level filters.
 - **escalationLevel** matches `"case".current_escalation_level` ("0".."5" ->
@@ -12157,16 +11565,15 @@ has that side). Everything here is new to these fields, so no request that worke
 - **`product` `in` / `notIn`.** `in` matches the deployed product's catalog name exactly (`prod.name`,
   every catalog row of that name). `notIn` (`ParsedCaseFilters.ExcludeProductNames`) keeps the cases
   whose product is none of them, a case without a deployed product included, as `projectId notIn` does.
-  Neither is allowed in an `anyOf` branch. The ServiceNow data source has no exclusion and refuses
-  `notIn` (`refuseSNProductFilters`) rather than drop it and count every product.
+  Neither is allowed in an `anyOf` branch.
 - **`productVersion` `in`** matches `product_version.version` exactly ("4.3.0"). A version is shared by
   many products, so it needs a product filter naming exactly one product in the same search
   (`checkProductVersionFilters`; only `product in` counts, a `notIn` names no product); never in an
-  `anyOf` branch; refused by the ServiceNow data source.
+  `anyOf` branch.
 - **`groupBy`** (`POST /cases/aggregate`, `caseAggregateColumns`): `product` (key and label the name,
   as the product filter takes it), `productVersion` (needs one product, as above) and `project` (key the
   project's id, as `projectId` takes it; label its name, else its key). A case without one is in no
-  bucket. The ServiceNow data source refuses all three. Each bucket's count is the matching filter's
+  bucket. Each bucket's count is the matching filter's
   total: the real-database tests (`case_product_aggregate_integration_test.go`,
   `case_product_version_integration_test.go`, `case_project_aggregate_integration_test.go`) check it
   bucket by bucket.
@@ -12174,11 +11581,10 @@ has that side). Everything here is new to these fields, so no request that worke
   customers named by the user.
 - **`region` `in` / `notIn`** (`ParsedCaseFilters.Regions` / `ExcludeRegions`) matches the case's account
   `region`, compared trimmed and lower-cased (`LOWER(TRIM(a.region))`), so "APAC", " apac " and "apac"
-  are one region. `notIn` keeps the cases with no region or no account. Never in an `anyOf` branch;
-  refused by the other data source. **`groupBy: region`** buckets on the same key (a blank region is in
+  are one region. `notIn` keeps the cases with no region or no account. Never in an `anyOf` branch.
+  **`groupBy: region`** buckets on the same key (a blank region is in
   no bucket) and labels each bucket with the spelling most of its cases' accounts have
-  (`caseAggregateLabels`, `mode()`), so the label is "APAC" even when one account wrote "apac"; the other
-  data source refuses it. `case_region_integration_test.go` checks each bucket against its filter total.
+  (`caseAggregateLabels`, `mode()`), so the label is "APAC" even when one account wrote "apac". `case_region_integration_test.go` checks each bucket against its filter total.
 
 ## Announcement requests
 
@@ -12187,8 +11593,7 @@ has that side). Everything here is new to these fields, so no request that worke
 `internal/service/announcement_request_service.go`) is durable state for an
 announcement that hasn't been published yet — `draft -> pending_approval ->
 approved -> published`. Like `event_publish_failures`/`scheduled_task_run`, it has no
-ServiceNow equivalent and is always backed by Postgres regardless of
-`DATA_SOURCE`. It exists purely to let the CSM portal remember an
+ServiceNow equivalent. It exists purely to let the CSM portal remember an
 announcement is mid-flight while the real approval decision happens over
 email, entirely outside this service — there is no approver role, no email
 sending, and no preview-rendering component here. The dry-run case the
@@ -12281,7 +11686,7 @@ in one SQL statement instead, so **no cap applies**, and the registry list shoul
 The cases route is unchanged and stays for callers that still want the flat case list.
 
 Internal callers only (`internalOnly` on the route plus `RequireInternalCaller` in the service),
-registered on the Postgres data source only, and read through `repository.Scoped` like the cases
+and read through `repository.Scoped` like the cases
 route. Request: the `POST /cases/search` body; `type` is forced to announcement, `anyOf` is
 rejected, `pagination` applies to the grouped rows (`normalizePagination`: default 20, max 50).
 Response: `{rows, total, limit, offset, hasMore}`; `total` counts rows, not cases.
@@ -12324,40 +11729,30 @@ the tests' own seeded projects, so they hold on a database that already holds ot
 (only the pre-existing paged-search equivalence test depends on the total announcement count staying
 under the old 10,000 cap).
 
-## POST /users/search sortBy on the Postgres data source
+## POST /users/search sortBy
 
-`userService.SearchUsers` used to reject any `sortBy` on Postgres ("only supported
-for the ServiceNow data source") even though the OpenAPI contract advertises
-`name`/`createdOn`/`updatedOn` and the CSM users page always sends `name`/`asc`,
-so that page's search 400'd. It now validates the field/order the same way the
-ServiceNow adapter does (`validUserSortField`/`validUserSortOrder`) and
+`userService.SearchUsers` accepts the `sortBy` the OpenAPI contract advertises
+(`name`/`createdOn`/`updatedOn`; the CSM users page always sends `name`/`asc`).
+It validates the field/order (`validUserSortField`/`validUserSortOrder`) and
 `userOrderBy` maps them to fixed SQL expressions (never request text). `name`
 orders on `LOWER(COALESCE(NULLIF(name,''), first + last, user_name))` because
 `"user".name` is empty for a few synced rows (5 of 2,937 in staging); `u.id` is
 always the last tie-break so pages are stable. No `sortBy` keeps newest-first.
 
-## POST /users/search active filter on the Postgres data source
+## POST /users/search active filter
 
-`userService.SearchUsers` used to reject any `active` filter on Postgres
-("only supported for the ServiceNow data source") even though `"user".
-is_active` is a real, already-read column — found live via the case
-detail page's Time Tracking tab, whose approver search sends
-`{roleIds: ["timecard_approver"], active: true}` to only offer active
-approvers, and 400'd outright. `userRepo.SearchUsers` now filters on it:
+`userRepo.SearchUsers` filters on `"user".is_active` (the case detail page's Time
+Tracking tab sends `{roleIds: ["timecard_approver"], active: true}` to only offer active
+approvers):
 `active: true` matches `is_active IS NULL OR is_active = TRUE` (a NULL row
 counts as active, the same convention `AccessService.ResolveScope` already
 uses for this exact column), `active: false` matches `is_active = FALSE`
 strictly — a row with no `is_active` recorded at all is not known to be
 inactive, so it must not satisfy that filter.
 
-## POST /users/search userIds/groupIds/groupNames filters on the Postgres data source
+## POST /users/search userIds/groupIds/groupNames filters
 
-Same shape of gap as the `active` filter above, found by proactively auditing
-`SearchUsersFilters` for other fields still rejected outright on Postgres
-rather than waiting for another endpoint to hit one: `userIds`, `groupIds`
-and `groupNames` were all bundled into one blanket rejection, even though
-each has a real backing column/table already read elsewhere. `userRepo.
-SearchUsers` now filters on them:
+`userRepo.SearchUsers` filters on `userIds`, `groupIds` and `groupNames`:
 - `userIds` — `u.id = ANY($n::uuid[])`.
 - `groupIds` — `EXISTS (SELECT 1 FROM team_member tm WHERE tm.user_id = u.id
   AND tm.team_id = ANY($n::uuid[]))` (migration 0033, the same table
@@ -12368,8 +11763,7 @@ SearchUsers` now filters on them:
   per environment and not every configured team has one).
 
 `userService.SearchUsers` still validates `userIds`/`groupIds` as UUIDs
-(`validateUUIDs`) before they reach the repository — only the "unsupported on
-Postgres" rejection was removed, not the format check.
+(`validateUUIDs`) before they reach the repository.
 
 ## POST /users/search roleIds silently matched nothing for a namespaced role name
 
@@ -12387,7 +11781,7 @@ suffix after the last `.` (`regexp_replace(r.name, '^.*\.', '')`), so a filter
 value matches whether the stored name is bare or namespaced — purely
 additive: it can never match less than a plain `r.name = ANY(...)` did before.
 
-## POST /users/search returns each user's roles (Postgres data source)
+## POST /users/search returns each user's roles
 
 The Postgres `User` had no roles, so the CSM users page showed none even though
 `user_role` holds them (2,803 of 2,937 staging users have at least one).
@@ -12399,12 +11793,6 @@ lookups (`GetUserByEmail`) leave it nil. Two things worth knowing:
   113 duplicated pairs (111 users), so the queries use `DISTINCT`; without it a
   user would show `["admin", "admin"]`. `GetUserRoles` (used by `GET /users/me`)
   got the same `DISTINCT`.
-- The CSM webapp used to decide "ServiceNow user or not" by whether `roles` was
-  present, so adding it here flips a postgres user into the ServiceNow branch and
-  blanks the name unless the webapp is updated. Ship the webapp change first or
-  together (`csmUsers.ts`'s `isSnUser` no longer looks at `roles`).
-- `GET /users/{id}` (the profile page) is registered only for the ServiceNow data
-  source; it is not available on Postgres at all.
 
 ## POST /users/by-ids failed the whole batch on one non-UUID id
 
@@ -12439,19 +11827,16 @@ order; no query when none are valid; errors still propagate).
 service over the real repository on a real `"user"` table; against the unfiltered
 code it fails with Postgres's own `invalid input syntax for type uuid`.
 
-## GET /users/{id} on the Postgres data source
+## GET /users/{id}
 
-The route was registered only for ServiceNow, so opening a user in the CSM portal
-on Postgres said "The requested resource was not found." It now returns
-`domain.UserDetail`: the user (display name, `active`, type), `roles` (DISTINCT, see
+It returns `domain.UserDetail`: the user (display name, `active`, type), `roles` (DISTINCT, see
 above), `groups` (the teams from `team_member`, from which the BFF derives the
 profile's team block) and, for customers only (`user_type` EXTERNAL, emitted as
 `customer`), `projectAccess`.
 
-- **It is a dedicated type, not `SNUserDetail`.** That type always sends `lockedOut`
-  and per-project `notificationsEnabled`, neither of which this schema stores, and the
-  page shows a "Locked out: No" chip whenever `lockedOut` is present, so reusing it
-  would assert something unknowable. Those two fields are omitted. `timeZone` is a
+- **`lockedOut` and per-project `notificationsEnabled` are omitted:** this schema stores
+  neither, and the page shows a "Locked out: No" chip whenever `lockedOut` is present, so
+  sending it would assert something unknowable. `timeZone` is a
   separate case — `"user".timezone` is a real column (see "GET/PATCH /users/me and
   the timezone column" below) — but `UserDetail` doesn't carry it today either, since
   nothing has asked for a user's timezone on this specific (by-id, not-self) profile
@@ -12464,10 +11849,8 @@ profile's team block) and, for customers only (`user_type` EXTERNAL, emitted as
   (PORTAL_USER, SECURITY_CONTACT, LEAD_USER, BUSINESS_CONTACT).
 - **`grantsCaseAccess` is exactly the rule `AccessService` enforces**: the contact is
   `REGISTERED` (`registeredContactState` in `access_repo.go`, shared by both). The
-  ServiceNow version also required the linked contact's email to match; this data source
-  does not, so reporting that here would describe a rule that is not applied.
-- Enrichment failures are errors, not silently partial profiles (the ServiceNow adapter
-  degrades to empty blocks; a database error here is a real fault).
+  The linked contact's email is not part of the rule, so it is not reported here.
+- Enrichment failures are errors, not silently partial profiles (a database error is a real fault).
 - Like the other user routes this does no per-caller scoping; the BFF gates it.
 
 ## GET/PATCH /users/me and the timezone column
@@ -12486,34 +11869,24 @@ as `phone` by `GET /users/me` only, omitted when NULL: `GetUserByEmail` appends 
 back `nil`, since `userColumns`/`prefixUserColumns`/`scanUser` never selected
 the column at all. Both now do.
 
-**`PATCH /users/me` didn't exist on this data source until now.**
-`UserService` (the Postgres interface) had no `PatchMe` method whatsoever —
-unlike `GetMe`, which has always had a real Postgres implementation
-alongside the ServiceNow one, this route was registered only inside the
-`snUserHandler != nil` branch in `routes.go`, so a Postgres deployment 404'd
-on it outright. `UserService.PatchMe`/`UserRepository.UpdateUserTimeZone`
-now exist, resolving the caller the exact same way `GetMe` does
+**`PATCH /users/me`.** `UserService.PatchMe`/`UserRepository.UpdateUserProfile`
+resolve the caller the exact same way `GetMe` does
 (`x-user-id-token`'s email claim → `GetUserByEmail`, never a caller-supplied
 id) and writing `"user".timezone` for that row alone — a user can only ever
-update their own timezone through this endpoint, same as the ServiceNow
-path's own scoping. This service does not check the value against the
+update their own timezone through this endpoint. This service does not check the value against the
 `timezone` reference table, so any non-empty value passes the service; on a database
 with the sync's `0122` shape (the column REFERENCES `timezone(value)`) a value that is
 not in that table is refused by the foreign key (`user_timezone_fkey`, SQLSTATE 23503)
 and surfaces as a 500.
-`PATCH /users/me` body is `{"timeZone"?: string, "phone"?: string|null}` (Postgres source;
-`UpdateUserProfile` replaced `UpdateUserTimeZone`). At least one field is required (else 400
+`PATCH /users/me` body is `{"timeZone"?: string, "phone"?: string|null}` . At least one field is required (else 400
 `at least one of timeZone or phone is required`); an omitted or null field is left untouched
 (absent and null are not distinguished, matching the existing `timeZone` convention, and
 `timeZone` cannot be cleared). `phone` is whitespace-trimmed, no format check, over 32 characters
 is a 400 (not a DB error), and an empty/blank value clears it to NULL. The 200 body is
 `{"message", "user": {"id", "updatedBy", "updatedOn", "timeZone"?, "phone"?}}` with `timeZone`/`phone`
-being the stored values after the write (omitted when NULL). The alternate (non-Postgres) data source applies
-`timeZone` and accepts but ignores `phone` (callers update the identity provider first and then send
-phone here too, so rejecting it would fail after the phone was saved and drop a combined timeZone
-update); a phone-only request there is a no-op 200 with a message and empty `user` fields.
+being the stored values after the write (omitted when NULL).
 
-## POST /users creates a new "user" row (Postgres-only)
+## POST /users creates a new "user" row
 
 Before this, no code anywhere in this service wrote a `"user"` row at all — `UpsertFromSalesforce`
 (`account_repo.go`) only ever touches `account`, and `project_membership_repo.go`'s own user upsert
@@ -12580,10 +11953,49 @@ unaffected and keeps creating external users exactly as before. `apps/csm-portal
 disables the "External" option in its type selector rather than offering a choice the backend will
 reject — all three are temporary, meant to come out together once external-type creation is ready.
 
+## Flipping an existing user to INTERNAL (`PATCH /users/{id}`'s `makeInternal` field)
+
+`POST /users` (above) only sets `user_type` at creation time. There was no way to fix an
+existing user afterward: a production user mistakenly flipped by hand (writing `"user".user_type`
+directly, in a one-off SQL fix) reverts the moment any `user_role` row for that user changes,
+because `user_type` is trigger-derived from role membership (`recompute_user_type`, migration
+0011) and never a plain settable column — confirmed live, chasing exactly that symptom.
+
+This is `req.MakeInternal` on the existing `UpdateUser` (`PATCH /users/{id}`), not a separate
+route — a dedicated `POST /users/{id}/internalize` was the first design, dropped once it was clear
+an existing endpoint could serve it the same way `PATCH /projects/{id}`'s `closureState` narrows a
+shared route in-handler rather than getting its own endpoint (see that pattern's own reasoning
+below). `true` grants the `internal` role and revokes every `externalSideRoles` role the user holds
+(`external`/`customer`/`partner`/`customer_admin`/`partner_admin` — the same set
+`recompute_user_type`'s trigger maps to `user_type = EXTERNAL`) in one transaction
+(`UserRepository.MakeUserInternal`, `user_repo.go`), reusing the identical grant-and-revoke shape
+`project_membership_repo.go`'s own `syncGlobalRoles` already established for a Salesforce-driven
+account reclassification — just invoked directly here instead of from inside a membership upsert.
+Combinable with `timeZone`/`phone` in the same call, or sent alone; `UpdateUser`'s own "at least one
+field" check now accepts any of the four (`timeZone`, `phone`, `makeInternal`, `active`).
+
+- **Restricted to a `@wso2.com` target**, the same `wso2EmailDomain` check `CreateUser`'s own
+  `requestsInternalUserType` branch already enforces (see above) — an external/customer address
+  must never become internal regardless of who asks.
+- **`req.MakeInternal` needs a narrower gate than the rest of `UpdateUser`.** The route is
+  internal-callers-only in general (`RequireInternalCaller`), but flipping a user's trust level is
+  callable only by `apps/csm-portal/backend` specifically, via `requireCSMPortalBackendCaller` — the
+  same pattern (and the same reasoning) as `CaseEscalationAccessService`/`portalBannerService`/
+  `slaStatusService`/`caseSLARecalcService`'s own copies of this method: the caller's `ClientID`
+  must equal `CSMPortalBackendClientID` *and* a forwarded `x-user-id-token` must carry a real
+  signed-in person (`auth.IdentityFromContext(ctx).UserEmail`) — a pure M2M credential with no
+  forwarded user is refused even from the right client id. Whether that signed-in person is a CSM
+  admin is decided once, by that backend's own `PermAdmin` gate on the route; this service does not
+  re-check it against a second, independently-configured role list. `UpdateUser` runs this check
+  only when `req.MakeInternal` is true, so a plain timezone/phone PATCH keeps its existing,
+  broader `RequireInternalCaller`-only gate.
+- `PatchUserMeUpdated.UserType` carries the resulting `user_type` — read fresh after the role sync
+  commits, not merely echoed back — set only when this request's `makeInternal` was true, omitted
+  on every other `PATCH /users/{id}`.
+
 ## Creating a deployed product on PostgreSQL (`POST /deployed-products`)
 
-It used to be refused on the plain PostgreSQL data source with a 400 ("not supported"); dual-write
-was the only way to create one. `deployedProductService.CreateDeployedProduct` now writes it
+`deployedProductService.CreateDeployedProduct` writes it
 (`DeployedProductRepository.CreateDeployedProduct`):
 
 - **Number**: `next_series_number('IBITM')` (migration 0180), ServiceNow's own format. Synced deployed
@@ -12592,8 +12004,7 @@ was the only way to create one. `deployedProductService.CreateDeployedProduct` n
   as the system identity (under the caller's row-level security the maximum would be taken over what
   they can see). A number another writer took in between (a sync still running) fails the unique key;
   that one case is retried once, then answered 409.
-- **Checks**: the four ids are UUIDs and the category valid (the ServiceNow path's checks), plus what
-  ServiceNow enforced itself: the deployment belongs to `projectId` and the version to `productId`, both
+- **Checks**: the four ids are UUIDs and the category valid, plus: the deployment belongs to `projectId` and the version to `productId`, both
   400. An internal caller skips row-level security, so these are checked in the repository, not left to
   the insert policy; a deployment the caller may not see reads as absent (400, so its existence is not
   revealed).
@@ -12619,16 +12030,14 @@ replaces ServiceNow's hand-run licence script, which applied the marker only for
 requester's email and recorded nothing.
 
 - Set through `PUT /deployments/{id}/air-gapped` (`{"airGapped": true|false}`), **internal-only**,
-  Postgres-only (ServiceNow has no such field; nothing is mirrored back, and the handler is not
-  registered without a database). It has its own small repository/service/handler rather than going
-  through `PATCH /deployments/{id}`, whose detail-vs-deactivate rules and ServiceNow write-back do not
-  apply to it. `updated_by` is the x-user-id-token's email when present, else `internal-client`.
+  and the handler is not registered without a database. It has its own small
+  repository/service/handler rather than going through `PATCH /deployments/{id}`, whose
+  detail-vs-deactivate rules do not apply to it. `updated_by` is the x-user-id-token's email when present, else `internal-client`.
 - Entity-service only knows internal vs customer callers; restricting it to a staff group is the
   portal backend's job. The CSM portal does this: its backend exposes the same
   `PUT /deployments/{id}/air-gapped` behind `PermWrite` (cs_engineer, admin), and the project's
   Deployments tab sets or clears it from a deployment's action menu.
-- Read back as `airGapped` on `POST /deployments/search` results (`DeploymentView.AirGapped`, null
-  under `DATA_SOURCE=servicenow`), which is where PCS reads it from.
+- Read back as `airGapped` on `POST /deployments/search` results (`DeploymentView.AirGapped`), which is where PCS reads it from.
 
 ## SearchDeployments crashed on any page containing a NULL deployment.type
 
@@ -12648,7 +12057,7 @@ NULL-type ones as `"type": ""`.
 
 **`/cases/{id}/tasks/search` (and every other `TaskService` method) is not a
 bug — it's `unavailableTaskService`'s documented, deliberate 503** ("tasks
-are only supported for the ServiceNow data source"). Checked directly
+are not supported"). Checked directly
 against staging: **no table matching `%task%` exists anywhere in the public
 schema** — there is no Postgres-backed task storage at all to have a data bug
 in. Implementing this would be a genuinely new feature (a migration + a real
@@ -12759,7 +12168,7 @@ What the chain left behind:
   database where 000027 ran before 0044 (the old plain glob ran the 6-digit files
   first; only possible where the plural `products`/`users`/`cases` existed, i.e.
   old local databases) lacked those three until
-  `0262_knowledge_article_user_and_case_fks.sql` (numbered after csm-sync-service's
+  `0361_knowledge_article_user_and_case_fks.sql` (numbered after csm-sync-service's
   own 0261, since the table is the sync's). For each column it adds 0044's
   constraint (`knowledge_article_<column>_fkey`, `ON DELETE SET NULL`) unless a
   foreign key from the column to the right table is already there, under any name;
@@ -12776,7 +12185,7 @@ What the chain left behind:
   csm-sync-service does not map knowledge base managers, so they are
   entity-service's alone.
 
-`0251_knowledge_base_manager_tables.sql` creates those two tables and indexes,
+`0355_knowledge_base_manager_tables.sql` creates those two tables and indexes,
 every statement `IF NOT EXISTS`, and gives `knowledge_base_manager_user.user_id`
 the foreign key `000027` left out: `REFERENCES "user"(id) ON DELETE CASCADE`
 (constraint `knowledge_base_manager_user_user_id_fkey`). `group_id` has none, as in
@@ -12856,34 +12265,41 @@ foreign key is left alone, the WARNINGs, a taken name, a constraint an earlier r
 left NOT VALID, the lock_timeout (with `"user"` held by another transaction), and
 the repository's 23503 messages.
 
-## Case feedback silently 404'd on the Postgres data source instead of a documented 503
+## Knowledge bases have a public flag the public Knowledge Portal filters on
+
+`knowledge_base.is_public` (`BOOLEAN NOT NULL DEFAULT false`) marks a knowledge base the public
+Knowledge Portal (`apps/knowledge-portal`) may serve; every base is private until an operator sets
+it. The column is not created by this repo's migrations: it already exists in the shared staging and
+production databases, so a database built from this repo's `migrations/` alone needs it added by
+hand (`ALTER TABLE knowledge_base ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false`)
+before the knowledge base reads work. It is returned as `isPublic` on every knowledge base read. `GET /knowledge-bases?publicOnly=true`
+returns only active public bases (`true`/`false`/absent only, once; anything else is a 400), and
+`publicOnly: true` in the `POST /kb-articles/search` body restricts to published articles of those
+bases whatever `states` says. The CSM Portal never sends either and sees every base as before.
+
+The portal sends the list filter as a **query parameter, never a body field**: request bodies are
+decoded strictly here, so a body field an older build does not know fails the whole call with 400,
+which is exactly what happened when a portal build carrying `publicOnly` in the search body ran
+against an entity-service without it, and every active base, internal ones included, was listed.
+Keep a new portal-facing filter on the list route a query parameter for the same reason.
+
+## Case feedback silently 404'd instead of a documented 503
 
 Reported live: a case's Activity timeline always showed "Could not load Case
 Feedback" — on every case, every time. Unlike tasks (previous section) and
-every other ServiceNow-only entity in this codebase, `routes.go` only
-constructed `feedbackHandler` when `cfg.DataSource ==
-config.DataSourceServiceNow`, leaving it `nil` (and, with the surrounding
-`if feedbackHandler != nil` guard, both `POST /cases/feedback/search` and
-`/aggregate` entirely **unregistered**) on Postgres — a silent 404, even
-though `openapi.yaml` already documents a `503` `ErrorResponse` for both
-paths. No feedback table exists anywhere in `migrations/` either, so this is
-genuinely ServiceNow-only, same as tasks — the bug was purely in *how* that
-was expressed. Fixed by adding `unavailableFeedbackService`
-(`feedback_service.go`), an exact mirror of `unavailableTaskService`: every
-method returns the documented `*apierror.ServiceUnavailableError`. `routes.go`
-now always constructs `feedbackHandler` (Postgres gets the unavailable
-stand-in, same `if cfg.DataSource == ... else ...` shape as `activeTaskSvc`
-above) and always registers both routes unconditionally — a real, documented
-503 instead of an undocumented 404 callers can't distinguish from a
-genuinely missing resource.
+other entities with no store, `routes.go` left `feedbackHandler` `nil`, so both
+`POST /cases/feedback/search` and `/aggregate` were **unregistered**: a silent
+404, even though `openapi.yaml` documents a `503` `ErrorResponse` for both
+paths. Fixed by adding `unavailableFeedbackService` (`feedback_service.go`), a
+mirror of `unavailableTaskService`: every method returns the documented
+`*apierror.ServiceUnavailableError`. A documented 503 instead of an
+undocumented 404 callers can't tell from a missing resource.
 
 **Update:** the "no feedback table" premise above is stale. Migration `0102`
 added `work_item_feedback`, and `pgFeedbackService`
 (`pg_feedback_service.go`, over `feedback_repo.go`) now serves `POST
-/cases/feedback/search` and `/aggregate` for both the `postgres` and
-`postgres-servicenow-dual-write` data sources (dual write reads Postgres, never
-the backing system). `unavailableFeedbackService` is now only the fallback for
-a data source with no feedback store. The `reasons_*` aggregate buckets
+/cases/feedback/search` and `/aggregate`. `unavailableFeedbackService` is now only a
+fallback for an unrecognised data source. The `reasons_*` aggregate buckets
 (`reasons_very_dissatisfied`=rating 1 ... `reasons_very_satisfied`=5) count the
 ticked reasons in `work_item_feedback_reason` (migration `0128`), grouped by
 reason text over feedback of that rating (`bucketStart`=reason, `avgRating`=the
@@ -12891,10 +12307,9 @@ rating, most-ticked first); the older "no reason chips are stored" gap is closed
 `GET`/`POST /cases/{id}/feedback` (the emoji submission contract) now has a
 real Postgres implementation too — see the dedicated section below.
 
-## GET/POST /cases/{id}/feedback and GET /metadata's feedbackEmojies on Postgres
+## GET/POST /cases/{id}/feedback and GET /metadata's feedbackEmojies
 
-`GET`/`POST /cases/{id}/feedback` used to be a hardcoded 503 on this data
-source ("case feedback is only supported for the [synced data source]").
+`GET`/`POST /cases/{id}/feedback` used to be a hardcoded 503.
 Migration `0127`/`0128` (`work_item_feedback_metric`/
 `work_item_feedback_metric_option`/`work_item_feedback_reason`, mirrored
 from the same upstream sync that already populates `work_item_feedback`
@@ -12979,20 +12394,18 @@ regression guard — a service-layer test with a stub repository cannot
 exercise this at all, since RLS only exists in real Postgres.
 
 **Identity, not invention.** `AssessmentID` (`CaseEmojiFeedback`/
-`CaseFeedbackResult`'s own wire field) is left at its Go zero value on this
-data source — there is no assessment-instance concept anywhere in this
-schema to populate it from, unlike the synced path's own real id for it.
+`CaseFeedbackResult`'s own wire field) is left at its Go zero value:
+there is no assessment-instance concept anywhere in this schema to populate it from.
 `SubmittedByUserID` comes from `resolveActor`, the same
 `x-user-id-token`-derived lookup every other Postgres-native write in this
 file already uses.
 
-## closed_by_user_id was never written or read on the Postgres data source
+## closed_by_user_id was never written or read
 
 Reported live: an externally-closed case showed "Case closed by system"
 regardless of who actually closed it. `closed_by_user_id` is a real column
 on all five case-like extension tables (migrations `0023`/`0024`), and the
-field it backs (`CaseView.ClosedBy`) was already wired up on the synced
-read path — but `case_repo.go` never selected it in `GetCaseByID`, and
+field it backs (`CaseView.ClosedBy`) was already wired up on the read path — but `case_repo.go` never selected it in `GetCaseByID`, and
 `UpdateCase`'s own state-transition write never set it either. Confirmed
 directly against a real case: `work_item_activity` already had the correct
 closer's email recorded for its `state` field-change entry (the identity
@@ -13063,7 +12476,8 @@ rule's `product_unit` only on a known, equal unit. The cloud products have no
 unit recorded, so it is taken from their product line ("WSO2 Developer
 Platform" is CHOREO, Bijira and Devant are BIJIRA and DEVANT; Asgardeo stays
 unknown): the Component Log Request's CL + CHOREO/BIJIRA/DEVANT rules (0313 for CHOREO;
-BIJIRA and DEVANT added per environment) put it on CDP Choreo, Bijira and Devant, not Asgardeo.
+CL + BIJIRA and CL + DEVANT are rows inserted directly in each environment's database, not
+by a migration) put it on CDP Choreo, Bijira and Devant, not Asgardeo.
 
 **Fail-closed on an uncategorized deployed product, by deliberate product
 decision — the opposite of `SearchDeployedProducts`' own read-side
@@ -13075,34 +12489,14 @@ CSM Portal's own Create/Edit Deployed Product dialogs are what let staff set
 one (`apps/csm-portal/webapp`'s `CreateDeployedProductDialog.tsx`/
 `EditDeployedProductDialog.tsx`), closing the loop this check opens.
 
-**One call site, nil-safe, covers both the plain-Postgres and dual-write
-data sources.** `validateDeployedProductCategoryForType` is called from
+**One call site, nil-safe.** `validateDeployedProductCategoryForType` is called from
 `CreateCase` right after the existing `deploymentId`/`deployedProductId`
-UUID validation and before the `s.snMirror != nil` branch — so it runs
-identically whether `s.snMirror` is set (`DATA_SOURCE=postgres-servicenow-dual-write`,
-`createCaseSNFirst`) or nil (plain `DATA_SOURCE=postgres`), with no
-duplicated logic. It depends on two new, optional `caseService` fields
+UUID validation. It depends on two optional `caseService` fields
 (`referenceDataRepo`/`deployedProductRepo`), wired via
 `WithProductCategoryEnforcement(svc, referenceDataRepo, deployedProductRepo)`
-— a post-construction step, not a new constructor parameter, specifically so
-every existing `NewCaseService`/`NewCaseServiceWithSNWriteback` call site
-(every test, and `DataSourceServiceNow`'s own `pgCaseFallbackSvc` in
-`routes.go`) keeps compiling and behaving unchanged; the two constructors'
-own doc comments already established this precedent for exactly this
-reason. Both fields nil (the default) skips the check entirely, the same
-posture as every other optional `caseService` dependency
-(`publisher`/`snMirror`/...).
-
-**`DATA_SOURCE=servicenow` does not get this check, by explicit product
-decision** — `routes.go` only calls `WithProductCategoryEnforcement` for the
-`DataSourcePostgresServiceNowDualWrite` and default (plain-Postgres)
-branches. `snCaseService.CreateCase` never reaches `caseService`'s code at
-all (it validates and builds its own ServiceNow payload directly), and its
-`pgFallback` field — already used for three other Postgres-only reads — is
-not wired to either new repository. Staging/production both run dual-write,
-where this data is already available; a plain-ServiceNow deployment is left
-as a documented, known gap, same posture as every other Postgres-only
-feature in this file.
+(a post-construction step, so existing `NewCaseService` call sites keep
+compiling). Both fields nil (the default) skips the check entirely, like every
+other optional `caseService` dependency.
 
 `DeployedProductRepository.GetDeployedProductCategory(ctx, id)` is the one
 new repository method this needed — a single-row lookup
@@ -13110,19 +12504,19 @@ new repository method this needed — a single-row lookup
 lower-cased before returning), deliberately not reusing
 `SearchDeployedProducts`' list/filter machinery for a one-row check.
 
-## A deployed product's default category comes from its project's type (migrations 0291/0292)
+## A deployed product's default category comes from its project's type (migrations 0375/0376)
 
-`project_type.default_deployed_product_category` (0291, entity-service's own column like 0130's, seeded by type
+`project_type.default_deployed_product_category` (0375, entity-service's own column like 0130's, seeded by type
 name only where unset): Managed Cloud Subscription `MS`; Subscription, Professional Services, Evaluation Subscription,
 Internal `PS`; Cloud Support, Cloud Evaluation Support `CL`; every other type none. The create
-(`CreateDeployedProductFromServiceNow`) writes `COALESCE(<request category>, <the project type's default>)` in the same
+(`CreateDeployedProduct`) writes `COALESCE(<request category>, <the project type's default>)` in the same
 `INSERT` (`projectTypeDefaultCategorySQL`), so a category in the request always wins and a type with no default leaves it
-unset; a plain-PostgreSQL create should do the same. Read once, at create: a later change of the project's type or of the default does not touch existing products,
-and PATCH never applies it. 0292 backfilled every product with no category the same way, finding the project through the
+unset. Read once, at create: a later change of the project's type or of the default does not touch existing products,
+and PATCH never applies it. 0376 backfilled every product with no category the same way, finding the project through the
 deployment when `project_id` is NULL, as the RLS policy does. Tests: `deployed_product_default_category_integration_test.go`
 (`CASE_STATS_TEST_DSN`).
 
-## Skills (`/skills`, Postgres only)
+## Skills (`/skills`)
 
 `SkillService` (`internal/service/skill_service.go`, plus `skill_management_service.go`) serves the skill
 catalogue and its categories, each internal user's own skills profile and skill requests, the directory of
@@ -13178,10 +12572,10 @@ everybody's skills, and the catalogue admin, over migration 0079's tables (`skil
   narrow it, all in SQL. The older `POST /skills/users/search` (one row per person-skill) is kept, behind the
   same capability.
 
-## Product catalogue (products API, Postgres only)
+## Product catalogue (products API)
 
 The product and EOL data the wso2.com Support Matrix and Release Matrix publish (it used to come from the
-retired wso2-product-service; `integrations/legacy-product-api` serves that old read contract from here) is
+retired wso2-product-service; csm-integration-service's CSM Product API (`integrations/csm-integration-service/internal/productapi`) serves that old read contract from here) is
 part of the products API. `Product` and `ProductVersion` carry the catalogue fields, so
 `POST /products/search` and `POST /products/{id}/versions/search` return them (existing fields and behaviour
 unchanged: retired rows are still returned unless `excludeRetired`). The rest is `ProductCatalogService`
@@ -13191,10 +12585,15 @@ unchanged: retired rows are still returned unless `excludeRetired`). The rest is
 `GET /carbon-platform-history`, `GET /carbon-kernel-releases`. Tables: migrations 0270-0272
 (`product_version` public/EOL columns, `product_version_carbon`, `release_line`, `carbon_platform_history`,
 `carbon_kernel_release`). Registered only with a database
-pool and not in the ServiceNow data source (there the two searches read ServiceNow).
+pool.
 
-- **Who.** Reads: any internal caller (CSM staff tokens, allow-listed M2M clients). Writes: a token role in
-  `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` or `AUTH_ADMIN_ROLES`, matched exactly; the caller's email is the actor.
+- **Who.** Reads: any internal caller (CSM staff tokens, allow-listed M2M clients). Writes: only csm-portal-backend
+  (`id.ClientID == CSM_PORTAL_BACKEND_CLIENT_ID`) acting for a signed-in person (the email is the actor), the
+  pattern "Portal banners" uses. csm-portal-backend's `PermManageProductCatalog` (`AUTH_PRODUCT_CATALOG_MANAGER_ROLES`)
+  is the one catalogue-manager check; no second role list is kept here, so the two cannot disagree. Any other
+  client, an M2M service forwarding a staff token included, is refused, and an unset `CSM_PORTAL_BACKEND_CLIENT_ID`
+  refuses every write (the local compose stack leaves it unset, so catalogue writes are refused there, as banner
+  writes are). The admin-gated siblings (rota, skills, schedule, case alert settings) still check `AUTH_ADMIN_ROLES`.
 - **A write applies at once.** There are no drafts. A body carries only the keys being set (null clears).
   `prepareCatalogChange` validates it against a fixed field table (key → column, SQL cast, kind); the column
   names and casts come from that table, never the request. `ApplyChange` writes the rows in one transaction
@@ -13239,6 +12638,11 @@ product version past its EOL date in Primary Production. Internal callers only; 
 - **Rows** (`eol_product_usage_report_repo.go`): an active (`COALESCE(active, true)`) deployed product of an active
   `PRIMARY_PRODUCTION` deployment whose version's `support_eol_date` is before `asOf` (default today in Asia/Colombo),
   listed once per (project, product version) however many such deployments run it.
+- **Only customer accounts are listed:** `account.life_cycle = 'Customer'` exactly (Salesforce's account status; the
+  rule Customer Health uses). "Lost Customer", "Possibly Lost Customer", "Prospect", "Partner" and a NULL life cycle
+  (e.g. internal accounts) are left out even when their deployments are still marked active, which is common for lost
+  customers whose deployment records were never closed. `lost_date` and `deactivation_date` are not used: `lost_date`
+  is unset on some lost accounts and some customers have a `deactivation_date`.
 - **Customers who have left are not listed:** account `deleted_on` set, project `is_active = false` (NULL counts as
   active), or project `wso2_closure_state = 'CLOSED'`. Read-only, restricted and suspended projects are listed: they
   are still customers. `deployed_product.life_cycle_stage_status` is deliberately not used: every active product in
@@ -13248,19 +12652,15 @@ product version past its EOL date in Primary Production. Internal callers only; 
 - **Shape:** grouped by region (accounts with no region last; compared ignoring case, shown with the first spelling
   met), then account, then project; versions oldest EOL first. Text a row lacks (region, CS ABT, project key) is
   `null`, never `""`; a person's missing name or email is left out (`omitempty`). The timestamp is `generatedOn`.
-- **Only when deployed products are read from Postgres** (`cfg.UsageReadRoute() == UsageReadRoutePostgres`, the default):
-  under `DATA_SOURCE=servicenow` or `USAGE_READ_MODE=legacy` the route is not registered, so the monthly task fails and
-  alerts instead of mailing a report that silently misses customers.
 
 Tests: `eol_product_usage_report_service_test.go` (unit), `eol_product_usage_report_integration_test.go`
 (`ENTITY_TEST_DATABASE_URL`).
 
-## Alert mute rules (`/alert-mute-rules`, Postgres only)
+## Alert mute rules (`/alert-mute-rules`)
 
 An alert mute rule mutes SRE alerts matching every condition for one window (like a CloudWatch mute rule): alert-core still
 records a muted alert but raises no incident, page or chat post. `AlertMuteRuleService` (`internal/service/alert_mute_rule_service.go`)
-over `alert_mute_rule` (migration 0278, RLS internal-only in 100028; the repository goes through `Scoped`). On the
-ServiceNow data source `snAlertMuteRuleService` answers every route 400. Every route is `internalOnly`; the actor
+over `alert_mute_rule` (migration 0369, RLS internal-only in 100035; the repository goes through `Scoped`). Every route is `internalOnly`; the actor
 (`createdBy`/`updatedBy`/`endedBy`) is `actorOf` (the token's email).
 
 - **Routes.** `POST /alert-mute-rules/search`, `GET|PATCH|DELETE /alert-mute-rules/{id}`, `POST /alert-mute-rules`,
@@ -13279,7 +12679,7 @@ ServiceNow data source `snAlertMuteRuleService` answers every route 400. Every r
 - **Numbers** come from the `AMR` series of `number_series` (AMR0000001).
 
 Tests: `alert_mute_rule_service_test.go`, `domain/alert_mute_rule_test.go` (unit), `alert_mute_rule_repo_integration_test.go`
-(`ALERT_MUTE_RULE_TEST_DSN`, PostgreSQL 18; applies 0278 and 100028 twice in a private schema).
+(`ALERT_MUTE_RULE_TEST_DSN`, PostgreSQL 18; applies 0369 and 100035 twice in a private schema).
 
 ## Deprecated product usage report (`GET /reports/deprecated-product-usage`)
 
@@ -13295,6 +12695,11 @@ differs.
   deprecated version whose EOL date has passed is also in the EOL product usage report, on purpose: it is both
   deprecated and past its EOL date. `asOf` (default today in
   Asia/Colombo) is only the report date shown; the status is the current one.
+- **Only customer accounts are listed:** `account.life_cycle = 'Customer'` exactly (Salesforce's account status; the
+  rule Customer Health uses). "Lost Customer", "Possibly Lost Customer", "Prospect", "Partner" and a NULL life cycle
+  (e.g. internal accounts) are left out even when their deployments are still marked active, which is common for lost
+  customers whose deployment records were never closed. `lost_date` and `deactivation_date` are not used: `lost_date`
+  is unset on some lost accounts and some customers have a `deactivation_date`.
 - **Customers who have left are not listed:** account `deleted_on` set, project `is_active = false` (NULL counts as
   active), or project `wso2_closure_state = 'CLOSED'`. Read-only, restricted and suspended projects are listed.
   `deployed_product.life_cycle_stage_status` is deliberately not used.
@@ -13304,12 +12709,17 @@ differs.
   met), then account, then project; versions by EOL date (none last). Text a row lacks (region, CS ABT, project key,
   EOL date) is `null`, never `""`; a person's missing name or email is left out (`omitempty`). The timestamp is
   `generatedOn`.
-- **Only when deployed products are read from Postgres** (`cfg.UsageReadRoute() == UsageReadRoutePostgres`, the default):
-  under `DATA_SOURCE=servicenow` or `USAGE_READ_MODE=legacy` the route is not registered, so the monthly task fails and
-  alerts instead of mailing a report that silently misses customers.
 
 Tests: `deprecated_product_usage_report_service_test.go` (unit),
 `deprecated_product_usage_report_integration_test.go` (`ENTITY_TEST_DATABASE_URL`).
+
+**Change the two report queries together.** `listDeprecatedUsageSQL` is the EOL report's query
+(`eol_product_usage_report_repo.go`) with only the version predicate changed (`current_support_status = 'DEPRECATED'`
+instead of the EOL date). The rules for customers who have left (deleted account, inactive or closed project, NULL read
+as active), the Customer-only life-cycle rule, the Primary Production filter, the one-row-per-project-and-version
+rule and the grouping are the same in both.
+A change to any of them belongs in both repositories (and their integration tests) in the same change. The life-cycle
+value is one constant, `reportAccountLifeCycleCustomer`, passed to both queries as a bind parameter.
 
 ## Salesforce resync (`POST /salesforce/resync/preview`, `/apply`)
 
@@ -13345,7 +12755,7 @@ ingest is not built is reported `skipped` with a reason, by both endpoints.
 
 A user's saved dashboard (`custom_dashboard`, migration 0251; `/users/me/dashboards*`) can be shared view
 only with people (`custom_dashboard_share`), with teams (`custom_dashboard_team_share`) and, since
-migration 0275, with anyone internal who has its link. Postgres-only: no other data source holds any of it.
+migration 0275, with anyone internal who has its link. Postgres-only.
 Saved dashboards are live in production, so a change here must leave the stored rows as they are.
 
 **The link** (migration 0275, `custom_dashboard_link_repo.go`, `custom_dashboard_link_service.go`,
@@ -13446,7 +12856,7 @@ func (h *WidgetHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 - Pagination: call `normalizePagination()` — it caps `limit` at 100 and sets defaults
 - Use `validXxx` maps (e.g. `validCaseState`, `validCasePriority`) to validate enum fields; add a map entry whenever you add an enum constant
 - Service methods must not import the `handler` or `repository` packages
-- **Caller-supplied aliases for an enum field** (e.g. `caseTypeAliases` in `case_service.go`, resolving `"default_case"` to the canonical `"case"`) exist because a real, currently-in-production caller was built against a different value than this service's own canonical one — usually the raw upstream (ServiceNow) wire value, from before this service introduced its own domain-level enum. Normalize via the alias map as the FIRST thing that happens to the value, before it reaches any `validXxx` map, data-source-specific translation (e.g. `snCaseTypeMap`), or the Postgres repository/DB enum cast — every one of those must only ever see the canonical value, never the alias. Add a new alias here rather than either (a) teaching every downstream consumer about a second valid spelling, or (b) asking the caller to change, since the caller is an already-deployed frontend, not something this change can update in lockstep.
+- **Caller-supplied aliases for an enum field** (e.g. `caseTypeAliases` in `case_service.go`, resolving `"default_case"` to the canonical `"case"`) exist because a real, currently-in-production caller was built against a different value than this service's own canonical one — usually the raw ServiceNow wire value, from before this service introduced its own domain-level enum. Normalize via the alias map as the FIRST thing that happens to the value, before it reaches any `validXxx` map, or the Postgres repository/DB enum cast — every one of those must only ever see the canonical value, never the alias. Add a new alias here rather than either (a) teaching every downstream consumer about a second valid spelling, or (b) asking the caller to change, since the caller is an already-deployed frontend, not something this change can update in lockstep.
 
 ## Repository conventions
 
@@ -13455,7 +12865,7 @@ func (h *WidgetHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 - Wrap unexpected errors with `fmt.Errorf("operation name: %w", err)` for traceability
 - PostgreSQL enum casts are required for enum columns (e.g. `$1::case_state_enum`)
 - For queries that need both a COUNT and a SELECT, run them concurrently with `errgroup` (see `SearchCases` and `SearchCaseComments` in `case_repo.go`)
-- A search whose caller never shows a total sets `skipTotal` on its request (`domain.SearchCasesRequest`, `SearchIncidentsRequest`, `SearchChangeRequestsRequest`, `SearchProblemsRequest`, `SearchConversationsRequest`): the repository then skips the COUNT entirely and the response's `total` is `domain.TotalNotComputed` (-1), not a lower bound. Four paths ignore the flag and keep reporting a total: the ServiceNow data source, a case search with `groupBy` (bucket counts), `POST /announcements/registry/cases` (the number returned) and `POST /announcements/registry/rows` (the number of grouped rows), so a consumer treats -1 as "no total" and must not assume the reverse. Global search (the CSM portal's quick-nav palette) sends it; the COUNT costs as much as the page query and holds a second pool connection. The default is unchanged. Request bodies are decoded with `DisallowUnknownFields`, so a caller must not send `skipTotal` to a build that predates it (the portal webapp falls back to the plain search on a 400). `search_skip_total_integration_test.go` records the statements each repository sends to prove the COUNT is not run and the page is identical.
+- A search whose caller never shows a total sets `skipTotal` on its request (`domain.SearchCasesRequest`, `SearchIncidentsRequest`, `SearchChangeRequestsRequest`, `SearchProblemsRequest`, `SearchConversationsRequest`): the repository then skips the COUNT entirely and the response's `total` is `domain.TotalNotComputed` (-1), not a lower bound. Three paths ignore the flag and keep reporting a total: a case search with `groupBy` (bucket counts), `POST /announcements/registry/cases` (the number returned) and `POST /announcements/registry/rows` (the number of grouped rows), so a consumer treats -1 as "no total" and must not assume the reverse. Global search (the CSM portal's quick-nav palette) sends it; the COUNT costs as much as the page query and holds a second pool connection. The default is unchanged. Request bodies are decoded with `DisallowUnknownFields`, so a caller must not send `skipTotal` to a build that predates it (the portal webapp falls back to the plain search on a 400). `search_skip_total_integration_test.go` records the statements each repository sends to prove the COUNT is not run and the page is identical.
 
 ## Domain types
 
@@ -13468,7 +12878,7 @@ All shared types live in `internal/domain/entity.go`. Conventions:
 - **Date/time field naming:** all timestamp fields in response structs must use the `On` suffix: `createdOn`, `updatedOn`, `closedOn`. Never use `At` (`createdAt`, `updatedAt`, `closedAt`). Domain-specific date fields that carry a business meaning (e.g. `startDate`, `endDate`, `activationDate`) keep the `Date` suffix. This applies to both Go struct field names and JSON tags.
 - **Empty strings must never appear in responses where the value is absent.** Use pointer types (`*string`, `*EntityRef`, `*DeployedProductRef`, etc.) for any response field that may be absent, and leave them `nil` so they serialise as JSON `null`. Never assign an empty-string value to a non-pointer field as a stand-in for "not present". For optional sub-fields within a required struct (e.g. `UserRef.ID` when only the email is known), add `omitempty` to the JSON tag so they are omitted rather than serialised as `""`.
 - **Request enum field naming:** enum fields in request structs use plain field names with no suffix — both in the Go struct field name and the JSON tag (e.g. `State \`json:"state"\``, `Priority \`json:"priority"\``, `Type \`json:"type"\``; arrays: `States \`json:"states"\``, `Priorities \`json:"priorities"\``). UUID ID fields use the `ID` / `IDs` suffix: `ProjectID \`json:"projectId"\`` / `ProjectIDs \`json:"projectIds"\`` (no `Key`). Response structs follow the same plain naming. When mapping to ServiceNow SN payload structs internally, field names in those private structs may use `Key` suffix where required by the Choreo API contract (e.g. `riskKey`, `stateKey`).
-- **Enum fields in responses (search and detail):** always render enum-valued fields as plain nullable strings using `UPPER_SNAKE_CASE` domain enum values (e.g. `"priority": "HIGH"`, `"state": "IN_PROGRESS"`, `"category": "SECURITY"`). Never return raw SN labels (e.g. `"1 - High"`, `"In Progress"`) or `{id, label}` objects. Map the SN id (integer or string key) through the domain label map in the service layer. If the SN id is not present in the map, leave the field `nil` rather than falling back to the raw label.
+- **Enum fields in responses (search and detail):** always render enum-valued fields as plain nullable strings using `UPPER_SNAKE_CASE` domain enum values (e.g. `"priority": "HIGH"`, `"state": "IN_PROGRESS"`, `"category": "SECURITY"`). Never return raw labels (e.g. `"1 - High"`, `"In Progress"`) or `{id, label}` objects. If a stored value has no domain mapping, leave the field `nil` rather than falling back to the raw label.
 
 ## Error types (`internal/apierror`)
 
@@ -13505,7 +12915,7 @@ All shared types live in `internal/domain/entity.go`. Conventions:
 
 ## Database migrations
 
-Migrations live in `migrations/` as plain SQL files, numbered `NNNN_<description>.sql` (4-digit, single file, no separate `.up`/`.down`) — matching `operations/csm-sync-service`'s own convention exactly, since that service and this one migrate against the same shared Postgres database. This replaces the older `000NNN_<description>.up.sql`/`.down.sql` convention (6-digit, up/down pairs) this file used to document. Every old-convention migration was renumbered or consolidated into the new one, or removed (`000030`, replaced by `0203_knowledge_article_history`; `000020`–`000027`, replaced by `0251_knowledge_base_manager_tables`), and the last three, `000086`, `000087` and `000105`, were renamed to `0334`–`0336` (see the file order below).
+Migrations live in `migrations/` as plain SQL files, numbered `NNNN_<description>.sql` (4-digit, single file, no separate `.up`/`.down`) — matching `operations/csm-sync-service`'s own convention exactly, since that service and this one migrate against the same shared Postgres database. This replaces the older `000NNN_<description>.up.sql`/`.down.sql` convention (6-digit, up/down pairs) this file used to document. Every old-convention migration was renumbered or consolidated into the new one, or removed (`000030`, replaced by `0203_knowledge_article_history`; `000020`–`000027`, replaced by `0355_knowledge_base_manager_tables`), and the last three, `000086`, `000087` and `000105`, were renamed to `0334`–`0336` (see the file order below).
 
 - **Each file is a complete, forward-only migration** — there is no scripted rollback. A change that needs undoing is a new forward migration, not a `.down.sql`. `IF NOT EXISTS`/`IF EXISTS` guards (already this repo's convention) make every file safe to re-run.
 - **A migration file itself carries no tracking statement.** `make migrate` (Makefile) creates `csm_migration_applied_migration` (`filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()`) if absent, then for each `migrations/*.sql` file, in the two-phase order below: skips it if its name is already in that table, otherwise applies it (`psql -f`) and only then records it with a separate `INSERT INTO csm_migration_applied_migration (filename) VALUES (...)` — this exactly mirrors `operations/csm-sync-service`'s own `make migrate` loop, since both services must track migrations against the same shared database the same way. `scripts/generate_schema_bootstrap.sh` (a combined-file generator for a from-scratch DB, also ported from that service, supporting `--since`/`--from`/`--to` for a delta) is the one thing that *does* append the tracking insert per migration — necessary there because a single concatenated file has no per-statement loop to do it externally. It writes **two** files, not one — see "The RLS migration track" below — a schema file and an RLS file, with the schema file's own header saying to run it first.
@@ -13513,14 +12923,15 @@ Migrations live in `migrations/` as plain SQL files, numbered `NNNN_<description
   1. Every 4-digit `NNNN_*.sql` file (the convention above), ascending.
   2. Every 6-digit `1NNNNN_*.sql` file numbered `100000` or above — the dedicated RLS migration track, see below.
 
-  Both tools build their file list as two separate sorted globs concatenated in this order, and must stay in agreement with each other. The last legacy 6-digit `0NNNNN_*.up.sql` stragglers (`000086`/`000087` `cloud_status_events`, `000105` `outage_communications`) were renamed to `0334_create_cloud_status_events`, `0335_cloud_status_outage_outbox` and `0336_outage_communications` in their original relative order and their `.down.sql` files deleted; a database that recorded the old names needs `csm_migration_applied_migration.filename` rewritten to the new names *before* the renamed files are deployed, or `make migrate` runs them again. The old-style KB chain `000020`–`000027` was removed rather than renamed (see below), which leaves `0326`–`0333` unused. Nothing in `migrations/` uses the 6-digit `0NNNNN` form any more.
+  Both tools build their file list as two separate sorted globs concatenated in this order, and must stay in agreement with each other. The last legacy 6-digit `0NNNNN_*.up.sql` stragglers (`000020`–`000027` KB tables, `000086`/`000087` `cloud_status_events`, `000105` `outage_communications`) were renamed to `0326`–`0336` in their original relative order and their `.down.sql` files deleted; a database that recorded the old names needs `csm_migration_applied_migration.filename` rewritten to the new names *before* the renamed files are deployed, or `make migrate` runs them again. Nothing in `migrations/` uses the 6-digit `0NNNNN` form any more.
 
-  **Nothing may depend on something only a later-numbered file creates**: on a fresh database the dependency does not exist yet. Until the rename above, the stragglers ran in a third phase after everything else, and `0184_outage_communication_channel` (alters `outage_communication`, from `000105`, now `0336`) and `0213_cloud_status_event_delivery_lease` (alters `cloud_status_events`, from `000086`, now `0334`) depended on them: `0184` stopped every fresh `make migrate` and compose stack, and `0213` would have stopped them next. `0183_outage_communication_table` and `0212_cloud_status_events_table` now create both tables ahead of them (the stragglers' own definitions, every `CREATE` guarded, so a no-op where the table exists and `0334`/`0336` a no-op after them), numbered one below the file that needs them so the order holds under any collation. Phase 2 likewise runs against what phase 1 leaves, drops included: `100024` enables RLS on `change_request_environment` only where the table still exists, because `0192` drops it first. The old-style KB chain `000020`–`000027` could not run on a database built from these migrations at all (it referenced `products`, `users` and `cases`); it is removed, and `0251_knowledge_base_manager_tables` creates the only things it left that the code still uses and nothing else creates, `knowledge_base_manager_user` / `knowledge_base_manager_group` (see "The knowledge base manager tables have their own migration (0251)").
+  **Nothing may depend on something only a later-numbered file creates**: on a fresh database the dependency does not exist yet. Phase 2 likewise runs against what phase 1 leaves, drops included: `100024` enables RLS on `change_request_environment` only where the table still exists, because `0192_change_request_drop_environments` drops it first.
 
   History: a plain `migrations/*.sql` glob sorts every 6-digit file in the `000020`–`000105` range *before* `0001` (leading zeros: `"000020..."` < `"0001..."` as strings) — this is what `make migrate` and `scripts/generate_schema_bootstrap.sh` both actually did for a long time, and it is a real, not theoretical, failure mode: on a from-scratch database the dependencies these files need don't exist yet (e.g. `000087` triggers on `outage`, created by `0083`), and on a database that already has them applied by hand with no tracking row, the whole run stops dead on the first one with no way to reach anything after it — which is exactly how `000085_announcement_visibility_rls.up.sql` (now `100001_announcement_visibility_rls.sql`) was discovered blocking a real deploy. That is why those files ran in a separate last phase until they were renamed. `scripts/csm-compose/migrate-and-seed.sh`'s own `apply_pending_migrations` applies phase 1 only (it has no RLS track of its own).
 - **The RLS migration track (`migrations/1NNNNN_*.sql`, starting at `100001`)** is every migration that defines or supports an RLS policy: `CREATE POLICY` / `ALTER POLICY` / `ENABLE|FORCE ROW LEVEL SECURITY`, plus the `is_project_member()`-family helper functions that exist only to serve those policies. It is a **deliberately separate number space from the 4-digit schema sequence**, not a continuation of it — picking the next free 4-digit number for a new RLS migration is wrong; the next RLS migration takes the number after the highest `1NNNNN` file on the target branch, regardless of what the 4-digit sequence is up to. This exists because an RLS migration almost always needs its protected table to already exist, which the three-phase order above guarantees (phase 2 always runs after every phase-1 file) with no interleaving — but it is still the author's job to confirm a NEW RLS migration's own dependencies (the table it protects, any function it calls) are satisfied by "every current 4-digit file has already run," same as any migration depends on what came before it.
 
-  Moved into this track, in one pass (`scripts/renumber_rls_migrations.sh`, a one-shot script, not meant to run again): `100001`–`100023` — everything that used to be `000085`/`0141`–`0154`/`0175`–`0178`/`0190` (both of them)/`0191_comment_work_notes_internal_only.sql`/`0205`. Every cross-reference comment between these files (`"migration 0147"`, `"0141's own"`, `"see 0175"`, ...) was updated to the new number at the same time — grepped and rewritten by hand, not a blind find-and-replace, since a bare 4-digit number can coincidentally appear in unrelated prose. `100024_change_request_project_links_rls.sql` was added in a second, follow-up pass (by hand, not the script): `0191_change_request_project_links.sql` originally created `change_request_deployment`/`change_request_environment`/`change_request_deployed_product` *and* enabled/policed them in the same file — the one genuinely mixed schema+RLS migration in this codebase, and the one file the renumbering script's own comment explicitly left alone. Once it was clear every other RLS statement lived in this track, the RLS half (an `ENABLE`/`FORCE ROW LEVEL SECURITY` pair and three policies for each of the three tables) was cut from `0191` and moved to `100024`, leaving `0191` schema-only. This is safe precisely because `CREATE POLICY` has no dependency on another policy on the same table, or on `ENABLE`/`FORCE ROW LEVEL SECURITY` having already run against it — `100024` runs after `100023` (`change_request_deployment`'s own extra `UPDATE` policy, added separately), and that ordering has no effect on the end state. `100024` skips the `change_request_environment` part wherever `0192_change_request_drop_environments` has already dropped that table, and `make migrate` applies `0192` in phase 1, before this track. A database `make migrate` builds therefore has RLS enabled and forced on two tables, `change_request_deployment` and `change_request_deployed_product`, with six policies from `100024`, three on each; with `100023`'s `UPDATE` policy, `change_request_deployment` has four, seven in all. A database that still has `change_request_environment` (`0191` applied, `0192` not) ends the same way: `make migrate` applies `0192` first in the same run. That part acts only where `100024` runs while the table still exists (applied by hand ahead of `0192`), and `0192`'s `DROP TABLE` then removes the table together with its three policies. **Still left out, for a different reason:** the `000086`–`000105` legacy cluster above, which is not RLS at all; it now lives in the 4-digit track as `0334`–`0336`. (The old-style KB chain `000020`–`000027` referenced tables that never existed in this schema; it was removed rather than renumbered, with `0251` keeping the two tables it created that the code still uses and nothing else creates.)
+  Moved into this track, in one pass (`scripts/renumber_rls_migrations.sh`, a one-shot script, not meant to run again): `100001`–`100023` — everything that used to be `000085`/`0141`–`0154`/`0175`–`0178`/`0190` (both of them)/`0191_comment_work_notes_internal_only.sql`/`0205`. Every cross-reference comment between these files (`"migration 0147"`, `"0141's own"`, `"see 0175"`, ...) was updated to the new number at the same time — grepped and rewritten by hand, not a blind find-and-replace, since a bare 4-digit number can coincidentally appear in unrelated prose. `100024_change_request_project_links_rls.sql` was added in a second, follow-up pass (by hand, not the script): `0191_change_request_project_links.sql` originally created `change_request_deployment`/`change_request_environment`/`change_request_deployed_product` *and* enabled/policed them in the same file — the one genuinely mixed schema+RLS migration in this codebase, and the one file the renumbering script's own comment explicitly left alone. Once it was clear every other RLS statement lived in this track, the RLS half (an `ENABLE`/`FORCE ROW LEVEL SECURITY` pair and three policies for each of the three tables) was cut from `0191` and moved to `100024`, leaving `0191` schema-only. This is safe precisely because `CREATE POLICY` has no dependency on another policy on the same table, or on `ENABLE`/`FORCE ROW LEVEL SECURITY` having already run against it — `100024` runs after `100023` (`change_request_deployment`'s own extra `UPDATE` policy, added separately), and that ordering has no effect on the end state. `100024` skips the `change_request_environment` part wherever `0192_change_request_drop_environments` has already dropped that table, and `make migrate` applies `0192` in phase 1, before this track. A database `make migrate` builds therefore has RLS enabled and forced on two tables, `change_request_deployment` and `change_request_deployed_product`, with six policies from `100024`, three on each; with `100023`'s `UPDATE` policy, `change_request_deployment` has four, seven in all. A database that still has `change_request_environment` (`0191` applied, `0192` not) ends the same way: `make migrate` applies `0192` first in the same run. That part acts only where `100024` runs while the table still exists (applied by hand ahead of `0192`), and `0192`'s `DROP TABLE` then removes the table together with its three policies. **Still left out, for a different reason:** the `000020`–`000105` legacy cluster above, which is not RLS at all; it now lives in the 4-digit track as `0326`–`0336`.
+
 
   Every migration in this track is idempotent by construction: `DROP POLICY IF EXISTS` immediately before each `CREATE POLICY` (Postgres has no `CREATE POLICY IF NOT EXISTS` — this is the only way), `ALTER POLICY` (idempotent on its own, replaces the expression in place), or an introspection-driven `DO` block that only acts on whatever is actually still unfixed. This is what makes the rename itself safe: whether or not a given policy's effect was already live in production under the old filename (most were, applied by hand historically — see `scripts/record_manually_applied_rls_migrations.sql`'s own doc comment), re-applying it once more under the new, previously-untracked name is a harmless no-op, never a hard failure.
 
@@ -13538,8 +12949,23 @@ Key conventions enforced at the DB level:
 - Human-readable IDs (e.g. `CASE-001`, `WSO2-001`) are generated from dedicated sequences via column defaults
 - Enum types (e.g. `case_state_enum`, `case_priority_enum`) enforce valid values at the DB level; Go enum validation in the service layer is an additional guard
 - Triggers enforce relational constraints that foreign keys alone cannot express (e.g. deployment must belong to the same project as the case)
-- **Table names are always singular** (`case`, `user`, `comment`, `product_vulnerability`, `case_attachment`, ...), never plural (`cases`, `users`, `case_attachments`). A plural name (`case_attachments`) has been introduced by mistake before and had to be renamed later — check this before adding a new `CREATE TABLE`. **Existing plural tables keep their names** (`announcement_requests`, `announcement_request_deliveries`, `announcement_request_updates`, `cloud_status_events`, `event_publish_failures`, `outage_notifications`, `sn_writeback_failures`): the rule is for new tables. Migrations and Go code address these by their names, so a rename is a migration of its own, never a side effect, and a migration that declares one again must use the existing name. `0212_cloud_status_events_table.sql` therefore creates `cloud_status_events` under the plural name 000086 gave it, which 0213 and `cloud_status_repo.go` use.
+- **Table names are always singular** (`case`, `user`, `comment`, `product_vulnerability`, `case_attachment`, ...), never plural (`cases`, `users`, `case_attachments`). A plural name (`case_attachments`) has been introduced by mistake before and had to be renamed later — check this before adding a new `CREATE TABLE`. **Existing plural tables keep their names** (`announcement_requests`, `announcement_request_deliveries`, `announcement_request_updates`, `cloud_status_events`, `event_publish_failures`, `outage_notifications`, `sn_writeback_failures`): the rule is for new tables. Migrations and Go code address these by their names, so a rename is a migration of its own, never a side effect, and a migration that declares one again must use the existing name. `0351_cloud_status_events_table.sql` therefore creates `cloud_status_events` under the plural name 000086 gave it, which 0213 and `cloud_status_repo.go` use.
 - **Timestamp columns always use the `_on` suffix** (`created_on`, `updated_on`, `resolved_on`, `started_on`, `due_on`, ...), never `_at` (`created_at`, `updated_at`). This mirrors the JSON `On`-suffix convention under "Domain types" below — the DB column and the wire field should read the same way. Several migrations (`alert_incident_mapping`, `event_publish_failures`, the now-removed `sla_clocks`, `case_attachment`, `scheduled_task_run`, `sn_writeback_failures`, `announcement_requests`) used `_at` before being fixed — check this before adding a new `TIMESTAMPTZ` column.
+
+## PLG (`/plg/*`, Product-Led Growth)
+
+Spec: `docs/requirements/product-led-growth.md`. Routes are wired in `internal/server/plg_routes.go`.
+
+- **Access.** Every `/plg/*` route requires an internal caller: `registerPLGRoutesWith` guards each with `internalOnly` unless it is registered `serviceOnly`, so a new route is guarded by default (pinned by `TestEveryPlgRouteRequiresAnInternalCaller`). `POST /plg/registrations/ingest`, `POST /plg/ingest-failures`, `POST /plg/registrations/validation-queue` and `PUT /plg/pairings/{id}/registration-validation` are `serviceOnly` (a user token gets 403). `POST /plg/organizations/identities` is `internalOnly`, not `serviceOnly`: the portal backend forwards the user's id token on the reveal flow. A failed ingest registration returns a fixed message to the caller (validation errors stay readable); the detail is only in the server log, by company id.
+- **An organisation is id-only** (keyed on its company id, no name or email stored) when it registers through a Cloud signup (`initiatingProduct` present), under a `CLOUD_PLATFORM` product, or when the feed carries neither a name nor an email (`plg_ingest_repo.go`, `idOnly`). Migration 0280 maps `api-platform`/`integration-platform`/`identity-platform` to products still marked `identity_source = 'MOESIF'`, so the product's `identity_source` is not the signal: `registered_user IS NULL` / `organization_name IS NULL` is. The `organizationName` / `registeredEmail` filters match only named rows; the free-text `query` matches the company id. A later Moesif event with a name and email for the same company names that same row. `plg_organization_v.fields_inherited` is false for an id-only organisation (migration 0309).
+- **Product activation.** A registration sent with `existingOrganizationOnly` adds its product to an organisation already stored under that company id and never creates one (a console event is not the organisation's registration, so its entry product would be wrong); an unknown company is answered `skipped` (counted accepted, nothing stored), and a product that already has its pairing is answered `unchanged` with **no write at all** (not even `updated_at`), so an activation is done once. An activation that appears to precede the organisation's registration (clock skew, or the event arriving first) is moved forward: to 1 ms after the earliest existing pairing (the entry product's, which can be later than the organisation's own registration), so the console product is never the entry product; or, for an organisation registered with no platform (no pairing yet), exactly to the organisation's registration, where the activation is its first pairing and so becomes its entry product. Either way `created_on` never moves back. `skipped`/`FAILED` results carry no `organizationId` (and a Cloud organisation no `personEmail`) rather than an empty string. `activationTrialDays` limits it to the trial: an event later than the organisation's registration (`plg_organization.created_on`) plus that many days is answered `expired` and stores nothing (after the trial access is read-only, so a console visit is not an activation). The sync's activation step uses it.
+- **Validation queue reach.** A pairing is queued when it was registered, **or recorded**, after the cutoff (`op.registered_on >= $2 OR op.created_at >= $2`): a product activation is registered at its console visit, which can be days old when the row is first stored, and would otherwise never be validated. An effective classification that the same request clears (a value entry with no value field) is treated as none, so an exclusion cannot stand on the old stored one.
+- **Validation values.** `value_source` is `MANUAL` (an engineer) or `VALIDATION` (the job). Apply never overwrites a `MANUAL` value and skips it with reason `MANUAL`; it abandons the pairing only when the job sent `abandon` with its own `EXCLUDED` eligibility outcome, the run is open and the close task is not engineer-set. **Promotion** is the same shape for the other outcome: `promote` with its own `ELIGIBLE` outcome closes the run and moves the pairing from REGISTRATION to PLG_CS_ELIGIBLE with a history row (`leaveRegistration`, shared with the abandon), and it leaves the validation queue; it is withdrawn (`stale`, nothing written) when the classification the run will hold is INTERNAL or DISPOSABLE, never combined with `abandon`, and refused with 400 unless the values carry `ELIGIBLE`. The validation queue item and the identities read (`POST /plg/organizations/identities`) carry the organisation's signup **region** (`organizationRegionSQL`: the earliest registration that has one, lower-cased), which picks the Cloud endpoint for the owner's email.
+- **Registration run.** A pairing has one attached registration run; if it ever had more, every reader (validation queue and apply, analytics, the organisation page) takes the oldest, via `registrationRunOrder`, the run the job writes to.
+- **Counting.** Each organisation is counted once, under its entry (earliest) registration (`entryRegistrationOnly`). The Overview registration trend is a daily, zero-filled "Choreo Cloud Registrations" total (first series) plus one line per region: the 5 busiest in the period, lower-cased, the rest as `OTHER (region)`. Only registrations with a region are counted, so the total is the sum of the region lines.
+- **Region.** A signup's region (Moesif `metadata.region`) is `plg_registration_metadata.region`, handled exactly like `preferred_language` (same cleaning and length cap, kept once known); the dashboard's `registrationsByRegion` counts entry registrations by it (a registration with no region is left out; busiest 10 and `OTHER`; a region literally named "other" is listed as `OTHER (region)`, so it never shares a label with the remainder).
+- **Search `query`** (organisation and registration lists) matches the Cloud organisation id (`moesif_company_id`) only, case-insensitive substring; name and email are the separate `organizationName` / `registeredEmail` filters. The registrations list reads it from `plg_organization` in a subquery, as the view has no company id.
+- **Health** defaults to `NONE` (migrations 0281/0282) until an engineer marks it.
 
 ## OpenAPI spec
 
@@ -13565,34 +12991,8 @@ Tuned via `config.Config`, applied by `internal/db.NewPool`. Each is env-configu
 
 ## Pagination response conventions
 
-All search responses — regardless of data source — must use `total` (not `totalRecords`) as the JSON field name for the count of matched records. This applies to every `SearchXxxResponse` struct in `internal/domain/entity.go`.
+All search responses must use `total` (not `totalRecords`) as the JSON field name for the count of matched records. This applies to every `SearchXxxResponse` struct in `internal/domain/entity.go`.
 
-ServiceNow integration responses from Choreo use `totalRecords` internally (in the private `snXxxResponse` structs inside the `sn_*` service files). Always map that value to the `Total` field of the domain response before returning:
-
-```go
-return domain.SearchFooResponse{
-    Foos:   views,
-    Total:  snResp.TotalRecords, // map SN field → domain field
-    Limit:  req.Pagination.Limit,
-    Offset: req.Pagination.Offset,
-}, nil
-```
-
-## ServiceNow data source (`sn_*` services)
-
-ServiceNow uses 32-character hex sysids (e.g. `abc123...`) while the rest of the platform uses standard UUIDs (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`). Conversion helpers live in `internal/service/sn_id.go`.
-
-**Rules — apply without exception:**
-
-- **Outbound (request to SN):** convert every UUID to a sysid with `uuidToSysid()` / `uuidsToSysids()` before including it in the SN payload.
-- **Inbound (response from SN):** convert every ID field back to a UUID with `sysidToUUID()` before populating the domain response struct. This includes every ID in every response type — cases, comments, projects, deployments, deployed products, etc.
-
-Missing a `sysidToUUID()` call on a response ID means callers receive a bare sysid they cannot use to call back into the entity service.
-
-**SN payload field types must match what the Choreo Ballerina integration service expects.** The public domain API and the `sn_*` payload structs are separate layers with different representations:
-
-- **String enum → integer key:** ServiceNow choice-list fields use integer keys (`typeKey`, `stateKey`, etc.) in the Choreo API even when the domain exposes string enums (e.g. `"primary_production"`). Add a `xxxToKey map[domain.XxxType]int` in the SN service file (see `deploymentTypeToKey` in `sn_deployment_service.go`) and look up the integer before populating the SN payload. Never pass a string directly into a field the Choreo API defines as an integer — it will fail at runtime with a Ballerina data-binding error.
-- **Before adding a new writable SN endpoint**, read the existing `sn_*` payload structs for that entity (or a similar one) to confirm which fields Choreo expects as integers vs strings. Cross-reference the Choreo API contract to identify which choice-list fields require integer keys.
 
 ## Security
 
@@ -13617,12 +13017,10 @@ Missing a `sysidToUUID()` call on a response ID means callers receive a bare sys
 
 PR #2289 made `UpdateCase` write the right extension table for each case-like
 type, and rejected `severity`/`workState`/`resolutionCode` for every type but
-`case`. ServiceNow disagrees for two of the three: every case-like record lives
-in `sn_customerservice_case`, and on wso2sndev in-progress service requests,
-engagements and security report analyses carry `u_work_state` (1 = Ongoing,
-2 = Paused), and closed ones carry `resolution_code`. Announcements carry
-neither. Severity (`priority` 9–14) is effectively case-only; service requests
-use `priority` 1–4, a different scale, which this does not model.
+`case`. In practice in-progress service requests, engagements and security
+report analyses carry a work state (Ongoing / Paused), and closed ones carry a
+resolution code. Announcements carry neither. Severity is effectively case-only;
+service requests use a different priority scale, which this does not model.
 
 With `workState` rejected, the portal's Start progress left a service request
 in Work in Progress with an empty work state, shown as "Paused", and public
@@ -13643,8 +13041,6 @@ replies stayed locked, since both the BFF and the webapp require `ongoing`.
   own conflict lookup, which searches every case-like type.
 - **Reads** (`GetCaseByID`, `SearchCases`, the `workState` filter and
   aggregate) use `caseLikeWorkStateColumn`/`caseLikeResolutionCodeColumn`.
-- **Dual write** needed no change: the ServiceNow mirror for state, work state
-  and resolution fields already PATCHes the shared case record, whatever its type.
 
 ## Incident report flows (migration 0181)
 
@@ -13655,9 +13051,7 @@ Ports two ServiceNow flows, both "Incident Updated where State changes to X", on
 | Create Incident Report Task | state → `IN_PROGRESS` | inserts `work_item` (type `INCIDENT_TASK`, number from `next_portal_work_item_number()`) + `incident_task`: subject `[Incident Report] Create the incident report for <number>`, service / assignment group / assignee copied from the incident, priority `CRITICAL`, type `INCIDENT_REPORT`, state `OPEN` |
 | Incident Report Generator | state → `RESOLVED` | overwrites `incident.incident_report` with SN's HTML template: number, priority label, created time (UTC) filled; Timeline … Next Steps left as `-` |
 
-**Postgres only, by design.** In dual-write mode ServiceNow's own flows keep writing ServiceNow;
-this writes the side the portal reads. It never calls ServiceNow (the drainer has no user token,
-and SN has no incident-task create endpoint).
+It writes Postgres only (the drainer has no user token and calls nothing external).
 
 **Mechanism.** 0181 attaches 0051's `trg_event_outbox` to `incident` (AFTER UPDATE only — like
 SN, an incident *inserted* already In Progress creates no task). `IncidentReportDrainer`
@@ -13674,9 +13068,8 @@ The generator's own write is an incident UPDATE too, so it lands in the outbox �
 `incident_report` in its diff, which the drainer acknowledges as a no-op. Do not "fix" that by
 filtering in the trigger.
 
-**No on/off switch, like the ServiceNow flows.** The drainer starts whenever there is a database
-pool (`INCIDENT_REPORT_POLL_INTERVAL`, default 5s, is the only setting) — even with
-`DATA_SOURCE=servicenow`, because a drainer that is off lets the trigger's rows pile up and replays
+**No on/off switch.** The drainer starts whenever there is a database
+pool (`INCIDENT_REPORT_POLL_INTERVAL`, default 5s, is the only setting), because a drainer that is off lets the trigger's rows pile up and replays
 them as stale tasks when it comes on. Always running means there is never such a backlog, so there
 is no start cutoff and no age limit: a change is applied however late, and an outage only delays.
 
@@ -13697,24 +13090,8 @@ keep that service limit, but the workaround problem is created for an incident o
 | `NOT_ACTIONABLE_ALERT` | `[Alert Task][Not Actionable Alert] <number> is not an actionable alert`, `HIGH`, WSO2 SRE Team |
 | `SOLVED_WORK_AROUND` and no `problem_id` | problem `Fix the root cause of <number>` with the incident's service, impact, urgency and priority (0188 adds `problem.service_id/impact/urgency`), `incident_id` = the incident, group Choreo Special Ops (Choreo), Asgardeo Operations Team (Asgardeo), otherwise the incident's own assignment group (none if it has none); then `incident.problem_id` = it |
 
-**Dual-write (`postgres-servicenow-dual-write`): the workaround problem is written to both
-stores, by the resolve request, not this flow.** A problem that exists only in Postgres gets a
-CS-PORTAL number and cannot be moved through its states (every problem transition is
-ServiceNow-first, by id: the PATCH 404s). The flow has no user, and the CSM API needs the caller's
-`x-user-id-token`, so `UpdateIncident` creates it (`workaround_problem.go`): when the request moves
-the incident to Resolved as Solved (Workaround) and it has no problem, `createProblemSNFirst`
-(subject + primary incident → ServiceNow's id, PRB number and priority, stored as-is), then
-`ProblemRepository.LinkWorkaroundProblem` sets the group and `incident.problem_id` in Postgres; the
-stored group is mirrored to the problem and `problemId` rides the incident's own mirror (ServiceNow's
-`createProblem` sets `u_incident` but never `incident.problem_id`). **Both stores hold the same
-values**: the CSM API takes no service, impact or urgency (discovery script 72; `ProblemUtils`
-reads only subject/description/category/subcategory/priority/originCaseId/primaryIncidentId, and the
-Priority Problem Lookup overwrites priority), so neither store gets the incident's -- that needs a
-`ProblemUtils` change first. A failure is logged and never undoes the resolve.
-`NewDualWriteIncidentReportService` (main.go) runs this flow without the problem block. Sending
-`problemId` with the Resolved state in one ServiceNow update also keeps ServiceNow's own active
-copy of this flow from creating a second problem (its block 8 needs an empty `problem_id`). Reads
-stay on Postgres.
+The workaround problem is created by this flow (`incident_report_service.go`) in the same
+transaction, with the incident's service, impact, urgency and priority.
 
 The services and groups are SN sys_ids as Postgres UUIDs, constants in
 `incident_report_service.go`. A group missing from the database leaves the record unassigned
@@ -13775,12 +13152,11 @@ Tests: `incident_child_cascade_integration_test.go` (`INCIDENT_TASK_GATE_TEST_DS
 
 `SearchCasesRequest.ExcludeFields` (`entity.go`) lets a list leave a heavy field out of every row. Only
 `"description"` is supported (rich text, megabytes on some cases; a 20-row page was ~1.25 MB, almost all
-of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, which both the Postgres
-and the ServiceNow-backed `SearchCases` call. Default (field absent) is byte-for-byte unchanged:
+of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, from `validateSearchExcludeFields`. Default (field absent) is byte-for-byte unchanged:
 `SearchCaseView.Description` keeps its no-`omitempty` tag, so an excluded description serialises as
 `null`, the same as a case with none. On Postgres `caseRepo.SearchCases` swaps `wi.description` for
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
-clause is untouched. The ServiceNow service cannot ask upstream to omit it, so it drops the value in Go.
+clause is untouched.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
 
 ## Product discussions (internal GitHub issues raised from a case)
@@ -14209,3 +13585,75 @@ work item), `work_item_link` (kind `AFFECTS`: product discussion → case; one a
   actor, for callers with no user token). The lock is taken with `pg_try_advisory_xact_lock` in a short transaction, retried with a jittered backoff (50 ms doubling to 1 s) until the caller's deadline, so waiting holds no connection. Known limits: the lock holder's transaction holds a pooled connection while the tag
   and note calls take another (two per holder); a person removing and re-adding `s_dip` in the instant between the rule's read and its
   delete can lose the re-add until the next run.
+
+## Component Log Request log collection (`POST` / `DELETE /cases/{id}/log-collection`)
+
+The CSM portal backend calls `POST` right after a Component Log Request (a service request
+from that catalog item) is created, and `DELETE` when one it started is closed.
+`LogCollectionService` (`internal/service/log_collection_service.go`) sends a GitHub
+repository dispatch to `LOG_COLLECTION_REPO`: `request_logs` with the form answers, or
+`purge_case` with the case id. The workflows there collect the logs, post the result on the
+case as a work note, and delete the logs a grace period after the close.
+
+The caller chooses nothing but the case and the answers:
+
+- **Repository and event type** come from config and the route. The router has no fallback
+  token: only a `GITHUB_REPO_TOKENS` entry for `LOG_COLLECTION_REPO` (or its owner) may send
+  them, and `Config.Validate` refuses to start without one.
+- **Requester** (`requested_by`, shown on the SRE team's Chat alert) is the signed-in user
+  from the token, never the body. The body refuses unknown fields.
+- **Caller**: internal, the CSM portal backend's client id, and a signed-in person, as
+  `PortalBannerService` checks. The catalog item is not stored on a service request, so the
+  backend's check at creation is the only one; other callers would bypass it.
+- **Case**: `POST` needs an open service request created in the last 10 minutes (the backend
+  retries for up to 2); `DELETE` needs the `component-log-request` tag the backend adds once
+  collection starts. Otherwise 409. A tag lookup that fails reads as no tag (see
+  `CaseView.Tags`), so that close's logs go at the end of the pipeline's retention instead.
+
+A failed dispatch is a 503, which the backend retries. Tests:
+`log_collection_service_test.go`, `log_collection_handler_test.go`, and
+`TestConfig_Validate_LogCollectionRepo`.
+
+## POST /users/search matches a pasted user id, and `searchQueryEmails`
+
+When `searchQuery` is UUID-shaped, `userRepo.SearchUsers` ORs `u.id = $n::uuid` into the
+username/email `ILIKE` group (the text is only bound as a uuid when `validate.IsUUID`
+says it is one, so a plain query can never fail the cast). `searchQueryEmails` adds
+`lower(u.email) = ANY(...)` to the same OR group, only inside a non-empty `searchQuery`.
+It exists because the Asgardeo ID is not stored here: the CSM backend resolves it through
+SCIM and sends the user's email. Test: `user_search_id_integration_test.go`
+(`CASE_STATS_TEST_DSN`).
+
+## Activating / deactivating a user (`PATCH /users/{id}`'s `active` field)
+
+`req.Active` (`*bool`) sets `"user".is_active` through `UserRepository.SetUserActive`
+(`updated_on`/`updated_by` stamped with the signed-in admin's email). There is no role change: the
+access service already treats an explicit `is_active = FALSE` as "no scope" on the paths that resolve
+the caller from their user row (`scopeForUser` -> `userTypes` skips inactive rows; `UsersByEmail` is
+read per request, so no cache delay): the Customer Portal backend and direct user-token callers, once
+no other active row shares the email (`user.email` is not unique and `SetUserActive` flips one row, so
+another active row for the same address still grants access). **It
+does not cover the CSM Portal's own staff**: `ResolveScope`'s CSM-backend branch returns
+`Unrestricted` for a staff-domain email without reading `is_active`, so deactivating a staff member
+does not remove their CSM Portal data access. Closing that would be a change to `ResolveScope`
+(refusing only when the email has rows and all are inactive, since a staff member is provisioned on
+first sign-in and an older inactive row can sit beside an active one). The user search's `active`
+filter reads the column.
+
+- **Same gate as `makeInternal`**: `requireCSMPortalBackendCaller(ctx, action)` now takes the action
+  phrase for its refusal messages, and runs when either `makeInternal` or `active` is present, so a
+  plain timeZone/phone PATCH keeps the broader `RequireInternalCaller` gate. The admin decision is
+  the backend's `PermAdmin` check.
+- **No self-deactivation**: `active: false` looks the target up first (`GetUserDetail`) and refuses
+  (400) when its email equals the signed-in actor's, before anything is written, including a
+  combined timeZone/phone write in the same request. An admin who deactivated themselves could not
+  undo it from the portal. `active: true` needs no lookup, and a repeat of the current value
+  succeeds.
+- No `@wso2.com` restriction (customer contacts can be deactivated); no role or Asgardeo change, so
+  the person can still sign in, they are just refused data.
+- `cachedUserService.UpdateUser` invalidates the target's cached profile on an error as well as on
+  success: the request can make up to three separate writes (profile, role sync, `active`), so a
+  failure in a later one leaves an earlier one committed.
+- `PatchUserMeUpdated.Active` carries the resulting value, set only when the request had `active`.
+  Tests: `user_service_set_active_test.go`, `user_set_active_integration_test.go`
+  (`CASE_STATS_TEST_DSN`).

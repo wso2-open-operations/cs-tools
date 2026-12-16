@@ -52,12 +52,14 @@ const (
 	HolidayMemberAway = "AWAY"
 )
 
-// Holiday availability reminder stages, in the order they fall due.
+// Holiday availability reminder stages. Only the notice is sent (from 14 days
+// before the holiday, once); the other three are no longer due but stay valid
+// to record, as rows written before the change carry them.
 const (
-	HolidayReminderNotice  = "notice"   // 14 days before, always
-	HolidayReminderWeek    = "week"     // 7 days before, while not fully marked
-	HolidayReminderTwoDays = "two_days" // 2 working days before, ditto
-	HolidayReminderOneDay  = "one_day"  // 1 working day before, ditto
+	HolidayReminderNotice  = "notice"
+	HolidayReminderWeek    = "week"
+	HolidayReminderTwoDays = "two_days"
+	HolidayReminderOneDay  = "one_day"
 )
 
 // HolidayTagPlacement is one tag the daily run wants to place.
@@ -75,7 +77,8 @@ type HolidayTagPlacementResult struct {
 	// Skipped: the person already had a tag that day (leave wins), or a
 	// tag was placed for them before.
 	Skipped int `json:"skipped"`
-	// Removed: tags of holidays the calendar no longer has, still untouched.
+	// Removed: untouched tags of holidays the calendar no longer has, or of a
+	// country that is no longer the person's (or of somebody no longer in CRE).
 	Removed int `json:"removed"`
 }
 

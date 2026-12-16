@@ -42,11 +42,9 @@ func buildConditions(f *domain.OrganizationSearchFilters, b *argBuilder) []strin
 
 	if q := strings.TrimSpace(f.Query); q != "" {
 		p := b.add("%" + strings.ToLower(q) + "%")
-		// The Cloud organisation and user ids too: a Cloud organisation has no
-		// stored name to search by.
-		conds = append(conds, `(LOWER(v.organization_name) LIKE `+p+
-			` OR LOWER(v.registered_email) LIKE `+p+
-			` OR LOWER(v.moesif_company_id) LIKE `+p+
+		// The free-text search matches the Cloud organisation id and owner user
+		// id only; name and email have their own filters.
+		conds = append(conds, `(LOWER(v.moesif_company_id) LIKE `+p+
 			` OR EXISTS (SELECT 1 FROM plg_organization o WHERE o.id = v.organization_id
 			             AND o.owner_user_id::TEXT LIKE `+p+`))`)
 	}
@@ -414,10 +412,10 @@ func (r *organizationRepository) Get(ctx context.Context, id string) (*domain.Or
 		        JOIN   plg_playbook_run run ON run.org_platform_id = op.id
 		        JOIN   plg_playbook pb      ON pb.id = run.playbook_id
 		        JOIN   plg_playbook_run_task t ON t.playbook_run_id = run.id
-		        WHERE  op.organization_id = v.organization_id
-		          AND  pb.lifecycle_stage = 'REGISTRATION'
+		        WHERE  op.organization_id = v.organization_id AND run.detached_on IS NULL
+		          AND  pb.lifecycle_stage = 'REGISTRATION' AND pb.playbook_type = 'PROGRESSIVE'
 		          AND  t.code = 'REGISTERED_EMAIL_CLASSIFICATION' AND t.value_text IS NOT NULL
-		        ORDER  BY t.updated_at DESC
+		        ` + registrationRunOrder + `, op.registered_on, op.id
 		        LIMIT  1),
 		       v.fields_inherited
 		FROM   plg_organization_v v
@@ -457,7 +455,7 @@ func (r *organizationRepository) loadRegistrationMetadata(ctx context.Context, o
 	const q = `
 		SELECT m.utm_source, m.utm_medium, m.utm_campaign,
 		       m.initial_utm_source, m.initial_utm_medium, m.initial_utm_campaign,
-		       m.referring_domain, m.initial_referring_domain, m.sign_in_method, m.preferred_language
+		       m.referring_domain, m.initial_referring_domain, m.sign_in_method, m.preferred_language, m.region
 		FROM  (SELECT e.id FROM plg_org_platform e
 		       WHERE  e.organization_id::TEXT = $1
 		       ORDER  BY e.registered_on, e.id
@@ -466,7 +464,7 @@ func (r *organizationRepository) loadRegistrationMetadata(ctx context.Context, o
 	var m domain.OrganizationRegistrationMetadata
 	err := r.db.QueryRow(ctx, q, orgID).Scan(&m.UTMSource, &m.UTMMedium, &m.UTMCampaign,
 		&m.InitialUTMSource, &m.InitialUTMMedium, &m.InitialUTMCampaign,
-		&m.ReferringDomain, &m.InitialReferringDomain, &m.SignInMethod, &m.PreferredLanguage)
+		&m.ReferringDomain, &m.InitialReferringDomain, &m.SignInMethod, &m.PreferredLanguage, &m.Region)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -549,11 +547,20 @@ func (r *organizationRepository) Patch(ctx context.Context, req domain.PatchOrga
 	return nil
 }
 
+// organizationRegionSQL is an organisation's signup region, lower-cased: that of its
+// earliest registration that has one. It needs plg_organization aliased as o.
+const organizationRegionSQL = `(SELECT LOWER(TRIM(m.region))
+		        FROM   plg_org_platform e
+		        JOIN   plg_registration_metadata m ON m.org_platform_id = e.id
+		        WHERE  e.organization_id = o.id AND m.region IS NOT NULL
+		        ORDER  BY e.registered_on, e.id
+		        LIMIT  1)`
+
 // Identities returns what is stored to identify each existing organisation in ids.
 func (r *organizationRepository) Identities(ctx context.Context, ids []string) ([]domain.OrganizationIdentity, error) {
 	const q = `
 		SELECT v.organization_id::TEXT, v.moesif_company_id, v.organization_name, v.registered_email,
-		       o.owner_user_id::TEXT
+		       o.owner_user_id::TEXT, ` + organizationRegionSQL + `
 		FROM   plg_organization_v v
 		JOIN   plg_organization o ON o.id = v.organization_id
 		WHERE  v.organization_id::TEXT = ANY($1::TEXT[])`
@@ -568,7 +575,7 @@ func (r *organizationRepository) Identities(ctx context.Context, ids []string) (
 	for rows.Next() {
 		var it domain.OrganizationIdentity
 		if err := rows.Scan(&it.OrganizationID, &it.MoesifCompanyID, &it.OrganizationName, &it.RegisteredEmail,
-			&it.OwnerUserID); err != nil {
+			&it.OwnerUserID, &it.Region); err != nil {
 			return nil, fmt.Errorf("scan organization identity: %w", err)
 		}
 		out = append(out, it)

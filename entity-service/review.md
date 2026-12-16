@@ -27,7 +27,9 @@ failure class turns up during review that isn't on this list, add it here in the
       PR — don't leave the next reader to rediscover it. Keep the addition short.
 - [ ] `gosec -fmt=text ./...` and `govulncheck ./...` both clean before opening the PR (`GOTOOLCHAIN=auto`
       for gosec; bump `go.mod`'s `go` directive to the latest `1.26.x` patch if the only finding is
-      a stdlib CVE tied to the toolchain version).
+      a stdlib CVE tied to the toolchain version). A finding that is a false positive is silenced with
+      `// #nosec Gxxx -- reason` on the flagged line: gosec ignores `//nolint:gosec` (golangci-lint's
+      syntax), which left two config-file reads flagged while looking suppressed.
 - [ ] Commits/PR carry this session's attribution lines, not an older convention from memory.
 - [ ] `git fetch upstream main` + `git merge-tree --write-tree HEAD upstream/main` checked clean
       before pushing — `upstream/main` moves fast; don't trust a merge that was clean an hour ago
@@ -49,6 +51,22 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A change to which days a Team Schedule window is worked (the special rotation) reaches every place that asks: `applyRangeTx`, the
       import's overlap check (`worksOn`) and leave cut (`cutLeaveUnderAssignment`), move rows (`team_schedule_shift_works_on`), readiness
       and the portal's grid; the import once cut leave from special days that `applyRangeTx` then skipped, so the leave was lost.
+- [ ] An integration test that registers fixture cleanup with `t.Cleanup` closes its pool with
+      `t.Cleanup(pool.Close)` too, never `defer pool.Close()` — a deferred close runs before the
+      cleanups, so every `t.Cleanup` DELETE then hits a closed pool (caught in review on the
+      incident project-reference test).
+
+- [ ] A service method that makes several separate writes (profile, role sync, flag) clears its cache on the error path too, not only on success: a failure in a later write left an earlier one committed and the cached profile stale (caught in review on the user activation change).
+- [ ] A doc or UI line saying a flag "refuses access" names the access paths that actually read it: `ResolveScope` trusts a CSM Portal staff caller without reading `user.is_active`, so deactivating staff did not remove their CSM Portal data access (caught in review on the user activation change).
+- [ ] A change to which days a Team Schedule window is worked (the special rotation) reaches every place that asks: `applyRangeTx`, the
+      import's overlap check (`worksOn`) and leave cut (`cutLeaveUnderAssignment`), move rows (`team_schedule_shift_works_on`), readiness
+      and every portal grid that edits a day (the roster and This Week); the import once cut leave from special days that `applyRangeTx`
+      then skipped, so the leave was lost, and This Week kept offering weekday zones on a special day after the roster was fixed.
+- [ ] A write option added for the special rotation (`emptyOtherDays`) acts only on special days: it first emptied
+      every day a window is not worked, plain weekends included, so a CRE or SRE Clear over Mon-Sun deleted weekend
+      on-call turns on every rota with no span set.
+- [ ] A write checked against a stored value read before its transaction (the special rotation span) carries what it read and is
+      refused under the lock if the stored value changed; a concurrent switch could restore a span the check no longer allowed.
 
 ## API design and naming
 
@@ -72,6 +90,17 @@ failure class turns up during review that isn't on this list, add it here in the
       equivalent default) rather than silently becoming `""` for "unset" and a real empty string
       both — don't collapse "absent" and "empty" unless the field already doesn't need to tell
       them apart.
+- [ ] A column added to a shared column-list constant (`knowledgeBaseColumns` and the like) has a
+      matching destination added to **every** `Scan` that reads that list, the `RETURNING` scans
+      of the INSERT/UPDATE paths included, not only the list query — pgx rejects a count mismatch,
+      so the write commits and the call still returns an error (and a retried create inserts a
+      second row). Caught in review on the knowledge base public-flag change.
+
+## Filters and groupings
+
+- [ ] A server-side grouping defined by a filter (yes / no within a window) takes that filter out of the
+      WHERE clause and uses it only for the buckets: applying it to both left one bucket and hid the
+      "no" group (licence download and usage groupings, caught running the repository against real data).
 
 ## Joins
 
@@ -106,6 +135,7 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A SQL function that deletes data on a schedule (`audit_delete_expired_partitions`) refuses an argument that would
       delete everything (a retention of 0 or less put the cutoff in the future), and a test pins its boundary
       (a partition ending exactly at the cutoff goes, the next one stays).
+- [ ] A migration with several statements that must agree (a column, then data updates that depend on it) is wrapped in `BEGIN;`/`COMMIT;`: `make migrate` applies a file with plain `psql -f`, so a failure midway otherwise leaves part of it applied (0343, caught in review).
 - [ ] Renaming an already-applied migration file is never done — the filename is the identity; a
       rename makes it look new and re-run from scratch.
 
@@ -122,6 +152,12 @@ failure class turns up during review that isn't on this list, add it here in the
       as "CSM portal caller") — staff using a portal had no email on their scope, so the audit log named
       the database role. A CSM portal scope already carries the person in `ViewerEmail` and leaves
       `AuditActor` empty: the audit trigger falls back to `ViewerEmail`.
+- [ ] A lookup of a team's leads, members or Rota Manager grants reads `sme_git_issue_member` /
+      `sme_git_issue_lead` (active internal users only) as well as `team_member`: Product SME leads could
+      not mark their own roster, and a member's Rota Manager grant showed inactive and wrote 403.
+- [ ] A membership check made before a write's transaction is made again, under a lock the removal also
+      takes, inside it: a turn written while the member was being removed survived the removal and kept
+      the removed person on the P0 calls (`lockSMEGitIssueMember`).
 - [ ] A customer-visible response doesn't leak an internal-only field (WSO2 team routing, Salesforce
       ids, another customer's data) — check the field against what the BFF layer is expected to
       trim, don't assume entity-service's own shape is already customer-safe.
@@ -209,3 +245,49 @@ failure class turns up during review that isn't on this list, add it here in the
       incident flush (an AI call of up to 120 s per window) shared one goroutine with a 4.5-minute assignment look-back.
 - [ ] A value another service returns is checked against what the table allows (a CHECK, a primary key, a column length)
       before it is stored: one duplicate rank or confidence of 150 from the model would fail the window's write on every retry.
+- [ ] A cleanup that reads rows, acts on them, then deletes by a broader predicate does not delete
+      rows committed in between (Read Committed gives each statement a new snapshot) — the holiday
+      tag cleanup forgot a placement whose tag it never saw, orphaning the tag; a writer acting on
+      data read earlier rechecks it (and locks it) in its own transaction.
+- [ ] A state kept from webhook deliveries is ordered by the source's own timestamp, and a removal is
+      kept as a marked row, not deleted: GitHub does not deliver in order, so a late "unassigned", or a
+      board edit after the item's "deleted", would otherwise put back an old state (SME Git issue state, 0315).
+- [ ] Two webhook deliveries with an equal source timestamp are handled on purpose, not by arrival order:
+      GitHub's `updated_at` is whole seconds, so `>=` let a same-second "assigned" overwrite a later
+      "unassigned" and stop the SME calls; a tie must fail toward the safe state (0315).
+- [ ] A webhook event whose parent is not recorded yet is held and applied when the parent arrives, not
+      dropped: a board "In Progress" that came before its issue's first delivery was lost for good (0322).
+- [ ] A rule about one named field filters by that field, not by a value any field can take: "In Progress"
+      on any single-select field (a Phase field, say) would have stopped the SME calls.
+- [ ] A held webhook event has a lifetime that is enforced when it is applied, not only when rows are
+      cleaned up: an event held past its 3 days was still applied if its issue arrived before the next
+      cleanup (0322).
+- [ ] A value a later webhook can no longer see (a field renamed, a draft converted to an issue) is carried
+      over by the event that changes it: GitHub sends no rename event, and a draft's Status was lost when it
+      became an issue, so the SME calls missed the In Progress stop.
+- [ ] Anything a webhook carries over to stored rows (a field's name, a draft's conversion) is ordered like
+      the values it touches, not applied as it arrives: an unordered rename let a delayed older delivery rename
+      Status back, and an older Status edit restore a renamed field, so the SME calls missed or wrongly hit
+      the stop (0324).
+- [ ] An event held under a temporary key (a draft's `draft:<item>`) can still arrive after that key is
+      retired: the retiring event leaves the forwarding (draft to issue), or a late draft edit is held for
+      nobody (0324).
+- [ ] An event skipped because it no longer matches a rule (a field renamed away from Status) still updates,
+      in order, a value already stored or held for that rule: a value changed while the field had another name
+      stayed "In Progress" and stopped the SME calls once another item's edit named the field Status again.
+- [ ] Two write paths that lock the same rows (an advisory lock, then a row) take them in the same order: a
+      rename wrote the board field's name before the issue lock, a Status edit took them the other way round,
+      and the two could deadlock, failing the Status delivery.
+- [ ] A rule that spans two tables (an open outage only under an open incident) is enforced in the transaction of every writer of either side, taking the parent's row lock first in both: a check made outside the transaction, or locks taken in opposite orders, lets a resolve and an outage create each pass and leave an outage open (`closeOutagesBeforeEnding`, `guardOpenUnderEndedIncident`).
+- [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
+      (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.
+- [ ] A store that keeps the first end it is told of, or the newest report, still takes a fact that only moves forward (a call's outcome) from a late or older report, merged per item: ignoring the whole report left a call that rang during a stop shown as cancelled (found in review on the call alert chains).
+- [ ] Items merged across two reports are matched by a key that stays unique when display fields repeat (two people with one name, attempt and time), not by those fields alone: one person's outcome was copied onto the other (found in review on the call alert chains).
+- [ ] A record that two id forms can name (an older and a newer sender) is resolved to one id before it is written, in both arrival orders and whatever the stored row's status: a millisecond-first chain got a second row from a later seconds report (found in review on the call alert chains).
+- [ ] An OpenAPI value that contains `: ` (most often a `description`) is quoted: an unquoted
+      `description: Bad request: an unknown target type...` made the whole spec unparseable, and the
+      OpenAPI spec check failed on two PRs although the precommit check's Redocly step passed.
+- [ ] A new invitation-validator rejection goes through `reject` so it logs a reason code: a refused invitation was untraceable until someone dug through several systems to find the inviter's account had no domain list.
+- [ ] When an optional analysis (an AI call) fails beside a flow that already covers its input, it records the failure and
+      raises nothing: the smart incident fallback raised one incident of every firing type on top of the alerts' own
+      incidents, and resolving it would have resolved unrelated ones.

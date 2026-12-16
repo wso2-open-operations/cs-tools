@@ -18,6 +18,8 @@ package plgvalidation
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,5 +77,65 @@ func TestClients(t *testing.T) {
 	}
 	if class, err := ai.Classify(ctx, "acme.example"); err != nil || class != "CORPORATE" {
 		t.Errorf("Classify = %q, %v", class, err)
+	}
+}
+
+func TestClassifyValidatesTheReply(t *testing.T) {
+	reply, status := "", http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/token" {
+			_, _ = io.WriteString(w, `{"access_token":"t","token_type":"Bearer","expires_in":3600}`)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
+	}))
+	t.Cleanup(srv.Close)
+	ai, err := NewAIClient(Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "id", ClientSecret: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ reply, want string }{
+		{`{"classification":"corporate"}`, "CORPORATE"},
+		{` {"classification":" Unknown "}`, "UNKNOWN"},
+		{`{"classification":""}`, ""},
+		{`{}`, ""},
+		{`{"classification":"WEIRD"}`, ""},
+	} {
+		reply = c.reply
+		got, err := ai.Classify(context.Background(), "acme.example")
+		if (c.want == "") != (err != nil) || got != c.want {
+			t.Errorf("reply %s: got %q, err %v, want %q", c.reply, got, err, c.want)
+		}
+	}
+	status = http.StatusTooManyRequests
+	if _, err := ai.Classify(context.Background(), "acme.example"); !errors.Is(err, ErrThrottled) {
+		t.Errorf("429: err = %v, want ErrThrottled", err)
+	}
+}
+
+// Each lookup goes to the Cloud of the organisation's region; none or an unknown one uses the default.
+func TestRegionalDirectoryPicksTheCloudOfTheRegion(t *testing.T) {
+	serve := func(email string) *httptest.Server {
+		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]string{"email": email})
+		}))
+	}
+	us, eu := serve("a@us.example"), serve("a@eu.example")
+	defer us.Close()
+	defer eu.Close()
+	client := func(srv *httptest.Server) *DirectoryClient {
+		c := &DirectoryClient{http: srv.Client(), baseURL: srv.URL, path: "/users/{userId}/email"}
+		return c
+	}
+	dir := NewRegionalDirectory(client(us), map[string]*DirectoryClient{"us": client(us), "eu": client(eu)})
+	for region, want := range map[string]string{
+		"eu": "a@eu.example", " EU ": "a@eu.example", "us": "a@us.example",
+		"": "a@us.example", "apac": "a@us.example",
+	} {
+		if email, err := dir.UserEmail(context.Background(), region, "u-1"); err != nil || email != want {
+			t.Errorf("region %q: %q, %v; want %q", region, email, err, want)
+		}
 	}
 }

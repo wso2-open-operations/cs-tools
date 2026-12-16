@@ -219,6 +219,27 @@ func (m *mockEntityOpportunityClient) GetOpportunity(ctx context.Context, id str
 	return []byte(`{}`), nil
 }
 
+// ----- mock entity outage client -----
+
+type mockEntityOutageClient struct {
+	searchOutagesFn func(ctx context.Context, body []byte) ([]byte, error)
+	getOutageFn     func(ctx context.Context, id string) ([]byte, error)
+}
+
+func (m *mockEntityOutageClient) SearchOutages(ctx context.Context, body []byte) ([]byte, error) {
+	if m.searchOutagesFn != nil {
+		return m.searchOutagesFn(ctx, body)
+	}
+	return []byte(`{}`), nil
+}
+
+func (m *mockEntityOutageClient) GetOutage(ctx context.Context, id string) ([]byte, error) {
+	if m.getOutageFn != nil {
+		return m.getOutageFn(ctx, id)
+	}
+	return []byte(`{}`), nil
+}
+
 // ----- mock entity invoice client -----
 
 type mockEntityInvoiceClient struct {

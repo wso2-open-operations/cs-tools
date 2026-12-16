@@ -30,7 +30,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// Creation request statuses and kinds (work_item_creation_request, migration 0312_product_discussions.sql).
+// Creation request statuses and kinds (work_item_creation_request, migration 0383_product_discussions.sql).
 const (
 	CreationStatusPending       = "PENDING"
 	CreationStatusGitHubCreated = "GITHUB_CREATED"
@@ -733,7 +733,7 @@ func insertProductDiscussionRows(ctx context.Context, tx pgx.Tx, in productDiscu
 		return "", "", fmt.Errorf("insert product discussion work item: %w", err)
 	}
 	// The footer values come from the user-editable issue body: cap them to the
-	// column widths (migration 0312_product_discussions.sql) so a long line cannot fail the insert.
+	// column widths (migration 0383_product_discussions.sql) so a long line cannot fail the insert.
 	priority := truncateColumn(in.Priority, 50)
 	category := truncateColumn(in.Category, 100)
 	openedByEmail := truncateColumn(in.OpenedByEmail, 255)

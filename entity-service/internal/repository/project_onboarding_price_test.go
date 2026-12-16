@@ -33,6 +33,8 @@ func TestOnboardingPackagePriceSQL_Guards(t *testing.T) {
 		"op.product_name = 'WSO2 Onboarding Services'",
 		"k.project_id = $1::uuid",
 		"op.total_price IS NOT NULL",
+		// end date orders ended lines only, so live lines tie-break on op.id like the derivation
+		"CASE WHEN op.service_end_date >= CURRENT_DATE THEN NULL ELSE op.service_end_date END DESC NULLS LAST",
 		"LIMIT 1",
 	} {
 		if !strings.Contains(onboardingPackagePriceQuery, want) {

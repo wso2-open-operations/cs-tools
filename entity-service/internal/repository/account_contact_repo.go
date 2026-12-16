@@ -29,15 +29,15 @@ import (
 // AccountContactRow is the raw shape of one row read from account_contact
 // (migration 0026), joined against "user" to resolve a display name/email
 // where possible. account_contact has no name/email column of its own --
-// only user_name, a free-text identifying string -- so ResolvedName/
-// ResolvedEmail are nil whenever no "user" row's own user_name matches it
-// case-insensitively.
+// only user_name, a free-text identifying string, and user_id, the link to
+// its "user" row -- so ResolvedName/ResolvedEmail are nil whenever the row has
+// no linked user.
 type AccountContactRow struct {
 	UserName  string
 	IsPrimary *bool
 	IsActive  *bool
 	// ResolvedName/ResolvedEmail come from the "user" row joined on
-	// LOWER(u.user_name) = LOWER(ac.user_name), when one exists.
+	// u.id = ac.user_id, when one exists.
 	ResolvedName  *string
 	ResolvedEmail *string
 }
@@ -68,7 +68,7 @@ const accountContactColumns = `ac.user_name, ac.is_primary_contact, ac.is_active
 
 const accountContactFromJoins = `
 	FROM account_contact ac
-	LEFT JOIN "user" u ON LOWER(u.user_name) = LOWER(ac.user_name)`
+	LEFT JOIN "user" u ON u.id = ac.user_id`
 
 func scanAccountContact(row interface{ Scan(...any) error }) (AccountContactRow, error) {
 	var c AccountContactRow

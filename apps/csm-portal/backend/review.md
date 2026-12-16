@@ -25,7 +25,9 @@ failure class turns up during review that isn't on this list, add it here in the
       PR — don't leave the next reader to rediscover it. Keep the addition short.
 - [ ] `gosec -fmt=text ./...` and `govulncheck ./...` both clean before opening the PR (`GOTOOLCHAIN=auto`
       for gosec; bump `go.mod`'s `go` directive to the latest `1.26.x` patch if the only finding is
-      a stdlib CVE tied to the toolchain version).
+      a stdlib CVE tied to the toolchain version). A finding that is a false positive is silenced with
+      `// #nosec Gxxx -- reason` on the flagged line: gosec ignores `//nolint:gosec` (golangci-lint's
+      syntax), which left two config-file reads flagged while looking suppressed.
 - [ ] A string constant whose name contains "cred" (`...AICredits...`) is flagged by gosec as a hardcoded
       credential (G101); gosec must still report 0, so name it after what it is (`...AIUsage...`).
 - [ ] Commits/PR carry this session's attribution lines, not an older convention from memory.
@@ -38,6 +40,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A per-route `http.NewResponseController(w).SetWriteDeadline(...)` does nothing here: the logger's
       response writer has no `Unwrap`, the error is ignored, and the 60 s REST write timeout still applies — keep a
       route's own deadline under it (found reviewing the GitHub asset proxy).
+- [ ] Every `route(...)` added in `cmd/server/main.go` has its path in `openapi.yaml`. Choreo's gateway serves only
+      the paths in that file, so a route missing there answers 404 with no CORS header (the browser shows
+      "Failed to fetch") even though the handler exists — `POST /projects/{id}/contacts/remove` did this.
 
 ## API design and naming
 
@@ -64,6 +69,13 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A check deciding "may this caller act on a resource they didn't create" is a real author/role
       comparison in this backend, not assumed to already be enforced by a downstream service that
       in fact performs no such check of its own.
+- [ ] A field this backend injects into a forwarded body from the URL (`referenceId`, `asAdmin`, …)
+      first deletes every caller spelling of that key under `strings.EqualFold`, not just the exact
+      one — Go marshals map keys sorted and the upstream decoder lets the last case-insensitive
+      match win, so a caller-sent `referenceid` sorted after the injected value and overrode it
+      (caught in review on the incident-comment route).
+- [ ] A body rewrite or check keyed on an exact JSON key (`filters`, `searchQuery`) also covers the other casings the upstream decoder accepts, and a key spelled twice is refused: `{"Filters":{...}}` skipped the user-search email drop (caught in review on the Asgardeo ID search).
+- [ ] A failed SCIM call logs `scimFailureCause(err)`, never the raw `err`: its text carries up to 256 bytes of the response body (missed on the Asgardeo ID lookup, caught in review).
 
 ## Upstream passthrough
 

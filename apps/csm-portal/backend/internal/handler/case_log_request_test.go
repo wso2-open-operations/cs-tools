@@ -88,36 +88,74 @@ func noDispatchRetryWait(t *testing.T) {
 	t.Cleanup(func() { dispatchRetryDelays = prev })
 }
 
+const testLogCatalogID = "63cafc50-1ba2-0210-609e-8666624bcb38"
+
+// testLogQuestionIDs are made up, unlike any environment's: answers are
+// matched by question name.
+var testLogQuestionIDs = map[string]string{
+	clusterQuestion:       "a0000000-0000-4000-8000-000000000001",
+	environmentQuestion:   "a0000000-0000-4000-8000-000000000002",
+	namespaceQuestion:     "a0000000-0000-4000-8000-000000000003",
+	podNameQuestion:       "a0000000-0000-4000-8000-000000000004",
+	startTimeQuestion:     "a0000000-0000-4000-8000-000000000005",
+	endTimeQuestion:       "a0000000-0000-4000-8000-000000000006",
+	namedEmailsQuestion:   "a0000000-0000-4000-8000-000000000007",
+	componentIDQuestion:   "a0000000-0000-4000-8000-000000000008",
+	environmentIDQuestion: "a0000000-0000-4000-8000-000000000009",
+	searchTextQuestion:    "a0000000-0000-4000-8000-00000000000a",
+}
+
+// logRequestBody submits answers, keyed by question name, the way the portal
+// does: by question id.
 func logRequestBody(itemID string, answers map[string]string) string {
 	type variable struct {
 		ID    string `json:"id"`
 		Value string `json:"value"`
 	}
 	vars := []variable{}
-	for id, v := range answers {
-		vars = append(vars, variable{id, v})
+	for name, v := range answers {
+		vars = append(vars, variable{testLogQuestionIDs[name], v})
 	}
 	b, _ := json.Marshal(map[string]any{
 		"type":          "service_request",
 		"projectId":     "proj-1",
-		"catalogId":     "63cafc50-1ba2-0210-609e-8666624bcb38",
+		"catalogId":     testLogCatalogID,
 		"catalogItemId": itemID,
 		"variables":     vars,
 	})
 	return string(b)
 }
 
+// logRequestQuestions is the item's questions as the entity service lists
+// them; renamed gives some of them another name.
+func logRequestQuestions(renamed map[string]string) []byte {
+	type question struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	questions := []question{}
+	for name, id := range testLogQuestionIDs {
+		if newName, ok := renamed[name]; ok {
+			name = newName
+		}
+		questions = append(questions, question{id, name})
+	}
+	b, _ := json.Marshal(map[string]any{"variables": questions})
+	return b
+}
+
 func completeLogRequestAnswers() map[string]string {
 	return map[string]string{
-		clusterQuestionID:     "choreo-dev-cdp-log-collector",
-		environmentQuestionID: "production",
-		namespaceQuestionID:   "dp-a",
-		podNameQuestionID:     "orders-api",
-		startTimeQuestionID:   "2026-11-12T08:00:00.000Z",
-		endTimeQuestionID:     "2026-11-12T09:00:00.000Z",
-		namedEmailsQuestionID: "one@example.com, two@example.com",
-		componentQuestionID:   "orders",
-		searchTextQuestionID:  " ",
+		clusterQuestion:       "choreo-dev-cdp-log-collector",
+		environmentQuestion:   "production",
+		namespaceQuestion:     "dp-a",
+		podNameQuestion:       "orders-api",
+		startTimeQuestion:     "2026-11-12T08:00:00.000Z",
+		endTimeQuestion:       "2026-11-12T09:00:00.000Z",
+		namedEmailsQuestion:   "one@example.com, two@example.com",
+		componentIDQuestion:   "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+		environmentIDQuestion: "9b6b4d1e-2c3a-4f5b-8d7e-1a2b3c4d5e6f",
+		searchTextQuestion:    " ",
 	}
 }
 
@@ -163,10 +201,24 @@ func newLogCollectionTest(t *testing.T, disp *mockPipelineDispatcher, createErr 
 			mu.Unlock()
 			return []byte(`{"id":"44444444-4444-4444-4444-444444444444","label":"` + tag.Label + `"}`), nil
 		},
+		getCatalogItemVariablesFn: func(_ context.Context, catalogID, catalogItemID string) ([]byte, error) {
+			if catalogID != testLogCatalogID || !strings.EqualFold(catalogItemID, testLogItemID) {
+				t.Errorf("questions read for %s/%s, want %s/%s", catalogID, catalogItemID, testLogCatalogID, testLogItemID)
+			}
+			return logRequestQuestions(nil), nil
+		},
 	}
 	lt.client = client
 	lt.h = NewCaseHandler(client).WithLogCollection(disp, LogCollectionConfig{CatalogItemID: testLogItemID})
 	return lt
+}
+
+// formBefore0348 lists the item's questions as they are before migration
+// 0348: the component question is still named "component".
+func (lt *logCollectionTest) formBefore0348() {
+	lt.client.getCatalogItemVariablesFn = func(context.Context, string, string) ([]byte, error) {
+		return logRequestQuestions(map[string]string{componentIDQuestion: componentQuestion}), nil
+	}
 }
 
 // create calls CreateCase and waits for the background start to finish.
@@ -205,14 +257,15 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		// The entity service adds the case and the requester itself; the
 		// blank search text is left out.
 		want := map[string]any{
-			"cluster":     "choreo-dev-cdp-log-collector",
-			"environment": "production",
-			"podName":     "orders-api",
-			"startTime":   "2026-11-12T08:00:00.000Z",
-			"endTime":     "2026-11-12T09:00:00.000Z",
-			"namedEmails": "one@example.com, two@example.com",
-			"namespace":   "dp-a",
-			"component":   "orders",
+			"cluster":       "choreo-dev-cdp-log-collector",
+			"environment":   "production",
+			"podName":       "orders-api",
+			"startTime":     "2026-11-12T08:00:00.000Z",
+			"endTime":       "2026-11-12T09:00:00.000Z",
+			"namedEmails":   "one@example.com, two@example.com",
+			"namespace":     "dp-a",
+			"componentId":   "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+			"environmentId": "9b6b4d1e-2c3a-4f5b-8d7e-1a2b3c4d5e6f",
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("body = %v\nwant   %v", got, want)
@@ -315,15 +368,147 @@ func TestCreateCase_LogCollection(t *testing.T) {
 	t.Run("does not dispatch with required answers missing, and says which", func(t *testing.T) {
 		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
 		answers := completeLogRequestAnswers()
-		delete(answers, clusterQuestionID)
-		answers[podNameQuestionID] = "  "
+		delete(answers, clusterQuestion)
+		answers[podNameQuestion] = "  "
+		delete(answers, componentIDQuestion)
+		delete(answers, namespaceQuestion)
 		lt.create(t, logRequestBody(testLogItemID, answers))
 
 		if len(lt.disp.calls) != 0 || len(lt.tags) != 0 {
 			t.Errorf("dispatch calls = %d, tags = %q; want none", len(lt.disp.calls), lt.tags)
 		}
-		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "Cluster, Pod Name") {
-			t.Errorf("work notes = %q, want one naming Cluster and Pod Name", lt.notes)
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "Cluster, one of Pod Name, Component ID or Namespace") {
+			t.Errorf("work notes = %q, want one naming Cluster and the pod, component ID or namespace", lt.notes)
+		}
+	})
+
+	t.Run("starts the pipeline with a component ID alone", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		answers := completeLogRequestAnswers()
+		for _, id := range []string{environmentQuestion, namespaceQuestion, podNameQuestion, environmentIDQuestion} {
+			delete(answers, id)
+		}
+		lt.create(t, logRequestBody(testLogItemID, answers))
+
+		if len(lt.disp.calls) != 1 {
+			t.Fatalf("dispatch calls = %d, want 1; notes = %q", len(lt.disp.calls), lt.notes)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(lt.disp.calls[0].body, &got); err != nil {
+			t.Fatalf("body %s: %v", lt.disp.calls[0].body, err)
+		}
+		want := map[string]any{
+			"cluster":     "choreo-dev-cdp-log-collector",
+			"startTime":   "2026-11-12T08:00:00.000Z",
+			"endTime":     "2026-11-12T09:00:00.000Z",
+			"namedEmails": "one@example.com, two@example.com",
+			"componentId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("body = %v\nwant   %v", got, want)
+		}
+	})
+
+	t.Run("sends a component name from the form before migration 0348 as the component", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		lt.formBefore0348()
+		answers := completeLogRequestAnswers()
+		answers[componentIDQuestion] = "orders-api"
+		lt.create(t, logRequestBody(testLogItemID, answers))
+
+		if len(lt.disp.calls) != 1 {
+			t.Fatalf("dispatch calls = %d, want 1; notes = %q", len(lt.disp.calls), lt.notes)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(lt.disp.calls[0].body, &got); err != nil {
+			t.Fatalf("body %s: %v", lt.disp.calls[0].body, err)
+		}
+		if got["component"] != "orders-api" || got["componentId"] != nil {
+			t.Errorf("component = %v, componentId = %v; want the name as the component and no ID", got["component"], got["componentId"])
+		}
+	})
+
+	t.Run("sends a component ID from the form before migration 0348 as the ID", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		lt.formBefore0348()
+		lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
+
+		if len(lt.disp.calls) != 1 {
+			t.Fatalf("dispatch calls = %d, want 1; notes = %q", len(lt.disp.calls), lt.notes)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(lt.disp.calls[0].body, &got); err != nil {
+			t.Fatalf("body %s: %v", lt.disp.calls[0].body, err)
+		}
+		if got["componentId"] != "3f2504e0-4f89-41d3-9a0c-0305e82c3301" || got["component"] != nil {
+			t.Errorf("componentId = %v, component = %v; want the ID only", got["componentId"], got["component"])
+		}
+	})
+
+	t.Run("does not start with an ID that is not a UUID, and says which", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		answers := completeLogRequestAnswers()
+		answers[componentIDQuestion] = "orders-api"
+		answers[environmentIDQuestion] = "production"
+		lt.create(t, logRequestBody(testLogItemID, answers))
+
+		if len(lt.disp.calls) != 0 || len(lt.tags) != 0 {
+			t.Errorf("dispatch calls = %d, tags = %q; want none", len(lt.disp.calls), lt.tags)
+		}
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "must be UUIDs, as on the CRE case: Component ID, Environment ID") {
+			t.Errorf("work notes = %q, want one naming Component ID and Environment ID", lt.notes)
+		}
+	})
+
+	t.Run("does not start when the form's questions cannot be read, and says so", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		lt.client.getCatalogItemVariablesFn = func(context.Context, string, string) ([]byte, error) {
+			return nil, &apierror.Error{StatusCode: http.StatusNotFound, Body: "upstream detail"}
+		}
+		lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
+
+		if len(lt.disp.calls) != 0 || len(lt.tags) != 0 {
+			t.Errorf("dispatch calls = %d, tags = %q; want none", len(lt.disp.calls), lt.tags)
+		}
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "the form's questions could not be read") {
+			t.Errorf("work notes = %q, want one saying the questions could not be read", lt.notes)
+		}
+		if strings.Contains(lt.notes[0], "upstream detail") {
+			t.Error("the work note carries the upstream response body")
+		}
+	})
+
+	t.Run("retries reading the form's questions", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		reads := 0
+		lt.client.getCatalogItemVariablesFn = func(context.Context, string, string) ([]byte, error) {
+			reads++
+			if reads == 1 {
+				return nil, &apierror.Error{StatusCode: http.StatusServiceUnavailable}
+			}
+			return logRequestQuestions(nil), nil
+		}
+		lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
+
+		if reads != 2 || len(lt.disp.calls) != 1 {
+			t.Errorf("reads = %d, dispatch calls = %d; want 2 and 1", reads, len(lt.disp.calls))
+		}
+	})
+
+	t.Run("does not count a component name as the component ID", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		lt.formBefore0348()
+		answers := completeLogRequestAnswers()
+		answers[componentIDQuestion] = "orders-api"
+		delete(answers, podNameQuestion)
+		delete(answers, namespaceQuestion)
+		lt.create(t, logRequestBody(testLogItemID, answers))
+
+		if len(lt.disp.calls) != 0 {
+			t.Errorf("dispatch calls = %d, want 0", len(lt.disp.calls))
+		}
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "one of Pod Name, Component ID or Namespace") {
+			t.Errorf("work notes = %q, want one naming the pod, component ID or namespace", lt.notes)
 		}
 	})
 
@@ -344,6 +529,27 @@ func TestCreateCase_LogCollection(t *testing.T) {
 		}
 		if len(lt.tags) != 0 {
 			t.Errorf("tags = %q; a request that never started has no logs to delete", lt.tags)
+		}
+	})
+	t.Run("matches the catalog item id in any case", func(t *testing.T) {
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+		lt.create(t, logRequestBody(strings.ToUpper(testLogItemID), completeLogRequestAnswers()))
+
+		if len(lt.disp.calls) != 1 {
+			t.Errorf("dispatch calls = %d, want 1", len(lt.disp.calls))
+		}
+	})
+
+	t.Run("notes the failure even after the start deadline has passed", func(t *testing.T) {
+		prev := logCollectionStartTimeout
+		logCollectionStartTimeout = time.Nanosecond
+		t.Cleanup(func() { logCollectionStartTimeout = prev })
+		unavailable := &apierror.Error{StatusCode: http.StatusServiceUnavailable}
+		lt := newLogCollectionTest(t, &mockPipelineDispatcher{errs: []error{unavailable, unavailable, unavailable}}, nil)
+		lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
+
+		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "could not be started") {
+			t.Errorf("work notes = %q, want the failure note", lt.notes)
 		}
 	})
 }
@@ -507,27 +713,6 @@ func TestPatchCase_LogPurge(t *testing.T) {
 		assertStatus(t, w, http.StatusOK)
 	})
 
-	t.Run("matches the catalog item id in any case", func(t *testing.T) {
-		lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
-		lt.create(t, logRequestBody(strings.ToUpper(testLogItemID), completeLogRequestAnswers()))
-
-		if len(lt.disp.calls) != 1 {
-			t.Errorf("dispatch calls = %d, want 1", len(lt.disp.calls))
-		}
-	})
-
-	t.Run("notes the failure even after the start deadline has passed", func(t *testing.T) {
-		prev := logCollectionStartTimeout
-		logCollectionStartTimeout = time.Nanosecond
-		t.Cleanup(func() { logCollectionStartTimeout = prev })
-		unavailable := &apierror.Error{StatusCode: http.StatusServiceUnavailable}
-		lt := newLogCollectionTest(t, &mockPipelineDispatcher{errs: []error{unavailable, unavailable, unavailable}}, nil)
-		lt.create(t, logRequestBody(testLogItemID, completeLogRequestAnswers()))
-
-		if len(lt.notes) != 1 || !strings.Contains(lt.notes[0], "could not be started") {
-			t.Errorf("work notes = %q, want the failure note", lt.notes)
-		}
-	})
 }
 
 func TestDispatchWithRetry(t *testing.T) {
@@ -606,5 +791,22 @@ func TestLogSafeError(t *testing.T) {
 				t.Errorf("logSafeError = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// Question ids sent in upper case, or padded, are matched like the lower-case
+// ones the entity service lists.
+func TestCreateCase_LogCollectionMatchesUpperCaseQuestionIDs(t *testing.T) {
+	noDispatchRetryWait(t)
+	body := logRequestBody(testLogItemID, completeLogRequestAnswers())
+	for _, id := range testLogQuestionIDs {
+		body = strings.ReplaceAll(body, `"`+id+`"`, `" `+strings.ToUpper(id)+` "`)
+	}
+	lt := newLogCollectionTest(t, &mockPipelineDispatcher{}, nil)
+	w := lt.create(t, body)
+
+	assertStatus(t, w, http.StatusCreated)
+	if len(lt.disp.calls) != 1 {
+		t.Fatalf("dispatch calls = %d, want 1 (work notes %q)", len(lt.disp.calls), lt.notes)
 	}
 }

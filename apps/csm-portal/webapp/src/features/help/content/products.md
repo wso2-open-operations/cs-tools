@@ -10,14 +10,20 @@ can also edit it.
 
 ## Products
 
-The Products tab is one table of product versions. Each row starts with the product code (hover a
-code to see the full product name), then the version, its support status, release date, the
-earliest possible end of life, and the end-of-life announcement and end-of-life dates. Rows are
-sorted by product code, newest release first; click a date column's heading to sort by that date
-(click again to reverse it; versions without the date stay at the bottom). Type in the search box to
-find versions by product code or name, or by version, and narrow the list with the **Product**,
-**Status** and **EOL** filters (past EOL, EOL within 1, 3 or 6 months, or no EOL date). **Clear** resets the
-search and the filters.
+The Products tab is one table of product versions. Each row starts with the product name (hover it
+to see the product code), then the version and its release date, its support status, the earliest
+possible end of life, and the end-of-life announcement and end-of-life dates. The tab opens on
+**Available** versions shown on the **Support Matrix**, newest release first; click a date column's
+heading to sort by that date (click again to reverse it; versions without the date stay at the
+bottom). Type in the search box to find versions by product code or name, or by version, and narrow
+the list with the **Product**, **Status**, **EOL** (past EOL, EOL within 1, 3 or 6 months, or no EOL
+date) and **Published on** filters (Support Matrix, Release Matrix, or not published; choose **Any**
+to see every version). The default filters still in force are outlined, so a narrowed list never
+looks like the whole catalogue. **Reset** clears every filter (the default
+ones included) and the search, so the list shows every version, newest release first.
+
+Click a row to see everything about that version: its product, support status and dates, and how it
+is published to the Support and Release Matrix. A catalogue manager can choose **Edit** from there.
 
 A version's deployment profiles share their status and dates, so they are one row. When a product
 publishes one version as several listings (API Manager 4.5.0 and later list the Control Plane,
@@ -25,8 +31,9 @@ Universal Gateway and Traffic Manager separately), each listing is its own row w
 name under the version.
 
 WSO2's cloud products (Choreo, Devant, Bijira, Asgardeo and the like) are not listed, and neither
-are retired or discontinued versions, or a product whose versions have all been retired or
-discontinued.
+are retired versions. Discontinued versions are listed (many are still on the Support Matrix); pick
+Discontinued in the status filter to see them. A new version can't be added to a product whose
+versions are all retired or discontinued.
 
 Managers have two buttons above the table:
 

@@ -19,7 +19,6 @@ package service
 import (
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -37,7 +36,7 @@ func TestSearchProjects_ValidationMessagesNameTheValue(t *testing.T) {
 		{"closureStatus", domain.SearchProjectsRequest{ClosureStatus: "Closed"},
 			`closureStatus: "Closed" is not a valid closure state; use one of Open, Restricted, Suspended`},
 		{"sortBy", domain.SearchProjectsRequest{SortBy: "name"},
-			`sortBy: "name" is not a valid sort field; use one of endDate, goLivePlanDate, goLiveDate, onboardingExpiryDate, productionReadinessCompletionDate`},
+			`sortBy: "name" is not a valid sort field; use one of endDate, goLivePlanDate, goLiveDate, onboardingExpiryDate, productionReadinessCompletionDate, licenseDownloadedOn`},
 		{"closureStates", domain.SearchProjectsRequest{ClosureStates: []string{"Open", "closed"}},
 			`closureStates: "closed" is not a valid closure state; use one of Open, Restricted, Suspended`},
 		{"goLivePlanDateFrom malformed", domain.SearchProjectsRequest{GoLivePlanDateFrom: "2026/01/01"},
@@ -53,7 +52,7 @@ func TestSearchProjects_ValidationMessagesNameTheValue(t *testing.T) {
 		{"endDateTo", domain.SearchProjectsRequest{EndDateTo: "31-12-2026"},
 			`endDateTo: "31-12-2026" is not a valid date; use yyyy-MM-dd`},
 		{"excludeSubscriptionTypes", domain.SearchProjectsRequest{ExcludeSubscriptionTypes: []domain.SubscriptionType{"Cloud Support"}},
-			`excludeSubscriptionTypes: "Cloud Support" is not a valid subscription type; use one of cloud_evaluation_support, cloud_support, development_support, evaluation_subscription, internal, managed_cloud_subscription, platformer_subscription, professional_services, subscription`},
+			`excludeSubscriptionTypes: "Cloud Support" is not a valid subscription type; use one of cloud_evaluation_support, cloud_support, development_support, evaluation_subscription, internal, internal_app_support, managed_cloud_subscription, platformer_subscription, professional_services, subscription`},
 		{"onboardingOwnerIds not a UUID", domain.SearchProjectsRequest{OnboardingOwnerIDs: []string{"someone"}},
 			`onboardingOwnerIds contains invalid UUID: "someone"`},
 		{"onboardingOwnerEmails blank", domain.SearchProjectsRequest{OnboardingOwnerEmails: []string{""}},
@@ -101,11 +100,12 @@ func TestSearchProjects_NewFiltersReachRepository(t *testing.T) {
 func TestSearchProjects_OnboardingFiltersReachRepository(t *testing.T) {
 	req := domain.SearchProjectsRequest{
 		SortBy: "productionReadinessCompletionDate", SortOrder: "desc",
-		ClosureStates:           []string{"Open", "Suspended"},
-		Regions:                 []string{"APAC"},
-		OnboardingOwnerIDs:      []string{"11111111-1111-1111-1111-111111111111"},
-		OnboardingOwnerEmails:   []string{"owner@example.com"},
-		OnboardingStartDateFrom: "2026-01-01", OnboardingStartDateTo: "2026-01-01",
+		ClosureStates:               []string{"Open", "Suspended"},
+		SuspensionProcessOverridden: func() *bool { b := true; return &b }(),
+		Regions:                     []string{"APAC"},
+		OnboardingOwnerIDs:          []string{"11111111-1111-1111-1111-111111111111"},
+		OnboardingOwnerEmails:       []string{"owner@example.com"},
+		OnboardingStartDateFrom:     "2026-01-01", OnboardingStartDateTo: "2026-01-01",
 		GoLivePlanDateFrom: "2026-02-01", GoLiveDateTo: "2026-03-01",
 		OnboardingExpiryDateFrom: "2026-04-01", ProductionReadinessCompletionDateTo: "2026-05-01",
 	}
@@ -115,33 +115,5 @@ func TestSearchProjects_OnboardingFiltersReachRepository(t *testing.T) {
 	}
 	if !reflect.DeepEqual(repo.gotReq, func() domain.SearchProjectsRequest { r := req; r.Pagination = repo.gotReq.Pagination; return r }()) {
 		t.Fatalf("repo got %+v, want filters unchanged", repo.gotReq)
-	}
-}
-
-// TestSearchProjects_LegacySourceRejectsPostgresOnlyOptions: the legacy data
-// source must answer a 400, not silently ignore the option, before any upstream call.
-func TestSearchProjects_LegacySourceRejectsPostgresOnlyOptions(t *testing.T) {
-	cases := map[string]domain.SearchProjectsRequest{
-		"closureStates":          {ClosureStates: []string{"Open"}},
-		"regions":                {Regions: []string{"APAC"}},
-		"onboardingOwnerIds":     {OnboardingOwnerIDs: []string{"11111111-1111-1111-1111-111111111111"}},
-		"onboardingOwnerEmails":  {OnboardingOwnerEmails: []string{"owner@example.com"}},
-		"onboardingOwnerTeamIds": {OnboardingOwnerTeamIDs: []string{"11111111-1111-1111-1111-111111111111"}},
-		"onboardingStartDate":    {OnboardingStartDateFrom: "2026-01-01"},
-		"goLivePlanDate":         {GoLivePlanDateTo: "2026-01-01"},
-		"goLiveDate":             {GoLiveDateFrom: "2026-01-01"},
-		"onboardingExpiryDate":   {OnboardingExpiryDateTo: "2026-01-01"},
-		"productionReadiness":    {ProductionReadinessCompletionDateFrom: "2026-01-01"},
-		"sortBy goLiveDate":      {SortBy: "goLiveDate"},
-	}
-	for name, req := range cases {
-		t.Run(name, func(t *testing.T) {
-			// A nil client would panic if the request got as far as the upstream call.
-			_, err := NewServiceNowProjectService(nil, nil).SearchProjects(t.Context(), req)
-			var ve *apierror.ValidationError
-			if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "is not supported on this data source") {
-				t.Fatalf("err = %v, want 400 unsupported", err)
-			}
-		})
 	}
 }

@@ -53,12 +53,14 @@ type GetUserMeResponse struct {
 	LastName  string  `json:"lastName"`
 	TimeZone  *string `json:"timeZone,omitempty"`
 	// UserType is entity-service's own internal/customer/external/system
-	// classification (see UserTypeInternal). Used by
-	// middleware.CachedRoleResolver.IsInternalWriteBlocked and by
-	// UserHandler.GetMe to compute isReadOnly -- never shown to the frontend
-	// directly.
-	UserType string   `json:"userType,omitempty"`
-	Roles    []string `json:"roles"`
+	// classification (see UserTypeInternal). UserHandler.GetMe uses it to tell
+	// staff, who get their contact-project list, from customers; the role cache
+	// keeps it too. Never shown to the frontend directly.
+	UserType string `json:"userType,omitempty"`
+	// OwnsAccounts is true for an internal user named in an owner column of an
+	// account: the portal shows them every project, read only.
+	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
+	Roles        []string `json:"roles"`
 }
 
 // SearchUsersFilters mirrors entity-service's own filter struct field-for-field,
@@ -752,12 +754,19 @@ type CreateCaseResponse struct {
 // PATCH /cases/{id}. This is entity-service's raw contract — the portal only
 // exposes a customer-safe subset of these fields; see dto.UpdateCaseRequest
 // and dto.BuildEntityUpdateCaseRequest for which ones and why.
+//
+// AddWatchers/RemoveWatchers change the watch list by delta (platform user
+// ids): entity-service applies them against the list stored at that moment, so
+// they cannot drop a watcher added since the caller loaded the case, as a
+// WatchList replace can. Exclusive with every other field; Postgres only.
 type UpdateCaseRequest struct {
 	ID                 string     `json:"-"`
 	State              *string    `json:"state,omitempty"`
 	Severity           *string    `json:"severity,omitempty"`
 	WorkState          *string    `json:"workState,omitempty"`
 	WatchList          []string   `json:"watchList,omitempty"`
+	AddWatchers        []string   `json:"addWatchers,omitempty"`
+	RemoveWatchers     []string   `json:"removeWatchers,omitempty"`
 	AssigneeEmail      *string    `json:"assigneeEmail,omitempty"`
 	ResolutionCode     *string    `json:"resolutionCode,omitempty"`
 	Cause              *string    `json:"cause,omitempty"`

@@ -61,7 +61,7 @@ func TestSLADurationPolicy_MatchesRawUntranslatedConditions(t *testing.T) {
 		if p.Severity == "HIGH" && p.ClockType == "response" { // S2 -> "HIGH", slaDurationPolicySeverities
 			found = true
 			if p.DurationSeconds != int64((4 * time.Hour).Seconds()) {
-				t.Errorf("DurationSeconds = %d, want %d", p.DurationSeconds, int64((4*time.Hour).Seconds()))
+				t.Errorf("DurationSeconds = %d, want %d", p.DurationSeconds, int64((4 * time.Hour).Seconds()))
 			}
 		}
 	}
@@ -88,11 +88,11 @@ func TestSLADurationPolicy_SpecificityNeedleMatchesTranslatedText(t *testing.T) 
 				StartCondition: "u_case_type=" + incidentSysID + "^priority=11^EQ", // explicit S2
 			},
 			{
-				ID:             "incident-resolution-generic",
-				Name:           "Incident - Resolution (any severity)",
-				Target:         "RESOLUTION",
-				Duration:       240 * time.Hour,
-				Source:         "SERVICENOW",
+				ID:       "incident-resolution-generic",
+				Name:     "Incident - Resolution (any severity)",
+				Target:   "RESOLUTION",
+				Duration: 240 * time.Hour,
+				Source:   "SERVICENOW",
 				// No priority condition at all -- translates to just
 				// "priority!=S4" (Incident with no severity restriction),
 				// which also matches S2, same as the real "Query -
@@ -113,7 +113,7 @@ func TestSLADurationPolicy_SpecificityNeedleMatchesTranslatedText(t *testing.T) 
 		if p.Severity == "HIGH" && p.ClockType == "resolution" {
 			if p.DurationSeconds != int64((8 * time.Hour).Seconds()) {
 				t.Errorf("HIGH/resolution duration = %d, want the specific P2 policy's 8h (%d) -- specificity needle must match the translated text",
-					p.DurationSeconds, int64((8*time.Hour).Seconds()))
+					p.DurationSeconds, int64((8 * time.Hour).Seconds()))
 			}
 			return
 		}

@@ -279,6 +279,7 @@ func TestAuditLogAdminRequestChecksTheChange(t *testing.T) {
 		"excluded explicit key":   {KeyColumns: []string{"note"}, ExcludedColumns: []string{"note"}},
 		"binary key":              {KeyColumns: []string{"blob"}},
 		"left out and masked":     {ExcludedColumns: []string{"note"}, MaskedColumns: []string{"note"}},
+		"masked binary column":    {MaskedColumns: []string{"blob"}},
 	} {
 		req.TableName, req.Action = "thing", domain.AuditActionStart
 		wantInvalid(t, ask(req), name)
@@ -432,6 +433,27 @@ func TestAuditLogAdminApprovalChecksTheTableAgain(t *testing.T) {
 	}
 	if len(repo.registered) != 0 || repo.requests[asked.ID].Status != domain.AuditRequestPending {
 		t.Error("a request that no longer fits was applied or closed")
+	}
+
+	// A table dropped since is a conflict too (the request exists), not a 404.
+	repo.tables = nil
+	repo.columns = auditColumns()
+	if _, err := svc.ApproveChangeRequest(other, asked.ID, ""); !errors.As(err, &conflict) {
+		t.Errorf("table dropped: err = %v, want a conflict", err)
+	}
+	var missing *apierror.NotFoundError
+	if _, err := svc.ApproveChangeRequest(other, "0199aaaa-0000-7000-8000-00000000ffff", ""); !errors.As(err, &missing) {
+		t.Errorf("unknown request: err = %v, want not found", err)
+	}
+}
+
+func TestAuditLogAdminDecisionAcceptsAnUppercaseId(t *testing.T) {
+	repo := &fakeAuditAdminRepo{tables: auditTables(domain.AuditStatusUnregistered), columns: auditColumns()}
+	svc := newAuditAdmin(repo)
+	asked := newRequest(t, svc, domain.CreateAuditChangeRequest{TableName: "thing", Action: domain.AuditActionStart})
+	done, err := svc.ApproveChangeRequest(auditAdminCallerAs("other@example.com"), strings.ToUpper(asked.ID), "")
+	if err != nil || done.Status != domain.AuditRequestApproved {
+		t.Fatalf("uppercase id: %+v, %v", done, err)
 	}
 }
 

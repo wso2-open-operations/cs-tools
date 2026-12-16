@@ -88,6 +88,9 @@ func MapSearchProjects(r entity.SearchProjectsResponse) SearchProjectsResponse {
 // than entity-service's own flat SearchQuery field.
 type SearchProjectsFilters struct {
 	SearchQuery string `json:"searchQuery,omitempty"`
+	// Scope is "mine" (only projects the caller is a registered contact of) or
+	// "all"/empty (everything the caller may see). It can only narrow.
+	Scope string `json:"scope,omitempty"`
 }
 
 // SearchProjectsRequest is the portal's request body for POST /projects/search.

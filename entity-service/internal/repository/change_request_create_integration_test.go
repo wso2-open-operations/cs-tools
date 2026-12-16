@@ -29,7 +29,6 @@ package repository_test
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -52,7 +51,7 @@ func crCreateType(t domain.ChangeRequestType) *domain.ChangeRequestType { return
 
 func changeRequestCreatePool(t *testing.T) *repository.Scoped {
 	t.Helper()
-	dsn := os.Getenv("CHANGE_REQUEST_TEST_DSN")
+	dsn := changeRequestTestDSN(t)
 	if dsn == "" {
 		t.Skip("CHANGE_REQUEST_TEST_DSN not set")
 	}
@@ -153,26 +152,6 @@ func TestChangeRequestCreateIntegration_PortalUnknownAssignmentGroupIsValidation
 	if !errors.As(err, &ve) {
 		t.Fatalf("CreateChangeRequest(unknown groupId) err = %v (%T), want *apierror.ValidationError", err, err)
 	}
-}
-
-func TestChangeRequestCreateIntegration_FromServiceNowPersistsAssignmentGroup(t *testing.T) {
-	scoped := changeRequestCreatePool(t)
-	repo := repository.NewChangeRequestRepository(scoped)
-	sys := repository.WithSystemIdentity(context.Background())
-
-	groupID := seededGroupID
-	resp, err := repo.CreateChangeRequestFromServiceNow(sys, domain.CreateChangeRequestRequest{
-		Subject: crCreateSubject,
-		Type:    crCreateType(domain.ChangeRequestTypeNormal),
-		GroupID: &groupID,
-	}, crCreateSNID, crCreateSNNumber, "cr-create-test@test.local")
-	if err != nil {
-		t.Fatalf("CreateChangeRequestFromServiceNow: %v", err)
-	}
-	if resp.ChangeRequest.ID != crCreateSNID {
-		t.Fatalf("CreateChangeRequestFromServiceNow id = %q, want %q", resp.ChangeRequest.ID, crCreateSNID)
-	}
-	assertChangeRequestAssignedTeam(t, scoped, repo, crCreateSNID, groupID)
 }
 
 // A group id that is not a row of "group" (a stale id from a form opened before the group

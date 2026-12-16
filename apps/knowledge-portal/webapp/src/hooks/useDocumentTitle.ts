@@ -16,9 +16,9 @@
 
 import { useEffect } from "react";
 
-export const SITE_TITLE = "WSO2 Knowledge Base";
+export const SITE_TITLE = "Choreo Labs Knowledge Base";
 
-/** Sets `document.title` to "<title> - WSO2 Knowledge Base" (or the bare site title). */
+/** Sets `document.title` to "<title> - Choreo Labs Knowledge Base" (or the bare site title). */
 export function useDocumentTitle(title?: string | null): void {
   useEffect(() => {
     document.title = title ? `${title} - ${SITE_TITLE}` : SITE_TITLE;

@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -27,7 +27,7 @@ vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ post: postMock }),
 }));
 
-import { useGetCsmCaseComments } from "@features/csm-cases/api/useCsmCaseComments";
+import { useGetCsmCaseComments, usePostCsmCaseComment } from "@features/csm-cases/api/useCsmCaseComments";
 
 function wrapper({ children }: { children: ReactNode }) {
   const queryClient = new QueryClient({
@@ -81,5 +81,30 @@ describe("useGetCsmCaseComments", () => {
 
     expect(result.current.data).toHaveLength(1);
     expect(postMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("usePostCsmCaseComment", () => {
+  beforeEach(() => {
+    postMock.mockReset();
+    postMock.mockResolvedValue(beComment("new"));
+  });
+
+  it("sends asSystem only when the caller asks for it", async () => {
+    const { result } = renderHook(() => usePostCsmCaseComment(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ caseId: "case-1", bodyHtml: "plain", authorName: "Jane" });
+    });
+    expect(postMock).toHaveBeenLastCalledWith("/cases/case-1/comments", { type: "comment", content: "plain" });
+
+    await act(async () => {
+      await result.current.mutateAsync({ caseId: "case-1", bodyHtml: "update", authorName: "Jane", asSystem: true });
+    });
+    expect(postMock).toHaveBeenLastCalledWith("/cases/case-1/comments", {
+      type: "comment",
+      content: "update",
+      asSystem: true,
+    });
   });
 });

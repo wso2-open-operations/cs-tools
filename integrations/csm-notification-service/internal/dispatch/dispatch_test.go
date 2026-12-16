@@ -387,6 +387,11 @@ func (m *mockLinkResolver) CSMLink(caseID string) string {
 	return "https://csm.example/cases/" + caseID
 }
 
+// CustomerLink mirrors recipientlinks.Resolver.CustomerLink's shape.
+func (m *mockLinkResolver) CustomerLink(projectID, caseID string) string {
+	return "https://customer.example/projects/" + projectID + "/support/cases/" + caseID
+}
+
 // ChangeRequestLink mirrors the real resolver's audience split: a customer
 // notice links into the customer portal, under the project; everyone else
 // links into the CSM portal.
@@ -924,6 +929,42 @@ func TestDispatcher_Handle_CommentAdded(t *testing.T) {
 	}
 	if !strings.Contains(mock.calls[0].htmlBody, "fixed it") {
 		t.Error("htmlBody does not contain the comment text")
+	}
+}
+
+// TestDispatcher_Handle_CommentAdded_BlankAuthorName_ShowsSystem covers a
+// comment from an automated integration with no resolvable author: Name is
+// blank (or whitespace-only), the event must still validate and send, and the
+// email shows "System" as the author, for a normal comment and a work note.
+func TestDispatcher_Handle_CommentAdded_BlankAuthorName_ShowsSystem(t *testing.T) {
+	cases := map[string]struct {
+		name         string
+		internalNote bool
+		recipient    string
+	}{
+		"comment, empty name":        {"", false, "test-recipient@example.com"},
+		"comment, whitespace name":   {"   ", false, "test-recipient@example.com"},
+		"work note, empty name":      {"", true, "agent@wso2.com"},
+		"work note, whitespace name": {" \t ", true, "agent@wso2.com"},
+	}
+	for label, c := range cases {
+		t.Run(label, func(t *testing.T) {
+			mock := &mockEmailSender{}
+			d := newTestDispatcher(mock, &mockGoogleChatSender{}, &mockCallSender{})
+			payload := fmt.Sprintf(`{"name":%q,"projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"Something broke","caseComment":"automated note","commentId":"C-1","isInternalNote":%t,"recipients":[%q]}`, c.name, c.internalNote, c.recipient)
+			record := eventbus.Record{Value: []byte(`{"type":"case.comment_added","entityId":"CASE-1","payload":` + payload + `}`)}
+
+			if err := d.Handle(context.Background(), record); err != nil {
+				t.Fatalf("Handle() error = %v", err)
+			}
+			if len(mock.calls) != 1 {
+				t.Fatalf("expected 1 email sent, got %d", len(mock.calls))
+			}
+			call := mock.calls[0]
+			if !strings.Contains(call.htmlBody, "System") && !strings.Contains(call.subject, "System") {
+				t.Errorf("neither subject %q nor body shows \"System\" as the author", call.subject)
+			}
+		})
 	}
 }
 

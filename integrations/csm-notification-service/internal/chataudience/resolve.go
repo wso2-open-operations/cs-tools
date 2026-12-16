@@ -46,6 +46,12 @@ const (
 	// decides this before ever calling Resolve, since it replaces Resolve's
 	// whole team-first decision rather than adding to it.
 	Migration = "Migration"
+	// AmericasTeamKey is entity-service's team.key for the Americas
+	// overnight-coverage team. The Americas audience's Chat space is that
+	// team's chat_webhook_url, found by this key rather than by name, so
+	// renaming the team cannot break it -- the same key the SLA breach email
+	// reads its group_email by.
+	AmericasTeamKey = "americas_cre_team"
 	// SLADefault is the audience an SLA breach alert (internal/slaengine)
 	// substitutes for IncidentMonitor in Resolve's own return value, before
 	// posting -- never returned by Resolve itself. The Incident Monitor

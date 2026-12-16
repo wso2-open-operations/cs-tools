@@ -857,9 +857,13 @@ paths:
     patch:
       summary: Update a case.
       description: >
-        Exactly one of stateKey or watchList is required; watchList must be
-        a non-empty array — an empty array does not count as "provided" and
-        is rejected the same as an omitted field. This is not a bug in this
+        Exactly one of stateKey, watchList, or addWatchers/removeWatchers
+        (alone or together) is required. Use addWatchers/removeWatchers to
+        edit the watch list: they apply against the list stored at that
+        moment, so a colleague's concurrent change is kept, and removeWatchers
+        can take off the last watcher. watchList replaces the whole list and
+        must be a non-empty array — an empty array does not count as
+        "provided" and is rejected the same as an omitted field. This is not a bug in this
         endpoint: entity-service's own ServiceNow implementation only
         forwards watchList upstream when it is non-empty, so there is
         currently no way to clear every watcher via this API at all, at any
@@ -6647,14 +6651,25 @@ components:
         isReadOnly:
           type: boolean
           description: >-
-            True only for an INTERNAL-type user (entity-service's own
-            user_type) who holds none of this deployment's configured
-            AUTH_INTERNAL_WRITE_GROUPS on their own token. Always false for a
-            genuine customer/partner, and always false for every caller when
-            AUTH_INTERNAL_WRITE_GROUPS is unset (the gate is off by default).
-            The webapp hides write-path UI when this is true; the backend
-            also enforces it on every write route independently, so this is
-            a UI hint, not the security boundary.
+            True only for an internal user outside AUTH_INTERNAL_WRITE_GROUPS who
+            owns an account (is the customer success manager, technical owner,
+            secondary technical owner, account manager or renewal account manager
+            of any account). They see every project and may change nothing; the
+            webapp hides its write actions. False for everyone else.
+        contactProjectIds:
+          type: array
+          items:
+            type: string
+          description: >-
+            Present only for an internal user: the ids of the projects they are
+            a registered contact of. On these projects the webapps give them the
+            customer's features; entity-service decides the same way per project.
+        canViewAllProjects:
+          type: boolean
+          description: >-
+            True for an internal user in the staff groups, and for an account
+            owner outside them (read only, see isReadOnly), who can see every
+            project and so may switch between My projects and All projects.
 
     UserUpdateRequest:
       type: object
@@ -6678,6 +6693,12 @@ components:
       properties:
         searchQuery:
           type: string
+        scope:
+          type: string
+          enum: [mine, all]
+          description: >-
+            "mine" narrows the search to the projects the caller is a registered
+            contact of; "all" or absent changes nothing. It can only narrow.
 
     SearchProjectsRequest:
       description: >
@@ -7213,15 +7234,25 @@ components:
 
     CaseUpdateRequest:
       description: >
-        Exactly one of stateKey or watchList is required. stateKey carries
-        ServiceNow's numeric choice-list id (see case_enum_mapping.go), not
-        entity-service's own string enum.
+        Exactly one of stateKey, watchList, or addWatchers/removeWatchers is
+        required. stateKey carries ServiceNow's numeric choice-list id (see
+        case_enum_mapping.go), not entity-service's own string enum.
       type: object
       properties:
         stateKey:
           type: integer
         watchList:
           type: array
+          items:
+            type: string
+        addWatchers:
+          type: array
+          description: Emails to add to the watch list, applied against the stored list.
+          items:
+            type: string
+        removeWatchers:
+          type: array
+          description: Emails to remove from the watch list, applied against the stored list.
           items:
             type: string
 
@@ -9615,6 +9646,13 @@ components:
               type: array
               items:
                 type: string
+            scope:
+              type: string
+              enum: [mine, all]
+              description: >-
+                "mine" narrows the search to the projects (and their cases) the
+                caller is a registered contact of; "all" or absent changes nothing.
+                It can only narrow.
         sortBy:
           type: object
           properties:

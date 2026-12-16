@@ -366,6 +366,9 @@ type SMEIncidentEscalatedAlert struct {
 	OnCallAt     string
 	EscalatedAt  string
 	IncidentLink string
+	// StopLink opens the portal's "Stop call alerts" page for the incident,
+	// which also closes its SME pages. Empty shows no button.
+	StopLink string
 }
 
 // SendSMEIncidentEscalatedAlert posts the "<SME team> | <priority> Priority Incident Escalated" card an SME ladder's rung replies sit under.
@@ -413,10 +416,15 @@ func buildSMEIncidentEscalatedCard(a SMEIncidentEscalatedAlert) chatCardMessage 
 		}
 	}
 	summary = append(summary, chatCardWidget{DecoratedText: &chatDecoratedText{TopLabel: "SME on call", Text: onCall, WrapText: true}})
+	var buttons []chatButton
 	if a.IncidentLink != "" {
-		summary = append(summary, chatCardWidget{ButtonList: &chatButtonList{
-			Buttons: []chatButton{{Text: "View Incident", OnClick: chatOnClick{OpenLink: chatOpenLink{URL: a.IncidentLink}}}},
-		}})
+		buttons = append(buttons, chatButton{Text: "View Incident", OnClick: chatOnClick{OpenLink: chatOpenLink{URL: a.IncidentLink}}})
+	}
+	if a.StopLink != "" {
+		buttons = append(buttons, chatButton{Text: "Stop calls", OnClick: chatOnClick{OpenLink: chatOpenLink{URL: a.StopLink}}})
+	}
+	if len(buttons) > 0 {
+		summary = append(summary, chatCardWidget{ButtonList: &chatButtonList{Buttons: buttons}})
 	}
 	details := []string{
 		caseAlertLine(`<b>Priority:</b> %s`, orEmDash(priority.label)),

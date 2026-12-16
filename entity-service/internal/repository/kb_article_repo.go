@@ -222,9 +222,9 @@ func (r *kbArticleRepo) SearchKBArticles(ctx context.Context, req domain.SearchK
 	}
 
 	if req.PublicOnly {
+		// The public portal's view: only articles of active, public knowledge
+		// bases, and only published ones whatever req.States asked for.
 		where += " AND knowledge_base_id IN (SELECT id FROM knowledge_base WHERE active = true AND is_public = true)"
-		// When filtering for public content, also enforce published state
-		// regardless of what the caller sent in req.States.
 		where += " AND state = 'published'"
 	}
 

@@ -103,8 +103,7 @@ func legalChangeRequestNextStatesForModel(state *string, model string, customerR
 // ValidateCreateChangeRequestCustomerGates is the create-time half of the rule: an
 // Emergency change cannot be created with either customer box ticked. Exported, like
 // ValidateCreateChangeRequestType, so every create path applies the identical rule and
-// message -- in particular BEFORE the previous system is called on the dual-write path, where a
-// refusal after the fact would strand a record there with no PostgreSQL row.
+// message.
 func ValidateCreateChangeRequestCustomerGates(t *domain.ChangeRequestType, approvalRequired, reviewRequired *bool) error {
 	if t == nil || !isEmergencyModel(changeRequestTypeToChangeModel[*t]) {
 		return nil

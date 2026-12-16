@@ -34,7 +34,10 @@ const (
 	activeKBLoadTimeout = 10 * time.Second
 )
 
-// kbSet is the set of active knowledge bases, lower-case UUID -> title.
+// kbSet is the set of servable knowledge bases, lower-case UUID -> title: the
+// ones that are active and not marked non-public. The list call already asks
+// entity-service for public ones only; the check here is a second line in case
+// that parameter is ignored by an entity-service that still sends the flag.
 type kbSet map[string]string
 
 // has reports whether the knowledge base id (any case) is in the set.
@@ -97,6 +100,13 @@ func (c *activeKBCache) get(ctx context.Context) (kbSet, error) {
 	return f.set, f.err
 }
 
+// nonPublic reports whether entity-service explicitly marked the knowledge base
+// non-public. An absent flag is not non-public: that entity-service has no such
+// distinction, so refusing everything would only take the portal down.
+func nonPublic(kb entity.KnowledgeBase) bool {
+	return kb.IsPublic != nil && !*kb.IsPublic
+}
+
 // errLoadPanicked is what callers waiting on a load see when the loader panics.
 var errLoadPanicked = errors.New("active knowledge base load panicked")
 
@@ -121,7 +131,7 @@ func (c *activeKBCache) load(ctx context.Context, f *kbFlight) {
 		default:
 			set := make(kbSet, len(kbs))
 			for _, kb := range kbs {
-				if id, ok := normalizeID(kb.ID); ok && kb.Active {
+				if id, ok := normalizeID(kb.ID); ok && kb.Active && !nonPublic(kb) {
 					set[id] = kb.Title
 				}
 			}

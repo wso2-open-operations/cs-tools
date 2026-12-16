@@ -96,7 +96,7 @@ export interface CsmCaseRow {
   /**
    * Engagement payment type display label (e.g. "Paid", "FOC"), only
    * meaningful when `caseType` is `"engagement"`. Carried through unmodified
-   * from the backend, like `engagementType`; see `isFocPaymentType`.
+   * from the backend, like `engagementType`.
    */
   engagementPaymentType?: string;
   /**

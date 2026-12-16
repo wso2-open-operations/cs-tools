@@ -179,12 +179,12 @@ func TestRegistrationMetadataIsStoredKeptAndReported(t *testing.T) {
 func seedValidationRun(t *testing.T, pairing, product string, values map[string]string) {
 	t.Helper()
 	ctx := context.Background()
-	// Its own playbook, named for this test: playbook names are unique and the
-	// validation tests author theirs too.
+	// Its own playbook, with a unique name (names are unique per product and this
+	// helper is called more than once for a product).
 	var playbookID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO plg_playbook (product_id, name, lifecycle_stage, playbook_type, display_order, active)
-		VALUES ((SELECT id FROM plg_product WHERE code = $1), 'Registration metadata test', 'REGISTRATION', 'PROGRESSIVE', 1, TRUE)
+		VALUES ((SELECT id FROM plg_product WHERE code = $1), 'Registration metadata test ' || gen_random_uuid()::TEXT, 'REGISTRATION', 'PROGRESSIVE', 1, TRUE)
 		RETURNING id::TEXT`, product).Scan(&playbookID); err != nil {
 		t.Fatalf("seed playbook: %v", err)
 	}

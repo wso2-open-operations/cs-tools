@@ -89,13 +89,18 @@ func TestServeAlertE2EHarness(t *testing.T) {
 			h.scenario(t, sc)
 		}
 		t.Run("no alert left unlinked", func(t *testing.T) { h.noneUnlinked(t) })
+	case "smart":
+		if h.dev {
+			t.Fatal("ALERT_E2E_MODE=smart runs locally only: it raises and resolves smart incidents")
+		}
+		h.scenario(t, e2eScenario{"S16", "smart incidents: the model groups a window, one smart incident per group, resolve cascades", false, h.smartIncident, ""})
 	case "hybrid":
 		if h.dev {
 			t.Fatal("ALERT_E2E_MODE=hybrid has no dev scenario yet (S12 runs locally and in CI only): run dev in v2")
 		}
 		h.scenario(t, e2eScenario{"S12", "hybrid stores alerts and raises nothing", false, h.hybrid, ""})
 	default:
-		t.Fatalf("ALERT_E2E_MODE = %q, want v2 or hybrid", mode)
+		t.Fatalf("ALERT_E2E_MODE = %q, want v2, hybrid or smart", mode)
 	}
 }
 

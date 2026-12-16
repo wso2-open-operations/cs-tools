@@ -389,6 +389,7 @@ type LifecycleCatalogue struct {
 // Product, stage and tier match an organisation when *any* of its pairings
 // match — the only coherent reading once the stage belongs to the pairing.
 type OrganizationSearchFilters struct {
+	// Query matches the Cloud organisation id only.
 	Query             string             `json:"query"`
 	OrganizationName  string             `json:"organizationName"`
 	RegisteredEmail   string             `json:"registeredEmail"`
@@ -570,6 +571,8 @@ type RegistrationMetadata struct {
 	InitialReferringDomain *string `json:"initialReferringDomain"`
 	SignInMethod           *string `json:"signInMethod"`
 	PreferredLanguage      *string `json:"preferredLanguage"`
+	// Region is the region the organisation was registered in, as the source sent it.
+	Region *string `json:"region"`
 }
 
 // ---------------------------------------------------------------------------
@@ -589,6 +592,8 @@ type OrganizationIdentity struct {
 	RegisteredEmail  *string `json:"registeredEmail"`
 	// OwnerUserID resolves a cloud organisation's email.
 	OwnerUserID *string `json:"ownerUserId"`
+	// Region is the signup region (us, eu), which picks the Cloud that answers; nil when none.
+	Region *string `json:"region"`
 }
 
 // OrganizationIdentitiesResponse lists the organisations that exist; unknown ids are absent.
@@ -1253,6 +1258,8 @@ type DashboardAnalytics struct {
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
 	// UTMSources counts entry registrations by the utm_source of the landing URL.
 	UTMSources []CountByLabel `json:"utmSources"`
+	// RegistrationsByRegion counts entry registrations by the region they were registered in.
+	RegistrationsByRegion []CountByLabel `json:"registrationsByRegion"`
 	// EmailClassification counts entry registrations by the owner's email classification.
 	EmailClassification []CountByLabel `json:"emailClassification"`
 	// QualificationOverview counts entry registrations by eligibility outcome.

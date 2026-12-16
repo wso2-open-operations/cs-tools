@@ -123,6 +123,35 @@ func TestLogCollectionStartDispatchesTheRequest(t *testing.T) {
 	}
 }
 
+func TestLogCollectionStartDispatchesARequestByComponentID(t *testing.T) {
+	gh := &recordingDispatcher{}
+	svc := newTestLogCollectionService(&logCollectionCases{view: openServiceRequest()}, gh, "wso2-cs/saas-sre-automations")
+	req := validLogCollectionRequest()
+	req.PodName = ""
+	req.Environment = ""
+	req.ComponentID = " 3F2504E0-4F89-41D3-9A0C-0305E82C3301 "
+	req.EnvironmentID = "9b6b4d1e-2c3a-4f5b-8d7e-1a2b3c4d5e6f"
+
+	if err := svc.Start(csmPortalUserCtx(), logCollectionTestCaseID, req); err != nil {
+		t.Fatal(err)
+	}
+	if len(gh.calls) != 1 {
+		t.Fatalf("dispatches = %d, want 1", len(gh.calls))
+	}
+	got := gh.calls[0].payload
+	if got["pod_name"] != "" {
+		t.Errorf("pod_name = %v, want empty", got["pod_name"])
+	}
+	// The pipeline lower-cases the IDs itself, so they are passed on as typed.
+	wantOptions := map[string]any{
+		"component_id":   "3F2504E0-4F89-41D3-9A0C-0305E82C3301",
+		"environment_id": "9b6b4d1e-2c3a-4f5b-8d7e-1a2b3c4d5e6f",
+	}
+	if !reflect.DeepEqual(got["options"], wantOptions) {
+		t.Fatalf("options = %v, want %v", got["options"], wantOptions)
+	}
+}
+
 func TestLogCollectionStartRefusesTheRequest(t *testing.T) {
 	closedOn := logCollectionTestNow.Add(-time.Second)
 	closedState := domain.CaseStateClosed
@@ -155,7 +184,25 @@ func TestLogCollectionStartRefusesTheRequest(t *testing.T) {
 		},
 		{
 			name:    "a required answer missing",
+			req:     func(r *domain.StartLogCollectionRequest) { r.Cluster = "  " },
+			wantErr: &apierror.ValidationError{},
+		},
+		{
+			name:    "no pod name, component ID or namespace",
 			req:     func(r *domain.StartLogCollectionRequest) { r.PodName = "  " },
+			wantErr: &apierror.ValidationError{},
+		},
+		{
+			name: "a component ID that is not a UUID",
+			req: func(r *domain.StartLogCollectionRequest) {
+				r.PodName = ""
+				r.ComponentID = "orders-api"
+			},
+			wantErr: &apierror.ValidationError{},
+		},
+		{
+			name:    "an environment ID that is not a UUID",
+			req:     func(r *domain.StartLogCollectionRequest) { r.EnvironmentID = "production" },
 			wantErr: &apierror.ValidationError{},
 		},
 		{
@@ -271,6 +318,26 @@ func TestLogCollectionPurgeRefusesAnotherClient(t *testing.T) {
 	var forbidden *apierror.ForbiddenError
 	if !errors.As(err, &forbidden) {
 		t.Fatalf("err = %T %v", err, err)
+	}
+	if len(gh.calls) != 0 {
+		t.Fatal("dispatched anyway")
+	}
+}
+
+// A malformed case id is refused as such, before the configuration is checked,
+// so it reads as the caller's mistake rather than an unavailable service.
+func TestLogCollectionRefusesAMalformedCaseID(t *testing.T) {
+	gh := &recordingDispatcher{}
+	svc := newTestLogCollectionService(&logCollectionCases{view: openServiceRequest()}, gh, "")
+
+	for name, call := range map[string]func() error{
+		"start": func() error { return svc.Start(csmPortalUserCtx(), "case-1", validLogCollectionRequest()) },
+		"purge": func() error { return svc.Purge(csmPortalUserCtx(), "case-1") },
+	} {
+		var invalid *apierror.ValidationError
+		if err := call(); !errors.As(err, &invalid) {
+			t.Errorf("%s: err = %T %v, want a ValidationError", name, err, err)
+		}
 	}
 	if len(gh.calls) != 0 {
 		t.Fatal("dispatched anyway")
