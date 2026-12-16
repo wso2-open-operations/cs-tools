@@ -56,8 +56,8 @@ func main() {
 	// UMT_INTEGRATION_ACTOR_EMAIL is this service's own trusted M2M actor
 	// identity, asserted on POST /cases/{id}/comments (CreateCaseComment)
 	// and POST /cases/{id}/tags (AddCaseTag), as entity-service's
-	// actorEmail field. It must match an entry in entity-service's
-	// M2M_TRUSTED_ACTOR_EMAILS allowlist or every call needing it 403s.
+	// actorEmail field. entity-service honors it only when this service's
+	// client id is in its M2M_CLIENT_IDS, or every call needing it 403s.
 	// Optional here at startup by design: an empty/unset value is a
 	// deploy-time misconfiguration, not something this service validates
 	// defensively -- the resulting entity-service 403 surfaces normally.

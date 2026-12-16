@@ -67,8 +67,6 @@ paths:
       description: >
         Profile fields (id, email, firstName, lastName, timeZone, roles) are
         sourced from entity-service; phoneNumber is sourced from SCIM.
-        entity-service only serves this route when deployed with
-        DATA_SOURCE=servicenow.
       operationId: getUsersMe
       responses:
         "200":
@@ -105,8 +103,7 @@ paths:
       summary: Update the logged-in user's phone number and/or time zone.
       description: >
         phoneNumber is updated via SCIM; timeZone is updated via
-        entity-service (DATA_SOURCE=servicenow only). At least one field is
-        required.
+        entity-service. At least one field is required.
       operationId: patchUsersMe
       requestBody:
         description: User update payload — at least one field required.

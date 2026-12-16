@@ -86,39 +86,22 @@ func (h *ReferenceHandler) SearchTeams(w http.ResponseWriter, r *http.Request) {
 	}
 
 	page := directory.ClampPagination(req.Pagination)
-	upstreamBody, err := json.Marshal(map[string]any{
-		"filters":    map[string]string{"searchQuery": strings.TrimSpace(req.Filters.SearchQuery)},
-		"pagination": page,
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
-		return
-	}
-	raw, err := h.entity.SearchTeams(r.Context(), upstreamBody)
+	upstreamTeams, total, err := h.searchEntityTeams(r.Context(), strings.TrimSpace(req.Filters.SearchQuery), page)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity SearchTeams failed", "err", err)
+		if errors.Is(err, errUnreadableTeams) {
+			writeError(w, http.StatusBadGateway, "Failed to search teams.")
+			return
+		}
 		mapUpstreamErrorGeneric(w, err, "Failed to search teams.")
-		return
-	}
-
-	var upstream struct {
-		Teams []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"teams"`
-		Total int `json:"total"`
-	}
-	if err := json.Unmarshal(raw, &upstream); err != nil {
-		slog.ErrorContext(r.Context(), "entity SearchTeams returned an unreadable body", "err", err)
-		writeError(w, http.StatusBadGateway, "Failed to search teams.")
 		return
 	}
 
 	// A team the registry knows keeps its registry key as id, plus its family and
 	// group ids, because every consumer of a team id resolves it by key. One it
 	// does not know is listed by its `team` id and name alone.
-	teams := make([]directory.TeamResult, 0, len(upstream.Teams))
-	for _, t := range upstream.Teams {
+	teams := make([]directory.TeamResult, 0, len(upstreamTeams))
+	for _, t := range upstreamTeams {
 		if known, ok := h.dir.TeamResultByGroupName(t.Name); ok {
 			teams = append(teams, known)
 			continue
@@ -126,8 +109,54 @@ func (h *ReferenceHandler) SearchTeams(w http.ResponseWriter, r *http.Request) {
 		teams = append(teams, directory.TeamResult{ID: t.ID, Name: t.Name})
 	}
 	writeJSONValue(w, http.StatusOK, directory.SearchTeamsResponse{
-		Teams: teams, Total: upstream.Total, Offset: page.Offset, Limit: page.Limit,
+		Teams: teams, Total: total, Offset: page.Offset, Limit: page.Limit,
 	})
+}
+
+// entityTeamPageSize is the most teams entity-service returns per request; it
+// rejects a larger limit, so a bigger catalogue page is fetched in several calls.
+const entityTeamPageSize = 50
+
+var errUnreadableTeams = errors.New("unreadable team search response")
+
+type upstreamTeam struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// searchEntityTeams reads page from the entity service's `team` table, one
+// request of at most entityTeamPageSize at a time, and returns the teams with
+// the upstream total.
+func (h *ReferenceHandler) searchEntityTeams(ctx context.Context, query string, page directory.Pagination) ([]upstreamTeam, int, error) {
+	var teams []upstreamTeam
+	total := 0
+	for len(teams) < page.Limit {
+		size := min(entityTeamPageSize, page.Limit-len(teams))
+		body, err := json.Marshal(map[string]any{
+			"filters":    map[string]string{"searchQuery": query},
+			"pagination": directory.Pagination{Limit: size, Offset: page.Offset + len(teams)},
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		raw, err := h.entity.SearchTeams(ctx, body)
+		if err != nil {
+			return nil, 0, err
+		}
+		var upstream struct {
+			Teams []upstreamTeam `json:"teams"`
+			Total int            `json:"total"`
+		}
+		if err := json.Unmarshal(raw, &upstream); err != nil {
+			return nil, 0, errUnreadableTeams
+		}
+		teams = append(teams, upstream.Teams...)
+		total = upstream.Total
+		if len(upstream.Teams) < size {
+			break
+		}
+	}
+	return teams, total, nil
 }
 
 // decodeSearch carries the shared auth / read-body / decode sequence for both
