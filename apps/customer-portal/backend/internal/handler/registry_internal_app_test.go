@@ -18,6 +18,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
@@ -26,10 +27,11 @@ import (
 type fakeRegistryEntity struct {
 	entityUserProjectClient
 	contacts []entity.ProjectContact
+	err      error
 }
 
 func (f *fakeRegistryEntity) ListProjectContacts(context.Context, string) ([]entity.ProjectContact, error) {
-	return f.contacts, nil
+	return f.contacts, f.err
 }
 
 // TestRegistryIsAdminFor: on an Internal App Support project a global
@@ -54,10 +56,23 @@ func TestRegistryIsAdminFor(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := NewRegistryHandler(&fakeRegistryEntity{contacts: tc.contacts}, nil, "wso2_admin")
-			got, err := h.isAdminFor(context.Background(), tc.roles, entity.ProjectDetailsView{ID: "p1", SubscriptionType: tc.subType}, "me@example.com")
-			if err != nil || got != tc.want {
-				t.Fatalf("isAdminFor = %v, %v; want %v", got, err, tc.want)
+			got := h.isAdminFor(context.Background(), tc.roles, entity.ProjectDetailsView{ID: "p1", SubscriptionType: tc.subType}, "me@example.com")
+			if got != tc.want {
+				t.Fatalf("isAdminFor = %v; want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestRegistryIsAdminFor_ContactReadFailureIsNotAdmin: an unknown answer never
+// grants admin, and never blocks the owner-only path.
+func TestRegistryIsAdminFor_ContactReadFailureIsNotAdmin(t *testing.T) {
+	h := NewRegistryHandler(&fakeRegistryEntity{err: errors.New("boom")}, nil, "wso2_admin")
+	project := entity.ProjectDetailsView{ID: "p1", SubscriptionType: "internal_app_support"}
+	if h.isAdminFor(context.Background(), []string{"customer_admin"}, project, "me@example.com") {
+		t.Fatal("contact read failure must not grant admin")
+	}
+	if !h.isAdminFor(context.Background(), []string{"wso2_admin"}, project, "me@example.com") {
+		t.Fatal("the configured WSO2 admin role must still count")
 	}
 }
