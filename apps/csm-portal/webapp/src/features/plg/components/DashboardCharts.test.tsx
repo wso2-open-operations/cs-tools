@@ -224,17 +224,17 @@ describe("DashboardCharts", () => {
     });
   });
 
-  it("orders the cards: region after the trends, UTM campaigns after the entry product, qualification after email classification", () => {
+  it("orders the cards: region after the trends, activations beside the entry product, UTM campaigns after them, qualification after email classification", () => {
     render(<DashboardCharts data={data} />);
     const order = [
       "Registration Trends",
       "Registrations by Region",
       "Registrations by Entry Product",
+      "Organisations by Activated Product",
       "UTM Campaigns of the Registrations",
       "Email Classification by Registration",
       "Registration Qualification Overview",
       "Qualified Registrations with UTM Campaign",
-      "Organisations by Activated Product",
     ].map((t) => screen.getByText(t));
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -119,11 +119,27 @@ export function DashboardCharts({
       </Grid>
 
       <Grid container spacing={2}>
-        <Grid size={{ xs: 12, md: 4 }}>
+        <Grid size={{ xs: 12, md: 6 }}>
           <SectionCard fill title="Registrations by Entry Product">
             {data ? <CountBarChart data={data.registrationsByEntryProduct} onSelect={pick("Entry product", "entryProduct")} /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <SectionCard fill title="Organisations by Activated Product">
+            <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
+              Created by tracking console access events: an organisation counts for a product the first time it
+              opens that product's console, within its trial.
+            </Typography>
+            {data ? (
+              <CountBarChart data={data.activationsByProduct} onSelect={pick("Activated product", "activatedProduct")} />
+            ) : (
+              <LoadingBlock />
+            )}
+          </SectionCard>
+        </Grid>
+      </Grid>
+
+      <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="UTM Campaigns of the Registrations">
             {data ? <DonutChart data={readable(data.utmCampaigns)} solid onSelect={pick("UTM campaign", "utmCampaign")} /> : <LoadingBlock />}
@@ -139,9 +155,6 @@ export function DashboardCharts({
               /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
-      </Grid>
-
-      <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="Registration Qualification Overview">
             {data ? <DonutChart
@@ -151,7 +164,10 @@ export function DashboardCharts({
               /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
-        <Grid size={{ xs: 12, md: 8 }}>
+      </Grid>
+
+      <Grid container spacing={2}>
+        <Grid size={{ xs: 12 }}>
           <SectionCard fill title="Qualified Registrations with UTM Campaign">
             {data ? (
               <StackedBarChart
@@ -167,22 +183,6 @@ export function DashboardCharts({
                     : undefined
                 }
               />
-            ) : (
-              <LoadingBlock />
-            )}
-          </SectionCard>
-        </Grid>
-      </Grid>
-
-      <Grid container spacing={2}>
-        <Grid size={{ xs: 12, md: 6 }}>
-          <SectionCard fill title="Organisations by Activated Product">
-            <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
-              Created by tracking console access events: an organisation counts for a product the first time it
-              opens that product's console, within its trial.
-            </Typography>
-            {data ? (
-              <CountBarChart data={data.activationsByProduct} onSelect={pick("Activated product", "activatedProduct")} />
             ) : (
               <LoadingBlock />
             )}
