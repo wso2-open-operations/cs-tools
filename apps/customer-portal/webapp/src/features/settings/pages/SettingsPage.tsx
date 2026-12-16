@@ -63,26 +63,36 @@ export default function SettingsPage(): JSX.Element {
   // holds the project's own Admin group there manages its users, and only there.
   const isInternalApp = isInternalAppSupportProject(projectDetails?.type?.label);
   const { data: projectContacts } = useGetProjectContacts(projectId || "");
-  const isInternalProjectAdmin = useMemo(() => {
+  // The caller's own Admin membership on THIS project (any project type). It is
+  // what lets WSO2 staff -- who hold no account-wide admin role -- manage the
+  // users of a project they are an Admin contact of, as a customer would.
+  const isProjectAdminContact = useMemo(() => {
     const me = userDetails?.email?.trim().toLowerCase();
     return (
-      isInternalApp &&
       !!me &&
       (projectContacts ?? []).some(
         (c) => c.isCsAdmin && c.email?.trim().toLowerCase() === me,
       )
     );
-  }, [isInternalApp, projectContacts, userDetails?.email]);
+  }, [projectContacts, userDetails?.email]);
+  const isInternalProjectAdmin = isInternalApp && isProjectAdminContact;
+  const isStaff = useMemo(() => {
+    const roles = normalizeCustomerRoles(userDetails?.roles);
+    return roles.includes("internal") || roles.includes("agent");
+  }, [userDetails?.roles]);
   // Partner admins manage contacts too; the backend already allows them. On an
   // Internal App Support project the account-wide admin roles do not count:
-  // only the project's own Admin manages its users.
+  // only the project's own Admin manages its users. A staff user (account
+  // manager, CSM, technical owner...) who is an Admin contact of the project is
+  // treated as that project's admin; without a contact they stay read only.
   const canManageUsers = useMemo(
     () =>
       isInternalApp
         ? isInternalProjectAdmin
         : isCustomerAdmin ||
-          normalizeCustomerRoles(userDetails?.roles).includes("partner_admin"),
-    [isInternalApp, isCustomerAdmin, isInternalProjectAdmin, userDetails?.roles],
+          normalizeCustomerRoles(userDetails?.roles).includes("partner_admin") ||
+          (isStaff && isProjectAdminContact),
+    [isInternalApp, isCustomerAdmin, isInternalProjectAdmin, isStaff, isProjectAdminContact, userDetails?.roles],
   );
 
   // The AI Assistant settings save through PATCH /projects/{id}, which the

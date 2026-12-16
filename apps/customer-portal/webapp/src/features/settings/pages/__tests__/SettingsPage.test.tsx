@@ -151,6 +151,32 @@ describe("SettingsPage", () => {
     });
   });
 
+  describe("WSO2 staff on a regular project", () => {
+    const renderStaff = (contacts: unknown[]) => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@wso2.com", roles: ["internal"], isReadOnly: true } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label: "Managed Cloud Support" } } });
+      useGetProjectContactsMock.mockReturnValue({ data: contacts });
+      consumePendingSettingsTabMock.mockReturnValue(null);
+      render(<SettingsPage />);
+    };
+
+    it("lets staff who are an Admin contact of the project manage its users", () => {
+      renderStaff([{ email: "me@wso2.com", isCsAdmin: true }]);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "true");
+    });
+
+    it("keeps staff who are a plain contact read only", () => {
+      renderStaff([{ email: "me@wso2.com", isCsAdmin: false }]);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
+    });
+
+    it("keeps staff with no contact on the project read only", () => {
+      renderStaff([{ email: "someone@else.com", isCsAdmin: true }]);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
+    });
+  });
+
   describe("customer_admin privileges on an Internal App Support project", () => {
     const renderAs = (label: string, isCsAdmin: boolean, tab: string) => {
       useParamsMock.mockReturnValue({ projectId: "p-1" });

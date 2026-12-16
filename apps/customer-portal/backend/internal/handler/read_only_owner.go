@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
@@ -29,6 +30,25 @@ import (
 // first. Customers and staff are untouched.
 func refuseReadOnlyOwner(w http.ResponseWriter, r *http.Request) bool {
 	if !entity.ViewAllReadOnly(r.Context()) {
+		return false
+	}
+	writeError(w, http.StatusForbidden, ErrMsgForbidden)
+	return true
+}
+
+// refuseReadOnlyOwnerUnlessContact is refuseReadOnlyOwner for a write on one
+// project. An account owner is read only everywhere except the projects they
+// are a contact of, where they act as a customer, so a write there goes ahead
+// and the project's own role checks decide the rest. Anything short of a
+// confirmed active membership (including a failed contact read) refuses.
+func refuseReadOnlyOwnerUnlessContact(w http.ResponseWriter, r *http.Request, lister projectContactLister, projectID, email string) bool {
+	if !entity.ViewAllReadOnly(r.Context()) {
+		return false
+	}
+	contacts, err := lister.ListProjectContacts(r.Context(), projectID)
+	if err != nil {
+		slog.WarnContext(r.Context(), "read-only owner write refused: project contacts unavailable", "projectID", projectID, "err", summarizeErr(err))
+	} else if isActiveProjectMember(contacts, email) {
 		return false
 	}
 	writeError(w, http.StatusForbidden, ErrMsgForbidden)

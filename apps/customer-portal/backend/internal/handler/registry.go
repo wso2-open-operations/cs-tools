@@ -135,13 +135,13 @@ func (h *RegistryHandler) CreateRegistryToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	if refuseReadOnlyOwner(w, r) {
-		return
-	}
-
 	projectID := r.PathValue("id")
 	if projectID == "" || !uuidRe.MatchString(projectID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+
+	if refuseReadOnlyOwnerUnlessContact(w, r, h.entity, projectID, user.Email) {
 		return
 	}
 
@@ -295,6 +295,12 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
+
+	// A read-only account owner may change tokens only on a project they are a
+	// contact of; the token's own project decides, not the request path.
+	if refuseReadOnlyOwnerUnlessContact(w, r, h.entity, info.SnProjectID, user.Email) {
+		return false
+	}
 	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
 
 	if !isAdmin && (info.TokenType == registry.TokenTypeService || info.CreatedFor != user.Email) {
@@ -310,10 +316,6 @@ func (h *RegistryHandler) DeleteRegistryToken(w http.ResponseWriter, r *http.Req
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-
-	if refuseReadOnlyOwner(w, r) {
 		return
 	}
 
@@ -344,10 +346,6 @@ func (h *RegistryHandler) RegenerateRegistryToken(w http.ResponseWriter, r *http
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-
-	if refuseReadOnlyOwner(w, r) {
 		return
 	}
 
