@@ -177,6 +177,42 @@ describe("SettingsPage", () => {
     });
   });
 
+  describe("a project's own Admin contact without the global customer_admin role", () => {
+    const renderAs = (label: string, isCsAdmin: boolean, tab: string) => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@acme.com", roles: ["customer_user"] } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label } } });
+      useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@acme.com", isCsAdmin }] });
+      consumePendingSettingsTabMock.mockReturnValue(tab);
+      render(<SettingsPage />);
+    };
+
+    it.each(["Managed Cloud Support", "Internal App Support"])("edits AI settings on %s", (label) => {
+      renderAs(label, true, "ai");
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "true");
+    });
+
+    it.each(["Managed Cloud Support", "Internal App Support"])("manages users on %s", (label) => {
+      renderAs(label, true, null as unknown as string);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "true");
+    });
+
+    it("has registry-token admin powers on their project", () => {
+      renderAs("Managed Cloud Support", true, "registryTokens");
+      expect(screen.getByText("registry-settings")).toHaveAttribute("data-is-admin", "true");
+    });
+
+    it("has no admin powers as a plain contact", () => {
+      renderAs("Managed Cloud Support", false, "ai");
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "false");
+    });
+
+    it("cannot manage users as a plain contact", () => {
+      renderAs("Managed Cloud Support", false, null as unknown as string);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
+    });
+  });
+
   describe("customer_admin privileges on an Internal App Support project", () => {
     const renderAs = (label: string, isCsAdmin: boolean, tab: string) => {
       useParamsMock.mockReturnValue({ projectId: "p-1" });
