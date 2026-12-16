@@ -13625,7 +13625,7 @@ paths:
         - name: health
           in: query
           required: false
-          description: "Repeatable. `NONE`, `HEALTHY` or `AT_RISK`."
+          description: "Repeatable. `NONE`, `HEALTHY`, `AT_RISK` or `SUSPENDED`."
           schema:
             type: string
         - name: reason
@@ -34121,6 +34121,12 @@ components:
             type: string
         subscriptionTiers:
           type: array
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `PAYG` or `ENTERPRISE`."
+          items:
+            type: string
+        healthStates:
+          type: array
+          description: "`NONE`, `HEALTHY`, `AT_RISK` or `SUSPENDED`. The organisation search matches an organisation with a pairing in any of them; the registration search matches the row's own."
           items:
             type: string
         ownerIds:
@@ -34290,10 +34296,10 @@ components:
           type: string
         healthState:
           type: string
-          description: "`NONE` (not yet marked), `HEALTHY` or `AT_RISK`."
+          description: "`NONE` (not yet marked), `HEALTHY`, `AT_RISK` or `SUSPENDED`."
         subscriptionTier:
           type: string
-          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED` or `PAYG`."
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `PAYG` or `ENTERPRISE`."
         reason:
           type: string
           description: Required whenever a tracked axis changes. Must not be blank.
