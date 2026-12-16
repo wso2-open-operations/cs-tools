@@ -35195,6 +35195,9 @@ components:
           type: string
         type:
           type: string
+        hasAccounts:
+          type: boolean
+          description: True when an account names the team as its CRE or SRE team.
 
     SearchTeamsResponse:
       type: object
