@@ -151,6 +151,88 @@ describe("SettingsPage", () => {
     });
   });
 
+  describe("WSO2 staff on a regular project", () => {
+    const renderStaff = (contacts: unknown[]) => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@wso2.com", roles: ["internal"], isReadOnly: true } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label: "Managed Cloud Support" } } });
+      useGetProjectContactsMock.mockReturnValue({ data: contacts });
+      consumePendingSettingsTabMock.mockReturnValue(null);
+      render(<SettingsPage />);
+    };
+
+    it("lets staff who are an Admin contact of the project manage its users", () => {
+      renderStaff([{ email: "me@wso2.com", isCsAdmin: true }]);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "true");
+    });
+
+    it("treats the admin role as internal too", () => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "me@wso2.com", roles: ["admin"] } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label: "Managed Cloud Support" } } });
+      useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@wso2.com", isCsAdmin: true }] });
+      consumePendingSettingsTabMock.mockReturnValue(null);
+      render(<SettingsPage />);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "true");
+    });
+
+    it("keeps staff who are a plain contact read only", () => {
+      renderStaff([{ email: "me@wso2.com", isCsAdmin: false }]);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
+    });
+
+    it("keeps staff with no contact on the project read only", () => {
+      renderStaff([{ email: "someone@else.com", isCsAdmin: true }]);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
+    });
+  });
+
+  describe("an internal user who is a project's own Admin contact without the global customer_admin role", () => {
+    const renderAs = (label: string, isCsAdmin: boolean, tab: string) => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@acme.com", roles: ["internal"] } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label } } });
+      useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@acme.com", isCsAdmin }] });
+      consumePendingSettingsTabMock.mockReturnValue(tab);
+      render(<SettingsPage />);
+    };
+
+    it.each(["Managed Cloud Support", "Internal App Support"])("edits AI settings on %s", (label) => {
+      renderAs(label, true, "ai");
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "true");
+    });
+
+    it.each(["Managed Cloud Support", "Internal App Support"])("manages users on %s", (label) => {
+      renderAs(label, true, null as unknown as string);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "true");
+    });
+
+    it("has registry-token admin powers on their project", () => {
+      renderAs("Managed Cloud Support", true, "registryTokens");
+      expect(screen.getByText("registry-settings")).toHaveAttribute("data-is-admin", "true");
+    });
+
+    it("gives an external user no admin powers from the contact row alone", () => {
+      useParamsMock.mockReturnValue({ projectId: "p-1" });
+      useGetUserDetailsMock.mockReturnValue({ data: { email: "Me@acme.com", roles: ["customer_user"] } });
+      useGetProjectDetailsMock.mockReturnValue({ data: { type: { label: "Managed Cloud Support" } } });
+      useGetProjectContactsMock.mockReturnValue({ data: [{ email: "me@acme.com", isCsAdmin: true }] });
+      consumePendingSettingsTabMock.mockReturnValue("ai");
+      render(<SettingsPage />);
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "false");
+    });
+
+    it("has no admin powers as a plain contact", () => {
+      renderAs("Managed Cloud Support", false, "ai");
+      expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "false");
+    });
+
+    it("cannot manage users as a plain contact", () => {
+      renderAs("Managed Cloud Support", false, null as unknown as string);
+      expect(screen.getByText("user-management")).toHaveAttribute("data-can-manage", "false");
+    });
+  });
+
   describe("customer_admin privileges on an Internal App Support project", () => {
     const renderAs = (label: string, isCsAdmin: boolean, tab: string) => {
       useParamsMock.mockReturnValue({ projectId: "p-1" });

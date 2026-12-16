@@ -80,29 +80,33 @@ func (h *RegistryHandler) isAdmin(roles []string) bool {
 	return false
 }
 
-// isAdminFor is isAdmin for a specific project. On an Internal App Support
-// project the account-wide admin roles do not count: only the project's own
-// Admin (or the configured WSO2 adminRole) is an admin there.
+// isAdminFor is isAdmin for a specific project.
 //
-// It cannot fail. If the contact read fails, the caller is treated as a
-// non-admin rather than the request being refused, so an ordinary owner keeps
-// the owner-only path (list, delete or regenerate their own token) to contain
-// a leaked credential. An unknown answer never grants admin.
-func (h *RegistryHandler) isAdminFor(ctx context.Context, roles []string, project entity.ProjectDetailsView, email string) bool {
-	if !isInternalAppSupportType(project.SubscriptionType) {
-		return h.isAdmin(roles)
-	}
-	for _, r := range roles {
+// Account admin roles count everywhere except Internal App Support projects.
+// An internal user who is the project's own Admin contact is an admin there
+// whatever their global role; an external user never is. A read-only account
+// owner is an admin only through that Admin contact, never through a global
+// role. If the contact read fails the caller is a non-admin, so an owner can
+// still manage their own tokens.
+func (h *RegistryHandler) isAdminFor(ctx context.Context, me entity.GetUserMeResponse, project entity.ProjectDetailsView, email string) bool {
+	for _, r := range me.Roles {
 		if r == h.adminRole {
 			return true
 		}
 	}
-	_, projectAdmin, err := internalAppProjectAdmin(ctx, h.entity, project, email)
+	internalApp := isInternalAppSupportType(project.SubscriptionType)
+	if !internalApp && !entity.ViewAllReadOnly(ctx) && hasAccountAdminRole(me.Roles) {
+		return true
+	}
+	if !internalApp && me.UserType != entity.UserTypeInternal {
+		return false
+	}
+	contacts, err := h.entity.ListProjectContacts(ctx, project.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "registry admin check fell back to non-admin: project contacts unavailable", "projectID", project.ID, "err", summarizeErr(err))
 		return false
 	}
-	return projectAdmin
+	return hasProjectAdminRole(contacts, email)
 }
 
 // writeUpstreamMessage maps err to an HTTP response using the upstream
@@ -135,13 +139,13 @@ func (h *RegistryHandler) CreateRegistryToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	if refuseReadOnlyOwner(w, r) {
-		return
-	}
-
 	projectID := r.PathValue("id")
 	if projectID == "" || !uuidRe.MatchString(projectID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+
+	if refuseReadOnlyOwnerUnlessContact(w, r, h.entity, projectID, user.Email) {
 		return
 	}
 
@@ -172,7 +176,7 @@ func (h *RegistryHandler) CreateRegistryToken(w http.ResponseWriter, r *http.Req
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
 		return
 	}
-	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+	isAdmin := h.isAdminFor(r.Context(), userDetails, project, user.Email)
 
 	if !isAdmin && req.TokenType == registry.TokenTypeService {
 		writeError(w, http.StatusForbidden, "Only admins can create service tokens.")
@@ -244,7 +248,7 @@ func (h *RegistryHandler) SearchRegistryTokens(w http.ResponseWriter, r *http.Re
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
 		return
 	}
-	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+	isAdmin := h.isAdminFor(r.Context(), userDetails, project, user.Email)
 
 	req := registry.TokenSearchPayload{SnProjectID: projectID, SnAccountID: project.Account.ID, IsAdmin: isAdmin}
 	if !isAdmin {
@@ -267,10 +271,15 @@ func (h *RegistryHandler) SearchRegistryTokens(w http.ResponseWriter, r *http.Re
 // that project. Returns ok=false (having already written a response) if any
 // step fails or the caller lacks permission — matching the shared
 // authorization pattern of both DeleteRegistryToken and RegenerateRegistryToken.
+// A read-only owner gets the same 403 for every failure, so the lookups do not
+// reveal which tokens exist.
 func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, tokenID, failureNoun string) (ok bool) {
 	token, err := h.registry.GetTokenByID(r.Context(), tokenID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "registry GetTokenByID failed", "userID", user.UserID, "tokenID", tokenID, "err", summarizeErr(err))
+		if refuseReadOnlyOwner(w, r) {
+			return false
+		}
 		writeUpstreamMessage(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
@@ -278,6 +287,9 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 	info, err := registry.DeriveTokenInfoFromDescription(token.Description)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "registry DeriveTokenInfoFromDescription failed", "userID", user.UserID, "tokenID", tokenID, "err", summarizeErr(err))
+		if refuseReadOnlyOwner(w, r) {
+			return false
+		}
 		writeError(w, http.StatusInternalServerError, "Failed to "+failureNoun+" token")
 		return false
 	}
@@ -285,6 +297,9 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 	userDetails, err := h.entity.GetMe(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetMe failed", "userID", user.UserID, "err", summarizeErr(err))
+		if refuseReadOnlyOwner(w, r) {
+			return false
+		}
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
@@ -292,10 +307,19 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 	project, err := h.entity.GetProject(r.Context(), info.SnProjectID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", info.SnProjectID, "err", summarizeErr(err))
+		if refuseReadOnlyOwner(w, r) {
+			return false
+		}
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
 		return false
 	}
-	isAdmin := h.isAdminFor(r.Context(), userDetails.Roles, project, user.Email)
+
+	// A read-only account owner may change tokens only on a project they are a
+	// contact of; the token's own project decides, not the request path.
+	if refuseReadOnlyOwnerUnlessContact(w, r, h.entity, info.SnProjectID, user.Email) {
+		return false
+	}
+	isAdmin := h.isAdminFor(r.Context(), userDetails, project, user.Email)
 
 	if !isAdmin && (info.TokenType == registry.TokenTypeService || info.CreatedFor != user.Email) {
 		writeError(w, http.StatusForbidden, "You don't have the necessary permissions to "+failureNoun+" this registry token.")
@@ -310,10 +334,6 @@ func (h *RegistryHandler) DeleteRegistryToken(w http.ResponseWriter, r *http.Req
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-
-	if refuseReadOnlyOwner(w, r) {
 		return
 	}
 
@@ -344,10 +364,6 @@ func (h *RegistryHandler) RegenerateRegistryToken(w http.ResponseWriter, r *http
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-
-	if refuseReadOnlyOwner(w, r) {
 		return
 	}
 

@@ -48,6 +48,7 @@ type productConsumptionClient interface {
 // verify the caller has access to a project before provisioning a license.
 type entityProjectAccessChecker interface {
 	GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error)
+	ListProjectContacts(ctx context.Context, projectID string) ([]entity.ProjectContact, error)
 	SearchDeployments(ctx context.Context, req entity.SearchDeploymentsRequest) (entity.SearchDeploymentsResponse, error)
 }
 
@@ -84,10 +85,6 @@ func (h *ProductConsumptionHandler) GetDeploymentLicense(w http.ResponseWriter, 
 		return
 	}
 
-	if refuseReadOnlyOwner(w, r) {
-		return
-	}
-
 	// See licenseProvisioningWriteDeadline's doc comment. Best-effort: an
 	// unrecognized ResponseWriter simply keeps the server's default timeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(licenseProvisioningWriteDeadline))
@@ -96,6 +93,10 @@ func (h *ProductConsumptionHandler) GetDeploymentLicense(w http.ResponseWriter, 
 	deploymentID := r.PathValue("deploymentId")
 	if !uuidRe.MatchString(projectID) || !uuidRe.MatchString(deploymentID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+
+	if refuseReadOnlyOwnerUnlessContact(w, r, h.entity, projectID, user.Email) {
 		return
 	}
 
