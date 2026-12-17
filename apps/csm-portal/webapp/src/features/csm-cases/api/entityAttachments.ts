@@ -472,6 +472,16 @@ export const UPLOAD_CANCELLED_MESSAGE = "The upload was cancelled.";
 /** Shown when a chunk could not be stored and the retries ran out. */
 export const UPLOAD_INTERRUPTED_MESSAGE = "The upload was interrupted. Please try again.";
 
+/**
+ * Shown when a chunk is refused at the network edge. A security filter that
+ * blocks a file's content answers with a page that carries no cross-origin
+ * headers, so the browser reports only a generic network failure for a chunk
+ * after the upload had already started fine.
+ */
+export const UPLOAD_BLOCKED_MESSAGE =
+  "The upload was likely blocked because the file contains content that looks suspicious. " +
+  "Please retry after reconnecting to the company VPN.";
+
 /** The user (or the app) aborted an upload. */
 export class EntityUploadAbortedError extends Error {
   constructor() {
@@ -530,7 +540,11 @@ async function sendChunk(
         throw new EntityUploadAbortedError();
       }
       if (attempt >= UPLOAD_CHUNK_ATTEMPTS || !chunkFailureIsTransient(err)) {
-        throw err instanceof BackendApiError ? err : new Error(UPLOAD_INTERRUPTED_MESSAGE);
+        if (err instanceof BackendApiError) throw err;
+        // A network failure on a chunk, right after the upload was accepted,
+        // is the signature of an edge block; a device that is offline is not.
+        const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+        throw new Error(offline ? UPLOAD_INTERRUPTED_MESSAGE : UPLOAD_BLOCKED_MESSAGE, { cause: err });
       }
       await pause(500 * 2 ** (attempt - 1), args.signal);
     }
