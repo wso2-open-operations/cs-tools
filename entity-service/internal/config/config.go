@@ -1584,10 +1584,27 @@ func (c *Config) DSN() string {
 // did. What still gates the integration is the outbound half: a token to
 // call GitHub with -- GITHUB_TOKEN, or per-repository ones in
 // GITHUB_REPO_TOKENS -- and the login whose own events must be ignored as ours.
+//
+// With the engineering entity service configured (ENGINEERING_ENTITY_BASE_URL)
+// no token is needed here: the case issue route and the repository config
+// reads go through it. The outbound worker is the exception, see
+// HasGithubOutbound.
 func (c *Config) HasGithubIntegration() bool {
 	return c.GithubIntegrationEnabled &&
-		(c.GithubToken != "" || c.hasRepoTokens()) &&
+		(c.HasEngineeringEntity() || c.hasGithubPAT()) &&
 		c.GithubIntegrationLogin != ""
+}
+
+// HasGithubOutbound reports whether the outbound worker can run. It sends
+// repository_dispatch events, which the engineering entity service cannot, so
+// it needs a GitHub token even when that service is configured.
+func (c *Config) HasGithubOutbound() bool {
+	return c.HasGithubIntegration() && c.hasGithubPAT()
+}
+
+// hasGithubPAT reports whether GITHUB_TOKEN or GITHUB_REPO_TOKENS holds a token.
+func (c *Config) hasGithubPAT() bool {
+	return c.GithubToken != "" || c.hasRepoTokens()
 }
 
 // hasRepoTokens reports whether GITHUB_REPO_TOKENS names at least one token.

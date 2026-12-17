@@ -71,7 +71,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `SALES_ENTITY_CLIENT_ID` | no | — | Choreo connection client id |
 | `SALES_ENTITY_CLIENT_SECRET` | no | — | Choreo connection client secret |
 | `SALES_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes for REST `sales/sales-entity-service`; overrides `OAUTH2_SCOPES` |
-| `ENGINEERING_ENTITY_BASE_URL` | no* | — | Engineering entity service base URL (https; a path is allowed). When set, specialist handoff issues are filed through it and `SPECIALIST_HANDOFF_GITHUB_TOKENS`/`GITHUB_TOKEN` are ignored for handoffs. *Switches the feature on; it then requires the shared `OAUTH2_TOKEN_URL`, `OAUTH2_CLIENT_ID` and `OAUTH2_CLIENT_SECRET` (it has no credential vars of its own) |
+| `ENGINEERING_ENTITY_BASE_URL` | no* | — | Engineering entity service base URL (https; a path is allowed). When set, no GitHub token is read for specialist handoffs, case issues (`POST /cases/{id}/github-issues`), the change-request sync or its repository config reads: `GITHUB_TOKEN`, `GITHUB_REPO_TOKENS` and `SPECIALIST_HANDOFF_GITHUB_TOKENS` are then ignored there and `GITHUB_INTEGRATION_ENABLED` needs no token. They are still used by the outbound worker and log collection (both send `repository_dispatch`, which the service cannot) and `GITHUB_INTEGRATION_LOGIN` must then be the login the service's GitHub token posts as (section "GitHub access through the engineering entity service"). *Switches the feature on; it then requires the shared `OAUTH2_TOKEN_URL`, `OAUTH2_CLIENT_ID` and `OAUTH2_CLIENT_SECRET` (it has no credential vars of its own) |
 | `ENGINEERING_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes; empty or unset falls back to `OAUTH2_SCOPES`, then no `scope` parameter; never validated |
 | `ATTACHMENT_MAX_MB` | no | 10 | Largest uploaded file, in megabytes (1 MB = 1 MiB; a decimal is allowed). Provisional. An unparseable, non-positive or above-100 value falls back to the default (hard ceiling 100 MB). The older `ATTACHMENT_MAX_BYTES` (bytes) still works when the MB one is unset |
 | `INLINE_IMAGES_TOTAL_MAX_MB` | no | 1 | Total size of all images in ONE comment or description, in megabytes (at most 5 images, `service.MaxInlineImagesPerContent`); one image can be at most that big too, there is no separate per-image setting. Same fallback rule, hard ceiling 25 MB; the older `INLINE_IMAGES_TOTAL_MAX_BYTES` still works |
@@ -12024,6 +12024,42 @@ of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, 
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
 clause is untouched.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
+
+## GitHub access through the engineering entity service
+
+With `ENGINEERING_ENTITY_BASE_URL` set, `internal/engineeringentity` replaces the GitHub
+personal access tokens wherever the service can do the job. One client per process
+(`newEngineeringClient`, it caches its OAuth2 token) is shared by the specialist handoffs
+and by `newGithubAPI`, which hands the case issue route, the sync's repository config reads
+and the sync itself that client instead of a `github.Router`. No GitHub token is read for
+those, and `Config.HasGithubIntegration` no longer asks for one. Unset, the token path is
+unchanged. Every call goes to `/orgs/{owner}/repos/{owner}/{repo}/...` (the service picks
+its token by organisation); a non-2xx answer is a `*github.Error` with a fixed message and
+never the response body.
+
+| Call site | With the engineering entity |
+|---|---|
+| Specialist handoff issue | engineering entity (`CreateIssue`) |
+| `POST /cases/{id}/github-issues` | engineering entity (`CreateIssue`) |
+| Sync's repository config file | engineering entity (`FileContent`) |
+| Outbound worker (`github_outbound_queue`) | token: it sends `repository_dispatch`; needs `GITHUB_TOKEN` or `GITHUB_REPO_TOKENS`, and is not started (one log line) without one |
+| Log collection | token: `repository_dispatch`, the `GITHUB_REPO_TOKENS` entry for `LOG_COLLECTION_REPO` (one INFO at startup) |
+
+Limits to know: the service has no `repository_dispatch`, so the client has no `Dispatch`
+and none is faked. `AddLabel` and `RemoveLabel` are a read then a write of the whole label
+set (the service only replaces it), not atomic. `FileContent` reads one file (the path goes
+as one percent-encoded segment) and cannot list a directory, so the sync's issue-form
+headings read (`.github/ISSUE_TEMPLATE`) fails with a warning on each call and every `###`
+heading is then read as a field.
+
+**Deployment prerequisite: `GITHUB_INTEGRATION_LOGIN`.** The sync ignores an `issues` event
+whose issue author is that login (an issue raised from a case must not come back as a
+service request) and any event it sent. An issue filed through the engineering entity
+service is authored by the account behind that service's GitHub token, not the account of
+the old PAT, and only one login is supported. Set `GITHUB_INTEGRATION_LOGIN` to that
+account before turning this on, or every case issue returns as a new service request.
+Comments from the outbound worker are posted by the repository's workflow as
+`github-actions[bot]`, which is always ignored, so they are unaffected.
 
 ## Component Log Request log collection (`POST` / `DELETE /cases/{id}/log-collection`)
 
