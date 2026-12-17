@@ -65,6 +65,8 @@ type fakeStore struct {
 	// errClockBusy (a realignment holding the claim), running onBusy first.
 	busyShifts int
 	onBusy     func()
+	// failSetFence makes SetFence fail, as a Redis error would.
+	failSetFence bool
 	// beforeWrite runs once, at the top of the next ShiftWake or
 	// SetWakeAbsolute: what another writer does between the caller's read and
 	// its claim.
@@ -95,7 +97,12 @@ func (s *fakeStore) runBeforeWrite() {
 	}
 }
 
-func (s *fakeStore) SetFence(context.Context, string, string, time.Time) error { return nil }
+func (s *fakeStore) SetFence(context.Context, string, string, time.Time) error {
+	if s.failSetFence {
+		return errors.New("set fence failed")
+	}
+	return nil
+}
 
 func (s *fakeStore) RemoveWake(_ context.Context, member string) error {
 	delete(s.wake, member)
@@ -429,6 +436,44 @@ func TestRegisterClocks_RegistersEveryClockThePolicyHasForThisSeverity(t *testin
 				t.Errorf("no wake entry for %s/%s/%d", "case-1", ct, tier)
 			}
 		}
+	}
+}
+
+// TestRegisterClocks_FenceWriteFails_SchedulesNoWakes: with the fence not
+// written, the new wakes would sit under the previous incarnation's fence, and
+// a later score write would be refused for good. Registration leaves the clock
+// to the next reconciliation instead.
+func TestRegisterClocks_FenceWriteFails_SchedulesNoWakes(t *testing.T) {
+	st := newFakeStore()
+	st.failSetFence = true
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+	e.entity = entityWithCatastrophicDurations("case-1")
+
+	e.RegisterClocks(context.Background(), "case-1", "CATASTROPHIC", time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), "CS0001", "WSO2-1", "Title", "CASE", "", "API Manager", "Team Nova")
+
+	if len(st.wake) != 0 {
+		t.Errorf("wake entries = %v, want none", st.wake)
+	}
+}
+
+// TestReconcileClock_FenceWriteFails_ReportsNotRebuilt: the repair pass
+// retries a clock reconcileClock reports false for.
+func TestReconcileClock_FenceWriteFails_ReportsNotRebuilt(t *testing.T) {
+	st := newFakeStore()
+	st.failSetFence = true
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+	startedAt := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+
+	ok := e.reconcileClock(context.Background(), activeSLAClock{
+		CaseID: "case-1", ClockType: ClockResolution, Priority: "LOW",
+		StartedOn: timePtr(startedAt), DurationSeconds: int64((48 * time.Hour).Seconds()),
+	}, startedAt)
+
+	if ok {
+		t.Error("reconcileClock() = true, want false so the repair pass retries it")
+	}
+	if len(st.wake) != 0 {
+		t.Errorf("wake entries = %v, want none", st.wake)
 	}
 }
 

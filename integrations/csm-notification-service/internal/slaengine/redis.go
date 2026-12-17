@@ -185,11 +185,13 @@ func tierClaimKey(caseID, clockType string, tier int, startedAt time.Time) strin
 // the write while still naming only sla:wake (see claimBaselineScript for why
 // a script may not also name the clock hash):
 //
-//   - fence|<caseID>|<clockType>, score = the clock incarnation (startedAt in
-//     epoch milliseconds, exact in a double). Registration writes it
-//     (SetFence), so a replacement overwrites it, and a shift or absolute write
-//     that carries another incarnation is refused inside the script. Absent
-//     (a clock registered before this existed) means no check.
+//   - fence|<caseID>|<clockType>|s and |ns, scores = bookkeepingScoreBase plus
+//     the clock incarnation's (startedAt) Unix seconds and its nanosecond
+//     remainder. Together they hold startedAt to the nanosecond, which one
+//     double cannot, and each is exact. Registration writes both (SetFence),
+//     so a replacement overwrites them, and a shift or absolute write that
+//     carries another incarnation is refused inside the script. Absent (a clock
+//     registered before this existed) means no check.
 //   - base|<caseID>|<clockType>, score = bookkeepingScoreBase + the pause
 //     seconds the tier scores already include. A shift moves the scores by
 //     (target - applied) rather than by the caller's delta, so a resume whose
@@ -200,13 +202,18 @@ func tierClaimKey(caseID, clockType string, tier int, startedAt time.Time) strin
 // returns them, and neither parses as a wake member (parseWakeMember).
 // Removing a clock's last tier (RemoveWake) removes them too.
 const (
-	fenceMemberPrefix    = "fence|"
-	baseMemberPrefix     = "base|"
-	bookkeepingScoreBase = 1e13
+	fenceMemberPrefix = "fence|"
+	baseMemberPrefix  = "base|"
+	// One above 1e13 so that no bookkeeping score is ever exactly a power of
+	// ten: a reply of "1e+13" is not read back as a number by every Lua.
+	bookkeepingScoreBase = 1e13 + 1
 )
 
 func fenceMember(caseID, clockType string) string {
-	return fenceMemberPrefix + caseID + "|" + clockType
+	return fenceMemberPrefix + caseID + "|" + clockType + "|s"
+}
+func fenceNsMember(caseID, clockType string) string {
+	return fenceMemberPrefix + caseID + "|" + clockType + "|ns"
 }
 func baseMember(caseID, clockType string) string { return baseMemberPrefix + caseID + "|" + clockType }
 
@@ -216,20 +223,22 @@ func isBookkeepingMember(member string) bool {
 	return strings.HasPrefix(member, fenceMemberPrefix) || strings.HasPrefix(member, baseMemberPrefix)
 }
 
-// fenceArg is an incarnation as the write scripts compare it: startedAt in
-// epoch milliseconds, "" for the zero time.
-func fenceArg(incarnation time.Time) string {
+// fenceArgs is an incarnation as the write scripts compare it: the two fence
+// scores, "" for the zero time.
+func fenceArgs(incarnation time.Time) (sec, ns string) {
 	if incarnation.IsZero() {
-		return ""
+		return "", ""
 	}
-	return strconv.FormatInt(incarnation.UnixMilli(), 10)
+	return strconv.FormatInt(int64(bookkeepingScoreBase)+incarnation.Unix(), 10),
+		strconv.FormatInt(int64(bookkeepingScoreBase)+int64(incarnation.Nanosecond()), 10)
 }
 
 // setFenceScript records a clock's incarnation in the wake index and forgets
 // the applied-pause marker, which described the previous incarnation's scores.
 var setFenceScript = redis.NewScript(`
-redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])
-redis.call('ZREM', KEYS[1], ARGV[3])
+redis.call('ZADD', KEYS[1], ARGV[1], ARGV[3])
+redis.call('ZADD', KEYS[1], ARGV[2], ARGV[4])
+redis.call('ZREM', KEYS[1], ARGV[5])
 return 1
 `)
 
@@ -241,7 +250,9 @@ func (s *Store) SetFence(ctx context.Context, caseID, clockType string, incarnat
 	if incarnation.IsZero() {
 		return nil
 	}
-	return setFenceScript.Run(ctx, s.rdb, []string{wakeKey}, fenceArg(incarnation), fenceMember(caseID, clockType), baseMember(caseID, clockType)).Err()
+	sec, ns := fenceArgs(incarnation)
+	return setFenceScript.Run(ctx, s.rdb, []string{wakeKey}, sec, ns,
+		fenceMember(caseID, clockType), fenceNsMember(caseID, clockType), baseMember(caseID, clockType)).Err()
 }
 
 // AddWake schedules member to become due at at.
@@ -259,7 +270,7 @@ func (s *Store) AddWake(ctx context.Context, member string, at time.Time) error 
 // clock has nothing left to schedule.
 func (s *Store) RemoveWake(ctx context.Context, member string) error {
 	if caseID, clockType, tier, ok := parseWakeMember(member); ok && tier == tierSequence[len(tierSequence)-1] {
-		return s.rdb.ZRem(ctx, wakeKey, member, fenceMember(caseID, clockType), baseMember(caseID, clockType)).Err()
+		return s.rdb.ZRem(ctx, wakeKey, member, fenceMember(caseID, clockType), fenceNsMember(caseID, clockType), baseMember(caseID, clockType)).Err()
 	}
 	return s.rdb.ZRem(ctx, wakeKey, member).Err()
 }
@@ -321,6 +332,7 @@ local previousStartedAt = redis.call('HGET', KEYS[1], 'startedAt')
 if previousStartedAt and previousStartedAt ~= ARGV[8] then
 	redis.call('HSET', KEYS[1], 'alertedTier', '0')
 	redis.call('HDEL', KEYS[1], 'claimHeldUntil', 'claimToken')
+	redis.call('HSET', KEYS[1], 'shiftedPauseSeconds', '0')
 end
 redis.call('HSET', KEYS[1],
 	'caseNumber', ARGV[1], 'wso2CaseId', ARGV[2], 'caseTitle', ARGV[3],
@@ -594,18 +606,18 @@ func (s *Store) claimBaseline(ctx context.Context, key string, oldSeconds, newSe
 
 // endClaimScript clears the in-flight stamp a claim set, only while the stamp
 // is still that claim's own (a replaced clock's hash has none, and a stamp
-// that expired may have been taken over). With ARGV[2] non-empty it also puts
-// the baseline back from ARGV[2] to ARGV[3], stamp or no stamp -- the wake
-// write is known not to have happened (refused by the fence or by Redis), so
-// a retry of the same resume can shift again, and a replacement that
-// registered meanwhile does not keep the baseline this claim wrote into its
-// hash.
+// that expired may have been taken over). With ARGV[2] non-empty and the stamp
+// still this claim's own, it also puts the baseline back from ARGV[2] to
+// ARGV[3]: the script itself refused the write (fence, stale), so a retry of
+// the same resume can shift again. A replacement that cleared the stamp keeps
+// whatever baseline it stored (setClockScript resets it to 0 for a new
+// incarnation).
 var endClaimScript = redis.NewScript(`
 local mine = redis.call('HGET', KEYS[1], 'claimToken') == ARGV[1]
 if mine then
 	redis.call('HDEL', KEYS[1], 'claimHeldUntil', 'claimToken')
 end
-if ARGV[2] ~= '' and (redis.call('HGET', KEYS[1], 'shiftedPauseSeconds') or '0') == ARGV[2] then
+if mine and ARGV[2] ~= '' and (redis.call('HGET', KEYS[1], 'shiftedPauseSeconds') or '0') == ARGV[2] then
 	redis.call('HSET', KEYS[1], 'shiftedPauseSeconds', ARGV[3])
 end
 if mine then
@@ -637,10 +649,12 @@ func (s *Store) endClaim(ctx context.Context, key, token string) {
 // baseline, ARGV[5] the caller's own delta, used only when no base member
 // exists), then records the target as applied. A resume whose write ran late,
 // after a realignment rewrote the scores for that same pause, therefore
-// moves nothing. ARGV[6] is bookkeepingScoreBase; the members follow.
+// moves nothing. ARGV[6] is bookkeepingScoreBase; ARGV[7] and [8] are the
+// fence's nanosecond score and member; the members follow.
 var shiftWakeScript = redis.NewScript(`
 local fence = redis.call('ZSCORE', KEYS[1], ARGV[2])
-if fence and tonumber(fence) ~= (tonumber(ARGV[1]) or -1) then
+if fence and (tonumber(fence) ~= (tonumber(ARGV[1]) or -1) or
+		(tonumber(redis.call('ZSCORE', KEYS[1], ARGV[8])) or -1) ~= (tonumber(ARGV[7]) or -1)) then
 	return 0
 end
 local target = tonumber(ARGV[4])
@@ -654,7 +668,7 @@ if delta < 0 then
 	delta = 0
 end
 local moved = false
-for i = 7, #ARGV do
+for i = 9, #ARGV do
 	local member = ARGV[i]
 	if redis.call('ZSCORE', KEYS[1], member) then
 		moved = true
@@ -702,15 +716,16 @@ func (s *Store) ShiftWake(ctx context.Context, caseID, clockType string, deltaSe
 // shiftAndEndClaim is ShiftWake's second step: the ZINCRBY on the wake index,
 // then the end of the claim that covered it.
 func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64, token string, incarnation time.Time) error {
-	args := make([]any, 0, 6+len(tierSequence))
-	args = append(args, fenceArg(incarnation), fenceMember(caseID, clockType), baseMember(caseID, clockType),
-		newBaselineSeconds, deltaSeconds, int64(bookkeepingScoreBase))
+	args := make([]any, 0, 8+len(tierSequence))
+	fenceSec, fenceNs := fenceArgs(incarnation)
+	args = append(args, fenceSec, fenceMember(caseID, clockType), baseMember(caseID, clockType),
+		newBaselineSeconds, deltaSeconds, int64(bookkeepingScoreBase), fenceNs, fenceNsMember(caseID, clockType))
 	for _, tier := range tierSequence {
 		args = append(args, wakeMember(caseID, clockType, tier))
 	}
 	applied, err := shiftWakeScript.Run(ctx, s.rdb, []string{wakeKey}, args...).Int()
 	if err != nil {
-		s.releaseBaseline(ctx, key, token, oldBaselineSeconds, newBaselineSeconds, err)
+		s.keepBaseline(ctx, key, err)
 		return err
 	}
 	if applied == 0 {
@@ -723,26 +738,19 @@ func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType str
 	return nil
 }
 
-// releaseBaseline puts a claimed baseline back, and ends the claim, after the
-// wake-index write that followed it failed, so a retry of the same resume can
-// shift again -- but only when the failure proves the write did not run.
-// Only an error reply from Redis itself does (the server refused the call
-// before executing it: a read-only replica, out of memory, a cross-slot
-// refusal). Any other error (a timeout, a lost reply, a closed connection)
-// leaves it unknown whether the scores already moved, and putting the baseline
-// back over scores that did would make the next resume shift them by the
-// whole pause again, delaying alerts. So the baseline stays as claimed (a
+// keepBaseline is what a failed wake write leaves behind: nothing is undone.
+// Whatever the error (a timeout, a lost reply, a closed connection, even an
+// error reply from Redis), an earlier attempt of the same call may have run
+// the script, because go-redis re-sends a command whose reply was lost, so the
+// scores may already carry the pause. Putting the baseline back over scores
+// that do would make the next resume shift them by the whole pause again,
+// delaying alerts. Leaving it advanced over scores that do not only leaves a
 // wake at worst one pause segment early, which verifyTierStillDue corrects
-// before any alert) and the in-flight stamp is left to expire. Best effort:
-// if the restore fails too, the entries stay unshifted (see
-// claimBaselineScript).
-func (s *Store) releaseBaseline(ctx context.Context, key, token string, oldSeconds, newSeconds int64, writeErr error) {
-	var serverErr redis.Error
-	if !errors.As(writeErr, &serverErr) {
-		slog.WarnContext(ctx, "slaengine: wake write outcome unknown, keeping the claimed baseline", "key", key, "err", writeErr)
-		return
-	}
-	s.restoreBaseline(ctx, key, token, oldSeconds, newSeconds)
+// before any alert. The in-flight stamp is left to expire. Only a refusal the
+// script itself returned (the fence, a stale write) proves nothing was
+// written, and restoreBaseline handles those.
+func (s *Store) keepBaseline(ctx context.Context, key string, writeErr error) {
+	slog.WarnContext(ctx, "slaengine: wake write outcome unknown, keeping the claimed baseline", "key", key, "err", writeErr)
 }
 
 // restoreBaseline puts a claimed baseline back and ends the claim; see
@@ -763,14 +771,23 @@ func (s *Store) restoreBaseline(ctx context.Context, key, token string, oldSecon
 // claimBaselineScript). Like shiftWakeScript it refuses (returns 0) when the
 // fence member carries another incarnation than ARGV[1], and when it wrote
 // anything it records ARGV[4] as the pause the scores now include (base
-// member, ARGV[5] being bookkeepingScoreBase). The pairs start at ARGV[6].
+// member, ARGV[5] being bookkeepingScoreBase). ARGV[6] and [7] are the fence's
+// nanosecond score and member; the pairs start at ARGV[8]. A write whose
+// baseline is below the one the base member already records is older than a
+// shift that committed since (returns 2); an equal baseline is a repeat of the
+// same write and goes through.
 var setWakeAbsoluteScript = redis.NewScript(`
 local fence = redis.call('ZSCORE', KEYS[1], ARGV[2])
-if fence and tonumber(fence) ~= (tonumber(ARGV[1]) or -1) then
+if fence and (tonumber(fence) ~= (tonumber(ARGV[1]) or -1) or
+		(tonumber(redis.call('ZSCORE', KEYS[1], ARGV[7])) or -1) ~= (tonumber(ARGV[6]) or -1)) then
 	return 0
 end
+local applied = redis.call('ZSCORE', KEYS[1], ARGV[3])
+if applied and tonumber(applied) - tonumber(ARGV[5]) > tonumber(ARGV[4]) then
+	return 2
+end
 local wrote = false
-for i = 6, #ARGV, 2 do
+for i = 8, #ARGV, 2 do
 	local member = ARGV[i]
 	local score = ARGV[i + 1]
 	if redis.call('ZSCORE', KEYS[1], member) then
@@ -814,22 +831,29 @@ func (s *Store) SetWakeAbsolute(ctx context.Context, caseID, clockType string, w
 	case claimRefused:
 		return nil
 	}
-	args := make([]any, 0, 5+2*len(wakes))
-	args = append(args, fenceArg(incarnation), fenceMember(caseID, clockType), baseMember(caseID, clockType),
-		newBaselineSeconds, int64(bookkeepingScoreBase))
+	args := make([]any, 0, 7+2*len(wakes))
+	fenceSec, fenceNs := fenceArgs(incarnation)
+	args = append(args, fenceSec, fenceMember(caseID, clockType), baseMember(caseID, clockType),
+		newBaselineSeconds, int64(bookkeepingScoreBase), fenceNs, fenceNsMember(caseID, clockType))
 	for tier, at := range wakes {
 		args = append(args, wakeMember(caseID, clockType, tier), float64(at.Unix()))
 	}
 	applied, err := setWakeAbsoluteScript.Run(ctx, s.rdb, []string{wakeKey}, args...).Int()
 	if err != nil {
-		s.releaseBaseline(ctx, key, token, oldBaselineSeconds, newBaselineSeconds, err)
+		s.keepBaseline(ctx, key, err)
 		return err
 	}
-	if applied == 0 {
+	switch applied {
+	case 0:
 		// Refused by the fence: the clock was replaced since the caller read
 		// it, so nothing was written.
 		s.restoreBaseline(ctx, key, token, oldBaselineSeconds, newBaselineSeconds)
 		return nil
+	case 2:
+		// Refused as stale: a newer write committed since the caller read the
+		// clock. Nothing was written; the caller re-reads.
+		s.restoreBaseline(ctx, key, token, oldBaselineSeconds, newBaselineSeconds)
+		return errBaselineMoved
 	}
 	s.endClaim(ctx, key, token)
 	return nil

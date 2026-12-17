@@ -753,7 +753,10 @@ func (e *Engine) registerClocks(ctx context.Context, caseID string, createdAt ti
 		// Before the wake entries, so a stale score write for the previous
 		// incarnation is refused from here on (see Store.SetFence).
 		if err := e.store.SetFence(ctx, caseID, clockType, startedAt); err != nil {
-			slog.ErrorContext(ctx, "slaengine: failed to fence sla clock wake entries", "caseId", caseID, "clockType", clockType, "err", err)
+			// Not scheduling this clock's wakes under the previous fence: the
+			// next reconciliation or recalculation rebuilds it.
+			slog.ErrorContext(ctx, "slaengine: failed to fence sla clock wake entries, not scheduling them", "caseId", caseID, "clockType", clockType, "err", err)
+			continue
 		}
 		for _, tier := range tierSequence {
 			at := tierTime(startedAt, tierDuration, tier, state.Schedule)
@@ -2745,8 +2748,10 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 
 	ok := true
 	if err := e.store.SetFence(ctx, c.CaseID, c.ClockType, startedAt); err != nil {
-		slog.ErrorContext(ctx, "slaengine: reconcile: failed to fence sla clock wake entries", "caseId", c.CaseID, "clockType", c.ClockType, "err", err)
-		ok = false
+		// Not scheduling the wakes under the previous fence; the repair pass
+		// retries a clock reported not rebuilt.
+		slog.ErrorContext(ctx, "slaengine: reconcile: failed to fence sla clock wake entries, not scheduling them", "caseId", c.CaseID, "clockType", c.ClockType, "err", err)
+		return false
 	}
 	highestPastTier := 0
 	for _, tier := range tierSequence {
