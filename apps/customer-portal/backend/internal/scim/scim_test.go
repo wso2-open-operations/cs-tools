@@ -123,4 +123,11 @@ func TestSearchUserReturnsName(t *testing.T) {
 	if !slices.Contains(requested, "name") {
 		t.Errorf("attributes %v do not request name", requested)
 	}
+
+	if _, err := c.SearchUser(context.Background(), "jane@example.com"); err != nil {
+		t.Fatalf("SearchUser external: %v", err)
+	}
+	if slices.Contains(requested, "name") {
+		t.Errorf("attributes %v request name for an external address", requested)
+	}
 }
