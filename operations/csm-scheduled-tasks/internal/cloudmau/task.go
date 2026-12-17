@@ -33,7 +33,8 @@ import (
 )
 
 // DefaultExcludedActions are emitted by the platform, not a person (the same ones internal/plgactivity leaves
-// out of a user's actions). Matched as the whole action name or its last dotted part.
+// out of a user's actions). Matched as the whole action name or the end of a dotted one: "x" also leaves out
+// "a.x", and "a.x" also leaves out "b.a.x".
 var DefaultExcludedActions = []string{"registered-gateway", "rotated-gateway-token"}
 
 // precisionThreshold is the count below which Elasticsearch's cardinality is close to exact (its maximum).
@@ -113,7 +114,7 @@ func runMonth(ctx context.Context, src Aggregator, dst Recorder, opts Options, m
 		to = now
 	}
 	counts := map[string]int{}
-	skipped := 0
+	skipped, caseVariants := 0, 0
 	for p := 0; p < opts.Partitions; p++ {
 		aggs, err := src.AggregateEvents(ctx, month, to, Aggregation(opts.ExcludedActions, opts.MaxOrgs, p, opts.Partitions))
 		if err != nil {
@@ -132,7 +133,12 @@ func runMonth(ctx context.Context, src Aggregator, dst Recorder, opts Options, m
 				skipped++
 				continue
 			}
-			// Two keys that differ only in case cannot be added up (the same person may be in both): keep the larger.
+			// Two keys that differ only in case cannot be added up (the same person may be in both), and Moesif
+			// returns counts, not the users, so the true number is unknown: keep the larger, which may undercount.
+			// Org ids are lower-case UUIDs, so this should not happen; the log says how often it does.
+			if _, seen := counts[id]; seen {
+				caseVariants++
+			}
 			counts[id] = max(counts[id], n)
 		}
 	}
@@ -145,7 +151,7 @@ func runMonth(ctx context.Context, src Aggregator, dst Recorder, opts Options, m
 	}
 	// Org ids are not logged; the totals are enough to follow a run.
 	slog.Info("wso2_cloud_mau: month counted", "month", month.Format("2006-01"), "orgs", len(items),
-		"activeUsers", total, "skippedOrgIds", skipped, "dryRun", opts.DryRun)
+		"activeUsers", total, "skippedOrgIds", skipped, "caseVariantOrgIds", caseVariants, "dryRun", opts.DryRun)
 	if opts.DryRun {
 		return nil
 	}

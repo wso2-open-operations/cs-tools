@@ -1499,7 +1499,8 @@ actions (`WSO2_CLOUD_MAU_EXCLUDED_ACTIONS`, default `registered-gateway,rotated-
 - **Each run** counts the previous month (late events) and the current month so far, and posts them to
   entity-service's `POST /wso2-cloud/monthly-active-users` in batches of 500 (one empty batch for a month with no
   activity, so the month reads 0 rather than unknown). Org ids are lower-cased; a key that is not an org id is
-  skipped and counted in the log.
+  skipped and counted in the log. Two keys that differ only in case keep the larger count, which may undercount
+  (Moesif returns counts, not users); the log's `caseVariantOrgIds` says how often that happened.
 - **Too many orgs.** If Moesif reports orgs left out (`sum_other_doc_count`), the run fails before storing that
   month: raise `WSO2_CLOUD_MAU_PARTITIONS` (the terms `include` partitions) or `WSO2_CLOUD_MAU_MAX_ORGS`.
 - **Not yet checked against real Moesif** (needs the Dev key): that it accepts these aggregations and field names.

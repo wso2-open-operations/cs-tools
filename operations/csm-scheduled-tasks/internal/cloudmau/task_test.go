@@ -17,10 +17,12 @@
 package cloudmau
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -185,12 +187,19 @@ func TestRunDryRunStoresNothing(t *testing.T) {
 func TestRunSkipsOddKeysAndKeepsTheLargerOfCaseVariants(t *testing.T) {
 	dst := &fakeRecorder{}
 	src := &fakeMoesif{answers: map[string]map[string]int{"2026-12": {"ACME": 2, "acme": 5, "": 9, "a/b": 4}}}
+	var logs bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	if err := Run(src, dst, Options{}, clock)(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	items := dst.batches[1].Items
 	if len(items) != 1 || items[0].OrgID != "acme" || items[0].ActiveUsers != 5 {
 		t.Fatalf("items = %+v", items)
+	}
+	// The larger count may undercount, so the run says how many ids came in more than one case.
+	if !strings.Contains(logs.String(), `"month":"2026-12","orgs":1,"activeUsers":5,"skippedOrgIds":2,"caseVariantOrgIds":1`) {
+		t.Errorf("log does not report the case variants: %s", logs.String())
 	}
 }
 

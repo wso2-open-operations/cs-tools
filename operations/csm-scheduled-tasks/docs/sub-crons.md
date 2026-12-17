@@ -80,8 +80,8 @@ Colombo is UTC+5:30 with no daylight saving.
 | `plg_moesif_sync` | `*/15 * * * *` | `PLG_MOESIF_SYNC_ENABLED=true` | Sync PLG signups from Moesif |
 | `plg_product_activation` | `0 3 * * 1` | `PLG_MOESIF_SYNC_ENABLED=true` and `PLG_MOESIF_SYNC_ACTIVATION_ENABLED=true` | Add a product to an organisation the first time its console is opened |
 | `plg_registration_validation` | `20 * * * *` | `PLG_REGISTRATION_VALIDATION_ENABLED=true` | Fill registration playbooks from Moesif activity |
-| `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Settings switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
 | `wso2_cloud_mau` | `0 2 * * *` | `WSO2_CLOUD_MAU_ENABLED=true` (dry run until `WSO2_CLOUD_MAU_DRY_RUN=false`) | Count WSO2 Cloud orgs' monthly active users from Moesif |
+| `rota_weekday_reminder` | `30 3 * * 0-4` | `EMAIL_BASE_URL` set (scheduled sends also need the Rota Settings switch) | Remind the next working day's rota people, the day before (Sunday for Monday) |
 | `rota_weekend_notice` | `30 3 * * 1-4` | Same | Announce the coming weekend once it is fully marked |
 | `rota_weekday_mark_check` | `30 11 * * 0-3,6` | Same | Tell the rota admins, the evening before, about a weekday rotation not fully marked |
 | `rota_weekend_reminder` | `30 3 * * 5` | Same | Friday re-send of the weekend summary, with updates and cancellations |
