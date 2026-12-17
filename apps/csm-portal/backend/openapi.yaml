@@ -23851,7 +23851,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TimeCardRef'
-          description: All users eligible to approve this time card, in full, not just the first. Omitted when the card has no approvers.
+          description: The approvers assigned to this time card, in full, not just the first. Not the complete list of people who may decide it, since an admin who is not the submitter can also approve a submitted card without being listed. Omitted when the card has no approvers.
         user:
           $ref: '#/components/schemas/TimeCardRef'
         approvedBy:
