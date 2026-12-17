@@ -31,7 +31,11 @@ import {
 } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
 import type { PendingUpdatesListProps } from "@features/updates/types/updates";
-import { getUpdateTypeChipColor } from "@features/updates/utils/updates";
+import {
+  getAdvisorySeverityChipColor,
+  getHighestAdvisorySeverity,
+  getUpdateTypeChipColor,
+} from "@features/updates/utils/updates";
 import EmptyState from "@components/empty-state/EmptyState";
 import error500Svg from "@assets/error/error-500.svg";
 import {
@@ -42,7 +46,8 @@ import {
 
 /**
  * Displays pending update levels as a simple table.
- * Each row shows the update level number, update type chip, and a View button.
+ * Each row shows the update level number, update type chip, the highest
+ * advisory severity chip (when the update has advisories), and a View button.
  *
  * @param {PendingUpdatesListProps} props - Response data, error state, and view callback.
  * @returns {JSX.Element} The rendered pending updates table.
@@ -159,6 +164,8 @@ export function PendingUpdatesList({
           <TableBody>
             {entries.map(([levelKey, entry]) => {
               const chipColor = getUpdateTypeChipColor(entry.updateType);
+              const severity = getHighestAdvisorySeverity(entry);
+              const severityColor = getAdvisorySeverityChipColor(severity);
               return (
                 <TableRow
                   key={levelKey}
@@ -177,6 +184,9 @@ export function PendingUpdatesList({
                       sx={{
                         display: "flex",
                         justifyContent: "center",
+                        alignItems: "center",
+                        gap: 0.75,
+                        flexWrap: "wrap",
                         width: "100%",
                       }}
                     >
@@ -195,6 +205,29 @@ export function PendingUpdatesList({
                           border: `1px solid ${alpha(theme.palette[chipColor].main, 0.35)}`,
                         }}
                       />
+                      {severity && (
+                        <Chip
+                          label={severity}
+                          size="small"
+                          aria-label={`Severity: ${severity}`}
+                          sx={{
+                            height: 22,
+                            fontSize: "0.72rem",
+                            fontWeight: 600,
+                            bgcolor: severityColor
+                              ? alpha(theme.palette[severityColor].main, 0.15)
+                              : alpha(theme.palette.text.secondary, 0.12),
+                            color: severityColor
+                              ? theme.palette[severityColor].dark
+                              : theme.palette.text.secondary,
+                            border: `1px solid ${
+                              severityColor
+                                ? alpha(theme.palette[severityColor].main, 0.35)
+                                : alpha(theme.palette.text.secondary, 0.3)
+                            }`,
+                          }}
+                        />
+                      )}
                     </Box>
                   </TableCell>
                   <TableCell align="right" sx={{ textAlign: "right" }}>

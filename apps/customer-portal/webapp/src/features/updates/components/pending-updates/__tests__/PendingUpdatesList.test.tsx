@@ -137,4 +137,56 @@ describe("PendingUpdatesList", () => {
     fireEvent.click(viewButtons[1]);
     expect(onView).toHaveBeenCalledWith("8");
   });
+
+  it("shows the highest advisory severity next to the security chip", () => {
+    render(<PendingUpdatesList data={mockData} isError={false} onView={vi.fn()} />);
+    expect(screen.getByText("Low")).toBeDefined();
+    expect(screen.getAllByLabelText(/^Severity:/)).toHaveLength(1);
+  });
+
+  it("shows no severity chip for updates without advisories", () => {
+    render(
+      <PendingUpdatesList
+        data={{ "7": mockData["7"] }}
+        isError={false}
+        onView={vi.fn()}
+      />,
+    );
+    expect(screen.queryAllByLabelText(/^Severity:/)).toHaveLength(0);
+  });
+
+  it("uses the most severe advisory and renders unknown values without crashing", () => {
+    const level = mockData["8"].updateDescriptionLevels[0];
+    const advisory = level.securityAdvisories[0];
+    const data: UpdateLevelsSearchResponse = {
+      "8": {
+        updateType: "security",
+        updateDescriptionLevels: [
+          {
+            ...level,
+            securityAdvisories: [
+              { ...advisory, id: "ADV-0001", severity: "Medium" },
+              { ...advisory, id: "ADV-0002", severity: "High" },
+            ],
+          },
+        ],
+      },
+      "9": {
+        updateType: "security",
+        updateDescriptionLevels: [
+          {
+            ...level,
+            updateLevel: 9,
+            securityAdvisories: [
+              { ...advisory, id: "ADV-0003", severity: "Unrated" },
+            ],
+          },
+        ],
+      },
+    };
+    render(<PendingUpdatesList data={data} isError={false} onView={vi.fn()} />);
+    expect(screen.getByText("High")).toBeDefined();
+    expect(screen.queryByText("Medium")).toBeNull();
+    expect(screen.getByText("Unrated")).toBeDefined();
+  });
 });
