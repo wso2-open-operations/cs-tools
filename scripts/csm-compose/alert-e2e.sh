@@ -34,10 +34,10 @@
 #   alert-e2e.sh observe    sends nothing: traces the real alerts an environment received (ALERT_E2E_DATABASE_URL, read
 #                           access), each through gateway, tier, stored and incident. ALERT_E2E_OBSERVE_SINCE (default
 #                           30m), ALERT_E2E_OBSERVE_FOLLOW=10m keeps watching while you fire a test alert at a source
-#   alert-e2e.sh smart      local: up, then S16 against the real model: the smart incident flow on, csm-ai-integration-service
+#   alert-e2e.sh smart      local: up, then S16-S18 against the real model: the smart incident flow on, csm-ai-integration-service
 #                           calling Claude with the key in ALERT_E2E_AI_ENV_FILE (a file outside the repository holding
-#                           ANTHROPIC_API_KEY and CLAUDE_BASE_URL; passed to compose, never printed). Billed: normally one
-#                           model call per run; a retried call (the SDK's one retry, or entity-service retrying a failed
+#                           ANTHROPIC_API_KEY and CLAUDE_BASE_URL; passed to compose, never printed). Billed: normally three
+#                           model calls per run (S16 one, S17 none, S18 two); a retried call (the SDK's one retry, or entity-service retrying a failed
 #                           window) is billed again. ALERT_E2E_KEEP=1 keeps everything afterwards
 #   alert-e2e.sh up | run | down   the local steps one at a time
 #
@@ -247,7 +247,7 @@ check_ai_env_file() {
   esac
 }
 
-# smart runs S16: the smart incident flow end to end with the real model. The e2e entity-service is restarted with the
+# smart runs S16-S18: the smart incident flow end to end with the real model (group, recover, continue). The e2e entity-service is restarted with the
 # smart overlay (mode on, a short window, the AI service's URL), and csm-ai-integration-service gets the model key from
 # ALERT_E2E_AI_ENV_FILE through compose's --env-file, so the key is never on a command line or in a log.
 smart() {
@@ -273,7 +273,7 @@ smart() {
 
   COMPOSE+=(-f scripts/csm-compose/alert-e2e.smart.compose.yml)
   start_service v2
-  log "harness: smart (S16, real model)"
+  log "harness: smart (S16-S18, real model)"
   local rc=0
   (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE=smart ALERT_E2E_TARGET=local \
     ALERT_E2E_DATABASE_URL="postgres://postgres:devpassword@127.0.0.1:5433/$DB?sslmode=disable" \

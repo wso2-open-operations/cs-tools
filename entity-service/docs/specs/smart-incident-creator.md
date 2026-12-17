@@ -89,8 +89,8 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
 | csm-portal backend | `internal/handler/sre_alerts.go` (`GetIncidentSmartIncident`), `internal/entity/customer.go` | proxy of the read API |
 | csm-portal webapp | `features/csm-operations/api/useSmartIncidents.ts`, `components/SmartIncidentPanel.tsx`, `components/SmartIncidentCascadeWarning.tsx`, `utils/smartIncidents.ts` | the incident page's panel and the resolve warning |
 
-Tests sit beside each file (`*_test.go`, `*.test.tsx`). End to end with the real model: scenario S16
-(`internal/server/alert_e2e_smart_test.go`, `scripts/csm-compose/alert-e2e.sh smart`, see `sre-alerts-v2-e2e.md`).
+Tests sit beside each file (`*_test.go`, `*.test.tsx`). End to end with the real model: scenarios S16 (group), S17 (recover)
+and S18 (continue) (`internal/server/alert_e2e_smart_test.go`, `scripts/csm-compose/alert-e2e.sh smart`, see `sre-alerts-v2-e2e.md`).
 
 ## Deploying it
 

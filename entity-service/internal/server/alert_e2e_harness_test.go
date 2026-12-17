@@ -93,7 +93,13 @@ func TestServeAlertE2EHarness(t *testing.T) {
 		if h.dev {
 			t.Fatal("ALERT_E2E_MODE=smart runs locally only: it raises and resolves smart incidents")
 		}
-		h.scenario(t, e2eScenario{"S16", "smart incidents: the model groups a window, one smart incident per group, resolve cascades", false, h.smartIncident, ""})
+		for _, sc := range []e2eScenario{
+			{"S16", "smart incidents: the model groups a window, one smart incident per group, resolve cascades", false, h.smartIncident, ""},
+			{"S17", "smart incidents: every alert type recovers inside its window, nothing raised, no model call", false, h.smartRecover, ""},
+			{"S18", "smart incidents: the next window continues the previous one's smart incident", false, h.smartContinue, ""},
+		} {
+			h.scenario(t, sc)
+		}
 	case "hybrid":
 		if h.dev {
 			t.Fatal("ALERT_E2E_MODE=hybrid has no dev scenario yet (S12 runs locally and in CI only): run dev in v2")
