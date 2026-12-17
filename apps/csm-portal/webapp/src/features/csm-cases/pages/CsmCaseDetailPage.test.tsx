@@ -326,6 +326,7 @@ vi.mock("@features/csm-cases/api/useCsmCaseAttachments", () => ({
   }),
   usePostCsmCaseAttachment: () => usePostCsmCaseAttachmentMock(),
   useDownloadCsmCaseAttachment: () => vi.fn(),
+  useDownloadCsmCaseAttachmentsZip: () => vi.fn(),
   useDeleteCsmCaseAttachment: () => ({ mutate: vi.fn(), isPending: false }),
   useGetCsmCaseAttachmentPreviewSource: () => vi.fn(),
 }));

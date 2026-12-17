@@ -91,6 +91,7 @@ import {
   useGetCsmCaseAttachments,
   usePostCsmCaseAttachment,
   useDownloadCsmCaseAttachment,
+  useDownloadCsmCaseAttachmentsZip,
   useDeleteCsmCaseAttachment,
   useGetCsmCaseAttachmentPreviewSource,
 } from "@features/csm-cases/api/useCsmCaseAttachments";
@@ -679,6 +680,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
   } = useGetCsmCaseAttachments(caseId);
   const postAttachment = usePostCsmCaseAttachment();
   const downloadAttachment = useDownloadCsmCaseAttachment();
+  const downloadAttachmentsZip = useDownloadCsmCaseAttachmentsZip();
   const getAttachmentPreviewContent = useGetCsmCaseAttachmentPreviewSource();
   const deleteAttachment = useDeleteCsmCaseAttachment();
   // Fetched unconditionally (not just while their tab is active) purely for
@@ -2304,6 +2306,9 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // in-flight state to the case it actually belongs to.
   const isUploadingForThisCase =
     postAttachment.isPending && postAttachment.variables?.caseId === caseId;
+  // The page does not remount between cases, so the "Download all" busy flag is
+  // tied to the case it was started on (same reason as the upload check above).
+  const [zippingCaseId, setZippingCaseId] = useState<string | null>(null);
 
   // Case comments + the linked chat transcript, as one list for the activity
   // feed. Memoised so the feed's own sort doesn't rerun on every render.
@@ -2409,17 +2414,32 @@ export default function CsmCaseDetailPage(): JSX.Element {
   );
 
   const onDownloadAllAttachments = useCallback(() => {
-    // No bulk endpoint; fetch each sequentially (not a parallel burst) and save.
+    if (!caseId || zippingCaseId === caseId || attachmentList.length === 0) return;
+    const forCase = caseId;
+    setZippingCaseId(forCase);
+    // One zip, `<case-number>_attachments.zip`; the files are fetched one after another.
     void (async () => {
-      for (const a of attachmentList) {
-        try {
-          await downloadAttachment(a);
-        } catch (err) {
-          showError(`Could not download ${a.filename}.`, err);
+      try {
+        const { zip, failed } = await downloadAttachmentsZip(
+          attachmentList,
+          data?.caseNumber || forCase,
+        );
+        if (failed.length > 0) {
+          const names = failed.map((f) => f.attachment.filename).join(", ");
+          showError(
+            zip
+              ? `The zip was saved without ${failed.length === 1 ? "this file, which" : "these files, which"} could not be downloaded: ${names}.`
+              : "Could not download the attachments.",
+            failed[0].error,
+          );
         }
+      } catch (err) {
+        showError("Could not download the attachments.", err);
+      } finally {
+        setZippingCaseId((current) => (current === forCase ? null : current));
       }
     })();
-  }, [attachmentList, downloadAttachment, showError]);
+  }, [attachmentList, caseId, data?.caseNumber, downloadAttachmentsZip, showError, zippingCaseId]);
 
   // Only the person who uploaded a file, or an admin, may delete it, and not
   // once the case is closed (not even an admin). The backend enforces the rule;
@@ -3414,6 +3434,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
             }
             onUpload={isClosed || !canWrite ? undefined : onUploadAttachment}
             onDownloadAll={canDownloadAttachment ? onDownloadAllAttachments : undefined}
+            downloadingAll={zippingCaseId === caseId}
             onDownload={canDownloadAttachment ? onDownloadAttachment : undefined}
             onDelete={canWrite ? setPendingDelete : undefined}
             canDeleteAttachment={canDeleteAttachmentRow}
