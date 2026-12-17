@@ -29,6 +29,18 @@ import (
 const (
 	userTokenHeader       = "x-user-id-token" // #nosec G101 -- header name, not a credential
 	clientAssertionHeader = "x-jwt-assertion" // #nosec G101 -- header name, not a credential
+
+	// ScopeToMembershipsHeader asks for an INTERNAL-only user to be scoped to
+	// the projects they are a registered contact of, like an external user. It
+	// only ever narrows, and the access service honors it for the customer
+	// portal backend's client id alone.
+	ScopeToMembershipsHeader = "x-scope-to-memberships"
+
+	// ViewAllReadOnlyHeader asks for an INTERNAL-only user outside the staff
+	// groups to see every project, read only, when they are an account owner
+	// (the data decides that, not the header). It never widens anything for
+	// anyone else, and ScopeToMembershipsHeader wins when both are sent.
+	ViewAllReadOnlyHeader = "x-view-all-read-only"
 )
 
 // Identity is the caller identity established for a request.
@@ -52,6 +64,15 @@ type Identity struct {
 	// Validator.ExtractClientID) x-jwt-assertion token; empty when the
 	// request carried none.
 	ClientID string
+	// ScopeToMemberships is true when the request carried
+	// ScopeToMembershipsHeader with the exact value "true". Only a request
+	// that also names the customer portal backend's client id acts on it
+	// (see service.AccessService.ResolveScope).
+	ScopeToMemberships bool
+	// ViewAllReadOnly is true when the request carried ViewAllReadOnlyHeader
+	// with the exact value "true". Like ScopeToMemberships it is acted on only
+	// for the customer portal backend's client id.
+	ViewAllReadOnly bool
 }
 
 type ctxKey struct{}
@@ -132,7 +153,11 @@ func Middleware(v *Validator) func(http.Handler) http.Handler {
 				return
 			}
 
-			id := Identity{Validated: true}
+			id := Identity{
+				Validated:          true,
+				ScopeToMemberships: r.Header.Get(ScopeToMembershipsHeader) == "true",
+				ViewAllReadOnly:    r.Header.Get(ViewAllReadOnlyHeader) == "true",
+			}
 
 			if raw := strings.TrimSpace(r.Header.Get(clientAssertionHeader)); raw != "" {
 				cc, err := v.ExtractClientID(raw)

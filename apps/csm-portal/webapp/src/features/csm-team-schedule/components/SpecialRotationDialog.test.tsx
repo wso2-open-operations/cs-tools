@@ -20,7 +20,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import SpecialRotationDialog from "./SpecialRotationDialog";
-import type { ScheduleRota } from "../types";
+import type { ScheduleRota, ScheduleShift } from "../types";
 
 const mutate = vi.fn();
 vi.mock("../api/useGenerateRota", () => ({
@@ -56,5 +56,35 @@ describe("SpecialRotationDialog", () => {
     rerender(<SpecialRotationDialog open onClose={vi.fn()} rota={rota("2026-12-20")} />);
     expect(screen.getByLabelText("From")).toHaveValue("2026-12-20");
     expect(screen.getByLabelText(/To/)).toHaveValue("");
+  });
+});
+
+describe("SpecialRotationDialog: what a special day runs", () => {
+  const sre = (code: string, zoneCode: string, over: Record<string, unknown>) =>
+    ({ id: code, code, shortCode: code, label: code, family: "SRE", zoneCode, dayScope: "WEEKDAY", startMinute: 0, endMinute: 0,
+      authoringTimeZone: "Asia/Colombo", isOnCall: false, isEscalation: true, isRotation: true, crossesMidnight: false,
+      colourToken: "TZ1", sortOrder: 0, ...over }) as ScheduleShift;
+
+  it("names the Day/Night weekend and its hours", () => {
+    const shifts = [
+      sre("SRE_TZ3", "TZ3", { dayScope: "WEEKDAY", sharedAcrossTeams: true, startMinute: 1260, endMinute: 1800 }),
+      sre("SRE_WE_DAY", "TZ1", { dayScope: "WEEKEND", shortCode: "Day", startMinute: 360, endMinute: 1080 }),
+      sre("SRE_WE_NIGHT", "TZ3", { dayScope: "WEEKEND", shortCode: "Night", sharedAcrossTeams: true, startMinute: 1080, endMinute: 1800 }),
+    ];
+    render(<SpecialRotationDialog open onClose={vi.fn()} rota={rota()} shifts={shifts} />);
+    expect(screen.getByText(/every day runs like a weekend/)).toHaveTextContent(
+      "Day (06:00–18:00) and Night (18:00–06:00) instead of TZ1, TZ2 and TZ3",
+    );
+  });
+
+  it("names the TZ1+2 / TZ3 weekend where the catalogue still serves it", () => {
+    const shifts = [
+      sre("SRE_TZ3", "TZ3", { dayScope: "ANY", sharedAcrossTeams: true, startMinute: 1260, endMinute: 1800 }),
+      sre("SRE_WE_TZ1", "TZ1", { dayScope: "WEEKEND", shortCode: "TZ1+2", startMinute: 360, endMinute: 1260 }),
+    ];
+    render(<SpecialRotationDialog open onClose={vi.fn()} rota={rota()} shifts={shifts} />);
+    expect(screen.getByText(/every day runs like a weekend/)).toHaveTextContent(
+      "TZ1+2 (06:00–21:00) and TZ3 (21:00–06:00) instead of TZ1, TZ2 and TZ3",
+    );
   });
 });

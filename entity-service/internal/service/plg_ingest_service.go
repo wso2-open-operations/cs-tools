@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -66,7 +68,7 @@ func (s *ingestService) Register(ctx context.Context, req domain.IngestRegistrat
 			out.Results = append(out.Results, domain.IngestResult{
 				Status:           "FAILED",
 				OrganizationName: reg.OrganizationName,
-				Message:          err.Error(),
+				Message:          ingestFailureMessage(err),
 			})
 			out.Failed++
 			continue
@@ -77,6 +79,18 @@ func (s *ingestService) Register(ctx context.Context, req domain.IngestRegistrat
 	return out, nil
 }
 
+// ingestFailureMessage is what the caller is told about a failed registration.
+// A validation error is the caller's own input and stays readable; anything
+// else can carry wrapped driver text, company ids and organisation names, so
+// the caller gets a fixed message and the detail stays in the server log.
+func ingestFailureMessage(err error) string {
+	var ve *apierror.ValidationError
+	if errors.As(err, &ve) {
+		return ve.Msg
+	}
+	return "registration could not be stored"
+}
+
 // registerOne lands one registration; a userId, when sent, must be a UUID.
 func (s *ingestService) registerOne(ctx context.Context, reg domain.IngestRegistration) (*domain.IngestResult, error) {
 	reg.UserID = strings.TrimSpace(reg.UserID)
@@ -85,7 +99,24 @@ func (s *ingestService) registerOne(ctx context.Context, reg domain.IngestRegist
 			return nil, err
 		}
 	}
+	if err := validateActivation(reg.Registration); err != nil {
+		return nil, err
+	}
 	return s.repo.Register(ctx, reg.Registration, reg.Attributes)
+}
+
+// validateActivation checks the product-activation fields: they only make sense on a
+// Cloud registration (one that names its product), and a trial length is a number of days.
+func validateActivation(reg domain.Registration) error {
+	switch {
+	case reg.ActivationTrialDays < 0:
+		return invalidField("activationTrialDays must not be negative")
+	case reg.ActivationTrialDays > 0 && !reg.ExistingOrganizationOnly:
+		return invalidField("activationTrialDays needs existingOrganizationOnly")
+	case reg.ExistingOrganizationOnly && strings.TrimSpace(reg.InitiatingProduct) == "":
+		return invalidField("existingOrganizationOnly needs initiatingProduct")
+	}
+	return nil
 }
 
 func (s *ingestService) RecordFailure(ctx context.Context, req domain.RecordIngestFailureRequest) (domain.RecordIngestFailureResult, error) {

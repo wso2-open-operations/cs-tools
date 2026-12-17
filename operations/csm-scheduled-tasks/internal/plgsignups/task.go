@@ -51,7 +51,7 @@ const DefaultMetadataPrefix = "metadata."
 var metadataNames = []string{
 	"utm_source", "utm_medium", "utm_campaign",
 	"initial_utm_source", "initial_utm_medium", "initial_utm_campaign",
-	"referring_domain", "initial_referring_domain", "sign_in_method", "preferred_language",
+	"referring_domain", "initial_referring_domain", "sign_in_method", "preferred_language", "region",
 }
 
 // successStatuses are the ingest outcomes of a registration that landed.
@@ -196,7 +196,7 @@ func toEvent(h moesif.Hit, productFields []string, prefix string) event {
 		InitialUTMSource: text("initial_utm_source"), InitialUTMMedium: text("initial_utm_medium"),
 		InitialUTMCampaign: text("initial_utm_campaign"),
 		ReferringDomain:    text("referring_domain"), InitialReferringDomain: text("initial_referring_domain"),
-		SignInMethod: text("sign_in_method"), PreferredLanguage: text("preferred_language"),
+		SignInMethod: text("sign_in_method"), PreferredLanguage: text("preferred_language"), Region: text("region"),
 	}
 	return e
 }

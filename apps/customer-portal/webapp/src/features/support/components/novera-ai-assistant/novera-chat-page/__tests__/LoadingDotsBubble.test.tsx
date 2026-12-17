@@ -26,13 +26,13 @@ describe("LoadingDotsBubble", () => {
         <LoadingDotsBubble />
       </ThemeProvider>,
     );
-    // No paper bubble wrapper any more: a polite status region with the Novera
-    // header (bot icon + label) above the pulsing dots.
-    expect(container.querySelector(".MuiPaper-root")).toBeNull();
+    // The dots sit under the Novera header with no Paper bubble around them
+    // (the component documents this); the status role is what screen readers get.
     expect(
       screen.getByRole("status", { name: "Novera is preparing a response" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Novera")).toBeInTheDocument();
+    expect(container.querySelector(".MuiPaper-root")).toBeNull();
     expect(container.querySelector("svg")).toBeTruthy();
   });
 });

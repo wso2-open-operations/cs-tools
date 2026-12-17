@@ -449,3 +449,41 @@ describe("EditIncidentDialog required-field markers", () => {
     expect(screen.getByRole("button", { name: /^save$/i })).not.toBeDisabled();
   });
 });
+
+describe("EditIncidentDialog smart incident", () => {
+  const LINKED = [{ id: "i1", number: "INC0010001" }];
+
+  function pickState(label: string): void {
+    fireEvent.mouseDown(stateSelect());
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: label }));
+  }
+
+  it("warns, once Resolved is chosen, that the incidents linked to the smart incident are resolved too", () => {
+    render(
+      <EditIncidentDialog
+        incident={{ ...BASE_INCIDENT, state: "IN_PROGRESS" }}
+        isSaving={false}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        smartLinkedIncidents={LINKED}
+      />,
+    );
+    expect(screen.queryByTestId("smart-resolve-warning")).not.toBeInTheDocument();
+    pickState("Resolved");
+    expect(screen.getByTestId("smart-resolve-warning")).toHaveTextContent("INC0010001");
+  });
+
+  it("does not warn when the save moves the incident to Closed, which does not cascade", () => {
+    render(
+      <EditIncidentDialog
+        incident={BASE_INCIDENT}
+        isSaving={false}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        smartLinkedIncidents={LINKED}
+      />,
+    );
+    pickState("Closed");
+    expect(screen.queryByTestId("smart-resolve-warning")).not.toBeInTheDocument();
+  });
+});

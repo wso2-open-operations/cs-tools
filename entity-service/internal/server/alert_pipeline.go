@@ -29,8 +29,10 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertqueue/sqs"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/config"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/smartincident"
 )
 
 // startAlertPipeline runs the SRE alert pipeline: the queue consumer reads Service Bus and SQS, stores each message's
@@ -50,13 +52,12 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 		repository.NewAlertProcessorRepository(repository.NewScoped(db)),
 		incidents,
 		service.AlertProcessorConfig{
-			Live:             cfg.AlertProcessorLive(),
-			CallerID:         cfg.AlertProcessorCallerID,
-			DefaultServiceID: cfg.IncidentDefaultServiceID,
-			MaxIncidentAge:   cfg.AlertProcessorMaxIncidentAge,
-			PortalBaseURL:    cfg.CSMPortalBaseURL,
-			// A note mirrored to ServiceNow must not carry a portal path ServiceNow would resolve against itself.
-			RelativeAlertLinks:    cfg.DataSource != config.DataSourcePostgresServiceNowDualWrite,
+			Live:                  cfg.AlertProcessorLive(),
+			CallerID:              cfg.AlertProcessorCallerID,
+			DefaultServiceID:      cfg.IncidentDefaultServiceID,
+			MaxIncidentAge:        cfg.AlertProcessorMaxIncidentAge,
+			PortalBaseURL:         cfg.CSMPortalBaseURL,
+			RelativeAlertLinks:    true,
 			RelatedIncidentWindow: cfg.AlertRelatedIncidentWindow,
 		},
 	)
@@ -67,6 +68,13 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 	ctx, stop := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	var wg sync.WaitGroup
 	wg.Go(func() { alertConsumer.Run(ctx) })
+	if cfg.SmartIncidentsEnabled() {
+		smart := newSmartIncidentCreator(cfg, db, incidents)
+		wg.Go(func() { smart.Run(ctx) })
+		slog.Info("smart incidents running", "mode", cfg.AlertSmartIncidentMode, "window", cfg.AlertSmartGroupWindow,
+			"pollInterval", cfg.AlertSmartIncidentPollInterval, "byCall", cfg.SmartIncidentsByCall(),
+			"aiAuth", cfg.AlertSmartIncidentAITokenURL != "")
+	}
 	slog.Info("alert pipeline running", "live", cfg.AlertProcessorLive(), "alertingVersion", cfg.AlertingVersion,
 		"priorityQueues", len(priority), "standardQueues", len(standard), "workers", cfg.AlertConsumerConcurrency,
 		"maxIncidentAge", cfg.AlertProcessorMaxIncidentAge, "relatedIncidentWindow", cfg.AlertRelatedIncidentWindow)
@@ -77,6 +85,32 @@ func startAlertPipeline(cfg *config.Config, db *pgxpool.Pool, incidents service.
 		wg.Wait()
 		closeQueues()
 	}
+}
+
+// newSmartIncidentCreator builds the smart incident creator: it groups the stored alerts of one service and environment
+// by window and raises one incident per root-cause group, from csm-ai-integration-service's analysis. It runs beside
+// the per-alert flow, which it never changes.
+func newSmartIncidentCreator(cfg *config.Config, db *pgxpool.Pool, incidents service.AlertIncidents) *service.SmartIncidentCreator {
+	ai := smartincident.NewClient(cfg.AlertSmartIncidentAIURL, smartincident.Credentials{
+		TokenURL:     cfg.AlertSmartIncidentAITokenURL,
+		ClientID:     cfg.AlertSmartIncidentAIClientID,
+		ClientSecret: cfg.AlertSmartIncidentAIClientSecret,
+	})
+	return service.NewSmartIncidentCreator(
+		repository.NewSmartIncidentCreatorRepository(repository.NewScoped(db)),
+		ai,
+		incidents,
+		service.SmartIncidentCreatorConfig{
+			Mode:               domain.SmartIncidentMode(cfg.AlertSmartIncidentMode),
+			Window:             cfg.AlertSmartGroupWindow,
+			PollInterval:       cfg.AlertSmartIncidentPollInterval,
+			ByCall:             cfg.SmartIncidentsByCall(),
+			CallerID:           cfg.AlertProcessorCallerID,
+			DefaultServiceID:   cfg.IncidentDefaultServiceID,
+			PortalBaseURL:      cfg.CSMPortalBaseURL,
+			RelativeAlertLinks: true,
+		},
+	)
 }
 
 // openAlertQueues opens every configured Service Bus and SQS queue, by tier, and returns the function that closes

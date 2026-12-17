@@ -9,7 +9,9 @@ each `integrations/*`, …) — this file is only for things that hold everywher
 Each component's `docs/` folder holds specs (`entity-service/docs/`,
 `integrations/csm-notification-service/docs/`, …) that explain behavior and the
 reasons behind it, which the code alone does not. Read the ones relevant to the
-area you are touching before editing it, not just the code.
+area you are touching before editing it, not just the code. In `entity-service/docs/`,
+`specs/` holds the design and porting specs and `requirements/` holds the
+plain-language requirements per feature area (start at its `README.md`).
 
 The code is the source of truth. If a spec and the code disagree, the spec is
 stale: fix the spec to match the code in the same change, never the reverse, and
@@ -18,7 +20,7 @@ never leave a known mismatch in place. Keep spec edits short.
 ## Run the component's review.md against the diff before every commit
 
 Before committing a change to any component that has a `review.md`
-(`entity-service`, `apps/csm-portal/backend`, `apps/customer-portal/backend-v2`, …),
+(`entity-service`, `apps/csm-portal/backend`, `apps/customer-portal/backend`, …),
 read that component's `review.md`, check every item against the staged diff, and
 state what matched — and why — before running `git commit`. Do not silently fix and
 move on. Fixes go into the same commit.
@@ -74,6 +76,6 @@ name order. Three consequences:
   would run them ahead of `0001`. That is how the Team Schedule's original
   files broke `make migrate` until they were rewritten as 0152–0155.
 
-`scripts/csm-compose/migrate-and-seed.sh` (the local compose stack) still
-iterates the old `*.up.sql` names and keeps its own `schema_migrations` table.
-It has not been moved to the new convention yet.
+`scripts/csm-compose/migrate-and-seed.sh` (the local compose stack) applies
+only the `NNNN_*.sql` files and keeps its own `schema_migrations` table, keyed
+by filename without `.sql`.

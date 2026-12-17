@@ -54,6 +54,39 @@ func mondayRota() *fakeRota {
 	}}
 }
 
+// Like Sunday's reminder, Friday's copies the rota admins on each window's
+// email, never as guests of the event, and a tryout copies nobody.
+func TestMondayReminder_CopiesTheRotaAdmins(t *testing.T) {
+	cfg := config("2026-10-16 09:00", weekdayRotations)
+	cfg.Invites, cfg.OrganizerEmail = true, "rota@example.com"
+	cfg.Admins = fakeAdmins{admins: []teamschedule.RotaAdmin{{Name: "Ria", Email: "ria@example.com"}}}
+	mail := &fakeEmail{}
+	if err := MondayReminder(mondayRota(), mail, cfg)(context.Background()); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if len(mail.sent) != 2 {
+		t.Fatalf("sent %d emails, want Monday's Morning and Evening: %+v", len(mail.sent), mail.sent)
+	}
+	for _, e := range mail.sent {
+		if strings.Join(e.cc, ",") != "ria@example.com" {
+			t.Errorf("%q cc %v, want the rota admin", e.subject, e.cc)
+		}
+		if len(e.attachments) != 1 || strings.Contains(string(e.attachments[0].Content), "ria@example.com") {
+			t.Errorf("%q: want one invitation without the rota admin as a guest", e.subject)
+		}
+	}
+
+	mail = &fakeEmail{}
+	if err := MondayReminder(mondayRota(), mail, AsTryout(cfg, []string{"debug@example.com"}))(context.Background()); err != nil {
+		t.Fatalf("tryout: %v", err)
+	}
+	for _, e := range mail.sent {
+		if strings.Join(e.to, ",") != "debug@example.com" || len(e.cc) != 0 {
+			t.Errorf("tryout %q to %v cc %v; want the debug list only", e.subject, e.to, e.cc)
+		}
+	}
+}
+
 // Friday 09:00 sends Monday's two windows again, as an advance notice, one
 // email per window to its own people: the extra reminder before the weekend,
 // on top of Sunday's.

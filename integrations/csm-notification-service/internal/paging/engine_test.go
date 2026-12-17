@@ -43,9 +43,11 @@ const testIncidentID = "11111111-1111-1111-1111-111111111111"
 // exercising that against a map keeps these tests about the ladder's behaviour
 // rather than about go-redis.
 type memStore struct {
-	states   map[string]LadderState
-	wakes    map[string]time.Time
-	failSave bool
+	// smeClosedErr makes SMEClosedThrough fail.
+	smeClosedErr error
+	states       map[string]LadderState
+	wakes        map[string]time.Time
+	failSave     bool
 	// failAddWakeAfter makes AddWake start failing once it has written this
 	// many entries, leaving a ladder part-seeded the way a Redis blip would.
 	// Zero never fails.
@@ -57,6 +59,11 @@ type memStore struct {
 	assignees map[string]string
 	// severityChanged is each case's latest handled severity change.
 	severityChanged map[string]time.Time
+	// acknowledged is each case this ladder saw acknowledged, and when;
+	// acknowledgedErr makes reading it fail.
+	acknowledged       map[string]time.Time
+	acknowledgedErr    error
+	setAcknowledgedErr error
 	// severityLocks holds each locked case's lock token, under lockMu: the
 	// engine renews a held lock from its own goroutine.
 	severityLocks map[string]string
@@ -67,6 +74,56 @@ type memStore struct {
 	// time; smeClosed is the latest press an assignment closed, per incident.
 	smePages  map[string]time.Time
 	smeClosed map[string]time.Time
+	// ladderLocks holds each locked ladder's token and when it lapses,
+	// under lockMu.
+	ladderLocks map[string]heldLadderLock
+}
+
+type heldLadderLock struct {
+	token string
+	until time.Time
+}
+
+func (m *memStore) LockLadder(_ context.Context, key, token string, ttl time.Duration) (bool, error) {
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	if m.ladderLocks == nil {
+		m.ladderLocks = map[string]heldLadderLock{}
+	}
+	if held, ok := m.ladderLocks[key]; ok && time.Now().Before(held.until) {
+		return false, nil
+	}
+	m.ladderLocks[key] = heldLadderLock{token: token, until: time.Now().Add(ttl)}
+	return true, nil
+}
+
+func (m *memStore) UnlockLadder(_ context.Context, key, token string) error {
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	if m.ladderLocks[key].token == token {
+		delete(m.ladderLocks, key)
+	}
+	return nil
+}
+
+func (m *memStore) DeleteIfUnchanged(_ context.Context, key string, st LadderState) (bool, error) {
+	cur, ok := m.states[key]
+	if !ok {
+		return false, nil
+	}
+	a, err := json.Marshal(cur)
+	if err != nil {
+		return false, err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return false, err
+	}
+	if string(a) != string(b) {
+		return false, nil
+	}
+	delete(m.states, key)
+	return true, nil
 }
 
 func (m *memStore) ClaimCall(_ context.Context, member string, _ time.Duration) (bool, error) {
@@ -144,6 +201,26 @@ func (m *memStore) stealSeverityLock(caseID string) {
 	m.severityLocks[caseID] = "someone-else"
 }
 
+func (m *memStore) CaseAcknowledgedAt(_ context.Context, caseID string) (time.Time, error) {
+	if m.acknowledgedErr != nil {
+		return time.Time{}, m.acknowledgedErr
+	}
+	return m.acknowledged[caseID], nil
+}
+
+func (m *memStore) SetCaseAcknowledged(_ context.Context, caseID string, at time.Time) error {
+	if m.setAcknowledgedErr != nil {
+		return m.setAcknowledgedErr
+	}
+	if m.acknowledged == nil {
+		m.acknowledged = map[string]time.Time{}
+	}
+	if _, ok := m.acknowledged[caseID]; !ok {
+		m.acknowledged[caseID] = at
+	}
+	return nil
+}
+
 func (m *memStore) SeverityChangedAt(_ context.Context, caseID string) (time.Time, error) {
 	return m.severityChanged[caseID], nil
 }
@@ -195,6 +272,17 @@ func (m *memStore) CloseSMEPage(_ context.Context, incidentID, team string) erro
 	return nil
 }
 
+func (m *memStore) SMEPagesThrough(_ context.Context, incidentID string, at time.Time) ([]string, error) {
+	var teams []string
+	for k, raised := range m.smePages {
+		if strings.HasPrefix(k, incidentID+"|") && !raised.After(at) {
+			teams = append(teams, strings.TrimPrefix(k, incidentID+"|"))
+		}
+	}
+	sort.Strings(teams)
+	return teams, nil
+}
+
 func (m *memStore) CloseSMEPages(_ context.Context, incidentID string, answeredAt time.Time) ([]string, error) {
 	if m.smeClosed == nil {
 		m.smeClosed = map[string]time.Time{}
@@ -214,6 +302,9 @@ func (m *memStore) CloseSMEPages(_ context.Context, incidentID string, answeredA
 }
 
 func (m *memStore) SMEClosedThrough(_ context.Context, incidentID string) (time.Time, error) {
+	if m.smeClosedErr != nil {
+		return time.Time{}, m.smeClosedErr
+	}
 	return m.smeClosed[incidentID], nil
 }
 
@@ -519,8 +610,13 @@ func TestEngine_AcknowledgementCancelsAndWritesTheSummary(t *testing.T) {
 	if len(notes.notes) != 1 {
 		t.Fatalf("wrote %d work notes, want 1", len(notes.notes))
 	}
-	if !containsAll(notes.notes[0], "Execution Summary Of the Escalation Flow", "call(s) cancelled") {
+	if !strings.HasPrefix(notes.notes[0], "Call alert summary\n") || !containsAll(notes.notes[0], "call(s) cancelled") {
 		t.Errorf("the work note does not read like section 11.0's:\n%s", notes.notes[0])
+	}
+	// A call alert is not an escalation (EL1-EL4 on the Escalation tab), so its
+	// note must not be titled as one.
+	if strings.Contains(notes.notes[0], "Escalation Flow") {
+		t.Errorf("the call alert summary is still titled as an escalation:\n%s", notes.notes[0])
 	}
 
 	// No further calls go out afterwards.
@@ -836,6 +932,22 @@ func TestEngine_PriorityWithNoPolicyIsSkipped(t *testing.T) {
 	}
 	if len(store.states) != 0 {
 		t.Error("a priority with no policy must not create a ladder")
+	}
+}
+
+// A smart incident asks for no page: its alerts' own incidents already paged.
+func TestEngine_CreatedWithSuppressPagingStartsNoLadder(t *testing.T) {
+	store := newMemStore()
+	e := testEngine(store, &fakeCaller{}, &fakeNotes{}, enabled())
+	p := events.IncidentCreatedPayload{
+		Title: "Orders DB saturated", ShortDescription: "smart incident", Number: "INC0012345", Priority: "CRITICAL",
+		Team: "Atlas", ABTEligible: abtYes(), ReportedAt: ist(2026, 9, 9, 10, 0).Format(time.RFC3339), SuppressPaging: true,
+	}
+	if err := e.Handle(context.Background(), record(t, events.TypeIncidentCreated, p)); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.states) != 0 {
+		t.Error("no ladder should be scheduled for an incident that asks for no page")
 	}
 }
 

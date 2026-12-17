@@ -132,4 +132,44 @@ describe("IncidentResolutionDialog", () => {
     );
     expect(screen.queryByText(/child incident/i)).not.toBeInTheDocument();
   });
+
+  describe("a smart incident's linked incidents", () => {
+    const LINKED = [
+      { id: "i1", number: "INC0010001" },
+      { id: "i2", number: "INC0010002" },
+    ];
+
+    it("warns before resolving that every open linked incident is resolved too, naming them", () => {
+      render(
+        <IncidentResolutionDialog
+          target="RESOLVED"
+          isSubmitting={false}
+          smartLinkedIncidents={LINKED}
+          onClose={() => {}}
+          onSubmit={() => {}}
+        />,
+      );
+      const warning = screen.getByTestId("smart-resolve-warning");
+      expect(warning).toHaveTextContent("Resolving it also resolves all 2 open incidents linked to it");
+      expect(warning).toHaveTextContent("INC0010001, INC0010002");
+    });
+
+    it("does not warn when closing (only Resolved cascades) or when nothing is linked", () => {
+      const { unmount } = render(
+        <IncidentResolutionDialog
+          target="CLOSED"
+          isSubmitting={false}
+          smartLinkedIncidents={LINKED}
+          onClose={() => {}}
+          onSubmit={() => {}}
+        />,
+      );
+      expect(screen.queryByTestId("smart-resolve-warning")).not.toBeInTheDocument();
+      unmount();
+      render(
+        <IncidentResolutionDialog target="RESOLVED" isSubmitting={false} onClose={() => {}} onSubmit={() => {}} />,
+      );
+      expect(screen.queryByTestId("smart-resolve-warning")).not.toBeInTheDocument();
+    });
+  });
 });

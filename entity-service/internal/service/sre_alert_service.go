@@ -40,21 +40,48 @@ const (
 	sreAlertFacetLimit  = 200
 )
 
+// The deployment panel lists at most 100 alerts, from 2 minutes either side of the incident's first alert unless
+// WithDeploymentPanel says otherwise (ALERT_SMART_GROUP_WINDOW).
+const (
+	sreAlertDeploymentLimit         = 100
+	sreAlertDefaultSmartGroupWindow = 2 * time.Minute
+)
+
 // SreAlertService serves the portal's Alerts pages from the alert table.
 type SreAlertService interface {
 	Search(ctx context.Context, req domain.SearchSreAlertsRequest) (domain.SearchSreAlertsResponse, error)
 	Get(ctx context.Context, idOrNumber string) (domain.SreAlertDetail, error)
 	Facets(ctx context.Context) (domain.SreAlertFacets, error)
+	// DeploymentAlerts is an incident's deployment panel: other alerts of its first alert's service and environment
+	// around that alert, received within the smart group window.
+	DeploymentAlerts(ctx context.Context, incidentID string) (domain.IncidentDeploymentAlerts, error)
 }
 
 type sreAlertService struct {
-	repo repository.SreAlertRepository
-	now  func() time.Time
+	repo             repository.SreAlertRepository
+	now              func() time.Time
+	smartGroupWindow time.Duration
+	defaultServiceID string
 }
 
-// NewSreAlertService returns the service behind /sre-alerts.
-func NewSreAlertService(repo repository.SreAlertRepository) SreAlertService {
-	return &sreAlertService{repo: repo, now: time.Now}
+// SreAlertServiceOption configures NewSreAlertService.
+type SreAlertServiceOption func(*sreAlertService)
+
+// WithDeploymentPanel sets the deployment panel's window (ALERT_SMART_GROUP_WINDOW) and the default service
+// (INCIDENT_DEFAULT_SERVICE_ID, "" when unset), whose incidents get no panel.
+func WithDeploymentPanel(window time.Duration, defaultServiceID string) SreAlertServiceOption {
+	return func(s *sreAlertService) {
+		s.smartGroupWindow, s.defaultServiceID = window, strings.TrimSpace(defaultServiceID)
+	}
+}
+
+// NewSreAlertService returns the service behind /sre-alerts and the incident deployment panel.
+func NewSreAlertService(repo repository.SreAlertRepository, opts ...SreAlertServiceOption) SreAlertService {
+	s := &sreAlertService{repo: repo, now: time.Now, smartGroupWindow: sreAlertDefaultSmartGroupWindow}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 func (s *sreAlertService) Search(ctx context.Context, req domain.SearchSreAlertsRequest) (domain.SearchSreAlertsResponse, error) {
@@ -128,4 +155,24 @@ func (s *sreAlertService) Get(ctx context.Context, idOrNumber string) (domain.Sr
 
 func (s *sreAlertService) Facets(ctx context.Context) (domain.SreAlertFacets, error) {
 	return s.repo.Facets(ctx, s.now().Add(-sreAlertFacetWindow), sreAlertFacetLimit)
+}
+
+func (s *sreAlertService) DeploymentAlerts(ctx context.Context, incidentID string) (domain.IncidentDeploymentAlerts, error) {
+	incidentID = strings.TrimSpace(incidentID)
+	if !validate.IsUUID(incidentID) {
+		return domain.IncidentDeploymentAlerts{}, &apierror.ValidationError{Msg: "incident id must be a UUID"}
+	}
+	got, err := s.repo.DeploymentAlerts(ctx, domain.DeploymentAlertsQuery{
+		IncidentID: incidentID, Window: s.smartGroupWindow, DefaultServiceID: s.defaultServiceID, Limit: sreAlertDeploymentLimit,
+	})
+	if err != nil {
+		return domain.IncidentDeploymentAlerts{}, err
+	}
+	if got == nil {
+		return domain.IncidentDeploymentAlerts{}, &apierror.NotFoundError{Msg: "incident not found"}
+	}
+	if got.Alerts == nil {
+		got.Alerts = []domain.SreAlertListItem{}
+	}
+	return *got, nil
 }

@@ -422,30 +422,6 @@ func caseEscalationLevelFromEnum(raw string) string {
 type CaseRepository interface {
 	// CreateCase inserts a new case row (both work_item and "case").
 	CreateCase(ctx context.Context, req domain.CreateCaseRequest) (domain.Case, error)
-	// CreateCaseFromServiceNow inserts a new case-like row (work_item plus
-	// one of "case"/announcement/service_request/engagement/
-	// security_report_analysis, branching on req.Type -- see
-	// createAnnouncementFromServiceNowQuery/createServiceRequestFromServiceNowQuery/
-	// createEngagementFromServiceNowQuery/createSecurityReportAnalysisFromServiceNowQuery's
-	// own doc comments for why the four non-case types each need a genuinely
-	// different insert, not just a different type literal), for
-	// DATA_SOURCE=postgres-servicenow-dual-write's SN-first creation (see
-	// caseService.CreateCase's own doc comment): req.Type must already be one
-	// of those five (validated by the caller). Unlike CreateCase, identity is
-	// NOT generated here -- id/number/wso2ID/createdBy are exactly what
-	// ServiceNow already returned for the record it just created, so both
-	// systems agree on identity from the moment the Postgres row exists. id
-	// must be a canonical UUID (sysidToUUID(sn sys_id) -- the same identity
-	// convention every DataSource=servicenow response already uses, see
-	// internal/service/sn_id.go). state is the target extension table's own
-	// state enum literal value, already resolved by the caller from
-	// ServiceNow's state label (ignored for req.Type == "case", which hardcodes
-	// 'OPEN' itself, same as before this change). Returns a ValidationError if
-	// id is not a valid UUID or if a row already exists for it/number/wso2ID
-	// (unique violation) -- the latter should not happen in practice since
-	// ServiceNow only just generated these, but is reported precisely rather
-	// than as an opaque infrastructure error if it ever does.
-	CreateCaseFromServiceNow(ctx context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error)
 	// ResolveRelatedCaseID returns the id to store in "case".related_case_id.
 	// An empty id, or one that does not name a case-like work item in Postgres
 	// yet, returns (nil, nil) so the insert binds NULL. A query error is
@@ -562,21 +538,6 @@ type CaseRepository interface {
 	// error, for an id that names no work item at all (or one row-level
 	// security hides).
 	IsCaseLikeWorkItem(ctx context.Context, workItemID string) (bool, error)
-	// SetCaseTagSNSysID best-effort persists ServiceNow's own label_entry
-	// sys_id for the (caseID, tagID) attachment on work_item_tag (migration
-	// 000088) -- called from AddCaseTag's async ServiceNow mirror success
-	// path, never from the synchronous request path. Returns
-	// *apierror.NotFoundError if the pairing does not exist (e.g. it was
-	// removed concurrently before the mirror finished), so the caller can
-	// react by cleaning up the ServiceNow tag this call failed to map.
-	SetCaseTagSNSysID(ctx context.Context, caseID, tagID, snSysID string) error
-	// GetCaseTagSNSysID returns the ServiceNow label_entry sys_id previously
-	// stored for the (caseID, tagID) attachment by SetCaseTagSNSysID, or nil
-	// if none is stored yet. Returns a NotFoundError if the pairing does not
-	// exist -- callers that need this before a REMOVE (which deletes the
-	// work_item_tag row entirely, taking sn_sys_id with it) must call this
-	// first, synchronously, while the row still exists.
-	GetCaseTagSNSysID(ctx context.Context, caseID, tagID string) (*string, error)
 	// SearchTags returns tags (not scoped to any case) whose name matches
 	// searchQuery case-insensitively (all tags when searchQuery is empty),
 	// most recently created first, capped at limit. callerEmail is threaded
@@ -591,7 +552,7 @@ type CaseRepository interface {
 	// CreateCaseFeedback records caseID's emoji feedback. Returns a
 	// *apierror.ConflictError if feedback was already submitted for this
 	// case (work_item_feedback.work_item_id is UNIQUE -- one submission per
-	// case, matching the ServiceNow-backed path's own one-shot survey).
+	// case).
 	CreateCaseFeedback(ctx context.Context, caseID string, params CreateCaseFeedbackParams) (CaseFeedbackCreated, error)
 	// SetCaseWatchList replaces the case's watch list (work_item_watcher
 	// rows keyed by the case's own id, which is also its work_item id)
@@ -602,6 +563,19 @@ type CaseRepository interface {
 	// caseID does not exist; a ValidationError if any userID does not
 	// exist.
 	SetCaseWatchList(ctx context.Context, caseID string, userIDs []string, callerEmail string) ([]domain.WatchListUser, time.Time, error)
+	// ChangeCaseWatchers adds addIDs to and removes removeIDs from the case's
+	// watch list in one transaction, against whatever is stored at that moment
+	// (a delta, unlike SetCaseWatchList's replace, so it cannot drop a watcher
+	// a concurrent writer added). Adding an existing watcher and removing a
+	// non-watcher are no-ops. Bumps updated_on/updated_by like SetCaseWatchList
+	// and returns the resulting watch list and the new updated_on. NotFoundError
+	// if caseID does not exist; ValidationError if an added user does not exist.
+	ChangeCaseWatchers(ctx context.Context, caseID string, addIDs, removeIDs []string, callerEmail string) ([]domain.WatchListUser, time.Time, error)
+	// CaseWatcherUserIDs returns the user ids stored as the case's watchers,
+	// all of them: unlike the resolved watch list it leaves out neither the
+	// stored watchers a portal hides nor the account's default stakeholders,
+	// which are never stored. It is what a ServiceNow whole-list mirror must send.
+	CaseWatcherUserIDs(ctx context.Context, caseID string) ([]string, error)
 	// AddCaseWatcherIfAbsent inserts one work_item_watcher row for
 	// (caseID, userID) unless one already exists -- a targeted add, unlike
 	// SetCaseWatchList's full delete+insert replace, so it can run from a
@@ -663,11 +637,8 @@ type CaseRepository interface {
 	// GetCaseEtaSharedOn returns work_item.eta_shared_on for caseID -- nil
 	// (not an error) when the case has no fix ETA shared yet, or the case
 	// id doesn't exist. See domain.CaseView.EtaSharedOn's own doc comment
-	// for why this is a dedicated single-column lookup: the plain-ServiceNow
-	// data source's own GetCaseByID has no Postgres row to read this from
-	// via its usual join (it never runs one), so snCaseService calls this
-	// directly through pgFallback instead, rather than paying for a full
-	// CaseRepository.GetCaseByID just for one column.
+	// for why this is a dedicated single-column lookup, rather than paying for
+	// a full CaseRepository.GetCaseByID just for one column.
 	GetCaseEtaSharedOn(ctx context.Context, caseID string) (*time.Time, error)
 	// GetCaseWorkaroundProvidedOn returns work_item.workaround_provided_on
 	// for caseID -- nil (not an error) when no workaround is marked
@@ -679,9 +650,9 @@ type CaseRepository interface {
 	// addresses for projectID whose contact currently holds role (a
 	// project_role_enum label, e.g. "SECURITY_CONTACT" or "PORTAL_USER") via
 	// project_contact_group -> project_group -> project_group_role ->
-	// project_role. Excludes DEACTIVATED contacts; every other state
-	// (INVITED/REGISTERED/RE-INVITED/NULL) counts, since this is an email
-	// audience, not a case-access grant. Used to resolve an announcement
+	// project_role. Only INVITED, REGISTERED and RE-INVITED contacts
+	// count: DEACTIVATED and a contact with no state are left out, and this is
+	// an email audience, not a case-access grant. Used to resolve an announcement
 	// case's recipients -- see publishCaseCreatedEvent's own doc comment. A
 	// project with no contact holding role returns an empty slice, not an
 	// error.
@@ -708,7 +679,7 @@ type CaseRepository interface {
 	// acknowledged it yet (work_item.acknowledged_by_user_id IS NULL), or
 	// leaves it untouched if someone already has -- the same idempotent
 	// "claim once" semantics domain.UpdateCaseRequest.Acknowledge's own doc
-	// comment documents for the ServiceNow data source. Returns whether the
+	// comment documents. Returns whether the
 	// case was already acknowledged before this call, a reference to whoever
 	// holds the acknowledgement now (this call's actor if newly claimed, else
 	// whoever claimed it first), the case's number, and updated_on (only
@@ -718,9 +689,8 @@ type CaseRepository interface {
 	// UpdateCaseParent sets work_item.parent_id (migration 0039, a generic
 	// work_item self-reference), already read the other direction by
 	// GetCaseByID's own ParentCase. In its own dedicated method, not the
-	// field bundle below, because sn_case_service.go's own UpdateCase keeps
-	// parentId fully exclusive of every other field in the same request --
-	// mirrored here so the two data sources accept the same combinations.
+	// field bundle below, because UpdateCase keeps
+	// parentId fully exclusive of every other field in the same request.
 	// Returns the new updated_on. Returns a NotFoundError if caseID does not
 	// exist, a ValidationError if parentID does not.
 	UpdateCaseParent(ctx context.Context, caseID, parentID, callerEmail string) (time.Time, error)
@@ -742,9 +712,8 @@ type CaseRepository interface {
 	// oldValue to newValue, attributed to actorEmail. SearchCaseActivities'
 	// own field_change branch already renders any field_name generically
 	// (see caseActivityFieldChangeLabel) -- this is the missing write half:
-	// nothing wrote to this table on the Postgres data source before this,
-	// even though the ServiceNow data source's own sync process populates
-	// it there, so a Postgres-native mutation's own change never appeared
+	// nothing wrote to this table for a Postgres-native mutation, so its own
+	// change never appeared
 	// in the case's activity feed. Best-effort by every caller (a failure
 	// here must not undo or fail the mutation that already succeeded), so
 	// this itself just returns whatever error occurs, with no special
@@ -818,12 +787,7 @@ func NewCaseRepository(db *Scoped, vis ...CRVisibility) CaseRepository {
 // is deployed to a database, and this must only be deployed once ServiceNow
 // has stopped allocating from the same series, or a number issued here can
 // later be issued by ServiceNow too (CLAUDE.md, "CreateCase and case
-// numbers"). service_request/engagement/security_report_analysis/announcement
-// were previously rejected outright on this data source
-// (caseService.CreateCase's own "supported only for dual-write" check,
-// updated alongside this) purely because this method had nowhere to write
-// them -- now that it does, that restriction only applies to the plain
-// ServiceNow-less gap that no longer exists.
+// numbers").
 func (r *caseRepo) CreateCase(ctx context.Context, req domain.CreateCaseRequest) (domain.Case, error) {
 	return InTxReturning(ctx, r.db, func(tx pgx.Tx) (domain.Case, error) {
 		return createCaseTx(ctx, tx, req)
@@ -868,8 +832,7 @@ func createCaseTx(ctx context.Context, tx pgx.Tx, req domain.CreateCaseRequest) 
 	}
 	// related_case_id lives only on "case", and only this branch writes it.
 	// Nothing is committed yet, so a missing target fails the create rather
-	// than being stored as NULL (the dual-write path cannot do that: ServiceNow
-	// already has the new case by the time its Postgres insert runs).
+	// than being stored as NULL.
 	if (req.Type == "" || req.Type == "case") && req.RelatedCaseID != "" {
 		var ok bool
 		if err := tx.QueryRow(ctx,
@@ -895,7 +858,7 @@ func createCaseTx(ctx context.Context, tx pgx.Tx, req domain.CreateCaseRequest) 
 		row = tx.QueryRow(ctx, createServiceRequestPortalQuery,
 			req.CreatedBy, req.ProjectID, req.DeploymentID, req.DeployedProductID,
 			req.Subject, req.Description,
-			req.ConversationID, caseSeverityToEnum[req.Severity],
+			req.ConversationID, caseSeverityToEnum[req.Severity], req.IsInternal,
 		)
 	case "engagement":
 		row = tx.QueryRow(ctx, createEngagementPortalQuery,
@@ -1152,12 +1115,12 @@ const createServiceRequestPortalQuery = `
 			id, created_on, updated_on, created_by, updated_by,
 			number, wso2_id, subject, description, type,
 			project_id, deployment_id, deployed_product_id, opened_by_user_id, account_id,
-			conversation_id
+			conversation_id, is_internal
 		)
 		SELECT gen_random_uuid(), NOW(), NOW(), creator.email, creator.email,
 		       next_work_item_number('SERVICE_REQUEST'::work_item_type_enum), next_wso2_id($2::uuid), $5, $6, 'SERVICE_REQUEST'::work_item_type_enum,
 		       $2::uuid, $3::uuid, $4::uuid, creator.id, p.account_id,
-		       NULLIF($7, '')::uuid
+		       NULLIF($7, '')::uuid, $9
 		FROM creator
 		LEFT JOIN project p ON p.id = $2::uuid
 		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
@@ -1283,257 +1246,6 @@ func mapCreateCaseError(err error) error {
 	return fmt.Errorf("create case: %w", err)
 }
 
-// createCaseFromServiceNowQuery inserts both halves of a case row (work_item
-// + "case", the same shared-primary-key pattern updateCaseQuery documents)
-// in one round trip via a CTE, using caller-supplied identity throughout
-// rather than generating any of it -- see CreateCaseFromServiceNow's own
-// doc comment for why. Used only for req.Type == "case" -- req.Type ==
-// "announcement" goes through createAnnouncementFromServiceNowQuery instead
-// (see its own doc comment for why announcement needs a structurally
-// different insert, not just a different type literal). type is hardcoded
-// to 'CASE'::work_item_type_enum (the caller guarantees req.Type == "case"
-// on this branch) and state to 'OPEN'::case_state_enum
-// (every case ServiceNow creates starts in its own equivalent initial state;
-// reliably parsing that back out of ServiceNow's raw create-response state
-// label would need the same label->enum lookup sn_case_service.go keeps
-// unexported for its own internal use, and would still land on the same
-// value every time).
-//
-// Column/output order matches scanUpdatedCase exactly, so that helper is
-// reused verbatim rather than duplicated.
-const createCaseFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, wso2_id, subject, description, type,
-			project_id, deployment_id, deployed_product_id, account_id,
-			conversation_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, $5, $6, 'CASE'::work_item_type_enum,
-			$7, $8, $9, (SELECT account_id FROM project WHERE id = $7),
-			$12
-		)
-		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
-		          subject, description, created_on, updated_on
-	),
-	inserted_case AS (
-		INSERT INTO "case" (id, severity, issue_type, state, related_case_id)
-		VALUES ($1, $10::case_severity_enum, $11::case_issue_type_enum, 'OPEN'::case_state_enum, $13::uuid)
-		RETURNING id, severity, issue_type, state, work_state, closed_on
-	)
-	SELECT iwi.id, iwi.number, iwi.wso2_id, iwi.created_by, iwi.project_id, iwi.deployment_id, iwi.deployed_product_id,
-	       iwi.subject, iwi.description,
-	       ic.severity::TEXT, ic.issue_type::TEXT, ic.state::TEXT, ic.work_state::TEXT,
-	       iwi.created_on, iwi.updated_on, ic.closed_on
-	FROM inserted_work_item iwi
-	JOIN inserted_case ic ON ic.id = iwi.id`
-
-// createAnnouncementFromServiceNowQuery is createCaseFromServiceNowQuery's
-// counterpart for req.Type == "announcement": announcements are NOT a "case"
-// row at all -- they extend work_item through the separate "announcement"
-// table (migration 0024), which has no severity/issue_type/work_state
-// columns and uses announcement_state_enum (only OPEN/CLOSE) rather than
-// case_state_enum. deployment_id/deployed_product_id are hardcoded NULL
-// (never parameterized as req.DeploymentID/req.DeployedProductID, which are
-// "" for an announcement -- binding "" to a UUID column would fail with
-// 22P02, not silently store nothing) since announcements have no
-// deployment/deployed-product concept (validateCreateCaseRequest's own
-// comment). $8 is the announcement's initial state, already resolved to
-// announcement_state_enum's literal ('OPEN' in practice -- see
-// snAnnouncementStateToEnum) by the caller, not derived here: this layer
-// stays free of ServiceNow label vocabulary. $9 is the announcement's
-// announcement_type (GENERAL/SECURITY, migration 0088), resolved from
-// req.IsSecurityAnnouncement via announcementTypeEnumValue -- reusing that
-// existing field (added for a different purpose, deciding the case's
-// default watcher audience) rather than a second, redundant flag for the
-// same underlying yes/no. cause/closed_by_user_id/
-// closed_on/resolved_on are left NULL -- all four are closure-time-only
-// fields, meaningless on a fresh row.
-//
-// Column/output order matches scanUpdatedCase exactly, same as
-// createCaseFromServiceNowQuery, with severity/issue_type/work_state as
-// literal NULLs (columns that don't exist on "announcement").
-const createAnnouncementFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, wso2_id, subject, description, type,
-			project_id, deployment_id, deployed_product_id, account_id,
-			conversation_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, $5, $6, 'ANNOUNCEMENT'::work_item_type_enum,
-			$7, NULL, NULL, (SELECT account_id FROM project WHERE id = $7),
-			$10
-		)
-		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
-		          subject, description, created_on, updated_on
-	),
-	inserted_announcement AS (
-		INSERT INTO announcement (id, state, announcement_type)
-		VALUES ($1, $8::announcement_state_enum, $9::announcement_type_enum)
-		RETURNING id, state, closed_on
-	)
-	SELECT iwi.id, iwi.number, iwi.wso2_id, iwi.created_by,
-	       iwi.project_id, COALESCE(iwi.deployment_id::TEXT, ''), COALESCE(iwi.deployed_product_id::TEXT, ''),
-	       iwi.subject, iwi.description,
-	       NULL::TEXT, NULL::TEXT, ia.state::TEXT, NULL::TEXT,
-	       iwi.created_on, iwi.updated_on, ia.closed_on
-	FROM inserted_work_item iwi
-	JOIN inserted_announcement ia ON ia.id = iwi.id`
-
-// createServiceRequestFromServiceNowQuery is createCaseFromServiceNowQuery's
-// counterpart for req.Type == "service_request": service_request (migration
-// 000019) has no severity/issue_type/work_state columns and no catalog/
-// variables columns either -- req.CatalogID/req.CatalogItemID/req.Variables
-// are ServiceNow-only inputs for the actual case creation (see
-// snCaseService.CreateCase's "service_request" branch), not persisted here,
-// same "id + state only, everything else NULL" pattern as announcement's own
-// insert. Unlike announcement, deployment_id/deployed_product_id ARE bound
-// from req -- service_request has no exemption from that requirement (see
-// validateCreateCaseRequest's own conditional, which only exempts
-// "announcement"). $10 is the service_request's initial state, already
-// resolved to service_request_state_enum's literal by the caller (see
-// snServiceRequestStateToEnum) -- this layer stays free of ServiceNow label
-// vocabulary. cause/closed_by_user_id/closed_on/resolved_on/category/
-// autoclosure_step/autoclosure_state_on/json_data are left NULL -- all are
-// either closure-time-only or SN-detail fields with no counterpart on
-// req/CreateCaseRequest.
-//
-// Column/output order matches scanUpdatedCase exactly, same as
-// createCaseFromServiceNowQuery, with severity/issue_type/work_state as
-// literal NULLs (columns that don't exist on "service_request").
-const createServiceRequestFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, wso2_id, subject, description, type,
-			project_id, deployment_id, deployed_product_id, account_id,
-			conversation_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, $5, $6, 'SERVICE_REQUEST'::work_item_type_enum,
-			$7, $8, $9, (SELECT account_id FROM project WHERE id = $7),
-			$11
-		)
-		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
-		          subject, description, created_on, updated_on
-	),
-	inserted_service_request AS (
-		INSERT INTO service_request (id, state, severity)
-		VALUES ($1, $10::service_request_state_enum,
-		        COALESCE(NULLIF($12, '')::case_severity_enum, 'S4'::case_severity_enum))
-		RETURNING id, state, severity, closed_on
-	)
-	SELECT iwi.id, iwi.number, iwi.wso2_id, iwi.created_by,
-	       iwi.project_id, iwi.deployment_id, iwi.deployed_product_id,
-	       iwi.subject, iwi.description,
-	       isr.severity::TEXT, NULL::TEXT, isr.state::TEXT, NULL::TEXT,
-	       iwi.created_on, iwi.updated_on, isr.closed_on
-	FROM inserted_work_item iwi
-	JOIN inserted_service_request isr ON isr.id = iwi.id`
-
-// createEngagementFromServiceNowQuery is createCaseFromServiceNowQuery's
-// counterpart for req.Type == "engagement": engagement (migration 0024)
-// has no severity/issue_type/work_state columns, same "id + state only"
-// shape as service_request/security_report_analysis for most fields, EXCEPT
-// engagement.type/payment_type -- validateCreateCaseRequest requires
-// req.EngagementType/req.EngagementPaymentType for this type, and unlike
-// service_request's catalog/variables fields, engagement's extension table
-// HAS real columns for these (engagement_type_enum/engagement_payment_type_enum),
-// so they are genuinely required, non-defaultable creation-time fields that
-// must reach this insert, not silently dropped. req.EngagementType/
-// req.EngagementPaymentType's own domain values (e.g. "migration", "foc")
-// upper-case directly onto their SQL enum literals (e.g. 'MIGRATION', 'FOC')
-// -- confirmed against migration 0024's engagement_type_enum/
-// engagement_payment_type_enum value lists, same convention
-// strings.ToUpper(string(req.IssueType)) already relies on for "case". $10 is
-// the engagement's initial state, resolved the same way service_request's is
-// (see snEngagementStateToEnum). deployment_id/deployed_product_id ARE bound
-// from req -- engagement has no exemption from that requirement either.
-//
-// Column/output order matches scanUpdatedCase exactly, same as
-// createCaseFromServiceNowQuery, with severity/issue_type/work_state as
-// literal NULLs (columns that don't exist on "engagement").
-const createEngagementFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, wso2_id, subject, description, type,
-			project_id, deployment_id, deployed_product_id, account_id,
-			conversation_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, $5, $6, 'ENGAGEMENT'::work_item_type_enum,
-			$7, $8, $9, (SELECT account_id FROM project WHERE id = $7),
-			$13
-		)
-		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
-		          subject, description, created_on, updated_on
-	),
-	inserted_engagement AS (
-		INSERT INTO engagement (id, state, type, payment_type)
-		VALUES ($1, $10::engagement_state_enum, $11::engagement_type_enum, $12::engagement_payment_type_enum)
-		RETURNING id, state, closed_on
-	)
-	SELECT iwi.id, iwi.number, iwi.wso2_id, iwi.created_by,
-	       iwi.project_id, iwi.deployment_id, iwi.deployed_product_id,
-	       iwi.subject, iwi.description,
-	       NULL::TEXT, NULL::TEXT, ieng.state::TEXT, NULL::TEXT,
-	       iwi.created_on, iwi.updated_on, ieng.closed_on
-	FROM inserted_work_item iwi
-	JOIN inserted_engagement ieng ON ieng.id = iwi.id`
-
-// createSecurityReportAnalysisFromServiceNowQuery is
-// createCaseFromServiceNowQuery's counterpart for req.Type ==
-// "security_report_analysis": security_report_analysis (migration 0024)
-// has no severity/issue_type/work_state columns and no field with a
-// counterpart in req.Attachments (attachments are uploaded via a separate
-// request per file, same as validateCreateCaseRequest's own comment on this
-// type) -- same "id + state only, everything else NULL" pattern as
-// service_request. deployment_id/deployed_product_id ARE bound from req --
-// this type has no exemption from that requirement either. $10 is the
-// record's initial state, resolved the same way service_request's is (see
-// snSecurityReportAnalysisStateToEnum).
-//
-// Column/output order matches scanUpdatedCase exactly, same as
-// createCaseFromServiceNowQuery, with severity/issue_type/work_state as
-// literal NULLs (columns that don't exist on "security_report_analysis").
-const createSecurityReportAnalysisFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, wso2_id, subject, description, type,
-			project_id, deployment_id, deployed_product_id, account_id,
-			conversation_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, $5, $6, 'SECURITY_REPORT_ANALYSIS'::work_item_type_enum,
-			$7, $8, $9, (SELECT account_id FROM project WHERE id = $7),
-			$11
-		)
-		RETURNING id, number, wso2_id, created_by, project_id, deployment_id, deployed_product_id,
-		          subject, description, created_on, updated_on
-	),
-	inserted_security_report_analysis AS (
-		INSERT INTO security_report_analysis (id, state)
-		VALUES ($1, $10::security_report_analysis_state_enum)
-		RETURNING id, state, closed_on
-	)
-	SELECT iwi.id, iwi.number, iwi.wso2_id, iwi.created_by,
-	       iwi.project_id, iwi.deployment_id, iwi.deployed_product_id,
-	       iwi.subject, iwi.description,
-	       NULL::TEXT, NULL::TEXT, isra.state::TEXT, NULL::TEXT,
-	       iwi.created_on, iwi.updated_on, isra.closed_on
-	FROM inserted_work_item iwi
-	JOIN inserted_security_report_analysis isra ON isra.id = iwi.id`
-
 // existingRefOrNil resolves id to itself if it exists in the given table
 // (only "deployment" or "deployed_product" -- table selects a fixed literal
 // query, never interpolated), or nil (SQL NULL) if id is empty or the row
@@ -1567,39 +1279,6 @@ func (r *caseRepo) existingRefOrNil(ctx context.Context, table, id string) (any,
 	return id, nil
 }
 
-// conversationRefOrNil resolves conversationID to itself only if it is a real
-// CONVERSATION-type work_item belonging to the same projectID as the case
-// being created, or nil (SQL NULL) if conversationID is empty or the row
-// doesn't match. This is an authorization check, not a "has this been
-// mirrored into Postgres yet" one (see existingRefOrNil's own doc comment
-// for that distinction): without it, a caller could set conversationId to
-// any other work_item -- including a real conversation belonging to a
-// project they have no access to -- and have GetCaseByID's own conv join
-// surface that other record's subject back through their own case, a
-// cross-tenant disclosure. Resolving a mismatch to nil (silently not
-// linking it) rather than failing the whole create mirrors this method's
-// own established posture for deployment/deployed_product: by the time this
-// runs, ServiceNow already has the case committed, so refusing the
-// Postgres insert outright over a bad/foreign conversation id would orphan
-// it. The plain-Postgres path (createCaseTx) can and does refuse up front
-// instead, since nothing has been committed anywhere yet there.
-func (r *caseRepo) conversationRefOrNil(ctx context.Context, conversationID, projectID string) (any, error) {
-	if conversationID == "" {
-		return nil, nil
-	}
-	var ok bool
-	if err := r.db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM work_item WHERE id = $1::uuid AND type = 'CONVERSATION'::work_item_type_enum AND project_id = $2::uuid)`,
-		conversationID, projectID,
-	).Scan(&ok); err != nil {
-		return nil, fmt.Errorf("check conversation ownership: %w", err)
-	}
-	if !ok {
-		return nil, nil
-	}
-	return conversationID, nil
-}
-
 // ResolveRelatedCaseID implements CaseRepository.
 func (r *caseRepo) ResolveRelatedCaseID(ctx context.Context, relatedCaseID string) (*string, error) {
 	if relatedCaseID == "" {
@@ -1616,136 +1295,6 @@ func (r *caseRepo) ResolveRelatedCaseID(ctx context.Context, relatedCaseID strin
 		return nil, nil
 	}
 	return &relatedCaseID, nil
-}
-
-// CreateCaseFromServiceNow implements CaseRepository.
-//
-// WithSystemIdentity: this is a system write on behalf of the ServiceNow
-// sync job, not a specific customer's request -- there is no viewer to
-// scope to -- for every branch, not just "announcement". Originally only
-// announcement's own branch stamped an identity at all (it alone was
-// RLS-protected, migration 000085, and Postgres rejects a failed
-// INSERT...RETURNING outright rather than silently returning zero rows the
-// way it does for UPDATE/DELETE, so every announcement created by the sync
-// job failed without this). Now that work_item/"case" are also RLS-protected
-// (migration 0147), every branch's INSERT...RETURNING needs the same
-// treatment, so the stamp moved up to cover all five uniformly rather than
-// staying a special case.
-func (r *caseRepo) CreateCaseFromServiceNow(ctx context.Context, req domain.CreateCaseRequest, id, number, wso2ID, createdBy, state string) (domain.Case, error) {
-	ctx = WithSystemIdentity(ctx)
-	// deployment_id/deployed_product_id are bound from req for every type
-	// except "announcement" (see each query's own doc comment), but the FK
-	// they reference is Postgres' own deployment/deployed_product tables --
-	// which were never backfilled with ServiceNow's full history (the same
-	// gap documented on deploymentService.SearchDeployments and
-	// catalogService.snMirror). By the time this method runs, ServiceNow
-	// already has the case committed (see createCaseSNFirst's own call
-	// site): letting a missing mirror row fail this INSERT outright, as it
-	// did before this check existed, leaves a real, permanently orphaned
-	// ServiceNow case with no Postgres row at all and a raw 400 shown to the
-	// caller (confirmed live: SN case CS0446849 created 2026-09-30, no
-	// matching work_item row). Resolving each id to nil when the mirror row
-	// doesn't exist writes NULL instead -- already a tolerated state
-	// throughout this file (every LEFT JOIN here, and announcement's own
-	// unconditional NULL) -- so the case's own Postgres row still gets
-	// created, just without that one link, rather than not at all.
-	deploymentIDArg, err := r.existingRefOrNil(ctx, "deployment", req.DeploymentID)
-	if err != nil {
-		return domain.Case{}, err
-	}
-	deployedProductIDArg, err := r.existingRefOrNil(ctx, "deployed_product", req.DeployedProductID)
-	if err != nil {
-		return domain.Case{}, err
-	}
-	if (deploymentIDArg == nil && req.DeploymentID != "") || (deployedProductIDArg == nil && req.DeployedProductID != "") {
-		slog.WarnContext(ctx, "sn create case: deployment/deployed product not yet mirrored in postgres, creating case without that link",
-			"caseId", id, "snNumber", number, "type", req.Type, "deploymentId", req.DeploymentID, "deployedProductId", req.DeployedProductID)
-	}
-	conversationIDArg, err := r.conversationRefOrNil(ctx, req.ConversationID, req.ProjectID)
-	if err != nil {
-		return domain.Case{}, err
-	}
-	if conversationIDArg == nil && req.ConversationID != "" {
-		slog.WarnContext(ctx, "sn create case: conversation not found or not in this project, creating case without that link",
-			"caseId", id, "snNumber", number, "type", req.Type, "conversationId", req.ConversationID, "projectId", req.ProjectID)
-	}
-	// related_case_id is a "case"-table column. The id was resolved before the
-	// ServiceNow create (req.ResolvedRelatedCaseID); this insert does not look
-	// it up again. Nil binds NULL, including when the target is not mirrored yet.
-	var relatedCaseIDArg any
-	if (req.Type == "" || req.Type == "case") && req.ResolvedRelatedCaseID != nil {
-		relatedCaseIDArg = *req.ResolvedRelatedCaseID
-	}
-	if (req.Type == "" || req.Type == "case") && req.RelatedCaseID != "" && req.ResolvedRelatedCaseID == nil {
-		slog.WarnContext(ctx, "sn create case: related case not yet mirrored in postgres, creating case without that link",
-			"caseId", id, "snNumber", number, "relatedCaseId", req.RelatedCaseID)
-	}
-
-	var row pgx.Row
-	switch req.Type {
-	case "announcement":
-		row = r.db.QueryRow(ctx, createAnnouncementFromServiceNowQuery,
-			id, createdBy,
-			number, wso2ID, req.Subject, req.Description,
-			req.ProjectID, state, announcementTypeEnumValue(req.IsSecurityAnnouncement),
-			conversationIDArg,
-		)
-	case "service_request":
-		row = r.db.QueryRow(ctx, createServiceRequestFromServiceNowQuery,
-			id, createdBy,
-			number, wso2ID, req.Subject, req.Description,
-			req.ProjectID, deploymentIDArg, deployedProductIDArg,
-			state,
-			conversationIDArg, caseSeverityToEnum[req.Severity],
-		)
-	case "engagement":
-		row = r.db.QueryRow(ctx, createEngagementFromServiceNowQuery,
-			id, createdBy,
-			number, wso2ID, req.Subject, req.Description,
-			req.ProjectID, deploymentIDArg, deployedProductIDArg,
-			state, strings.ToUpper(string(req.EngagementType)), strings.ToUpper(string(req.EngagementPaymentType)),
-			conversationIDArg,
-		)
-	case "security_report_analysis":
-		row = r.db.QueryRow(ctx, createSecurityReportAnalysisFromServiceNowQuery,
-			id, createdBy,
-			number, wso2ID, req.Subject, req.Description,
-			req.ProjectID, deploymentIDArg, deployedProductIDArg,
-			state,
-			conversationIDArg,
-		)
-	default:
-		row = r.db.QueryRow(ctx, createCaseFromServiceNowQuery,
-			id, createdBy,
-			number, wso2ID, req.Subject, req.Description,
-			req.ProjectID, deploymentIDArg, deployedProductIDArg,
-			caseSeverityToEnum[req.Severity], strings.ToUpper(string(req.IssueType)),
-			conversationIDArg, relatedCaseIDArg,
-		)
-	}
-	c, err := scanUpdatedCase(row)
-	if err != nil {
-		return domain.Case{}, mapCreateCaseFromServiceNowError(err, id)
-	}
-	return c, nil
-}
-
-// mapCreateCaseFromServiceNowError translates a low-level error from any
-// CreateCaseFromServiceNow branch into the apierror the handler expects.
-func mapCreateCaseFromServiceNowError(err error, id string) error {
-	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505": // unique_violation on id/number/wso2_id — see CreateCaseFromServiceNow's own doc comment for why this "shouldn't" happen
-			return &apierror.ConflictError{Msg: "a case already exists for this ServiceNow id/number/internalId: " + pgErr.Detail}
-		case "22P02": // invalid_text_representation — id was not a valid UUID
-			return &apierror.ValidationError{Msg: "id is not a valid UUID: " + id}
-		case "23503": // foreign_key_violation — one of the referenced IDs does not exist
-			return &apierror.ValidationError{Msg: "one or more referenced IDs do not exist: " + pgErr.Detail}
-		case "P0001": // raise_exception from integrity triggers (deployment/project, deployed_product/deployment, catastrophic priority)
-			return &apierror.ValidationError{Msg: pgErr.Message}
-		}
-	}
-	return fmt.Errorf("create case from servicenow: %w", err)
 }
 
 // GetCaseByID implements CaseRepository.
@@ -1842,7 +1391,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		        closer.id, COALESCE(closer.name, NULLIF(TRIM(CONCAT_WS(' ', closer.first_name, closer.last_name)), '')),
 		        pw.id, pw.number, pw.type::TEXT,
 		        rc_wi.id, rc_wi.number, rc_wi.type::TEXT,
-		        conv.id, conv.subject
+		        conv.id, conv.subject,
+		        COALESCE(wi.is_internal, false)
 		 FROM work_item wi
 		 LEFT JOIN "case" c ON c.id = wi.id
 		 `+caseLikeJoins+`
@@ -1886,6 +1436,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 		&pcID, &pcNum, &pcType,
 		&rcID, &rcNum, &rcType,
 		&convID, &convSubject,
+		&cv.IsInternal,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CaseView{}, &apierror.NotFoundError{Msg: "case not found"}
@@ -1926,8 +1477,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	cv.EtaSharedOn = etaSharedOn
 	// autoclosure_step is csm-sync-service's copy of u_autoclosure_step
 	// (DEFAULT/FIRST_COMMENT/ON_HOLD/SECOND_COMMENT) and autoclosure_state_on of
-	// u_autoclosure_state_time, passed through as the ServiceNow data source
-	// does. An empty step is no step (NULL), so a case never in the sequence
+	// u_autoclosure_state_time, passed through as is. An empty step is no step
+	// (NULL), so a case never in the sequence
 	// omits both fields.
 	if autoclosureStep != nil && *autoclosureStep != "" {
 		cv.AutoclosureStep = autoclosureStep
@@ -1957,9 +1508,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	// column this schema has -- "case"/engagement/service_request/
 	// security_report_analysis/announcement all name it close_notes, not
 	// resolution_notes) and belongs on CaseView.CloseNotes, not
-	// CaseView.ResolutionNotes -- a distinct field on the ServiceNow data
-	// source (sn_case_service.go sets both from two separate upstream
-	// fields) that this schema has no separate column for at all, so it's
+	// CaseView.ResolutionNotes -- a distinct field on ServiceNow
+	// that this schema has no separate column for at all, so it's
 	// correctly left nil here rather than double-filled from the same
 	// value.
 	if closeNotes != nil {
@@ -2069,6 +1619,10 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	if cv.CreatedBy != nil {
 		cv.CreatedBy.IsInternal = creatorInternal
 	}
+	// An announcement never names its real creator (see SystemUserReference).
+	if caseType != nil && strings.EqualFold(*caseType, "ANNOUNCEMENT") {
+		cv.CreatedBy = domain.SystemUserReference()
+	}
 	if aeID != nil {
 		aName := ""
 		if aeName != nil {
@@ -2113,9 +1667,8 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	}
 	// work_item.conversation_id (migration 0021) links a case back to the
 	// Novera chat it was created from -- a real, indexed column that was
-	// simply never written or read on this data source (the ServiceNow path
-	// has always round-tripped this through its own API; see
-	// snCaseService.CreateCase/GetCaseByID). conv.subject is the chat's own
+	// simply never written or read on this data source (ServiceNow
+	// round-tripped it through its own API). conv.subject is the chat's own
 	// title, the same column CreateConversation stores it under.
 	if convID != nil {
 		cv.Conversation = &domain.EntityRef{ID: *convID, Name: stringOrEmpty(convSubject)}
@@ -2126,7 +1679,7 @@ func (r *caseRepo) GetCaseByID(ctx context.Context, id string, scope SearchScope
 	}
 	cv.WatchList = watchers
 
-	// Mirrors sn_case_service.go's GetCaseByID: a tags lookup failure must
+	// A tags lookup failure must
 	// not fail the whole case read (see CaseView.Tags' own doc comment) --
 	// cv.Tags is left nil and the failure is logged instead.
 	tags, err := fetchCaseTags(ctx, r.db, id)
@@ -2232,8 +1785,7 @@ func fetchCaseLinkedServiceRequests(ctx context.Context, q rowsQuerier, caseID s
 // AddCaseTag/RemoveCaseTag write. There is no case-scoped "list tags" route
 // on this data source (only POST .../tags and DELETE .../tags/{tagId}), so
 // GetCaseByID is the only place a caller ever sees a case's current tag set;
-// unlike sn_case_service.go's listCaseTags, which calls a real case-scoped
-// ServiceNow endpoint, this reads work_item_tag directly.
+// this reads work_item_tag directly.
 func fetchCaseTags(ctx context.Context, q rowsQuerier, caseID string) ([]domain.Tag, error) {
 	rows, err := q.Query(ctx, `
 		SELECT t.id, t.name
@@ -2346,7 +1898,9 @@ func (r *caseRepo) CreateCaseComment(ctx context.Context, req domain.CreateCaseC
 	const query = `
 		WITH created AS (
 			INSERT INTO comment (id, created_on, created_by, type, work_item_id, content)
-			SELECT gen_random_uuid(), COALESCE($5, NOW()), $1, $2::comment_type_enum, w.id, $4
+			SELECT gen_random_uuid(), COALESCE($5, NOW()),
+			       CASE WHEN $6::boolean AND w.type = 'ANNOUNCEMENT' THEN 'system' ELSE $1 END,
+			       $2::comment_type_enum, w.id, $4
 			FROM work_item w
 			WHERE w.id = $3
 			RETURNING id, work_item_id, type, content, created_by, created_on
@@ -2361,7 +1915,7 @@ func (r *caseRepo) CreateCaseComment(ctx context.Context, req domain.CreateCaseC
 	var c domain.CaseComment
 	var typeRaw, createdByEmail string
 	err := r.db.QueryRow(ctx, query,
-		req.CreatedBy, typeEnum, req.CaseID, req.Content, createdOn,
+		req.CreatedBy, typeEnum, req.CaseID, req.Content, createdOn, req.AsSystem,
 	).Scan(&c.ID, &c.CaseID, &typeRaw, &c.Content, &createdByEmail, &c.CreatedOn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CaseComment{}, &apierror.NotFoundError{Msg: "case not found"}
@@ -2374,7 +1928,7 @@ func (r *caseRepo) CreateCaseComment(ctx context.Context, req domain.CreateCaseC
 	// source's own convention -- see caseService.CreateCaseComment), not a
 	// UUID FK, so the reference carries no id here, matching this file's
 	// other email-only CreatedBy references (e.g. SearchCaseView.CreatedBy).
-	c.CreatedBy = domain.NewUserReference("", createdByEmail, "")
+	c.CreatedBy = domain.NewAuthorReference("", createdByEmail, "")
 	return c, nil
 }
 
@@ -2452,9 +2006,9 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 				if authorName != nil {
 					name = *authorName
 				}
-				c.CreatedBy = domain.NewUserReference(*authorID, authorEmail, name)
+				c.CreatedBy = domain.NewAuthorReference(*authorID, authorEmail, name)
 			} else {
-				c.CreatedBy = domain.NewUserReference("", authorEmail, "")
+				c.CreatedBy = domain.NewAuthorReference("", authorEmail, "")
 			}
 			if c.CreatedBy != nil {
 				c.CreatedBy.IsInternal = authorInternal
@@ -2532,10 +2086,9 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 // stale ONGOING behind). A change to work_in_progress leaves it untouched.
 // $5/$6/$7 (resolutionCode/cause/closeNotes) are only ever non-empty/non-nil
 // when req.State is also set to closed/solution_proposed -- CaseService.
-// UpdateCase enforces that gate before this query ever runs, mirroring
-// sn_case_service.go's own identical restriction ("resolutionCode, cause,
-// and closeNotes are only allowed when state is closed or
-// solution_proposed"). closeNotes uses COALESCE rather than the ”-sentinel
+// UpdateCase enforces that gate before this query ever runs
+// ("resolutionCode, cause, and closeNotes are only allowed when state is
+// closed or solution_proposed"). closeNotes uses COALESCE rather than the ”-sentinel
 // trick the other five use, since "" is itself a meaningful value to write
 // there (clearing existing notes), not a stand-in for "not provided" --
 // unlike an enum column, where ” is never a valid domain value anyway.
@@ -2810,10 +2363,8 @@ func scanCaseRow(row pgx.Row, withResolvedOn bool) (domain.Case, error) {
 	var c domain.Case
 	var internalID *string
 	// deploymentID/deployedProductID: normally NOT NULL by the time a case
-	// is read back here, but CreateCaseFromServiceNow's own existingRefOrNil
-	// can legitimately write NULL for either when the SN-first case's
-	// deployment/deployed product isn't yet mirrored in Postgres (see that
-	// method's own doc comment) -- a *string scan avoids the same
+	// is read back here, but either can be NULL for a case whose deployment/
+	// deployed product has not reached Postgres yet -- a *string scan avoids the same
 	// "cannot scan NULL into *string" panic this file already guards
 	// against for internalID/severity/etc, confirmed live the first time
 	// this path could actually return NULL here.
@@ -2893,6 +2444,9 @@ func (r *caseRepo) updateLockingPreviousState(ctx context.Context, req domain.Up
 		if raw != nil {
 			st := domain.CaseState(strings.ToLower(*raw))
 			prev = &st
+		}
+		if req.ExpectedState != nil && (prev == nil || *prev != *req.ExpectedState) {
+			return &apierror.ConflictError{Msg: "the case's state changed while the request was handled; reload and try again"}
 		}
 		var execErr error
 		c, execErr = exec(tx)
@@ -4191,6 +3745,10 @@ func (r *caseRepo) SearchCases(ctx context.Context, req domain.SearchCasesReques
 			// The search projection carries only the creator's email, no id or
 			// display name, so the canonical reference keeps a null id.
 			cv.CreatedBy = domain.NewUserReference("", creatorEmail, "")
+			// An announcement never names its real creator (see SystemUserReference).
+			if strings.EqualFold(caseType, "ANNOUNCEMENT") {
+				cv.CreatedBy = domain.SystemUserReference()
+			}
 			if aeID != nil {
 				cv.AssignedEngineer = domain.NewUserReference(*aeID, stringOrEmpty(aeEmail), stringOrEmpty(aeName))
 			}
@@ -4293,7 +3851,14 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 		),
 		persisted AS (
 			SELECT u.id, u.user_name, COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)) AS name, u.email,
-			       false AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal
+			       false AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal,
+			       EXISTS (
+			           SELECT 1 FROM project_contact pc
+			           JOIN account_contact ac ON ac.id = pc.account_contact_id
+			           WHERE ac.user_id = u.id
+			             AND pc.project_id = (SELECT project_id FROM case_context)
+			             AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)
+			       ) AS is_contact
 			FROM work_item_watcher w
 			JOIN "user" u ON u.id = w.user_id
 			WHERE w.work_item_id = $1
@@ -4302,15 +3867,16 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			    OR EXISTS (
 			        SELECT 1 FROM project_contact pc
 			        JOIN account_contact ac ON ac.id = pc.account_contact_id
-			        WHERE LOWER(ac.user_name) = LOWER(u.user_name)
+			        WHERE ac.user_id = u.id
 			          AND pc.project_id = (SELECT project_id FROM case_context)
-			          AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)
+			          AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)
 			    )
 			  )
 		),
 		stakeholders AS (
 			SELECT u.id, u.user_name, COALESCE(u.name, CONCAT_WS(' ', u.first_name, u.last_name)) AS name, u.email,
-			       true AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal
+			       true AS locked, COALESCE(u.user_type = 'INTERNAL'::user_type_enum, false) AS is_internal,
+			       false AS is_contact
 			FROM case_context cc
 			JOIN "user" u ON u.id IN (
 			    cc.technical_owner_id, cc.secondary_technical_owner_id,
@@ -4319,7 +3885,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			)
 		),
 		deduped AS (
-			SELECT DISTINCT ON (id) id, user_name, name, email, locked, is_internal
+			SELECT DISTINCT ON (id) id, user_name, name, email, locked, is_internal, is_contact
 			FROM (
 			    SELECT * FROM persisted
 			    UNION ALL
@@ -4327,7 +3893,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			) combined
 			ORDER BY id, locked DESC
 		)
-		SELECT id, user_name, name, email, locked, is_internal FROM deduped
+		SELECT id, user_name, name, email, locked, is_internal, is_contact FROM deduped
 		ORDER BY user_name`, caseID)
 	if err != nil {
 		return nil, fmt.Errorf("query case watch list: %w", err)
@@ -4338,8 +3904,8 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 	for rows.Next() {
 		var id, userName, name string
 		var email *string
-		var locked, isInternal bool
-		if err := rows.Scan(&id, &userName, &name, &email, &locked, &isInternal); err != nil {
+		var locked, isInternal, isContact bool
+		if err := rows.Scan(&id, &userName, &name, &email, &locked, &isInternal, &isContact); err != nil {
 			return nil, fmt.Errorf("scan case watcher: %w", err)
 		}
 		user := domain.NewUserReference("", stringOrEmpty(email), name)
@@ -4347,11 +3913,12 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			user.IsInternal = isInternal
 		}
 		watchers = append(watchers, domain.WatchListUser{
-			ID:       id,
-			UserName: userName,
-			Name:     name,
-			Email:    stringOrEmpty(email),
-			Locked:   locked,
+			ID:               id,
+			UserName:         userName,
+			Name:             name,
+			Email:            stringOrEmpty(email),
+			Locked:           locked,
+			IsProjectContact: isContact,
 			// User.ID is always null by contract -- see WatchListUser.User's
 			// own doc comment ("its id is always null: a watch-list entry is
 			// not guaranteed to point at a user record"). Pass "" rather
@@ -4407,6 +3974,74 @@ func (r *caseRepo) SetCaseWatchList(ctx context.Context, caseID string, userIDs 
 	return watchers, updatedOn, nil
 }
 
+// ChangeCaseWatchers implements CaseRepository.
+func (r *caseRepo) ChangeCaseWatchers(ctx context.Context, caseID string, addIDs, removeIDs []string, callerEmail string) ([]domain.WatchListUser, time.Time, error) {
+	var updatedOn time.Time
+	var watchers []domain.WatchListUser
+	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+		if err := r.vis.rejectHiddenChangeRequest(ctx, tx, caseID, "case not found"); err != nil {
+			return err
+		}
+		// The row lock on work_item serialises this against another watch-list
+		// writer on the same case, and the touch is what a reader sees as the
+		// case having changed.
+		if err := tx.QueryRow(ctx, `UPDATE work_item SET updated_on = NOW(), updated_by = $2 WHERE id = $1 RETURNING updated_on`, caseID, callerEmail).Scan(&updatedOn); err != nil {
+			return fmt.Errorf("touch work_item for watch list change: %w", err)
+		}
+
+		if len(removeIDs) > 0 {
+			if _, err := tx.Exec(ctx,
+				`DELETE FROM work_item_watcher WHERE work_item_id = $1 AND user_id = ANY($2::uuid[])`,
+				caseID, removeIDs,
+			); err != nil {
+				return fmt.Errorf("remove case watchers: %w", err)
+			}
+		}
+		for _, userID := range addIDs {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO work_item_watcher (id, work_item_id, user_id) VALUES (gen_random_uuid(), $1, $2)
+				 ON CONFLICT (work_item_id, user_id) DO NOTHING`,
+				caseID, userID,
+			); err != nil {
+				if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23503" {
+					return &apierror.ValidationError{Msg: "one or more addWatchers user IDs do not exist"}
+				}
+				return fmt.Errorf("insert case watcher: %w", err)
+			}
+		}
+
+		var txErr error
+		watchers, txErr = fetchCaseWatchers(ctx, tx, caseID)
+		return txErr
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, time.Time{}, &apierror.NotFoundError{Msg: "case not found"}
+	}
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return watchers, updatedOn, nil
+}
+
+// CaseWatcherUserIDs implements CaseRepository.
+func (r *caseRepo) CaseWatcherUserIDs(ctx context.Context, caseID string) ([]string, error) {
+	rows, err := r.db.Query(ctx,
+		`SELECT user_id::text FROM work_item_watcher WHERE work_item_id = $1 ORDER BY user_id`, caseID)
+	if err != nil {
+		return nil, fmt.Errorf("query case watcher ids: %w", err)
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan case watcher id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // AddCaseWatcherIfAbsent implements CaseRepository.
 func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID string) error {
 	// ON CONFLICT DO NOTHING against work_item_watcher's own UNIQUE
@@ -4440,10 +4075,8 @@ func (r *caseRepo) AddCaseWatcherByEmailIfAbsent(ctx context.Context, caseID, id
 	// to uuid raises rather than failing the WHERE, which a plain email
 	// would trip on every call) OR an email, case-insensitively: callers of
 	// this method pass whatever work_item.created_by actually holds for
-	// the case's own data source, which in practice is not consistently
-	// one shape or the other (confirmed live: a dual-write create's
-	// createdBy is ServiceNow's own raw actor string; a same-looking column
-	// on another path can already be a resolved id). Either way, an
+	// the case, which in practice is not consistently one shape or the other
+	// (an email on some paths, a resolved id on others). Either way, an
 	// identity matching no user, like a caseID that doesn't exist, simply
 	// inserts zero rows rather than erroring or guessing.
 	_, err := r.db.Exec(ctx, `
@@ -4574,7 +4207,7 @@ func (r *caseRepo) ProjectContactEmailsByRole(ctx context.Context, projectID, ro
 		JOIN project_role pr ON pr.id = pgr.project_role_id
 		WHERE pc.project_id = $1
 		  AND pr.role = $2::project_role_enum
-		  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)`,
+		  AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)`,
 		projectID, role,
 	)
 	if err != nil {
@@ -4823,7 +4456,7 @@ func (r *caseRepo) UpdateCaseFields(ctx context.Context, req domain.UpdateCaseRe
 // inside r.db.InTx's closure.
 func updateCaseFieldsTx(ctx context.Context, tx pgx.Tx, req domain.UpdateCaseRequest, actorID, actorEmail string) (time.Time, error) {
 	// resolutionCode/cause/closeNotes are deliberately NOT handled here, even
-	// though they also live on "case" -- sn_case_service.go's own UpdateCase
+	// though they also live on "case" -- UpdateCase
 	// only allows them alongside state (and only when transitioning to
 	// closed/solution_proposed), so they're written by CaseRepository.
 	// UpdateCase's own "case" branch, not this generic field bundle. issueType
@@ -5142,41 +4775,6 @@ func (r *caseRepo) IsCaseLikeWorkItem(ctx context.Context, workItemID string) (b
 	return true, nil
 }
 
-// SetCaseTagSNSysID implements CaseRepository. Returns *apierror.NotFoundError
-// if the (caseID, tagID) attachment no longer exists -- e.g. RemoveCaseTag
-// deleted it concurrently, in the gap between AddCaseTag's mirror creating
-// the ServiceNow tag and this call persisting its sys_id back -- so the
-// AddCaseTag writeback callback can react by cleaning up the now-orphaned
-// ServiceNow tag instead of silently discarding its id.
-func (r *caseRepo) SetCaseTagSNSysID(ctx context.Context, caseID, tagID, snSysID string) error {
-	result, err := r.db.Exec(ctx,
-		`UPDATE work_item_tag SET sn_sys_id = $1 WHERE work_item_id = $2 AND tag_id = $3`,
-		snSysID, caseID, tagID)
-	if err != nil {
-		return fmt.Errorf("set case tag sn sys id: %w", err)
-	}
-	if result.RowsAffected() == 0 {
-		return &apierror.NotFoundError{Msg: "tag not found on this case"}
-	}
-	return nil
-}
-
-// GetCaseTagSNSysID implements CaseRepository.
-func (r *caseRepo) GetCaseTagSNSysID(ctx context.Context, caseID, tagID string) (*string, error) {
-	var snSysID *string
-	err := r.db.QueryRow(ctx,
-		`SELECT sn_sys_id FROM work_item_tag WHERE work_item_id = $1 AND tag_id = $2`,
-		caseID, tagID,
-	).Scan(&snSysID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, &apierror.NotFoundError{Msg: "tag not found on this case"}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get case tag sn sys id: %w", err)
-	}
-	return snSysID, nil
-}
-
 // SearchTags implements CaseRepository.
 func (r *caseRepo) SearchTags(ctx context.Context, searchQuery, _ string, limit int) ([]domain.Tag, error) {
 	where := "WHERE 1=1"
@@ -5290,7 +4888,7 @@ func scanCaseActivity(row interface{ Scan(...any) error }) (domain.CaseActivity,
 	// CaseActivity's own doc comment. Name resolves the same way every
 	// other read in this service does: "user".name first, falling back to
 	// first_name+last_name only if name is unset.
-	a.CreatedBy = domain.NewUserReference("", stringOrEmpty(email), stringOrEmpty(name))
+	a.CreatedBy = domain.NewAuthorReference("", stringOrEmpty(email), stringOrEmpty(name))
 	if a.CreatedBy != nil {
 		a.CreatedBy.IsInternal = createdByInternal
 	}

@@ -95,6 +95,13 @@ type SearchScope struct {
 	// caller can see, so its change-request counts use the customer grouping
 	// (crOutstandingStatesFor) for staff too, or a staff user's card and list disagree.
 	ViaCustomerPortal bool
+	// ContactProjectIDs is, for a customer portal request, the projects the
+	// caller is a registered contact of, even when they are WSO2 staff.
+	ContactProjectIDs []string
+	// ReadOnly marks a request that may look but never change anything: an
+	// account owner's "owned" view. ProjectIDs then holds the owned projects,
+	// and they are what row-level security shows (see viewerProjectIDsStatement).
+	ReadOnly bool
 }
 
 // scopePredicate is the single place the "row belongs to one of the caller's

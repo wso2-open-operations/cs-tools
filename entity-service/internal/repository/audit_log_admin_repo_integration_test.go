@@ -398,7 +398,7 @@ func TestAuditAdmin_ARequestThatExpiresWhileWaitingIsNotApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 	var status string
-	if err := tx.QueryRow(ctx, "SELECT status FROM audit_request_take($1::uuid)", req.ID).Scan(&status); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT status FROM audit_change_request_lock($1::uuid)", req.ID).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
 	if status != domain.AuditRequestExpired {

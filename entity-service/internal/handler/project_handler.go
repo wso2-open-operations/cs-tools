@@ -88,12 +88,9 @@ func (h *ProjectHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(project)
 }
 
-// ProjectUpdateHandler handles the project update endpoint. Registered for
-// every data source -- svc is the ServiceNow-backed or Postgres-backed
-// ProjectUpdateService implementation for the active DATA_SOURCE (see
-// routes.go); either way it accepts the same domain.ProjectUpdateRequest
-// shape, just with a narrower set of settable fields on the Postgres data
-// sources (see pgProjectUpdateService's own doc comment).
+// ProjectUpdateHandler handles the project update endpoint. It accepts a
+// domain.ProjectUpdateRequest; see pgProjectUpdateService for the fields that
+// can be set.
 type ProjectUpdateHandler struct {
 	svc service.ProjectUpdateService
 }
@@ -119,8 +116,7 @@ func (h *ProjectUpdateHandler) UpdateProject(w http.ResponseWriter, r *http.Requ
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// ProjectContactHandler handles HTTP requests for project contacts, backed by
-// the ServiceNow data source only.
+// ProjectContactHandler handles HTTP requests for project contacts.
 type ProjectContactHandler struct {
 	svc service.ProjectContactService
 }

@@ -57,7 +57,7 @@ func projectMemberOnly(access service.AccessService, next http.HandlerFunc) http
 			case errors.As(err, &sue):
 				apierror.WriteJSON(w, http.StatusServiceUnavailable, sue.Msg)
 			default:
-				log.Printf("projectMemberOnly: resolve scope for %s: %v", r.Method, err)
+				log.Printf("projectMemberOnly: resolve scope for %s: %s", sanitizeLog(r.Method), sanitizeLog(err.Error())) // #nosec G706 -- method and error sanitized
 				apierror.WriteJSON(w, http.StatusInternalServerError, "internal server error")
 			}
 			return

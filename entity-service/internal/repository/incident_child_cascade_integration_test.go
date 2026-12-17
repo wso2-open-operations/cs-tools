@@ -414,3 +414,109 @@ func TestChildIncidentCascade_UnlinkClearsTheParent(t *testing.T) {
 		t.Fatalf("resolving the former parent resolved %d children, want 0", len(resolved))
 	}
 }
+
+// TestChildIncidentCascade_ResolvesASmartIncidentsMembers: resolving a smart incident resolves the open incidents of
+// the alerts it grouped (smart_incident_member, migration 0323) as it does its children, with their own comment. A
+// member already resolved, and an incident that is in no smart incident, are left as they were.
+func TestChildIncidentCascade_ResolvesASmartIncidentsMembers(t *testing.T) {
+	pool := incidentTaskGatePool(t)
+	ctx := repository.WithSystemIdentity(context.Background())
+	db := repository.NewScoped(pool)
+	smart := newIncident(t, pool, "")
+	member := newIncident(t, pool, "")
+	updateIncident(t, pool, member, repository.IncidentLifecycleUpdate{State: strp("IN_PROGRESS")})
+	memberResolved := newIncident(t, pool, "")
+	resolveAs(t, pool, memberResolved, "FALSE_ALARM", "resolved on its own")
+	child := newIncident(t, pool, smart)
+	unrelated := newIncident(t, pool, "")
+	beforeResolved := readResolution(t, pool, memberResolved)
+
+	var windowID, smartRow string
+	if err := db.QueryRow(ctx, `INSERT INTO smart_incident_window (group_key, service, environment, opened_on, closes_on, mode)
+		VALUES ('it-smart-cascade|prod', 'it-smart-cascade', 'prod', now(), now() + interval '2 minutes', 'on') RETURNING id::text`).Scan(&windowID); err != nil {
+		t.Fatalf("insert window: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(ctx, `DELETE FROM smart_incident_window WHERE id = $1::uuid`, windowID) })
+	if err := db.QueryRow(ctx, `INSERT INTO smart_incident (window_id, group_index, incident_id, title, ai_generated, mode)
+		VALUES ($1::uuid, 0, $2::uuid, 'it smart', TRUE, 'on') RETURNING id::text`, windowID, smart).Scan(&smartRow); err != nil {
+		t.Fatalf("insert smart incident: %v", err)
+	}
+	for _, m := range []string{member, memberResolved} {
+		if _, err := db.Exec(ctx, `INSERT INTO smart_incident_member (smart_incident_id, alert_id, fingerprint, incident_id)
+			VALUES ($1::uuid, gen_random_uuid(), 'fp', $2::uuid)`, smartRow, m); err != nil {
+			t.Fatalf("insert member: %v", err)
+		}
+	}
+	var smartNumber string
+	if err := db.QueryRow(ctx, `SELECT number FROM work_item WHERE id = $1`, smart).Scan(&smartNumber); err != nil {
+		t.Fatal(err)
+	}
+
+	// The smart incident is told apart by its smart_incident row, not by a correlation id another creator can set: the
+	// member below carries a forged [smart:...] tag and is still not smart.
+	if _, err := db.Exec(ctx, `UPDATE incident SET correlation_id = '[smart:' || $2 || ':0]' WHERE id = $1::uuid`, smart, windowID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE incident SET correlation_id = '[smart:forged:0]' WHERE id = $1::uuid`, member); err != nil {
+		t.Fatal(err)
+	}
+	views, total, err := repository.NewIncidentRepository(db).SearchIncidents(ctx, domain.SearchIncidentsRequest{
+		Filters: domain.SearchIncidentsFilters{SmartOnly: true, Number: &smartNumber}, Pagination: domain.Pagination{Limit: 50},
+	}, nil, nil, nil, nil, nil, nil, nil, nil)
+	if err != nil || total != 1 || len(views) != 1 || deref(views[0].ID) != smart || !views[0].Smart {
+		t.Fatalf("smartOnly search = %d rows (total %d), %v; want the smart incident, flagged", len(views), total, err)
+	}
+	var memberNumber string
+	if err := db.QueryRow(ctx, `SELECT number FROM work_item WHERE id = $1`, member).Scan(&memberNumber); err != nil {
+		t.Fatal(err)
+	}
+	if views, _, err := repository.NewIncidentRepository(db).SearchIncidents(ctx, domain.SearchIncidentsRequest{
+		Filters: domain.SearchIncidentsFilters{SmartOnly: true, Number: &memberNumber}, Pagination: domain.Pagination{Limit: 50},
+	}, nil, nil, nil, nil, nil, nil, nil, nil); err != nil || len(views) != 0 {
+		t.Errorf("smartOnly search for a member = %d rows, %v; want none", len(views), err)
+	}
+	if views, _, err := repository.NewIncidentRepository(db).SearchIncidents(ctx, domain.SearchIncidentsRequest{
+		Filters: domain.SearchIncidentsFilters{Number: &memberNumber}, Pagination: domain.Pagination{Limit: 50},
+	}, nil, nil, nil, nil, nil, nil, nil, nil); err != nil || len(views) != 1 || views[0].Smart {
+		t.Errorf("plain search for a member = %+v, %v; want one row, not flagged", views, err)
+	}
+
+	got := resolveAs(t, pool, smart, "SOLVED_WORK_AROUND", "smart notes")
+	ids := []string{}
+	for _, c := range got {
+		ids = append(ids, c.ID)
+	}
+	sort.Strings(ids)
+	want := []string{member, child}
+	sort.Strings(want)
+	if strings.Join(ids, ",") != strings.Join(want, ",") {
+		t.Fatalf("resolved with the smart incident = %v, want the open member and the child %v", ids, want)
+	}
+
+	m := readResolution(t, pool, member)
+	if deref(m.state) != "RESOLVED" || deref(m.code) != "SOLVED_WORK_AROUND" || deref(m.notes) != "smart notes" || !m.withParent || len(m.notesByType) != 0 {
+		t.Errorf("member: %+v, want RESOLVED with the smart incident's code and notes, flagged, without the child note", m)
+	}
+	var notes []string
+	rows, err := db.Query(ctx, `SELECT type::TEXT || ':' || content FROM comment WHERE work_item_id = $1 AND content LIKE 'Resolved with smart incident%'`, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var n string
+		_ = rows.Scan(&n)
+		notes = append(notes, n)
+	}
+	rows.Close()
+	if len(notes) != 1 || notes[0] != "COMMENT:Resolved with smart incident "+smartNumber+"." {
+		t.Errorf("member notes = %v, want one comment naming %s", notes, smartNumber)
+	}
+	wantResolvedWithParent(t, "child of the smart incident", readResolution(t, pool, child), "SOLVED_WORK_AROUND", "smart notes")
+
+	if after := readResolution(t, pool, memberResolved); deref(after.code) != deref(beforeResolved.code) || deref(after.notes) != deref(beforeResolved.notes) || after.withParent {
+		t.Errorf("an already resolved member changed: %+v -> %+v", beforeResolved, after)
+	}
+	if u := readResolution(t, pool, unrelated); deref(u.state) != "NEW" {
+		t.Errorf("an incident in no smart incident is %s, want NEW", deref(u.state))
+	}
+}

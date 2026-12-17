@@ -26,7 +26,7 @@ import (
 // problemFilterFieldSet is the exact set of ProblemFieldFilter.Field values
 // accepted by problem search. Anything else is rejected outright.
 var problemFilterFieldSet = map[string]bool{
-	"state": true, "assignmentGroupId": true, "assignedUserId": true,
+	"state": true, "assignmentGroupId": true, "assignedUserId": true, "serviceId": true,
 }
 
 // problemFilterOpSet is the exact set of ProblemFieldFilter.Op values
@@ -54,8 +54,7 @@ func badProblemFilterCombo(f domain.ProblemFieldFilter) error {
 
 // parsedProblemFilters is the internal, named-field representation that
 // SearchProblemsFilters.Filters is translated into by
-// ParseProblemFieldFilters. snProblemService.SearchProblems builds the
-// outbound ServiceNow payload from this.
+// ParseProblemFieldFilters.
 type parsedProblemFilters struct {
 	// StateKeys are ServiceNow's raw problem_state numeric keys, already
 	// translated from the wire-level domain.ProblemState enum values via

@@ -50,11 +50,12 @@ this page and grants no view access of its own.
 
 **Editing a project's closure state** (`CsmProjectDetailPage.tsx`'s pencil icon next to the "State"
 chip, `EditProjectClosureStateDialog.tsx`) is a third such exception, gated on
-`usePortalAccess().canUpdateProjectClosureState` — `admin` only, same shape as `canCreateUser`. The
-backend genuinely enforces it too: `PATCH /projects/{id}` narrows its `closureState` field to
-`PermAdmin` in-handler while every other field on the same route stays at the ordinary write
+`usePortalAccess().canUpdateProjectClosureState` — `admin` or the `project_state_manager` role (which
+grants nothing else and no read access, so it is left out of the roles that let someone into the
+portal), and so is the "Exclude this project from automatic closure" switch (`canUpdateProjectSuspensionOverride`, same two roles). The backend genuinely enforces both too: `PATCH /projects/{id}` narrows its `closureState` and `suspensionProcessOverridden` fields to
+`PermManageProjectClosureState` in-handler while every other field on the same route stays at the ordinary write
 permission (see `apps/csm-portal/backend`'s own `CLAUDE.md`, "PATCH /projects/{id}: closureState
-requires PermAdmin") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
+requires PermManageProjectClosureState") — hiding the pencil icon for a `cs_engineer` just avoids offering an action that
 would 403 for them.
 
 **Escalation access** (Settings > User management > Escalation access, `CsmEscalationAccessPage`) is admin only,
@@ -95,6 +96,28 @@ and the support status upper case; `utils/catalogWire.ts` turns them into the `Y
 the feature works with, in the read hooks only. The Catalogue never lists cloud (SaaS)
 products or end-of-life products (every version retired or discontinued), nor retired or discontinued versions or
 retired release lines, so there is no Restore (`isListedProduct`, `listedVersions`, `utils/catalogProducts.ts`). Adding a version pre-fills
+its publishing settings from the product's latest live version (`listingFormFrom`), shown openly under "Publishing" (on a release-date tie the "All In One" row, then the lowest `publicId`, so a profile that
+is its own listing is not copied), and creates one row per deployment profile in a single
+`POST /products/{id}/versions` (`useAddCatalogVersion`); if the product's versions fail to load, the dialog warns
+instead of prefilling. A refusal's message is shown inside the
+dialog; a success closes it and goes to `useSuccessBanner`.
+
+**Product catalogue** (`features/csm-products`, Settings ▸ Product catalogue at `/admin/product-catalog`, tabs Products, Services, Apps and Release lines; Add product and Add product version sit above the tabs in `ProductsLayout` (Add product opens on the open tab's class), and Services and Apps (`CatalogProductNamesPage`) list only the names of the catalogue products of class `service` and `internal_app`; the old top-level `/products` links redirect there; the tab, its pages (`ProductCatalogRouteGuard`) and its help topic are shown only to `canManageProductCatalog`) is another deliberate exception, on top of a real backend
+gate: every edit control (Add product, Add product version and each product's Add version action, the Edit pencil,
+New release line, and the Retire action inside each edit dialog) renders only for `usePortalAccess().canManageProductCatalog` (`product_catalog_manager` or `admin`). The
+backend's `PermManageProductCatalog` refuses the catalogue write routes of the products API (`POST /products`,
+`POST /products/{id}/versions`, `PATCH`/`retire` on `/product-versions/{id}`, `/release-lines`) to anyone else, so for a
+reader each control would only ever 403. A save applies at once (there is no draft step): a PATCH carries only the
+changed keys (`utils/catalogChange.ts`), and the backend applies a version's listing-wide fields to every live
+deployment-profile row of the version (the rows sharing its `publicId`, or for an unpublished version the live rows
+with the same product and version), in one transaction, which the edit dialog spells out before saving. The edit
+dialog sends one PATCH with only the fields it changed (`buildVersionEditPayload`: support status and EOL dates up front, release date and publishing settings under a collapsed "Advanced"), and one retire call
+for the whole version; Add version creates every profile in one call. The API sends dates as RFC 3339 timestamps
+and the support status upper case; `utils/catalogWire.ts` turns them into the `YYYY-MM-DD` / lower-case shapes
+the feature works with, in the read hooks only. The Catalogue never lists cloud (SaaS)
+products, retired versions or retired release lines, so there is no Restore (`catalogListings`, `utils/catalogProducts.ts`).
+Discontinued versions are listed and filterable (many are on the Support Matrix), including products whose versions are
+all discontinued; only Add version leaves out end-of-life products (`isListedProduct`). Adding a version pre-fills
 its publishing settings from the product's latest live version (`listingFormFrom`), shown openly under "Publishing" (on a release-date tie the "All In One" row, then the lowest `publicId`, so a profile that
 is its own listing is not copied), and creates one row per deployment profile in a single
 `POST /products/{id}/versions` (`useAddCatalogVersion`); if the product's versions fail to load, the dialog warns
@@ -150,22 +173,54 @@ only ever renders inside `AddUserDialog`, which `CsmUsersPage.tsx`'s own `canCre
 keeps out of a non-admin's reach entirely (see the "Add User" exception at the top of this section) —
 no second, redundant permission check was added inside the dialog itself.
 
-**Granting a portal role to an already-existing user** (`UserProfilePage.tsx`'s "Grant role" button next
-to "CSM Platform roles", `GrantUserRoleDialog.tsx`) reuses `AddUserDialog.tsx`'s own "Portal roles"
-machinery (`useGetGrantableRoles`, `grantableRoleLabel`) against `POST /users/{id}/roles`
-(`usePostGrantUserRoles.ts`) instead of duplicating it — the backend's own `GrantableRole`/SCIM
-mechanism (see `apps/csm-portal/backend`'s `CLAUDE.md`) is shared between the two. Unlike `AddUserDialog`,
-this button is **shown unconditionally** rather than gated behind `usePortalAccess()` — the
-default "show the action, let the backend reject" norm from the top of this section, not a fourth
-deliberate hide-it exception: there's no reported reason yet to hide it from a non-admin the way
-`canCreateUser`/`canUpdateProjectClosureState` are. A role the target already holds
-(`user.csmPlatformRoles`) is rendered checked-and-disabled rather than left off the list, so an admin
-can see at a glance what's already granted instead of risking a duplicate grant. The backend reports
-per-role success (`granted`/`failed`, HTTP 200 or 207 — both resolve as an ordinary success response, the
-dialog reads the body to tell a partial failure from a full one), so a partial failure leaves the
-failed role(s) still checked for a quick retry rather than clearing the whole form. This section only
-ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform roles"
-itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
+**Editing an existing user's portal roles** (`UserProfilePage.tsx`'s pencil icon button next to "CSM
+Platform roles" — a plain `aria-label="Edit roles"` icon button, `<Pencil size={14} />` —
+`EditUserRolesDialog.tsx`) reuses `AddUserDialog.tsx`'s own "Portal roles" machinery
+(`useGetGrantableRoles`, `grantableRoleLabel`) against `PATCH /users/{id}/roles`
+(`usePatchUserRoles.ts`) instead of duplicating it — the backend's own `GrantableRole`/SCIM mechanism
+(see `apps/csm-portal/backend`'s `CLAUDE.md`) is shared between the two. The boxes start ticked for the
+roles the user holds (`user.csmPlatformRoles`) and stay editable: ticking an unheld role grants it,
+unticking a held one revokes it, and one Save sends both. **Only what changed is sent** — newly ticked keys
+as `add`, newly unticked as `remove` — so a held role the dialog can't list (not in `GET /roles/grantable`)
+is never touched. The dialog keeps only the boxes the admin toggled (`desired`) and reads every other box
+from the profile query, so it follows the refresh a save triggers. Unlike `AddUserDialog`, this icon is
+**shown unconditionally** rather than gated behind `usePortalAccess()` — the default "show the action,
+let the backend reject" norm from the top of this section, not a deliberate hide-it exception: there's
+no reported reason yet to hide it from a non-admin the way `canCreateUser`/
+`canUpdateProjectClosureState` are. The backend reports per-role success (`added`/`removed`/`failed`,
+HTTP 200 or 207 — both resolve as an ordinary success response, the dialog reads the body to tell a
+partial failure from a full one), so a partial failure drops only the changes that went through and
+leaves the failed box(es) toggled for a quick retry rather than clearing the whole form. This section
+only ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform
+roles" itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
+
+**Making an existing user internal** (`UserProfilePage.tsx`'s pencil icon button next to "Customer
+Portal roles"/"Platform roles", `aria-label="Make user internal"`, `MakeUserInternalDialog.tsx`) is a
+fourth deliberate hide-it exception, gated on `usePortalAccess().canMakeUserInternal` — `admin` only,
+same shape and same reasoning as `canCreateUser`/`canUpdateProjectClosureState`: the backend genuinely
+enforces it too (`makeInternal` on `PATCH /users/{id}` is narrowed to `PermAdmin` in-handler — see
+`apps/csm-portal/backend`'s own `CLAUDE.md`). Shown only for a `@wso2.com` target (`isWso2Email(user.email)`)
+that isn't already internal — there's nothing to do once a user already is, and a non-wso2.com address
+can never become internal regardless of who asks (entity-service's own enforcement, not this frontend's).
+The dialog is a plain confirm/cancel (no fields to fill): confirming calls `usePatchUser` (`PATCH
+/users/{id}` with `{makeInternal: true}` — the same hook/route the team-lead phone-number update
+already uses; a dedicated `POST /users/{id}/internalize` was the first design, folded into this existing
+endpoint once it was clear it could serve the same request), which grants the "internal" role and revokes
+the external-side role set (external/customer/partner/customer_admin/partner_admin) on the backend — the
+only way to actually change `userType`, which entity-service derives from role membership rather than a
+plain settable column (same `recompute_user_type` trigger `AddUserDialog.tsx`'s own "User type" selector
+already has to work around, see above). On success, invalidates the profile query so the "Customer
+Portal roles" chips refresh (Internal, External/Customer/Partner gone) without a manual reload.
+
+**`PermissionsCard` (the component that owns `makeInternalDialogOpen` and renders both
+`MakeUserInternalDialog`/`EditUserRolesDialog`) is keyed by `user.id`** in `UserProfilePage.tsx` —
+found on review: the `people/:id` route doesn't remount on a param change alone, so without the key,
+navigating from one user's profile straight to another's (the cached-data case, no loading state in
+between) kept the previous user's dialog-open flag and mutation result. A success message could then
+read "`<other user's email>` is now internal" for a confirmation that only ever applied to the
+original user. Keying the component that owns the open state (not just the dialog itself) is what
+resets both together — keying only the dialog would leave the open flag set and have it reopen for
+the new user with no action taken.
 
 ## `visibleCaseTypes`'s eligibility flag must mirror the exact backend permission, not a related-but-narrower one
 
@@ -224,11 +279,15 @@ also exposes `isPreviewedOnly` (`featureFlags.ts`) so each resolved `SectionTab`
 `CsmDashboardsLayout.tsx` was simplified in the same change — its own post-filter re-deriving `activeKey` is
 now redundant, since `useRouteTabs` already returns the fully-resolved, capability-and-preview-aware list.
 
-**Deliberately scoped to `useRouteTabs` only** — `useQueryTabs`/`usePathSectionTabs` (Operations, Security
-Center) still resolve tabs from `CSM_PORTAL_FEATURE_OVERRIDES` alone, with no `access`/preview wiring, same as
-before this fix. Operations/Security Center have no `requires`-gated child tabs today, so this wasn't a live
-bug there yet — widening it to those two flavours too, if they ever need it, is a separate, deliberate change,
-not an oversight.
+**`usePathSectionTabs` (Operations, Security Center) now reads access/preview the same way, and so do its two
+plain helpers `firstEnabledPathTab`/`enabledPathTabKeys` (both take optional `access`/`previewOverrides`,
+which `LegacyQueryTabRedirect` in `SectionTabs.tsx` supplies from `usePortalAccess()`).** This was originally
+scoped to `useRouteTabs` alone because Operations/Security Center had no `requires`-gated child tabs — that
+stopped being true once the `product_team` role gave Operations tabs their own `canUseOperations` `requires`
+(see "`canViewIncidents`" below): without it, the bare `/operations` and a legacy `/operations?tab=service_requests`
+link both resolved the first tab in nav order for a product_team-only caller, who the route guard then bounced
+straight off it. Only `useQueryTabs` still resolves from `CSM_PORTAL_FEATURE_OVERRIDES` alone — nothing it
+backs has a `requires`-gated child tab, so widening it too remains a separate, deliberate change.
 
 **A tab visible only via an admin's own Feature Preview toggle now gets a distinct, filled "Preview" chip**
 (`SectionTabs.tsx`, `tab.previewedOnly`) — solid, in the theme's own primary (button) colour
@@ -247,6 +306,8 @@ top-level item, a submenu parent (the same descendant-promotion case), and a sub
 treatment in. A sibling descendant that is not itself previewed, under a still-hidden ancestor, is not
 rendered at all (not a bug — it inherits "hidden" the same as it always did); only the admin's own previewed
 node(s) get resurrected.
+
+**Stop call alerts** (`features/csm-operations`: `useCallAlertStops.ts`, `StopCallAlertsDialog`, `StopCallAlertsPage`) is one more hide-it exception on top of a real backend gate. There is no header button any more: on the case and incident pages the only way is **Stop calls** inside the **Call alerts** tab. The tab (`CallAlertsTab`, `useCallAlertChains.ts`, `utils/callAlertChains.ts`) renders only when `useCallAlertStopPermission(targetType)` (`GET /call-alert-stops/permission?targetType=case|incident`) answers `canStop: true` (a 401/403 reads as false, and so does a 404, which means the backend or entity-service has no stop endpoint yet, as while a deploy is still going out; any other failure throws, so the query retries once and is never cached as a "no"; when it still errors the tab shows anyway with "We couldn't check whether you may see call alerts." and Try again, and a `?tab=call-alerts` link is kept). The backend decides per kind: the portal admin and the CRE and CS heads on both, a CRE rota admin or the Americas Team Lead on a case, an SRE rota admin on an incident, so the page asks with its own type and never the bare question. Never on an announcement, and a `?tab=call-alerts` link falls back to Activities once the answer is a definite no (while it loads the strip selects nothing). The tab is keyed by the record id so an open stop dialog never survives a move to another record, and the dialog closes (and stays closed) when its kept-alive case tab goes into the background (`useIsCaseTabVisible`, adjusted during render). The dialog posts `POST /call-alert-stops` (`targetType` case/incident/git_issue/mail_alert, `targetId`, `reason` 3-500 Unicode code points after the service's normalisation: control-character runs become one space, then trimmed; the counter uses the same count), starts with the reason "False alarm" (`DEFAULT_CALL_ALERT_STOP_REASON`, editable) and shows the backend's message inline on a refusal until the reason (or any field on the page) is edited. A 202 means the request was sent, so the success wording is "Stop request sent." The page `/operations/call-alerts/stop?type=&id=` is the landing of the Google Chat "stop calls" links (reads `type`/`id`, so a git issue id arrives URL-encoded), asks the permission for the type chosen on it (a denial or a failed check shows above the form, which stays so the type can be switched; Stop calls stays disabled), starts with the same reason, confirms with "Stop request sent." (no time promise) and is in no menu. The tab reads `GET /call-alert-chains` (every 15 s while a chain is running): the level being called, each level's people, times and outcomes, Stop calls while any chain is running, earlier chains folded below. With no chain running (or none listed) a quieter text button, **Stop calls anyway**, stays under the latest chain and in the empty state: a chain can ring with no snapshot here (its report can be dropped), and a stop acts on the record. On a log-only chain a "called" or "posted" step reads "Logged only (nobody contacted)" (`callOutcomeLabel(call, chain.channel)`).
 
 ## Code organization
 
@@ -303,6 +364,59 @@ Every new section/control these flags gate must default to visible for anyone wh
 — the standing constraint on this whole consolidation is that admin/cs_engineer's existing pages stay
 byte-identical to before it.
 
+## `canViewIncidents`: a narrower sibling of `canUseOperations`, for the `product_team` role
+
+A dedicated role (`PORTAL_ROLE.productTeam`, `portalAccess.ts`) for internal product-team members
+who need to see the Incidents tab and comment on incidents, but nothing else under Operations (change
+requests, problems, outages, service requests, runbooks) — mirrors the backend's `PermViewIncidents`/
+`PermCreateIncidentComment` (see `apps/csm-portal/backend`'s own `CLAUDE.md`).
+
+- **`canViewIncidents`** is the identical set `canUseOperations` grants (full-access roles,
+  `security_team`), plus `product_team`. The Operations section's own `requires` was widened from
+  `canUseOperations` to this broader flag (`csmNavItems.ts`) so the section becomes reachable for an
+  `product_team`-only caller — but every other child under it (`operations.service-requests`,
+  `operations.change-requests`, `operations.problems`, `operations.outages`, `operations.runbooks`) now
+  names its own, narrower `requires: "canUseOperations"` explicitly, so none of them inherit the wider
+  section-level gate. `operations.incidents` has no override of its own and inherits the section's
+  `canViewIncidents` directly. A `cs_engineer`/`admin`/`security_team` caller is unaffected either way —
+  they already hold `canUseOperations`, which is narrower than (and therefore satisfies) nothing new being
+  required of them.
+- **Every gated child must also declare its `routes`, or its `requires` never reaches the route guard.**
+  `FeatureRouteGuard` resolves a path's gate from the single most-specific matching node; a child with no
+  `routes` contributes no path prefix, so its page falls through to the section's own wider gate.
+  `operations.runbooks` was exactly that (found on review): `/operations/runbooks` matched only the
+  section, whose `canViewIncidents` let a product_team-only caller onto a tab the node's own
+  `canUseOperations` denies. It now lists `routes: ["/operations/runbooks"]` like its siblings;
+  `featureFlags.access.test.ts` pins the product_team/cs_engineer split for it.
+- **The section's own landing redirect and tab strip honour the caller's access too** — see
+  "`useRouteTabs`: must read `PortalAccess`/Feature Preview itself" above for why `usePathSectionTabs` and
+  `LegacyQueryTabRedirect` had to be widened once this role gave Operations `requires`-gated tabs.
+- **A `product_team`-only user (no `canWrite`) sees none of the incident write controls**: no Create incident button or `/operations/incidents/new` (route-guarded), no specialist escalation, Create menu or Edit on the detail page, and no bulk Edit. They keep comments, attachment upload, the list's bulk "Assign to me" (`canAssignIncidentToSelf`) and, on the detail page, the same action bar (Change state, In Progress) a CS engineer has, shown only on an incident that is theirs: unassigned (In Progress claims it in the same patch) or assigned to them. The backend allows only those patches (see its `CLAUDE.md`).
+- **Known gap: the incident detail page's own `/operations/incident-tasks` route and any inline
+  incident-task widget stay on the backend's `PermViewOperations` (unchanged)**, not the narrower
+  `PermViewIncidents` this role grants — widening incident tasks too was out of scope for this role's
+  first cut (incident tasks are a separate handler/route group on the backend). A `product_team`
+  caller viewing an incident whose detail page surfaces its own tasks inline may see that one widget
+  403 even though the rest of the page loads. Revisit if this role's audience turns out to need that too.
+
+## Ending an incident closes its open outages
+
+An open outage can't stay under an incident that is over, and entity-service refuses the move (409 naming the outage). On the incident detail page every way of ending one (the Resolved/Closed dialog, the Cancel confirmation, the Edit dialog's save) goes through `sendPatch`, which first reads the incident's open outages (`fetchOpenIncidentOutages`, with a `beginFrom` far back because the search otherwise looks back only six months) and, when there are any, opens `CloseIncidentOutagesDialog`: each outage with an unticked "Close this outage too" and an editable end time (default now); the move goes ahead only once all are ticked and sends them as `closeOutages` in the same PATCH. A failed lookup just sends the patch, since the backend is the authority. Bulk edit needs no dialog: it shows the 409's words per incident. The outage create form requires an end time when the linked incident is over (`isIncidentOver`), and the outage page shows the backend's refusal when reopening one.
+
+## Problems list: Service filter and column
+
+The Problems tab filters by service (`ProblemFilters.serviceIds`, URL param `probServices`, sent as a `serviceId`/`in` generic filter) with the same `useSearchItServices` picker the incidents filter uses, and shows a Service column. The backend matches a problem's own service, else its primary incident's (see entity-service's `CLAUDE.md`), so the column shows that same service.
+
+The Service pickers (`useSearchItServices`, used by the incident, change-request and problem forms and filters) page the list: 20 services per `POST /services/search` page, and the next 20 load when the dropdown is scrolled to its end. A search hook opts a picker into this by returning `fetchNextPage` (with `hasNextPage`/`isFetchingNextPage`) beside `data`; `AsyncEntitySelect` and `AsyncEntityMultiSelect` then wire `useListboxLoadMore` (`components/listboxLoadMore.ts`) onto the listbox, which also fixes its height so the first page always scrolls and puts the scroll position back after a page is appended (Autocomplete resets an unhighlighted list to the top whenever the option count changes), unless the search term changed. Before this only the newest 20 were reachable without typing, so the long-standing services (Choreo, Asgardeo) were missing from an opened dropdown. A hook that returns no `fetchNextPage` keeps the old single-page listbox.
+
+## A user's Asgardeo ID (Users > a user's profile)
+
+The details card shows the user's Asgardeo UUID with a copy icon (`components/CopyableValue`: monospace value, icon turns into a tick after copying, "Couldn't copy" when the browser refuses, "Not available" and no icon when the profile carries no `asgardeoUserId`). The backend sends it for staff and for external contacts when the SCIM lookup found an account; it is absent otherwise, which is why the cell is always shown rather than hidden. The Users list search box also accepts a pasted Asgardeo ID or user ID (see the backend's "Searching users by Asgardeo ID"); the webapp sends it as the plain `searchQuery`, with no client-side UUID detection.
+
+## Activating / deactivating a user (Users > a user's profile)
+
+`ActiveToggle` (in `UserProfilePage.tsx`, keyed by `user.id` like the Asgardeo ID cell) puts a "Deactivate user" / "Activate user" button on the right of the header, opening `SetUserActiveDialog` (`PATCH /users/{id}` with `{active}` through `usePatchUser`, which also invalidates the users list). Admin only (`usePortalAccess().canSetUserActive`, same gate as the backend's `PermAdmin` check on that field), and not shown on the signed-in admin's own profile (`useSafeCurrentUserId`): the backend refuses self-deactivation, and hiding it avoids offering a button that can only fail. The button follows `user.active`; it is absent when the profile carries no `active` value.
+
 ## Routing (`src/App.tsx`)
 
 - Route page components are statically imported (eager), not `React.lazy`-loaded — deliberate, to ship as one JS bundle instead of one chunk per route. Per-route `React.lazy()` caused a real UX bug: navigating to a route not yet visited that session fetched a fresh chunk on the critical path, freezing the UI mid-navigation. See `index.html`'s boot loader (shown until the single bundle finishes loading) for the tradeoff this enables. One dynamic `import()` remains outside routing — the click-triggered PDF export in the Updates feature — since it's not on any navigation path and inlining it would grow the main bundle for a rarely-used feature.
@@ -332,6 +446,8 @@ While that check is still pending — not just once it comes back positive — `
   - **Exceptions** (fixed-destination Back links, deliberately not `state.from`-aware): `CsmDashboardBuilderEditorPage.tsx`'s "Back to dashboards" — only ever reached from `CsmDashboardBuilderListPage.tsx`. `DashboardWidgetPreviewPage.tsx` hardcodes Back to `/dashboard` for a different reason — it's deliberately fully URL-driven (bookmarkable/shareable), not state-based, per its own doc comment. Don't generalize `CsmProjectDetailPage.tsx`'s pattern onto either of these; a genuinely-fixed-destination or genuinely-URL-driven Back link is fine to leave as-is. If a future caller ever links directly into the first one (bypassing its current single list page), revisit whether it still qualifies as fixed-destination.
   - **`CsmAdminLayout.tsx` used to be in this exception list** (a fixed "Back to User management" link for every `/admin/user-management/*` directory page, reasoned as "only ever reached via a tile on that grid"). That reasoning broke once `CsmUsersPage.tsx` gained a second entry point (a dashboard widget's `resourceType: "user"` click-through, which sets `state.from`) — reported live as a page whose Back always forced the tile grid regardless of where the user actually came from. `CsmAdminLayout.tsx` now reads `state.from` like every other page (falling back to the tile-grid index only when absent), and forwards `state.parentState` on Back so a multi-hop chain (dashboard → a directory page → a person's profile → Back → Back) still restores correctly. `CsmUsersPage.tsx` itself no longer renders its own Back button — the layout it's nested under (`CsmAdminLayout`) sees the exact same `location.state` and is the single Back button for every page it wraps, so a page nested under a layout that already renders Back should not also render its own. The takeaway: a "fixed-destination" Back is only safe while every caller is verified to reach that page the same single way — if a second entry point is ever added, the exception no longer holds and it needs to become `state.from`-aware like everything else.
   - **`DirectoryMemberPage.tsx` (backing `RoleMembersPage`/`GroupMembersPage`/`TeamMembersPage`) hit the exact same lesson a second time.** It used to hardcode Back to its own list (`/admin/roles`, `/admin/groups`, `/admin/teams`), reasoned as "only ever reached from the directory list" — true until `DirectoryEntityChip.tsx` (a clickable role/team/group chip, rendered on a case's meta band, an account's detail page, and a user's profile) started linking straight into these same pages too, none of which set any `from`. Reported live as "Back to Teams" from a case always landing on the plain Teams directory instead of back on the case. Fixed the same way: `DirectoryEntityChip.tsx` now passes `state: { name, from: \`${location.pathname}${location.search}${location.hash}\` }`; `DirectoryMemberPage.tsx` reads `state.from`, falling back to its own `listPath` only when absent (a direct/shared link, or the entity's own directory row — which still doesn't set `from`, since for that one caller `from` and `listPath` are the same place anyway); and the label changed from `Back to {listLabel}` to plain `Back` now that the destination is dynamic (the `listLabel` prop was removed entirely, since nothing else used it). `DirectoryMembersList.tsx`'s own row-to-profile links got the matching treatment (`state: { from: <this member list's own location> }`) for the same reason — `UserProfilePage.tsx` already preferred `state.from` over its `navigate(-1)` fallback, it just wasn't being supplied from here. Same takeaway as `CsmAdminLayout.tsx` above, and worth re-checking `CsmDashboardBuilderEditorPage.tsx`/`CsmAnnouncementCreatePage.tsx` (the latter not `state.from`-aware today, safe only because nothing links to `/announcements/new` except the top-level Announcements list) if either one ever gains a second entry point.
+  - **A team's page URL carries its registry key in kebab case** (`/admin/teams/americas-cre-team` for `americas_cre_team`), and only teams do: roles and groups keep their id. `teamRoute.ts` has the one conversion (`teamKeyToSegment`, applied by `DirectoryEntityChip` and `DirectoryEntityTable` through `directoryPathSegment`; a UUID, which a case or account team chip links with, is left alone). The page cannot just swap hyphens back to underscores, because some keys already contain hyphens, so `useTeamKeyFromSegment` finds the registry team whose kebab form equals the segment and uses its real key for the member filter, `TeamMembersManageCard` and the team-schedule routes (`DirectoryMemberPage` takes it as `entityId`). A request with the snake-case key (an older link or bookmark) is redirected by `TeamMembersPage` to the kebab URL, keeping the query, hash and router state. The real key also travels in router state (`teamKey`, set by the chip, the Teams table and the redirect), so in-app navigation never guesses and a team that is in the registry but not in the team listing still opens; only a direct kebab link falls back to searching every page of the listing. `useTeamKeyFromSegment` reports `error`, `notFound` and `ambiguous` (two keys sharing a kebab form, no hint, even if one equals the segment) instead of inventing a key, and the page shows a message rather than a member list. Known limit: a pasted kebab link to a registry-only team (none in the listing) cannot be resolved.
+  - **A text box whose value is also in the URL keeps its own text (`useUrlSyncedText`).** Bound straight to the URL value, an input moves the cursor to the end whenever a character is changed mid-text, because the router applies the URL update a render after the keystroke and the input is handed the old text back for that render. The URL-backed search boxes use the hook: Users, Cases, Incidents, Change requests and Problems. The rest (Outages, Conversations, Announcements, Skills, the `searchInput` pages) already keep their text in local state; a new URL-backed one must use it too.
 - **A list row passes its own page's state on as `parentState`, and the record's Back hands it back.** A row's `{ from }` alone loses one level: the record's Back went to the list with no state, so a list that had been reached from a dashboard (and showed a Back button because of it) came back without one, and a widget's View more came back without its dashboard (its own Back then went to System Dashboards). A row that opens a record passes ``{ from: `${location.pathname}${location.search}`, parentState: location.state ?? null }``, and the record's Back is `navigate(from, { state: parentState ?? undefined })`, so each Back restores the state the page before it had. This is how the Users page and `ProductVulnerabilitiesTab.tsx` (with `UserProfilePage.tsx`, `ProductVulnerabilityDetailPage.tsx` and `CsmAdminLayout.tsx`) already worked; the same shape is now on `CasesList.tsx` with `CsmCaseDetailPage.tsx` (its 3 Back buttons and its redirect to a case's proper route), on View more's rows (`useDashboardReturnState` in `widgetListConfig.tsx`, and `GenericColumnList.tsx`), on the Incidents, Change Requests, Problems and Outages tabs with the incident, incident task, change request, problem and outage pages, and on the incident's Related tab task links (`IncidentTasksWidget.tsx`). A case, incident or change request opened in a case tab keeps the state too: `CaseTabIsolatedRouter` passes `options.state` to the real router on Back and to `openTab`. A tab switch keeps the page's state: `useQueryParamTabs` passes `location.state` on with the new `?tab=`, as the case-tab branch does with `routeOverride.state`, or the page's Back falls back to its default list after any switch. The Accounts and Projects lists and their pages still pass a plain `{ from }`, and an account page's Projects links (and a project page's Account link) pass no state, so dashboard → account → project → Back skips the account. A new list that opens records should follow the `parentState` shape.
 - **`location.state` belongs to the route, not the component that reads it.** A component embedded as a sub-tab of a page (e.g. `CsmIssuesView` reused inside a project's `WorkItemsTab`) still sees whatever `from` the *outer* route was reached with, even though the embedding itself isn't a navigation. A page-level component with its own Back button needs an explicit opt-out prop (e.g. `hideBackButton`) before it can be safely embedded inside another page that already has its own Back button — otherwise both render, pointing at the same destination. Never reuse a standalone page's component as an embedded tab without checking for (and passing) this escape hatch. A parent *route layout* rendering the Back button for all of its child routes (`CsmAdminLayout.tsx`) is the same principle one level up: a child page nested under such a layout must not also render its own Back button.
 - **Label the button "Back", not "Back to X"**, whenever its destination is resolved dynamically (i.e. can be `state.from` or a hardcoded fallback) — a fixed "Back to cases" label reads wrong once the button might actually be returning to a project instead. Reserve a destination-specific label for a button whose target is genuinely always the same place (see the `CsmDashboardBuilderEditorPage.tsx` exception above) — `CsmDashboardSharedConfigPage.tsx`'s Back-shaped control used to be labeled just `Dashboards` instead of `Back`/`Back to dashboards`, a cosmetic inconsistency fixed alongside the `DirectoryMemberPage.tsx` relabeling below even though its own destination genuinely is fixed.
@@ -352,7 +468,7 @@ Two knock-on rules:
 
 Every paginated data table backed by a real MUI `<Table>` (`ProductVulnerabilitiesTab.tsx`, `DirectoryEntityTable.tsx`, `ChangeRequestsTab.tsx`, `IncidentsTab.tsx`, `ProblemsTab.tsx`) should match this shape — a new one should too. (`ConversationsTab.tsx` used to be listed here too, but it's actually a hand-rolled CSS Grid like `CasesList.tsx` below, not a real `<Table>` — it just has no long-text column today, so the gotcha two paragraphs down doesn't currently apply to it.)
 
-**A column picker lists every column, the default ones included.** `IncidentsTab.tsx`'s picker used to cover only the optional columns, so the seven it always showed (Number, Subject, Caller, State, Priority, Opened, Updated) could never be removed. All of them are now in `INCIDENT_COLUMNS` (`incidentListColumns.ts`), the original seven are the default visible set, and `useColumnPreferences` still keeps at least one on. Its saved choice is under its own view id (`INCIDENT_COLUMNS_VIEW_ID`) because the earlier one held only the optional ids, which read as the full list would put the defaults after them. A table that adds a picker should put every column in it, not just the extra ones. The CSV export follows the same chosen columns (`cellText`, mirroring `renderCell`), so a new column needs a case in both.
+**A column picker lists every column, the default ones included.** `IncidentsTab.tsx`'s picker used to cover only the optional columns, so the seven it always showed (Number, Subject, Caller, State, Priority, Opened, Updated) could never be removed. All of them are now in `INCIDENT_COLUMNS` (`incidentListColumns.ts`), the original seven are the default visible set, and `useColumnPreferences` still keeps at least one on. Its saved choice is under its own view id (`INCIDENT_COLUMNS_VIEW_ID`) because the earlier one held only the optional ids, which read as the full list would put the defaults after them. A table that adds a picker should put every column in it, not just the extra ones. The CSV export follows the same chosen columns (`cellText`, mirroring `renderCell`), so a new column needs a case in both. The incident list's optional Service column reads `incident.service` from the search result, which entity-service returns for the list as well as the detail.
 
 - **Wrapper**: `<Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>` around `<TableContainer>`, not `<Paper variant="outlined">` (the two render visually differently; `Box` is the established one). `TablePagination` (when present) is a sibling of `TableContainer`, inside that same `Box`. `TableContainer`'s own built-in `overflow-x: auto` is what makes a wide table scroll horizontally instead of squishing its columns — don't strip or override it.
 - **`<Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>`**, with the header row as `<TableRow sx={{ bgcolor: "action.hover" }}>` — a plain `<TableRow>` header with no `sx` reads inconsistently against tables that do set it.
@@ -371,6 +487,8 @@ Every paginated data table backed by a real MUI `<Table>` (`ProductVulnerabiliti
 **The same class of bug exists in every real `<Table>` too, via a different mechanism, and was found across most of them.** `TableContainer`'s `overflow-x: auto` (the convention above) makes the table scroll instead of squishing — but with the default `table-layout: auto`, a `<TableCell>` holding unbroken free text still has no upper bound on its own, so one long value (a name, a subject) forces that column — and the whole table, via the same scroll behavior — wider than intended, even with nothing else going on. `noWrap` alone (an ellipsis) doesn't fix this any more than it does for the CSS Grid case above: it only clips paint, and `table-layout: auto`'s column-width calculation isn't affected by it. A real `maxWidth` (fixed px, on the `TableCell` itself; a percentage `width` is not a reliable substitute — an unbroken token like a URL can still overflow it) is what actually caps it. Fixed in `ProductVulnerabilitiesTab.tsx` (Component/Product), `DirectoryEntityTable.tsx` (Name), `TasksWidget.tsx` (subject — found with *no* truncation treatment at all), `LinkedChangeRequestsWidget.tsx` (name), `CsmAccountsPage.tsx`/`CsmProjectsPage.tsx` (name), `CsmAnnouncementsPage.tsx` (subject — had a percentage width already, now also has a px cap), and the `UserRefLink` identity cell in `DirectoryMembersList.tsx`/`CsmUsersPage.tsx`/`ProjectContactsTab.tsx`/`CsmAccountDetailPage.tsx`. `ChangeRequestsTab.tsx`/`IncidentsTab.tsx`/`ProblemsTab.tsx` already had this right (`maxWidth: 360`/`480` on the Subject `TableCell`) — that's the reference shape for any new real-`<Table>` column holding freeform text.
 
 **Per-table "Customise columns" control (`ColumnCustomizerButton` + `useColumnPreferences`) belongs next to the table it controls, not in a page header far away from it.** `CasesList.tsx` takes a `columnCustomizer?: ReactNode` prop and renders it in a small toolbar row directly above its own grid; the caller (`CsmIssuesView.tsx`, or a dashboard widget's own preview page) builds the actual `<ColumnCustomizerButton>` (it alone knows that view's `viewId`/available columns/defaults) and passes it through. This split — table renders the slot, caller owns the state — is what let `DashboardWidgetPreviewPage.tsx`'s case-family widget preview gain the exact same column customization the main Cases/Service requests/Security reports/Engagements tabs already have, just by wiring its own `useColumnPreferences` and passing the button into the same prop, without `CasesList` needing to know anything about dashboards. Follow this pattern (a `columnCustomizer`/similar slot prop on the reusable table, not a control baked into one specific page's header) for any other reusable table that gains per-view column customization.
+
+**A list's CSV export follows the list's columns.** The cases list's "Export CSV" and "Export selected" build their header and cells from the same optional columns, in the same order, that `CasesList` shows (`caseCsvColumns.ts`; the user's saved layout when the view has the picker, else `defaultCaseOptionalColumns`, which `CasesList` uses too). Case ID, Subject and Project come first, State and Updated follow, and Created (unless it is a chosen column), Resolved and Closed are always appended. A new optional column needs its cell in `caseOptionalCsvCell` as well as in `CasesList`'s `renderOptionalCell`; an export with a fixed column set ignored what the user had chosen to show.
 
 **`ColumnCustomizerButton`'s picker reorders columns by dragging a grip handle** (native HTML5 drag-and-drop — `draggable` + `onDragStart`/`onDragOver`/`onDrop`, no library), not the up/down chevron pair it used to have. The handle's focus + arrow-up/down keys still call `useColumnPreferences`'s `moveColumn` (one slot at a time) as the keyboard-accessible fallback, since native drag-and-drop has no keyboard path of its own — losing that would've been a real accessibility regression, not just a visual one. The drop itself calls a *different* hook method, `reorderColumn(id, targetIndex)`, not a repeated `moveColumn`: `moveColumn` is a `useCallback` closing over that render's `state`, so calling it more than once inside the same synchronous drop handler (which a multi-slot drag needs) would have every call act on the same stale `state.order` and net only a single-slot move no matter the actual drop target. `reorderColumn` computes the whole new order in one atomic update instead. Any future "reorder by dragging, multiple slots in one gesture" UI on a `useColumnPreferences`-backed list should reuse `reorderColumn`, not try to loop `moveColumn`.
 
@@ -450,6 +568,36 @@ the product discussion dashboard's date window stayed on yesterday after midnigh
 (`ProductDiscussionDashboardPage.tsx`, refreshed on a timer and on Refresh). Keep the current time in state; an
 `eslint-disable` comment above the code also makes the compiler skip the component, which hid the bug once.
 
+## SME Git issue teams live in Rota Settings, their call settings in Alert Settings
+
+The SME Git issue teams (the teams a P0 Git issue in their repository calls: `sme_git_issue_team`) have
+an SME roster (L1-L3, Day and Night windows), rostered on the Roster tab like any team. Their people
+are kept apart from team members everywhere else, so:
+
+- **On screen they are "Product SMEs" (hint "CRE cases")**; SME's other teams, the product cloud
+  teams SRE escalates incidents to, are "Cloud SMEs" (hint "SRE incidents"). Under SME, Rota Settings
+  shows the two apart in both lists (`SME_KINDS`, `SmeKindGroup`): Rota Managers as two tables, Team
+  members as a Cloud SMEs group (`MemberTable`, these teams left out) then the Product SMEs
+  (`SmeTeamsView`: members, leads, a new team, a team's repository). The Product SMEs show under SME
+  only, for whoever may change them (`canEdit` from `GET /team-schedule/sme-git-issue-alerts`) and for
+  a reader of the SME group.
+- A lead is called for the whole team: "Make lead" and "Also make them a lead" send `products: []`.
+  There is no per-product scope in the UI any more; the endpoint still takes one.
+- **Alert Settings > SME** (`SmeGitIssueAlertsPanel.tsx`) holds only the settings: on/off (first, with
+  a status line that reads the channel too: On with Log only says nobody is called), channel (Call, Call and Chat card (`both`: a card at each level in the team's Chat space, the link set on the team's admin page), or Log only),
+  first wait and interval, and which priorities call. The fixed rules (who is called, what stops the
+  calls, the case note) sit in a closed "How the calls work" disclosure. The Roster legend names SME
+  tiers "L1 level" to "L3 level" and always lists all three; the rota picker groups SME rotas into
+  Cloud SMEs and Product SMEs (`SMEG_` codes) and is left off the SME Roster and This week views. In
+  Rota Settings, an SME editor (`canEdit` of the SME alert endpoint) gets the SME choice without SME
+  marking rights, SME teams stay out of the ordinary member table until the Product SME teams have
+  loaded (SME's Team members shows "Loading SME teams…", or that they could not be loaded with Try
+  again, never "No teams in this group"), and team and member writes also refresh the schedule catalogue. There are always three levels, so `rounds` is
+  neither shown nor sent. P0 always calls (shown fixed); P1, P2 and P3 are switches, off by default,
+  saved as `priorities` (always with P0, `smePriorities`), and called like P0. The note names the
+  priorities still off (`offPrioritiesText`). An entity service that sends no `priorities` reads as
+  P0 only.
+
 ## Data fetching
 
 TanStack React Query is the only data-fetching layer — no other state-management library. Custom hook naming is verb-prefixed and consistent:
@@ -460,6 +608,10 @@ TanStack React Query is the only data-fetching layer — no other state-manageme
 - Plain domain-named hooks for composed/derived state (`useCaseComposition`, `useIsTeamLead`)
 
 **A `useQuery` hook backed by a paginated `POST /.../search` endpoint must page through every result, not just fetch page one.** `useGetCsmCaseComments`/`useGetCsmCaseActivities`/`useGetCsmIncidentComments`/`useGetCsmIncidentActivities`/`useGetCsmChangeRequestComments` used to each issue exactly one request with `pagination: { offset: 0, limit: BE_MAX_PAGE_LIMIT }` and never look at the response's own `hasMore`/`total` — silently dropping every comment/activity past the first `BE_MAX_PAGE_LIMIT` (50) on any heavily-discussed case/incident/change request, independent of and in addition to the print-CSS truncation below (reported live as "printing a case only shows a single page and drops most comments" — two separate bugs behind one symptom). Fixed with a bounded `for` loop that accumulates every page into one array before mapping, breaking on `rows.length < PAGE_LIMIT || !response.hasMore` (a `MAX_..._PAGES = 200` safety bound guards against a wrong/always-true `hasMore`) — see any of the five hooks above, or the pre-existing precedent this mirrors, `useFindMyOngoingCases.ts`'s own paged-loop. Apply the same shape to any future hook wrapping a `BeSearchResponseBase`-shaped (`{ total, limit, offset, hasMore }`) endpoint whose result set isn't guaranteed to fit in one page. `useCsmConversationMessages.ts`/`useCsmCaseAttachments.ts` deliberately keep the single-page shape — each has its own doc comment reasoning why that list is expected to stay short — so a hook backed by this same response shape isn't automatically wrong just for not paging; check whether it actually needs to.
+
+**A dashboard tile's click-through list is cached separately from its count, so a refresh must clear both.** The Cases list (`useGetCsmCases`, which also backs the widget preview page) keeps its pages for the whole session (`gcTime: Infinity`, `refetchOnMount: false`), so refreshing a tile only updated its number and the list it opened still showed the rows fetched before. `invalidateWidgetQueries` (tile and section refresh) now also removes the unused `CSM_CASES` pages and refetches one on screen. A new cache that is deliberately kept for the session and is reached from a dashboard tile needs the same hook-up.
+
+**A dashboard tile refetches on window focus once its count is stale.** The query client turns `refetchOnWindowFocus` off, so a tab left idle kept showing a count that was older than the tile's five-minute `staleTime` while a click-through list was fetched fresh (tile 6, list 5). The count/list, pie/bar and group-by tile hooks set `refetchOnWindowFocus: true` themselves; it only refetches a stale query, so a tab that comes back within five minutes makes no request. A tab that stays visible and focused the whole time gets no event and still shows the last count until it is refreshed.
 
 ## Filter-bar date ranges must cap at "today" — a picker's own `minDate`/`maxDate` is not enough
 
@@ -1115,6 +1267,24 @@ another invalidation or an `onSuccess` refetch. `pendingComments` (portal commen
 PENDING, FAILED or CANCELLED) come from the detail, not the content; `useDiscussionComments` merges them after the
 content's comments and keeps a just-delivered one until the content carries its command id.
 
+## Smart incidents (incident page and Incidents list)
+
+entity-service raises a smart incident for a group of alerts with one root cause (`docs/specs/smart-incident-creator.md` there; naming: `smart-incidents.md`).
+`useGetIncidentSmartIncident` (`api/useSmartIncidents.ts`, `GET /incidents/{id}/smart-incident`) is read by `CsmIncidentDetailPage` for two things:
+
+- **Alerts tab:** `SmartIncidentPanel` shows a smart incident's AI analysis (summary, reasoning, root causes
+  ranked with confidence and evidence alerts, an "AI generated" chip and notice) and its grouped alerts with the
+  incidents they raised; for another incident, a banner naming the smart incidents its alerts were grouped into.
+  Nothing otherwise.
+- **The resolve warning:** resolving a smart incident resolves every open incident its alerts raised (entity-service's
+  child cascade). `openSmartLinkedIncidents` (`utils/smartIncidents.ts`) lists them and `SmartIncidentCascadeWarning`
+  names them in both places that can resolve: `IncidentResolutionDialog` and `EditIncidentDialog` (only when the
+  target is Resolved; Closed does not cascade). A resolve invalidates the smart incident query
+  (`refreshIncidentRecords`).
+
+The Incidents list shows a "Smart" chip on `smart` rows and has a "Smart incidents only" filter (`smartOnly`, URL
+`incSmartOnly=1`, sent as the flat `filters.smartOnly` only when on; the ServiceNow data source refuses it).
+
 ## Audit log (Settings > Audit log, admin only)
 
 `features/csm-admin/audit-log/`: `CsmAuditLogPage` has two parts. **Log** (`AuditLogViewer`) is the audit log newest first with filters (table, record id,
@@ -1123,6 +1293,25 @@ Paging is by cursor, through `TablePagination` with `count={-1}` (the log is lar
 the stack of cursors it came through). A delete is one `__row__` entry holding the whole old row, or, in older rows, one DELETE entry per column; the screen shows both. A masked column's value arrives as the string `"[hidden]"`.
 **Audited tables** (`AuditedTablesPanel`) lists every table of the schema as Audited, Stopped or Not audited. Nothing is changed from it directly: **Request to start / Request edit / Request stop / Request to turn on** each send `POST /audit-log/requests` (`START`, `EDIT`, `STOP`, `RESUME`) and the screen says another admin has to approve it. A table with a request waiting shows "Waiting for approval" and its buttons are off (the server allows one open request per table). The tab filters and pages in the browser instead: the server returns every table at once (a few hundred), so it uses `TablePagination` (25, 50 or 100 a page), going back to page 1 when the search, status or sort changes. The sort is newest set up first by default (`registeredOn`, the first time a table was registered), or oldest first, or by name; a table never set up has no date and comes last.
 **Requests** (`AuditRequestsPanel`, the tab label carries the number waiting) lists the requests, waiting ones by default, with a status filter and the same `TablePagination`. On a request somebody else made: **Approve** (the dialog says what will happen first, then makes the change at once) and **Reject** (a note is required); on your own: **Cancel request** only (compared with `useCurrentUser().user.email`, ignoring case). That is a convenience: the server refuses the asker approving or rejecting, and anyone but the asker cancelling, and the dialog shows its reason. A request nobody decides expires after 7 days. The list is 200 at most; when older ones were left out (`truncated`) the tab says so and the status filter narrows it. If the check for waiting requests fails, the Audited tables tab says so instead of showing none waiting.
+
+- **Choose the columns before the first request** (`AuditTableSettingsDialog`): a value that has been logged cannot be taken back. A column is left out (nothing
+  recorded) or hidden (recorded as changed, value not kept), never both; a key column can be neither, and a binary column is never logged.
+- Admin only in three places: the tab filter in `CsmAdminLayout`, `CsmAuditLogRouteGuard`, and `PermAdmin` on every backend route. The rows hold old and new values
+  of everything audited, so nothing from them is stored in the browser or logged.
+- Entity-service serves it only with `CSM_AUDIT_LOG_ENABLED=true`; without it the page shows "not available" on the tables call and an error on the log.
+
+## Internal accounts (Settings > Internal accounts, admin only)
+
+`features/csm-admin/internal-accounts/`: three screens, each leading to the next. `/admin/internal-accounts` lists only the internal accounts (`POST /accounts/search` with `filters.internalOnly`) and has Create account (a dialog; entity-service refuses a name another internal account already has, 409). `/admin/internal-accounts/:accountId` shows the account's projects (the shared `useAccountProjects`) and Add project (`POST /accounts/{id}/projects`, an Internal App Support project). `/admin/internal-accounts/:accountId/projects/:projectId` lists the project's people (the shared `useSearchProjectContacts`) and Add user (`POST /projects/{id}/contacts`, roles Portal user, plus Admin when ticked). A create moves on to the new account or project. The three write routes are `PermAdmin` on the backend; the route guard and tab filter are only the same check for the UI. The backend and entity service decide what is refused (a repeated name or key, an address outside the allowed domains) and the dialogs show their message as is.
+
+## Audit log (Settings > Audit log, admin only)
+
+`features/csm-admin/audit-log/`: `CsmAuditLogPage` has two parts. **Log** (`AuditLogViewer`) is the audit log newest first with filters (table, record id,
+field, action, changed by exactly as logged, a UTC day range that opens on the last 7 days and may not exceed 366). Typed filters apply on Search, not per keystroke; choosing an Action from the list searches at once. The log's **Copy link** searches the filters in the form first, so the link and the results agree. Picking a table the schema has lists its columns (and `__row__`) as the Field suggestions. The searched filters are also in the address (`table`, `record`, `field`, `action`, `by`, `from`, `to`), so the page can be shared; an unusable value falls back to the opening filter. An entry's **Copy link** adds `entry=<id>` over a one-day window of its table, record and field, so the search does not depend on the opener's filters. A record changed many times that day on one field can still push it past the first page, and then the screen says it is not in these results; a lookup by id would close that gap.
+Paging is by cursor, through `TablePagination` with `count={-1}` (the log is large and growing, so there is no total): previous, next and first buttons and rows per page, no last button, the range counts only the rows on the page (`nextCursor` from the server; the page keeps
+the stack of cursors it came through). A delete is one `__row__` entry holding the whole old row, or, in older rows, one DELETE entry per column; the screen shows both. A masked column's value arrives as the string `"[hidden]"`.
+**Audit settings** (`AuditedTablesPanel`; the tab was called "Audited tables" until it was clear it lists every table) lists every table of the schema as Audited, Stopped or Not audited. Nothing is changed from it directly: **Request to start / Request edit / Request stop / Request to turn on** each send `POST /audit-log/requests` (`START`, `EDIT`, `STOP`, `RESUME`) and the screen says another admin has to approve it. A table with a request waiting shows "Waiting for approval" and its buttons are off (the server allows one open request per table). The tab filters and pages in the browser instead: the server returns every table at once (a few hundred), so it uses `TablePagination` (25, 50 or 100 a page), going back to page 1 when the search, status or sort changes. The sort is newest set up first by default (`registeredOn`, the first time a table was registered), or oldest first, or by name; a table never set up has no date and comes last.
+**Requests** (`AuditRequestsPanel`, the tab label carries the number waiting) lists the requests, waiting ones by default, with a status filter and the same `TablePagination`. On a request somebody else made: **Approve** (the dialog says what will happen first, then makes the change at once) and **Reject** (a note is required); on your own: **Cancel request** only (compared with `useCurrentUser().user.email`, ignoring case). That is a convenience: the server refuses the asker approving or rejecting, and anyone but the asker cancelling, and the dialog shows its reason. A request nobody decides expires after 7 days. The list is 200 at most; when older ones were left out (`truncated`) the tab says so and the status filter narrows it. If the check for waiting requests fails, the Audited tables tab says so instead of showing none waiting. **Copy link** on each request row copies `<page>?view=requests&request=<id>` for another admin (`auditShareUrl`, `useCopyLink`): the page reads `view` for its first tab and `request` for the row to mark. A linked request opens the list on All (it may be decided or expired), goes to the page that holds it and marks it (`aria-current`); one not in the newest 200 gets a note saying so. Nothing new is allowed by the link: the page and the backend stay admin-only and the asker still cannot approve their own request.
 
 - **Choose the columns before the first request** (`AuditTableSettingsDialog`): a value that has been logged cannot be taken back. A column is left out (nothing
   recorded) or hidden (recorded as changed, value not kept), never both; a key column can be neither, and a binary column is never logged.
@@ -1236,7 +1425,7 @@ Four of the five shapes do the same thing — issue that `resourceType`'s own `P
 
 **A tile and the list it opens must show the same records.** The tile counts with the widget's own filters; the list is rebuilt from the URL `buildHref` writes, and a filter the URL scheme or the list has no place for used to vanish without a trace, so the list held more than the tile counted (reported live: an "SLA violations" tile reading 739 opened a list of 836). The rule now is lossless-or-preview:
 
-- Case-family widgets: `translateCaseDashboardFiltersChecked(filters)` returns the `CasesFilters` it could build and `lossless`. `lossless` is false when any entry of the widget's `filters.filters` was not taken (a field with no `CasesFilters` home such as `accountEscalationActive` or `stateEntered` / `stateEnteredOn`, a second `in` entry on one field, a bound given twice, an unknown severity), when another top-level key (an `anyOf` OR group, a flat legacy key) holds a value, or when the filters do not come back unchanged from `readCasesFiltersFromUrl(writeCasesFiltersToUrl(...))` (a state the list's URL reader does not know, a work state without the single in-progress state it needs). `caseFamilyBuildHref` then opens the generic preview page (`/dashboard/preview/...`), which sends the widget's own filters to the search endpoint verbatim, and `DashboardWidgetPreviewPage` skips the editable `CasesFilterBar` for the same widget. Never add a translation that quietly drops a predicate: add the field to the translator AND to the list (`CasesFilters`, or a row in `advancedFilters.ts`'s catalogue, which is what `slaBreached` and `resolvedOn` do) or leave it untranslated so the click goes to the preview page.
+- Case-family widgets: `translateCaseDashboardFiltersChecked(filters)` returns the `CasesFilters` it could build and `lossless`. `lossless` is false when any entry of the widget's `filters.filters` was not taken (a field with no `CasesFilters` home such as `accountEscalationActive` or `stateEntered` / `stateEnteredOn`, a second `in` entry on one field, a bound given twice, an unknown severity, any `projectOnboardingStatus notIn`: the backend keeps a case whose project has no onboarding status under `notIn` but drops it under `in`, so "in every other value" would list fewer cases than the tile counted), when another top-level key (an `anyOf` OR group, a flat legacy key) holds a value, or when the filters do not come back unchanged from `readCasesFiltersFromUrl(writeCasesFiltersToUrl(...))` (a state the list's URL reader does not know, a work state without the single in-progress state it needs). `caseFamilyBuildHref` then opens the generic preview page (`/dashboard/preview/...`), which sends the widget's own filters to the search endpoint verbatim, and `DashboardWidgetPreviewPage` skips the editable `CasesFilterBar` for the same widget. Never add a translation that quietly drops a predicate: add the field to the translator AND to the list (`CasesFilters`, or a row in `advancedFilters.ts`'s catalogue, which is what `slaBreached` and `resolvedOn` do) or leave it untranslated so the click goes to the preview page.
 - Several `notIn` entries on one field are one exclusion (`tag notIn [patch]` plus `tag notIn [s_dip]` means neither); the translator and `buildWidgetPreviewHref` merge them. Repeated `in` entries are an intersection and cannot be merged, hence the fallback.
 - A case-family `groupBy` bar opens its bucket by the field the case search takes for it: an `account` or `project` bucket's key is an id, so `bucketQuery` (`useWidgetGroupByData.ts`, `CASE_GROUP_BY_FILTER_FIELD`) filters `accountId` / `projectId`, not the groupBy field (the search has no `account` filter: such a bar used to open a list that failed to load). The translator takes `projectId in` into the list's Projects filter, so a project bar or a generated project tile opens the cases list; `projectId notIn`, `accountId` and `product notIn` have no list home and open the preview page. An announcement tile is the exception: `/announcements` holds no filters, so its `projectId` tile opens the preview page too. A `region` bucket's key is the region itself, so its bar filters `region in [key]`; the cases list has no region filter, so a region bar or tile opens the preview page, whose chips show the filter as written (`region: APAC`, `region not in EMEA`).
 - `incident`, `change_request` and `problem` lists read only a few named filters from their URL (`INCIDENT_LIST_FILTER_KEYS`, `CHANGE_REQUEST_LIST_FILTER_KEYS`, none for problems); any other filter value sends the click to the preview page via `hasFiltersBeyond`. `buildHref`'s `ctx` (widget id and name) is what the preview link needs, so every caller passes it; without one the link gets a generic title instead of a dead end.
@@ -1246,6 +1435,34 @@ Four of the five shapes do the same thing — issue that `resourceType`'s own `P
 **`project`'s own `buildHref` used to ignore `filters` entirely and always return the bare `/customers/projects` path** — a real, reported bug, not a deliberate "no filter support" choice (unlike `problem`/`task`/`call_request`'s own entries, each of which documents why they have none): clicking a dashboard tile like "Active Onboarding" (`query: {onboardingStatus: ["In-Progress"]}`) landed on the plain, unfiltered Projects page with no way to tell which status it meant, and no URL-driven filtering existed on that page to apply one even if `buildHref` had sent it. Fixed on both ends: `project.buildHref` now encodes `filters.onboardingStatus` as a comma-joined `?onboardingStatus=` query param (the same array-as-comma-list encoding the preview page's own URL round-trip already uses), and `CsmProjectsPage.tsx` reads that param on mount into its own `onboardingStatus` filter state, keeps it synced to the URL via `useSearchParams` as the filter control changes, and sends it through to `POST /projects/search` (a field that endpoint already accepted — see `WIDGET_RESOURCE_CONFIG.project.buildSearchRequestBody`'s own comment on that request's flat shape — but `SearchProjectsRequest`/this page never had a way to set it before). Any other `resourceType` whose `buildHref` returns a bare, filter-ignoring path should be treated as a similar bug unless its own comment says otherwise. `onboardingStatus` is also the only key `PROJECT_LIST_FILTER_KEYS` lists as representable on that URL — a widget filtering by anything else `/projects/search` accepts (`accountId`, `subRegion`, ...) goes through `hasFiltersBeyond`/`widgetPreviewFallbackHref` to the preview page instead, the same lossless-or-preview shape `incident`/`change_request`/`problem` already use, rather than silently landing on a broader list than the tile counted.
 
 Separately, `CsmProjectsPage.tsx`'s `onboardingStatus` used to be seeded from the URL **only in a `useState` initializer**, which only ever runs once on mount — so a URL change that doesn't remount the page (the route stays `/customers/projects`, only the query string differs: browser back/forward across two different dashboard-tile click-throughs, or any other same-route navigation) left the filter control and the search request showing the first click's status instead of the URL's current one. Fixed by dropping the separate state entirely: `onboardingStatus` is now derived straight from `searchParams.get("onboardingStatus")` on every render (`useMemo`, keyed on that string so the array reference stays stable across unrelated re-renders), and `handleOnboardingStatusChange` writes directly to the URL instead of to local state — one source of truth, nothing to go stale. Pagination still needs resetting whenever the param changes, including from an external navigation `handleOnboardingStatusChange` didn't cause (and so didn't already reset itself for) — a small `useEffect` keyed on the param handles that one piece, with the same `eslint-disable-next-line react-hooks/set-state-in-effect` escape hatch (and the same justification: syncing state to an external source) `QuickNav.tsx`'s own initial-`q`/`goto`-param sync already uses.
+
+**`project` widgets by licence download and usage.** `licenseDownloaded` / `usagePublished` (JSON booleans),
+`licenseDownloadedFrom` / `To`, `usagePublishedFrom` / `To` and `usageSource`. `projectSearchFilters` unwraps the
+single-valued ones and turns the two flags back into booleans after the preview page's URL round trip (a flag that
+reads as neither true nor false is dropped), for the search and the aggregate alike. The four date keys are flat
+date keys (`FLAT_DATE_FILTER_KEYS`) resolved against the **UTC** date (`UTC_DATE_FILTER_KEYS`), since the usage rows
+and the download time are kept by UTC day: "last 30 days" is `__daysAgo:29__` to `__today__` (both ends count, so 30 days) in any local timezone.
+The projects list has no control for them, so a tile that sets one (`false` counts as set) opens the preview page,
+which `buildHref` does through `hasFiltersBeyond`; do not add them to `PROJECT_LIST_FILTER_KEYS` without a control.
+A `licenseDownloaded` / `usagePublished` bucket opens `{licenseDownloaded|usagePublished: key === "true"}`, merged
+with the widget's own window and source, which the bucket's count used.
+
+**A `project` list that is filtered by published usage has a "Usage" column** (`ProjectWidgetList`): a bar-chart
+button per row that opens that project's Usage Metrics page (`/usage-metrics?projectId=&projectName=`,
+`buildUsageMetricsHref`). It shows only for a role that may open that page (`canViewUsageMetrics`) and only when the
+widget's filters list projects *with* usage (`projectFiltersAskForUsage`: `usagePublished` true, or a usage window or
+source on its own; `usagePublished: false` has no metrics to open). The renderer learns the filters from the optional
+`filters` prop of `WidgetListRendererProps`, which the tile, the drill-down panel and the preview page pass; a caller
+that omits it gets the default columns. `UsageMetricsPage` reads the link once and again when it changes
+(`readUsageMetricsProject`; a non-UUID id is ignored, as it goes into a search request) and keeps a hidden menu item
+for the selected project until the project list loads. That page loads a project's data through its deployments and
+deployed products, so a project whose nodes match no deployment shows nothing there. It has a Back button
+when it was opened from a list (`readBackTarget`: the list passes `{ from, parentState }` as router state, and Back
+restores `parentState`; only an in-app path counts, so a crafted state cannot send the user elsewhere).
+
+**A `project` list filtered by license download has a "License downloaded" column** (`projectFiltersAskForLicense`:
+`licenseDownloaded` true, or a download window on its own; `false` has no date): `licenseDownloadedOn` from the search
+row (an internal caller's only), date and time, a dash when absent.
 
 **PLG widgets (`plg_organization`, `plg_registration`).** Count, list, pie and bar, and a registration
 line. A list row shows the company id and a masked email (`CompanyName`, `MaskedEmail`), as the PLG

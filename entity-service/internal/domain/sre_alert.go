@@ -132,3 +132,41 @@ type SreAlertFacets struct {
 	Severities   []string `json:"severities"`
 	Sources      []string `json:"sources"`
 }
+
+// DeploymentAlertsStatus says why the incident's deployment panel lists alerts or not.
+type DeploymentAlertsStatus string
+
+const (
+	// DeploymentAlertsListed: the incident's first alert names a deployment; Alerts holds the others in the window (maybe none).
+	DeploymentAlertsListed DeploymentAlertsStatus = "listed"
+	// DeploymentAlertsNoAlerts: no alert is linked to the incident.
+	DeploymentAlertsNoAlerts DeploymentAlertsStatus = "no_alerts"
+	// DeploymentAlertsNoDeployment: the incident's first alert has a blank service or environment, so it names no deployment.
+	DeploymentAlertsNoDeployment DeploymentAlertsStatus = "no_deployment"
+	// DeploymentAlertsDefaultService: the incident is on the default service (CSM did not know the alert's service), so its
+	// service name is not one to group by.
+	DeploymentAlertsDefaultService DeploymentAlertsStatus = "default_service"
+)
+
+// DeploymentAlertsQuery asks for the alerts of an incident's deployment: the service and environment of its first alert
+// (case and surrounding spaces ignored), received within Window either side of that alert. The incident's own alerts are
+// left out. DefaultServiceID is INCIDENT_DEFAULT_SERVICE_ID ("" when unset).
+type DeploymentAlertsQuery struct {
+	IncidentID       string
+	Window           time.Duration
+	DefaultServiceID string
+	Limit            int
+}
+
+// IncidentDeploymentAlerts is GET /incidents/{id}/deployment-alerts: other alerts from the same deployment around the
+// incident's first alert, oldest first. Service and Environment are the deployment key (lower case, trimmed); they and the
+// window are empty unless Status is listed. Total counts every match; Alerts holds at most the query's limit.
+type IncidentDeploymentAlerts struct {
+	Status      DeploymentAlertsStatus `json:"status"`
+	Service     string                 `json:"service"`
+	Environment string                 `json:"environment"`
+	WindowStart *time.Time             `json:"windowStart"`
+	WindowEnd   *time.Time             `json:"windowEnd"`
+	Alerts      []SreAlertListItem     `json:"alerts"`
+	Total       int                    `json:"total"`
+}

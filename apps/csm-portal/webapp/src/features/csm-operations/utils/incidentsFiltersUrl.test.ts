@@ -49,6 +49,7 @@ describe("readIncidentFiltersFromUrl", () => {
       updatedStartDate: "",
       updatedEndDate: "",
       anyOf: [],
+      smartOnly: false,
     });
   });
 
@@ -153,9 +154,16 @@ describe("writeIncidentFiltersToUrl", () => {
         { conditions: [{ field: "state", values: ["NEW"] }, { field: "priority", values: ["CRITICAL"] }] },
         { conditions: [{ field: "assignmentGroupId", values: ["g-1"] }] },
       ],
+      smartOnly: true,
     };
     const round = readIncidentFiltersFromUrl(writeIncidentFiltersToUrl(filters));
     expect(round).toEqual(filters);
+  });
+
+  it("writes incSmartOnly=1 only when on, and reads anything else as off", () => {
+    expect(writeIncidentFiltersToUrl({ ...DEFAULT_INCIDENT_FILTERS, smartOnly: true }).get("incSmartOnly")).toBe("1");
+    expect(writeIncidentFiltersToUrl(DEFAULT_INCIDENT_FILTERS).has("incSmartOnly")).toBe(false);
+    expect(readIncidentFiltersFromUrl(new URLSearchParams("incSmartOnly=yes")).smartOnly).toBe(false);
   });
 
   it("omits incSreTeams when no SRE team is selected", () => {

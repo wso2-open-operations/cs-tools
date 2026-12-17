@@ -25,23 +25,19 @@ vi.mock("@api/useAttachmentPreview", () => ({
 }));
 
 describe("HeaderSwitchersSlot", () => {
-  it("renders inside the Header switchers region", () => {
-    // Header.Switchers is a compound component and must sit inside Header.
+  // Header.Switchers is a compound component and only renders inside a Header.
+  it("renders", () => {
     render(
       <Header>
-        <HeaderSwitchersSlot>
-          <span>slot</span>
-        </HeaderSwitchersSlot>
+        <HeaderSwitchersSlot><span>slot</span></HeaderSwitchersSlot>
       </Header>,
     );
     expect(screen.getByText("slot")).toBeInTheDocument();
   });
 
-  it("renders as a plain row without a Header when stackedHeaderRow is set", () => {
+  it("renders as a plain row, without a Header, when stackedHeaderRow is set", () => {
     render(
-      <HeaderSwitchersSlot stackedHeaderRow>
-        <span>slot</span>
-      </HeaderSwitchersSlot>,
+      <HeaderSwitchersSlot stackedHeaderRow><span>slot</span></HeaderSwitchersSlot>,
     );
     expect(screen.getByText("slot")).toBeInTheDocument();
   });

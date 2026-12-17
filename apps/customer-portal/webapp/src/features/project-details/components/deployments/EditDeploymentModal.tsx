@@ -73,7 +73,8 @@ export default function EditDeploymentModal({
   const prevDeploymentIdRef = useRef<string | null>(null);
 
   const isSubmitting = patchDeployment.isPending;
-  const isValid = !!projectId && !!deployment?.id;
+  const isValid =
+    !!projectId && !!deployment?.id && form.name.trim() !== "";
 
   // Reset form when modal closes or deployment changes
   useEffect(() => {

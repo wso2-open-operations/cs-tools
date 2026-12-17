@@ -37,6 +37,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/emaildomains"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/handler"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/smartincidents"
 )
 
 // main reads the configuration, loads the catalogue, serves the routes and,
@@ -58,7 +59,7 @@ func main() {
 	dashboardCatalogue := catalogue.NewDashboard()
 	// Never the key.
 	slog.Info("model calls", "enabled", cfg.Enabled(), "model", cfg.Model, "timeout", cfg.Timeout,
-		"gateway", cfg.GatewayHost())
+		"gateway", cfg.GatewayHost(), "keyHeader", cfg.KeyHeader())
 
 	// Without a key the AI routes answer 503 not_configured.
 	var (
@@ -66,7 +67,7 @@ func main() {
 		modelClient        *anthropic.Client
 	)
 	if cfg.Enabled() {
-		client := claude.NewClient(claude.Config{APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Timeout: cfg.Timeout})
+		client := claude.NewClient(claude.Config{APIKey: cfg.APIKey, APIKeyHeader: cfg.APIKeyHeader, BaseURL: cfg.BaseURL, Timeout: cfg.Timeout})
 		modelClient = &client
 		dashboardGenerator = dashboards.NewGenerator(client, cfg.Model, cfg.Timeout, dashboardCatalogue)
 	}
@@ -76,7 +77,10 @@ func main() {
 	slog.Info("email domain classify", "model", cfg.EmailDomainModel, "disposableDomains", domainLists.Size())
 	classifier := emaildomains.NewClassifier(domainLists, net.DefaultResolver, mxTimeout, modelClient, cfg.EmailDomainModel, cfg.Timeout)
 
-	mux := newMux(dashboardHandler, handler.NewEmailDomainHandler(classifier))
+	slog.Info("smart incident analyse", "model", cfg.SmartIncidentModel, "timeout", cfg.SmartIncidentTimeout)
+	analyzer := smartincidents.NewAnalyzer(modelClient, cfg.SmartIncidentModel, cfg.SmartIncidentTimeout)
+
+	mux := newMux(dashboardHandler, handler.NewEmailDomainHandler(classifier), handler.NewSmartIncidentHandler(analyzer))
 
 	addr := ":" + envOrDefault("PORT", "8080")
 
@@ -101,9 +105,10 @@ func main() {
 		),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		// A generate call waits for the model (up to CLAUDE_TIMEOUT), so the
-		// write timeout leaves room for that and the reply.
-		WriteTimeout: writeTimeout(cfg.Timeout),
+		// A call waits for the model (up to CLAUDE_TIMEOUT, or
+		// SMART_INCIDENT_TIMEOUT for an analysis), so the write timeout leaves
+		// room for the longer of the two and the reply.
+		WriteTimeout: writeTimeout(cfg.LongestTimeout()),
 		IdleTimeout:  60 * time.Second,
 	}
 
@@ -121,8 +126,8 @@ func main() {
 	stop()
 
 	// Wait for in-flight requests, which can include a model call of up to
-	// CLAUDE_TIMEOUT, before exiting.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout(cfg.Timeout))
+	// CLAUDE_TIMEOUT or SMART_INCIDENT_TIMEOUT, before exiting.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout(cfg.LongestTimeout()))
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("graceful shutdown failed", "err", err)

@@ -93,6 +93,30 @@ case's product or team. A case of the "security report analysis" type gets
 its own distinct card layout, but it still goes to the same fixed
 monitoring audience as every other case-created alert.
 
+A "security report analysis" case is also phoned, like a critical (S1)
+support case, because it has the same one-hour response target: the customer
+team's (CRE) call chain for the case's team, with S1's timing, and only while
+S1 cases are being phoned; a case with no team goes to the shift leads, as a
+support case does. A support case that an engineer has already acknowledged
+and is then converted into a security report analysis is not phoned again:
+it was already acknowledged, and a new chain would start from the case's
+original creation time and ring every level at once. The same holds
+when its response SLA is already met (someone answered while no calls were
+running, for example after the calls were stopped by hand). Both checks page
+rather than silence a case: the acknowledgement is remembered for 180 days, and
+a record or response clock that cannot be read (or no entity-service client)
+counts as not answered, so a conversion is still phoned when neither check can
+say the case was answered. A case converted while its support
+chain is still running keeps that chain unchanged (the support case's timing; a
+later severity raise replaces it only when the team and shift settings allow a
+new chain, otherwise it carries on). A case converted
+before anyone answered and with no chain running is phoned as a security report:
+a severity set on that chain later changes nothing, and it stops only as a
+support case's does. Its call cards, its call script and its reminder
+emails name it "Security Report Analysis", never S1, and its cards go to the
+CRE chain's space like any other case's. Service requests, engagements and
+announcements are never phoned.
+
 #### 2.1.3 Team-aware alerts: SLA warnings/breaches and customer-frustration alerts
 
 Exactly two kinds of alert look at the case's own team before choosing
@@ -262,6 +286,55 @@ A few more routing details specific to the escalation chains:
   take channels *away* from what the chain's own setting allows; it can
   never add a channel the chain itself doesn't use (a team cannot be
   granted phone calls if the chain as a whole is chat-only).
+
+- **Every card that is ringing someone carries a "Stop calls" link** (a
+  rung card or rung reply, the specialist incident card, an SME Git issue
+  round card). It opens the CSM portal's stop page for that chain; the
+  portal decides who may stop calls and asks for a reason. Chat cards are
+  posted by webhook, so the link cannot act by itself.
+
+#### 2.1.7.1 Stopping calls by hand
+
+The portal admin, the CRE head or the CS head can stop any running call chain
+from the portal; a rota admin only their own family's: a CRE rota admin a case's
+chain, an SRE rota admin an incident's, and any CRE, SRE or SME rota admin a Git
+issue's or an alert email's. The stop is made in the portal (Stop calls in a
+case's or incident's Call alerts tab, or the stop page a Chat card links to),
+giving a reason. The entity service records the stop and publishes
+`paging.stop_requested`; this service ends what is running now:
+
+- **a case**: its CRE and SRE chains;
+- **an incident**: its chain, and every specialist (SME) page raised for it
+  up to the stop;
+- **an SME Git issue**: its round calls (within the stop check's one minute
+  when that check is on, else before the next round);
+- **an alert email rule**: every ladder of that rule started up to the stop;
+  a level already ringing finishes, no further level is scheduled.
+
+Only the running chain stops. A later event (a new comment, a new alert, an
+issue raised again) starts a new chain as usual. The stopped card and the
+case or incident note say "Stopped manually: <reason>", without the name of
+whoever stopped it (only an admin or a head can); logs only say "Stopped
+manually", never the reason, name or email.
+
+#### 2.1.7.2 The Call alerts tab
+
+The case and incident pages have a **Call alerts** tab, shown to the same
+people who may stop that record's calls: the portal admin and the CRE and CS
+heads on both, a CRE rota admin on a case, an SRE rota admin on an incident. It shows where the chain is (the level being
+called now, or how it ended), who each level calls, when, and how each call
+went, with **Stop calls** while it rings, and the earlier chains below.
+When no listed chain is running (or none is listed), a quieter **Stop calls
+anyway** stays: a chain can ring with no state shown here, since a report
+can be dropped, and a stop acts on the record, not on a listed chain.
+Each level carries its role as its own ladder names it ("L1 Support" on the
+SRE ladder, "First responders" on the CRE one). On a chain whose channel is
+log only, a step that was only logged reads "Logged only (nobody
+contacted)", never as a call or a card. This service sends each chain's state to the entity service whenever it
+changes (best effort: a report that cannot be sent is dropped, never
+delaying a call). A call that went out while the chain was being stopped is
+still shown as called, even though the stop arrived first. Names only, never an email or a phone number. Specialist
+(SME) pages are not shown yet.
 
 #### 2.1.8 Where this configuration actually lives, and what happens if it's wrong
 
@@ -537,10 +610,23 @@ team the overnight chat audience itself routes to — a deployment can point
 the two at the same team or different ones. If the fixed team's inbox turns
 out to be the same address the case's own team already received the email
 at, it is not sent a second, identical copy. Each recipient that could not be
-resolved to a real address (no assignee, no configured team inbox, or — for
-the overnight email — no fixed team configured at all) is simply skipped,
-logged, and not treated as an error: a case with no assignee, or a team with
-no configured inbox, is a normal, unremarkable state.
+resolved to a real address (no assignee, or — for the overnight email — no
+fixed team configured at all) is simply skipped, logged, and not treated as an
+error.
+
+**No CRE team inbox: the CRE head gets the team email.** When the entity
+service answers for the clock but the case's account has no CRE team (ABT), or
+its team has no inbox, the team email goes to the CRE head instead (alongside
+the onboarding team's inbox, when there is one), so an at-risk or breached SLA
+on an unassigned, team-less case still reaches a person. The CRE head is the
+one the case-alert call ladder reaches: the configured `heads.cre`, else
+whoever holds the `cre_head` role in the leadership team. A `heads.cre` with
+only a phone gets no email (the role holders are not emailed in its place). With no ABT the
+Team row reads "No ABT assigned (sent to the CRE head)". A lookup that failed
+or found no clock does not count as "no team" (it says nothing about the
+team), so an entity-service outage does not send the head every case's alert.
+Cases only: an incident's team email goes to its SRE team(s), never the CRE
+head, even when it has none.
 
 One known, accepted limitation specific to the overnight email: the fixed
 team it goes to is resolved from the same reference data the chat space's
@@ -579,7 +665,7 @@ alert, it never risks sending a duplicate or a false one.
 #### 3.2.1 When an SLA alert fires, and what is checked before it is sent
 
 (Where the clocks themselves are stored and how they pause, resume and
-breach: the core entity service's SLA document, `entity-service/docs/sla.md`.)
+breach: the core entity service's SLA document, `entity-service/docs/specs/sla.md`.)
 
 **Alert points.** Each clock is alerted at 50%, 75% and 100% of its duration.
 This service keeps its own schedule of those moments in Redis rather than
@@ -640,7 +726,8 @@ for their due times.
    per space. A failed post is logged and not retried, so one broken space
    cannot cause repeated duplicates elsewhere.
 9. Email the case assignee and the team group, using the addresses fetched in
-   step 5. A recipient with no address (for example when that lookup failed) is
+   step 5; with no CRE team inbox, the CRE head stands in for the team (see
+   above). A recipient with no address (for example when that lookup failed) is
    skipped, and nothing is sent if no email client is configured. In debug
    mode the mail goes to the debug recipients instead, with the intended
    recipient shown in the body.

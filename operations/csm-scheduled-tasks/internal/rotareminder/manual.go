@@ -208,7 +208,8 @@ func asTest(cfg Config, to string) Config {
 func AsTryout(cfg Config, to []string) Config {
 	cfg.Test = true
 	cfg.RedirectTo = to
-	cfg.Copy, cfg.WeekendCopy, cfg.InviteCopy = nil, nil, nil
+	cfg.Copy, cfg.WeekendCopy, cfg.InviteCopy, cfg.AdminCopy, cfg.MarkCheckCopy = nil, nil, nil, nil, nil
+	cfg.Admins = nil
 	cfg.AlertTo, cfg.AlertCc = to, nil
 	return cfg
 }

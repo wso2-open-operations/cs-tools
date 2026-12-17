@@ -106,6 +106,15 @@ export function isIncidentOpen(state?: string | null): boolean {
 }
 
 /**
+ * Whether an incident in `state` is over (Resolved, Closed or Cancelled): no
+ * outage may be open under it, and moving an incident to one of these states
+ * has to close its open outages.
+ */
+export function isIncidentOver(state?: string | null): boolean {
+  return state === "RESOLVED" || state === "CLOSED" || state === "CANCELLED";
+}
+
+/**
  * The states every one of `current` can move to (the same table as the Edit
  * dialog's): what a bulk edit may set on all of them at once, Resolved and
  * Closed included when legal for each. Empty when they share none, or when one
@@ -213,6 +222,9 @@ export interface IncidentFilters {
   updatedEndDate: string;
   /** Advanced OR groups, sent as `filters.anyOf`. */
   anyOf: AnyOfGroup[];
+  /** Only smart incidents: the flat `filters.smartOnly` key, sent only when on
+   * (PostgreSQL only; the ServiceNow data source refuses it with a 400). */
+  smartOnly: boolean;
 }
 
 /** The search fields an incident OR group condition can use. */
@@ -250,6 +262,7 @@ export const DEFAULT_INCIDENT_FILTERS: IncidentFilters = {
   updatedStartDate: "",
   updatedEndDate: "",
   anyOf: [],
+  smartOnly: false,
 };
 
 /** Count non-search active filters (used for the badge on the Filters button). */
@@ -257,6 +270,7 @@ export function countActiveIncidentFilters(filters: IncidentFilters): number {
   return (
     (filters.priorities.length > 0 ? 1 : 0) +
     (filters.slaViolated ? 1 : 0) +
+    (filters.smartOnly ? 1 : 0) +
     (filters.createdStartDate ? 1 : 0) +
     (filters.createdEndDate ? 1 : 0) +
     (filters.products.length > 0 ? 1 : 0) +
@@ -372,6 +386,7 @@ export function buildIncidentSearchFilters(
     ...(filters.priorities.length > 0 && { priorities: filters.priorities }),
     ...(fieldFilters.length > 0 && { filters: fieldFilters }),
     ...(anyOf && { anyOf }),
+    ...(filters.smartOnly && { smartOnly: true }),
   };
 }
 

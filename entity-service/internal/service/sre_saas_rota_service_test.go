@@ -40,6 +40,7 @@ type fakeRotaWriter struct {
 	crew         []repository.RotaNightCrewRow
 	crewAsked    [3]string
 	special      [2]*string
+	specialRead  [2]*string
 	specialCalls int
 }
 
@@ -60,8 +61,9 @@ func (f *fakeRotaWriter) NightCrew(_ context.Context, rotaCode, from, to string)
 	return f.crew, nil
 }
 
-func (f *fakeRotaWriter) SetSpecialRotation(_ context.Context, _ string, startsOn, endsOn *string, _ string) (bool, error) {
-	f.special = [2]*string{startsOn, endsOn}
+func (f *fakeRotaWriter) SetSpecialRotation(_ context.Context, w repository.SpecialRotationWrite) (bool, error) {
+	f.special = [2]*string{w.StartsOn, w.EndsOn}
+	f.specialRead = [2]*string{w.ReadStartsOn, w.ReadEndsOn}
 	f.specialCalls++
 	return true, nil
 }
@@ -414,6 +416,117 @@ func TestGenerateMonth_SlotsFilledByHandAreLeftAlone(t *testing.T) {
 	}
 }
 
+// On a special rotation day the Day crew replaces TZ1 and TZ2. A TZ1 or TZ2
+// turn a lead set by hand before it was switched on is kept, and fills its
+// team's Day slot for that tier: nobody is generated on top of it, while the
+// tiers it does not hold are still generated.
+func TestGenerateMonth_AHandSetTurnFillsTheDaySlotOnASpecialDay(t *testing.T) {
+	const day = "2026-11-04" // a Wednesday
+	l1, l2 := "L1", "L2"
+	repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}, assignments: []domain.ScheduleAssignment{
+		// TZ1 L1 on its own window, with no tier on the row: the window fixes it.
+		{Engineer: domain.ScheduleEngineer{UserID: "apollo-05"}, TeamKey: "apollo", ShiftCode: saasShiftTZ1L1, RotaDate: day, Source: "MANUAL"},
+		// Artemis's L2, set on TZ2.
+		{Engineer: domain.ScheduleEngineer{UserID: "artemis-05"}, TeamKey: "artemis", ShiftCode: saasShiftTZ2, Tier: &l2, RotaDate: day, Source: "MANUAL"},
+	}}
+	writer := &fakeRotaWriter{}
+	svc := newTestRotaService(repo, writer, saasTestNow)
+	start, end := day, day
+	repo.catalogue.Rotas = append(repo.catalogue.Rotas,
+		domain.ScheduleRota{Code: "SRE_SAAS", Family: "SRE", SpecialStartsOn: &start, SpecialEndsOn: &end})
+	res, err := svc.GenerateMonth(leadCtx("apollo.lead@example.com"), generateReq("2026-11"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Summary.KeptByHand < 2 {
+		t.Fatalf("keptByHand %d, want both hand-set turns counted", res.Summary.KeptByHand)
+	}
+	day1 := map[string]int{}
+	for _, turn := range writer.got.Turns {
+		if turn.RotaDate != day {
+			continue
+		}
+		if turn.ShiftCode == saasShiftTZ1L1 || turn.ShiftCode == saasShiftTZ1 || turn.ShiftCode == saasShiftTZ2L1 || turn.ShiftCode == saasShiftTZ2 {
+			t.Fatalf("generated a weekday turn on the special day: %+v", turn)
+		}
+		if turn.ShiftCode == saasShiftWeekend {
+			day1[turn.TeamKey+"|"+turn.Tier]++
+		}
+	}
+	if day1["apollo|"+l1] != 0 {
+		t.Errorf("generated an Apollo Day L1 on top of the lead's TZ1 L1")
+	}
+	if day1["artemis|"+l2] != 0 {
+		t.Errorf("generated an Artemis Day L2 on top of the lead's TZ2 L2")
+	}
+	for _, slot := range []string{"apollo|L2", "apollo|L3", "artemis|L1", "artemis|L3"} {
+		if day1[slot] != 1 {
+			t.Errorf("Day %s: %d turns, want 1 (only the hand-filled tiers are left out)", slot, day1[slot])
+		}
+	}
+}
+
+// Off a special rotation day a TZ1 turn stored on a Saturday covers only its
+// own hours: the weekend Day crew of that tier is still generated beside it.
+func TestGenerateMonth_AHandSetTZ1TurnOnAnOrdinaryWeekendFillsNoDaySlot(t *testing.T) {
+	const saturday = "2026-11-07"
+	l1 := "L1"
+	repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}, assignments: []domain.ScheduleAssignment{
+		{Engineer: domain.ScheduleEngineer{UserID: "apollo-05"}, TeamKey: "apollo", ShiftCode: saasShiftTZ1L1, Tier: &l1, RotaDate: saturday, Source: "MANUAL"},
+	}}
+	writer := &fakeRotaWriter{}
+	svc := newTestRotaService(repo, writer, saasTestNow)
+	if _, err := svc.GenerateMonth(leadCtx("apollo.lead@example.com"), generateReq("2026-11")); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, turn := range writer.got.Turns {
+		if turn.RotaDate == saturday && turn.TeamKey == "apollo" && turn.ShiftCode == saasShiftWeekend && turn.Tier == saasTierL1 {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("Apollo weekend Day L1 on %s: %d turns, want 1 (the TZ1 row is no special-day stand-in)", saturday, n)
+	}
+}
+
+// A special rotation over a weekend changes nothing there: a TZ1 turn stored
+// on the Saturday fills no Day slot, so the weekend Day L1 -- and the lieu
+// leave its on-call earns -- is generated as on any weekend.
+func TestGenerateMonth_AHandSetTZ1TurnOnASpecialWeekendFillsNoDaySlot(t *testing.T) {
+	const saturday, sunday = "2026-11-07", "2026-11-08"
+	l1 := "L1"
+	repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}, assignments: []domain.ScheduleAssignment{
+		{Engineer: domain.ScheduleEngineer{UserID: "apollo-05"}, TeamKey: "apollo", ShiftCode: saasShiftTZ1L1, Tier: &l1, RotaDate: saturday, Source: "MANUAL"},
+	}}
+	writer := &fakeRotaWriter{}
+	svc := newTestRotaService(repo, writer, saasTestNow)
+	start, end := saturday, sunday
+	repo.catalogue.Rotas = append(repo.catalogue.Rotas,
+		domain.ScheduleRota{Code: "SRE_SAAS", Family: "SRE", SpecialStartsOn: &start, SpecialEndsOn: &end})
+	if _, err := svc.GenerateMonth(leadCtx("apollo.lead@example.com"), generateReq("2026-11")); err != nil {
+		t.Fatal(err)
+	}
+	oncall := ""
+	for _, turn := range writer.got.Turns {
+		if turn.RotaDate == saturday && turn.TeamKey == "apollo" && turn.ShiftCode == saasShiftWeekend && turn.Tier == saasTierL1 {
+			oncall = turn.UserID
+		}
+	}
+	if oncall == "" {
+		t.Fatalf("no Apollo weekend Day L1 on %s: the TZ1 row was taken as a special-day stand-in", saturday)
+	}
+	lieu := false
+	for _, l := range writer.got.Lieu {
+		if l.UserID == oncall {
+			lieu = true
+		}
+	}
+	if !lieu {
+		t.Errorf("%s holds the weekend on-call but earned no lieu leave", oncall)
+	}
+}
+
 // TZ3 is one crew for the whole rota: an Artemis engineer a lead put on TZ3
 // L1 by hand holds that night's L1 for Apollo too, so nobody is generated
 // onto it from either team.
@@ -728,7 +841,7 @@ func TestSetSpecialRotation(t *testing.T) {
 					{"endsOn", tc.ends, writer.special[1], got.SpecialEndsOn},
 				} {
 					if !sameDate(c.want, c.written) || !sameDate(c.want, c.answered) {
-						t.Fatalf("[%d] %s: asked %v, written %v, answered %v", i, c.name, deref(c.want), deref(c.written), deref(c.answered))
+						t.Fatalf("[%d] %s: asked %v, written %v, answered %v", i, c.name, specialDate(c.want), specialDate(c.written), specialDate(c.answered))
 					}
 				}
 			case *apierror.ValidationError:
@@ -748,6 +861,67 @@ func TestSetSpecialRotation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Days already over are not re-read: a new start before today, or an end
+// moved before yesterday, is refused; a running span keeps its own start and
+// may end yesterday; a typo'd year is refused. Today is 2026-10-09.
+func TestSetSpecialRotation_KeepsThePast(t *testing.T) {
+	s := func(v string) *string { return &v }
+	cases := []struct {
+		name                     string
+		storedStarts, storedEnds *string
+		starts, ends             *string
+		ok                       bool
+	}{
+		{"starts today", nil, nil, s("2026-10-09"), nil, true},
+		{"a new start in the past", nil, nil, s("2026-10-01"), nil, false},
+		{"a running span keeps its start, its end changed", s("2026-10-01"), nil, s("2026-10-01"), s("2026-10-20"), true},
+		{"a running span ends yesterday", s("2026-10-01"), nil, s("2026-10-01"), s("2026-10-08"), true},
+		{"a running span cut back over past days", s("2026-10-01"), nil, s("2026-10-01"), s("2026-10-05"), false},
+		{"a running span's start moved earlier", s("2026-10-05"), nil, s("2026-10-01"), nil, false},
+		{"an over span re-sent unchanged", s("2026-09-01"), s("2026-09-05"), s("2026-09-01"), s("2026-09-05"), true},
+		{"an over span extended over past days", s("2026-09-01"), s("2026-09-05"), s("2026-09-01"), s("2026-10-20"), false},
+		{"an over span left running", s("2026-09-01"), s("2026-09-05"), s("2026-09-01"), nil, false},
+		{"a span that ended yesterday extended", s("2026-10-01"), s("2026-10-08"), s("2026-10-01"), s("2026-10-20"), true},
+		{"switched off while running", s("2026-10-01"), nil, nil, nil, true},
+		{"a typo'd year", nil, nil, s("9999-12-31"), nil, false},
+		{"a typo'd year in the end", nil, nil, s("2026-12-20"), s("0027-01-05"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}}
+			writer := &fakeRotaWriter{}
+			svc := newTestRotaService(repo, writer, saasTestNow)
+			repo.catalogue.Rotas = append(repo.catalogue.Rotas,
+				domain.ScheduleRota{Code: "SRE_SAAS", Family: "SRE", SpecialStartsOn: tc.storedStarts, SpecialEndsOn: tc.storedEnds})
+			_, err := svc.SetSpecialRotation(leadCtx("apollo.lead@example.com"),
+				domain.SetRotaSpecialRotationRequest{RotaCode: "SRE_SAAS", StartsOn: tc.starts, EndsOn: tc.ends})
+			var ve *apierror.ValidationError
+			switch {
+			case tc.ok && err != nil:
+				t.Fatalf("want ok, got %v", err)
+			case !tc.ok && !errors.As(err, &ve):
+				t.Fatalf("want 400, got %v", err)
+			case !tc.ok && writer.specialCalls != 0:
+				t.Fatal("a refused request was written")
+			case tc.ok && (!sameDate(writer.specialRead[0], tc.storedStarts) || !sameDate(writer.specialRead[1], tc.storedEnds)):
+				// The write carries the span the check read, so it can refuse
+				// one another switch replaced in the meantime.
+				t.Fatalf("write carried read span %v..%v, want the stored %v..%v",
+					specialDate(writer.specialRead[0]), specialDate(writer.specialRead[1]),
+					specialDate(tc.storedStarts), specialDate(tc.storedEnds))
+			}
+		})
+	}
+}
+
+// specialDate prints an optional date, <nil> for none.
+func specialDate(s *string) string {
+	if s == nil {
+		return "<nil>"
+	}
+	return *s
 }
 
 // sameDate compares two optional dates by value; nil only equals nil.
@@ -772,4 +946,40 @@ func TestScheduleRota_SpecialOn(t *testing.T) {
 	if !(domain.ScheduleRota{SpecialStartsOn: s("2026-12-20")}).SpecialOn("2027-06-01") {
 		t.Error("open-ended span ended")
 	}
+}
+
+// The write carries the span the month was planned against, so the
+// repository can refuse it if the span changed before it took the rota's
+// lock; with no span on, it carries none.
+func TestGenerateMonth_CarriesTheSpecialRotationItWasPlannedFor(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		starts, ends *string
+	}{
+		{"on", importStr("2026-11-04"), importStr("2026-11-06")},
+		{"on with no end", importStr("2026-11-04"), nil},
+		{"off", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeScheduleRepo{ledTeams: []string{"apollo"}}
+			writer := &fakeRotaWriter{}
+			svc := newTestRotaService(repo, writer, saasTestNow)
+			repo.catalogue.Rotas = append(repo.catalogue.Rotas,
+				domain.ScheduleRota{Code: "SRE_SAAS", Family: "SRE", SpecialStartsOn: tc.starts, SpecialEndsOn: tc.ends})
+			if _, err := svc.GenerateMonth(leadCtx("apollo.lead@example.com"), generateReq("2026-11")); err != nil {
+				t.Fatal(err)
+			}
+			got := writer.got
+			if got.RotaCode != RotaSRESaaS || optionalStr(got.SpecialStartsOn) != optionalStr(tc.starts) || optionalStr(got.SpecialEndsOn) != optionalStr(tc.ends) {
+				t.Fatalf("write carried %s %q..%q, want %q..%q", got.RotaCode, optionalStr(got.SpecialStartsOn), optionalStr(got.SpecialEndsOn), optionalStr(tc.starts), optionalStr(tc.ends))
+			}
+		})
+	}
+}
+
+func optionalStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

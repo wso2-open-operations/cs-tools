@@ -16,7 +16,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEffect, useRef, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import {
   MemoryRouter,
   Route,
@@ -58,6 +58,39 @@ vi.mock("@api/backend/client", () => ({
       super(message);
       this.status = status;
     }
+  },
+}));
+
+// Who may see the Call alerts tab: the same answer as "may stop this kind of
+// record's calls" (askedFor records the kind asked about). The tab itself has
+// its own tests (CallAlertsTab.test.tsx); here it is a probe.
+const { callAlertPermission, askedFor, probeMounts } = vi.hoisted(() => ({
+  probeMounts: { n: 0 },
+  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false, refetch: vi.fn() },
+  askedFor: [] as (string | undefined)[],
+}));
+vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertStops")>()),
+  useCallAlertStopPermission: (targetType?: string) => {
+    askedFor.push(targetType);
+    return callAlertPermission;
+  },
+}));
+// Every chains read goes through this hook, so a spy on it shows whether any
+// chains request was made for the case.
+const { chainsHookCalls } = vi.hoisted(() => ({ chainsHookCalls: vi.fn() }));
+vi.mock("@features/csm-operations/api/useCallAlertChains", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertChains")>()),
+  useCallAlertChains: (...args: unknown[]) => {
+    chainsHookCalls(...args);
+    return { data: undefined, isLoading: false, isError: false, error: null };
+  },
+}));
+vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
+  default: function Probe({ targetType, targetId }: { targetType: string; targetId: string }) {
+    // The mount number shows when the tab was remounted (its open dialog would close with it).
+    const [mount] = useState(() => ++probeMounts.n);
+    return <div data-testid="call-alerts-tab-probe" data-mount={mount}>{`${targetType}:${targetId}`}</div>;
   },
 }));
 
@@ -802,27 +835,30 @@ vi.mock("@features/csm-cases/components/CaseDetailWidgets", () => ({
   // widget's own rendering is covered in CaseDetailWidgets.test.tsx.
   RequestDetailsWidget: () => <div data-testid="request-details-widget" />,
   TagsWidget: () => null,
-  // Probe, not `null`: the real widget computes the replacement watch list and
-  // enforces the per-record-type rules (covered in CaseDetailWidgets.test.tsx).
-  // Here it just hands the page a finished list so these tests can see what
-  // the page does with it.
+  // Probe, not `null`: the real widget enforces the per-record-type rules
+  // (covered in CaseDetailWidgets.test.tsx). Here it just hands the page the
+  // one-user change so these tests can see what the page does with it.
   WatchersWidget: ({
     entityKind,
     watchers,
-    onReplace,
+    onChange,
   }: {
     entityKind: string;
     watchers: Array<{ id: string; name: string }>;
-    onReplace?: (nextWatcherIds: string[], action: "add" | "remove") => void;
+    onChange?: (change: { userId: string; action: "add" | "remove" }) => void;
   }) => (
     <div data-testid="watchers-widget" data-entity-kind={entityKind}>
       <button
         type="button"
-        onClick={() =>
-          onReplace?.([...watchers.map((w) => w.id), NEW_WATCHER_ID], "add")
-        }
+        onClick={() => onChange?.({ userId: NEW_WATCHER_ID, action: "add" })}
       >
         stub add watcher
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange?.({ userId: watchers[0].id, action: "remove" })}
+      >
+        stub remove watcher
       </button>
     </div>
   ),
@@ -1137,6 +1173,100 @@ describe("CsmCaseDetailPage — tab lives in the URL", () => {
       }));
     },
   );
+});
+
+describe("CsmCaseDetailPage — Call alerts tab", () => {
+  afterEach(() => {
+    callAlertPermission.data = false;
+    callAlertPermission.isSuccess = true;
+    callAlertPermission.isError = false;
+    callAlertPermission.refetch.mockReset();
+    chainsHookCalls.mockReset();
+    askedFor.length = 0;
+  });
+
+  it("asks only about a case's (CRE) calls, and the header has no Stop call alerts button", () => {
+    callAlertPermission.data = true;
+    renderPageAt("/cases/case-1");
+    expect(askedFor.length).toBeGreaterThan(0);
+    expect(new Set(askedFor)).toEqual(new Set(["case"]));
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
+  });
+
+  it("is shown to someone who may stop calls, and opens from ?tab=call-alerts", () => {
+    callAlertPermission.data = true;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("case:case-1");
+  });
+
+  it("is hidden from everyone else, and a ?tab=call-alerts link falls back to Activities", async () => {
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
+  });
+
+  it("keeps a ?tab=call-alerts link while the answer loads, selecting nothing yet", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { selected: true })).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+  });
+
+  it("when the permission check errors: shows the tab with a retryable error, keeps the ?tab link, fetches no chains", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    callAlertPermission.isError = true;
+    renderPageAt("/cases/case-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("We couldn't check whether you may see call alerts.")).toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    expect(chainsHookCalls).not.toHaveBeenCalled();
+    expect(screen.getByTestId("location-search-probe")).toHaveTextContent("tab=call-alerts");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(callAlertPermission.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("remounts the Call alerts tab when the page moves to another case", async () => {
+    callAlertPermission.data = true;
+    renderPageAtCaseId("/cases/case-1?tab=call-alerts");
+    const first = screen.getByTestId("call-alerts-tab-probe");
+    expect(first).toHaveTextContent("case:case-1");
+    const mount = first.getAttribute("data-mount");
+    act(() => navigateMock("/cases/case-2?tab=call-alerts"));
+    await waitFor(() => expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("case:case-2"));
+    expect(screen.getByTestId("call-alerts-tab-probe").getAttribute("data-mount")).not.toBe(mount);
+  });
+
+  it("is not offered on an announcement", () => {
+    callAlertPermission.data = true;
+    const detail = (id: string | undefined) => ({
+      data: id ? { ...buildCase(id), caseType: "announcement" } : undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      dataUpdatedAt: 0,
+    });
+    useGetCsmCaseDetailMock.mockImplementation(detail);
+    try {
+      renderPageAt("/announcements/case-1?tab=call-alerts", "/announcements/:caseId");
+      expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    } finally {
+      useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+        ...detail(id),
+        data: id ? buildCase(id) : undefined,
+      }));
+    }
+  });
 });
 
 describe("CsmCaseDetailPage — canonical-route redirect carries ?tab= and #hash forward", () => {
@@ -2444,12 +2574,26 @@ describe("CsmCaseDetailPage — Watchers card in Details", () => {
     );
   });
 
-  it("PATCHes the whole replacement list, keeping the watchers already on it", () => {
+  it("PATCHes only the added user, never a whole list that could drop a concurrent watcher", () => {
     openWatchers();
     fireEvent.click(screen.getByRole("button", { name: /stub add watcher/i }));
 
     expect(patchCaseMutateMock).toHaveBeenCalledWith(
-      { watchList: [WATCHER_ID, NEW_WATCHER_ID] },
+      { addWatchers: [NEW_WATCHER_ID] },
+      expect.anything(),
+    );
+    expect(patchCaseMutateMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ watchList: expect.anything() }),
+      expect.anything(),
+    );
+  });
+
+  it("PATCHes only the removed user", () => {
+    openWatchers();
+    fireEvent.click(screen.getByRole("button", { name: /stub remove watcher/i }));
+
+    expect(patchCaseMutateMock).toHaveBeenCalledWith(
+      { removeWatchers: [WATCHER_ID] },
       expect.anything(),
     );
   });
@@ -3322,6 +3466,14 @@ describe("CsmCaseDetailPage — case tags added once a Git issue is filed", () =
   };
 
   const addedTags = (): unknown[] => addTagMutateAsyncMock.mock.calls.map(([label]) => label);
+
+  it("does not prefill Subject or Description, and leaves Migration off for a non-migration case", () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /stub open raise git issue/i }));
+    expect(githubDialogProps).not.toHaveProperty("defaultTitle");
+    expect(githubDialogProps).not.toHaveProperty("defaultDescription");
+    expect(githubDialogProps?.defaultMigration).toBe(false);
+  });
 
   it("sends the submitted payload for this case, and adds no tag until the issue exists", () => {
     const { variables } = submitGithubIssue({

@@ -100,12 +100,9 @@ func validateUUIDs(field string, ids []string) error {
 	return nil
 }
 
-// derefSeverity/derefState dereference domain.CaseView/Case's now-optional
-// Severity/State (nil in practice for most real Postgres cases, but always
-// set on the ServiceNow data source) to their plain zero-valued type, for a
-// caller (map lookup, string conversion, equality check) that predates
-// those fields becoming optional and only ever runs against the
-// ServiceNow-backed path where a nil is not actually expected.
+// derefSeverity/derefState dereference domain.CaseView/Case's optional
+// Severity/State (nil in practice for most real Postgres cases) to their plain
+// zero-valued type, for a caller that predates those fields becoming optional.
 func derefSeverity(s *domain.CaseSeverity) domain.CaseSeverity {
 	if s == nil {
 		return ""
@@ -242,18 +239,24 @@ func validateSearchQuery(q string) error {
 
 type userService struct {
 	repo repository.UserRepository
-	// access gates UpdateUser to internal callers only -- see that method's
-	// own doc comment for why this write needs stricter gating than PatchMe
-	// (a user editing their own profile). nil is safe for every other
-	// method, which never reads it -- only tests that don't exercise
-	// UpdateUser pass nil.
+	// access gates UpdateUser/MakeUserInternal to internal callers only --
+	// see UpdateUser's own doc comment for why this write needs stricter
+	// gating than PatchMe (a user editing their own profile). nil is safe
+	// for every other method, which never reads it -- only tests that don't
+	// exercise UpdateUser/MakeUserInternal pass nil.
 	access AccessService
+	// csmPortalBackendClientID gates MakeUserInternal to apps/csm-portal/backend
+	// specifically, not just any internal service -- see
+	// requireCSMPortalBackendCaller's own doc comment. Empty disables the
+	// route entirely (every call fails the client-id check), same posture
+	// as the other three services that share this exact pattern.
+	csmPortalBackendClientID string
 }
 
 // NewUserService constructs a UserService backed by the given repository and
 // access service.
-func NewUserService(repo repository.UserRepository, access AccessService) UserService {
-	return &userService{repo: repo, access: access}
+func NewUserService(repo repository.UserRepository, access AccessService, csmPortalBackendClientID string) UserService {
+	return &userService{repo: repo, access: access, csmPortalBackendClientID: csmPortalBackendClientID}
 }
 
 // GetUser implements UserService.
@@ -321,6 +324,9 @@ func (s *userService) SearchUsers(ctx context.Context, req domain.SearchUsersReq
 	if len(req.Filters.Emails) > 50 {
 		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "emails cannot contain more than 50 values"}
 	}
+	if len(req.Filters.SearchQueryEmails) > 50 {
+		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "searchQueryEmails cannot contain more than 50 values"}
+	}
 	if len(req.Filters.RoleIDs) > 50 {
 		return domain.SearchUsersResponse{}, &apierror.ValidationError{Msg: "roleIds cannot contain more than 50 values"}
 	}
@@ -357,7 +363,7 @@ func (s *userService) SearchUsers(ctx context.Context, req domain.SearchUsersReq
 // because there is genuinely nothing to resolve it from — the frontend's
 // team resolution is simply a no-op for this data source today. UserType IS
 // populated (straight from GetUserByEmail's own already-resolved value) --
-// a caller (apps/customer-portal/backend-v2's internal-write-group gate, for
+// a caller (apps/customer-portal/backend's internal-write-group gate, for
 // one) relies on it to tell an INTERNAL-classified caller apart from a
 // genuine customer/partner.
 func (s *userService) GetMe(ctx context.Context) (domain.GetUserMeResponse, error) {
@@ -393,17 +399,29 @@ func (s *userService) GetMe(ctx context.Context) (domain.GetUserMeResponse, erro
 		groups = []domain.UserGroupRef{}
 	}
 
+	// Best effort, and only for an INTERNAL user: a failed lookup reads as "owns
+	// nothing", which can only take the read-only view away, never add one.
+	ownsAccounts := false
+	if user.UserType == domain.UserTypeInternal {
+		if owns, oerr := s.repo.OwnsAccount(ctx, user.ID); oerr != nil {
+			slog.WarnContext(ctx, "get me: could not tell whether the caller owns an account", "err", oerr)
+		} else {
+			ownsAccounts = owns
+		}
+	}
+
 	firstName := user.FirstName
 	return domain.GetUserMeResponse{
-		ID:        user.ID,
-		Email:     user.Email,
-		FirstName: &firstName,
-		LastName:  user.LastName,
-		TimeZone:  user.Timezone,
-		Phone:     user.Phone,
-		UserType:  user.UserType,
-		Roles:     roles,
-		Groups:    groups,
+		ID:           user.ID,
+		Email:        user.Email,
+		FirstName:    &firstName,
+		LastName:     user.LastName,
+		TimeZone:     user.Timezone,
+		Phone:        user.Phone,
+		UserType:     user.UserType,
+		Roles:        roles,
+		Groups:       groups,
+		OwnsAccounts: ownsAccounts,
 	}, nil
 }
 
@@ -510,11 +528,43 @@ func (s *userService) PatchMe(ctx context.Context, req domain.PatchUserMeRequest
 // never reachable by an ordinary authenticated end user for an arbitrary id.
 // Fine-grained authorization beyond "internal service" (e.g. Asgardeo admin
 // only) is the caller's job (apps/csm-portal/backend), same posture as
-// TeamService.AssignTeamLead.
+// TeamService.AssignTeamLead -- except for req.MakeInternal, which this
+// service itself restricts further (see requireCSMPortalBackendCaller below):
+// that one field needs a narrower gate than the rest of this endpoint,
+// because unlike a timezone or phone number it changes who the platform
+// trusts as staff.
+//
+// req.MakeInternal true grants the "internal" role and revokes the
+// external-side role set (external/customer/partner/customer_admin/
+// partner_admin) -- the only way to actually change user_type, which
+// migration 0011's trigger derives from user_role membership; writing the
+// column directly would be silently overwritten by the next role change
+// (confirmed live against a real deployment, which is why this exists at
+// all: there was no admin action anywhere to fix that kind of mistake
+// properly). Restricted to a @wso2.com target the same way CreateUser
+// restricts an internal-type user at creation (see that method's own
+// wso2EmailDomain check, above) -- an external/customer address must never
+// become internal regardless of who asks. Combinable with timeZone/phone in
+// the same call (e.g. an admin sets a newly-internalized user's timezone in
+// one request), or sent alone.
 func (s *userService) UpdateUser(ctx context.Context, userID string, req domain.UpdateUserRequest) (domain.PatchUserMeResponse, error) {
-	if err := RequireInternalCaller(ctx, s.access, "updating another user's profile is only available to internal services"); err != nil {
+	makeInternal := req.MakeInternal != nil && *req.MakeInternal
+
+	var actor string
+	if makeInternal || req.Active != nil {
+		action := "making a user internal"
+		if !makeInternal {
+			action = "activating or deactivating a user"
+		}
+		a, err := s.requireCSMPortalBackendCaller(ctx, action)
+		if err != nil {
+			return domain.PatchUserMeResponse{}, err
+		}
+		actor = a
+	} else if err := RequireInternalCaller(ctx, s.access, "updating another user's profile is only available to internal services"); err != nil {
 		return domain.PatchUserMeResponse{}, err
 	}
+
 	if err := validateUUIDs("id", []string{userID}); err != nil {
 		return domain.PatchUserMeResponse{}, err
 	}
@@ -531,32 +581,108 @@ func (s *userService) UpdateUser(ctx context.Context, userID string, req domain.
 		}
 		phone = &trimmed
 	}
-	if timezone == nil && phone == nil {
-		return domain.PatchUserMeResponse{}, &apierror.ValidationError{Msg: "at least one of timeZone or phone is required"}
+	if timezone == nil && phone == nil && !makeInternal && req.Active == nil {
+		return domain.PatchUserMeResponse{}, &apierror.ValidationError{Msg: "at least one of timeZone, phone, makeInternal or active is required"}
 	}
-
-	updated, err := s.repo.UpdateUserProfile(ctx, userID, timezone, phone)
-	if err != nil {
-		return domain.PatchUserMeResponse{}, err
-	}
-
-	actor := "internal"
-	if token := middleware.UserIDTokenFromContext(ctx); token != "" {
-		if email, err := emailFromJWT(token); err == nil {
-			actor = email
+	// Checked before any write, so a refused combined request changes nothing.
+	if req.Active != nil && !*req.Active {
+		target, err := s.repo.GetUserDetail(ctx, userID)
+		if err != nil {
+			return domain.PatchUserMeResponse{}, err
+		}
+		if strings.EqualFold(target.Email, actor) {
+			return domain.PatchUserMeResponse{}, &apierror.ValidationError{Msg: "you cannot deactivate your own account"}
 		}
 	}
 
-	return domain.PatchUserMeResponse{
-		Message: "User updated successfully",
-		User: domain.PatchUserMeUpdated{
-			ID:        userID,
-			UpdatedBy: actor,
-			UpdatedOn: updated.UpdatedOn.UTC().Format(time.RFC3339),
-			TimeZone:  updated.Timezone,
-			Phone:     updated.Phone,
-		},
-	}, nil
+	var updated domain.UserProfileUpdate
+	if timezone != nil || phone != nil {
+		var err error
+		updated, err = s.repo.UpdateUserProfile(ctx, userID, timezone, phone)
+		if err != nil {
+			return domain.PatchUserMeResponse{}, err
+		}
+	}
+
+	var userType domain.UserType
+	if makeInternal {
+		target, err := s.repo.GetUserDetail(ctx, userID)
+		if err != nil {
+			return domain.PatchUserMeResponse{}, err
+		}
+		if !strings.HasSuffix(strings.ToLower(target.Email), wso2EmailDomain) {
+			return domain.PatchUserMeResponse{}, &apierror.ValidationError{Msg: "only a " + wso2EmailDomain + " user can be made internal"}
+		}
+		userType, err = s.repo.MakeUserInternal(ctx, userID, actor)
+		if err != nil {
+			return domain.PatchUserMeResponse{}, err
+		}
+	}
+
+	var active *bool
+	if req.Active != nil {
+		on, err := s.repo.SetUserActive(ctx, userID, *req.Active, actor)
+		if err != nil {
+			return domain.PatchUserMeResponse{}, err
+		}
+		updated.UpdatedOn = on
+		a := *req.Active
+		active = &a
+	}
+
+	if actor == "" {
+		actor = "internal"
+		if token := middleware.UserIDTokenFromContext(ctx); token != "" {
+			if email, err := emailFromJWT(token); err == nil {
+				actor = email
+			}
+		}
+	}
+
+	updatedOn := updated.UpdatedOn
+	if updatedOn.IsZero() {
+		// No profile write happened (makeInternal was the only field set),
+		// so there is no UpdateUserProfile result to read it from.
+		updatedOn = time.Now().UTC()
+	}
+
+	resp := domain.PatchUserMeUpdated{
+		ID:        userID,
+		UpdatedBy: actor,
+		UpdatedOn: updatedOn.UTC().Format(time.RFC3339),
+		TimeZone:  updated.Timezone,
+		Phone:     updated.Phone,
+	}
+	if makeInternal {
+		resp.UserType = userType
+	}
+	resp.Active = active
+	return domain.PatchUserMeResponse{Message: "User updated successfully", User: resp}, nil
+}
+
+// requireCSMPortalBackendCaller gates req.MakeInternal and req.Active (UpdateUser) on the
+// caller being apps/csm-portal/backend itself, mirroring
+// caseEscalationAccessService.requireCSMPortalBackendCaller/
+// portalBannerService.requireCSMPortalBackendCaller/
+// slaStatusService.requireCSMPortalBackendCaller exactly (see any of those
+// for the full reasoning): whether the signed-in person is a CSM admin is
+// decided once, by csm-portal-backend's own PermAdmin gate on this route,
+// not a second time here against an independently-configured role list that
+// can silently disagree with it. Returns the signed-in person's email for
+// the audit trail (user_role.created_by/updated_by).
+// action names the gated change for the refusal messages.
+func (s *userService) requireCSMPortalBackendCaller(ctx context.Context, action string) (string, error) {
+	if err := RequireInternalCaller(ctx, s.access, action+" is only available to internal services"); err != nil {
+		return "", err
+	}
+	id := auth.IdentityFromContext(ctx)
+	if id.UserEmail == "" {
+		return "", &apierror.ForbiddenError{Msg: action + " needs a user token, not a service credential"}
+	}
+	if s.csmPortalBackendClientID == "" || id.ClientID != s.csmPortalBackendClientID {
+		return "", &apierror.ForbiddenError{Msg: action + " is only available through the CSM Portal"}
+	}
+	return id.UserEmail, nil
 }
 
 // CreateUser implements UserService.

@@ -26,6 +26,7 @@ import (
 
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/emaildomains"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/handler"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-ai-integration-service/internal/smartincidents"
 )
 
 // status sends method path through the service's routes. The handler has no
@@ -35,7 +36,8 @@ func status(t *testing.T, method, path string) int {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	classifier := emaildomains.NewClassifier(emaildomains.NewLists(), net.DefaultResolver, time.Second, nil, "", 0)
-	newMux(handler.NewDashboardHandler(nil), handler.NewEmailDomainHandler(classifier)).
+	newMux(handler.NewDashboardHandler(nil), handler.NewEmailDomainHandler(classifier),
+		handler.NewSmartIncidentHandler(smartincidents.NewAnalyzer(nil, "", 0))).
 		ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(`{"prompt":"p"}`)))
 	return rec.Code
 }
@@ -49,6 +51,9 @@ func TestRoutes(t *testing.T) {
 	}
 	if got := status(t, http.MethodPost, "/ai/email-domains/classify"); got != http.StatusBadRequest {
 		t.Errorf("classify = %d, want 400 from the handler (registered, wrong body)", got)
+	}
+	if got := status(t, http.MethodPost, "/ai/smart-incidents/analyse"); got != http.StatusBadRequest {
+		t.Errorf("analyse = %d, want 400 from the handler (registered, wrong body)", got)
 	}
 	if got := status(t, http.MethodPost, "/ai/dashboards/unknown"); got != http.StatusNotFound {
 		t.Errorf("an unregistered path = %d, want 404", got)

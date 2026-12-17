@@ -34,6 +34,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/handler"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/productapi"
 )
 
 func main() {
@@ -76,6 +77,7 @@ func main() {
 	caseHandler := handler.NewCaseHandler(entityClient, umtActorEmail, markFixIssuedActorEmails)
 	opportunityHandler := handler.NewOpportunityHandler(entityClient)
 	invoiceHandler := handler.NewInvoiceHandler(entityClient)
+	outageHandler := handler.NewOutageHandler(entityClient)
 	projectOpportunityLinkHandler := handler.NewProjectOpportunityLinkHandler(entityClient)
 	incidentHandler := handler.NewIncidentHandler(entityClient)
 	itServiceHandler := handler.NewITServiceHandler(entityClient)
@@ -132,6 +134,8 @@ func main() {
 	mux.HandleFunc("GET /opportunities/{id}", opportunityHandler.GetOpportunity)
 	mux.HandleFunc("POST /invoices/search", invoiceHandler.SearchInvoices)
 	mux.HandleFunc("GET /invoices/{id}", invoiceHandler.GetInvoice)
+	mux.HandleFunc("POST /outages/search", outageHandler.SearchOutages)
+	mux.HandleFunc("GET /outages/{id}", outageHandler.GetOutage)
 	mux.HandleFunc("POST /project-opportunity-links/search", projectOpportunityLinkHandler.SearchProjectOpportunityLinks)
 	mux.HandleFunc("POST /incidents", incidentHandler.CreateIncident)
 	mux.HandleFunc("PATCH /incidents/{id}", incidentHandler.PatchIncident)
@@ -155,6 +159,9 @@ func main() {
 	mux.HandleFunc("GET /product-dashboard/overview", productDashboardHandler.GetOverview)
 	mux.HandleFunc("GET /product-dashboard/timeseries", productDashboardHandler.GetTimeseries)
 	mux.HandleFunc("GET /product-dashboard/items", productDashboardHandler.GetItems)
+	// The CSM Product API (its own Choreo endpoint and contract, product-api.openapi.yaml)
+	// under /product-api; see productapi.Mount.
+	productapi.Mount(mux, productapi.NewProductAPIHandler(entityClient), productapi.RequestBudget)
 
 	addr := ":" + envOrDefault("PORT", "8080")
 

@@ -52,6 +52,12 @@ type cascadeDecision struct {
 	// and updates it, so a later cascade in the same run never writes back a
 	// stale copy of an earlier one's section (see processProject).
 	act func(ctx context.Context, alreadyClosed bool, history *json.RawMessage) error
+	// actedOutcome, when not nil, replaces the decision as the test of whether
+	// the cascade counts as acted (see processProject's acted): act sets it
+	// true once it is really going to send or record something, so a cascade
+	// that turns out to do nothing (a project already closed, a warning no one
+	// received) is not counted. A failure after it was set still counts.
+	actedOutcome *bool
 }
 
 // processProject evaluates every closure reason this team handles —
@@ -115,13 +121,18 @@ type cascadeDecision struct {
 // or attempts a suspension (ACP_DAILY_LIMIT counts these, see Run). It is
 // decided from the cascades before they run, so a project whose action then
 // fails still counts.
-func processProject(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, now time.Time, proj project) (acted bool, err error) {
+func processProject(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, now time.Time, proj project, od *overdueRun) (acted bool, err error) {
 	var cascades []cascadeDecision
 
 	subCascade, err := buildSubscriptionCascade(reader, updater, ntf, proj, now)
 	if err != nil {
 		return false, err
 	}
+	subCascade, err = gateOverdueSuspension(reader, updater, ntf, proj, now, subCascade, od)
+	if err != nil {
+		return false, err
+	}
+	subCascade = applyCustomerEmailAgeLimit(reader, updater, ntf, proj, now, subCascade, od)
 	if subCascade != nil {
 		cascades = append(cascades, *subCascade)
 	}
@@ -149,8 +160,17 @@ func processProject(ctx context.Context, reader entityReader, updater projectUpd
 	})
 
 	for _, c := range cascades {
-		if c.decision.ShouldNotify || c.decision.ShouldSuspend {
+		if c.actedOutcome == nil && (c.decision.ShouldNotify || c.decision.ShouldSuspend) {
 			acted = true
+		}
+	}
+	// A cascade with an actedOutcome counts once it has run, whether it
+	// finished or failed.
+	countOutcomes := func() {
+		for _, c := range cascades {
+			if c.actedOutcome != nil && *c.actedOutcome {
+				acted = true
+			}
 		}
 	}
 
@@ -158,12 +178,14 @@ func processProject(ctx context.Context, reader entityReader, updater projectUpd
 	history := proj.SuspensionProcessState
 	for _, c := range cascades {
 		if err := c.act(ctx, alreadyClosed, &history); err != nil {
+			countOutcomes()
 			return acted, err
 		}
 		if c.decision.ShouldSuspend {
 			alreadyClosed = true
 		}
 	}
+	countOutcomes()
 
 	if subRenewed {
 		if err := resetToOpen(ctx, updater, proj.ID, &history, "end date", suspensionstate.WithSubscriptionEndDateOpen); err != nil {
@@ -287,7 +309,7 @@ func buildSubscriptionCascade(reader entityReader, updater projectUpdater, ntf n
 	return &cascadeDecision{
 		decision: decision,
 		act: func(ctx context.Context, alreadyClosed bool, history *json.RawMessage) error {
-			return actSubscription(ctx, reader, updater, ntf, proj, decision, alreadyClosed, history, now)
+			return actSubscription(ctx, reader, updater, ntf, proj, decision, alreadyClosed, history, now, false, nil)
 		},
 	}, nil
 }
@@ -305,7 +327,11 @@ func buildSubscriptionCascade(reader entityReader, updater projectUpdater, ntf n
 // project, say, leaving "Pending Suspended" or "Notified" behind) does
 // nothing: suspend would skip it, so a notice would tell the customer the
 // project is suspended when nothing is.
-func actSubscription(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, proj project, decision closure.Decision, alreadyClosed bool, history *json.RawMessage, now time.Time) error {
+//
+// skipCustomer (the end date is too far back for the customer to be emailed,
+// see applyCustomerEmailAgeLimit) sends the internal notice only: no customer
+// notice and no no-business-contact nudge. od, when not nil, tallies it.
+func actSubscription(ctx context.Context, reader entityReader, updater projectUpdater, ntf notifier, proj project, decision closure.Decision, alreadyClosed bool, history *json.RawMessage, now time.Time, skipCustomer bool, od *overdueRun) error {
 	if !dimensionOpen(proj.EndDateClosureState) {
 		return nil
 	}
@@ -316,13 +342,20 @@ func actSubscription(ctx context.Context, reader entityReader, updater projectUp
 			if err := probeRecordWrite(ctx, updater, proj.ID, *history); err != nil {
 				return err
 			}
-			delivered, err = notifyForWindow(ctx, reader, ntf, proj, decision.Window, nil, internalNoticeBody, customerNoticeSubject, customerNoticeBody)
+			delivered, err = notifyForWindowOpts(ctx, reader, ntf, proj, decision.Window, nil, skipCustomer, internalNoticeBody, customerNoticeSubject, customerNoticeBody)
 			if err != nil {
 				return fmt.Errorf("sweep: notify project %s: %w", proj.ID, err)
 			}
 		}
-		if err := recordNoticeSent(ctx, updater, proj.ID, history, decision.Window, delivered); err != nil {
+		var extra map[string]string
+		if skipCustomer {
+			extra = map[string]string{suspensionstate.CustomerNotificationField: suspensionstate.CustomerNotificationSkippedOld}
+		}
+		if err := recordNoticeSentWith(ctx, updater, proj.ID, history, decision.Window, delivered, extra); err != nil {
 			return fmt.Errorf("sweep: record notice for project %s: %w", proj.ID, err)
+		}
+		if skipCustomer && !alreadyClosed && od != nil && od.result != nil {
+			od.result.ProjectsCustomerEmailSkippedOld++
 		}
 	}
 
@@ -579,6 +612,20 @@ func notifyForWindow(
 	buildCustomerSubject customerSubjectBuilder,
 	buildCustomerBody customerBodyBuilder,
 ) (bool, error) {
+	return notifyForWindowOpts(ctx, reader, ntf, proj, window, invoiceSfIDs, false, buildInternalBody, buildCustomerSubject, buildCustomerBody)
+}
+
+// notifyForWindowOpts is notifyForWindow with skipCustomer: send the internal
+// notice only, even for a customer-audience window (no customer notice, no
+// no-business-contact nudge, no contact lookup).
+func notifyForWindowOpts(
+	ctx context.Context, reader entityReader, ntf notifier, proj project, window closure.NoticeWindow,
+	invoiceSfIDs []string,
+	skipCustomer bool,
+	buildInternalBody internalBodyBuilder,
+	buildCustomerSubject customerSubjectBuilder,
+	buildCustomerBody customerBodyBuilder,
+) (bool, error) {
 	contacts, err := resolveAccountContacts(ctx, reader, proj.accountID())
 	if err != nil {
 		return false, fmt.Errorf("resolve account contacts: %w", err)
@@ -598,7 +645,7 @@ func notifyForWindow(
 	// customer and nudge notices never carry them.
 	internalNotice.InvoiceSfIDs = invoiceSfIDs
 
-	if !needsCustomerAudience(window) {
+	if !needsCustomerAudience(window) || skipCustomer {
 		delivered, err := ntf.Send(ctx, internalNotice)
 		if err != nil {
 			return false, fmt.Errorf("send internal notice: %w", err)
@@ -814,13 +861,21 @@ func probeRecordWrite(ctx context.Context, updater projectUpdater, projectID str
 // successful write updates, history: the run's current suspensionProcessState
 // (see processProject), never the start-of-run snapshot.
 func recordNoticeSent(ctx context.Context, updater projectUpdater, projectID string, history *json.RawMessage, window closure.NoticeWindow, delivered bool) error {
+	return recordNoticeSentWith(ctx, updater, projectID, history, window, delivered, nil)
+}
+
+// recordNoticeSentWith is recordNoticeSent with extra fields written into the
+// same section (the overdue warning's date).
+func recordNoticeSentWith(ctx context.Context, updater projectUpdater, projectID string, history *json.RawMessage, window closure.NoticeWindow, delivered bool, extra map[string]string) error {
 	action := "IGNORED"
 	if delivered {
 		action = "SUCCESSFUL"
 	}
-	newState, err := suspensionstate.WithSubscriptionEndDateState(*history, window, map[string]string{
-		"actionSendEmailNotification": action,
-	})
+	fields := map[string]string{"actionSendEmailNotification": action}
+	for k, v := range extra {
+		fields[k] = v
+	}
+	newState, err := suspensionstate.WithSubscriptionEndDateState(*history, window, fields)
 	if err != nil {
 		return fmt.Errorf("build suspensionProcessState: %w", err)
 	}

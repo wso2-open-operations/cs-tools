@@ -118,12 +118,14 @@ func TestClassifyRules(t *testing.T) {
 	model := &fakeModel{category: "corporate"}
 	c := newTestClassifier(t, fakeDNS{mx: map[string]bool{"acme.example": true}}, model)
 	for domain, want := range map[string]Classification{
-		"wso2.com":       Internal,
-		"Mail.WSO2.com.": Internal,
-		"mailinator.com": Disposable,
-		"gmail.com":      Personal,
-		"21cn.com":       Personal, // on the upstream list, but a real provider
-		"gone.example":   Disposable, // no mail server and no address
+		"wso2.com":            Internal,
+		"Mail.WSO2.com.":      Internal,
+		"choreolabs.com":      Internal,
+		"dev.ChoreoLabs.com.": Internal,
+		"mailinator.com":      Disposable,
+		"gmail.com":           Personal,
+		"21cn.com":            Personal,   // on the upstream list, but a real provider
+		"gone.example":        Disposable, // no mail server and no address
 	} {
 		res, err := c.Classify(context.Background(), domain)
 		if err != nil || res.Classification != want || res.Source != SourceRules {
@@ -237,5 +239,96 @@ func TestCacheExpiresAndStaysBounded(t *testing.T) {
 	}
 	if len(c.m) > maxCached {
 		t.Errorf("cache holds %d, over %d", len(c.m), maxCached)
+	}
+}
+
+func TestCacheEvictsTheOldestEntryWhenFull(t *testing.T) {
+	c := newCache(time.Hour)
+	for i := range maxCached {
+		c.set(fmt.Sprintf("d%d.example", i), Personal)
+	}
+	c.set("new.example", Corporate)
+	if len(c.m) != maxCached {
+		t.Fatalf("cache holds %d, want %d", len(c.m), maxCached)
+	}
+	if _, ok := c.get("d0.example"); ok {
+		t.Error("the oldest entry survived")
+	}
+	if _, ok := c.get("d1.example"); !ok {
+		t.Error("a newer entry was flushed")
+	}
+	if got, ok := c.get("new.example"); !ok || got != Corporate {
+		t.Error("the new entry is missing")
+	}
+	// Re-setting a present domain does not grow or evict.
+	c.set("d1.example", Corporate)
+	if len(c.m) != maxCached || len(c.order) != maxCached {
+		t.Errorf("overwrite changed size: %d / %d", len(c.m), len(c.order))
+	}
+}
+
+func TestNormalizeConvertsInternationalisedDomains(t *testing.T) {
+	for in, want := range map[string]string{
+		"münchen.de":        "xn--mnchen-3ya.de",
+		"例え.jp":             "xn--r8jz45g.jp",
+		"Acme.Example.":     "acme.example",
+		"xn--mnchen-3ya.de": "xn--mnchen-3ya.de",
+	} {
+		got, err := Normalize(in)
+		if err != nil || got != want {
+			t.Errorf("Normalize(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "not a domain", "a..b", "-bad-.com", "\u0000.com", "exa mple.com", "nodot"} {
+		if _, err := Normalize(bad); !errors.Is(err, ErrInvalidDomain) {
+			t.Errorf("Normalize(%q) = %v, want ErrInvalidDomain", bad, err)
+		}
+	}
+}
+
+func TestDisposableMatchesListedParents(t *testing.T) {
+	l := NewLists()
+	for _, d := range []string{"mailinator.com", "foo.mailinator.com", "a.b.mailinator.com", "x.10minutemail.net"} {
+		if !l.Disposable(d) {
+			t.Errorf("%s should be disposable", d)
+		}
+	}
+	for _, d := range []string{"gmail.com", "mailinator.com.example", "com", "wso2.com", "acme.example"} {
+		if l.Disposable(d) {
+			t.Errorf("%s should not be disposable", d)
+		}
+	}
+}
+
+func TestMoreFreeProvidersArePersonalByRules(t *testing.T) {
+	model := &fakeModel{category: "corporate"}
+	c := newTestClassifier(t, fakeDNS{}, model)
+	for _, d := range []string{"hotmail.co.uk", "yahoo.co.jp", "yahoo.com.au", "outlook.de", "live.fr", "gmx.at",
+		"web.de", "mail.ru", "qq.com", "163.com", "naver.com", "hey.com", "fastmail.com", "pm.me"} {
+		res, err := c.Classify(context.Background(), d)
+		if err != nil || res.Classification != Personal || res.Source != SourceRules {
+			t.Errorf("%s: %+v %v, want PERSONAL by rules", d, res, err)
+		}
+	}
+	if model.calls.Load() != 0 {
+		t.Errorf("model called %d times", model.calls.Load())
+	}
+}
+
+func TestCacheRefreshedKeyIsEvictedLast(t *testing.T) {
+	c := newCache(time.Hour)
+	for i := range maxCached {
+		c.set(fmt.Sprintf("d%d.example", i), Personal)
+	}
+	c.set("d0.example", Corporate) // refreshed: now the newest
+	c.set("new.example", Corporate)
+	if _, ok := c.get("d0.example"); !ok {
+		t.Error("the refreshed entry was evicted first")
+	}
+	if _, ok := c.get("d1.example"); ok {
+		t.Error("d1 should have been evicted as the oldest")
+	}
+	if len(c.m) != maxCached || len(c.order) != maxCached {
+		t.Errorf("sizes %d / %d", len(c.m), len(c.order))
 	}
 }

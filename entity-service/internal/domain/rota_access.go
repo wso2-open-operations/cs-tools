@@ -46,6 +46,10 @@ type RotaAccessRights struct {
 	// diverge without a client reading one for the other. A team's lead
 	// gets no member rights from MarkerTeams.
 	MemberFamilies []string `json:"memberFamilies"`
+	// MemberTeams are the teams whose members the caller may add and remove
+	// as their lead, beyond MemberFamilies: the SME teams they lead. A CRE or
+	// SRE lead gets none.
+	MemberTeams []string `json:"memberTeams"`
 }
 
 // TeamMemberRemoval is what removing a person from a team found: whether

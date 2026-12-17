@@ -104,56 +104,6 @@ func TestChangeRequestDatesIntegration_PatchAcceptsRFC3339AndTheZonelessLayoutAs
 	}
 }
 
-// The portal create and the ServiceNow-first create take the same window rules:
-// each hostile text is refused for either bound, and NOTHING is created.
-func TestChangeRequestDatesIntegration_BothCreatesRefuseWhatPostgresWouldHaveParsed(t *testing.T) {
-	f := newCustomerGroupFlow(t)
-	typ := domain.ChangeRequestTypeNormal
-	before := f.countChangeRequests()
-	n := 0
-	for _, hostile := range hostileWindowTexts {
-		for field, mod := range map[string]func(*domain.CreateChangeRequestRequest){
-			"plannedStartDate": func(r *domain.CreateChangeRequestRequest) { r.PlannedStartDate = sp(hostile) },
-			"plannedEndDate":   func(r *domain.CreateChangeRequestRequest) { r.PlannedEndDate = sp(hostile) },
-		} {
-			req := domain.CreateChangeRequestRequest{Subject: crFlowSubject, Type: &typ}
-			mod(&req)
-			_, err := f.repo.CreateChangeRequest(f.sys, req, crFlowEmail(crFlowCreatorID))
-			f.wantValidationError("portal create "+field+" = "+hostile, err, field+" must be a valid date-time")
-			n++
-			_, err = f.repo.CreateChangeRequestFromServiceNow(f.sys, req, "3aaaaaaa-0000-0000-0000-0000000000f8", "CRFLOWSN008", "x@example.com")
-			f.wantValidationError("ServiceNow-first create "+field+" = "+hostile, err, field+" must be a valid date-time")
-		}
-	}
-	if after := f.countChangeRequests(); after != before {
-		t.Fatalf("%d change requests exist after %d refused creates, want the %d there were", after, n*2, before)
-	}
-}
-
-// Valid windows on both creates are stored as the parsed UTC instant.
-func TestChangeRequestDatesIntegration_BothCreatesStoreTheParsedWindow(t *testing.T) {
-	f := newCustomerGroupFlow(t)
-	typ := domain.ChangeRequestTypeNormal
-	for i, tc := range []struct{ start, end, wantStart, wantEnd string }{
-		{"2031-05-01T10:00:00Z", "2031-05-01T12:00:00Z", "2031-05-01T10:00:00Z", "2031-05-01T12:00:00Z"},
-		{"2031-05-01 10:00:00", "2031-05-01 12:00:00", "2031-05-01T10:00:00Z", "2031-05-01T12:00:00Z"},
-		{"2031-05-01T15:30:00+05:30", "2031-05-01T18:30:00+05:30", "2031-05-01T10:00:00Z", "2031-05-01T13:00:00Z"},
-	} {
-		req := domain.CreateChangeRequestRequest{Subject: crFlowSubject, Type: &typ, PlannedStartDate: sp(tc.start), PlannedEndDate: sp(tc.end)}
-		portal, err := f.repo.CreateChangeRequest(f.sys, req, crFlowEmail(crFlowCreatorID))
-		if err != nil {
-			t.Fatalf("portal create %s: %v", tc.start, err)
-		}
-		f.wantPlanned(portal.ChangeRequest.ID, "after the portal create", tc.wantStart, tc.wantEnd)
-		snID := "3aaaaaaa-0000-0000-0000-0000000000e" + string(rune('0'+i))
-		sn, err := f.repo.CreateChangeRequestFromServiceNow(f.sys, req, snID, "CRFLOWSN01"+string(rune('0'+i)), "x@example.com")
-		if err != nil {
-			t.Fatalf("ServiceNow-first create %s: %v", tc.start, err)
-		}
-		f.wantPlanned(sn.ChangeRequest.ID, "after the ServiceNow-first create", tc.wantStart, tc.wantEnd)
-	}
-}
-
 // A customer's proposal is a START (customer_updated_on holds one instant): an end
 // alone is no proposal -- the window the change has keeps its length, so there is nothing
 // to move with it -- however far in the future that end is, and whatever has become of

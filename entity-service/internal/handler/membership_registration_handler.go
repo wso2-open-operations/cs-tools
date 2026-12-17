@@ -32,8 +32,8 @@ func NewMembershipRegistrationHandler(svc service.MembershipRegistrationService)
 	return &MembershipRegistrationHandler{svc: svc}
 }
 
-// RegisterInvitedMemberships handles POST /users/me/memberships/register for
-// the postgres data source. The request has no body and the response has none
+// RegisterInvitedMemberships handles POST /users/me/memberships/register. The
+// request has no body and the response has none
 // either: there is nothing to report beyond "handled", and the common case
 // did nothing at all.
 func (h *MembershipRegistrationHandler) RegisterInvitedMemberships(w http.ResponseWriter, r *http.Request) {

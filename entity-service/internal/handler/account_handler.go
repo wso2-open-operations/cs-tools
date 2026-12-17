@@ -74,9 +74,10 @@ func (h *AccountHandler) GetAccountHealthDetail(w http.ResponseWriter, r *http.R
 }
 
 // PatchAccountTeams handles PATCH /accounts/{id}, setting the account's CRE
-// and/or SRE team (Postgres data source only; no equivalent exists on
-// SNAccountHandler). Accepts creTeamId, sreTeamId, or both; at least one is
-// required.
+// and/or SRE team and, from the CSM portal backend only, its AI tool setting
+// (the service refuses any other caller that sends isAiUseEnabled). Accepts
+// creTeamId, sreTeamId and isAiUseEnabled in any combination; at least one
+// is required.
 func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Request) {
 	var req domain.UpdateAccountTeamsRequest
 	if !decodeRequest(w, r, &req) {
@@ -92,45 +93,39 @@ func (h *AccountHandler) PatchAccountTeams(w http.ResponseWriter, r *http.Reques
 	_ = json.NewEncoder(w).Encode(account)
 }
 
-// SNAccountHandler handles HTTP requests for account operations backed by ServiceNow.
-type SNAccountHandler struct {
-	svc service.SNAccountService
-}
-
-// NewSNAccountHandler constructs an SNAccountHandler with the given service.
-func NewSNAccountHandler(svc service.SNAccountService) *SNAccountHandler {
-	return &SNAccountHandler{svc: svc}
-}
-
-// SearchAccounts handles POST /accounts/search for the ServiceNow data source.
-func (h *SNAccountHandler) SearchAccounts(w http.ResponseWriter, r *http.Request) {
-	var req domain.SearchAccountsRequest
+// CreateAccount handles POST /accounts.
+func (h *AccountHandler) CreateAccount(w http.ResponseWriter, r *http.Request) {
+	var req domain.CreateAccountRequest
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.SearchAccounts(r.Context(), req)
+	account, err := h.svc.CreateAccount(r.Context(), req)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// GetAccount handles GET /accounts/{id} for the ServiceNow data source.
-func (h *SNAccountHandler) GetAccount(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	account, err := h.svc.GetAccountByID(r.Context(), id)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(account)
 }
 
-// AccountContactHandler handles HTTP requests for account contacts, backed by
-// the ServiceNow data source only.
+// CreateAccountProject handles POST /accounts/{id}/projects.
+func (h *AccountHandler) CreateAccountProject(w http.ResponseWriter, r *http.Request) {
+	var req domain.CreateAccountProjectRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	project, err := h.svc.CreateAccountProject(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(project)
+}
+
+// AccountContactHandler handles HTTP requests for account contacts.
 type AccountContactHandler struct {
 	svc service.AccountContactService
 }
@@ -154,16 +149,4 @@ func (h *AccountContactHandler) SearchAccountContacts(w http.ResponseWriter, r *
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// GetAccountHealthDetail handles GET /accounts/{id}/health-detail for the
-// ServiceNow data source, which answers 400: the detail needs Postgres.
-func (h *SNAccountHandler) GetAccountHealthDetail(w http.ResponseWriter, r *http.Request) {
-	detail, err := h.svc.GetAccountHealthDetail(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(detail)
 }

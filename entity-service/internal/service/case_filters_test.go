@@ -971,18 +971,3 @@ func TestParseCaseFieldFilterGroups_SalesRegion(t *testing.T) {
 		t.Errorf("groups = %+v, want one branch carrying EMEA", groups)
 	}
 }
-
-func TestRejectSalesRegionFilter(t *testing.T) {
-	if err := rejectSalesRegionFilter(domain.ParsedCaseFilters{}); err != nil {
-		t.Errorf("absent: %v", err)
-	}
-	for name, p := range map[string]domain.ParsedCaseFilters{
-		"top level": {SalesRegions: []string{"EMEA"}},
-		"in branch": {OrGroups: []domain.CaseFilterGroup{{}, {SalesRegions: []string{"EMEA"}}}},
-	} {
-		var ve *apierror.ValidationError
-		if err := rejectSalesRegionFilter(p); !errors.As(err, &ve) {
-			t.Errorf("%s: err = %v, want ValidationError", name, err)
-		}
-	}
-}

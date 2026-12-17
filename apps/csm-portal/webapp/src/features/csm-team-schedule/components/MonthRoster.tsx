@@ -32,7 +32,7 @@ import type {
   RotaFamily,
   SchedulePublicHoliday,
 } from "../types";
-import { addDays, initialsOf, isRotationShift, kindsOfferedOn, mondayOf, movesOfferedOn, toIsoDate, zoneColumnOf, zoneDisplayName, zoneLabelOn, type RosterSpan } from "../utils/rota";
+import { addDays, initialsOf, isRotationShift, kindsOfferedOn, mondayOf, movesOfferedOn, toIsoDate, weekendZoneTitle, zoneColumnOf, zoneDisplayName, zoneLabelOn, type RosterSpan } from "../utils/rota";
 import {
   ENGAGEMENTS_FAILED_NOTE,
   ENGAGEMENT_MARK_LEGEND_ITEM,
@@ -968,6 +968,12 @@ export default function MonthRoster({
     const put = (it: LegendItem): void => {
       if (!out.has(it.key)) out.set(it.key, it);
     };
+    // SME always has three levels: all are listed, on screen or not, ahead of the rest.
+    if (family === "SME") {
+      for (const tier of ["L1", "L2", "L3"] as const) {
+        put({ key: `t|${tier}`, group: "Rota", code: tier, token: tier, label: `${tier} level` });
+      }
+    }
     const fromCell = (c: Cell, iso: string): void => {
       if (c.quiet) return;
       const kind = c.absenceKindCode ? kindByCode.get(c.absenceKindCode) : undefined;
@@ -987,7 +993,7 @@ export default function MonthRoster({
         return;
       }
       if (c.tier) {
-        put({ key: `t|${c.tier}`, group: "Rota", code: c.tier, token: c.token, label: `${c.tier} escalation tier` });
+        put({ key: `t|${c.tier}`, group: "Rota", code: c.tier, token: c.token, label: family === "SME" ? `${c.tier} level` : `${c.tier} escalation tier` });
         return;
       }
       const code = chipCodeOn(c, iso, zoneChipsFrom);
@@ -1745,7 +1751,9 @@ export default function MonthRoster({
 
             {/* The zone row. A weekend has two columns rather than three
                 because TZ1 and TZ2 are one crew at the weekend ("TZ1+2") and
-                TZ3 is as it is -- the catalogue says so, and this follows it. */}
+                TZ3 is as it is -- or, once the weekend is Day/Night, the Day
+                (in TZ1) and the Night (in TZ3). The catalogue says so, and
+                this follows it. */}
             {split ? (
               <tr className="zrow">
                 {days.map((d) => {
@@ -1767,13 +1775,14 @@ export default function MonthRoster({
                           ? `${zoneDisplayName(z)}: a turn set before the special rotation; clear it or regenerate the month`
                           : special
                             ? "Special rotation"
-                            : zoneLabelOn(shifts, z, weekend) === zoneLabelOn(shifts, z, false)
-                              ? undefined
-                              : `${zoneLabelOn(shifts, z, weekend)}: TZ1 and TZ2 are one crew at the weekend`
+                            : weekend
+                              ? weekendZoneTitle(shifts, z)
+                              : undefined
                       }
                     >
-                      {/* "TZ1+2" at the weekend, when TZ1 and TZ2 are one crew; Day and Night on a special day. */}
-                      {leftover ? zoneDisplayName(z) : zoneLabelOn(shifts, z, weekend, special)}
+                      {/* "TZ1+2" at the weekend and on a special day, when TZ1 and TZ2 are one crew;
+                          "Day" / "Night" once SaaS SRE's weekend is Day/Night. */}
+                      {leftover ? zoneDisplayName(z) : zoneLabelOn(shifts, z, weekend, specialDay(iso, z))}
                     </th>
                     );
                   });

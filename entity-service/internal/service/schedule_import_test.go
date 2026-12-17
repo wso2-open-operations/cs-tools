@@ -49,7 +49,7 @@ func importCatalogue() domain.ScheduleCatalogue {
 		Rotas: []domain.ScheduleRota{
 			{Code: "SRE_SAAS", Family: "SRE"},
 			{Code: "SRE_IAAS", Family: "SRE"},
-			{Code: "SME_MOESIF", Family: "SME"},
+			{Code: "SME_ALPHA", Family: "SME"},
 		},
 		Zones: []domain.ScheduleZone{
 			{Code: "TZ1", RotaCode: saas},
@@ -261,7 +261,6 @@ func TestImportRota_RefusesTheFileItself(t *testing.T) {
 		{name: "unknown schema version", code: "SRE_SAAS", mutate: func(f *domain.ImportRotaRequest) { f.SchemaVersion = 2 }, want: "schemaVersion must be 1"},
 		{name: "rota in the body differs from the path", code: "SRE_IAAS", want: "does not match the rota being imported"},
 		{name: "unknown rota", code: "SRE_PAAS", mutate: func(f *domain.ImportRotaRequest) { f.RotaCode = "SRE_PAAS" }, notFound: true},
-		{name: "not an SRE rota", code: "SME_MOESIF", mutate: func(f *domain.ImportRotaRequest) { f.RotaCode = "SME_MOESIF"; f.Family = "SME" }, want: "only SRE rotas can be imported"},
 		{name: "family does not match", code: "SRE_SAAS", mutate: func(f *domain.ImportRotaRequest) { f.Family = "CRE" }, want: "family must be SRE"},
 		{name: "unknown mode", code: "SRE_SAAS", mutate: func(f *domain.ImportRotaRequest) { f.Mode = "upsert" }, want: `mode must be "replace" or "merge"`},
 		{name: "period is not a date", code: "SRE_SAAS", mutate: func(f *domain.ImportRotaRequest) { f.Period.From = "01/11/2026" }, want: "period: from must be YYYY-MM-DD"},
@@ -624,5 +623,116 @@ func TestImportRota_CarriesTheSpecialRotationItWasCheckedAgainst(t *testing.T) {
 	}
 	if got := repo.gotImport.SpecialStartsOn; got == nil || *got != start || repo.gotImport.SpecialEndsOn != nil {
 		t.Fatalf("span handed on: %v / %v, want %s / nil", got, repo.gotImport.SpecialEndsOn, start)
+	}
+}
+
+// smeImportService is the import catalogue plus Alpha, an SME rota of its own
+// team with a Day and a Night window, as the schedule catalogue holds it.
+func smeImportService(repo *fakeScheduleRepo) ScheduleService {
+	svc := newImportService(repo)
+	alpha, sme := importStr("SME_ALPHA"), importStr("SME")
+	repo.catalogue.Zones = append(repo.catalogue.Zones,
+		domain.ScheduleZone{Code: "ALP_D", RotaCode: alpha}, domain.ScheduleZone{Code: "ALP_N", RotaCode: alpha})
+	repo.catalogue.Shifts = append(repo.catalogue.Shifts,
+		domain.ScheduleShift{Code: "SME_ALP_DAY", Family: "SME", ZoneCode: importStr("ALP_D"), IsRotation: true, IsEscalation: true, DayScope: "ANY", StartMinute: 600, EndMinute: 1320},
+		domain.ScheduleShift{Code: "SME_ALP_NIGHT", Family: "SME", ZoneCode: importStr("ALP_N"), IsRotation: true, IsEscalation: true, DayScope: "ANY", StartMinute: 1320, EndMinute: 2040},
+		// A window of another SME rota is not this rota's.
+		domain.ScheduleShift{Code: "SME_BET_DAY", Family: "SME", ZoneCode: importStr("BET_D"), IsRotation: true, IsEscalation: true, DayScope: "ANY"},
+	)
+	repo.catalogue.AbsenceKinds = append(repo.catalogue.AbsenceKinds, domain.ScheduleAbsenceKind{Code: "SME_ONLY", Family: sme})
+	repo.catalogue.Teams = append(repo.catalogue.Teams, domain.ScheduleTeam{
+		Key: "sme-alpha", Family: "SME", RotaCode: alpha, Members: []domain.ScheduleTeamMember{
+			{ScheduleEngineer: domain.ScheduleEngineer{UserID: importUser1, Email: "user1@example.com"}},
+			{ScheduleEngineer: domain.ScheduleEngineer{UserID: importUser2, Email: "user2@example.com"}},
+		},
+	})
+	repo.ledTeams = append(repo.ledTeams, "sme-alpha")
+	return svc
+}
+
+func smeImportFile() domain.ImportRotaRequest {
+	return domain.ImportRotaRequest{
+		SchemaVersion: 1,
+		Family:        "SME",
+		RotaCode:      "SME_ALPHA",
+		Period:        domain.ImportRotaPeriod{From: "2026-11-02", To: "2026-11-08"},
+		Mode:          "replace",
+		Assignments: []domain.ImportRotaAssignment{
+			{Email: "user1@example.com", TeamKey: "sme-alpha", ShiftCode: "SME_ALP_DAY", Tier: importStr("L1"), From: "2026-11-02", To: "2026-11-08"},
+			{Email: "user1@example.com", TeamKey: "sme-alpha", ShiftCode: "SME_ALP_NIGHT", Tier: importStr("L1"), From: "2026-11-02", To: "2026-11-08"},
+			{Email: "user2@example.com", TeamKey: "sme-alpha", ShiftCode: "sme_alp_day", Tier: importStr("l2"), From: "2026-11-02", To: "2026-11-08"},
+		},
+		Absences: []domain.ImportRotaAbsence{
+			{Email: "user2@example.com", TeamKey: "sme-alpha", KindCode: "SME_ONLY", From: "2026-11-09", To: "2026-11-09"},
+		},
+	}
+}
+
+// An SME rota imports the same way as an SRE one: its own team and windows,
+// a replace clearing that team only.
+func TestImportRota_AnSMERotaImports(t *testing.T) {
+	repo := &fakeScheduleRepo{}
+	svc := smeImportService(repo)
+	file := smeImportFile()
+	file.Absences[0].From, file.Absences[0].To = "2026-11-05", "2026-11-05"
+	if _, err := svc.ImportRota(leadCtx("lead@example.com"), "SME_ALPHA", file, false); err != nil {
+		t.Fatalf("import an SME rota: %v", err)
+	}
+	w := repo.gotImport
+	if w == nil {
+		t.Fatal("nothing reached the repository")
+	}
+	if w.RotaCode != "SME_ALPHA" || len(w.TeamKeys) != 1 || w.TeamKeys[0] != "sme-alpha" || !w.Replace {
+		t.Fatalf("write %+v, want SME_ALPHA replacing the sme-alpha team only", w)
+	}
+	if len(w.Assignments) != 3 || w.Assignments[2].ShiftCode != "SME_ALP_DAY" || *w.Assignments[2].Tier != "L2" {
+		t.Fatalf("assignments %+v", w.Assignments)
+	}
+	if len(w.Absences) != 1 || w.Absences[0].KindCode != "SME_ONLY" {
+		t.Fatalf("absences %+v", w.Absences)
+	}
+}
+
+// What an SME file may name is that rota's own: another SME rota's window, an
+// SRE team, an SRE-only kind of time away and the wrong family are refused.
+func TestImportRota_AnSMERotaRefusesWhatIsNotItsOwn(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*domain.ImportRotaRequest)
+		want   string
+	}{
+		{"another SME rota's window", func(f *domain.ImportRotaRequest) { f.Assignments[0].ShiftCode = "SME_BET_DAY" }, `"SME_BET_DAY" is not a window of the SME_ALPHA rota`},
+		{"an SRE window", func(f *domain.ImportRotaRequest) { f.Assignments[0].ShiftCode = "SRE_TZ1_L1" }, `"SRE_TZ1_L1" is not a window of the SME_ALPHA rota`},
+		{"an SRE team", func(f *domain.ImportRotaRequest) { f.Assignments[0].TeamKey = "apollo" }, `"apollo" is not a team on the SME_ALPHA rota`},
+		{"the family", func(f *domain.ImportRotaRequest) { f.Family = "SRE" }, "family must be SME for SME_ALPHA"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeScheduleRepo{}
+			svc := smeImportService(repo)
+			file := smeImportFile()
+			file.Absences = nil
+			tc.mutate(&file)
+			_, err := svc.ImportRota(leadCtx("lead@example.com"), "SME_ALPHA", file, false)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+			if repo.gotImport != nil {
+				t.Fatal("a refused file reached the repository")
+			}
+		})
+	}
+}
+
+// A family with no importable rota (CRE, should one ever be added) is refused.
+func TestImportRota_OnlySREAndSMERotasImport(t *testing.T) {
+	repo := &fakeScheduleRepo{}
+	svc := newImportService(repo)
+	repo.catalogue.Rotas = append(repo.catalogue.Rotas, domain.ScheduleRota{Code: "CRE_GLOBAL", Family: "CRE"})
+	file := importFile()
+	file.RotaCode, file.Family = "CRE_GLOBAL", "CRE"
+	_, err := svc.ImportRota(leadCtx("lead@example.com"), "CRE_GLOBAL", file, false)
+	if err == nil || !strings.Contains(err.Error(), "only SRE and SME rotas can be imported; CRE_GLOBAL is a CRE rota") {
+		t.Fatalf("got %v", err)
 	}
 }

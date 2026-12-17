@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -62,97 +61,6 @@ func (s *stubCommentRepo) GetCommentByID(ctx context.Context, id string) (reposi
 		return s.getCommentByID(ctx, id)
 	}
 	panic("not implemented")
-}
-
-// stubMirrorCommentService embeds CommentService (nil) and overrides only
-// CreateComment -- same convention as stubMirrorCallRequestService.
-type stubMirrorCommentService struct {
-	CommentService
-	createComment func(ctx context.Context, req domain.CreateCommentRequest) (domain.CreateCommentResponse, error)
-}
-
-func (s *stubMirrorCommentService) CreateComment(ctx context.Context, req domain.CreateCommentRequest) (domain.CreateCommentResponse, error) {
-	return s.createComment(ctx, req)
-}
-
-// TestCommentService_CreateComment_MirrorsToServiceNow covers the writeback
-// wiring: on a successful Postgres create, the mirror's CreateComment is
-// dispatched asynchronously and does not block or affect the response.
-func TestCommentService_CreateComment_MirrorsToServiceNow(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.CreateCommentRequest{ReferenceID: testUUID, ReferenceType: domain.ReferenceTypeIncident, Type: domain.CommentTypeComment, Content: "hello"}
-
-	called := make(chan domain.CreateCommentRequest, 1)
-	mirror := &stubMirrorCommentService{
-		createComment: func(_ context.Context, mirrorReq domain.CreateCommentRequest) (domain.CreateCommentResponse, error) {
-			called <- mirrorReq
-			return domain.CreateCommentResponse{}, nil
-		},
-	}
-	repo := &stubCommentRepo{
-		createComment: func(context.Context, string, domain.ReferenceType, string, string, string) (repository.CommentRow, error) {
-			return repository.CommentRow{ID: testUUID}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewCommentServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.CreateComment(ctx, req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	select {
-	case got := <-called:
-		if got.ReferenceID != req.ReferenceID || got.Content != req.Content {
-			t.Errorf("mirror got %+v, want referenceId/content to match %+v", got, req)
-		}
-		if got.CreatedBy != "" {
-			t.Errorf("mirror got createdBy %q, want it omitted so ServiceNow resolves the author from the token", got.CreatedBy)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("mirror.CreateComment was never called")
-	}
-	if got := failures.count(); got != 0 {
-		t.Errorf("expected 0 sn_writeback_failures records for a successful mirror, got %d", got)
-	}
-}
-
-// TestCommentService_CreateComment_MirrorFailureRecordsWritebackFailure
-// covers the failure half: Postgres already succeeded, so the call must
-// still report success, but the mirror error lands in sn_writeback_failures
-// for manual backfill.
-func TestCommentService_CreateComment_MirrorFailureRecordsWritebackFailure(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	req := domain.CreateCommentRequest{ReferenceID: testUUID, ReferenceType: domain.ReferenceTypeIncident, Type: domain.CommentTypeComment, Content: "hello"}
-
-	mirror := &stubMirrorCommentService{
-		createComment: func(context.Context, domain.CreateCommentRequest) (domain.CreateCommentResponse, error) {
-			return domain.CreateCommentResponse{}, errors.New("sn downstream unreachable")
-		},
-	}
-	repo := &stubCommentRepo{
-		createComment: func(context.Context, string, domain.ReferenceType, string, string, string) (repository.CommentRow, error) {
-			return repository.CommentRow{ID: testUUID}, nil
-		},
-	}
-	failures := &recordingSNWritebackFailures{}
-	dispatcher := NewSNWritebackDispatcher(failures)
-	svc := NewCommentServiceWithSNWriteback(repo, stubUserRepo{
-		getUserByEmail: func(context.Context, string) (domain.User, error) {
-			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
-		},
-	}, dispatcher, mirror)
-
-	if _, err := svc.CreateComment(ctx, req); err != nil {
-		t.Fatalf("expected the Postgres-side success to be reported despite the mirror failure, got %v", err)
-	}
-
-	waitFor(t, func() bool { return failures.count() == 1 })
 }
 
 // TestCommentService_GetCommentEditHistory_NoAuthorizationCheck pins the
@@ -336,7 +244,7 @@ func TestCommentRowToDomain_NoMatchingUserLeavesNameEmpty(t *testing.T) {
 // TestCommentRowToDomain_AgentReadsBackAsNovera covers Novera chat history on
 // Postgres: the assistant's replies are stored with created_by "agent", which
 // has no "user" row, and the customer portal only treats a message as the
-// assistant's when its author name is "Novera" -- the name ServiceNow gave it.
+// assistant's when its author name is "Novera".
 func TestCommentRowToDomain_AgentReadsBackAsNovera(t *testing.T) {
 	row := repository.CommentRow{
 		ID:         "c-3",

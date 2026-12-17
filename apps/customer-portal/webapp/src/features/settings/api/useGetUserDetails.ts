@@ -53,7 +53,9 @@ const useGetUserDetails = (): UseQueryResult<UserDetails, Error> => {
         const response = await authFetch(requestUrl, {
           method: "GET",
           cache: "no-store",
-          headers: { [CORRELATION_ID_HEADER]: correlationId },
+          headers: {
+            [CORRELATION_ID_HEADER]: correlationId,
+          },
         });
 
         logger.debug(`[useGetUserDetails] Response status: ${response.status}`);

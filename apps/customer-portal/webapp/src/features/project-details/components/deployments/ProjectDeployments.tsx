@@ -44,6 +44,7 @@ import { Plus, Server } from "@wso2/oxygen-ui-icons-react";
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate } from "react-router";
 import useGetProjectDetails from "@api/useGetProjectDetails";
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 import useGetProjectFeatures from "@api/useGetProjectFeatures";
 import {
   filterDeploymentsForCaseCreation,
@@ -68,6 +69,9 @@ export default function ProjectDeployments({
 
   const { data: projectDetails } = useGetProjectDetails(projectId);
   const isRestricted = isProjectRestricted(projectDetails?.closureState);
+  const { can } = useCustomerPermissions();
+  const canAddDeployment = can("deployments", "create");
+  const canCreateServiceRequest = can("cases", "create");
 
   const deploymentsQuery = usePostProjectDeploymentsSearchInfinite(projectId, {
     pageSize: PAGE_SIZE,
@@ -254,7 +258,7 @@ export default function ProjectDeployments({
           </>
         ) : (
           <>
-            {!isRestricted && showServiceRequest && (
+            {!isRestricted && showServiceRequest && canCreateServiceRequest && (
               <Button
                 variant="contained"
                 color="warning"
@@ -266,7 +270,7 @@ export default function ProjectDeployments({
                 {`Create Service Request${selectedProduct ? " (1)" : ""}`}
               </Button>
             )}
-            {!isRestricted && (
+            {!isRestricted && canAddDeployment && (
               <Button
                 variant="contained"
                 color="warning"
@@ -328,7 +332,11 @@ export default function ProjectDeployments({
     if (!isShowingDeployments && (totalRecords ?? 0) === 0) {
       return (
         <>
-          <DeploymentHeader count={0} onAddClick={isRestricted ? undefined : handleOpenModal} />
+          <DeploymentHeader
+            count={0}
+            onAddClick={isRestricted ? undefined : handleOpenModal}
+            canAdd={canAddDeployment}
+          />
           <EmptyState description="It seems there are no deployments associated with this project." />
         </>
       );

@@ -48,12 +48,18 @@ func TestAsTryout(t *testing.T) {
 	cfg := weekendConfig("2026-10-19 09:00", "rota_weekend_notice")
 	cfg.Copy, cfg.WeekendCopy, cfg.InviteCopy = []string{"lead@example.com"}, []string{"wk@example.com"}, []string{"inv@example.com"}
 	cfg.AlertTo, cfg.AlertCc = []string{"ops@example.com"}, []string{"ops-cc@example.com"}
+	cfg.MarkCheckCopy, cfg.AdminCopy = []string{"mark@example.com"}, []string{"ria@example.com"}
+	cfg.Admins = fakeAdmins{admins: []teamschedule.RotaAdmin{{Email: "ria@example.com"}}}
 	debug := []string{"debug@example.com", "debug2@example.com"}
 	got := AsTryout(cfg, debug)
 	if !got.Test || !slices.Equal(got.RedirectTo, debug) || !slices.Equal(got.AlertTo, debug) ||
 		got.AlertCc != nil || got.Copy != nil || got.WeekendCopy != nil || got.InviteCopy != nil {
 		t.Fatalf("AsTryout = Test %v, RedirectTo %v, AlertTo %v, AlertCc %v, copies %v %v %v",
 			got.Test, got.RedirectTo, got.AlertTo, got.AlertCc, got.Copy, got.WeekendCopy, got.InviteCopy)
+	}
+	// The rota admins and the rota-mark Cc list are not copied either.
+	if got.MarkCheckCopy != nil || got.AdminCopy != nil || got.Admins != nil {
+		t.Fatalf("AsTryout still copies: mark-check %v, admins %v / %+v", got.MarkCheckCopy, got.AdminCopy, got.Admins)
 	}
 }
 

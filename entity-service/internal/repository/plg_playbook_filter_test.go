@@ -82,20 +82,21 @@ func TestPlaybookAnswerFilters(t *testing.T) {
 	for _, c := range []struct {
 		name                 string
 		filters              domain.OrganizationSearchFilters
-		organizations, count int // count: registrations, and the trend's total
+		organizations, count int // count: the trend's total, one per platform registration
+		listed               int // the registrations list's total: one row per organisation
 	}{
-		{"an answer", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookAnswers: []string{"MONITOR"}}, 1, 1},
-		{"any of two answers, trimmed", domain.OrganizationSearchFilters{PlaybookTask: " " + outcome, PlaybookAnswers: []string{"MONITOR", " EXCLUDED "}}, 2, 2},
-		{"a detached run's answer", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookAnswers: []string{"ELIGIBLE"}}, 0, 0},
-		{"a checklist tick", domain.OrganizationSearchFilters{PlaybookTask: reasons, PlaybookAnswers: []string{"NO_ACTIVITY"}}, 1, 1},
-		{"another task's answer", domain.OrganizationSearchFilters{PlaybookTask: reasons, PlaybookAnswers: []string{"MONITOR"}}, 0, 0},
-		{"a code as written", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookAnswers: []string{"monitor"}}, 0, 0},
+		{"an answer", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookAnswers: []string{"MONITOR"}}, 1, 1, 1},
+		{"any of two answers, trimmed", domain.OrganizationSearchFilters{PlaybookTask: " " + outcome, PlaybookAnswers: []string{"MONITOR", " EXCLUDED "}}, 2, 2, 2},
+		{"a detached run's answer", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookAnswers: []string{"ELIGIBLE"}}, 0, 0, 0},
+		{"a checklist tick", domain.OrganizationSearchFilters{PlaybookTask: reasons, PlaybookAnswers: []string{"NO_ACTIVITY"}}, 1, 1, 1},
+		{"another task's answer", domain.OrganizationSearchFilters{PlaybookTask: reasons, PlaybookAnswers: []string{"MONITOR"}}, 0, 0, 0},
+		{"a code as written", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookAnswers: []string{"monitor"}}, 0, 0, 0},
 		// Org A's API Platform registration, C, D and E (detached).
-		{"unanswered", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookUnanswered: &yes}, 4, 4},
+		{"unanswered", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookUnanswered: &yes}, 4, 4, 4},
 		// An organisation matches when any registration has the product and
 		// any has no answer: Org A, through two different registrations.
-		{"unanswered, on IAM", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookUnanswered: &yes, ProductCodes: []string{"IAM"}}, 4, 3},
-		{"a task on its own", domain.OrganizationSearchFilters{PlaybookTask: outcome}, 5, 6},
+		{"unanswered, on IAM", domain.OrganizationSearchFilters{PlaybookTask: outcome, PlaybookUnanswered: &yes, ProductCodes: []string{"IAM"}}, 4, 3, 3},
+		{"a task on its own", domain.OrganizationSearchFilters{PlaybookTask: outcome}, 5, 6, 5},
 	} {
 		f := c.filters
 		f.RegisteredFrom, f.RegisteredTo = &from, &to
@@ -115,9 +116,9 @@ func TestPlaybookAnswerFilters(t *testing.T) {
 		for _, n := range days {
 			trendTotal += n
 		}
-		if orgTotal != c.organizations || regTotal != c.count || trendTotal != c.count {
+		if orgTotal != c.organizations || regTotal != c.listed || trendTotal != c.count {
 			t.Errorf("%s: organisations %d, registrations %d, trend %d; want %d, %d, %d",
-				c.name, orgTotal, regTotal, trendTotal, c.organizations, c.count, c.count)
+				c.name, orgTotal, regTotal, trendTotal, c.organizations, c.listed, c.count)
 		}
 
 		// The aggregates count what the searches list.

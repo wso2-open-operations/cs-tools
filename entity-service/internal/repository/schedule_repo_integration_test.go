@@ -627,6 +627,121 @@ func TestScheduleIntegration_CatalogueListsEachTeamsMembers(t *testing.T) {
 	t.Fatalf("catalogue has no team %s", schedTeamKey)
 }
 
+// The catalogue says whether each member and head is still active, so a
+// reader that writes to the team's leads (the rota reminders) can leave out
+// somebody who has left. Nobody is dropped: the roster still shows them. A
+// user with no recorded state counts as active, as elsewhere.
+func TestScheduleIntegration_CatalogueSaysWhoIsActive(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	// The fixture keeps users across tests, so put their state back.
+	ids := []string{schedLeadID, schedMemberID, schedOtherID}
+	was := make([]*bool, len(ids))
+	for i, id := range ids {
+		if err := pool.QueryRow(ctx, `SELECT is_active FROM "user" WHERE id = $1`, id).Scan(&was[i]); err != nil {
+			t.Fatalf("read is_active: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for i, id := range ids {
+			mustExec(t, pool, `UPDATE "user" SET is_active = $2 WHERE id = $1`, id, was[i])
+		}
+	})
+	mustExec(t, pool, `UPDATE "user" SET is_active = FALSE WHERE id IN ($1, $2)`, schedLeadID, schedOtherID)
+	mustExec(t, pool, `UPDATE "user" SET is_active = NULL WHERE id = $1`, schedMemberID)
+	// Somebody from the other team heads this one, and has left.
+	mustExec(t, pool, `
+		INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+		VALUES (gen_random_uuid(), NOW(), NOW(), 'fixture', 'fixture', $1, $2, 'americas_team_lead')`,
+		schedTeamID, schedOtherID)
+
+	cat, err := repo.Catalogue(ctx)
+	if err != nil {
+		t.Fatalf("Catalogue: %v", err)
+	}
+	for _, team := range cat.Teams {
+		if team.Key != schedTeamKey {
+			continue
+		}
+		active := map[string]bool{}
+		for _, m := range team.Members {
+			active[m.UserID] = m.IsActive
+		}
+		if got, ok := active[schedLeadID]; !ok || got {
+			t.Errorf("inactive lead: listed %v, isActive %v; want listed and false", ok, got)
+		}
+		if got, ok := active[schedMemberID]; !ok || !got {
+			t.Errorf("member with no recorded state: listed %v, isActive %v; want listed and true", ok, got)
+		}
+		if len(team.Heads) != 1 || team.Heads[0].UserID != schedOtherID || team.Heads[0].IsActive {
+			t.Errorf("heads = %+v, want the inactive head with isActive false", team.Heads)
+		}
+		return
+	}
+	t.Fatalf("catalogue has no team %s", schedTeamKey)
+}
+
+// A lead who also holds a management role on another team is left out of
+// their own team's members, as management is, and is no head of it either.
+// leads still names them on both teams: the rota-not-complete warning copies
+// a team's leads from it.
+func TestScheduleIntegration_CatalogueListsEveryLeadOfATeam(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	// The team's lead also leads the Americas team as a whole.
+	mustExec(t, pool, `
+		INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+		VALUES (gen_random_uuid(), NOW(), NOW(), 'fixture', 'fixture', $1, $2, 'americas_team_lead')`,
+		schedOtherTeamID, schedLeadID)
+
+	cat, err := repo.Catalogue(ctx)
+	if err != nil {
+		t.Fatalf("Catalogue: %v", err)
+	}
+	role := func(team domain.ScheduleTeam, userID string) string {
+		for _, l := range team.Leads {
+			if l.UserID == userID {
+				return l.Role
+			}
+		}
+		return ""
+	}
+	seen := 0
+	for _, team := range cat.Teams {
+		if team.Leads == nil {
+			t.Errorf("team %s: leads absent, want a list (empty when it has none)", team.Key)
+		}
+		for _, l := range team.Leads {
+			if (l.Role != "lead" && l.Role != "americas_team_lead") || !l.IsLead {
+				t.Errorf("team %s lead %s: role %q isLead %v", team.Key, l.UserID, l.Role, l.IsLead)
+			}
+		}
+		switch team.Key {
+		case schedTeamKey:
+			seen++
+			for _, m := range team.Members {
+				if m.UserID == schedLeadID {
+					t.Error("somebody holding a management role is served as a team member")
+				}
+			}
+			if got := role(team, schedLeadID); got != "lead" {
+				t.Errorf("%s leads = %+v, want its lead with role lead", schedTeamKey, team.Leads)
+			}
+			if role(team, schedMemberID) != "" {
+				t.Errorf("%s leads = %+v, want no engineer", schedTeamKey, team.Leads)
+			}
+		case schedOtherTeam:
+			seen++
+			if got := role(team, schedLeadID); got != "americas_team_lead" {
+				t.Errorf("%s leads = %+v, want its head with role americas_team_lead", schedOtherTeam, team.Leads)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("catalogue has %d of the two fixture teams", seen)
+	}
+}
+
 // Management is above the rota: a leadership team is no team of the
 // schedule's, and somebody holding a management role is left out of a team's
 // view of its rota -- but still sees their own, read by id.
@@ -774,6 +889,45 @@ func TestScheduleIntegration_ApplyRangeSkipsDaysTheWindowIsNotWorkedOn(t *testin
 		`SELECT count(*) FROM team_schedule_assignment WHERE user_id = $1::uuid AND rota_date BETWEEN $2::date AND $3::date`,
 		schedMemberID, schedMonday, "2026-09-27"); n != 5 {
 		t.Fatalf("%d assignment rows in the range, want 5", n)
+	}
+}
+
+// The roster's Clear over a span (EmptyOtherDays) with no special rotation:
+// the weekdays go back to the weekday window and the plain weekend is still
+// skipped, so its turns stay, as before the special rotation. Only a special
+// rotation day is emptied.
+func TestScheduleIntegration_ApplyRangeEmptyOtherDaysLeavesAPlainWeekend(t *testing.T) {
+	repo, pool := newScheduleIntegrationRepo(t)
+	ctx := context.Background()
+	weekday := shiftWithScope(t, pool, "CRE", "WEEKDAY")
+	weekend := shiftWithScope(t, pool, "CRE", "WEEKEND")
+	if _, err := repo.ApplyRange(ctx, domain.ApplyScheduleRangeRequest{
+		UserID: schedMemberID, TeamKey: schedTeamKey, ShiftCode: weekend, From: "2026-09-26", To: "2026-09-27",
+	}, schedLeadEmail); err != nil {
+		t.Fatalf("weekend turns: %v", err)
+	}
+
+	res, err := repo.ApplyRange(ctx, domain.ApplyScheduleRangeRequest{
+		UserID: schedMemberID, TeamKey: schedTeamKey, ShiftCode: weekday,
+		From: schedMonday, To: "2026-09-27", EmptyOtherDays: true,
+	}, schedLeadEmail)
+	if err != nil {
+		t.Fatalf("ApplyRange: %v", err)
+	}
+	if res.Skipped != 2 || res.Applied != 5 {
+		t.Fatalf("applied %d, skipped %d; want 5 weekdays set and the 2 weekend days skipped", res.Applied, res.Skipped)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM team_schedule_assignment a JOIN team_schedule_shift s ON s.id = a.shift_id
+		  WHERE a.user_id = $1::uuid AND a.rota_date BETWEEN '2026-09-26' AND '2026-09-27' AND s.code = $2`,
+		schedMemberID, weekend); n != 2 {
+		t.Fatalf("%d weekend turns left, want both kept", n)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM team_schedule_assignment a JOIN team_schedule_shift s ON s.id = a.shift_id
+		  WHERE a.user_id = $1::uuid AND a.rota_date BETWEEN $2::date AND '2026-09-25' AND s.code = $3`,
+		schedMemberID, schedMonday, weekday); n != 5 {
+		t.Fatalf("%d weekday rows on the window, want 5", n)
 	}
 }
 

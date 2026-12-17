@@ -65,8 +65,9 @@ export function resolveRelativeDateFilters(
  * (work date), a project search's `<date>From` / `<date>To` bounds (the
  * project's end date and its onboarding start, go-live plan, go-live,
  * onboarding expiry and production readiness completion dates) and a PLG
- * search's `registeredFrom` / `registeredTo` (the registration date), all
- * whole days and inclusive. They resolve to a plain `YYYY-MM-DD`, not an
+ * search's `registeredFrom` / `registeredTo` (the registration date) and a
+ * project search's licence download and usage day bounds, all whole days and
+ * inclusive. They resolve to a plain `YYYY-MM-DD`, not an
  * instant: the time card and project searches compare dates, and the PLG
  * request body turns a plain date into that whole UTC day
  * (`plgSearchFilters`). The PLG bounds therefore resolve against the UTC
@@ -89,16 +90,29 @@ const FLAT_DATE_FILTER_KEYS = [
   "productionReadinessCompletionDateTo",
   "registeredFrom",
   "registeredTo",
+  "licenseDownloadedFrom",
+  "licenseDownloadedTo",
+  "usagePublishedFrom",
+  "usagePublishedTo",
 ] as const;
 
 /**
  * The flat date keys read as UTC days: a PLG search's registration date
- * bounds, which the same widget's trend line (`windowDate`) also resolves in
+ * bounds and a project search's licence download and usage day bounds (both
+ * kept by UTC day), which the same widget's trend line (`windowDate`) also resolves in
  * UTC. Resolved against the local date, "today" is already tomorrow's UTC day
  * for a viewer east of UTC between local midnight and UTC midnight, and the
  * count would leave out the registrations the trend counts.
  */
-const UTC_DATE_FILTER_KEYS: ReadonlySet<string> = new Set(["registeredFrom", "registeredTo"]);
+const UTC_DATE_FILTER_KEYS: ReadonlySet<string> = new Set([
+  "registeredFrom",
+  "registeredTo",
+  // A project's licence download time and its usage rows are kept by UTC day.
+  "licenseDownloadedFrom",
+  "licenseDownloadedTo",
+  "usagePublishedFrom",
+  "usagePublishedTo",
+]);
 
 /**
  * Resolves relative date placeholders in the flat date filters

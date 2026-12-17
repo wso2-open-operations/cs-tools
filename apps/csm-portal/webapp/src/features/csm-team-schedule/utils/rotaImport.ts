@@ -31,7 +31,7 @@ export const ROTA_IMPORT_TEMPLATE = {
     { email: "user1@example.com", teamKey: "apollo", shiftCode: "SRE_TZ1_L1", from: "2026-11-02", to: "2026-11-06" },
     { email: "user2@example.com", teamKey: "apollo", shiftCode: "SRE_TZ1", tier: "L2", from: "2026-11-02", to: "2026-11-06" },
     { email: "user3@example.com", teamKey: "artemis", shiftCode: "SRE_TZ3", tier: "L1", from: "2026-11-02", to: "2026-11-08" },
-    { email: "user4@example.com", teamKey: "apollo", shiftCode: "SRE_WE_TZ1", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
+    { email: "user4@example.com", teamKey: "apollo", shiftCode: "SRE_WE_DAY", tier: "L1", from: "2026-11-07", to: "2026-11-08" },
   ],
   absences: [
     { email: "user2@example.com", teamKey: "apollo", kindCode: "ANNUAL_LEAVE", from: "2026-11-16", to: "2026-11-20" },
@@ -169,14 +169,17 @@ export function parseRotaImportFile(text: string, rotaCode: string): ParsedRotaI
   return { file: data as RotaImportFile };
 }
 
-/** Whether a reader may be offered "Import rota" for a rota: an SRE rota with one of its teams in the teams they may edit; the server checks every entry again. */
+/** The families whose rotas can be imported (the server refuses any other): SRE's SaaS and IaaS, and each SME product's Day and Night. */
+export const ROTA_IMPORT_FAMILIES: readonly string[] = ["SRE", "SME"];
+
+/** Whether a reader may be offered "Import rota" for a rota: an SRE or SME rota with one of its teams in the teams they may edit; the server checks every entry again. */
 export function rotaImportOffered(
   rotaCode: string | undefined,
   rotas: readonly { code: string; family: string }[],
   teams: readonly { key: string; rotaCode?: string | null }[],
   editableTeams: readonly string[],
 ): boolean {
-  if (!rotaCode || !rotas.some((r) => r.code === rotaCode && r.family === "SRE")) return false;
+  if (!rotaCode || !rotas.some((r) => r.code === rotaCode && ROTA_IMPORT_FAMILIES.includes(r.family))) return false;
   const editable = new Set(editableTeams.map((k) => k.toLowerCase()));
   return teams.some((t) => t.rotaCode === rotaCode && editable.has(t.key.toLowerCase()));
 }
