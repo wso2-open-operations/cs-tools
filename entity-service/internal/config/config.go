@@ -710,16 +710,25 @@ type Config struct {
 	SalesEntityClientSecret string
 	SalesEntityScopes       string
 
+	// OAuth2* is the shared client-credentials client (OAUTH2_TOKEN_URL,
+	// OAUTH2_CLIENT_ID, OAUTH2_CLIENT_SECRET, OAUTH2_SCOPES). Load copies it
+	// into the credentials of every downstream service that is switched on by
+	// its own base URL and has no credentials of its own (see
+	// applyOAuth2Defaults); it never switches a service on. Scopes
+	// (space-separated) are optional. These are the only fields used to mint a
+	// token for the engineering entity service.
+	OAuth2TokenURL     string
+	OAuth2ClientID     string
+	OAuth2ClientSecret string
+	OAuth2Scopes       string
+
 	// EngineeringEntity* is the connection to the engineering entity service.
 	// When EngineeringEntityBaseURL is set, specialist handoffs file their
-	// GitHub issue through it and use no GitHub token. The base URL, token URL,
-	// client id and secret are all-or-nothing; Scopes (space-separated) is
-	// optional and never required.
-	EngineeringEntityBaseURL      string
-	EngineeringEntityTokenURL     string
-	EngineeringEntityClientID     string
-	EngineeringEntityClientSecret string
-	EngineeringEntityScopes       string
+	// GitHub issue through it and use no GitHub token. It authenticates with
+	// the shared OAuth2* client. Scopes (space-separated) is optional and
+	// falls back to OAuth2Scopes.
+	EngineeringEntityBaseURL string
+	EngineeringEntityScopes  string
 
 	// AttachmentMaxBytes caps one uploaded file (ATTACHMENT_MAX_MB, default 10, at most 100).
 	// The declared size is checked when an upload starts and the real size when
@@ -947,9 +956,10 @@ func Load() *Config {
 		SalesEntityClientSecret:                       os.Getenv("SALES_ENTITY_CLIENT_SECRET"),
 		SalesEntityScopes:                             os.Getenv("SALES_ENTITY_SCOPES"),
 		EngineeringEntityBaseURL:                      strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_BASE_URL")),
-		EngineeringEntityTokenURL:                     strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_TOKEN_URL")),
-		EngineeringEntityClientID:                     strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_CLIENT_ID")),
-		EngineeringEntityClientSecret:                 os.Getenv("ENGINEERING_ENTITY_CLIENT_SECRET"),
+		OAuth2TokenURL:                                strings.TrimSpace(os.Getenv("OAUTH2_TOKEN_URL")),
+		OAuth2ClientID:                                strings.TrimSpace(os.Getenv("OAUTH2_CLIENT_ID")),
+		OAuth2ClientSecret:                            os.Getenv("OAUTH2_CLIENT_SECRET"),
+		OAuth2Scopes:                                  strings.TrimSpace(os.Getenv("OAUTH2_SCOPES")),
 		EngineeringEntityScopes:                       os.Getenv("ENGINEERING_ENTITY_SCOPES"),
 		SCIMBaseURL:                                   os.Getenv("SCIM_BASE_URL"),
 		SCIMTokenURL:                                  os.Getenv("SCIM_TOKEN_URL"),
@@ -977,6 +987,7 @@ func Load() *Config {
 		UpstreamClientTimeout:                         duration("UPSTREAM_CLIENT_TIMEOUT", DefaultUpstreamClientTimeout),
 		loadErr:                                       loadErr,
 	}
+	cfg.applyOAuth2Defaults()
 	cfg.M2MClientIDs = ParseInternalClientIDs(cfg.M2MClientIDsRaw)
 	if cfg.CustomerPortalBackendClientID != "" && cfg.M2MClientIDs[cfg.CustomerPortalBackendClientID] {
 		slog.Warn("CUSTOMER_PORTAL_BACKEND_CLIENT_ID is also listed in M2M_CLIENT_IDS; CustomerPortalBackendClientID is still checked first and always resolved from the forwarded user token, so this has no effect on access, but the M2M_CLIENT_IDS entry is almost certainly a copy-paste mistake",
@@ -1151,7 +1162,7 @@ func (c *Config) HasDatabase() bool {
 // error if SERVER_PORT/HEALTH_PORT are unusable or resolve to the same
 // port, if the DB variables are missing,
 // if EVENT_HUB_BROKER/EVENT_HUB_CONNECTION_STRING/EVENT_HUB_TOPIC are only
-// partially set, if the SALES_ENTITY_* vars are only partially set, or if
+// partially set, if a downstream service's OAuth2 credentials are incomplete, or if
 // SERVER_READ_TIMEOUT/SERVER_WRITE_TIMEOUT/REQUEST_TIMEOUT/
 // UPSTREAM_CLIENT_TIMEOUT are unparsable or not positive.
 func (c *Config) Validate() error {
@@ -1253,39 +1264,27 @@ func (c *Config) Validate() error {
 	if len(c.AuthUserTokenAudiences) == 0 {
 		return fmt.Errorf("AUTH_USER_TOKEN_AUDIENCES is required")
 	}
-	salesEntitySet := c.SalesEntityBaseURL != "" || c.SalesEntityTokenURL != "" || c.SalesEntityClientID != "" || c.SalesEntityClientSecret != "" || c.SalesEntityScopes != ""
-	if salesEntitySet && !c.SalesEntityConfigured() {
-		return fmt.Errorf("SALES_ENTITY_BASE_URL, SALES_ENTITY_TOKEN_URL, SALES_ENTITY_CLIENT_ID, and SALES_ENTITY_CLIENT_SECRET must be set together or not at all")
+	if err := validateOAuth2Client("SALES_ENTITY", c.SalesEntityBaseURL, c.SalesEntityTokenURL, c.SalesEntityClientID, c.SalesEntityClientSecret, c.SalesEntityScopes != ""); err != nil {
+		return err
 	}
-	// The engineering entity service is switched on by its base URL alone; the
-	// scopes are optional and never part of the required group.
+	// The engineering entity service is switched on by its base URL alone and
+	// always uses the shared OAuth2* client; the scopes are optional.
 	if c.EngineeringEntityBaseURL != "" {
-		for _, m := range []struct{ name, val string }{
-			{"ENGINEERING_ENTITY_TOKEN_URL", c.EngineeringEntityTokenURL},
-			{"ENGINEERING_ENTITY_CLIENT_ID", c.EngineeringEntityClientID},
-			{"ENGINEERING_ENTITY_CLIENT_SECRET", c.EngineeringEntityClientSecret},
-		} {
-			if m.val == "" {
-				return fmt.Errorf("%s is required when ENGINEERING_ENTITY_BASE_URL is set", m.name)
-			}
+		if c.OAuth2TokenURL == "" || c.OAuth2ClientID == "" || c.OAuth2ClientSecret == "" {
+			return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL is set, so OAUTH2_TOKEN_URL, OAUTH2_CLIENT_ID and OAUTH2_CLIENT_SECRET are all required")
 		}
 		if u, err := url.Parse(c.EngineeringEntityBaseURL); err != nil || u.Scheme != "https" || u.Host == "" {
 			return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL must be an https URL")
 		}
-	} else if c.EngineeringEntityTokenURL != "" || c.EngineeringEntityClientID != "" || c.EngineeringEntityClientSecret != "" {
-		return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL is required when any other ENGINEERING_ENTITY_* variable is set")
 	}
-	scimSet := c.SCIMBaseURL != "" || c.SCIMTokenURL != "" || c.SCIMClientID != "" || c.SCIMClientSecret != "" || c.SCIMScopes != ""
-	if scimSet && !c.SCIMConfigured() {
-		return fmt.Errorf("SCIM_BASE_URL, SCIM_TOKEN_URL, SCIM_CLIENT_ID, and SCIM_CLIENT_SECRET must be set together or not at all")
+	if err := validateOAuth2Client("SCIM", c.SCIMBaseURL, c.SCIMTokenURL, c.SCIMClientID, c.SCIMClientSecret, c.SCIMScopes != ""); err != nil {
+		return err
 	}
-	holidayCalendarSet := c.HolidayCalendarBaseURL != "" || c.HolidayCalendarTokenURL != "" || c.HolidayCalendarClientID != "" || c.HolidayCalendarClientSecret != ""
-	if holidayCalendarSet && !c.HolidayCalendarConfigured() {
-		return fmt.Errorf("HOLIDAY_CALENDAR_BASE_URL, HOLIDAY_CALENDAR_TOKEN_URL, HOLIDAY_CALENDAR_CLIENT_ID, and HOLIDAY_CALENDAR_CLIENT_SECRET must be set together or not at all")
+	if err := validateOAuth2Client("HOLIDAY_CALENDAR", c.HolidayCalendarBaseURL, c.HolidayCalendarTokenURL, c.HolidayCalendarClientID, c.HolidayCalendarClientSecret, false); err != nil {
+		return err
 	}
-	hrEntitySet := c.HREntityBaseURL != "" || c.HREntityTokenURL != "" || c.HREntityClientID != "" || c.HREntityClientSecret != ""
-	if hrEntitySet && !c.HREntityConfigured() {
-		return fmt.Errorf("HR_ENTITY_BASE_URL, HR_ENTITY_TOKEN_URL, HR_ENTITY_CLIENT_ID, and HR_ENTITY_CLIENT_SECRET must be set together or not at all")
+	if err := validateOAuth2Client("HR_ENTITY", c.HREntityBaseURL, c.HREntityTokenURL, c.HREntityClientID, c.HREntityClientSecret, false); err != nil {
+		return err
 	}
 	if (c.CSMPortalBackendClientID == "") != (c.CSMPortalUserDomain == "") {
 		return fmt.Errorf("CSM_PORTAL_BACKEND_CLIENT_ID and CSM_PORTAL_USER_DOMAIN must be set together or not at all")
@@ -1421,6 +1420,72 @@ func (c *Config) HasSalesforceDeferredWrites() bool {
 // may be registered: the flag is on.
 func (c *Config) HasCustomerEngagementIngest() bool {
 	return c.CSMMigrationCustomerEngagementIngestEnabled
+}
+
+// applyOAuth2Defaults resolves the effective credentials of each downstream
+// service that mints a client-credentials token. A service is switched on by
+// its own base URL only. When it is on and none of its own token URL, client
+// id and client secret is set, the shared OAuth2* triple is used, but only if
+// that triple is complete; a partial own triple is left as is for Validate to
+// refuse (own and shared values are never mixed). Scopes fall back to
+// OAuth2Scopes whenever the service has none of its own. A service with no base
+// URL is never touched, so a shared client alone enables nothing.
+func (c *Config) applyOAuth2Defaults() {
+	sharedComplete := c.OAuth2TokenURL != "" && c.OAuth2ClientID != "" && c.OAuth2ClientSecret != ""
+	for _, svc := range []struct {
+		baseURL, tokenURL, clientID, secret, scopes *string
+	}{
+		{&c.SalesEntityBaseURL, &c.SalesEntityTokenURL, &c.SalesEntityClientID, &c.SalesEntityClientSecret, &c.SalesEntityScopes},
+		{&c.SCIMBaseURL, &c.SCIMTokenURL, &c.SCIMClientID, &c.SCIMClientSecret, &c.SCIMScopes},
+		// Holiday calendar and HR entity clients take no scopes.
+		{&c.HolidayCalendarBaseURL, &c.HolidayCalendarTokenURL, &c.HolidayCalendarClientID, &c.HolidayCalendarClientSecret, nil},
+		{&c.HREntityBaseURL, &c.HREntityTokenURL, &c.HREntityClientID, &c.HREntityClientSecret, nil},
+	} {
+		if *svc.baseURL == "" {
+			continue
+		}
+		if sharedComplete && *svc.tokenURL == "" && *svc.clientID == "" && *svc.secret == "" {
+			*svc.tokenURL, *svc.clientID, *svc.secret = c.OAuth2TokenURL, c.OAuth2ClientID, c.OAuth2ClientSecret
+		}
+		if svc.scopes != nil && strings.TrimSpace(*svc.scopes) == "" {
+			*svc.scopes = c.OAuth2Scopes
+		}
+	}
+	if c.EngineeringEntityBaseURL != "" && strings.TrimSpace(c.EngineeringEntityScopes) == "" {
+		c.EngineeringEntityScopes = c.OAuth2Scopes
+	}
+}
+
+// validateOAuth2Client checks one downstream service's effective credentials,
+// already resolved by applyOAuth2Defaults. prefix is the variable prefix
+// (SCIM, HR_ENTITY, ...). Without a base URL no credential variable of the
+// service may be set. With one, the token URL, client id and client secret
+// must all be present; the error names the missing variable, or both ways to
+// supply them when none is set, and never echoes a value.
+func validateOAuth2Client(prefix, baseURL, tokenURL, clientID, secret string, hasScopes bool) error {
+	if baseURL == "" {
+		if tokenURL != "" || clientID != "" || secret != "" || hasScopes {
+			return fmt.Errorf("%s_BASE_URL is required when any other %s_* variable is set", prefix, prefix)
+		}
+		return nil
+	}
+	var missing []string
+	for _, m := range []struct{ suffix, val string }{
+		{"TOKEN_URL", tokenURL}, {"CLIENT_ID", clientID}, {"CLIENT_SECRET", secret},
+	} {
+		if m.val == "" {
+			missing = append(missing, prefix+"_"+m.suffix)
+		}
+	}
+	switch len(missing) {
+	case 0:
+		return nil
+	case 3:
+		return fmt.Errorf("%s_BASE_URL is set but no OAuth2 client is configured: set %s_TOKEN_URL, %s_CLIENT_ID and %s_CLIENT_SECRET, or OAUTH2_TOKEN_URL, OAUTH2_CLIENT_ID and OAUTH2_CLIENT_SECRET",
+			prefix, prefix, prefix, prefix)
+	default:
+		return fmt.Errorf("%s is required when another %s_ credential variable is set (the OAUTH2_* client is not mixed in)", strings.Join(missing, ", "), prefix)
+	}
 }
 
 // SalesEntityConfigured reports whether every REST sales/sales-entity-service env var is set.

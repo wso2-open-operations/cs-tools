@@ -144,6 +144,7 @@ func TestConfig_Validate_SalesEntityAllOrNothing(t *testing.T) {
 
 func TestConfig_Validate_EngineeringEntity(t *testing.T) {
 	const base = "https://engineering.example.com/v1"
+	const secret = "secret-example-value"
 	tests := []struct {
 		name                                string
 		baseURL, tokenURL, clientID, secret string
@@ -153,22 +154,21 @@ func TestConfig_Validate_EngineeringEntity(t *testing.T) {
 	}{
 		{name: "unset is off"},
 		{name: "scopes alone never fail and stay off", scopes: "issues:write"},
-		{name: "all four", baseURL: base, tokenURL: "https://idp.example.com/token", clientID: "client-id-example", secret: "s", wantOn: true},
-		{name: "scopes are optional", baseURL: base, tokenURL: "https://idp.example.com/token", clientID: "client-id-example", secret: "s", scopes: "a b", wantOn: true},
-		{name: "missing token url", baseURL: base, clientID: "c", secret: "secret-example-value", wantErr: "ENGINEERING_ENTITY_TOKEN_URL"},
-		{name: "missing client id", baseURL: base, tokenURL: "t", secret: "secret-example-value", wantErr: "ENGINEERING_ENTITY_CLIENT_ID"},
-		{name: "missing secret", baseURL: base, tokenURL: "t", clientID: "c", wantErr: "ENGINEERING_ENTITY_CLIENT_SECRET"},
-		{name: "http refused", baseURL: "http://engineering.example.com", tokenURL: "t", clientID: "c", secret: "secret-example-value", wantErr: "https"},
-		{name: "not a url", baseURL: "engineering.example.com", tokenURL: "t", clientID: "c", secret: "secret-example-value", wantErr: "https"},
-		{name: "credentials without base url", clientID: "c", wantErr: "ENGINEERING_ENTITY_BASE_URL"},
+		{name: "shared client alone stays off", tokenURL: "https://idp.example.com/token", clientID: "client-id-example", secret: secret},
+		{name: "base url with shared client", baseURL: base, tokenURL: "https://idp.example.com/token", clientID: "client-id-example", secret: secret, wantOn: true},
+		{name: "scopes are optional", baseURL: base, tokenURL: "https://idp.example.com/token", clientID: "client-id-example", secret: secret, scopes: "a b", wantOn: true},
+		{name: "base url without shared client", baseURL: base, wantErr: "OAUTH2_TOKEN_URL, OAUTH2_CLIENT_ID and OAUTH2_CLIENT_SECRET"},
+		{name: "shared client missing secret", baseURL: base, tokenURL: "t", clientID: "c", wantErr: "OAUTH2_CLIENT_SECRET"},
+		{name: "http refused", baseURL: "http://engineering.example.com", tokenURL: "t", clientID: "c", secret: secret, wantErr: "https"},
+		{name: "not a url", baseURL: "engineering.example.com", tokenURL: "t", clientID: "c", secret: secret, wantErr: "https"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := baseValidConfig()
 			c.EngineeringEntityBaseURL = tt.baseURL
-			c.EngineeringEntityTokenURL = tt.tokenURL
-			c.EngineeringEntityClientID = tt.clientID
-			c.EngineeringEntityClientSecret = tt.secret
+			c.OAuth2TokenURL = tt.tokenURL
+			c.OAuth2ClientID = tt.clientID
+			c.OAuth2ClientSecret = tt.secret
 			c.EngineeringEntityScopes = tt.scopes
 			err := c.Validate()
 			if tt.wantErr == "" && err != nil {
@@ -186,6 +186,209 @@ func TestConfig_Validate_EngineeringEntity(t *testing.T) {
 				t.Errorf("HasEngineeringEntity() = %v, want %v", c.HasEngineeringEntity(), tt.wantOn)
 			}
 		})
+	}
+}
+
+// oauth2Env clears every variable the shared-client resolution reads, then
+// sets the given ones, so a test starts from a known environment.
+func oauth2Env(t *testing.T, vars map[string]string) {
+	t.Helper()
+	for _, p := range []string{"SALES_ENTITY", "SCIM", "HOLIDAY_CALENDAR", "HR_ENTITY"} {
+		for _, suffix := range []string{"BASE_URL", "TOKEN_URL", "CLIENT_ID", "CLIENT_SECRET", "SCOPES"} {
+			t.Setenv(p+"_"+suffix, "")
+		}
+	}
+	for _, k := range []string{"ENGINEERING_ENTITY_BASE_URL", "ENGINEERING_ENTITY_SCOPES", "OAUTH2_TOKEN_URL", "OAUTH2_CLIENT_ID", "OAUTH2_CLIENT_SECRET", "OAUTH2_SCOPES"} {
+		t.Setenv(k, "")
+	}
+	for k, v := range vars {
+		t.Setenv(k, v)
+	}
+}
+
+// loadResolved loads the environment and validates it against a config that
+// otherwise passes, so only the OAuth2 resolution under test can fail.
+func loadResolved(t *testing.T) (*Config, error) {
+	t.Helper()
+	cfg := Load()
+	valid := baseValidConfig()
+	valid.SalesEntityBaseURL, valid.SalesEntityTokenURL, valid.SalesEntityClientID, valid.SalesEntityClientSecret, valid.SalesEntityScopes =
+		cfg.SalesEntityBaseURL, cfg.SalesEntityTokenURL, cfg.SalesEntityClientID, cfg.SalesEntityClientSecret, cfg.SalesEntityScopes
+	valid.SCIMBaseURL, valid.SCIMTokenURL, valid.SCIMClientID, valid.SCIMClientSecret, valid.SCIMScopes =
+		cfg.SCIMBaseURL, cfg.SCIMTokenURL, cfg.SCIMClientID, cfg.SCIMClientSecret, cfg.SCIMScopes
+	valid.HolidayCalendarBaseURL, valid.HolidayCalendarTokenURL, valid.HolidayCalendarClientID, valid.HolidayCalendarClientSecret =
+		cfg.HolidayCalendarBaseURL, cfg.HolidayCalendarTokenURL, cfg.HolidayCalendarClientID, cfg.HolidayCalendarClientSecret
+	valid.HREntityBaseURL, valid.HREntityTokenURL, valid.HREntityClientID, valid.HREntityClientSecret =
+		cfg.HREntityBaseURL, cfg.HREntityTokenURL, cfg.HREntityClientID, cfg.HREntityClientSecret
+	valid.EngineeringEntityBaseURL, valid.EngineeringEntityScopes = cfg.EngineeringEntityBaseURL, cfg.EngineeringEntityScopes
+	valid.OAuth2TokenURL, valid.OAuth2ClientID, valid.OAuth2ClientSecret, valid.OAuth2Scopes =
+		cfg.OAuth2TokenURL, cfg.OAuth2ClientID, cfg.OAuth2ClientSecret, cfg.OAuth2Scopes
+	return &valid, valid.Validate()
+}
+
+const (
+	testSharedSecret = "shared-secret-example"
+	testOwnSecret    = "own-secret-example"
+)
+
+func sharedClientEnv() map[string]string {
+	return map[string]string{
+		"OAUTH2_TOKEN_URL":     "https://idp.example.com/oauth2/token",
+		"OAUTH2_CLIENT_ID":     "shared-client-id-example",
+		"OAUTH2_CLIENT_SECRET": testSharedSecret,
+	}
+}
+
+func withEnv(base map[string]string, extra map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+func TestLoad_SharedOAuth2Client_FillsWhenIndividualAbsent(t *testing.T) {
+	oauth2Env(t, withEnv(sharedClientEnv(), map[string]string{
+		"SALES_ENTITY_BASE_URL":       "https://sales.example.com",
+		"SCIM_BASE_URL":               "https://scim.example.com",
+		"HOLIDAY_CALENDAR_BASE_URL":   "https://calendar.example.com",
+		"HR_ENTITY_BASE_URL":          "https://hr.example.com",
+		"ENGINEERING_ENTITY_BASE_URL": "https://engineering.example.com",
+	}))
+	c, err := loadResolved(t)
+	if err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+	if !c.SalesEntityConfigured() || !c.SCIMConfigured() || !c.HolidayCalendarConfigured() || !c.HREntityConfigured() || !c.HasEngineeringEntity() {
+		t.Fatal("every service with a base URL and the shared client should be configured")
+	}
+	if c.SalesEntityClientID != "shared-client-id-example" || c.SCIMClientSecret != testSharedSecret ||
+		c.HolidayCalendarTokenURL != "https://idp.example.com/oauth2/token" || c.HREntityClientID != "shared-client-id-example" {
+		t.Error("effective credentials should be the shared triple")
+	}
+}
+
+func TestLoad_SharedOAuth2Client_IndividualWins(t *testing.T) {
+	oauth2Env(t, withEnv(sharedClientEnv(), map[string]string{
+		"SALES_ENTITY_BASE_URL":      "https://sales.example.com",
+		"SALES_ENTITY_TOKEN_URL":     "https://own.example.com/oauth2/token",
+		"SALES_ENTITY_CLIENT_ID":     "own-client-id-example",
+		"SALES_ENTITY_CLIENT_SECRET": testOwnSecret,
+		"SCIM_BASE_URL":              "https://scim.example.com",
+	}))
+	c, err := loadResolved(t)
+	if err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+	if c.SalesEntityClientID != "own-client-id-example" || c.SalesEntityClientSecret != testOwnSecret || c.SalesEntityTokenURL != "https://own.example.com/oauth2/token" {
+		t.Error("a service's own triple must win over the shared client")
+	}
+	if c.SCIMClientID != "shared-client-id-example" {
+		t.Error("a service without its own triple should still take the shared one")
+	}
+}
+
+func TestLoad_SharedOAuth2Client_PartialIndividualFailsWithoutMixing(t *testing.T) {
+	oauth2Env(t, withEnv(sharedClientEnv(), map[string]string{
+		"SALES_ENTITY_BASE_URL":  "https://sales.example.com",
+		"SALES_ENTITY_CLIENT_ID": "own-client-id-example",
+	}))
+	c, err := loadResolved(t)
+	if err == nil {
+		t.Fatal("Validate() = nil, want an error for a partial own triple")
+	}
+	for _, want := range []string{"SALES_ENTITY_TOKEN_URL", "SALES_ENTITY_CLIENT_SECRET"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should name %s", err, want)
+		}
+	}
+	if c.SalesEntityClientSecret != "" || c.SalesEntityTokenURL != "" {
+		t.Error("the shared secret or token URL was mixed into a partial own triple")
+	}
+	if strings.Contains(err.Error(), testSharedSecret) {
+		t.Error("error echoes the secret")
+	}
+}
+
+func TestLoad_SharedOAuth2Client_NeverEnablesAService(t *testing.T) {
+	oauth2Env(t, withEnv(sharedClientEnv(), map[string]string{"OAUTH2_SCOPES": "scope-a"}))
+	c, err := loadResolved(t)
+	if err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+	if c.SalesEntityConfigured() || c.SCIMConfigured() || c.HolidayCalendarConfigured() || c.HREntityConfigured() || c.HasEngineeringEntity() {
+		t.Error("a shared client alone must not switch any service on")
+	}
+	if c.SalesEntityClientID != "" || c.SalesEntityScopes != "" || c.EngineeringEntityScopes != "" {
+		t.Error("a service that is off must not receive shared credentials or scopes")
+	}
+}
+
+func TestLoad_SharedOAuth2Client_BaseURLWithNoClientNamesBothOptions(t *testing.T) {
+	oauth2Env(t, map[string]string{
+		"SCIM_BASE_URL":    "https://scim.example.com",
+		"OAUTH2_CLIENT_ID": "shared-client-id-example", // incomplete shared client
+	})
+	_, err := loadResolved(t)
+	if err == nil {
+		t.Fatal("Validate() = nil, want an error")
+	}
+	for _, want := range []string{"SCIM_TOKEN_URL", "SCIM_CLIENT_ID", "SCIM_CLIENT_SECRET", "OAUTH2_TOKEN_URL", "OAUTH2_CLIENT_ID", "OAUTH2_CLIENT_SECRET"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should name %s", err, want)
+		}
+	}
+}
+
+func TestLoad_SharedOAuth2Client_IndividualWithoutBaseURLStillFails(t *testing.T) {
+	oauth2Env(t, withEnv(sharedClientEnv(), map[string]string{"HR_ENTITY_CLIENT_ID": "own-client-id-example"}))
+	if _, err := loadResolved(t); err == nil || !strings.Contains(err.Error(), "HR_ENTITY_BASE_URL") {
+		t.Fatalf("Validate() = %v, want an error naming HR_ENTITY_BASE_URL", err)
+	}
+}
+
+func TestLoad_SharedOAuth2Client_EngineeringNeedsSharedClient(t *testing.T) {
+	oauth2Env(t, map[string]string{"ENGINEERING_ENTITY_BASE_URL": "https://engineering.example.com"})
+	_, err := loadResolved(t)
+	if err == nil {
+		t.Fatal("Validate() = nil, want an error")
+	}
+	for _, want := range []string{"OAUTH2_TOKEN_URL", "OAUTH2_CLIENT_ID", "OAUTH2_CLIENT_SECRET"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should name %s", err, want)
+		}
+	}
+}
+
+func TestLoad_SharedOAuth2Client_Scopes(t *testing.T) {
+	oauth2Env(t, withEnv(sharedClientEnv(), map[string]string{
+		"OAUTH2_SCOPES":               " scope-a scope-b ",
+		"SALES_ENTITY_BASE_URL":       "https://sales.example.com",
+		"SALES_ENTITY_SCOPES":         "own-scope",
+		"SCIM_BASE_URL":               "https://scim.example.com",
+		"ENGINEERING_ENTITY_BASE_URL": "https://engineering.example.com",
+	}))
+	c, err := loadResolved(t)
+	if err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+	if c.SalesEntityScopes != "own-scope" {
+		t.Errorf("SalesEntityScopes = %q, want the service's own scopes to override", c.SalesEntityScopes)
+	}
+	if c.SCIMScopes != "scope-a scope-b" || c.EngineeringEntityScopes != "scope-a scope-b" {
+		t.Errorf("SCIMScopes = %q, EngineeringEntityScopes = %q, want the shared scopes as fallback", c.SCIMScopes, c.EngineeringEntityScopes)
+	}
+
+	oauth2Env(t, withEnv(sharedClientEnv(), map[string]string{"SCIM_BASE_URL": "https://scim.example.com"}))
+	c, err = loadResolved(t)
+	if err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+	if c.SCIMScopes != "" {
+		t.Errorf("SCIMScopes = %q, want none when neither is set", c.SCIMScopes)
 	}
 }
 

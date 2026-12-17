@@ -539,7 +539,7 @@ inbound webhook signature is checked by a separate component, so no webhook secr
 
 ### Sales-record integration (optional)
 
-The connection variables are all-or-nothing (`SALES_ENTITY_SCOPES` is optional). The
+`SALES_ENTITY_BASE_URL` switches the client on. Its own token URL, client id and client secret are all-or-nothing; when none is set it uses the shared `OAUTH2_TOKEN_URL`, `OAUTH2_CLIENT_ID` and `OAUTH2_CLIENT_SECRET` (`OAUTH2_SCOPES` is the scopes fallback; `SALES_ENTITY_SCOPES` is optional and overrides it). The
 `CSM_MIGRATION_*` flags control migration-period ingest paths.
 
 **Read this before relying on the flag defaults.** `internal/config/config.go` evaluates every

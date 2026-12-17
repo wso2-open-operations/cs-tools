@@ -1402,9 +1402,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// The engineering entity service files the issue and holds the GitHub
 		// tokens, so no handoff PAT is parsed, required or warned about.
 		engineeringClient := engineeringentity.New(cfg.EngineeringEntityBaseURL, engineeringentity.ClientCredentialsConfig{
-			TokenURL:     cfg.EngineeringEntityTokenURL,
-			ClientID:     cfg.EngineeringEntityClientID,
-			ClientSecret: cfg.EngineeringEntityClientSecret,
+			TokenURL:     cfg.OAuth2TokenURL,
+			ClientID:     cfg.OAuth2ClientID,
+			ClientSecret: cfg.OAuth2ClientSecret,
 			Scopes:       cfg.EngineeringEntityScopes,
 		})
 		for _, credential := range handoffConfig.Credentials() {

@@ -62,16 +62,17 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `EVENT_HUB_CONNECTION_STRING` | no* | — | Event Hub namespace Shared Access Policy connection string. *Required once `EVENT_HUB_BROKER` is set |
 | `EVENT_HUB_TOPIC` | no* | — | Event Hub (Kafka topic) name. *Required once `EVENT_HUB_BROKER` is set |
 | `EVENT_PUBLISHING_ENABLED` | no | `false` | Must be `"true"` for `EventPublisherService` to actually get constructed, even with `EVENT_HUB_BROKER` fully configured — a separate safe-by-default kill switch |
-| `SALES_ENTITY_BASE_URL` | no* | — | REST `sales/sales-entity-service` base URL (not GraphQL `sales/entity-graphql-service`). *Required once any `SALES_ENTITY_*` var is set |
-| `SALES_ENTITY_TOKEN_URL` | no* | — | OAuth2 token endpoint (client_credentials grant) |
-| `SALES_ENTITY_CLIENT_ID` | no* | — | Choreo connection client id |
-| `SALES_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection client secret |
-| `SALES_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes for REST `sales/sales-entity-service` |
-| `ENGINEERING_ENTITY_BASE_URL` | no* | — | Engineering entity service base URL (https; a path is allowed). When set, specialist handoff issues are filed through it and `SPECIALIST_HANDOFF_GITHUB_TOKENS`/`GITHUB_TOKEN` are ignored for handoffs. *Switches the feature on; the three vars below are then required |
-| `ENGINEERING_ENTITY_TOKEN_URL` | no* | — | OAuth2 token endpoint (client_credentials grant) for the engineering entity service |
-| `ENGINEERING_ENTITY_CLIENT_ID` | no* | — | Client id for that grant |
-| `ENGINEERING_ENTITY_CLIENT_SECRET` | no* | — | Client secret for that grant |
-| `ENGINEERING_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes; empty or unset sends no `scope` parameter and is never validated |
+| `OAUTH2_TOKEN_URL` | no | — | Shared OAuth2 token endpoint (client_credentials). Fallback rule, stated once: a downstream that mints tokens (`SALES_ENTITY`, `SCIM`, `HOLIDAY_CALENDAR`, `HR_ENTITY`, `ENGINEERING_ENTITY`) and is switched on by its own `*_BASE_URL` uses its own token URL / client id / client secret when ANY of the three is set (then all three are required, never mixed with `OAUTH2_*`), else the `OAUTH2_*` triple; scopes are its own `*_SCOPES` when non-empty, else `OAUTH2_SCOPES`. Resolved in `Load` (`applyOAuth2Defaults`). A set `OAUTH2_*` triple never switches a service on. Never applies to the id/validation vars (`CSM_PORTAL_BACKEND_CLIENT_ID`, `M2M_CLIENT_IDS`, `CASE_ALERTS_RUNTIME_CLIENT_IDS`) |
+| `OAUTH2_CLIENT_ID` | no | — | Shared OAuth2 client id (see `OAUTH2_TOKEN_URL`) |
+| `OAUTH2_CLIENT_SECRET` | no | — | Shared OAuth2 client secret (see `OAUTH2_TOKEN_URL`). Secret |
+| `OAUTH2_SCOPES` | no | — | Optional space-separated scopes, the fallback for a service's own `*_SCOPES` |
+| `SALES_ENTITY_BASE_URL` | no* | — | REST `sales/sales-entity-service` base URL (not GraphQL `sales/entity-graphql-service`). *Switches the client on; required once any `SALES_ENTITY_*` var is set. Credentials: the three vars below, or `OAUTH2_*` when none is set |
+| `SALES_ENTITY_TOKEN_URL` | no | — | OAuth2 token endpoint (client_credentials grant); own triple, all three or none |
+| `SALES_ENTITY_CLIENT_ID` | no | — | Choreo connection client id |
+| `SALES_ENTITY_CLIENT_SECRET` | no | — | Choreo connection client secret |
+| `SALES_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes for REST `sales/sales-entity-service`; overrides `OAUTH2_SCOPES` |
+| `ENGINEERING_ENTITY_BASE_URL` | no* | — | Engineering entity service base URL (https; a path is allowed). When set, specialist handoff issues are filed through it and `SPECIALIST_HANDOFF_GITHUB_TOKENS`/`GITHUB_TOKEN` are ignored for handoffs. *Switches the feature on; it then requires the shared `OAUTH2_TOKEN_URL`, `OAUTH2_CLIENT_ID` and `OAUTH2_CLIENT_SECRET` (it has no credential vars of its own) |
+| `ENGINEERING_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes; empty or unset falls back to `OAUTH2_SCOPES`, then no `scope` parameter; never validated |
 | `ATTACHMENT_MAX_MB` | no | 10 | Largest uploaded file, in megabytes (1 MB = 1 MiB; a decimal is allowed). Provisional. An unparseable, non-positive or above-100 value falls back to the default (hard ceiling 100 MB). The older `ATTACHMENT_MAX_BYTES` (bytes) still works when the MB one is unset |
 | `INLINE_IMAGES_TOTAL_MAX_MB` | no | 1 | Total size of all images in ONE comment or description, in megabytes (at most 5 images, `service.MaxInlineImagesPerContent`); one image can be at most that big too, there is no separate per-image setting. Same fallback rule, hard ceiling 25 MB; the older `INLINE_IMAGES_TOTAL_MAX_BYTES` still works |
 | `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` | no | `false` | Must be `"true"` for `POST /users/me/memberships/register` to be registered at all (see "Membership registration" below). Off = the route 404s and nothing on that path can write to Salesforce |
@@ -111,8 +112,8 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `MIGRATION_CASE_REPORT_TEAM_KEYS` | no | none | Team keys whose `group_email` the scan returns as recipients |
 | `LONG_OPEN_CASES_REPORT_PROJECT_TYPES` | no | `Subscription,Managed Cloud Subscription,Cloud Support,Development Support,Professional Services` | Project type names (exact match) a case's project must have to be listed by `GET /reports/long-open-cases`. Blank falls back to the default |
 | `LONG_OPEN_CASES_REPORT_EXCLUDED_TAGS` | no | `migrartion,migration-assistance` | Tag names (ignoring case) that remove a case from the long-open cases report. Blank falls back to the default |
-| `HOLIDAY_CALENDAR_BASE_URL` / `HOLIDAY_CALENDAR_TOKEN_URL` / `HOLIDAY_CALENDAR_CLIENT_ID` / `HOLIDAY_CALENDAR_CLIENT_SECRET` | no* | — | Choreo connection to the calendar-events service the leave app reads holidays from (`GET /holidays`). All four or none (`Validate`). Unset: no holidays are fetched; the roster shows what is stored. See "Team Schedule public holidays" |
-| `HR_ENTITY_BASE_URL` / `HR_ENTITY_TOKEN_URL` / `HR_ENTITY_CLIENT_ID` / `HR_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection to the HR entity GraphQL service (the GraphQL endpoint URL), for each member's location. All four or none. Unset: every member falls back to their team's country |
+| `HOLIDAY_CALENDAR_BASE_URL` / `HOLIDAY_CALENDAR_TOKEN_URL` / `HOLIDAY_CALENDAR_CLIENT_ID` / `HOLIDAY_CALENDAR_CLIENT_SECRET` | no* | — | Choreo connection to the calendar-events service the leave app reads holidays from (`GET /holidays`). Switched on by the base URL; credentials are its own three vars (all or none) or `OAUTH2_*` (`Validate`; takes no scopes). Unset: no holidays are fetched; the roster shows what is stored. See "Team Schedule public holidays" |
+| `HR_ENTITY_BASE_URL` / `HR_ENTITY_TOKEN_URL` / `HR_ENTITY_CLIENT_ID` / `HR_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection to the HR entity GraphQL service (the GraphQL endpoint URL), for each member's location. Same credential rule as the calendar (takes no scopes). Unset: every member falls back to their team's country |
 
 \* `DB_USER`/`DB_PASSWORD`/`DB_NAME` are all required: `Config.Validate` fails
 startup without them. (`NewRouter still tolerates a nil pool, which tests rely on.)
@@ -977,8 +978,8 @@ Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE
 
 `POST /salesforce/events` accepts the ASB envelope `{eventType, entity, referenceId}`
 from `sales-apex-trigger-subscriber`, which forwards every envelope to this endpoint (and, while it still ran, to ServiceNow).
-Wired in `internal/server/routes.go` only when a pool is available and all four `SALES_ENTITY_*`
-vars are set — the same optional all-or-nothing style as Event Hub.
+Wired in `internal/server/routes.go` only when a pool is available and `SALES_ENTITY_BASE_URL`
+is set with credentials (its own three vars, or the shared `OAUTH2_*` client).
 `Config.Validate` rejects a partial REST sales-entity-service set at startup.
 
 `internal/salesentity` uses stdlib `net/http` and an OAuth2 `client_credentials`
@@ -9381,7 +9382,7 @@ per credential (`WithHandoffIssueCreators`), independent of the
 change-request GitHub sync. When `ENGINEERING_ENTITY_BASE_URL` is set, handoff
 issues are filed through the engineering entity service instead
 (`internal/engineeringentity`, `POST /orgs/{owner}/repos/{owner}/{repo}/issues`,
-OAuth2 client credentials, one client registered for every credential name):
+OAuth2 client credentials from the shared `OAUTH2_*` client, one client registered for every credential name):
 `SPECIALIST_HANDOFF_GITHUB_TOKENS` and `GITHUB_TOKEN` are then neither parsed nor
 warned about, and a non-2xx answer surfaces as `GitHub issue creation failed (<status>)`.
 The service returns no issue URL, so it is built as
