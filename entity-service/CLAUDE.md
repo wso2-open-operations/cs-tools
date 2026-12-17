@@ -12056,8 +12056,13 @@ heading is then read as a field.
 whose issue author is that login (an issue raised from a case must not come back as a
 service request) and any event it sent. An issue filed through the engineering entity
 service is authored by the account behind that service's GitHub token, not the account of
-the old PAT, and only one login is supported. Set `GITHUB_INTEGRATION_LOGIN` to that
-account before turning this on, or every case issue returns as a new service request.
+the old PAT, and only one login is supported (`integrationLoginSet` is `github-actions[bot]`
+plus the one configured login). That account is `git-repo-creation-app`: set
+`GITHUB_INTEGRATION_LOGIN=git-repo-creation-app` before turning this on, or every case issue
+returns as a new service request. After the switch the previous bot's login is no longer
+ignored: a replayed event for an issue it authored is no longer recognised as ours (the
+one-record-per-issue indexes still stop a second record), and a replayed comment it posted
+is relayed to the case unless its body carries the `(GitHub Comment)` marker.
 Comments from the outbound worker are posted by the repository's workflow as
 `github-actions[bot]`, which is always ignored, so they are unaffected.
 
