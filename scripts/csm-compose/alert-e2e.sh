@@ -39,6 +39,10 @@
 #                           ANTHROPIC_API_KEY and CLAUDE_BASE_URL; passed to compose, never printed). Billed: normally three
 #                           model calls per run (S16 one, S17 and S19 none, S18 two); a retried call (the SDK's one retry, or entity-service retrying a failed
 #                           window) is billed again. ALERT_E2E_KEEP=1 keeps everything afterwards
+#   alert-e2e.sh demo       local: D1, the narrated demo: S16's alerts followed step by step to a smart incident that
+#                           stays open; the local portal and csm-notification-service are pointed at it, and its card
+#                           goes to the Chat space whose webhook is in ALERT_E2E_DEMO_CHAT_FILE (outside the repository,
+#                           ALERT_E2E_DEMO_CHAT_WEBHOOK=<url>). One model call. Stays up until 'alert-e2e.sh down'
 #   alert-e2e.sh up | run | down   the local steps one at a time
 #
 # Local needs the base stack's postgres (docker compose up -d postgres); with its kafka running too, incident.created
@@ -63,6 +67,23 @@ SB_LOCAL="Endpoint=sb://127.0.0.1;SharedAccessKeyName=RootManageSharedAccessKey;
 
 psql_db() { "${COMPOSE[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -q "$@"; }
 log() { printf '\n== %s\n' "$*"; }
+
+# compose_files_of prints, one per line, the compose files a running service was started with (its compose label),
+# leaving out the alert e2e overlays and any file that no longer exists; docker-compose.yml when none is left.
+compose_files_of() { # service
+  local id files="" f out=() all=()
+  id=$(docker compose -f docker-compose.yml ps -aq "$1" 2>/dev/null | head -1 || true)
+  if [ -n "$id" ]; then
+    files=$(docker inspect "$id" --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null || true)
+  fi
+  [ -z "$files" ] || IFS=, read -ra all <<< "$files"
+  for f in ${all[@]+"${all[@]}"}; do
+    case "$f" in */alert-e2e*.compose.yml) continue ;; esac
+    if [ -f "$f" ]; then out+=("$f"); else echo "  ($1 was started with $f, which no longer exists; left out)" >&2; fi
+  done
+  [ "${#out[@]}" -gt 0 ] || out=("$ROOT/docker-compose.yml")
+  printf '%s\n' "${out[@]}"
+}
 
 require_base() {
   if ! "${COMPOSE[@]}" ps --status running --services | grep -qx postgres; then
@@ -250,7 +271,7 @@ check_ai_env_file() {
 # smart runs S16-S19: the smart incident flow end to end with the real model (group, recover, continue, Default service). The e2e entity-service is restarted with the
 # smart overlay (mode on, a short window, the AI service's URL), and csm-ai-integration-service gets the model key from
 # ALERT_E2E_AI_ENV_FILE through compose's --env-file, so the key is never on a command line or in a log.
-smart() {
+smart_start() {
   check_ai_env_file
   require_base
   # shellcheck disable=SC1091
@@ -272,6 +293,10 @@ smart() {
   fi
 
   COMPOSE+=(-f scripts/csm-compose/alert-e2e.smart.compose.yml)
+}
+
+smart() {
+  smart_start
   start_service v2
   log "harness: smart (S16-S19, real model)"
   local rc=0
@@ -294,6 +319,87 @@ smart() {
     "${COMPOSE[@]}" logs --tail 20 csm-ai-integration-service >&2
     return "$rc"
   fi
+}
+
+# demo runs D1, the narrated demo of the smart incident creator: S16's alerts followed step by step to a smart incident
+# that stays open. The local portal and csm-notification-service are pointed at the e2e stack (alert-e2e.demo.compose.yml)
+# so the incident opens in the portal and its card reaches the Chat space in ALERT_E2E_DEMO_CHAT_FILE. Everything stays
+# up afterwards; `alert-e2e.sh down` removes it and recreates the portal and notification service from the compose files
+# they were started with (sre-e2e.compose.yml included).
+demo() {
+  local spaces="" chat_file="${ALERT_E2E_DEMO_CHAT_FILE:-}"
+  smart_start
+  COMPOSE+=(-f scripts/csm-compose/alert-e2e.demo.compose.yml)
+  start_service v2
+  local group
+  # Bound as a psql variable (stdin, since -c does not expand them), never spliced into the SQL.
+  group=$(psql_db -d "$DB" -At -v sid="$ALERT_E2E_SERVICE_ID" <<< "SELECT g.name FROM service s JOIN \"group\" g ON g.id = s.support_group_id WHERE s.id = :'sid'")
+  if [ -n "$chat_file" ]; then
+    case "$(cd "$(dirname "$chat_file")" && pwd -P)/" in
+      "$ROOT"/*) echo "ALERT_E2E_DEMO_CHAT_FILE is inside the repository; keep the webhook outside it" >&2; exit 2 ;;
+    esac
+    # The file holds ALERT_E2E_DEMO_CHAT_WEBHOOK=<the space's incoming webhook URL>; it is read here and never printed.
+    spaces=$(ALERT_E2E_DEMO_GROUP="$group" python3 -c '
+import json, os, sys
+hook = ""
+for line in open(sys.argv[1]):
+    k, _, v = line.strip().partition("=")
+    if k == "ALERT_E2E_DEMO_CHAT_WEBHOOK":
+        hook = v.strip().strip("\"")
+if not hook.startswith("https://chat.googleapis.com/"):
+    sys.exit("ALERT_E2E_DEMO_CHAT_WEBHOOK in ALERT_E2E_DEMO_CHAT_FILE is not a Google Chat webhook URL")
+print(json.dumps({os.environ["ALERT_E2E_DEMO_GROUP"]: hook}))' "$chat_file")
+  else
+    echo "ALERT_E2E_DEMO_CHAT_FILE is not set: incident cards go where the notification service already routes them" >&2
+  fi
+  # The base stack may run these two with overlays of its own (sre-e2e.compose.yml puts the notification service
+  # behind entity-gateway-shim, which its entity calls and team Chat rooms need). Keep the files each was started
+  # with, put them under the demo overlay, and recreate from them on down.
+  local svc
+  for svc in csm-portal-backend csm-notification-service; do
+    [ -f "$WORK/demo-files-$svc" ] || compose_files_of "$svc" > "$WORK/demo-files-$svc"
+  done
+  touch "$WORK/demo-rewired"
+  log "pointing the local portal and csm-notification-service at the e2e stack (incident group: ${group:-none})"
+  for svc in csm-portal-backend csm-notification-service; do
+    local files=() f
+    while IFS= read -r f; do [ -z "$f" ] || files+=(-f "$f"); done < "$WORK/demo-files-$svc"
+    ALERT_E2E_DEMO_CHAT_SPACES="$spaces" docker compose "${files[@]}" -f scripts/csm-compose/alert-e2e.compose.yml \
+      -f scripts/csm-compose/alert-e2e.smart.compose.yml -f scripts/csm-compose/alert-e2e.demo.compose.yml \
+      up -d --force-recreate --no-deps "$svc" >/dev/null
+  done
+  wait_for 90 "csm-notification-service" sh -c "${COMPOSE[*]} logs csm-notification-service 2>&1 | grep -q 'consumer'"
+
+  log "demo: the smart incident creator, step by step (real model)"
+  # Chat: the notification service logs a smart incident's incident.created ("not calling") and any card it could not
+  # post; nothing else, so these lines are shown as they come.
+  "${COMPOSE[@]}" logs -f --since 1s --no-log-prefix csm-notification-service 2>/dev/null |
+    grep --line-buffered -E 'smart incident|chat (space|alert)|SRE room|did not take the card' |
+    sed -u -E -e 's/.*msg="[a-z]+: ([^"]*)".* number=([A-Z]+[0-9]+).*/   [chat] \2: \1/; t' \
+      -e 's/.*msg="[a-z]+: ([^"]*)".* incident=([A-Z]+[0-9]+).*/   [chat] \2: \1/; t' \
+      -e 's/.*msg="[a-z]+: ([^"]*)".*incidentId=([0-9a-f]{8})[^ ]*.*/   [chat] incident \2...: \1/; t' \
+      -e 's/.*msg="[a-z]+: ([^"]*)".*/   [chat] \1/' &
+  local follower=$!
+  local rc=0
+  (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE=demo ALERT_E2E_TARGET=local \
+    ALERT_E2E_DATABASE_URL="postgres://postgres:devpassword@127.0.0.1:5433/$DB?sslmode=disable" \
+    ALERT_E2E_SMART_WINDOW="${ALERT_E2E_SMART_WINDOW:-20s}" ALERT_E2E_DEMO_RESULT_FILE="$WORK/demo-result" \
+    AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=us-east-1 \
+    ALERT_E2E_SQS_PRIORITY_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-priority-e2e \
+    ALERT_E2E_SQS_STANDARD_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-standard-e2e \
+    ALERT_E2E_SQS_DLQ_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/alert-dlq-e2e \
+    ALERT_E2E_SERVICEBUS="$SB_LOCAL" ALERT_E2E_SB_PRIORITY=alert-priority-e2e ALERT_E2E_SB_STANDARD=alert-standard-e2e \
+    go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 10m) || rc=$?
+  sleep 5 # the card follows the incident by a moment
+  kill "$follower" 2>/dev/null || true
+  log "model call: token usage and estimated cost (counts only)"
+  "${COMPOSE[@]}" logs --no-log-prefix csm-ai-integration-service 2>&1 | grep 'smart incident analyse: token usage' | tail -1 || echo "no model call was made"
+  if [ "$rc" -ne 0 ]; then
+    echo "--- entity-service log (smart incident lines)" >&2
+    "${COMPOSE[@]}" logs alert-entity-service 2>&1 | grep -i 'smart incident' | tail -20 >&2
+    return "$rc"
+  fi
+  log "the stack stays up: sign in at ${ALERT_E2E_PORTAL_URL:-http://localhost:3001}; run 'alert-e2e.sh down' when done"
 }
 
 dev() {
@@ -338,6 +444,16 @@ down() {
     # ALERT_E2E_AI_ENV_FILE.
     docker compose -f docker-compose.yml up -d --force-recreate --no-deps csm-ai-integration-service >/dev/null 2>&1 || true
   fi
+  if [ -f "$WORK/demo-rewired" ]; then
+    # Recreated from the compose files each was started with (demo-files-*), without the demo overlay.
+    local svc
+    for svc in csm-portal-backend csm-notification-service; do
+      local files=() f
+      while IFS= read -r f; do [ -z "$f" ] || files+=(-f "$f"); done < "$WORK/demo-files-$svc"
+      [ "${#files[@]}" -gt 0 ] || files=(-f docker-compose.yml)
+      docker compose "${files[@]}" up -d --force-recreate --no-deps "$svc" >/dev/null 2>&1 || true
+    done
+  fi
   psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   echo "alert e2e removed"
@@ -356,10 +472,15 @@ case "${1:-all}" in
     up
     smart
     ;;
+  demo)
+    check_ai_env_file
+    up
+    demo
+    ;;
   all)
     if [ "${ALERT_E2E_KEEP:-}" != 1 ]; then trap down EXIT; fi
     up
     run
     ;;
-  *) sed -n '18,47p' "$0"; exit 2 ;;
+  *) sed -n '18,51p' "$0"; exit 2 ;;
 esac

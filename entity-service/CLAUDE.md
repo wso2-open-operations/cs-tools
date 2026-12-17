@@ -879,7 +879,7 @@ without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go`, `alert
 `sre_alert_deployment_integration_test.go` (the deployment panel).
 
 **End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
-`internal/server/alert_e2e_harness_test.go` (S1-S15, and S16-S19 for smart incidents with the real model, `alert-e2e.sh smart`; narrated step by step) through the three flow diagrams: alerts are
+`internal/server/alert_e2e_harness_test.go` (S1-S15, and S16-S19 for smart incidents with the real model, `alert-e2e.sh smart`; narrated step by step; `alert-e2e.sh demo` runs D1, the smart incident demo, wired to the local portal and a Chat space) through the three flow diagrams: alerts are
 POSTed to the Alert Edge (locally a stand-in, `alert_e2e_edge_test.go`, since the real edge is Cloudflare and gateway
 configuration outside cs-tools), queued, stored by the consumer and decided by the processor up to the incident. It runs
 locally (`postgres` from the base stack, LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as
