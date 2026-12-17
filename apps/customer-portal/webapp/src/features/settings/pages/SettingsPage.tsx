@@ -99,10 +99,11 @@ export default function SettingsPage(): JSX.Element {
   const hideRestrictedTabs = useMemo(() => {
     const projectTypeLabel = projectDetails?.type?.label;
     return (
+      isInternalApp ||
       projectTypeLabel === ProjectType.CLOUD_SUPPORT ||
       projectTypeLabel === ProjectType.CLOUD_EVALUATION_SUPPORT
     );
-  }, [projectDetails?.type?.label]);
+  }, [isInternalApp, projectDetails?.type?.label]);
 
   // Kill switch for the Pending Verification tab, hidden until the
   // auto-closure scheduler integration is deployed -- see
@@ -180,7 +181,7 @@ export default function SettingsPage(): JSX.Element {
       {displayTab === SettingsPageTabId.REGISTRY_TOKENS && (
         <SettingsRegistryTokens
           projectId={projectId}
-          isAdmin={isInternalApp ? isProjectAdminContact : isCustomerAdmin || internalProjectAdmin}
+          isAdmin={isCustomerAdmin || internalProjectAdmin}
           isRestricted={isRestricted}
         />
       )}
