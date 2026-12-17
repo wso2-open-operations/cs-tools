@@ -141,8 +141,8 @@ func (s *fakeStore) SetPaused(_ context.Context, caseID, clockType string, pause
 // expected old value first (a stale caller shifts nothing), then only a
 // member already present in wake is moved, same "never resurrect an
 // already-alerted tier" guard the real ZSCORE check gives.
-func (s *fakeStore) ShiftWake(_ context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64) error {
-	if s.clocks[caseID+"|"+clockType].ShiftedPauseSeconds != oldBaselineSeconds {
+func (s *fakeStore) ShiftWake(_ context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
+	if c := s.clocks[caseID+"|"+clockType]; c.ShiftedPauseSeconds != oldBaselineSeconds || !c.StartedAt.Equal(incarnation) {
 		return nil
 	}
 	if deltaSeconds != 0 {
@@ -160,8 +160,8 @@ func (s *fakeStore) ShiftWake(_ context.Context, caseID, clockType string, delta
 	return nil
 }
 
-func (s *fakeStore) SetWakeAbsolute(_ context.Context, caseID, clockType string, wakes map[int]time.Time, oldBaselineSeconds, newBaselineSeconds int64) error {
-	if s.clocks[caseID+"|"+clockType].ShiftedPauseSeconds != oldBaselineSeconds {
+func (s *fakeStore) SetWakeAbsolute(_ context.Context, caseID, clockType string, wakes map[int]time.Time, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
+	if c := s.clocks[caseID+"|"+clockType]; c.ShiftedPauseSeconds != oldBaselineSeconds || !c.StartedAt.Equal(incarnation) {
 		return nil
 	}
 	for tier, at := range wakes {
@@ -1830,6 +1830,52 @@ func TestTick_NotYetDueReschedule_BusinessDayClock_RecordsTheBusinessPauseAsBase
 	} {
 		if got := st.wake[wakeMember("case-1", ClockResolution, tier)]; !got.Equal(want) {
 			t.Errorf("after the resume, %d%% wake = %v, want %v", tier, got, want)
+		}
+	}
+}
+
+// TestTick_NotYetDueReschedule_MediumResolution_UsesTheWeekendRolledSpan
+// pins that the realignment and the due check use the span registration used:
+// a MEDIUM resolution clock on a flat schedule that starts on a Saturday
+// registers its tiers over 216h (168h rolled to the Monday), not 168h. With
+// 30h of pause the tiers are due at 138h/192h/246h; computing them from the
+// unrolled 168h gave 114h/156h/198h, which also let the 50% wake be
+// confirmed as reached at 116h.
+func TestTick_NotYetDueReschedule_MediumResolution_UsesTheWeekendRolledSpan(t *testing.T) {
+	st := newFakeStore()
+	chat := &fakeChat{}
+	e := newTestEngine(st, chat, &fakePublisher{})
+	startedOn := time.Date(2026, time.October, 10, 4, 0, 0, 0, time.UTC) // a Saturday
+	now := startedOn.Add(116 * time.Hour)
+	e.now = func() time.Time { return now }
+	duration := 168 * time.Hour
+	span := 216 * time.Hour
+	pause := 30 * time.Hour
+	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
+		"case-1|resolution": {
+			Found: true, IsActive: true, Stage: "IN_PROGRESS",
+			StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
+			PauseDurationSeconds: int64(pause.Seconds()),
+		},
+	}}
+	st.clocks["case-1|resolution"] = ClockMeta{CaseNumber: "CS0001", Priority: "MEDIUM", StartedAt: startedOn}
+	st.wake[wakeMember("case-1", ClockResolution, 50)] = now.Add(-time.Minute)
+	st.wake[wakeMember("case-1", ClockResolution, 75)] = startedOn.Add(span * 3 / 4)
+	st.wake[wakeMember("case-1", ClockResolution, 100)] = startedOn.Add(span)
+
+	if err := e.Tick(context.Background(), now); err != nil {
+		t.Fatalf("Tick() error = %v", err)
+	}
+	if len(chat.calls) != 0 {
+		t.Fatalf("chat calls = %+v, want none: the real 50%% instant (138h) is still 22h away", chat.calls)
+	}
+	for tier, want := range map[int]time.Time{
+		50:  startedOn.Add(span/2 + pause),
+		75:  startedOn.Add(span*3/4 + pause),
+		100: startedOn.Add(span + pause),
+	} {
+		if got := st.wake[wakeMember("case-1", ClockResolution, tier)]; !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want %v", tier, got, want)
 		}
 	}
 }

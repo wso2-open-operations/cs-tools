@@ -18,6 +18,7 @@ package slaengine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -247,6 +248,7 @@ var setClockScript = redis.NewScript(`
 local previousStartedAt = redis.call('HGET', KEYS[1], 'startedAt')
 if previousStartedAt and previousStartedAt ~= ARGV[8] then
 	redis.call('HSET', KEYS[1], 'alertedTier', '0')
+	redis.call('HDEL', KEYS[1], 'claimHeldUntil')
 end
 redis.call('HSET', KEYS[1],
 	'caseNumber', ARGV[1], 'wso2CaseId', ARGV[2], 'caseTitle', ARGV[3],
@@ -411,25 +413,112 @@ func (s *Store) SetShiftedPauseSeconds(ctx context.Context, caseID, clockType st
 // Comparing against the expected old value also makes a redelivered or
 // racing resume a no-op: only the call that moves the baseline goes on to
 // shift the entries.
+//
+// Two further checks close races that two single-key steps leave open:
+//
+//   - ARGV[4] is the clock incarnation (startedAt, UnixNano; "" when the
+//     caller read none) the caller read the clock under. A clock replaced
+//     since (its hash now carries another startedAt, and replacement reuses
+//     the wake member names) is refused, so a stale tick or resume can never
+//     write the old clock's schedule over the new one's.
+//   - A successful claim also stamps claimHeldUntil (ARGV[5], epoch
+//     milliseconds) and a claim made while that stamp is still in the future
+//     (ARGV[6] is now) is refused as busy. The stamp covers the window
+//     between the baseline move and the wake-index write that goes with it:
+//     in it the baseline already says "shifted" while the scores are not, and
+//     a realignment that read that baseline would write absolute scores the
+//     pending shift then moves a second time. The owner clears the stamp
+//     once its wake-index write is done (endClaimScript); the stamp's expiry
+//     only bounds how long a crashed owner can block the clock.
+//
+// Returns 1 claimed, 0 refused (stale baseline or replaced clock), 2 busy.
 var claimBaselineScript = redis.NewScript(`
 local current = redis.call('HGET', KEYS[1], 'shiftedPauseSeconds')
+local startedAt = redis.call('HGET', KEYS[1], 'startedAt')
+if (startedAt or '') ~= ARGV[4] then
+	return 0
+end
 if (current or '0') ~= ARGV[1] then
 	return 0
 end
-redis.call('HSET', KEYS[1], 'shiftedPauseSeconds', ARGV[2])
+local held = redis.call('HGET', KEYS[1], 'claimHeldUntil')
+if held and (tonumber(held) or 0) > tonumber(ARGV[6]) then
+	return 2
+end
+redis.call('HSET', KEYS[1], 'shiftedPauseSeconds', ARGV[2], 'claimHeldUntil', ARGV[5])
 redis.call('EXPIRE', KEYS[1], ARGV[3])
 return 1
 `)
 
-// claimBaseline runs claimBaselineScript: true when the baseline was
-// oldSeconds and is now newSeconds.
-func (s *Store) claimBaseline(ctx context.Context, key string, oldSeconds, newSeconds int64) (bool, error) {
-	res, err := claimBaselineScript.Run(ctx, s.rdb, []string{key},
-		strconv.FormatInt(oldSeconds, 10), strconv.FormatInt(newSeconds, 10), int64(clockTTL.Seconds())).Int()
-	if err != nil {
-		return false, err
+// errClockBusy reports a claim refused because another claim on the same
+// clock is between its baseline move and its wake-index write. Nothing was
+// written; the caller's work is retried by whatever triggers it next.
+var errClockBusy = errors.New("slaengine: clock has a wake-index write in flight")
+
+// claimHold is how long a claim's in-flight stamp blocks other claims if its
+// owner never clears it. The write it guards is one Redis script call.
+const claimHold = 30 * time.Second
+
+type claimOutcome int
+
+const (
+	claimRefused claimOutcome = iota
+	claimWon
+	claimBusy
+)
+
+// incarnationArg is a clock incarnation as claimBaselineScript compares it:
+// startedAt as UnixNano (see SetClock), "" for the zero time.
+func incarnationArg(incarnation time.Time) string {
+	if incarnation.IsZero() {
+		return ""
 	}
-	return res == 1, nil
+	return strconv.FormatInt(incarnation.UnixNano(), 10)
+}
+
+// claimBaseline runs claimBaselineScript. When it returns claimWon, heldUntil
+// is the in-flight stamp the caller must pass to endClaim.
+func (s *Store) claimBaseline(ctx context.Context, key string, oldSeconds, newSeconds int64, incarnation time.Time) (outcome claimOutcome, heldUntil int64, err error) {
+	now := time.Now()
+	heldUntil = now.Add(claimHold).UnixMilli()
+	res, err := claimBaselineScript.Run(ctx, s.rdb, []string{key},
+		strconv.FormatInt(oldSeconds, 10), strconv.FormatInt(newSeconds, 10), int64(clockTTL.Seconds()),
+		incarnationArg(incarnation), heldUntil, now.UnixMilli()).Int()
+	if err != nil {
+		return claimRefused, 0, err
+	}
+	switch res {
+	case 1:
+		return claimWon, heldUntil, nil
+	case 2:
+		return claimBusy, 0, nil
+	}
+	return claimRefused, 0, nil
+}
+
+// endClaimScript clears the in-flight stamp a claim set, only while the stamp
+// is still that claim's own (a replaced clock's hash has none, and a stamp
+// that expired may have been taken over). With ARGV[2] non-empty it first
+// puts the baseline back from ARGV[2] to ARGV[3] -- a failed wake-index
+// write, so a retry of the same resume can shift again.
+var endClaimScript = redis.NewScript(`
+local held = redis.call('HGET', KEYS[1], 'claimHeldUntil')
+if held ~= ARGV[1] then
+	return 0
+end
+redis.call('HDEL', KEYS[1], 'claimHeldUntil')
+if ARGV[2] ~= '' and (redis.call('HGET', KEYS[1], 'shiftedPauseSeconds') or '0') == ARGV[2] then
+	redis.call('HSET', KEYS[1], 'shiftedPauseSeconds', ARGV[3])
+end
+return 1
+`)
+
+// endClaim ends a won claim once its wake-index write is done. Best effort: if
+// it fails the stamp expires on its own (claimHold).
+func (s *Store) endClaim(ctx context.Context, key string, heldUntil int64) {
+	if err := endClaimScript.Run(context.WithoutCancel(ctx), s.rdb, []string{key}, strconv.FormatInt(heldUntil, 10), "", "").Err(); err != nil {
+		slog.ErrorContext(ctx, "slaengine: failed to clear the in-flight stamp after a wake write", "key", key, "err", err)
+	}
 }
 
 // shiftWakeScript pushes the given wake members forward by delta seconds --
@@ -459,32 +548,48 @@ return 1
 // immediately (an un-shifted due time already in the past) the moment the
 // next tick runs. oldBaselineSeconds is the baseline the caller diffed
 // against; when the stored baseline has already moved, another resume got
-// there first and nothing is shifted. See claimBaselineScript for the
-// ordering and why the two writes are separate calls.
-func (s *Store) ShiftWake(ctx context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64) error {
+// there first and nothing is shifted. incarnation is the clock's StartedAt as
+// the caller read it; a replaced clock is left alone. See claimBaselineScript
+// for the ordering, why the two writes are separate calls, and the in-flight
+// stamp that keeps a realignment out between them.
+func (s *Store) ShiftWake(ctx context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
 	key := clockKey(caseID, clockType)
-	claimed, err := s.claimBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds)
-	if err != nil || !claimed {
+	outcome, heldUntil, err := s.claimBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds, incarnation)
+	if err != nil {
 		return err
 	}
+	switch outcome {
+	case claimBusy:
+		return errClockBusy
+	case claimRefused:
+		return nil
+	}
+	return s.shiftAndEndClaim(ctx, key, caseID, clockType, deltaSeconds, oldBaselineSeconds, newBaselineSeconds, heldUntil)
+}
+
+// shiftAndEndClaim is ShiftWake's second step: the ZINCRBY on the wake index,
+// then the end of the claim that covered it.
+func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds, heldUntil int64) error {
 	args := make([]any, 0, 1+len(tierSequence))
 	args = append(args, deltaSeconds)
 	for _, tier := range tierSequence {
 		args = append(args, wakeMember(caseID, clockType, tier))
 	}
 	if err := shiftWakeScript.Run(ctx, s.rdb, []string{wakeKey}, args...).Err(); err != nil {
-		s.releaseBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds)
+		s.releaseBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds)
 		return err
 	}
+	s.endClaim(ctx, key, heldUntil)
 	return nil
 }
 
-// releaseBaseline puts a claimed baseline back after the wake-index write
-// that followed it failed, so a retry of the same resume can shift again.
-// Best effort: if it fails too, the entries stay unshifted (see
+// releaseBaseline puts a claimed baseline back, and ends the claim, after the
+// wake-index write that followed it failed, so a retry of the same resume can
+// shift again. Best effort: if it fails too, the entries stay unshifted (see
 // claimBaselineScript).
-func (s *Store) releaseBaseline(ctx context.Context, key string, oldSeconds, newSeconds int64) {
-	if _, err := s.claimBaseline(context.WithoutCancel(ctx), key, newSeconds, oldSeconds); err != nil {
+func (s *Store) releaseBaseline(ctx context.Context, key string, heldUntil, oldSeconds, newSeconds int64) {
+	if err := endClaimScript.Run(context.WithoutCancel(ctx), s.rdb, []string{key},
+		strconv.FormatInt(heldUntil, 10), strconv.FormatInt(newSeconds, 10), strconv.FormatInt(oldSeconds, 10)).Err(); err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to restore shifted-pause baseline after a failed wake shift", "key", key, "err", err)
 	}
 }
@@ -515,24 +620,34 @@ return 1
 // incrementing a flat delta the way ShiftWake does for a 24x7 clock.
 // newBaselineSeconds is recorded as the clock's new
 // ClockMeta.ShiftedPauseSeconds, claimed against oldBaselineSeconds first,
-// same as ShiftWake.
-func (s *Store) SetWakeAbsolute(ctx context.Context, caseID, clockType string, wakes map[int]time.Time, oldBaselineSeconds, newBaselineSeconds int64) error {
+// same as ShiftWake, and incarnation is the clock incarnation (StartedAt) the
+// caller read the clock under: a refused claim (replaced clock, moved
+// baseline) writes nothing, and a claim made while another one's wake-index
+// write is in flight returns errClockBusy.
+func (s *Store) SetWakeAbsolute(ctx context.Context, caseID, clockType string, wakes map[int]time.Time, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
 	if len(wakes) == 0 {
 		return nil
 	}
 	key := clockKey(caseID, clockType)
-	claimed, err := s.claimBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds)
-	if err != nil || !claimed {
+	outcome, heldUntil, err := s.claimBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds, incarnation)
+	if err != nil {
 		return err
+	}
+	switch outcome {
+	case claimBusy:
+		return errClockBusy
+	case claimRefused:
+		return nil
 	}
 	args := make([]any, 0, 2*len(wakes))
 	for tier, at := range wakes {
 		args = append(args, wakeMember(caseID, clockType, tier), float64(at.Unix()))
 	}
 	if err := setWakeAbsoluteScript.Run(ctx, s.rdb, []string{wakeKey}, args...).Err(); err != nil {
-		s.releaseBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds)
+		s.releaseBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds)
 		return err
 	}
+	s.endClaim(ctx, key, heldUntil)
 	return nil
 }
 
