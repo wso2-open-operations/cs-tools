@@ -1814,7 +1814,8 @@ export type BeSubscriptionType =
   | "internal"
   | "platformer_subscription"
   | "cloud_support"
-  | "professional_services";
+  | "professional_services"
+  | "internal_app_support";
 
 export interface BeProject {
   id: string;

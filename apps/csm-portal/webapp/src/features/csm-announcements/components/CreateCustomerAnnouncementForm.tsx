@@ -46,10 +46,12 @@ import { useNavTransition } from "@hooks/useNavTransition";
  * The two default exclusions offered for the "all customer projects" scope,
  * mirroring the ServiceNow flow conditions this replaces (see
  * AudienceScopeControls' own doc comment for the Account Life Cycle caveat),
- * plus an opt-in managed cloud exclusion.
+ * plus an opt-in managed cloud exclusion and a default-on Internal App
+ * Support exclusion.
  */
 const CLOUD_SUBSCRIPTION_TYPES: BeSubscriptionType[] = ["cloud_support", "cloud_evaluation_support"];
 const MANAGED_CLOUD_SUBSCRIPTION_TYPES: BeSubscriptionType[] = ["managed_cloud_subscription"];
+const INTERNAL_APP_SUPPORT_SUBSCRIPTION_TYPES: BeSubscriptionType[] = ["internal_app_support"];
 const CLOSED_STATES: string[] = ["Restricted", "Suspended"];
 
 /**
@@ -110,6 +112,7 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
   const [projectIds, setProjectIds] = useState<string[]>([]);
   const [excludeCloudTypes, setExcludeCloudTypes] = useState(true);
   const [excludeManagedCloud, setExcludeManagedCloud] = useState(false);
+  const [excludeInternalAppSupport, setExcludeInternalAppSupport] = useState(true);
   const [excludeClosedStates, setExcludeClosedStates] = useState(true);
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
@@ -139,8 +142,9 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
     () => [
       ...(excludeCloudTypes ? CLOUD_SUBSCRIPTION_TYPES : []),
       ...(excludeManagedCloud ? MANAGED_CLOUD_SUBSCRIPTION_TYPES : []),
+      ...(excludeInternalAppSupport ? INTERNAL_APP_SUPPORT_SUBSCRIPTION_TYPES : []),
     ],
-    [excludeCloudTypes, excludeManagedCloud],
+    [excludeCloudTypes, excludeManagedCloud, excludeInternalAppSupport],
   );
 
   const audienceFilters = useMemo(
@@ -273,6 +277,8 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
             onExcludeCloudTypesChange={setExcludeCloudTypes}
             excludeManagedCloud={excludeManagedCloud}
             onExcludeManagedCloudChange={setExcludeManagedCloud}
+            excludeInternalAppSupport={excludeInternalAppSupport}
+            onExcludeInternalAppSupportChange={setExcludeInternalAppSupport}
             excludeClosedStates={excludeClosedStates}
             onExcludeClosedStatesChange={setExcludeClosedStates}
             excludedProjectKeys={excludedProjectKeysQuery.data ?? []}
