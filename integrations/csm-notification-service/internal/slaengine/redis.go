@@ -18,6 +18,8 @@ package slaengine
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -318,7 +320,7 @@ var setClockScript = redis.NewScript(`
 local previousStartedAt = redis.call('HGET', KEYS[1], 'startedAt')
 if previousStartedAt and previousStartedAt ~= ARGV[8] then
 	redis.call('HSET', KEYS[1], 'alertedTier', '0')
-	redis.call('HDEL', KEYS[1], 'claimHeldUntil')
+	redis.call('HDEL', KEYS[1], 'claimHeldUntil', 'claimToken')
 end
 redis.call('HSET', KEYS[1],
 	'caseNumber', ARGV[1], 'wso2CaseId', ARGV[2], 'caseTitle', ARGV[3],
@@ -501,8 +503,18 @@ func (s *Store) SetShiftedPauseSeconds(ctx context.Context, caseID, clockType st
 //     once its wake-index write is done (endClaimScript); the stamp's expiry
 //     only bounds how long a crashed owner can block the clock.
 //
+// ARGV[7] is a token unique to one claimBaseline call. go-redis re-sends a
+// command whose connection broke after the server ran it (a reply lost to an
+// EOF, which its default of three retries covers), so a claim must recognise
+// its own repeat: a claim whose token is the one already stored has won
+// already and answers 1 again, instead of finding its own baseline move and
+// answering "moved".
+//
 // Returns 1 claimed, 0 refused (replaced clock), 2 busy, 3 baseline moved.
 var claimBaselineScript = redis.NewScript(`
+if redis.call('HGET', KEYS[1], 'claimToken') == ARGV[7] then
+	return 1
+end
 local current = redis.call('HGET', KEYS[1], 'shiftedPauseSeconds')
 local startedAt = redis.call('HGET', KEYS[1], 'startedAt')
 if (startedAt or '') ~= ARGV[4] then
@@ -515,7 +527,7 @@ local held = redis.call('HGET', KEYS[1], 'claimHeldUntil')
 if held and (tonumber(held) or 0) > tonumber(ARGV[6]) then
 	return 2
 end
-redis.call('HSET', KEYS[1], 'shiftedPauseSeconds', ARGV[2], 'claimHeldUntil', ARGV[5])
+redis.call('HSET', KEYS[1], 'shiftedPauseSeconds', ARGV[2], 'claimHeldUntil', ARGV[5], 'claimToken', ARGV[7])
 redis.call('EXPIRE', KEYS[1], ARGV[3])
 return 1
 `)
@@ -554,26 +566,30 @@ func incarnationArg(incarnation time.Time) string {
 	return strconv.FormatInt(incarnation.UnixNano(), 10)
 }
 
-// claimBaseline runs claimBaselineScript. When it returns claimWon, heldUntil
-// is the in-flight stamp the caller must pass to endClaim.
-func (s *Store) claimBaseline(ctx context.Context, key string, oldSeconds, newSeconds int64, incarnation time.Time) (outcome claimOutcome, heldUntil int64, err error) {
+// claimBaseline runs claimBaselineScript. When it returns claimWon, token is
+// the claim's token, which the caller must pass to endClaim.
+func (s *Store) claimBaseline(ctx context.Context, key string, oldSeconds, newSeconds int64, incarnation time.Time) (outcome claimOutcome, token string, err error) {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return claimRefused, "", err
+	}
+	token = hex.EncodeToString(raw[:])
 	now := time.Now()
-	heldUntil = now.Add(claimHold).UnixMilli()
 	res, err := claimBaselineScript.Run(ctx, s.rdb, []string{key},
 		strconv.FormatInt(oldSeconds, 10), strconv.FormatInt(newSeconds, 10), int64(clockTTL.Seconds()),
-		incarnationArg(incarnation), heldUntil, now.UnixMilli()).Int()
+		incarnationArg(incarnation), now.Add(claimHold).UnixMilli(), now.UnixMilli(), token).Int()
 	if err != nil {
-		return claimRefused, 0, err
+		return claimRefused, "", err
 	}
 	switch res {
 	case 1:
-		return claimWon, heldUntil, nil
+		return claimWon, token, nil
 	case 2:
-		return claimBusy, 0, nil
+		return claimBusy, "", nil
 	case 3:
-		return claimStale, 0, nil
+		return claimStale, "", nil
 	}
-	return claimRefused, 0, nil
+	return claimRefused, "", nil
 }
 
 // endClaimScript clears the in-flight stamp a claim set, only while the stamp
@@ -585,9 +601,9 @@ func (s *Store) claimBaseline(ctx context.Context, key string, oldSeconds, newSe
 // registered meanwhile does not keep the baseline this claim wrote into its
 // hash.
 var endClaimScript = redis.NewScript(`
-local mine = redis.call('HGET', KEYS[1], 'claimHeldUntil') == ARGV[1]
+local mine = redis.call('HGET', KEYS[1], 'claimToken') == ARGV[1]
 if mine then
-	redis.call('HDEL', KEYS[1], 'claimHeldUntil')
+	redis.call('HDEL', KEYS[1], 'claimHeldUntil', 'claimToken')
 end
 if ARGV[2] ~= '' and (redis.call('HGET', KEYS[1], 'shiftedPauseSeconds') or '0') == ARGV[2] then
 	redis.call('HSET', KEYS[1], 'shiftedPauseSeconds', ARGV[3])
@@ -600,8 +616,8 @@ return 0
 
 // endClaim ends a won claim once its wake-index write is done. Best effort: if
 // it fails the stamp expires on its own (claimHold).
-func (s *Store) endClaim(ctx context.Context, key string, heldUntil int64) {
-	if err := endClaimScript.Run(context.WithoutCancel(ctx), s.rdb, []string{key}, strconv.FormatInt(heldUntil, 10), "", "").Err(); err != nil {
+func (s *Store) endClaim(ctx context.Context, key, token string) {
+	if err := endClaimScript.Run(context.WithoutCancel(ctx), s.rdb, []string{key}, token, "", "").Err(); err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to clear the in-flight stamp after a wake write", "key", key, "err", err)
 	}
 }
@@ -668,7 +684,7 @@ return 1
 // stamp that keeps a realignment out between them.
 func (s *Store) ShiftWake(ctx context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
 	key := clockKey(caseID, clockType)
-	outcome, heldUntil, err := s.claimBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds, incarnation)
+	outcome, token, err := s.claimBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds, incarnation)
 	if err != nil {
 		return err
 	}
@@ -680,12 +696,12 @@ func (s *Store) ShiftWake(ctx context.Context, caseID, clockType string, deltaSe
 	case claimRefused:
 		return nil
 	}
-	return s.shiftAndEndClaim(ctx, key, caseID, clockType, deltaSeconds, oldBaselineSeconds, newBaselineSeconds, heldUntil, incarnation)
+	return s.shiftAndEndClaim(ctx, key, caseID, clockType, deltaSeconds, oldBaselineSeconds, newBaselineSeconds, token, incarnation)
 }
 
 // shiftAndEndClaim is ShiftWake's second step: the ZINCRBY on the wake index,
 // then the end of the claim that covered it.
-func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds, heldUntil int64, incarnation time.Time) error {
+func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64, token string, incarnation time.Time) error {
 	args := make([]any, 0, 6+len(tierSequence))
 	args = append(args, fenceArg(incarnation), fenceMember(caseID, clockType), baseMember(caseID, clockType),
 		newBaselineSeconds, deltaSeconds, int64(bookkeepingScoreBase))
@@ -694,16 +710,16 @@ func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType str
 	}
 	applied, err := shiftWakeScript.Run(ctx, s.rdb, []string{wakeKey}, args...).Int()
 	if err != nil {
-		s.releaseBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds, err)
+		s.releaseBaseline(ctx, key, token, oldBaselineSeconds, newBaselineSeconds, err)
 		return err
 	}
 	if applied == 0 {
 		// Refused by the fence: the clock was replaced since the caller read
 		// it, so nothing was written.
-		s.restoreBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds)
+		s.restoreBaseline(ctx, key, token, oldBaselineSeconds, newBaselineSeconds)
 		return nil
 	}
-	s.endClaim(ctx, key, heldUntil)
+	s.endClaim(ctx, key, token)
 	return nil
 }
 
@@ -720,20 +736,20 @@ func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType str
 // before any alert) and the in-flight stamp is left to expire. Best effort:
 // if the restore fails too, the entries stay unshifted (see
 // claimBaselineScript).
-func (s *Store) releaseBaseline(ctx context.Context, key string, heldUntil, oldSeconds, newSeconds int64, writeErr error) {
+func (s *Store) releaseBaseline(ctx context.Context, key, token string, oldSeconds, newSeconds int64, writeErr error) {
 	var serverErr redis.Error
 	if !errors.As(writeErr, &serverErr) {
 		slog.WarnContext(ctx, "slaengine: wake write outcome unknown, keeping the claimed baseline", "key", key, "err", writeErr)
 		return
 	}
-	s.restoreBaseline(ctx, key, heldUntil, oldSeconds, newSeconds)
+	s.restoreBaseline(ctx, key, token, oldSeconds, newSeconds)
 }
 
 // restoreBaseline puts a claimed baseline back and ends the claim; see
 // endClaimScript.
-func (s *Store) restoreBaseline(ctx context.Context, key string, heldUntil, oldSeconds, newSeconds int64) {
+func (s *Store) restoreBaseline(ctx context.Context, key, token string, oldSeconds, newSeconds int64) {
 	if err := endClaimScript.Run(context.WithoutCancel(ctx), s.rdb, []string{key},
-		strconv.FormatInt(heldUntil, 10), strconv.FormatInt(newSeconds, 10), strconv.FormatInt(oldSeconds, 10)).Err(); err != nil {
+		token, strconv.FormatInt(newSeconds, 10), strconv.FormatInt(oldSeconds, 10)).Err(); err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to restore shifted-pause baseline after a failed wake shift", "key", key, "err", err)
 	}
 }
@@ -786,7 +802,7 @@ func (s *Store) SetWakeAbsolute(ctx context.Context, caseID, clockType string, w
 		return nil
 	}
 	key := clockKey(caseID, clockType)
-	outcome, heldUntil, err := s.claimBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds, incarnation)
+	outcome, token, err := s.claimBaseline(ctx, key, oldBaselineSeconds, newBaselineSeconds, incarnation)
 	if err != nil {
 		return err
 	}
@@ -806,16 +822,16 @@ func (s *Store) SetWakeAbsolute(ctx context.Context, caseID, clockType string, w
 	}
 	applied, err := setWakeAbsoluteScript.Run(ctx, s.rdb, []string{wakeKey}, args...).Int()
 	if err != nil {
-		s.releaseBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds, err)
+		s.releaseBaseline(ctx, key, token, oldBaselineSeconds, newBaselineSeconds, err)
 		return err
 	}
 	if applied == 0 {
 		// Refused by the fence: the clock was replaced since the caller read
 		// it, so nothing was written.
-		s.restoreBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds)
+		s.restoreBaseline(ctx, key, token, oldBaselineSeconds, newBaselineSeconds)
 		return nil
 	}
-	s.endClaim(ctx, key, heldUntil)
+	s.endClaim(ctx, key, token)
 	return nil
 }
 

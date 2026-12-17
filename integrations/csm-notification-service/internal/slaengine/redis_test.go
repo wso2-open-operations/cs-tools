@@ -19,7 +19,10 @@ package slaengine
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -874,5 +877,152 @@ func TestStore_Claim_SeparatesAMovedBaselineFromAReplacedClock(t *testing.T) {
 	}
 	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn}, 3600, 7200, other); err != nil {
 		t.Errorf("SetWakeAbsolute() for a replaced clock = %v, want nil (final, not retried)", err)
+	}
+}
+
+// lostReplyHook loses, at the connection layer, the reply to the first command
+// that names target as its first key: the server runs the command, the client
+// reads EOF and go-redis's own retry loop sends it again on a new connection.
+// A hook that returned the error after that loop (replyLostHook) never
+// exercises the repeat.
+type lostReplyHook struct {
+	mu      sync.Mutex
+	target  string
+	current string
+	armed   bool
+}
+
+func (h *lostReplyHook) arm(target string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.target, h.armed = target, true
+}
+
+func (h *lostReplyHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := next(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &lostReplyConn{Conn: conn, h: h}, nil
+	}
+}
+func (h *lostReplyHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (h *lostReplyHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		h.mu.Lock()
+		h.current = ""
+		if args := cmd.Args(); len(args) > 3 {
+			h.current, _ = args[3].(string)
+		}
+		h.mu.Unlock()
+		return next(ctx, cmd)
+	}
+}
+
+type lostReplyConn struct {
+	net.Conn
+	h *lostReplyHook
+}
+
+func (c *lostReplyConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.h.mu.Lock()
+	drop := c.h.armed && c.h.current == c.h.target
+	if drop {
+		c.h.armed = false
+	}
+	c.h.mu.Unlock()
+	if drop && err == nil {
+		_ = c.Conn.Close()
+		return 0, io.EOF
+	}
+	return n, err
+}
+
+// TestStore_WakeWrites_SurviveAClientRetryAfterALostReply is the regression
+// test for go-redis re-sending a command whose reply was lost (its default is
+// three retries on EOF), which runs the script a second time. A repeated claim
+// used to find its own baseline move and answer "moved", so the resume failed
+// with the scores unshifted; a repeated score write must leave the scores as
+// the first run did. Each case loses the reply once, at the connection.
+func TestStore_WakeWrites_SurviveAClientRetryAfterALostReply(t *testing.T) {
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	pause := 10 * time.Hour
+	secs := int64(pause.Seconds())
+	clockKeyName := clockKey(caseID, ClockWorkaround)
+	absolute := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		absolute[tier] = startedOn.Add(tierFraction(duration, tier) + pause)
+	}
+	for name, tc := range map[string]struct {
+		lose  string
+		fence bool
+		write func(*Store) error
+	}{
+		"ShiftWake, claim reply lost": {lose: clockKeyName, fence: true, write: func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, secs, 0, secs, startedOn)
+		}},
+		"ShiftWake, score write reply lost": {lose: wakeKey, fence: true, write: func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, secs, 0, secs, startedOn)
+		}},
+		"ShiftWake on a clock without fence or base members, score write reply lost": {lose: wakeKey, fence: false, write: func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, secs, 0, secs, startedOn)
+		}},
+		"SetWakeAbsolute, claim reply lost": {lose: clockKeyName, fence: true, write: func(s *Store) error {
+			return s.SetWakeAbsolute(context.Background(), caseID, ClockWorkaround, absolute, 0, secs, startedOn)
+		}},
+		"SetWakeAbsolute, score write reply lost": {lose: wakeKey, fence: true, write: func(s *Store) error {
+			return s.SetWakeAbsolute(context.Background(), caseID, ClockWorkaround, absolute, 0, secs, startedOn)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			hook := &lostReplyHook{}
+			rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			rdb.AddHook(hook)
+			t.Cleanup(func() { _ = rdb.Close() })
+			store := NewStore(rdb)
+			ctx := context.Background()
+			if tc.fence {
+				registerFenced(t, store, caseID, startedOn, duration)
+			} else {
+				if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn}); err != nil {
+					t.Fatalf("SetClock() error = %v", err)
+				}
+				for _, tier := range tierSequence {
+					if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier))); err != nil {
+						t.Fatalf("AddWake() error = %v", err)
+					}
+				}
+			}
+			// Scripts loaded, so each call is one EVALSHA and the loss lands on it.
+			for _, sc := range []*redis.Script{claimBaselineScript, shiftWakeScript, setWakeAbsoluteScript, endClaimScript} {
+				if err := sc.Load(ctx, rdb).Err(); err != nil {
+					t.Fatalf("Script.Load() error = %v", err)
+				}
+			}
+			hook.arm(tc.lose)
+
+			if err := tc.write(store); err != nil {
+				t.Fatalf("write error = %v, want nil: the client's retry must not turn a won write into a failure", err)
+			}
+			for _, tier := range tierSequence {
+				if got, want := wakeScore(t, store, caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier)+pause); !got.Equal(want) {
+					t.Errorf("%d%% wake = %v, want %v (shifted by the pause exactly once)", tier, got, want)
+				}
+			}
+			meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
+			if meta.ShiftedPauseSeconds != secs {
+				t.Errorf("ShiftedPauseSeconds = %d, want %d", meta.ShiftedPauseSeconds, secs)
+			}
+			if hook.armed {
+				t.Error("the reply was never lost: the test did not reach the command it targets")
+			}
+		})
 	}
 }
