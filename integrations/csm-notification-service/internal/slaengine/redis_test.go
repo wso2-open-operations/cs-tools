@@ -353,8 +353,8 @@ func TestStore_ShiftWake_StaleBaselineShiftsNothing(t *testing.T) {
 	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 1800, time.Time{}); err != nil {
 		t.Fatalf("first ShiftWake() error = %v", err)
 	}
-	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 1800, time.Time{}); err != nil {
-		t.Fatalf("second ShiftWake() error = %v", err)
+	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 1800, time.Time{}); !errors.Is(err, errBaselineMoved) {
+		t.Fatalf("second ShiftWake() error = %v, want errBaselineMoved", err)
 	}
 	score, err := store.rdb.ZScore(ctx, wakeKey, member50).Result()
 	if err != nil {
@@ -848,5 +848,31 @@ func TestStore_BookkeepingMembers_AreNeverDueNeverMalformedAndGoWithTheLastTier(
 	}
 	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 0 {
 		t.Errorf("wake index holds %d members after the clock's tiers were removed, want 0 (fence and base go with the last tier)", n)
+	}
+}
+
+// TestStore_Claim_SeparatesAMovedBaselineFromAReplacedClock: a moved baseline
+// is retryable (errBaselineMoved), a replaced clock is a final no-op (nil).
+func TestStore_Claim_SeparatesAMovedBaselineFromAReplacedClock(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	registerFenced(t, store, caseID, startedOn, 24*time.Hour)
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 3600, 0, 3600, startedOn); err != nil {
+		t.Fatalf("ShiftWake() error = %v", err)
+	}
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 7200, 0, 7200, startedOn); !errors.Is(err, errBaselineMoved) {
+		t.Errorf("ShiftWake() from a moved baseline = %v, want errBaselineMoved", err)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn}, 0, 7200, startedOn); !errors.Is(err, errBaselineMoved) {
+		t.Errorf("SetWakeAbsolute() from a moved baseline = %v, want errBaselineMoved", err)
+	}
+	other := startedOn.Add(time.Hour)
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 7200, 3600, 7200, other); err != nil {
+		t.Errorf("ShiftWake() for a replaced clock = %v, want nil (final, not retried)", err)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn}, 3600, 7200, other); err != nil {
+		t.Errorf("SetWakeAbsolute() for a replaced clock = %v, want nil (final, not retried)", err)
 	}
 }

@@ -65,6 +65,10 @@ type fakeStore struct {
 	// errClockBusy (a realignment holding the claim), running onBusy first.
 	busyShifts int
 	onBusy     func()
+	// beforeWrite runs once, at the top of the next ShiftWake or
+	// SetWakeAbsolute: what another writer does between the caller's read and
+	// its claim.
+	beforeWrite func()
 }
 
 func newFakeStore() *fakeStore {
@@ -82,6 +86,13 @@ func (s *fakeStore) AddWake(_ context.Context, member string, at time.Time) erro
 	}
 	s.wake[member] = at
 	return nil
+}
+
+func (s *fakeStore) runBeforeWrite() {
+	if f := s.beforeWrite; f != nil {
+		s.beforeWrite = nil
+		f()
+	}
 }
 
 func (s *fakeStore) SetFence(context.Context, string, string, time.Time) error { return nil }
@@ -148,6 +159,7 @@ func (s *fakeStore) SetPaused(_ context.Context, caseID, clockType string, pause
 // member already present in wake is moved, same "never resurrect an
 // already-alerted tier" guard the real ZSCORE check gives.
 func (s *fakeStore) ShiftWake(_ context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
+	s.runBeforeWrite()
 	if s.busyShifts > 0 {
 		s.busyShifts--
 		if s.onBusy != nil {
@@ -155,8 +167,10 @@ func (s *fakeStore) ShiftWake(_ context.Context, caseID, clockType string, delta
 		}
 		return errClockBusy
 	}
-	if c := s.clocks[caseID+"|"+clockType]; c.ShiftedPauseSeconds != oldBaselineSeconds || !c.StartedAt.Equal(incarnation) {
+	if c := s.clocks[caseID+"|"+clockType]; !c.StartedAt.Equal(incarnation) {
 		return nil
+	} else if c.ShiftedPauseSeconds != oldBaselineSeconds {
+		return errBaselineMoved
 	}
 	if deltaSeconds != 0 {
 		for _, tier := range tierSequence {
@@ -174,8 +188,11 @@ func (s *fakeStore) ShiftWake(_ context.Context, caseID, clockType string, delta
 }
 
 func (s *fakeStore) SetWakeAbsolute(_ context.Context, caseID, clockType string, wakes map[int]time.Time, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
-	if c := s.clocks[caseID+"|"+clockType]; c.ShiftedPauseSeconds != oldBaselineSeconds || !c.StartedAt.Equal(incarnation) {
+	s.runBeforeWrite()
+	if c := s.clocks[caseID+"|"+clockType]; !c.StartedAt.Equal(incarnation) {
 		return nil
+	} else if c.ShiftedPauseSeconds != oldBaselineSeconds {
+		return errBaselineMoved
 	}
 	for tier, at := range wakes {
 		member := wakeMember(caseID, clockType, tier)
@@ -1931,6 +1948,149 @@ func TestResumeShift_BusyClaim_RetriesWithFreshState(t *testing.T) {
 	}
 	if len(entity.calls) != 2 {
 		t.Errorf("entity-service lookups = %d, want 2 (one per attempt)", len(entity.calls))
+	}
+}
+
+// resumeRetryFixture is a flat 24h workaround clock registered 13h ago with
+// its wakes at registration time and nothing shifted yet.
+func resumeRetryFixture(t *testing.T, pause time.Duration) (*Engine, *fakeStore, *fakeEntityClockStatus, time.Time) {
+	t.Helper()
+	old := resumeShiftBusyDelay
+	resumeShiftBusyDelay = time.Millisecond
+	t.Cleanup(func() { resumeShiftBusyDelay = old })
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	entity := &fakeEntityClockStatus{states: map[string]clockState{"case-1|workaround": {
+		Found: true, IsActive: true, Stage: "IN_PROGRESS",
+		StartedOn: &startedOn, DurationSeconds: int64((24 * time.Hour).Seconds()),
+		PauseDurationSeconds: int64(pause.Seconds()),
+	}}}
+	e.entity = entity
+	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: "24 x 7"}
+	for _, tier := range tierSequence {
+		st.wake[wakeMember("case-1", ClockWorkaround, tier)] = startedOn.Add(tierFraction(24*time.Hour, tier))
+	}
+	return e, st, entity, startedOn
+}
+
+// TestResumeShift_BaselineMovedByARealignment_RetriesForTheRemainingSegment: a
+// resume reads baseline 0 and a 10h+1s total; a realignment then writes the
+// scores for 10h and sets the baseline to 10h, so the resume's claim is
+// refused as stale. The retry re-reads and applies the 1s that is left; it
+// used to give up and leave that second out of the scores.
+func TestResumeShift_BaselineMovedByARealignment_RetriesForTheRemainingSegment(t *testing.T) {
+	e, st, entity, startedOn := resumeRetryFixture(t, 10*time.Hour+time.Second)
+	st.beforeWrite = func() {
+		for _, tier := range tierSequence {
+			st.wake[wakeMember("case-1", ClockWorkaround, tier)] = startedOn.Add(tierFraction(24*time.Hour, tier) + 10*time.Hour)
+		}
+		meta := st.clocks["case-1|workaround"]
+		meta.ShiftedPauseSeconds = int64((10 * time.Hour).Seconds())
+		st.clocks["case-1|workaround"] = meta
+	}
+
+	e.resumeShift(context.Background(), "case-1", ClockWorkaround)
+
+	for _, tier := range tierSequence {
+		want := startedOn.Add(tierFraction(24*time.Hour, tier) + 10*time.Hour + time.Second)
+		if got := st.wake[wakeMember("case-1", ClockWorkaround, tier)]; !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want %v (the realigned 10h plus the remaining 1s)", tier, got, want)
+		}
+	}
+	if got := st.clocks["case-1|workaround"].ShiftedPauseSeconds; got != 36001 {
+		t.Errorf("ShiftedPauseSeconds = %d, want 36001", got)
+	}
+	if len(entity.calls) != 2 {
+		t.Errorf("entity-service lookups = %d, want 2", len(entity.calls))
+	}
+}
+
+// TestResumeShift_AlreadyAppliedElsewhere_RetriesOnceAndChangesNothing: the
+// baseline the resume read was already moved, with the scores, by an
+// identical resume; the retry sees no remaining delta and writes nothing.
+func TestResumeShift_AlreadyAppliedElsewhere_RetriesOnceAndChangesNothing(t *testing.T) {
+	e, st, entity, startedOn := resumeRetryFixture(t, 10*time.Hour)
+	shifted := map[string]time.Time{}
+	st.beforeWrite = func() {
+		for _, tier := range tierSequence {
+			m := wakeMember("case-1", ClockWorkaround, tier)
+			st.wake[m] = startedOn.Add(tierFraction(24*time.Hour, tier) + 10*time.Hour)
+			shifted[m] = st.wake[m]
+		}
+		meta := st.clocks["case-1|workaround"]
+		meta.ShiftedPauseSeconds = int64((10 * time.Hour).Seconds())
+		st.clocks["case-1|workaround"] = meta
+	}
+
+	e.resumeShift(context.Background(), "case-1", ClockWorkaround)
+
+	for m, want := range shifted {
+		if got := st.wake[m]; !got.Equal(want) {
+			t.Errorf("%s = %v, want %v (unchanged)", m, got, want)
+		}
+	}
+	if len(entity.calls) != 2 {
+		t.Errorf("entity-service lookups = %d, want 2 (the read, then one retry that exits)", len(entity.calls))
+	}
+}
+
+// TestResumeShift_BaselineMovedOnABusinessDayClock_Retries is the same for the
+// 'WSO2 Business days' path, which writes absolute scores.
+func TestResumeShift_BaselineMovedOnABusinessDayClock_Retries(t *testing.T) {
+	old := resumeShiftBusyDelay
+	resumeShiftBusyDelay = time.Millisecond
+	defer func() { resumeShiftBusyDelay = old }()
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+	startedOn := time.Date(2026, time.October, 12, 12, 0, 0, 0, time.UTC)
+	duration := 72 * time.Hour
+	e.entity = &fakeEntityClockStatus{states: map[string]clockState{"case-1|resolution": {
+		Found: true, IsActive: true, Stage: "IN_PROGRESS", Schedule: slaScheduleWSO2BusinessDays,
+		StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
+		BusinessPauseDurationSeconds: int64((7 * time.Hour).Seconds()),
+	}}}
+	st.clocks["case-1|resolution"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: slaScheduleWSO2BusinessDays}
+	for _, tier := range []int{50, 100} {
+		st.wake[wakeMember("case-1", ClockResolution, tier)] = businessdays.AddBusinessDuration(startedOn, tierFraction(duration, tier))
+	}
+	st.beforeWrite = func() {
+		for _, tier := range []int{50, 100} {
+			st.wake[wakeMember("case-1", ClockResolution, tier)] = businessdays.AddBusinessDuration(startedOn, tierFraction(duration, tier)+6*time.Hour)
+		}
+		meta := st.clocks["case-1|resolution"]
+		meta.ShiftedPauseSeconds = int64((6 * time.Hour).Seconds())
+		st.clocks["case-1|resolution"] = meta
+	}
+	st.busyShifts = 0
+
+	e.resumeShift(context.Background(), "case-1", ClockResolution)
+
+	for _, tier := range []int{50, 100} {
+		want := businessdays.AddBusinessDuration(startedOn, tierFraction(duration, tier)+7*time.Hour)
+		if got := st.wake[wakeMember("case-1", ClockResolution, tier)]; !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want %v (the full 7h business pause)", tier, got, want)
+		}
+	}
+	if got := st.clocks["case-1|resolution"].ShiftedPauseSeconds; got != int64((7 * time.Hour).Seconds()) {
+		t.Errorf("ShiftedPauseSeconds = %d, want 25200", got)
+	}
+}
+
+// TestResumeShift_ReplacedClock_IsNotRetried: a refusal for a replaced clock
+// is final, the resume was about a clock that no longer exists.
+func TestResumeShift_ReplacedClock_IsNotRetried(t *testing.T) {
+	e, st, entity, startedOn := resumeRetryFixture(t, 10*time.Hour)
+	st.beforeWrite = func() {
+		meta := st.clocks["case-1|workaround"]
+		meta.StartedAt = startedOn.Add(time.Hour)
+		st.clocks["case-1|workaround"] = meta
+	}
+
+	e.resumeShift(context.Background(), "case-1", ClockWorkaround)
+
+	if len(entity.calls) != 1 {
+		t.Errorf("entity-service lookups = %d, want 1 (no retry)", len(entity.calls))
 	}
 }
 

@@ -501,7 +501,7 @@ func (s *Store) SetShiftedPauseSeconds(ctx context.Context, caseID, clockType st
 //     once its wake-index write is done (endClaimScript); the stamp's expiry
 //     only bounds how long a crashed owner can block the clock.
 //
-// Returns 1 claimed, 0 refused (stale baseline or replaced clock), 2 busy.
+// Returns 1 claimed, 0 refused (replaced clock), 2 busy, 3 baseline moved.
 var claimBaselineScript = redis.NewScript(`
 local current = redis.call('HGET', KEYS[1], 'shiftedPauseSeconds')
 local startedAt = redis.call('HGET', KEYS[1], 'startedAt')
@@ -509,7 +509,7 @@ if (startedAt or '') ~= ARGV[4] then
 	return 0
 end
 if (current or '0') ~= ARGV[1] then
-	return 0
+	return 3
 end
 local held = redis.call('HGET', KEYS[1], 'claimHeldUntil')
 if held and (tonumber(held) or 0) > tonumber(ARGV[6]) then
@@ -525,6 +525,13 @@ return 1
 // written; the caller's work is retried by whatever triggers it next.
 var errClockBusy = errors.New("slaengine: clock has a wake-index write in flight")
 
+// errBaselineMoved reports a claim refused because the clock's baseline is no
+// longer the one the caller diffed against (another resume or a realignment
+// moved it since the caller read the clock). Nothing was written. Unlike a
+// refusal for a replaced clock, which returns nil, the caller's view is merely
+// stale, so it should re-read and decide again.
+var errBaselineMoved = errors.New("slaengine: clock baseline moved since it was read")
+
 // claimHold is how long a claim's in-flight stamp blocks other claims if its
 // owner never clears it. The write it guards is one Redis script call.
 const claimHold = 30 * time.Second
@@ -533,6 +540,7 @@ type claimOutcome int
 
 const (
 	claimRefused claimOutcome = iota
+	claimStale
 	claimWon
 	claimBusy
 )
@@ -562,6 +570,8 @@ func (s *Store) claimBaseline(ctx context.Context, key string, oldSeconds, newSe
 		return claimWon, heldUntil, nil
 	case 2:
 		return claimBusy, 0, nil
+	case 3:
+		return claimStale, 0, nil
 	}
 	return claimRefused, 0, nil
 }
@@ -665,6 +675,8 @@ func (s *Store) ShiftWake(ctx context.Context, caseID, clockType string, deltaSe
 	switch outcome {
 	case claimBusy:
 		return errClockBusy
+	case claimStale:
+		return errBaselineMoved
 	case claimRefused:
 		return nil
 	}
@@ -767,7 +779,8 @@ return 1
 // same as ShiftWake, and incarnation is the clock incarnation (StartedAt) the
 // caller read the clock under: a refused claim (replaced clock, moved
 // baseline) writes nothing, and a claim made while another one's wake-index
-// write is in flight returns errClockBusy.
+// write is in flight returns errClockBusy, and one whose baseline moved since
+// the caller read it returns errBaselineMoved.
 func (s *Store) SetWakeAbsolute(ctx context.Context, caseID, clockType string, wakes map[int]time.Time, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
 	if len(wakes) == 0 {
 		return nil
@@ -780,6 +793,8 @@ func (s *Store) SetWakeAbsolute(ctx context.Context, caseID, clockType string, w
 	switch outcome {
 	case claimBusy:
 		return errClockBusy
+	case claimStale:
+		return errBaselineMoved
 	case claimRefused:
 		return nil
 	}

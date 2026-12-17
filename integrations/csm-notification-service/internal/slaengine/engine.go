@@ -953,7 +953,8 @@ func (e *Engine) resumeShift(ctx context.Context, caseID, clockType string) {
 }
 
 // resumeShiftBusyAttempts and resumeShiftBusyDelay bound how long a resume
-// waits out a realignment that holds the clock's claim (errClockBusy): the
+// waits out a realignment that holds the clock's claim (errClockBusy) or
+// finds the baseline moved under it (errBaselineMoved): the
 // claim covers one script call, so a short wait is enough. Every attempt
 // re-reads the clock and entity-service, never reusing an earlier delta.
 // Vars so a test can shorten the wait.
@@ -994,8 +995,12 @@ func (e *Engine) resumeShiftOnce(ctx context.Context, caseID, clockType string) 
 	// The baseline is claimed before the entries move — see
 	// Store.ShiftWake's own doc comment for why that order.
 	if err := e.store.ShiftWake(ctx, caseID, clockType, delta, meta.ShiftedPauseSeconds, state.PauseDurationSeconds, meta.StartedAt); err != nil {
+		if errors.Is(err, errBaselineMoved) {
+			slog.InfoContext(ctx, "slaengine: clock baseline moved during this resume, re-reading", "caseId", caseID, "clockType", clockType)
+			return true
+		}
 		slog.ErrorContext(ctx, "slaengine: failed to shift wake entries after resume", "caseId", caseID, "clockType", clockType, "deltaSeconds", delta, "err", err)
-		return errors.Is(err, errClockBusy)
+		return errors.Is(err, errClockBusy) || errors.Is(err, errBaselineMoved)
 	}
 	return false
 }
@@ -1049,8 +1054,12 @@ func (e *Engine) resumeShiftBusinessDays(ctx context.Context, caseID, clockType 
 	}
 	// Same baseline-first order as ShiftWake.
 	if err := e.store.SetWakeAbsolute(ctx, caseID, clockType, wakes, meta.ShiftedPauseSeconds, state.BusinessPauseDurationSeconds, meta.StartedAt); err != nil {
+		if errors.Is(err, errBaselineMoved) {
+			slog.InfoContext(ctx, "slaengine: clock baseline moved during this resume, re-reading", "caseId", caseID, "clockType", clockType)
+			return true
+		}
 		slog.ErrorContext(ctx, "slaengine: failed to recompute business-day wake entries after resume", "caseId", caseID, "clockType", clockType, "err", err)
-		return errors.Is(err, errClockBusy)
+		return errors.Is(err, errClockBusy) || errors.Is(err, errBaselineMoved)
 	}
 	return false
 }
@@ -1560,6 +1569,10 @@ func (e *Engine) realignWakes(ctx context.Context, caseID, clockType string, met
 		baseline = state.BusinessPauseDurationSeconds
 	}
 	if err := e.store.SetWakeAbsolute(ctx, caseID, clockType, wakes, meta.ShiftedPauseSeconds, baseline, meta.StartedAt); err != nil {
+		if errors.Is(err, errBaselineMoved) {
+			slog.InfoContext(ctx, "slaengine: another write moved this clock's baseline since this tick read it, leaving its wake entries for the next tick to realign", "caseId", caseID, "clockType", clockType)
+			return
+		}
 		if errors.Is(err, errClockBusy) {
 			slog.InfoContext(ctx, "slaengine: a resume is mid-shift on this clock, leaving its wake entries for the next tick to realign", "caseId", caseID, "clockType", clockType)
 			return
