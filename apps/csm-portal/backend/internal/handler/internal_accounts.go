@@ -19,12 +19,14 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/mail"
 	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
 )
 
 // entityInternalAccountClient abstracts the entity service calls that set up
@@ -38,15 +40,30 @@ type entityInternalAccountClient interface {
 	UpdateProjectContactRoles(ctx context.Context, projectID, email string, roles []string) error
 }
 
+// identityLookup finds a person in the identity provider (SCIM).
+type identityLookup interface {
+	SearchUser(ctx context.Context, email string) (*scim.UserInfo, error)
+}
+
 // InternalAccountHandler handles the admin routes for internal accounts: the
 // entity service does the work and checks the inputs, so bodies pass through.
 type InternalAccountHandler struct {
 	entity entityInternalAccountClient
+	// identity supplies the name of a person invited to an internal project.
+	// Nil leaves the invitation as sent.
+	identity identityLookup
 }
 
 // NewInternalAccountHandler creates an InternalAccountHandler backed by the given entity client.
 func NewInternalAccountHandler(entity entityInternalAccountClient) *InternalAccountHandler {
 	return &InternalAccountHandler{entity: entity}
+}
+
+// WithIdentityLookup makes an invitation to an internal project take the
+// person's name from the identity provider, as Add User does.
+func (h *InternalAccountHandler) WithIdentityLookup(identity identityLookup) *InternalAccountHandler {
+	h.identity = identity
+	return h
 }
 
 // CreateAccount handles POST /accounts.
@@ -61,9 +78,80 @@ func (h *InternalAccountHandler) CreateAccountProject(w http.ResponseWriter, r *
 	h.forward(w, r, "id", "Failed to create project.", h.entity.CreateAccountProject)
 }
 
-// InviteProjectContact handles POST /projects/{id}/contacts.
+// InviteProjectContact handles POST /projects/{id}/contacts. On an internal
+// project the person's first and last name come from the identity provider, as
+// in Add User, unless the caller sent one. Any other project is forwarded as is.
 func (h *InternalAccountHandler) InviteProjectContact(w http.ResponseWriter, r *http.Request) {
-	h.forward(w, r, "id", "Failed to invite contact.", h.entity.InviteProjectContact)
+	h.forward(w, r, "id", "Failed to invite contact.", func(ctx context.Context, id string, body []byte) ([]byte, error) {
+		body, err := h.withIdentityName(ctx, id, body)
+		if err != nil {
+			return nil, err
+		}
+		return h.entity.InviteProjectContact(ctx, id, body)
+	})
+}
+
+// identityNameError is a refusal whose message is safe to show the admin.
+type identityNameError string
+
+func (e identityNameError) Error() string { return string(e) }
+
+// withIdentityName adds the identity provider's first and last name to an
+// invitation body that carries neither, on an internal project only.
+func (h *InternalAccountHandler) withIdentityName(ctx context.Context, projectID string, body []byte) ([]byte, error) {
+	if h.identity == nil {
+		return body, nil
+	}
+	var in map[string]any
+	if err := json.Unmarshal(body, &in); err != nil {
+		return body, nil
+	}
+	// The upstream decoder matches keys case-insensitively, so every spelling counts.
+	email, first, last := foldedString(in, "email"), foldedString(in, "firstName"), foldedString(in, "lastName")
+	if first != "" || last != "" || email == "" {
+		return body, nil
+	}
+	internal, err := h.entity.ProjectIsInternal(ctx, projectID)
+	if err != nil || !internal {
+		return body, err
+	}
+	info, err := h.identity.SearchUser(ctx, email)
+	if err != nil {
+		slog.ErrorContext(ctx, "InviteProjectContact: scim SearchUser failed", "err", scimFailureCause(err))
+		return nil, identityNameError("Could not look up this email in the identity provider. Please try again.")
+	}
+	if info == nil {
+		return nil, identityNameError("No matching user was found in the identity provider for this email. Please verify the email address.")
+	}
+	first, last = strings.TrimSpace(info.FirstName), strings.TrimSpace(info.LastName)
+	if first == "" && last == "" {
+		return nil, identityNameError("The identity provider has no name on file for this email.")
+	}
+	deleteFolded(in, "firstName")
+	deleteFolded(in, "lastName")
+	in["firstName"], in["lastName"] = first, last
+	return json.Marshal(in)
+}
+
+// foldedString returns the trimmed string value of every key that equals name
+// ignoring case, joined, so any spelling that holds text is seen.
+func foldedString(m map[string]any, name string) string {
+	var out string
+	for k, v := range m {
+		if s, ok := v.(string); ok && strings.EqualFold(k, name) {
+			out += strings.TrimSpace(s)
+		}
+	}
+	return out
+}
+
+// deleteFolded removes every key that equals name ignoring case.
+func deleteFolded(m map[string]any, name string) {
+	for k := range m {
+		if strings.EqualFold(k, name) {
+			delete(m, k)
+		}
+	}
 }
 
 // RemoveProjectContact handles POST /projects/{id}/contacts/remove with {"email": ...}.
@@ -197,6 +285,11 @@ func (h *InternalAccountHandler) forward(
 
 	result, err := call(r.Context(), id, body)
 	if err != nil {
+		var nameErr identityNameError
+		if errors.As(err, &nameErr) {
+			writeError(w, http.StatusBadRequest, nameErr.Error())
+			return
+		}
 		slog.ErrorContext(r.Context(), failMsg, "userID", user.UserID, "id", id, "err", err)
 		// The entity service's 400/409 reason (a repeated name or key, a domain that
 		// is not allowed) is what the admin needs to fix the form, so it is shown.

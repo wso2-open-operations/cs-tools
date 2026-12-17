@@ -5272,6 +5272,8 @@ paths:
       description: |
         Admin only. Passed to the entity service: the address must be in an allowed domain and
         nothing goes to Salesforce. Registered there only when portal writes are enabled.
+        On an internal project, a body with no `firstName` or `lastName` gets them from the
+        identity provider (SCIM); no match, no name on file or a failed lookup is a 400.
       operationId: postProjectContact
       parameters:
         - name: id
