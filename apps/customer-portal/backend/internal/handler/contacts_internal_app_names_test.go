@@ -76,6 +76,7 @@ func TestInternalAppSupport_ValidateRefusesWithoutIdentityName(t *testing.T) {
 	cases := map[string]*fakeIdentity{
 		"not in the identity provider": {},
 		"no name on file":              {info: &scim.UserInfo{}},
+		"only a first name on file":    {info: &scim.UserInfo{FirstName: "Jane"}},
 		"lookup failed":                {err: errors.New("boom")},
 	}
 	for name, idp := range cases {

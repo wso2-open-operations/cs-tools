@@ -534,8 +534,8 @@ func (h *ContactHandler) lookupInviteeName(w http.ResponseWriter, r *http.Reques
 		return "", "", false
 	}
 	first, last = strings.TrimSpace(info.FirstName), strings.TrimSpace(info.LastName)
-	if first == "" && last == "" {
-		writeError(w, http.StatusBadRequest, "The identity provider has no name on file for this email.")
+	if first == "" || last == "" {
+		writeError(w, http.StatusBadRequest, "The identity provider has no full name on file for this email.")
 		return "", "", false
 	}
 	return first, last, true
