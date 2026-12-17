@@ -1464,10 +1464,55 @@ func (e *Engine) verifyTierStillDue(ctx context.Context, caseID, clockType strin
 		return tierDue, state
 	}
 	slog.WarnContext(ctx, "slaengine: entity-service's own clock duration/pause timing puts this tier's real due instant still in the future, this engine's own wake schedule was stale — this tier was not genuinely reached, rescheduling", "caseId", caseID, "clockType", clockType, "tier", tier, "dueAt", dueAt)
-	if err := e.store.AddWake(ctx, wakeMember(caseID, clockType, tier), dueAt); err != nil {
-		slog.ErrorContext(ctx, "slaengine: failed to reschedule a not-yet-due tier's wake entry to its real due instant", "caseId", caseID, "clockType", clockType, "tier", tier, "err", err)
-	}
+	e.realignWakes(ctx, caseID, clockType, meta, state)
 	return tierNotYetDue, state
+}
+
+// realignWakes rewrites every still-pending wake entry of one clock to the
+// due instant entity-service's own state gives it (tierDueAt) and records
+// that state's pause total as the clock's shifted-pause baseline, in one
+// baseline-claimed write (SetWakeAbsolute, the call resumeShiftBusinessDays
+// makes). verifyTierStillDue calls it once a due wake turns out to be early.
+//
+// It replaces a plain AddWake of the one early tier. That left the baseline
+// where it was while the new score already carried the whole pause total
+// entity-service reported, so the next resume -- diffing the then-current
+// total against the stale baseline (resumeShift) -- pushed the tier forward
+// by a pause segment its score already included. A real production case: a
+// 24x7 workaround clock whose 50% wake was realigned this way and resumed
+// once more alerted about nine and a half hours late, and its 75% wake
+// ended up past the instant the workaround was provided, so it never fired.
+// Writing the baseline with the scores keeps resumeShift's diff to the
+// segments this write has not seen, and bringing the other pending tiers
+// along (SetWakeAbsolute touches only members still in the index, so an
+// alerted-and-removed tier is never resurrected) leaves the whole clock
+// agreeing with entity-service rather than one tier of it.
+//
+// The baseline is claimed against meta.ShiftedPauseSeconds, read at the
+// start of this tick: a resume that moved it in between shifted every
+// pending member itself, this write is then skipped, and the next tick
+// re-examines the still-due member against the then-current state. For a
+// 'WSO2 Business days' clock the baseline is the business pause, the unit
+// resumeShiftBusinessDays and reconcileClock record and read back.
+func (e *Engine) realignWakes(ctx context.Context, caseID, clockType string, meta ClockMeta, state clockState) {
+	wakes := make(map[int]time.Time, len(tierSequence))
+	for _, t := range tierSequence {
+		if t <= meta.AlertedTier {
+			continue
+		}
+		at, ok := tierDueAt(state, t)
+		if !ok {
+			return
+		}
+		wakes[t] = at
+	}
+	baseline := state.PauseDurationSeconds
+	if state.Schedule == slaScheduleWSO2BusinessDays {
+		baseline = state.BusinessPauseDurationSeconds
+	}
+	if err := e.store.SetWakeAbsolute(ctx, caseID, clockType, wakes, meta.ShiftedPauseSeconds, baseline); err != nil {
+		slog.ErrorContext(ctx, "slaengine: failed to realign a not-yet-due clock's wake entries to their real due instants", "caseId", caseID, "clockType", clockType, "err", err)
+	}
 }
 
 // tierDueAt computes the real instant entity-service's own clock state says

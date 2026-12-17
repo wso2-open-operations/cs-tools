@@ -1651,6 +1651,189 @@ func TestTick_EntityServiceDurationMathShowsTierNotYetDue_DefersAndReschedules(t
 	}
 }
 
+// TestTick_NotYetDueReschedule_ThenResume_ShiftsOnlyByTheNewPauseSegment is
+// the regression test for a real production delay: a 50% wake found early
+// (an earlier resume's shift had not landed) was rescheduled to its real due
+// instant -- start plus half the duration plus the pause total so far -- but
+// the clock's shifted-pause baseline was left behind. The next resume diffed
+// entity-service's new total against that stale baseline and pushed the
+// already-realigned wake forward by the whole earlier pause a second time:
+// the 50% alert went out about nine and a half hours late, and the 75% wake
+// landed past the instant the workaround was provided, so it never fired.
+// The reschedule now writes the baseline with the scores and brings the
+// other pending tiers along, so a resume afterwards moves every wake by the
+// new segment only.
+func TestTick_NotYetDueReschedule_ThenResume_ShiftsOnlyByTheNewPauseSegment(t *testing.T) {
+	st := newFakeStore()
+	chat := &fakeChat{}
+	e := newTestEngine(st, chat, &fakePublisher{})
+	now := weekdayDaytime
+	startedOn := now.Add(-20 * time.Hour)
+	duration := 24 * time.Hour
+	pausedSoFar := 10 * time.Hour
+	running := clockState{
+		Found: true, IsActive: true, Stage: "IN_PROGRESS",
+		StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
+		PauseDurationSeconds: int64(pausedSoFar.Seconds()),
+	}
+	entity := &fakeEntityClockStatus{states: map[string]clockState{"case-1|workaround": running}}
+	e.entity = entity
+
+	// The 50% wake is due now although the clock has 10h of pause behind it;
+	// 75% and 100% still sit where registration put them (never shifted
+	// either).
+	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: "24 x 7"}
+	st.wake[wakeMember("case-1", ClockWorkaround, 50)] = now.Add(-time.Minute)
+	st.wake[wakeMember("case-1", ClockWorkaround, 75)] = startedOn.Add(duration * 3 / 4)
+	st.wake[wakeMember("case-1", ClockWorkaround, 100)] = startedOn.Add(duration)
+
+	if err := e.Tick(context.Background(), now); err != nil {
+		t.Fatalf("Tick() error = %v", err)
+	}
+	if len(chat.calls) != 0 {
+		t.Fatalf("chat calls = %+v, want none: the real 50%% instant is still 2h away", chat.calls)
+	}
+	for tier, want := range map[int]time.Time{
+		50:  startedOn.Add(duration/2 + pausedSoFar),
+		75:  startedOn.Add(duration*3/4 + pausedSoFar),
+		100: startedOn.Add(duration + pausedSoFar),
+	} {
+		if got := st.wake[wakeMember("case-1", ClockWorkaround, tier)]; !got.Equal(want) {
+			t.Errorf("after the reschedule, %d%% wake = %v, want %v", tier, got, want)
+		}
+	}
+	meta, _, _ := st.GetClock(context.Background(), "case-1", ClockWorkaround)
+	if meta.ShiftedPauseSeconds != int64(pausedSoFar.Seconds()) {
+		t.Fatalf("ShiftedPauseSeconds after the reschedule = %d, want %d (the pause the new scores already carry)", meta.ShiftedPauseSeconds, int64(pausedSoFar.Seconds()))
+	}
+	if meta.AlertedTier != 0 {
+		t.Fatalf("AlertedTier = %d, want 0", meta.AlertedTier)
+	}
+
+	// A later 30-minute pause ends: entity-service reports the whole total,
+	// and the resume must move every wake by that segment only.
+	segment := 30 * time.Minute
+	running.PauseDurationSeconds = int64((pausedSoFar + segment).Seconds())
+	entity.states["case-1|workaround"] = running
+	e.ApplyStateEffects(context.Background(), "case-1", "Work In Progress")
+
+	for tier, want := range map[int]time.Time{
+		50:  startedOn.Add(duration/2 + pausedSoFar + segment),
+		75:  startedOn.Add(duration*3/4 + pausedSoFar + segment),
+		100: startedOn.Add(duration + pausedSoFar + segment),
+	} {
+		if got := st.wake[wakeMember("case-1", ClockWorkaround, tier)]; !got.Equal(want) {
+			t.Errorf("after the resume, %d%% wake = %v, want %v (shifted by the 30m segment only, not by the 10h again)", tier, got, want)
+		}
+	}
+	meta, _, _ = st.GetClock(context.Background(), "case-1", ClockWorkaround)
+	if meta.ShiftedPauseSeconds != int64((pausedSoFar + segment).Seconds()) {
+		t.Errorf("ShiftedPauseSeconds after the resume = %d, want %d", meta.ShiftedPauseSeconds, int64((pausedSoFar+segment).Seconds()))
+	}
+}
+
+// TestTick_NotYetDueReschedule_LeavesAnAlertedTierAlone covers the
+// reschedule of a later tier: with 50% already alerted (its member gone), an
+// early 75% wake realigns 75% and 100% only, and the removed 50% member is
+// not brought back.
+func TestTick_NotYetDueReschedule_LeavesAnAlertedTierAlone(t *testing.T) {
+	st := newFakeStore()
+	chat := &fakeChat{}
+	e := newTestEngine(st, chat, &fakePublisher{})
+	now := weekdayDaytime
+	startedOn := now.Add(-20 * time.Hour)
+	duration := 24 * time.Hour
+	pausedSoFar := 4 * time.Hour
+	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
+		"case-1|workaround": {
+			Found: true, IsActive: true, Stage: "IN_PROGRESS",
+			StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
+			PauseDurationSeconds: int64(pausedSoFar.Seconds()),
+		},
+	}}
+	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, AlertedTier: 50}
+	st.wake[wakeMember("case-1", ClockWorkaround, 75)] = now.Add(-time.Minute)
+	st.wake[wakeMember("case-1", ClockWorkaround, 100)] = startedOn.Add(duration)
+
+	if err := e.Tick(context.Background(), now); err != nil {
+		t.Fatalf("Tick() error = %v", err)
+	}
+	if len(chat.calls) != 0 {
+		t.Fatalf("chat calls = %+v, want none", chat.calls)
+	}
+	if _, back := st.wake[wakeMember("case-1", ClockWorkaround, 50)]; back {
+		t.Error("the already-alerted 50% member was resurrected")
+	}
+	for tier, want := range map[int]time.Time{
+		75:  startedOn.Add(duration*3/4 + pausedSoFar),
+		100: startedOn.Add(duration + pausedSoFar),
+	} {
+		if got := st.wake[wakeMember("case-1", ClockWorkaround, tier)]; !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want %v", tier, got, want)
+		}
+	}
+	meta, _, _ := st.GetClock(context.Background(), "case-1", ClockWorkaround)
+	if meta.AlertedTier != 50 || meta.ShiftedPauseSeconds != int64(pausedSoFar.Seconds()) {
+		t.Errorf("meta = alertedTier %d, shiftedPause %d; want 50 and %d", meta.AlertedTier, meta.ShiftedPauseSeconds, int64(pausedSoFar.Seconds()))
+	}
+}
+
+// TestTick_NotYetDueReschedule_BusinessDayClock_RecordsTheBusinessPauseAsBaseline
+// covers the 'WSO2 Business days' schedule: the realigned scores come from
+// AddBusinessDuration(start, fraction + businessPause), the formula
+// resumeShiftBusinessDays uses, and the baseline recorded with them is the
+// business pause (the unit that path reads back), not the flat wall-clock
+// total -- so the resume that follows recomputes from the right figure.
+func TestTick_NotYetDueReschedule_BusinessDayClock_RecordsTheBusinessPauseAsBaseline(t *testing.T) {
+	st := newFakeStore()
+	chat := &fakeChat{}
+	e := newTestEngine(st, chat, &fakePublisher{})
+	now := weekdayDaytime // a Wednesday
+	startedOn := time.Date(2026, time.October, 12, 12, 0, 0, 0, time.UTC) // the Monday before
+	duration := 72 * time.Hour
+	businessPause := 6 * time.Hour
+	flatPause := 54 * time.Hour // spans the weekend before, so it differs from the business figure
+	running := clockState{
+		Found: true, IsActive: true, Stage: "IN_PROGRESS", Schedule: slaScheduleWSO2BusinessDays,
+		StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
+		PauseDurationSeconds: int64(flatPause.Seconds()), BusinessPauseDurationSeconds: int64(businessPause.Seconds()),
+	}
+	entity := &fakeEntityClockStatus{states: map[string]clockState{"case-1|resolution": running}}
+	e.entity = entity
+	st.clocks["case-1|resolution"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: slaScheduleWSO2BusinessDays}
+	st.wake[wakeMember("case-1", ClockResolution, 50)] = now.Add(-time.Minute)
+	st.wake[wakeMember("case-1", ClockResolution, 100)] = businessdays.AddBusinessDuration(startedOn, duration)
+
+	if err := e.Tick(context.Background(), now); err != nil {
+		t.Fatalf("Tick() error = %v", err)
+	}
+	if len(chat.calls) != 0 {
+		t.Fatalf("chat calls = %+v, want none", chat.calls)
+	}
+	if got, want := st.wake[wakeMember("case-1", ClockResolution, 50)], businessdays.AddBusinessDuration(startedOn, duration/2+businessPause); !got.Equal(want) {
+		t.Errorf("50%% wake = %v, want %v", got, want)
+	}
+	meta, _, _ := st.GetClock(context.Background(), "case-1", ClockResolution)
+	if meta.ShiftedPauseSeconds != int64(businessPause.Seconds()) {
+		t.Fatalf("ShiftedPauseSeconds = %d, want %d (the business pause, not the flat %d)", meta.ShiftedPauseSeconds, int64(businessPause.Seconds()), int64(flatPause.Seconds()))
+	}
+
+	moreBusinessPause := 2 * time.Hour
+	running.BusinessPauseDurationSeconds = int64((businessPause + moreBusinessPause).Seconds())
+	running.PauseDurationSeconds = int64((flatPause + moreBusinessPause).Seconds())
+	entity.states["case-1|resolution"] = running
+	e.ApplyStateEffects(context.Background(), "case-1", "Work In Progress")
+
+	for tier, want := range map[int]time.Time{
+		50:  businessdays.AddBusinessDuration(startedOn, duration/2+businessPause+moreBusinessPause),
+		100: businessdays.AddBusinessDuration(startedOn, duration+businessPause+moreBusinessPause),
+	} {
+		if got := st.wake[wakeMember("case-1", ClockResolution, tier)]; !got.Equal(want) {
+			t.Errorf("after the resume, %d%% wake = %v, want %v", tier, got, want)
+		}
+	}
+}
+
 // TestTick_EntityServiceConfirmsClockStillActive_StillSendsTheAlert proves
 // the new check is not a blanket suppression -- a clock entity-service
 // still considers live (the overwhelmingly common case: a real, ongoing
