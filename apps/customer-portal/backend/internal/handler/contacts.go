@@ -246,13 +246,7 @@ func (h *ContactHandler) CreateProjectContact(w http.ResponseWriter, r *http.Req
 			return
 		}
 		membershipReq := dto.BuildCreateProjectMembershipRequest(req, user.Email)
-		internalApp, err := h.isInternalAppProject(r.Context(), projectID)
-		if err != nil {
-			slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
-			mapUpstreamError(w, err, "Failed to retrieve project details.")
-			return
-		}
-		if internalApp {
+		if h.isInternalAppProject(r.Context(), user, projectID) {
 			// The name comes from the identity provider, never from the browser.
 			first, last, ok := h.lookupInviteeName(w, r, user, req.ContactEmail)
 			if !ok {
@@ -511,16 +505,19 @@ func (h *ContactHandler) ValidateProjectContact(w http.ResponseWriter, r *http.R
 }
 
 // isInternalAppProject reports whether the project is an Internal App Support
-// project. It is false, without a read, when no identity lookup is wired.
-func (h *ContactHandler) isInternalAppProject(ctx context.Context, projectID string) (bool, error) {
+// project. It is false, without a read, when no identity lookup is wired. A
+// failed read is logged and counts as "no", so the add keeps the flow every
+// other project type has and is never blocked by this check.
+func (h *ContactHandler) isInternalAppProject(ctx context.Context, user *middleware.UserInfo, projectID string) bool {
 	if h.identity == nil {
-		return false, nil
+		return false
 	}
 	project, err := h.entity.GetProject(ctx, projectID)
 	if err != nil {
-		return false, err
+		slog.WarnContext(ctx, "entity GetProject failed; adding the contact without the identity provider's name", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
+		return false
 	}
-	return isInternalAppSupportType(project.SubscriptionType), nil
+	return isInternalAppSupportType(project.SubscriptionType)
 }
 
 // lookupInviteeName returns the first and last name the identity provider
@@ -549,13 +546,7 @@ func (h *ContactHandler) lookupInviteeName(w http.ResponseWriter, r *http.Reques
 // reports true when it wrote a response, which is also the case for a failed
 // lookup. For any other project type it writes nothing and reports false.
 func (h *ContactHandler) writeInternalAppInvitee(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID, email string) bool {
-	internalApp, err := h.isInternalAppProject(r.Context(), projectID)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
-		mapUpstreamError(w, err, "Failed to retrieve project details.")
-		return true
-	}
-	if !internalApp {
+	if !h.isInternalAppProject(r.Context(), user, projectID) {
 		return false
 	}
 	first, last, ok := h.lookupInviteeName(w, r, user, email)

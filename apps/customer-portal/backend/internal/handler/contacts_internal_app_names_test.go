@@ -135,3 +135,23 @@ func TestInternalAppSupport_OtherProjectTypesUnchanged(t *testing.T) {
 		t.Errorf("identity provider called %d times, want 0", idp.calls)
 	}
 }
+
+// TestInternalAppSupport_ProjectReadFailureKeepsTheExistingFlow: when the project
+// type cannot be read, the add goes ahead as it does for any other project type.
+func TestInternalAppSupport_ProjectReadFailureKeepsTheExistingFlow(t *testing.T) {
+	mux, f, idp := newInternalAppMux("subscription")
+	f.resolver.err = errors.New("boom") // the caller is a project Admin only, so nothing else reads the project
+
+	if rec := serveContact(mux, http.MethodPost, contactsPath(), typedNameBody); rec.Code != http.StatusOK {
+		t.Fatalf("create: status = %d, want 200; body %s", rec.Code, rec.Body)
+	}
+	if got := f.memberships.create; got.FirstName != "Typed" || got.LastName != "Name" {
+		t.Errorf("created with name %q %q, want the typed Typed Name", got.FirstName, got.LastName)
+	}
+	if rec := serveContact(mux, http.MethodPost, validatePath(), `{"contactEmail":"jane@wso2.com"}`); rec.Code != http.StatusOK {
+		t.Fatalf("validate: status = %d, want 200; body %s", rec.Code, rec.Body)
+	}
+	if idp.calls != 0 {
+		t.Errorf("identity provider called %d times, want 0", idp.calls)
+	}
+}
