@@ -576,7 +576,7 @@ func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType str
 		args = append(args, wakeMember(caseID, clockType, tier))
 	}
 	if err := shiftWakeScript.Run(ctx, s.rdb, []string{wakeKey}, args...).Err(); err != nil {
-		s.releaseBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds)
+		s.releaseBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds, err)
 		return err
 	}
 	s.endClaim(ctx, key, heldUntil)
@@ -585,9 +585,23 @@ func (s *Store) shiftAndEndClaim(ctx context.Context, key, caseID, clockType str
 
 // releaseBaseline puts a claimed baseline back, and ends the claim, after the
 // wake-index write that followed it failed, so a retry of the same resume can
-// shift again. Best effort: if it fails too, the entries stay unshifted (see
+// shift again -- but only when the failure proves the write did not run.
+// Only an error reply from Redis itself does (the server refused the call
+// before executing it: a read-only replica, out of memory, a cross-slot
+// refusal). Any other error (a timeout, a lost reply, a closed connection)
+// leaves it unknown whether the scores already moved, and putting the baseline
+// back over scores that did would make the next resume shift them by the
+// whole pause again, delaying alerts. So the baseline stays as claimed (a
+// wake at worst one pause segment early, which verifyTierStillDue corrects
+// before any alert) and the in-flight stamp is left to expire. Best effort:
+// if the restore fails too, the entries stay unshifted (see
 // claimBaselineScript).
-func (s *Store) releaseBaseline(ctx context.Context, key string, heldUntil, oldSeconds, newSeconds int64) {
+func (s *Store) releaseBaseline(ctx context.Context, key string, heldUntil, oldSeconds, newSeconds int64, writeErr error) {
+	var serverErr redis.Error
+	if !errors.As(writeErr, &serverErr) {
+		slog.WarnContext(ctx, "slaengine: wake write outcome unknown, keeping the claimed baseline", "key", key, "err", writeErr)
+		return
+	}
 	if err := endClaimScript.Run(context.WithoutCancel(ctx), s.rdb, []string{key},
 		strconv.FormatInt(heldUntil, 10), strconv.FormatInt(newSeconds, 10), strconv.FormatInt(oldSeconds, 10)).Err(); err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to restore shifted-pause baseline after a failed wake shift", "key", key, "err", err)
@@ -644,7 +658,7 @@ func (s *Store) SetWakeAbsolute(ctx context.Context, caseID, clockType string, w
 		args = append(args, wakeMember(caseID, clockType, tier), float64(at.Unix()))
 	}
 	if err := setWakeAbsoluteScript.Run(ctx, s.rdb, []string{wakeKey}, args...).Err(); err != nil {
-		s.releaseBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds)
+		s.releaseBaseline(ctx, key, heldUntil, oldBaselineSeconds, newBaselineSeconds, err)
 		return err
 	}
 	s.endClaim(ctx, key, heldUntil)

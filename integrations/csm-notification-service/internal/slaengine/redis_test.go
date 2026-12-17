@@ -18,6 +18,7 @@ package slaengine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -572,5 +573,66 @@ func TestStore_ReplacedClock_StaleRealignmentWritesNothing(t *testing.T) {
 	meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
 	if meta.ShiftedPauseSeconds != 0 {
 		t.Errorf("ShiftedPauseSeconds = %d, want 0 (the replacement's, not the old clock's %d)", meta.ShiftedPauseSeconds, int64(pause.Seconds()))
+	}
+}
+
+// replyLostHook runs every script that names the wake index to completion on
+// the server and then reports a client-side error, the shape of a timeout or
+// a lost reply: the write happened, the caller cannot tell.
+type replyLostHook struct{}
+
+func (replyLostHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (replyLostHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (replyLostHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		if args := cmd.Args(); err == nil && len(args) > 3 && args[3] == wakeKey {
+			return errors.New("i/o timeout")
+		}
+		return err
+	}
+}
+
+// TestStore_WakeWriteReplyLost_KeepsTheClaimedBaseline is the regression test
+// for restoring the baseline after an ambiguous failure. The wake write ran
+// but its reply was lost; putting the baseline back over scores that already
+// carry the pause made the next resume shift them by the whole pause again.
+func TestStore_WakeWriteReplyLost_KeepsTheClaimedBaseline(t *testing.T) {
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	pause := int64((10 * time.Hour).Seconds())
+	for name, write := range map[string]func(*Store) error{
+		"ShiftWake": func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, pause, 0, pause, startedOn)
+		},
+		"SetWakeAbsolute": func(s *Store) error {
+			return s.SetWakeAbsolute(context.Background(), caseID, ClockWorkaround,
+				map[int]time.Time{50: startedOn.Add(22 * time.Hour)}, 0, pause, startedOn)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := miniredisStore(t)
+			ctx := context.Background()
+			if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn}); err != nil {
+				t.Fatalf("SetClock() error = %v", err)
+			}
+			if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, 50), startedOn.Add(12*time.Hour)); err != nil {
+				t.Fatalf("AddWake() error = %v", err)
+			}
+			store.rdb.AddHook(replyLostHook{})
+
+			if err := write(store); err == nil {
+				t.Fatal("write error = nil, want the lost-reply error")
+			}
+			if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(22*time.Hour); !got.Equal(want) {
+				t.Fatalf("50%% wake = %v, want %v (the write did run)", got, want)
+			}
+			meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
+			if meta.ShiftedPauseSeconds != pause {
+				t.Errorf("ShiftedPauseSeconds = %d, want %d: the scores carry the pause, so the baseline must too", meta.ShiftedPauseSeconds, pause)
+			}
+		})
 	}
 }

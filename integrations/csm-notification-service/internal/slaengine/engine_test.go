@@ -61,6 +61,10 @@ type fakeStore struct {
 	// window between RecalculateFromEntity's own pre-recalculation snapshot
 	// and the rest of the call.
 	afterListClockKeys func()
+	// busyShifts, when > 0, makes that many ShiftWake calls fail with
+	// errClockBusy (a realignment holding the claim), running onBusy first.
+	busyShifts int
+	onBusy     func()
 }
 
 func newFakeStore() *fakeStore {
@@ -142,6 +146,13 @@ func (s *fakeStore) SetPaused(_ context.Context, caseID, clockType string, pause
 // member already present in wake is moved, same "never resurrect an
 // already-alerted tier" guard the real ZSCORE check gives.
 func (s *fakeStore) ShiftWake(_ context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error {
+	if s.busyShifts > 0 {
+		s.busyShifts--
+		if s.onBusy != nil {
+			s.onBusy()
+		}
+		return errClockBusy
+	}
 	if c := s.clocks[caseID+"|"+clockType]; c.ShiftedPauseSeconds != oldBaselineSeconds || !c.StartedAt.Equal(incarnation) {
 		return nil
 	}
@@ -1877,6 +1888,70 @@ func TestTick_NotYetDueReschedule_MediumResolution_UsesTheWeekendRolledSpan(t *t
 		if got := st.wake[wakeMember("case-1", ClockResolution, tier)]; !got.Equal(want) {
 			t.Errorf("%d%% wake = %v, want %v", tier, got, want)
 		}
+	}
+}
+
+// TestResumeShift_BusyClaim_RetriesWithFreshState pins that a resume refused
+// because a realignment holds the clock's claim is retried, and that the retry
+// re-reads the clock and entity-service rather than reusing its first delta:
+// while the claim was held the pause total grew from 10h to 11h.
+func TestResumeShift_BusyClaim_RetriesWithFreshState(t *testing.T) {
+	old := resumeShiftBusyDelay
+	resumeShiftBusyDelay = time.Millisecond
+	defer func() { resumeShiftBusyDelay = old }()
+
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	state := clockState{
+		Found: true, IsActive: true, Stage: "IN_PROGRESS",
+		StartedOn: &startedOn, DurationSeconds: int64((24 * time.Hour).Seconds()),
+		PauseDurationSeconds: int64((10 * time.Hour).Seconds()),
+	}
+	entity := &fakeEntityClockStatus{states: map[string]clockState{"case-1|workaround": state}}
+	e.entity = entity
+	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: "24 x 7"}
+	member := wakeMember("case-1", ClockWorkaround, 50)
+	st.wake[member] = startedOn.Add(12 * time.Hour)
+	st.busyShifts = 1
+	st.onBusy = func() {
+		state.PauseDurationSeconds = int64((11 * time.Hour).Seconds())
+		entity.states["case-1|workaround"] = state
+	}
+
+	e.resumeShift(context.Background(), "case-1", ClockWorkaround)
+
+	if got, want := st.wake[member], startedOn.Add(12*time.Hour+11*time.Hour); !got.Equal(want) {
+		t.Errorf("50%% wake = %v, want %v (shifted once by the fresh 11h total)", got, want)
+	}
+	if got := st.clocks["case-1|workaround"].ShiftedPauseSeconds; got != int64((11 * time.Hour).Seconds()) {
+		t.Errorf("ShiftedPauseSeconds = %d, want 39600", got)
+	}
+	if len(entity.calls) != 2 {
+		t.Errorf("entity-service lookups = %d, want 2 (one per attempt)", len(entity.calls))
+	}
+}
+
+// TestResumeShift_BusyClaim_GivesUpAfterTheBoundedAttempts pins the bound.
+func TestResumeShift_BusyClaim_GivesUpAfterTheBoundedAttempts(t *testing.T) {
+	old := resumeShiftBusyDelay
+	resumeShiftBusyDelay = time.Millisecond
+	defer func() { resumeShiftBusyDelay = old }()
+
+	st := newFakeStore()
+	e := newTestEngine(st, &fakeChat{}, &fakePublisher{})
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	entity := &fakeEntityClockStatus{states: map[string]clockState{"case-1|workaround": {
+		Found: true, IsActive: true, StartedOn: &startedOn, DurationSeconds: 86400, PauseDurationSeconds: 3600,
+	}}}
+	e.entity = entity
+	st.clocks["case-1|workaround"] = ClockMeta{StartedAt: startedOn}
+	st.busyShifts = 100
+
+	e.resumeShift(context.Background(), "case-1", ClockWorkaround)
+
+	if len(entity.calls) != resumeShiftBusyAttempts {
+		t.Errorf("attempts = %d, want %d", len(entity.calls), resumeShiftBusyAttempts)
 	}
 }
 

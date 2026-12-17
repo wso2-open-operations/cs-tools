@@ -937,38 +937,61 @@ func (e *Engine) setPaused(ctx context.Context, caseID, clockType string, paused
 // best-effort posture already tolerates elsewhere, where an incorrect
 // shift could push a tier's due time arbitrarily far into the future.
 func (e *Engine) resumeShift(ctx context.Context, caseID, clockType string) {
+	for attempt := 1; e.resumeShiftOnce(ctx, caseID, clockType) && attempt < resumeShiftBusyAttempts; attempt++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(resumeShiftBusyDelay):
+		}
+	}
+}
+
+// resumeShiftBusyAttempts and resumeShiftBusyDelay bound how long a resume
+// waits out a realignment that holds the clock's claim (errClockBusy): the
+// claim covers one script call, so a short wait is enough. Every attempt
+// re-reads the clock and entity-service, never reusing an earlier delta.
+// Vars so a test can shorten the wait.
+var (
+	resumeShiftBusyAttempts = 4
+	resumeShiftBusyDelay    = 250 * time.Millisecond
+)
+
+// resumeShiftOnce is one read-and-shift pass of resumeShift. It reports true
+// only when the store refused the shift as busy, which is worth another pass.
+func (e *Engine) resumeShiftOnce(ctx context.Context, caseID, clockType string) (busy bool) {
 	if e.entity == nil {
-		return
+		return false
 	}
 	meta, found, err := e.store.GetClock(ctx, caseID, clockType)
 	if err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to read clock before computing resume shift", "caseId", caseID, "clockType", clockType, "err", err)
-		return
+		return false
 	}
 	if !found {
-		return
+		return false
 	}
 	state, err := e.entity.GetClockState(ctx, caseID, clockType, meta.SLAID)
 	if err != nil {
 		slog.WarnContext(ctx, "slaengine: failed to fetch pause duration from entity-service, wake schedule not shifted for this resume", "caseId", caseID, "clockType", clockType, "err", err)
-		return
+		return false
 	}
 	if !state.Found {
-		return
+		return false
 	}
 	if meta.Schedule == slaScheduleWSO2BusinessDays {
-		e.resumeShiftBusinessDays(ctx, caseID, clockType, meta, state)
-		return
+		return e.resumeShiftBusinessDays(ctx, caseID, clockType, meta, state)
 	}
 	delta := state.PauseDurationSeconds - meta.ShiftedPauseSeconds
 	if delta <= 0 {
-		return
+		return false
 	}
 	// The baseline is claimed before the entries move — see
 	// Store.ShiftWake's own doc comment for why that order.
 	if err := e.store.ShiftWake(ctx, caseID, clockType, delta, meta.ShiftedPauseSeconds, state.PauseDurationSeconds, meta.StartedAt); err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to shift wake entries after resume", "caseId", caseID, "clockType", clockType, "deltaSeconds", delta, "err", err)
+		return errors.Is(err, errClockBusy)
 	}
+	return false
 }
 
 // businessPauseFromEntity reads a clock's completed business pause from
@@ -1001,9 +1024,9 @@ func (e *Engine) businessPauseFromEntity(ctx context.Context, c activeSLAClock) 
 // detection, so this engine's wake schedule and entity-service's own
 // verdict agree. SetWakeAbsolute only touches a tier whose wake entry still
 // exists, so an already-alerted-and-removed tier is never resurrected.
-func (e *Engine) resumeShiftBusinessDays(ctx context.Context, caseID, clockType string, meta ClockMeta, state clockState) {
+func (e *Engine) resumeShiftBusinessDays(ctx context.Context, caseID, clockType string, meta ClockMeta, state clockState) (busy bool) {
 	if state.DurationSeconds <= 0 {
-		return
+		return false
 	}
 	duration := time.Duration(state.DurationSeconds) * time.Second
 	businessPause := time.Duration(state.BusinessPauseDurationSeconds) * time.Second
@@ -1016,12 +1039,14 @@ func (e *Engine) resumeShiftBusinessDays(ctx context.Context, caseID, clockType 
 		wakes[tier] = businessdays.AddBusinessDuration(meta.StartedAt, tierFraction(duration, tier)+businessPause)
 	}
 	if len(wakes) == 0 {
-		return
+		return false
 	}
 	// Same baseline-first order as ShiftWake.
 	if err := e.store.SetWakeAbsolute(ctx, caseID, clockType, wakes, meta.ShiftedPauseSeconds, state.BusinessPauseDurationSeconds, meta.StartedAt); err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to recompute business-day wake entries after resume", "caseId", caseID, "clockType", clockType, "err", err)
+		return errors.Is(err, errClockBusy)
 	}
+	return false
 }
 
 // CompleteResponseClock force-completes the response clock — called from
