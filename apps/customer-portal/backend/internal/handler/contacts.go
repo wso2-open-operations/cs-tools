@@ -124,7 +124,7 @@ type contactsClient interface {
 
 // identityLookup finds a person in the identity provider (SCIM).
 type identityLookup interface {
-	SearchUser(ctx context.Context, email string) (*scim.UserInfo, error)
+	SearchUserWithName(ctx context.Context, email string) (*scim.UserInfo, error)
 }
 
 // ContactHandler handles HTTP requests for project contact/membership
@@ -526,7 +526,7 @@ func (h *ContactHandler) isInternalAppProject(ctx context.Context, projectID str
 // lookupInviteeName returns the first and last name the identity provider
 // holds for email. When it cannot, it writes the 400 and reports ok=false.
 func (h *ContactHandler) lookupInviteeName(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, email string) (first, last string, ok bool) {
-	info, err := h.identity.SearchUser(r.Context(), email)
+	info, err := h.identity.SearchUserWithName(r.Context(), email)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "scim SearchUser failed", "userID", user.UserID, "err", summarizeErr(err))
 		writeError(w, http.StatusBadRequest, "Could not look up this email in the identity provider. Please try again.")

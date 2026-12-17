@@ -32,7 +32,7 @@ type fakeIdentity struct {
 	calls int
 }
 
-func (f *fakeIdentity) SearchUser(context.Context, string) (*scim.UserInfo, error) {
+func (f *fakeIdentity) SearchUserWithName(context.Context, string) (*scim.UserInfo, error) {
 	f.calls++
 	return f.info, f.err
 }

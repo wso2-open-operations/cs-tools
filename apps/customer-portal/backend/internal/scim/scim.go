@@ -55,18 +55,22 @@ const (
 )
 
 // SearchUser fetches SCIM data for the given email and returns the extracted
-// phone number and last password update time, plus the name for a @wso2.com address. Returns nil, nil if no
+// phone number and last password update time. Returns nil, nil if no
 // matching user is found in the SCIM service.
 func (c *Client) SearchUser(ctx context.Context, email string) (*UserInfo, error) {
+	return c.searchUser(ctx, email, []string{attrPhoneNumbers, attrUserName, attrSchema})
+}
+
+// SearchUserWithName is SearchUser that also returns the first and last name.
+// The name is requested only here, for adding a person to an Internal App
+// Support project, so the profile lookup keeps the attributes it had.
+func (c *Client) SearchUserWithName(ctx context.Context, email string) (*UserInfo, error) {
+	return c.searchUser(ctx, email, []string{attrName, attrPhoneNumbers, attrUserName, attrSchema})
+}
+
+func (c *Client) searchUser(ctx context.Context, email string, attributes []string) (*UserInfo, error) {
 	startIndex := 1
 	var found *scimUser
-
-	// The name is only needed for WSO2 staff (Internal App Support adds), so
-	// customers' lookups stay as they were.
-	attributes := []string{attrPhoneNumbers, attrUserName, attrSchema}
-	if isWso2Email(email) {
-		attributes = append(attributes, attrName)
-	}
 
 	for {
 		reqBody, err := json.Marshal(scimSearchRequest{

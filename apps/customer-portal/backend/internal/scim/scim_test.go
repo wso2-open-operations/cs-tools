@@ -97,7 +97,7 @@ func TestSearchUserAndUpdateUserPhoneUseOrgByEmail(t *testing.T) {
 	}
 }
 
-func TestSearchUserReturnsName(t *testing.T) {
+func TestSearchUserWithNameReturnsName(t *testing.T) {
 	var requested []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -113,7 +113,7 @@ func TestSearchUserReturnsName(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c := NewClient(Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "id", ClientSecret: "secret"})
 
-	info, err := c.SearchUser(context.Background(), "jane.doe@wso2.com")
+	info, err := c.SearchUserWithName(context.Background(), "jane.doe@wso2.com")
 	if err != nil || info == nil {
 		t.Fatalf("SearchUser = %v, %v", info, err)
 	}
@@ -124,10 +124,10 @@ func TestSearchUserReturnsName(t *testing.T) {
 		t.Errorf("attributes %v do not request name", requested)
 	}
 
-	if _, err := c.SearchUser(context.Background(), "jane@example.com"); err != nil {
-		t.Fatalf("SearchUser external: %v", err)
+	if _, err := c.SearchUser(context.Background(), "jane.doe@wso2.com"); err != nil {
+		t.Fatalf("SearchUser: %v", err)
 	}
 	if slices.Contains(requested, "name") {
-		t.Errorf("attributes %v request name for an external address", requested)
+		t.Errorf("attributes %v request name for the plain lookup", requested)
 	}
 }
