@@ -36,6 +36,8 @@ interface AudienceScopeControlsProps {
   onProjectIdsChange: (ids: string[]) => void;
   excludeCloudTypes: boolean;
   onExcludeCloudTypesChange: (value: boolean) => void;
+  excludeManagedCloud: boolean;
+  onExcludeManagedCloudChange: (value: boolean) => void;
   excludeClosedStates: boolean;
   onExcludeClosedStatesChange: (value: boolean) => void;
   /**
@@ -56,7 +58,9 @@ interface AudienceScopeControlsProps {
  * Support/Cloud Evaluation Support, Closure State != Restricted/Suspended).
  * Both exclusions are shown and editable rather than applied silently, per
  * the Phase 1 brief's "default exclusions shown explicitly on the form, not
- * implicit."
+ * implicit." An independent, opt-in checkbox (off by default, so existing
+ * behavior is unchanged) additionally excludes managed cloud subscription
+ * projects.
  *
  * A third exclusion — a backend-configured denylist of specific project
  * keys that must never receive an automated announcement, mirroring a
@@ -80,6 +84,8 @@ export default function AudienceScopeControls({
   onProjectIdsChange,
   excludeCloudTypes,
   onExcludeCloudTypesChange,
+  excludeManagedCloud,
+  onExcludeManagedCloudChange,
   excludeClosedStates,
   onExcludeClosedStatesChange,
   excludedProjectKeys,
@@ -130,6 +136,17 @@ export default function AudienceScopeControls({
               />
             }
             label="Exclude Cloud Support / Cloud Evaluation Support projects"
+          />
+          <FormControlLabel
+            control={
+              <Checkbox
+                size="small"
+                checked={excludeManagedCloud}
+                disabled={disabled}
+                onChange={(e) => onExcludeManagedCloudChange(e.target.checked)}
+              />
+            }
+            label="Exclude Managed Cloud Subscription projects"
           />
           <FormControlLabel
             control={
