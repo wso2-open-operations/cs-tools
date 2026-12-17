@@ -1226,3 +1226,109 @@ func TestStore_LostReplyThenErrorReply_KeepsTheClaimedBaseline(t *testing.T) {
 		})
 	}
 }
+
+// flakyRegistrationStore fails SetFence and/or SetClock on demand over a real
+// Store, so a replacement can fail half way against an existing clock.
+type flakyRegistrationStore struct {
+	*Store
+	failFence bool
+	failClock bool
+}
+
+func (f *flakyRegistrationStore) SetFence(ctx context.Context, caseID, clockType string, incarnation time.Time) error {
+	if f.failFence {
+		return errors.New("set fence failed")
+	}
+	return f.Store.SetFence(ctx, caseID, clockType, incarnation)
+}
+
+func (f *flakyRegistrationStore) SetClock(ctx context.Context, caseID, clockType string, meta ClockMeta) error {
+	if f.failClock {
+		return errors.New("set clock failed")
+	}
+	return f.Store.SetClock(ctx, caseID, clockType, meta)
+}
+
+// TestReplacement_FenceWriteFails_LeavesThePreviousClockConsistent: an old
+// incarnation exists with its hash, fence and wakes. A replacement whose fence
+// write fails must replace nothing: with the hash replaced and the old fence
+// left, every later resume or realignment for the new clock was refused by the
+// old fence and nothing scheduled a repair. Both registration and reconcile.
+func TestReplacement_FenceWriteFails_LeavesThePreviousClockConsistent(t *testing.T) {
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13 * time.Hour)
+	newStart := weekdayDaytime.Add(-time.Hour)
+	duration := 24 * time.Hour
+	secs := int64((10 * time.Hour).Seconds())
+
+	for name, replace := range map[string]func(*Engine){
+		"reconcile": func(e *Engine) {
+			ok := e.reconcileClock(context.Background(), activeSLAClock{
+				CaseID: caseID, ClockType: ClockWorkaround, Priority: "LOW",
+				StartedOn: timePtr(newStart), DurationSeconds: int64(duration.Seconds()),
+			}, newStart)
+			if ok {
+				t.Error("reconcileClock() = true, want false so the repair pass retries it")
+			}
+		},
+		"registration": func(e *Engine) {
+			e.entity = &fakeEntityClockStatus{states: map[string]clockState{
+				caseID + "|workaround": {Found: true, IsActive: true, Stage: "IN_PROGRESS", StartedOn: &newStart, DurationSeconds: int64(duration.Seconds())},
+			}}
+			e.RegisterClocks(context.Background(), caseID, "CATASTROPHIC", newStart, "CS0001", "WSO2-1", "Title", "CASE", "", "API Manager", "Team Nova")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &flakyRegistrationStore{Store: miniredisStore(t), failFence: true}
+			ctx := context.Background()
+			registerFenced(t, store.Store, caseID, oldStart, duration)
+			e := newTestEngine(store, &fakeChat{}, &fakePublisher{})
+
+			replace(e)
+
+			meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
+			if !meta.StartedAt.Equal(oldStart) {
+				t.Fatalf("clock StartedAt = %v, want the previous incarnation's %v: nothing may be replaced when the fence cannot be written", meta.StartedAt, oldStart)
+			}
+			if err := store.ShiftWake(ctx, caseID, ClockWorkaround, secs, 0, secs, oldStart); err != nil {
+				t.Fatalf("ShiftWake() error = %v", err)
+			}
+			if got, want := wakeScore(t, store.Store, caseID, ClockWorkaround, 50), oldStart.Add(12*time.Hour+10*time.Hour); !got.Equal(want) {
+				t.Errorf("50%% wake = %v, want %v: the previous clock must still accept its writes", got, want)
+			}
+		})
+	}
+}
+
+// TestReplacement_ClockWriteFailsAfterTheFence_RetryRecovers: the reverse
+// failure. The fence is the replacement's and the hash write fails; the
+// retry (the next reconcile) completes the replacement and its writes apply.
+func TestReplacement_ClockWriteFailsAfterTheFence_RetryRecovers(t *testing.T) {
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13 * time.Hour)
+	newStart := weekdayDaytime.Add(-time.Hour)
+	duration := 24 * time.Hour
+	secs := int64((10 * time.Hour).Seconds())
+	store := &flakyRegistrationStore{Store: miniredisStore(t), failClock: true}
+	ctx := context.Background()
+	registerFenced(t, store.Store, caseID, oldStart, duration)
+	e := newTestEngine(store, &fakeChat{}, &fakePublisher{})
+	clock := activeSLAClock{
+		CaseID: caseID, ClockType: ClockWorkaround, Priority: "LOW",
+		StartedOn: timePtr(newStart), DurationSeconds: int64(duration.Seconds()),
+	}
+
+	if e.reconcileClock(ctx, clock, newStart) {
+		t.Fatal("reconcileClock() = true, want false while the clock write fails")
+	}
+	store.failClock = false
+	if !e.reconcileClock(ctx, clock, newStart) {
+		t.Fatal("retried reconcileClock() = false, want true")
+	}
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, secs, 0, secs, newStart); err != nil {
+		t.Fatalf("ShiftWake() for the replacement error = %v", err)
+	}
+	if got, want := wakeScore(t, store.Store, caseID, ClockWorkaround, 50), newStart.Add(12*time.Hour+10*time.Hour); !got.Equal(want) {
+		t.Errorf("50%% wake = %v, want %v: the replacement's writes must apply", got, want)
+	}
+}
