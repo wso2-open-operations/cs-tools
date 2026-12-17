@@ -47,10 +47,14 @@ const (
 type fakeProjectResolver struct {
 	calls            int
 	subscriptionType string
+	err              error
 }
 
 func (f *fakeProjectResolver) GetProject(context.Context, string) (entity.ProjectDetailsView, error) {
 	f.calls++
+	if f.err != nil {
+		return entity.ProjectDetailsView{}, f.err
+	}
 	return entity.ProjectDetailsView{ID: testProjectUUID, SfID: testProjectSfID, SubscriptionType: f.subscriptionType}, nil
 }
 

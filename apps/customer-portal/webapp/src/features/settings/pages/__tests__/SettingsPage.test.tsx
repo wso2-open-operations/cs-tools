@@ -258,9 +258,9 @@ describe("SettingsPage", () => {
       expect(screen.getByText("ai-settings")).toHaveAttribute("data-can-edit", "true");
     });
 
-    it("withholds registry-token admin from a global customer_admin who is not the project's Admin", () => {
-      renderAs("Internal App Support", false, "registryTokens");
-      expect(screen.getByText("registry-settings")).toHaveAttribute("data-is-admin", "false");
+    it("hides the Registry Token tab", () => {
+      renderAs("Internal App Support", true, "registryTokens");
+      expect(screen.queryByText("registry-settings")).not.toBeInTheDocument();
     });
   });
 

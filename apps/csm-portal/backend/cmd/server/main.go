@@ -328,6 +328,7 @@ func main() {
 		Scopes:       splitComma(os.Getenv("SCIM_SCOPES")),
 	}
 	scimClient := scim.NewClient(scimCfg)
+	internalAccountHandler.WithIdentityLookup(scimClient)
 
 	// csm-notification-service and csm-integration-service are only used
 	// today to back GET /health/dependencies below — this backend has no
