@@ -264,6 +264,20 @@ func TestInviteProjectContact_NameFromIdentityProvider(t *testing.T) {
 		}
 	})
 
+	for name, raw := range map[string]string{
+		"a name that is not text":   `{"email":"jane@wso2.com","firstName":5}`,
+		"two spellings of email":    `{"email":"a@wso2.com","Email":"b@wso2.com"}`,
+		"an email that is not text": `{"email":["a@wso2.com"]}`,
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			m, idp := &mockInternalAccountClient{}, &stubIdentity{info: &scim.UserInfo{FirstName: "Jane", LastName: "Doe"}}
+			assertStatus(t, invite(m, idp, raw), http.StatusBadRequest)
+			if m.gotBody != "" || idp.calls != 0 {
+				t.Errorf("entity called with %q, lookups = %d, want neither", m.gotBody, idp.calls)
+			}
+		})
+	}
+
 	for name, idp := range map[string]*stubIdentity{
 		"not in the identity provider": {},
 		"no name on file":              {info: &scim.UserInfo{}},

@@ -107,10 +107,19 @@ func (h *InternalAccountHandler) withIdentityName(ctx context.Context, projectID
 		return body, nil
 	}
 	// The upstream decoder matches keys case-insensitively, so every spelling counts.
-	email, first, last := foldedString(in, "email"), foldedString(in, "firstName"), foldedString(in, "lastName")
-	if first != "" || last != "" || email == "" {
+	emails, okEmail := foldedStrings(in, "email")
+	firsts, okFirst := foldedStrings(in, "firstName")
+	lasts, okLast := foldedStrings(in, "lastName")
+	if !okEmail || !okFirst || !okLast {
+		return nil, identityNameError("email, firstName and lastName must be text.")
+	}
+	if len(emails) > 1 {
+		return nil, identityNameError("email must be given once.")
+	}
+	if len(emails) == 0 || emails[0] == "" || strings.Join(firsts, "") != "" || strings.Join(lasts, "") != "" {
 		return body, nil
 	}
+	email := emails[0]
 	internal, err := h.entity.ProjectIsInternal(ctx, projectID)
 	if err != nil || !internal {
 		return body, err
@@ -123,7 +132,7 @@ func (h *InternalAccountHandler) withIdentityName(ctx context.Context, projectID
 	if info == nil {
 		return nil, identityNameError("No matching user was found in the identity provider for this email. Please verify the email address.")
 	}
-	first, last = strings.TrimSpace(info.FirstName), strings.TrimSpace(info.LastName)
+	first, last := strings.TrimSpace(info.FirstName), strings.TrimSpace(info.LastName)
 	if first == "" && last == "" {
 		return nil, identityNameError("The identity provider has no name on file for this email.")
 	}
@@ -133,16 +142,23 @@ func (h *InternalAccountHandler) withIdentityName(ctx context.Context, projectID
 	return json.Marshal(in)
 }
 
-// foldedString returns the trimmed string value of every key that equals name
-// ignoring case, joined, so any spelling that holds text is seen.
-func foldedString(m map[string]any, name string) string {
-	var out string
+// foldedStrings returns the trimmed text under every key that equals name
+// ignoring case. ok is false when one of them holds something other than text
+// or null.
+func foldedStrings(m map[string]any, name string) (vals []string, ok bool) {
 	for k, v := range m {
-		if s, ok := v.(string); ok && strings.EqualFold(k, name) {
-			out += strings.TrimSpace(s)
+		if !strings.EqualFold(k, name) {
+			continue
+		}
+		switch t := v.(type) {
+		case string:
+			vals = append(vals, strings.TrimSpace(t))
+		case nil:
+		default:
+			return nil, false
 		}
 	}
-	return out
+	return vals, true
 }
 
 // deleteFolded removes every key that equals name ignoring case.
