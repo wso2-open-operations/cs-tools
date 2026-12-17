@@ -19,7 +19,12 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   two windows before the last assignment instead, at most an hour further back: alerts received in a longer stop are
   never windowed (their default incidents still cover them). A firing alert joins the open window covering its
   time or opens one of `ALERT_SMART_GROUP_WINDOW`; a resolving alert joins only a window that already holds its alert
-  type; an alert with no service or environment is never grouped. A window that opens right after the last one of
+  type; an alert with no service or environment is never grouped, nor is one of the **Default service**: a service the
+  source transform filled in because the alert named none (`managed_services`, `Managed Services`;
+  `alertsource/model.IsCatchAllService`, pinned against every source's sample) or the service
+  `INCIDENT_DEFAULT_SERVICE_ID` names (looked up once per pass; a failed lookup fails the pass). Unrelated systems
+  share those, so they name no deployment; each alert keeps its own incident. A service that is merely unknown to
+  the CMDB is still grouped under its own name. A window that opens right after the last one of
   its deployment points to it, and its incident's note names the earlier smart incidents.
 - **Alert type = fingerprint** (the processor's identity). A type's last alert decides whether it is still firing.
 - **Closing** (30s after `closes_on`, claimed with a 5 min lease, so two replicas never close one window):
@@ -89,8 +94,8 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
 | csm-portal backend | `internal/handler/sre_alerts.go` (`GetIncidentSmartIncident`), `internal/entity/customer.go` | proxy of the read API |
 | csm-portal webapp | `features/csm-operations/api/useSmartIncidents.ts`, `components/SmartIncidentPanel.tsx`, `components/SmartIncidentCascadeWarning.tsx`, `utils/smartIncidents.ts` | the incident page's panel and the resolve warning |
 
-Tests sit beside each file (`*_test.go`, `*.test.tsx`). End to end with the real model: scenarios S16 (group), S17 (recover)
-and S18 (continue) (`internal/server/alert_e2e_smart_test.go`, `scripts/csm-compose/alert-e2e.sh smart`, see `sre-alerts-v2-e2e.md`).
+Tests sit beside each file (`*_test.go`, `*.test.tsx`). End to end with the real model: scenarios S16 (group), S17 (recover),
+S18 (continue) and S19 (the Default service is never grouped) (`internal/server/alert_e2e_smart_test.go`, `scripts/csm-compose/alert-e2e.sh smart`, see `sre-alerts-v2-e2e.md`).
 
 ## Deploying it
 

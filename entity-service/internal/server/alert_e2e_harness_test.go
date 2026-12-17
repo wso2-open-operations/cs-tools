@@ -97,6 +97,7 @@ func TestServeAlertE2EHarness(t *testing.T) {
 			{"S16", "smart incidents: the model groups a window, one smart incident per group, resolve cascades", false, h.smartIncident, ""},
 			{"S17", "smart incidents: every alert type recovers inside its window, nothing raised, no model call", false, h.smartRecover, ""},
 			{"S18", "smart incidents: the next window continues the previous one's smart incident", false, h.smartContinue, ""},
+			{"S19", "smart incidents: alerts of the Default service (no service of their own) are never grouped", false, h.smartDefaultService, ""},
 		} {
 			h.scenario(t, sc)
 		}

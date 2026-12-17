@@ -54,6 +54,7 @@ type fakeSmartRepo struct {
 	completed  []domain.SmartWindowResult
 	byTag      map[string]string
 	services   map[string]string
+	serviceErr error // ServiceIDByName's error, when set
 	previous   []string
 	lockHeld   bool
 	finalError string
@@ -153,6 +154,9 @@ func (r *fakeSmartRepo) IncidentByCorrelationID(_ context.Context, tag string) (
 	return id, ok, nil
 }
 func (r *fakeSmartRepo) ServiceIDByName(_ context.Context, name string) (string, bool, error) {
+	if r.serviceErr != nil {
+		return "", false, r.serviceErr
+	}
 	id, ok := r.services[strings.ToLower(name)]
 	return id, ok, nil
 }
@@ -257,6 +261,56 @@ func TestAssignOpensOneWindowPerServiceAndEnvironmentAndWindow(t *testing.T) {
 	}
 	if repo.assigned["r2"] != repo.assigned["a4"] {
 		t.Errorf("r2 resolves a4's type and must join its window: %v", repo.assigned)
+	}
+}
+
+// The Default service collects alerts that name no service of their own, so its alerts are never one deployment:
+// alerts the sources gave their fill-in service, and alerts whose service is the default incident service, are never
+// grouped. Each keeps its own incident from the processor.
+func TestAssignLeavesTheDefaultServiceOut(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.services["catch-all"] = "default-svc" // the service INCIDENT_DEFAULT_SERVICE_ID names
+	repo.services["checkout-api"] = "svc-checkout"
+	repo.unassigned = []domain.SmartAlert{
+		smartAlert("m1", "managed_services", "production", "db", "critical", 0),     // OpenSearch, Datadog, ... fill-in
+		smartAlert("m2", "managed_services", "production", "http", "major", 0),      // a second type of another system
+		smartAlert("m3", "Managed Services", "Production", "cpu", "major", 0),       // Prometheus, GCP fill-in
+		smartAlert("d1", "Catch-All", "prod", "db", "critical", 0),                  // named as the default service
+		smartAlert("d2", "catch-all", "prod", "http", "major", 0),                   // ... a second type
+		smartAlert("a1", "checkout-api", "prod", "db", "critical", 0),               // a known service: grouped
+		smartAlert("a2", "unknown-api", "prod", "db", "critical", 10*time.Second),   // not in CMDB, still its own key
+		smartAlert("a3", "unknown-api", "prod", "http", "major", 20*time.Second),    // ... grouped with a2
+		smartAlert("m4", "managed_services", "production", "db", "ok", time.Minute), // a resolve of m1's type
+	}
+	if err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"m1", "m2", "m3", "m4", "d1", "d2"} {
+		if w, ok := repo.assigned[id]; ok {
+			t.Errorf("%s joined window %s, want it left out: its service is the Default service", id, w)
+		}
+	}
+	for _, nw := range repo.created {
+		if nw.GroupKey != "checkout-api|prod" && nw.GroupKey != "unknown-api|prod" {
+			t.Errorf("window %q opened, want only checkout-api and unknown-api", nw.GroupKey)
+		}
+	}
+	if len(repo.created) != 2 || repo.assigned["a1"] == "" || repo.assigned["a2"] == "" || repo.assigned["a2"] != repo.assigned["a3"] {
+		t.Errorf("windows %+v, assignments %v: want checkout-api and unknown-api each in a window of their own", repo.created, repo.assigned)
+	}
+}
+
+// A failed service lookup fails the pass, so it is tried again whole on the next poll rather than grouping a
+// Default service alert it could not recognise.
+func TestAssignStopsWhenTheServiceLookupFails(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.serviceErr = errors.New("database unreachable")
+	repo.unassigned = []domain.SmartAlert{smartAlert("a1", "checkout-api", "prod", "db", "critical", 0)}
+	if err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err == nil {
+		t.Fatal("AssignOnce succeeded, want the lookup's error")
+	}
+	if len(repo.assigned) != 0 || len(repo.created) != 0 {
+		t.Errorf("windows %+v, assignments %v: want nothing assigned", repo.created, repo.assigned)
 	}
 }
 

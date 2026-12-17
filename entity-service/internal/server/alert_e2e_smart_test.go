@@ -341,6 +341,63 @@ func (h *alertE2E) smartContinue(t *testing.T) {
 	}
 }
 
+// smartDefaultService is S19: alerts that name no service get the source's fill-in service (Prometheus: "Managed
+// Services"), which unrelated systems share, so they are never grouped.
+//
+// One request carries two alert types with no service label and one with a service, all in an environment of this run.
+// Each gets its own incident (the default flow). The labelled alert opens a window of its own (SINGLE_ALERT, no model
+// call), which shows the creator assigned this request; the two unlabelled types open none.
+func (h *alertE2E) smartDefaultService(t *testing.T) {
+	ctx := context.Background()
+	env := h.token("smart-default")
+	service := h.token("smart-labelled")
+	now := time.Now().UTC().Format(time.RFC3339)
+	alert := func(name, severity string, labels map[string]string) map[string]any {
+		labels["alertname"], labels["severity"], labels["environment"], labels["category"] = name, severity, env, "service_interruption"
+		return map[string]any{"status": "firing", "labels": labels, "annotations": map[string]string{"summary": name},
+			"startsAt": now, "endsAt": "0001-01-01T00:00:00Z"}
+	}
+	body, err := json.Marshal(map[string]any{"receiver": "smart-e2e", "status": "firing", "version": "4", "alerts": []map[string]any{
+		alert("DiskUsageHigh", "major", map[string]string{}),
+		alert("MemoryUsageHigh", "major", map[string]string{}),
+		alert("ApiLatencyP99High", "major", map[string]string{"service": service}),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := h.send(t, e2eCloudSQS, e2eTierPriority, "prometheus", env, body)
+	say("one request in environment %s: 2 alert types with no service, 1 of service %s -> %s", env, service, edgeHop(s))
+	rows := h.waitLinked(t, time.Minute, s)[s.deliveryID]
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want 3", len(rows))
+	}
+	for _, r := range rows {
+		say("default flow: %s -> its own incident %s", r.ID, h.number(t, str(r.IncidentID)))
+	}
+	var filled string
+	if err := h.db.QueryRow(ctx, `SELECT COALESCE(service, '') FROM alert WHERE delivery_id = $1 AND COALESCE(service, '') <> $2 LIMIT 1`,
+		s.deliveryID, service).Scan(&filled); err != nil {
+		t.Fatal(err)
+	}
+	say("the unlabelled alerts were stored with the source's fill-in service %q", filled)
+
+	window := e2eDuration(t, "ALERT_E2E_SMART_WINDOW", 20*time.Second)
+	wins := h.waitSmartWindows(t, service, 1, window+time.Minute)
+	if len(wins) != 1 || wins[0].outcome != "SINGLE_ALERT" {
+		t.Fatalf("labelled alert's windows %+v, want one SINGLE_ALERT window", wins)
+	}
+	say("labelled alert: window %s closed %s, analysis %s (no model call)", wins[0].id, wins[0].outcome, wins[0].analysis)
+	var unlabelled int
+	if err := h.db.QueryRow(ctx, `SELECT count(*) FROM smart_incident_window WHERE lower(environment) = lower($1) AND lower(service) <> lower($2)`,
+		env, service).Scan(&unlabelled); err != nil {
+		t.Fatal(err)
+	}
+	if unlabelled != 0 {
+		t.Fatalf("%d window(s) opened for the unlabelled alerts, want none: %q is the Default service", unlabelled, filled)
+	}
+	say("no window for the %q alerts: the Default service is never grouped", filled)
+}
+
 // smartPrometheusBody is one Prometheus request with the given alert types of service in environment e2e, all firing
 // or all resolved.
 func smartPrometheusBody(t *testing.T, service string, types []struct{ name, severity, summary string }, resolved bool) []byte {
