@@ -333,6 +333,20 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("invite an integration user: err = %v, want ValidationError", err)
 	}
 
+	// Two users can share an email; the one whose user_name is the address is who is invited.
+	const sharedEmail = "internal-member-shared@example.com"
+	var loginID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE),
+		       (gen_random_uuid(), now(), now(), $1, $1, 'internal-member-shared-other', $2, TRUE)
+		RETURNING id::text`, creator, sharedEmail).Scan(&loginID); err != nil {
+		t.Fatalf("seed users sharing an email: %v", err)
+	}
+	if shared, err := invite(sharedEmail); err != nil || shared.UserID != loginID {
+		t.Errorf("invite an address two users share: user %q, err %v, want the one named by it (%s)", shared.UserID, err, loginID)
+	}
+
 	var conflict *apierror.ConflictError
 	if _, err := invite(newEmail); !errors.As(err, &conflict) {
 		t.Errorf("second invite: err = %v, want ConflictError", err)

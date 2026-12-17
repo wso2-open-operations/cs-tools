@@ -242,12 +242,14 @@ func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, em
 	return out, err
 }
 
-// internalInviteUser returns the user an internal invitation is for. An
+// internalInviteUser returns the user an internal invitation is for, found by
+// user_name (the unique login, which is the address): several rows can share
+// an email, so matching on it refuses a person who has a duplicate. An
 // existing user is left exactly as it is, so an admin's typed name never
 // replaces a real one; an integration user cannot be invited. A new user is
 // created with the typed name.
 func internalInviteUser(ctx context.Context, tx pgx.Tx, in domain.InternalInvite, state string) (id, userName string, err error) {
-	rows, err := tx.Query(ctx, `SELECT id, user_name, COALESCE(is_system_user, FALSE) FROM "user" WHERE LOWER(email) = LOWER($1)`, in.Email)
+	rows, err := tx.Query(ctx, `SELECT id, user_name, COALESCE(is_system_user, FALSE) FROM "user" WHERE LOWER(user_name) = LOWER($1)`, in.Email)
 	if err != nil {
 		return "", "", fmt.Errorf("invite internal member: find user: %w", err)
 	}
