@@ -347,6 +347,37 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("invite an address two users share: user %q, err %v, want the one named by it (%s)", shared.UserID, err, loginID)
 	}
 
+	// With no user named by the address, the one user holding it as an email is invited
+	// and left as it is, whatever name was typed.
+	const emailOnly = "internal-member-emailonly@example.com"
+	var emailOnlyID, emailOnlyFirst string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, first_name)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, 'internal-member-emailonly-login', $2, TRUE, 'Stored')
+		RETURNING id::text, first_name`, creator, emailOnly).Scan(&emailOnlyID, &emailOnlyFirst); err != nil {
+		t.Fatalf("seed email-only user: %v", err)
+	}
+	if got, err := invite(emailOnly); err != nil || got.UserID != emailOnlyID {
+		t.Errorf("invite by stored email: user %q, err %v, want %s", got.UserID, err, emailOnlyID)
+	}
+	if err := pool.QueryRow(ctx, `SELECT first_name FROM "user" WHERE id = $1`, emailOnlyID).Scan(&emailOnlyFirst); err != nil || emailOnlyFirst != "Stored" {
+		t.Errorf("email-matched user's first_name = %q, %v, want it left as Stored", emailOnlyFirst, err)
+	}
+
+	// An integration user found only by email is refused and not changed.
+	const systemByEmail = "internal-member-sysemail@example.com"
+	if _, err := pool.Exec(ctx, `INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, is_system_user)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, 'internal-member-sysemail-login', $2, TRUE, TRUE)`, creator, systemByEmail); err != nil {
+		t.Fatalf("seed system user: %v", err)
+	}
+	if _, err := invite(systemByEmail); !errors.As(err, &invalid) {
+		t.Errorf("invite an integration user by email: err = %v, want ValidationError", err)
+	}
+	var stillSystem bool
+	if err := pool.QueryRow(ctx, `SELECT is_system_user FROM "user" WHERE email = $1`, systemByEmail).Scan(&stillSystem); err != nil || !stillSystem {
+		t.Errorf("integration user's flag = %v, %v, want it unchanged", stillSystem, err)
+	}
+
 	var conflict *apierror.ConflictError
 	if _, err := invite(newEmail); !errors.As(err, &conflict) {
 		t.Errorf("second invite: err = %v, want ConflictError", err)

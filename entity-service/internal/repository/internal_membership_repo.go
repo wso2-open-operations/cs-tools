@@ -158,6 +158,11 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 		if err != nil {
 			return err
 		}
+		// A contact already on the address must be this user's, or a later removal
+		// or role change by address would act on the other row.
+		if existing != nil && existing.UserID != userID {
+			return &apierror.ConflictError{Msg: "this address is already a contact on the project under another user"}
+		}
 		if err := syncGlobalRoles(ctx, tx, userID, []string{domain.InternalRoleName}, nil, in.Actor); err != nil {
 			return err
 		}
@@ -242,14 +247,15 @@ func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, em
 	return out, err
 }
 
-// internalInviteUser returns the user an internal invitation is for, found by
-// user_name (the unique login, which is the address): several rows can share
-// an email, so matching on it refuses a person who has a duplicate. An
-// existing user is left exactly as it is, so an admin's typed name never
-// replaces a real one; an integration user cannot be invited. A new user is
-// created with the typed name.
+// internalInviteUser returns the user an internal invitation is for. The user
+// whose user_name (the unique login, which is the address) is the address wins;
+// only when there is none is a user found by email, because several rows can
+// share an email. Either way an existing user is left exactly as it is, so an
+// admin's typed name never replaces a real one, and an integration user cannot
+// be invited. A user is created, with the typed name, only when neither matches.
 func internalInviteUser(ctx context.Context, tx pgx.Tx, in domain.InternalInvite, state string) (id, userName string, err error) {
-	rows, err := tx.Query(ctx, `SELECT id, user_name, COALESCE(is_system_user, FALSE) FROM "user" WHERE LOWER(user_name) = LOWER($1)`, in.Email)
+	rows, err := tx.Query(ctx, `SELECT id, user_name, COALESCE(is_system_user, FALSE), LOWER(user_name) = LOWER($1)
+		FROM "user" WHERE LOWER(user_name) = LOWER($1) OR LOWER(email) = LOWER($1)`, in.Email)
 	if err != nil {
 		return "", "", fmt.Errorf("invite internal member: find user: %w", err)
 	}
@@ -257,18 +263,27 @@ func internalInviteUser(ctx context.Context, tx pgx.Tx, in domain.InternalInvite
 		id, userName string
 		system       bool
 	}
-	var matches []found
+	var byLogin, byEmail []found
 	for rows.Next() {
 		var f found
-		if err := rows.Scan(&f.id, &f.userName, &f.system); err != nil {
+		var login bool
+		if err := rows.Scan(&f.id, &f.userName, &f.system, &login); err != nil {
 			rows.Close()
 			return "", "", fmt.Errorf("invite internal member: scan user: %w", err)
 		}
-		matches = append(matches, f)
+		if login {
+			byLogin = append(byLogin, f)
+		} else {
+			byEmail = append(byEmail, f)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return "", "", fmt.Errorf("invite internal member: iterate users: %w", err)
+	}
+	matches := byLogin
+	if len(matches) == 0 {
+		matches = byEmail
 	}
 	switch {
 	case len(matches) > 1:
