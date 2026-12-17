@@ -63,6 +63,7 @@ import {
   SETTINGS_USER_EDIT_TOOLTIP,
   SETTINGS_USER_EMPTY_MESSAGE,
   SETTINGS_USER_INVITE_ALREADY_RUNNING,
+  SETTINGS_USER_ADD_SUCCESS,
   SETTINGS_USER_INVITE_SUCCESS,
   SETTINGS_USER_INVITING_NOTICE,
   SETTINGS_USER_PAGE_SIZE,
@@ -104,6 +105,7 @@ import type { CreateProjectContactRequest } from "@features/settings/types/users
 import type { ProjectContact } from "@features/settings/types/users";
 import type { SettingsUserManagementProps } from "@features/settings/types/settings";
 import { joinStaffName } from "@utils/staffNameMarker";
+import { isInternalAppSupportProject } from "@utils/permission";
 
 /**
  * User management section: stat cards, search, table, role permissions.
@@ -117,6 +119,8 @@ export default function SettingsUserManagement({
   projectTypeLabel,
 }: SettingsUserManagementProps): JSX.Element {
   const theme = useTheme();
+  // Internal App Support users are added at once, not invited.
+  const isInternalApp = isInternalAppSupportProject(projectTypeLabel);
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(SETTINGS_USER_PAGE_SIZE);
@@ -183,7 +187,10 @@ export default function SettingsUserManagement({
       await queryClient.refetchQueries({ queryKey, type: "all" });
       return queryClient.getQueryData<ProjectContact[]>(queryKey);
     },
-    onInvited: (email) => showSuccess(`${SETTINGS_USER_INVITE_SUCCESS}: ${email}`),
+    onInvited: (email) =>
+      showSuccess(
+        `${isInternalApp ? SETTINGS_USER_ADD_SUCCESS : SETTINGS_USER_INVITE_SUCCESS}: ${email}`,
+      ),
     onFailed: (email, message) => showError(`${email}: ${message}`),
   });
 
@@ -206,9 +213,11 @@ export default function SettingsUserManagement({
         return;
       }
       setIsAddModalOpen(false);
-      showSuccess(`Inviting ${data.contactEmail}. ${SETTINGS_USER_INVITING_NOTICE}`);
+      showSuccess(
+        `${isInternalApp ? "Adding" : "Inviting"} ${data.contactEmail}. ${SETTINGS_USER_INVITING_NOTICE}`,
+      );
     },
-    [pendingInvites, showSuccess, showError],
+    [pendingInvites, showSuccess, showError, isInternalApp],
   );
 
   // Rows whose resend is still running. The mutation's own variables and

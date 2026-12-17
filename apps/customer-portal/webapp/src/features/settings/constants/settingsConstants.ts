@@ -186,6 +186,8 @@ export const SETTINGS_USER_ROLE_PERMISSIONS_TITLE = "Role Permissions";
 
 export const SETTINGS_USER_INVITE_SUCCESS = "Invitation sent successfully";
 
+export const SETTINGS_USER_ADD_SUCCESS = "User added successfully";
+
 export const SETTINGS_USER_ADD_ERROR = "Failed to add user. Please try again.";
 
 export const SETTINGS_USER_INVITING_NOTICE = "This takes a few seconds.";
@@ -273,6 +275,14 @@ export const INTERNAL_APP_ROLES_HINT =
 
 export const ADD_USER_DETAILS_INTRO =
   "Send an invitation to a new user to access the portal";
+
+/** Internal App Support: the name comes from the identity provider, and the user is added at once. */
+export const ADD_USER_DETAILS_INTRO_INTERNAL_APP =
+  "The name comes from the identity provider and cannot be changed. The user is added to the project right away.";
+
+export const ADD_USER_MODAL_ADD_USER = "Add User";
+
+export const ADD_USER_MODAL_ADDING = "Adding...";
 
 export const ADD_USER_FIRST_NAME_LABEL = "First Name";
 
