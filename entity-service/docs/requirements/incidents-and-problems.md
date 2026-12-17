@@ -427,5 +427,5 @@ first, or an empty list when there is none. Both are required.
 | Alert mappings | `internal/service/alert_incident_mapping_service.go`, `internal/repository/alert_incident_mapping_repo.go` |
 | Numbers | migration `0180` (INC, PRB, CHAT, TASK series) |
 | Routes | `POST /incidents`, `GET /incidents/create-defaults`, `POST /incidents/search`, `POST /incidents/aggregate`, `GET`/`PATCH /incidents/{id}`, `POST /incidents/{id}/activities/search`, `POST /incidents/{id}/specialist-handoffs`, `GET /specialist-handoff-teams`, `/problems…`, `/incident-tasks…`, `/conversations…`, `POST /alert-incident-mappings` and `…/lookup` |
-| Settings | `INCIDENT_DEFAULT_SERVICE_ID`, `INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS`, `SPECIALIST_HANDOFF_CONFIG`, `SPECIALIST_HANDOFF_GITHUB_TOKENS` |
+| Settings | `INCIDENT_DEFAULT_SERVICE_ID`, `INCIDENT_EXTRA_ASSIGNMENT_GROUP_IDS`, `SPECIALIST_HANDOFF_CONFIG`, `SPECIALIST_HANDOFF_GITHUB_TOKENS` (ignored when `ENGINEERING_ENTITY_BASE_URL` is set: handoff issues are then filed through the engineering entity service) |
 | Tests | `incident_create_group_test.go`, `incident_lifecycle_test.go`, `incident_lifecycle_integration_test.go`, `incident_create_decode_test.go`, `alert_incident_mapping_handler_test.go` and the matching service and repository tests |

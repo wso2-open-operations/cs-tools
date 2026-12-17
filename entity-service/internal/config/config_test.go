@@ -142,6 +142,53 @@ func TestConfig_Validate_SalesEntityAllOrNothing(t *testing.T) {
 	}
 }
 
+func TestConfig_Validate_EngineeringEntity(t *testing.T) {
+	const base = "https://engineering.example.com/v1"
+	tests := []struct {
+		name                                string
+		baseURL, tokenURL, clientID, secret string
+		scopes                              string
+		wantErr                             string
+		wantOn                              bool
+	}{
+		{name: "unset is off"},
+		{name: "scopes alone never fail and stay off", scopes: "issues:write"},
+		{name: "all four", baseURL: base, tokenURL: "https://idp.example.com/token", clientID: "client-id-example", secret: "s", wantOn: true},
+		{name: "scopes are optional", baseURL: base, tokenURL: "https://idp.example.com/token", clientID: "client-id-example", secret: "s", scopes: "a b", wantOn: true},
+		{name: "missing token url", baseURL: base, clientID: "c", secret: "secret-example-value", wantErr: "ENGINEERING_ENTITY_TOKEN_URL"},
+		{name: "missing client id", baseURL: base, tokenURL: "t", secret: "secret-example-value", wantErr: "ENGINEERING_ENTITY_CLIENT_ID"},
+		{name: "missing secret", baseURL: base, tokenURL: "t", clientID: "c", wantErr: "ENGINEERING_ENTITY_CLIENT_SECRET"},
+		{name: "http refused", baseURL: "http://engineering.example.com", tokenURL: "t", clientID: "c", secret: "secret-example-value", wantErr: "https"},
+		{name: "not a url", baseURL: "engineering.example.com", tokenURL: "t", clientID: "c", secret: "secret-example-value", wantErr: "https"},
+		{name: "credentials without base url", clientID: "c", wantErr: "ENGINEERING_ENTITY_BASE_URL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := baseValidConfig()
+			c.EngineeringEntityBaseURL = tt.baseURL
+			c.EngineeringEntityTokenURL = tt.tokenURL
+			c.EngineeringEntityClientID = tt.clientID
+			c.EngineeringEntityClientSecret = tt.secret
+			c.EngineeringEntityScopes = tt.scopes
+			err := c.Validate()
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Validate() = %v, want it to name %q", err, tt.wantErr)
+				}
+				if tt.secret != "" && strings.Contains(err.Error(), tt.secret) {
+					t.Error("error echoes the secret")
+				}
+			}
+			if tt.wantErr == "" && c.HasEngineeringEntity() != tt.wantOn {
+				t.Errorf("HasEngineeringEntity() = %v, want %v", c.HasEngineeringEntity(), tt.wantOn)
+			}
+		})
+	}
+}
+
 func TestConfig_SalesEntityConfigured(t *testing.T) {
 	c := baseValidConfig()
 	if c.SalesEntityConfigured() {

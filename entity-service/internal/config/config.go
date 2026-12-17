@@ -710,6 +710,17 @@ type Config struct {
 	SalesEntityClientSecret string
 	SalesEntityScopes       string
 
+	// EngineeringEntity* is the connection to the engineering entity service.
+	// When EngineeringEntityBaseURL is set, specialist handoffs file their
+	// GitHub issue through it and use no GitHub token. The base URL, token URL,
+	// client id and secret are all-or-nothing; Scopes (space-separated) is
+	// optional and never required.
+	EngineeringEntityBaseURL      string
+	EngineeringEntityTokenURL     string
+	EngineeringEntityClientID     string
+	EngineeringEntityClientSecret string
+	EngineeringEntityScopes       string
+
 	// AttachmentMaxBytes caps one uploaded file (ATTACHMENT_MAX_MB, default 10, at most 100).
 	// The declared size is checked when an upload starts and the real size when
 	// it is confirmed. Provisional default, to be set from the real size
@@ -935,6 +946,11 @@ func Load() *Config {
 		SalesEntityClientID:                           os.Getenv("SALES_ENTITY_CLIENT_ID"),
 		SalesEntityClientSecret:                       os.Getenv("SALES_ENTITY_CLIENT_SECRET"),
 		SalesEntityScopes:                             os.Getenv("SALES_ENTITY_SCOPES"),
+		EngineeringEntityBaseURL:                      strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_BASE_URL")),
+		EngineeringEntityTokenURL:                     strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_TOKEN_URL")),
+		EngineeringEntityClientID:                     strings.TrimSpace(os.Getenv("ENGINEERING_ENTITY_CLIENT_ID")),
+		EngineeringEntityClientSecret:                 os.Getenv("ENGINEERING_ENTITY_CLIENT_SECRET"),
+		EngineeringEntityScopes:                       os.Getenv("ENGINEERING_ENTITY_SCOPES"),
 		SCIMBaseURL:                                   os.Getenv("SCIM_BASE_URL"),
 		SCIMTokenURL:                                  os.Getenv("SCIM_TOKEN_URL"),
 		SCIMClientID:                                  os.Getenv("SCIM_CLIENT_ID"),
@@ -1241,6 +1257,24 @@ func (c *Config) Validate() error {
 	if salesEntitySet && !c.SalesEntityConfigured() {
 		return fmt.Errorf("SALES_ENTITY_BASE_URL, SALES_ENTITY_TOKEN_URL, SALES_ENTITY_CLIENT_ID, and SALES_ENTITY_CLIENT_SECRET must be set together or not at all")
 	}
+	// The engineering entity service is switched on by its base URL alone; the
+	// scopes are optional and never part of the required group.
+	if c.EngineeringEntityBaseURL != "" {
+		for _, m := range []struct{ name, val string }{
+			{"ENGINEERING_ENTITY_TOKEN_URL", c.EngineeringEntityTokenURL},
+			{"ENGINEERING_ENTITY_CLIENT_ID", c.EngineeringEntityClientID},
+			{"ENGINEERING_ENTITY_CLIENT_SECRET", c.EngineeringEntityClientSecret},
+		} {
+			if m.val == "" {
+				return fmt.Errorf("%s is required when ENGINEERING_ENTITY_BASE_URL is set", m.name)
+			}
+		}
+		if u, err := url.Parse(c.EngineeringEntityBaseURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL must be an https URL")
+		}
+	} else if c.EngineeringEntityTokenURL != "" || c.EngineeringEntityClientID != "" || c.EngineeringEntityClientSecret != "" {
+		return fmt.Errorf("ENGINEERING_ENTITY_BASE_URL is required when any other ENGINEERING_ENTITY_* variable is set")
+	}
 	scimSet := c.SCIMBaseURL != "" || c.SCIMTokenURL != "" || c.SCIMClientID != "" || c.SCIMClientSecret != "" || c.SCIMScopes != ""
 	if scimSet && !c.SCIMConfigured() {
 		return fmt.Errorf("SCIM_BASE_URL, SCIM_TOKEN_URL, SCIM_CLIENT_ID, and SCIM_CLIENT_SECRET must be set together or not at all")
@@ -1395,6 +1429,12 @@ func (c *Config) SalesEntityConfigured() bool {
 		c.SalesEntityTokenURL != "" &&
 		c.SalesEntityClientID != "" &&
 		c.SalesEntityClientSecret != ""
+}
+
+// HasEngineeringEntity reports whether specialist handoff issues are filed
+// through the engineering entity service (ENGINEERING_ENTITY_BASE_URL is set).
+func (c *Config) HasEngineeringEntity() bool {
+	return c.EngineeringEntityBaseURL != ""
 }
 
 // SCIMConfigured reports whether every WSO2 internal-org SCIM search env var is set.

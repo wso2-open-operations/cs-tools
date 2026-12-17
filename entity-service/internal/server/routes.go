@@ -29,6 +29,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/cache"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/config"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/engineeringentity"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/eventbus"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/handler"
@@ -1396,18 +1397,33 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// One GitHub client per credential the products name, independent of the
 	// change-request sync. A credential with no token is logged, not fatal:
 	// its handoffs still go through and report that no issue was filed.
-	handoffToken, tokenErr := service.ParseSpecialistHandoffGithubTokens(cfg.SpecialistHandoffGithubTokens, cfg.GithubToken)
-	if tokenErr != nil {
-		log.Fatalf("invalid specialist handoff GitHub tokens: %v", tokenErr)
-	}
 	handoffIssueClients := service.SpecialistHandoffIssueClients{}
-	for _, credential := range handoffConfig.Credentials() {
-		token := handoffToken(credential)
-		if token == "" {
-			slog.Warn("specialist handoff: no GitHub token for credential; its handoffs will file no issue", "credential", credential)
-			continue
+	if cfg.HasEngineeringEntity() {
+		// The engineering entity service files the issue and holds the GitHub
+		// tokens, so no handoff PAT is parsed, required or warned about.
+		engineeringClient := engineeringentity.New(cfg.EngineeringEntityBaseURL, engineeringentity.ClientCredentialsConfig{
+			TokenURL:     cfg.EngineeringEntityTokenURL,
+			ClientID:     cfg.EngineeringEntityClientID,
+			ClientSecret: cfg.EngineeringEntityClientSecret,
+			Scopes:       cfg.EngineeringEntityScopes,
+		})
+		for _, credential := range handoffConfig.Credentials() {
+			handoffIssueClients[credential] = engineeringClient
 		}
-		handoffIssueClients[credential] = github.NewClient(github.Config{BaseURL: cfg.GithubBaseURL, Token: token})
+		slog.Info("specialist handoff: issues are filed through the engineering entity service")
+	} else {
+		handoffToken, tokenErr := service.ParseSpecialistHandoffGithubTokens(cfg.SpecialistHandoffGithubTokens, cfg.GithubToken)
+		if tokenErr != nil {
+			log.Fatalf("invalid specialist handoff GitHub tokens: %v", tokenErr)
+		}
+		for _, credential := range handoffConfig.Credentials() {
+			token := handoffToken(credential)
+			if token == "" {
+				slog.Warn("specialist handoff: no GitHub token for credential; its handoffs will file no issue", "credential", credential)
+				continue
+			}
+			handoffIssueClients[credential] = github.NewClient(github.Config{BaseURL: cfg.GithubBaseURL, Token: token})
+		}
 	}
 	activeIncidentSvc = service.WithHandoffIssueCreators(activeIncidentSvc, handoffIssueClients)
 	// The team an incident gets when its service has no support group

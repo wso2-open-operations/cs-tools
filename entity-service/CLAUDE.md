@@ -67,6 +67,11 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `SALES_ENTITY_CLIENT_ID` | no* | — | Choreo connection client id |
 | `SALES_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection client secret |
 | `SALES_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes for REST `sales/sales-entity-service` |
+| `ENGINEERING_ENTITY_BASE_URL` | no* | — | Engineering entity service base URL (https; a path is allowed). When set, specialist handoff issues are filed through it and `SPECIALIST_HANDOFF_GITHUB_TOKENS`/`GITHUB_TOKEN` are ignored for handoffs. *Switches the feature on; the three vars below are then required |
+| `ENGINEERING_ENTITY_TOKEN_URL` | no* | — | OAuth2 token endpoint (client_credentials grant) for the engineering entity service |
+| `ENGINEERING_ENTITY_CLIENT_ID` | no* | — | Client id for that grant |
+| `ENGINEERING_ENTITY_CLIENT_SECRET` | no* | — | Client secret for that grant |
+| `ENGINEERING_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes; empty or unset sends no `scope` parameter and is never validated |
 | `ATTACHMENT_MAX_MB` | no | 10 | Largest uploaded file, in megabytes (1 MB = 1 MiB; a decimal is allowed). Provisional. An unparseable, non-positive or above-100 value falls back to the default (hard ceiling 100 MB). The older `ATTACHMENT_MAX_BYTES` (bytes) still works when the MB one is unset |
 | `INLINE_IMAGES_TOTAL_MAX_MB` | no | 1 | Total size of all images in ONE comment or description, in megabytes (at most 5 images, `service.MaxInlineImagesPerContent`); one image can be at most that big too, there is no separate per-image setting. Same fallback rule, hard ceiling 25 MB; the older `INLINE_IMAGES_TOTAL_MAX_BYTES` still works |
 | `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` | no | `false` | Must be `"true"` for `POST /users/me/memberships/register` to be registered at all (see "Membership registration" below). Off = the route 404s and nothing on that path can write to Salesforce |
@@ -9373,7 +9378,14 @@ best effort. Each product's repo picks a token by `github.credential`
 (default: its owner) from the secret `SPECIALIST_HANDOFF_GITHUB_TOKENS`
 (`{"<credential>":"<token>"}`, falling back to `GITHUB_TOKEN`), one client
 per credential (`WithHandoffIssueCreators`), independent of the
-change-request GitHub sync. No token: the handoff still succeeds and reports
+change-request GitHub sync. When `ENGINEERING_ENTITY_BASE_URL` is set, handoff
+issues are filed through the engineering entity service instead
+(`internal/engineeringentity`, `POST /orgs/{owner}/repos/{owner}/{repo}/issues`,
+OAuth2 client credentials, one client registered for every credential name):
+`SPECIALIST_HANDOFF_GITHUB_TOKENS` and `GITHUB_TOKEN` are then neither parsed nor
+warned about, and a non-2xx answer surfaces as `GitHub issue creation failed (<status>)`.
+The service returns no issue URL, so it is built as
+`https://github.com/{owner}/{repo}/issues/{number}`. Unset keeps the PATs. No token: the handoff still succeeds and reports
 `githubIssueError`, and the escalated note says the issue could not be created (reason only) so the
 failure outlives the dialog. The body stays under `githubIssueBodyMax` (60000, GitHub refuses 65,536
 with a 422): inline base64 images are replaced by `[image omitted]` and only the description is cut. No webhook -- SN never reads anything back from the
