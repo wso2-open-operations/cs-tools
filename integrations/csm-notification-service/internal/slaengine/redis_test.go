@@ -495,7 +495,7 @@ func TestStore_ResumeMidShift_RealignmentWaitsInsteadOfDoubleShifting(t *testing
 	}
 
 	// The resume's second step.
-	if err := store.shiftAndEndClaim(ctx, key, caseID, ClockWorkaround, int64(pause.Seconds()), 0, int64(pause.Seconds()), heldUntil); err != nil {
+	if err := store.shiftAndEndClaim(ctx, key, caseID, ClockWorkaround, int64(pause.Seconds()), 0, int64(pause.Seconds()), heldUntil, startedOn); err != nil {
 		t.Fatalf("shiftAndEndClaim() error = %v", err)
 	}
 	for _, tier := range tierSequence {
@@ -634,5 +634,219 @@ func TestStore_WakeWriteReplyLost_KeepsTheClaimedBaseline(t *testing.T) {
 				t.Errorf("ShiftedPauseSeconds = %d, want %d: the scores carry the pause, so the baseline must too", meta.ShiftedPauseSeconds, pause)
 			}
 		})
+	}
+}
+
+// registerFenced writes a clock the way registration does: hash, fence, then
+// the three tier wakes at their unshifted instants.
+func registerFenced(t *testing.T, store *Store, caseID string, startedOn time.Time, duration time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: "24 x 7"}); err != nil {
+		t.Fatalf("SetClock() error = %v", err)
+	}
+	if err := store.SetFence(ctx, caseID, ClockWorkaround, startedOn); err != nil {
+		t.Fatalf("SetFence() error = %v", err)
+	}
+	for _, tier := range tierSequence {
+		if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier))); err != nil {
+			t.Fatalf("AddWake() error = %v", err)
+		}
+	}
+}
+
+// TestStore_DelayedShift_AfterARealignment_MovesNothing is the regression test
+// for a resume's wake write that starts after its in-flight stamp expired. A
+// realignment claims the same baseline, writes absolute scores that already
+// include the pause, and the late shift used to add the pause again
+// (32h/38h/44h). The scores carry the pause they include (base member), so
+// the late shift's delta is zero.
+func TestStore_DelayedShift_AfterARealignment_MovesNothing(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	pause := 10 * time.Hour
+	secs := int64(pause.Seconds())
+	key := clockKey(caseID, ClockWorkaround)
+	registerFenced(t, store, caseID, startedOn, duration)
+
+	outcome, heldUntil, err := store.claimBaseline(ctx, key, 0, secs, startedOn)
+	if err != nil || outcome != claimWon {
+		t.Fatalf("resume claimBaseline() = (%v, %v), want claimWon", outcome, err)
+	}
+	// The resume stalls past its stamp.
+	if err := store.rdb.HSet(ctx, key, "claimHeldUntil", "1").Err(); err != nil {
+		t.Fatalf("HSet() error = %v", err)
+	}
+	realigned := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		realigned[tier] = startedOn.Add(tierFraction(duration, tier) + pause)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, realigned, secs, secs, startedOn); err != nil {
+		t.Fatalf("SetWakeAbsolute() error = %v", err)
+	}
+
+	if err := store.shiftAndEndClaim(ctx, key, caseID, ClockWorkaround, secs, 0, secs, heldUntil, startedOn); err != nil {
+		t.Fatalf("late shiftAndEndClaim() error = %v", err)
+	}
+	for _, tier := range tierSequence {
+		if got, want := wakeScore(t, store, caseID, ClockWorkaround, tier), realigned[tier]; !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want %v (the late shift must add nothing)", tier, got, want)
+		}
+	}
+
+	// A later 2h segment shifts from what the scores include, not from zero.
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 2*3600, secs, secs+2*3600, startedOn); err != nil {
+		t.Fatalf("ShiftWake() error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), realigned[50].Add(2*time.Hour); !got.Equal(want) {
+		t.Errorf("50%% wake after the next resume = %v, want %v", got, want)
+	}
+}
+
+// beforeWakeWrite runs fn once, just before the first command that names the
+// wake index as its first key (the wake-index script call of a claimed write).
+type beforeWakeWrite struct{ fn func() }
+
+func (h *beforeWakeWrite) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *beforeWakeWrite) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (h *beforeWakeWrite) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if args := cmd.Args(); h.fn != nil && len(args) > 3 && args[3] == wakeKey {
+			fn := h.fn
+			h.fn = nil
+			fn()
+		}
+		return next(ctx, cmd)
+	}
+}
+
+// TestStore_ReplacementBetweenClaimAndScoreWrite_IsNotOverwritten is the
+// regression test for a stale score write landing on a replacement clock. The
+// baseline claim checks the incarnation, but the replacement registers after
+// it and before the score write; only the write itself can refuse. The fence
+// member in the wake index is checked inside the write script.
+func TestStore_ReplacementBetweenClaimAndScoreWrite_IsNotOverwritten(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13 * time.Hour)
+	newStart := weekdayDaytime.Add(-time.Hour)
+	duration := 24 * time.Hour
+	secs := int64((10 * time.Hour).Seconds())
+	registerFenced(t, store, caseID, oldStart, duration)
+	store.rdb.AddHook(&beforeWakeWrite{fn: func() { registerFenced(t, store, caseID, newStart, duration) }})
+
+	stale := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		stale[tier] = oldStart.Add(tierFraction(duration, tier) + 10*time.Hour)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, stale, 0, secs, oldStart); err != nil {
+		t.Fatalf("SetWakeAbsolute() error = %v", err)
+	}
+
+	for _, tier := range tierSequence {
+		if got, want := wakeScore(t, store, caseID, ClockWorkaround, tier), newStart.Add(tierFraction(duration, tier)); !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want the replacement's own %v", tier, got, want)
+		}
+	}
+	if fence, err := store.rdb.ZScore(ctx, wakeKey, fenceMember(caseID, ClockWorkaround)).Result(); err != nil || int64(fence) != newStart.UnixMilli() {
+		t.Errorf("fence = (%v, %v), want the replacement's %d", fence, err, newStart.UnixMilli())
+	}
+	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 4 {
+		t.Errorf("wake index holds %d members, want 4 (three tiers and the fence): a refused write must not add a base member", n)
+	}
+	if meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround); meta.ShiftedPauseSeconds != 0 {
+		t.Errorf("ShiftedPauseSeconds = %d, want 0: the refused claim must not leave its baseline on the replacement", meta.ShiftedPauseSeconds)
+	}
+}
+
+// TestStore_ClockWithoutBookkeepingMembers_ShiftsAndRealignsAsBefore covers a
+// clock registered before the fence and base members existed: no fence means
+// no refusal, no base member means the caller's delta is used, and the first
+// write creates the base member for the next one.
+func TestStore_ClockWithoutBookkeepingMembers_ShiftsAndRealignsAsBefore(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn}); err != nil {
+		t.Fatalf("SetClock() error = %v", err)
+	}
+	for _, tier := range tierSequence {
+		if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier))); err != nil {
+			t.Fatalf("AddWake() error = %v", err)
+		}
+	}
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 3600, 0, 3600, startedOn); err != nil {
+		t.Fatalf("ShiftWake() error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(13*time.Hour); !got.Equal(want) {
+		t.Fatalf("50%% wake after an unfenced shift = %v, want %v", got, want)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn.Add(20 * time.Hour)}, 3600, 7200, startedOn); err != nil {
+		t.Fatalf("SetWakeAbsolute() error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(20*time.Hour); !got.Equal(want) {
+		t.Fatalf("50%% wake after an unfenced realignment = %v, want %v", got, want)
+	}
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 3600, 7200, 10800, startedOn); err != nil {
+		t.Fatalf("second ShiftWake() error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(21*time.Hour); !got.Equal(want) {
+		t.Errorf("50%% wake after the next shift = %v, want %v (one more hour)", got, want)
+	}
+}
+
+// TestStore_BookkeepingMembers_AreNeverDueNeverMalformedAndGoWithTheLastTier
+// pins how fence and base members coexist with the tier members in the index.
+func TestStore_BookkeepingMembers_AreNeverDueNeverMalformedAndGoWithTheLastTier(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	registerFenced(t, store, caseID, startedOn, 24*time.Hour)
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn.Add(time.Hour)}, 0, 3600, startedOn); err != nil {
+		t.Fatalf("SetWakeAbsolute() error = %v", err)
+	}
+	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 5 {
+		t.Fatalf("wake index holds %d members, want 5 (three tiers, fence, base)", n)
+	}
+
+	due, err := store.DueMembers(ctx, weekdayDaytime.AddDate(50, 0, 0))
+	if err != nil {
+		t.Fatalf("DueMembers() error = %v", err)
+	}
+	for _, m := range due {
+		if isBookkeepingMember(m) {
+			t.Errorf("DueMembers returned bookkeeping member %q", m)
+		}
+	}
+	if len(due) != 3 {
+		t.Errorf("DueMembers returned %d members, want the 3 tiers", len(due))
+	}
+
+	e := newTestEngine(store, &fakeChat{}, &fakePublisher{})
+	for _, m := range []string{fenceMember(caseID, ClockWorkaround), baseMember(caseID, ClockWorkaround)} {
+		if err := e.processDueMember(ctx, m); err != nil {
+			t.Fatalf("processDueMember(%q) error = %v", m, err)
+		}
+	}
+	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 5 {
+		t.Fatalf("wake index holds %d members after processing bookkeeping members, want 5 (none dropped)", n)
+	}
+
+	for _, tier := range tierSequence {
+		if err := store.RemoveWake(ctx, wakeMember(caseID, ClockWorkaround, tier)); err != nil {
+			t.Fatalf("RemoveWake() error = %v", err)
+		}
+	}
+	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 0 {
+		t.Errorf("wake index holds %d members after the clock's tiers were removed, want 0 (fence and base go with the last tier)", n)
 	}
 }

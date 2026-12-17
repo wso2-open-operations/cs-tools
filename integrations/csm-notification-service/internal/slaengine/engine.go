@@ -97,6 +97,7 @@ func withRedisRetry(ctx context.Context, fn func() error) error {
 // store abstracts Store for testability.
 type store interface {
 	AddWake(ctx context.Context, member string, at time.Time) error
+	SetFence(ctx context.Context, caseID, clockType string, incarnation time.Time) error
 	RemoveWake(ctx context.Context, member string) error
 	DueMembers(ctx context.Context, now time.Time) ([]string, error)
 	SetClock(ctx context.Context, caseID, clockType string, meta ClockMeta) error
@@ -749,6 +750,11 @@ func (e *Engine) registerClocks(ctx context.Context, caseID string, createdAt ti
 			slog.ErrorContext(ctx, "slaengine: failed to register sla clock", "caseId", caseID, "clockType", clockType, "err", err)
 			continue
 		}
+		// Before the wake entries, so a stale score write for the previous
+		// incarnation is refused from here on (see Store.SetFence).
+		if err := e.store.SetFence(ctx, caseID, clockType, startedAt); err != nil {
+			slog.ErrorContext(ctx, "slaengine: failed to fence sla clock wake entries", "caseId", caseID, "clockType", clockType, "err", err)
+		}
 		for _, tier := range tierSequence {
 			at := tierTime(startedAt, tierDuration, tier, state.Schedule)
 			if err := e.store.AddWake(ctx, wakeMember(caseID, clockType, tier), at); err != nil {
@@ -1162,6 +1168,12 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) error {
 // expires or the clock resumes, since checking AlertedTier reaches the same
 // RemoveWake outcome immediately and doesn't depend on pause state at all.
 func (e *Engine) processDueMember(ctx context.Context, member string) error {
+	if isBookkeepingMember(member) {
+		// A fence or base member is never due (its score is far above any
+		// instant) and is not a wake; leave it alone rather than drop it as
+		// malformed.
+		return nil
+	}
 	caseID, clockType, tier, ok := parseWakeMember(member)
 	if !ok {
 		slog.ErrorContext(ctx, "slaengine: malformed wake member, dropping", "member", member)
@@ -2719,6 +2731,10 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	}
 
 	ok := true
+	if err := e.store.SetFence(ctx, c.CaseID, c.ClockType, startedAt); err != nil {
+		slog.ErrorContext(ctx, "slaengine: reconcile: failed to fence sla clock wake entries", "caseId", c.CaseID, "clockType", c.ClockType, "err", err)
+		ok = false
+	}
 	highestPastTier := 0
 	for _, tier := range tierSequence {
 		var at time.Time

@@ -84,6 +84,8 @@ func (s *fakeStore) AddWake(_ context.Context, member string, at time.Time) erro
 	return nil
 }
 
+func (s *fakeStore) SetFence(context.Context, string, string, time.Time) error { return nil }
+
 func (s *fakeStore) RemoveWake(_ context.Context, member string) error {
 	delete(s.wake, member)
 	return nil
