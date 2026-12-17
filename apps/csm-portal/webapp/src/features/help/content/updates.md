@@ -21,7 +21,10 @@ end level, and select **Search**:
 - **Clear** resets all four fields and drops the current results.
 
 The results table lists every update level in the range, its type (**Security**,
-**Regular**, or **Mixed**), and a **View** action.
+**Regular**, or **Mixed**), its **Released** date, and a **View** action. A level
+has no date of its own: its Released date is the date of its latest update
+number (the newest of the dates shown under **View**), or "—" when none of its
+update numbers has one.
 
 ## Viewing update details
 

@@ -85,6 +85,16 @@ function isMeaningful(text: string): boolean {
 
 // The updates service's `timestamp` for one update number, as a day (local time zone).
 // Shared by the report and the Update Level details dialog so both read the same.
+// An update level has no date of its own: it is out once its latest update number is,
+// so the level's date is the newest valid timestamp among them (0 when none has one).
+export function levelReleasedTimestamp(descriptions: readonly UpdateDescription[]): number {
+  let latest = 0;
+  for (const d of descriptions) {
+    if (Number.isFinite(d.timestamp) && d.timestamp > latest) latest = d.timestamp;
+  }
+  return latest;
+}
+
 export function formatReleasedDate(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
   const d = new Date(timestamp);
