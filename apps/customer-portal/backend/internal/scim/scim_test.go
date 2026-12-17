@@ -18,8 +18,10 @@ package scim
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -92,5 +94,33 @@ func TestSearchUserAndUpdateUserPhoneUseOrgByEmail(t *testing.T) {
 				t.Errorf("paths = %v, want [%s %s]", paths, tc.searchPath, tc.patchPath)
 			}
 		})
+	}
+}
+
+func TestSearchUserReturnsName(t *testing.T) {
+	var requested []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/token" {
+			_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+			return
+		}
+		var req scimSearchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		requested = req.Attributes
+		_, _ = w.Write([]byte(`{"totalResults":1,"itemsPerPage":1,"Resources":[{"id":"u1","name":{"givenName":"Jane","familyName":"Doe"}}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "id", ClientSecret: "secret"})
+
+	info, err := c.SearchUser(context.Background(), "jane.doe@wso2.com")
+	if err != nil || info == nil {
+		t.Fatalf("SearchUser = %v, %v", info, err)
+	}
+	if info.FirstName != "Jane" || info.LastName != "Doe" {
+		t.Errorf("name = %q %q, want Jane Doe", info.FirstName, info.LastName)
+	}
+	if !slices.Contains(requested, "name") {
+		t.Errorf("attributes %v do not request name", requested)
 	}
 }
