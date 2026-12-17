@@ -1170,7 +1170,7 @@ func TestConfig_HasGithubIntegration_RepoTokens(t *testing.T) {
 		{"GITHUB_REPO_TOKENS null", "", `null`, false},
 		{"GITHUB_REPO_TOKENS malformed", "", `{"org/ repo":"pat"}`, false},
 	} {
-		c := Config{GithubIntegrationEnabled: true, GithubIntegrationLogin: "csm-bot", GithubToken: tc.token, GithubRepoTokens: tc.repoTokens}
+		c := Config{GithubIntegrationEnabled: true, GithubIntegrationLogins: []string{"csm-bot"}, GithubToken: tc.token, GithubRepoTokens: tc.repoTokens}
 		if got := c.HasGithubIntegration(); got != tc.want {
 			t.Errorf("%s: HasGithubIntegration = %v, want %v", tc.name, got, tc.want)
 		}

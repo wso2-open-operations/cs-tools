@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -298,10 +299,14 @@ type Config struct {
 	// ServiceNow kept a credential per repository. A repository it does not
 	// name uses GithubToken. See github.Router.
 	GithubRepoTokens string
-	// GithubIntegrationLogin is our own GitHub account. Events it sent are our
-	// own writes coming back, and are dropped by identity rather than by
-	// pattern-matching the comment body.
-	GithubIntegrationLogin string
+	// GithubIntegrationLogins is GITHUB_INTEGRATION_LOGIN, a comma-separated
+	// list, parsed once by parseGithubLogins: our own GitHub accounts. Events
+	// any of them sent are our own writes coming back, and are dropped by
+	// identity rather than by pattern-matching the comment body; an issue any
+	// of them authored is one we raised from a case. More than one account is
+	// needed while the account behind the old tokens and the account behind
+	// the engineering entity service both count as ours.
+	GithubIntegrationLogins []string
 	// GithubRepoConfigPath is GITHUB_REPO_CONFIG_PATH: the file in each
 	// repository that declares its account and project (case.account,
 	// case.project). Defaults to .github/servicenow-config.yml, the file
@@ -885,7 +890,7 @@ func Load() *Config {
 		GithubBaseURL:                   getEnvOrDefault("GITHUB_API_BASE_URL", "https://api.github.com"),
 		GithubToken:                     os.Getenv("GITHUB_TOKEN"),
 		GithubRepoTokens:                os.Getenv("GITHUB_REPO_TOKENS"),
-		GithubIntegrationLogin:          os.Getenv("GITHUB_INTEGRATION_LOGIN"),
+		GithubIntegrationLogins:         parseGithubLogins(os.Getenv("GITHUB_INTEGRATION_LOGIN")),
 		GithubRepoConfigPath:            strings.TrimSpace(os.Getenv("GITHUB_REPO_CONFIG_PATH")),
 		GithubOutboundInterval:          envDuration("GITHUB_OUTBOUND_INTERVAL", 15*time.Second),
 		LogCollectionRepo:               strings.TrimSpace(os.Getenv("LOG_COLLECTION_REPO")),
@@ -1330,6 +1335,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("LOG_COLLECTION_REPO %q has no token in GITHUB_REPO_TOKENS", v)
 		}
 	}
+	if err := validateGithubLogins(c.GithubIntegrationLogins); err != nil {
+		return err
+	}
 	if v := c.CaseEscalationNotices; v != "" && v != "true" && v != "false" {
 		return fmt.Errorf("CASE_ESCALATION_NOTICES_ENABLED %q must be true, false or unset", v)
 	}
@@ -1592,7 +1600,7 @@ func (c *Config) DSN() string {
 func (c *Config) HasGithubIntegration() bool {
 	return c.GithubIntegrationEnabled &&
 		(c.HasEngineeringEntity() || c.hasGithubPAT()) &&
-		c.GithubIntegrationLogin != ""
+		len(c.GithubIntegrationLogins) > 0
 }
 
 // HasGithubOutbound reports whether the outbound worker can run. It sends
@@ -1747,4 +1755,45 @@ func (c *Config) applySREEventHubTopic() {
 	}
 	c.CREventHubTopic = c.SREEventHubTopic
 	c.OutageEventHubTopic = c.SREEventHubTopic
+}
+
+// maxGithubIntegrationLogins bounds GITHUB_INTEGRATION_LOGIN: a handful of
+// accounts is the real need, and a long list is more likely a pasted mistake.
+const maxGithubIntegrationLogins = 10
+
+// githubLoginPattern is what a GitHub login can contain: letters, digits and
+// hyphens, plus a trailing [bot] for an app account.
+var githubLoginPattern = regexp.MustCompile(`^[A-Za-z0-9-]+(\[bot\])?$`)
+
+// parseGithubLogins splits GITHUB_INTEGRATION_LOGIN on commas, trims each
+// entry, drops empty ones and removes duplicates, which GitHub treats
+// case-insensitively; the first spelling of a login is kept. It does not
+// validate: validateGithubLogins does, at startup.
+func parseGithubLogins(raw string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		login := strings.TrimSpace(part)
+		if login == "" || seen[strings.ToLower(login)] {
+			continue
+		}
+		seen[strings.ToLower(login)] = true
+		out = append(out, login)
+	}
+	return out
+}
+
+// validateGithubLogins refuses a list with too many entries or an entry that
+// is not a GitHub login. The error names the entry's position only, never its
+// text.
+func validateGithubLogins(logins []string) error {
+	if len(logins) > maxGithubIntegrationLogins {
+		return fmt.Errorf("GITHUB_INTEGRATION_LOGIN holds %d logins, at most %d are allowed", len(logins), maxGithubIntegrationLogins)
+	}
+	for i, login := range logins {
+		if !githubLoginPattern.MatchString(login) {
+			return fmt.Errorf("GITHUB_INTEGRATION_LOGIN entry %d is not a valid GitHub login (letters, digits and hyphens, optionally ending in [bot])", i+1)
+		}
+	}
+	return nil
 }

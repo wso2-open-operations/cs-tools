@@ -528,7 +528,7 @@ inbound webhook signature is checked by a separate component, so no webhook secr
 | `GITHUB_API_BASE_URL` | No | `https://api.github.com` | API root; set for GitHub Enterprise. | `https://api.github.com` |
 | `GITHUB_TOKEN` | Conditional | none | Token for outbound calls. Secret. | `<github-token>` |
 | `GITHUB_REPO_TOKENS` | Conditional | none | One-line JSON mapping `owner/repo` (or `owner`) to a token. Falls back to `GITHUB_TOKEN`. Malformed JSON stops startup. Secret. | `{"<owner>/<repo>":"<token>"}` |
-| `GITHUB_INTEGRATION_LOGIN` | Conditional | none | The integration's own GitHub login; its events are ignored. | `<bot-login>` |
+| `GITHUB_INTEGRATION_LOGIN` | Conditional | none | Comma-separated list of the integration's own GitHub logins; their events are ignored, and an issue any of them authored is not a new request. | `old-bot-login,git-repo-creation-app` |
 | `GITHUB_REPO_CONFIG_PATH` | No | built-in path | File in each repository that maps it to an account and project. | `<path-in-repo>` |
 | `GITHUB_OUTBOUND_INTERVAL` | No | `15s` | Outbound queue drain interval when the last pass came back short. | `15s` |
 | `GITHUB_LABEL_TYPE_INCIDENT` | No | from `.github/labels.yml` | Override label. | `<label>` |

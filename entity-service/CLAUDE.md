@@ -71,7 +71,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `SALES_ENTITY_CLIENT_ID` | no | — | Choreo connection client id |
 | `SALES_ENTITY_CLIENT_SECRET` | no | — | Choreo connection client secret |
 | `SALES_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes for REST `sales/sales-entity-service`; overrides `OAUTH2_SCOPES` |
-| `ENGINEERING_ENTITY_BASE_URL` | no* | — | Engineering entity service base URL (https; a path is allowed). When set, no GitHub token is read for specialist handoffs, case issues (`POST /cases/{id}/github-issues`), the change-request sync or its repository config reads: `GITHUB_TOKEN`, `GITHUB_REPO_TOKENS` and `SPECIALIST_HANDOFF_GITHUB_TOKENS` are then ignored there and `GITHUB_INTEGRATION_ENABLED` needs no token. They are still used by the outbound worker and log collection (both send `repository_dispatch`, which the service cannot) and `GITHUB_INTEGRATION_LOGIN` must then be the login the service's GitHub token posts as (section "GitHub access through the engineering entity service"). *Switches the feature on; it then requires the shared `OAUTH2_TOKEN_URL`, `OAUTH2_CLIENT_ID` and `OAUTH2_CLIENT_SECRET` (it has no credential vars of its own) |
+| `ENGINEERING_ENTITY_BASE_URL` | no* | — | Engineering entity service base URL (https; a path is allowed). When set, no GitHub token is read for specialist handoffs, case issues (`POST /cases/{id}/github-issues`), the change-request sync or its repository config reads: `GITHUB_TOKEN`, `GITHUB_REPO_TOKENS` and `SPECIALIST_HANDOFF_GITHUB_TOKENS` are then ignored there and `GITHUB_INTEGRATION_ENABLED` needs no token. They are still used by the outbound worker and log collection (both send `repository_dispatch`, which the service cannot) and `GITHUB_INTEGRATION_LOGIN` (a comma-separated list) must then include the login the service's GitHub token posts as, plus the account the old tokens belonged to during the switch (section "GitHub access through the engineering entity service"). *Switches the feature on; it then requires the shared `OAUTH2_TOKEN_URL`, `OAUTH2_CLIENT_ID` and `OAUTH2_CLIENT_SECRET` (it has no credential vars of its own) |
 | `ENGINEERING_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes; empty or unset falls back to `OAUTH2_SCOPES`, then no `scope` parameter; never validated |
 | `ATTACHMENT_MAX_MB` | no | 10 | Largest uploaded file, in megabytes (1 MB = 1 MiB; a decimal is allowed). Provisional. An unparseable, non-positive or above-100 value falls back to the default (hard ceiling 100 MB). The older `ATTACHMENT_MAX_BYTES` (bytes) still works when the MB one is unset |
 | `INLINE_IMAGES_TOTAL_MAX_MB` | no | 1 | Total size of all images in ONE comment or description, in megabytes (at most 5 images, `service.MaxInlineImagesPerContent`); one image can be at most that big too, there is no separate per-image setting. Same fallback rule, hard ceiling 25 MB; the older `INLINE_IMAGES_TOTAL_MAX_BYTES` still works |
@@ -12052,17 +12052,21 @@ as one percent-encoded segment) and cannot list a directory, so the sync's issue
 headings read (`.github/ISSUE_TEMPLATE`) fails with a warning on each call and every `###`
 heading is then read as a field.
 
-**Deployment prerequisite: `GITHUB_INTEGRATION_LOGIN`.** The sync ignores an `issues` event
-whose issue author is that login (an issue raised from a case must not come back as a
-service request) and any event it sent. An issue filed through the engineering entity
-service is authored by the account behind that service's GitHub token, not the account of
-the old PAT, and only one login is supported (`integrationLoginSet` is `github-actions[bot]`
-plus the one configured login). That account is `git-repo-creation-app`: set
-`GITHUB_INTEGRATION_LOGIN=git-repo-creation-app` before turning this on, or every case issue
-returns as a new service request. After the switch the previous bot's login is no longer
-ignored: a replayed event for an issue it authored is no longer recognised as ours (the
-one-record-per-issue indexes still stop a second record), and a replayed comment it posted
-is relayed to the case unless its body carries the `(GitHub Comment)` marker.
+**Deployment prerequisite: `GITHUB_INTEGRATION_LOGIN`, a comma-separated list.** The sync
+ignores an `issues` event whose issue author is any login in the list (an issue raised from
+a case must not come back as a service request) and any event any of them sent. An issue
+filed through the engineering entity service is authored by the account behind that
+service's GitHub token (`git-repo-creation-app`), not the account the old PAT belonged to.
+So during and after the switch the list holds BOTH: `GITHUB_INTEGRATION_LOGIN=old-bot-login,git-repo-creation-app`
+(`old-bot-login` standing for the old tokens' account). With both listed, replayed events
+for issues and comments the old account wrote are still ignored. Set it before turning this
+on, or every case issue returns as a new service request. `config.parseGithubLogins` splits
+on commas, trims, drops empty entries and de-duplicates case-insensitively (first spelling
+kept); `Validate` refuses an entry with anything but letters, digits and hyphens (plus a
+trailing `[bot]`) and more than 10 entries, naming the entry's position, never its text.
+Matching is case-insensitive membership; `integrationLoginSet` is `github-actions[bot]`
+plus the list, which stays always-ignored and is not part of the setting. A single login
+behaves as before.
 Comments from the outbound worker are posted by the repository's workflow as
 `github-actions[bot]`, which is always ignored, so they are unaffected.
 

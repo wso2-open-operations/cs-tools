@@ -36,7 +36,7 @@ func TestConfig_GithubIntegration_EngineeringEntityNeedsNoToken(t *testing.T) {
 		{"switched off", false, true, true, "csm-bot", false, false},
 		{"no login", true, true, true, "", false, false},
 	} {
-		c := Config{GithubIntegrationEnabled: tc.enabled, GithubIntegrationLogin: tc.login}
+		c := Config{GithubIntegrationEnabled: tc.enabled, GithubIntegrationLogins: parseGithubLogins(tc.login)}
 		if tc.engineering {
 			c.EngineeringEntityBaseURL = "https://engineering.example.com"
 		}
@@ -57,7 +57,7 @@ func TestConfig_GithubIntegration_EngineeringEntityNeedsNoToken(t *testing.T) {
 func TestConfig_Validate_EngineeringEntityRequiresNoGithubToken(t *testing.T) {
 	c := baseValidConfig()
 	c.GithubIntegrationEnabled = true
-	c.GithubIntegrationLogin = "csm-bot"
+	c.GithubIntegrationLogins = []string{"csm-bot"}
 	c.GithubToken, c.GithubRepoTokens = "", ""
 	c.EngineeringEntityBaseURL = "https://engineering.example.com"
 	c.OAuth2TokenURL, c.OAuth2ClientID, c.OAuth2ClientSecret = "https://idp.example.com/token", "client-id-example", "secret-example-value"

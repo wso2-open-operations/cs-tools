@@ -307,7 +307,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 				githubSyncRepo,
 				repository.NewGithubMutationRepository(repository.NewScoped(db)),
 				githubClient,
-				cfg.GithubIntegrationLogin,
+				cfg.GithubIntegrationLogins,
 				githubLabels,
 			)
 			// Each repository declares its own account and project in a file

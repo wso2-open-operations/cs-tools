@@ -240,11 +240,11 @@ func crDelivery() Delivery {
 }
 
 func newGhSvc(r *fakeGhRepo, c *fakeGhClient) GithubSyncService {
-	return NewGithubSyncService(r, c, "wso2-integration-bot")
+	return NewGithubSyncService(r, c, []string{"wso2-integration-bot"})
 }
 
 func writingSvc(r *fakeGhRepo, m *fakeGhMutations, c *fakeGhClient) GithubSyncService {
-	return NewGithubSyncServiceWriting(r, m, c, "wso2-integration-bot", DefaultGithubLabels())
+	return NewGithubSyncServiceWriting(r, m, c, []string{"wso2-integration-bot"}, DefaultGithubLabels())
 }
 
 func mapped() *repository.RepoMapping {
