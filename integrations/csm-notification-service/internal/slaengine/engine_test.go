@@ -1686,14 +1686,14 @@ func TestTick_EntityServiceDurationMathShowsTierNotYetDue_DefersAndReschedules(t
 	e := newTestEngine(st, chat, pub)
 	startedOn := time.Now().Add(-10 * time.Minute)
 	duration := 4 * time.Hour
-	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
-		"case-1|response": {
+	e.entity = &fakeEntityClockStatus{statesBySLAID: map[string]clockState{
+		"row-1": {
 			Found: true, IsActive: true, Stage: "IN_PROGRESS", HasBreached: false,
 			StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
 		},
 	}}
 
-	st.clocks["case-1|response"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn}
+	st.clocks["case-1|response"] = ClockMeta{CaseNumber: "CS0001", SLAID: "row-1", StartedAt: startedOn}
 	staleWakeAt := time.Now().Add(-time.Minute)
 	st.wake[wakeMember("case-1", "response", 50)] = staleWakeAt
 
@@ -1751,13 +1751,13 @@ func TestTick_NotYetDueReschedule_ThenResume_ShiftsOnlyByTheNewPauseSegment(t *t
 		StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
 		PauseDurationSeconds: int64(pausedSoFar.Seconds()),
 	}
-	entity := &fakeEntityClockStatus{states: map[string]clockState{"case-1|workaround": running}}
+	entity := &fakeEntityClockStatus{statesBySLAID: map[string]clockState{"row-1": running}}
 	e.entity = entity
 
 	// The 50% wake is due now although the clock has 10h of pause behind it;
 	// 75% and 100% still sit where registration put them (never shifted
 	// either).
-	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: "24 x 7"}
+	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", SLAID: "row-1", StartedAt: startedOn, Schedule: "24 x 7"}
 	st.wake[wakeMember("case-1", ClockWorkaround, 50)] = now.Add(-time.Minute)
 	st.wake[wakeMember("case-1", ClockWorkaround, 75)] = startedOn.Add(duration * 3 / 4)
 	st.wake[wakeMember("case-1", ClockWorkaround, 100)] = startedOn.Add(duration)
@@ -1789,7 +1789,7 @@ func TestTick_NotYetDueReschedule_ThenResume_ShiftsOnlyByTheNewPauseSegment(t *t
 	// and the resume must move every wake by that segment only.
 	segment := 30 * time.Minute
 	running.PauseDurationSeconds = int64((pausedSoFar + segment).Seconds())
-	entity.states["case-1|workaround"] = running
+	entity.statesBySLAID["row-1"] = running
 	e.ApplyStateEffects(context.Background(), "case-1", "Work In Progress")
 
 	for tier, want := range map[int]time.Time{
@@ -1819,14 +1819,14 @@ func TestTick_NotYetDueReschedule_LeavesAnAlertedTierAlone(t *testing.T) {
 	startedOn := now.Add(-20 * time.Hour)
 	duration := 24 * time.Hour
 	pausedSoFar := 4 * time.Hour
-	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
-		"case-1|workaround": {
+	e.entity = &fakeEntityClockStatus{statesBySLAID: map[string]clockState{
+		"row-1": {
 			Found: true, IsActive: true, Stage: "IN_PROGRESS",
 			StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
 			PauseDurationSeconds: int64(pausedSoFar.Seconds()),
 		},
 	}}
-	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, AlertedTier: 50}
+	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", SLAID: "row-1", StartedAt: startedOn, AlertedTier: 50}
 	st.wake[wakeMember("case-1", ClockWorkaround, 75)] = now.Add(-time.Minute)
 	st.wake[wakeMember("case-1", ClockWorkaround, 100)] = startedOn.Add(duration)
 
@@ -1853,6 +1853,45 @@ func TestTick_NotYetDueReschedule_LeavesAnAlertedTierAlone(t *testing.T) {
 	}
 }
 
+// TestTick_NotYetDueReschedule_EmptySLAID_SiblingClock_LeavesWakesAlone: a
+// clock tracked without an SLAID has an unqualified lookup that returns the
+// most recently started row, here a 48h sibling policy's clock started one
+// second later (inside the incarnation tolerance). Realigning from it would
+// move the tracked 24h clock's 75% and 100% wakes to the sibling's schedule,
+// so the pending wakes must stay exactly where they are.
+func TestTick_NotYetDueReschedule_EmptySLAID_SiblingClock_LeavesWakesAlone(t *testing.T) {
+	st := newFakeStore()
+	chat := &fakeChat{}
+	e := newTestEngine(st, chat, &fakePublisher{})
+	now := weekdayDaytime
+	startedOn := now.Add(-20 * time.Hour)
+	siblingStartedOn := startedOn.Add(time.Second)
+	duration := 24 * time.Hour
+	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
+		"case-1|workaround": {
+			Found: true, IsActive: true, Stage: "IN_PROGRESS",
+			StartedOn: &siblingStartedOn, DurationSeconds: int64((48 * time.Hour).Seconds()),
+		},
+	}}
+	st.clocks["case-1|workaround"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, AlertedTier: 50}
+	wake75 := now.Add(-time.Minute)
+	wake100 := startedOn.Add(duration)
+	st.wake[wakeMember("case-1", ClockWorkaround, 75)] = wake75
+	st.wake[wakeMember("case-1", ClockWorkaround, 100)] = wake100
+
+	if err := e.Tick(context.Background(), now); err != nil {
+		t.Fatalf("Tick() error = %v", err)
+	}
+	if len(chat.calls) != 0 {
+		t.Fatalf("chat calls = %+v, want none", chat.calls)
+	}
+	for tier, want := range map[int]time.Time{75: wake75, 100: wake100} {
+		if got := st.wake[wakeMember("case-1", ClockWorkaround, tier)]; !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want %v (unchanged)", tier, got, want)
+		}
+	}
+}
+
 // TestTick_NotYetDueReschedule_BusinessDayClock_RecordsTheBusinessPauseAsBaseline
 // covers the 'WSO2 Business days' schedule: the realigned scores come from
 // AddBusinessDuration(start, fraction + businessPause), the formula
@@ -1873,9 +1912,9 @@ func TestTick_NotYetDueReschedule_BusinessDayClock_RecordsTheBusinessPauseAsBase
 		StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
 		PauseDurationSeconds: int64(flatPause.Seconds()), BusinessPauseDurationSeconds: int64(businessPause.Seconds()),
 	}
-	entity := &fakeEntityClockStatus{states: map[string]clockState{"case-1|resolution": running}}
+	entity := &fakeEntityClockStatus{statesBySLAID: map[string]clockState{"row-1": running}}
 	e.entity = entity
-	st.clocks["case-1|resolution"] = ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: slaScheduleWSO2BusinessDays}
+	st.clocks["case-1|resolution"] = ClockMeta{CaseNumber: "CS0001", SLAID: "row-1", StartedAt: startedOn, Schedule: slaScheduleWSO2BusinessDays}
 	st.wake[wakeMember("case-1", ClockResolution, 50)] = now.Add(-time.Minute)
 	st.wake[wakeMember("case-1", ClockResolution, 100)] = businessdays.AddBusinessDuration(startedOn, duration)
 
@@ -1896,7 +1935,7 @@ func TestTick_NotYetDueReschedule_BusinessDayClock_RecordsTheBusinessPauseAsBase
 	moreBusinessPause := 2 * time.Hour
 	running.BusinessPauseDurationSeconds = int64((businessPause + moreBusinessPause).Seconds())
 	running.PauseDurationSeconds = int64((flatPause + moreBusinessPause).Seconds())
-	entity.states["case-1|resolution"] = running
+	entity.statesBySLAID["row-1"] = running
 	e.ApplyStateEffects(context.Background(), "case-1", "Work In Progress")
 
 	for tier, want := range map[int]time.Time{
@@ -1926,14 +1965,14 @@ func TestTick_NotYetDueReschedule_MediumResolution_UsesTheWeekendRolledSpan(t *t
 	duration := 168 * time.Hour
 	span := 216 * time.Hour
 	pause := 30 * time.Hour
-	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
-		"case-1|resolution": {
+	e.entity = &fakeEntityClockStatus{statesBySLAID: map[string]clockState{
+		"row-1": {
 			Found: true, IsActive: true, Stage: "IN_PROGRESS",
 			StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
 			PauseDurationSeconds: int64(pause.Seconds()),
 		},
 	}}
-	st.clocks["case-1|resolution"] = ClockMeta{CaseNumber: "CS0001", Priority: "MEDIUM", StartedAt: startedOn}
+	st.clocks["case-1|resolution"] = ClockMeta{CaseNumber: "CS0001", SLAID: "row-1", Priority: "MEDIUM", StartedAt: startedOn}
 	st.wake[wakeMember("case-1", ClockResolution, 50)] = now.Add(-time.Minute)
 	st.wake[wakeMember("case-1", ClockResolution, 75)] = startedOn.Add(span * 3 / 4)
 	st.wake[wakeMember("case-1", ClockResolution, 100)] = startedOn.Add(span)

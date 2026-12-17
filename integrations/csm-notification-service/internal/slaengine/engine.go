@@ -747,9 +747,12 @@ func (e *Engine) registerClocks(ctx context.Context, caseID string, createdAt ti
 			}
 		}
 		// The fence goes first, before the clock hash and the wake entries (see
-		// Store.SetFence). If it fails nothing is replaced: the previous
-		// incarnation's hash, fence and wakes stay consistent with each other
-		// and the next reconciliation or recalculation rebuilds the clock. The
+		// Store.SetFence). If it fails before Redis applied the write nothing
+		// is replaced and the previous incarnation's hash, fence and wakes stay
+		// consistent. If the outcome is unknown (a lost reply) the replacement
+		// fence may already be installed, leaving the old hash and wakes under
+		// it, with their score updates refused until the next reconciliation or
+		// a manual recalculation; nothing here schedules a repair. The
 		// other order left a new hash under the old fence, which refuses every
 		// score write for it with nothing scheduled to repair that. If the
 		// hash write fails after the fence, only the previous incarnation,
@@ -1523,6 +1526,16 @@ func (e *Engine) verifyTierStillDue(ctx context.Context, caseID, clockType strin
 		return tierDue, state
 	}
 	slog.WarnContext(ctx, "slaengine: entity-service's own clock duration/pause timing puts this tier's real due instant still in the future, this engine's own wake schedule was stale — this tier was not genuinely reached, rescheduling", "caseId", caseID, "clockType", clockType, "tier", tier, "dueAt", dueAt)
+	if meta.SLAID == "" {
+		// Without an SLAID the lookup above returned whichever policy's row
+		// started most recently, which may be a sibling's. Rebuilding every
+		// pending tier from that row could move this clock's later alerts to
+		// the sibling's schedule, so leave the wake entries as they are; the
+		// tier stays due and is checked again once reconciliation has
+		// recorded the clock's own SLAID.
+		slog.InfoContext(ctx, "slaengine: not realigning wake entries from an unqualified clock lookup, the tracked clock's SLAID is not known yet", "caseId", caseID, "clockType", clockType, "tier", tier)
+		return tierNotYetDue, state
+	}
 	e.realignWakes(ctx, caseID, clockType, meta, state)
 	return tierNotYetDue, state
 }
