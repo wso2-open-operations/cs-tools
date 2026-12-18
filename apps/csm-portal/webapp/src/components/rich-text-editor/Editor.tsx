@@ -578,6 +578,7 @@ const Editor = ({
   minHeight = 150,
   showToolbar = true,
   toolbarVariant = "full",
+  allowLinkNewTab = false,
   onSubmitKeyDown,
   enterToSubmit = false,
   placeholder = "Enter description...",
@@ -607,6 +608,8 @@ const Editor = ({
   minHeight?: number | string;
   showToolbar?: boolean;
   toolbarVariant?: ToolbarVariant;
+  /** Offer "Open in new tab" in the toolbar's link popover; see the toolbar prop. */
+  allowLinkNewTab?: boolean;
   onSubmitKeyDown?: () => void;
   enterToSubmit?: boolean;
   placeholder?: string;
@@ -733,6 +736,7 @@ const Editor = ({
               }
               disabled={disabled}
               variant={toolbarVariant}
+              allowLinkNewTab={allowLinkNewTab}
               showKeyboardHint={showKeyboardHint}
               enterToSubmit={enterToSubmit}
               imageUploader={onImageUpload}
