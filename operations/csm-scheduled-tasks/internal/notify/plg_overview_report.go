@@ -36,6 +36,11 @@ type PlgOverviewImage struct {
 	Alt       string
 }
 
+// PlgOverviewStat is one headline figure above the charts: a label, a large value and a short note.
+type PlgOverviewStat struct {
+	Label, Value, Note string
+}
+
 // PlgOverviewRow is one registration of the report's table, every field already in the words
 // the email shows. Email is masked by the caller; this package never sees an address.
 type PlgOverviewRow struct {
@@ -47,8 +52,12 @@ type PlgOverviewRow struct {
 type PlgOverviewReport struct {
 	// From and To are the period's first and last day (YYYY-MM-DD).
 	From, To string
-	// The charts, in the order the Overview draws them. Each is shown only when it has a ContentID.
-	Trend, Regions, EntryProducts, Activations, Campaigns, EmailClasses, Qualification, QualifiedByCampaign PlgOverviewImage
+	// Stats are the headline figures shown first, as tiles.
+	Stats []PlgOverviewStat
+	// The charts. Each is shown only when it has a ContentID: the trend and the campaigns across the
+	// width, the region, email and qualification donuts three to a row, the two product charts two to a
+	// row, then the outcomes across the width.
+	Trend, Regions, EmailClasses, Qualification, EntryProducts, Activations, Campaigns, QualifiedByCampaign PlgOverviewImage
 	// Rows are the table's rows, at most what the caller asked for; TotalRows is what the period holds.
 	Rows      []PlgOverviewRow
 	TotalRows int
@@ -66,10 +75,11 @@ func RenderPlgOverviewReport(r PlgOverviewReport) string {
 	fmt.Fprintf(&b, `<p style="margin:0 0 10px;">Here is the PLG overview for %s to %s.</p>`, escapeHTML(r.From), escapeHTML(r.To))
 	fmt.Fprintf(&b, `<p style="margin:0 0 14px; font-size:13px; color:#8a8f98;">Charts count each organisation once, by its first registration in the period.</p>`)
 
+	plgStats(&b, r.Stats)
 	plgFull(&b, r.Trend)
-	plgPair(&b, r.Regions, r.Campaigns, "")
-	plgPair(&b, r.EntryProducts, r.Activations, "")
-	plgPair(&b, r.EmailClasses, r.Qualification, "")
+	plgRow(&b, "third", r.Regions, r.EmailClasses, r.Qualification)
+	plgRow(&b, "half", r.EntryProducts, r.Activations)
+	plgFull(&b, r.Campaigns)
 	plgFull(&b, r.QualifiedByCampaign)
 
 	fmt.Fprintf(&b, `<h3 style="margin:28px 0 6px; font-size:16px; color:#0B1633;">Eligible corporate registrations</h3>`)
@@ -112,21 +122,51 @@ func plgFull(b *strings.Builder, i PlgOverviewImage) {
 	}
 }
 
-// plgPair is two charts side by side, stacking on a narrow screen. The caption, when there is
-// one, goes under the pair.
-func plgPair(b *strings.Builder, left, right PlgOverviewImage, caption string) {
-	l, r := plgImage(left), plgImage(right)
-	if l == "" && r == "" {
-		return
+// gutter is the space between cards in a row, in pixels: its own spacer cell, so every card in the row is
+// exactly as wide as the others and a card drawn the same height as its neighbour is shown the same height.
+const gutter = 14
+
+// plgCells lays the cells of one row side by side, evenly, with a spacer between each; on a narrow screen
+// they stack (class names "half" and "third", "gap" for the spacer, are in the template's CSS).
+func plgCells(b *strings.Builder, class string, cells []string) {
+	b.WriteString(`<table border="0" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 14px; table-layout:fixed;"><tr>`)
+	for n, cell := range cells {
+		if n > 0 {
+			fmt.Fprintf(b, `<td class="gap" width="%d" style="font-size:0; line-height:0;">&nbsp;</td>`, gutter)
+		}
+		fmt.Fprintf(b, `<td class="%s" valign="top">%s</td>`, class, cell)
 	}
-	b.WriteString(`<table border="0" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 14px;"><tr>`)
-	fmt.Fprintf(b, `<td class="half" width="50%%" valign="top" style="padding:0 7px 0 0;">%s</td>`, l)
-	fmt.Fprintf(b, `<td class="half" width="50%%" valign="top" style="padding:0 0 0 7px;">%s</td>`, r)
-	b.WriteString(`</tr>`)
-	if caption != "" {
-		fmt.Fprintf(b, `<tr><td colspan="2" style="padding:6px 0 0; font-size:12px; color:#8a8f98;">%s</td></tr>`, escapeHTML(caption))
+	b.WriteString(`</tr></table>`)
+}
+
+// plgRow is charts side by side, stacking on a narrow screen: two ("half") or three ("third") to a row.
+// A chart that was not drawn leaves no empty cell.
+func plgRow(b *strings.Builder, class string, images ...PlgOverviewImage) {
+	var drawn []string
+	for _, i := range images {
+		if img := plgImage(i); img != "" {
+			drawn = append(drawn, img)
+		}
 	}
-	b.WriteString(`</table>`)
+	if len(drawn) > 0 {
+		plgCells(b, class, drawn)
+	}
+}
+
+// plgStats is the headline figures as a row of tiles: a muted label, the value large, a short note.
+func plgStats(b *strings.Builder, stats []PlgOverviewStat) {
+	var tiles []string
+	for _, s := range stats {
+		tiles = append(tiles, fmt.Sprintf(
+			`<table border="0" cellpadding="0" cellspacing="0" width="100%%" class="tile" style="background-color:#fcfcfb; border:1px solid #e6e5df; border-radius:12px;"><tr><td style="padding:16px 20px;">`+
+				`<p style="margin:0; font-size:12px; line-height:16px; color:#898781;">%s</p>`+
+				`<p style="margin:6px 0 2px; font-size:34px; line-height:38px; font-weight:700; color:#0b0b0b;">%s</p>`+
+				`<p style="margin:0; font-size:12px; line-height:16px; color:#898781;">%s</p>`+
+				`</td></tr></table>`, escapeHTML(s.Label), escapeHTML(s.Value), escapeHTML(s.Note)))
+	}
+	if len(tiles) > 0 {
+		plgCells(b, "third", tiles)
+	}
 }
 
 // plgRowsTable is the eligible corporate registrations, the eight columns the report was asked for.

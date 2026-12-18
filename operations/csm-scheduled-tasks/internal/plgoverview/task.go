@@ -115,7 +115,7 @@ func SendReport(src Source, directory Directory, email EmailSender, to, cc []str
 			return fmt.Errorf("plgoverview: read the eligible registrations: %w", err)
 		}
 
-		report, images, err := buildReport(dash, from, today.Format("2006-01-02"))
+		report, images, err := buildReport(dash, from, today.Format("2006-01-02"), eligible.Total)
 		if err != nil {
 			return err
 		}
@@ -246,30 +246,18 @@ func emailClasses(rows []CountByLabel) []Slice {
 func chartID(name string) string { return "plg-overview-" + name + "@report" }
 
 // buildReport draws the dashboard's charts as images, returned as the inline attachments that carry
-// them, and as the report that refers to them.
-func buildReport(d *Dashboard, from, to string) (notify.PlgOverviewReport, []notify.Attachment, error) {
+// them, and as the report that refers to them, with the three headline figures above them.
+func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOverviewReport, []notify.Attachment, error) {
 	r := notify.PlgOverviewReport{From: from, To: to}
 	var images []notify.Attachment
-	add := func(name, title string, parts []Slice, draw func() ([]byte, error)) (notify.PlgOverviewImage, error) {
+	add := func(name, alt string, parts []Slice, draw func() ([]byte, error)) (notify.PlgOverviewImage, error) {
 		png, err := draw()
 		if err != nil {
 			return notify.PlgOverviewImage{}, err
 		}
 		id := chartID(name)
 		images = append(images, notify.Attachment{ContentName: name + ".png", ContentType: "image/png", Content: png, Inline: true, ContentID: id})
-		return notify.PlgOverviewImage{ContentID: id, Alt: Alt(title, parts)}, nil
-	}
-	var err error
-	// Two charts in a row are drawn the same height, so their cards line up.
-	donut := func(name, title string, parts []Slice, height int) (notify.PlgOverviewImage, error) {
-		return add(name, title, parts, func() ([]byte, error) { return Donut(title, parts, height) })
-	}
-	bars := func(name, title, subtitle string, parts []Slice, height int) (notify.PlgOverviewImage, error) {
-		alt := title
-		if subtitle != "" {
-			alt += " (" + strings.ToLower(strings.TrimSuffix(subtitle, ".")[:1]) + strings.TrimSuffix(subtitle, ".")[1:] + ")"
-		}
-		return add(name, alt, parts, func() ([]byte, error) { return Bars(title, subtitle, parts, height) })
+		return notify.PlgOverviewImage{ContentID: id, Alt: Alt(alt, parts)}, nil
 	}
 	region, campaigns := slices(d.RegistrationsByRegion, readable), slices(d.UTMCampaigns, readable)
 	entry, activations := slices(d.RegistrationsByEntryProduct, readable), slices(d.ActivationsByProduct, readable)
@@ -277,38 +265,62 @@ func buildReport(d *Dashboard, from, to string) (notify.PlgOverviewReport, []not
 
 	var trend []Slice
 	if len(d.RegistrationsOverTime.Series) > 0 {
-		total := d.RegistrationsOverTime.Series[0]
+		all := d.RegistrationsOverTime.Series[0]
 		for i, bucket := range d.RegistrationsOverTime.Buckets {
-			if i < len(total.Counts) {
-				trend = append(trend, Slice{Label: bucket, Count: total.Counts[i]})
+			if i < len(all.Counts) {
+				trend = append(trend, Slice{Label: bucket, Count: all.Counts[i]})
 			}
 		}
 	}
-	if r.Trend, err = add("trend", "Registration trends", trend, func() ([]byte, error) { return Trend("Registration trends", trend) }); err != nil {
+	registrations := total(trend)
+	r.Stats = []notify.PlgOverviewStat{
+		{Label: "Registrations", Value: fmt.Sprintf("%d", registrations), Note: fmt.Sprintf("over %d days", len(trend))},
+		{Label: "Eligible corporate", Value: fmt.Sprintf("%d", eligibleTotal), Note: "registrations"},
+		{Label: "Organisations activated", Value: fmt.Sprintf("%d", total(activations)), Note: "opened a console"},
+	}
+
+	var err error
+	subtitle := fmt.Sprintf("Choreo Cloud registrations per day, %d in total", registrations)
+	if r.Trend, err = add("trend", "Registration trends", trend, func() ([]byte, error) { return Trend("Registration trends", subtitle, trend) }); err != nil {
 		return r, nil, err
 	}
-	rowHeight := max(DonutHeight(len(region)), DonutHeight(len(campaigns)))
-	if r.Regions, err = donut("region", "Registrations by region", region, rowHeight); err != nil {
+
+	// Three composition donuts in a row, drawn the same height so the cards line up.
+	rowHeight := max(DonutHeight(len(foldParts(region, maxDonutParts))), DonutHeight(len(classes)), DonutHeight(len(outcomes)))
+	donut := func(name, title string, parts []Slice) (notify.PlgOverviewImage, error) {
+		return add(name, title, parts, func() ([]byte, error) { return Donut(title, parts, rowHeight) })
+	}
+	if r.Regions, err = donut("region", "Registrations by region", region); err != nil {
 		return r, nil, err
 	}
-	if r.Campaigns, err = donut("campaign", "UTM campaigns of the registrations", campaigns, rowHeight); err != nil {
+	if r.EmailClasses, err = donut("email", "Email classification", classes); err != nil {
 		return r, nil, err
 	}
+	if r.Qualification, err = donut("qualification", "Qualification overview", outcomes); err != nil {
+		return r, nil, err
+	}
+
+	// Entry and activated products side by side, ranked bars of one colour.
 	const activationNote = "Created by tracking console access events."
-	rowHeight = max(BarsHeight(len(entry), false), BarsHeight(len(activations), true))
-	if r.EntryProducts, err = bars("entry", "Registrations by entry product", "", entry, rowHeight); err != nil {
+	rowHeight = max(BarsHeight(len(entry), true), BarsHeight(len(activations), true))
+	if r.EntryProducts, err = add("entry", "Registrations by entry product", entry, func() ([]byte, error) {
+		return Bars("Registrations by entry product", "First product each organisation registered on", entry, rowHeight, ChartWidth)
+	}); err != nil {
 		return r, nil, err
 	}
-	if r.Activations, err = bars("activation", "Organisations by activated product", activationNote, activations, rowHeight); err != nil {
+	if r.Activations, err = add("activation", "Organisations by activated product (created by tracking console access events)", activations, func() ([]byte, error) {
+		return Bars("Organisations by activated product", activationNote, activations, rowHeight, ChartWidth)
+	}); err != nil {
 		return r, nil, err
 	}
-	rowHeight = max(DonutHeight(len(classes)), DonutHeight(len(outcomes)))
-	if r.EmailClasses, err = donut("email", "Email classification by registration", classes, rowHeight); err != nil {
+
+	// The campaigns are a ranking, so ranked bars across the width, not a ring of eleven parts.
+	if r.Campaigns, err = add("campaign", "UTM campaigns of the registrations", campaigns, func() ([]byte, error) {
+		return Bars("UTM campaigns of the registrations", "Busiest campaigns first", campaigns, 0, FullWidth)
+	}); err != nil {
 		return r, nil, err
 	}
-	if r.Qualification, err = donut("qualification", "Registration qualification overview", outcomes, rowHeight); err != nil {
-		return r, nil, err
-	}
+
 	stack := make([]StackRow, 0, len(d.QualifiedByCampaign))
 	stackParts := make([]Slice, 0, len(d.QualifiedByCampaign))
 	for _, q := range d.QualifiedByCampaign {

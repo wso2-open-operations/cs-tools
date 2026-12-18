@@ -27,6 +27,7 @@ func TestRenderPlgOverviewReportLaysOutTheChartsAndEscapesEverything(t *testing.
 	}
 	out := RenderPlgOverviewReport(PlgOverviewReport{
 		From: "2026-12-14", To: "2026-12-21",
+		Stats: []PlgOverviewStat{{"Registrations", "24", "over 8 days"}, {"Eligible corporate", "3", "registrations"}, {"Organisations activated", "21", "opened a console"}},
 		Trend: img("trend"), Regions: img("region"), Campaigns: img("campaign"), EntryProducts: img("entry"),
 		Activations: img("activation"), EmailClasses: img("email"), Qualification: img("qualification"),
 		QualifiedByCampaign: img("stack"),
@@ -42,9 +43,21 @@ func TestRenderPlgOverviewReportLaysOutTheChartsAndEscapesEverything(t *testing.
 			t.Errorf("the chart %q is not in the email", id)
 		}
 	}
-	// Two charts to a row where they are half width, and the pairs stack on a narrow screen.
-	if n := strings.Count(out, `class="half"`); n != 6 {
-		t.Errorf("%d half-width cells, want 6 (three pairs)", n)
+	// The headline tiles and the three donuts are a third each, the two product charts a half each,
+	// with a spacer between cards, and each row stacks on a narrow screen.
+	if n := strings.Count(out, `class="third"`); n != 6 {
+		t.Errorf("%d third-width cells, want 6 (three tiles and three donuts)", n)
+	}
+	if n := strings.Count(out, `class="half"`); n != 2 {
+		t.Errorf("%d half-width cells, want 2", n)
+	}
+	if n := strings.Count(out, `class="gap"`); n != 5 {
+		t.Errorf("%d spacers, want 5", n)
+	}
+	for _, want := range []string{"Registrations", ">24<", ">21<", "opened a console"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the headline tiles do not contain %q", want)
+		}
 	}
 	for _, want := range []string{
 		"2026-12-14 to 2026-12-21", "Eligible corporate registrations",
@@ -62,7 +75,7 @@ func TestRenderPlgOverviewReportLaysOutTheChartsAndEscapesEverything(t *testing.
 
 func TestRenderPlgOverviewReportLeavesOutAChartThatWasNotDrawn(t *testing.T) {
 	out := RenderPlgOverviewReport(PlgOverviewReport{From: "2026-12-14", To: "2026-12-21", Trend: PlgOverviewImage{ContentID: "trend"}})
-	if strings.Count(out, "<img src=\"cid:") != 1 || strings.Contains(out, `class="half"`) {
+	if strings.Count(out, "<img src=\"cid:") != 1 || strings.Contains(out, `class="half"`) || strings.Contains(out, `class="third"`) {
 		t.Error("a chart that has no image left an empty cell")
 	}
 	if !strings.Contains(out, "is both corporate and eligible") {
