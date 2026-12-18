@@ -305,7 +305,8 @@ of its own beyond an example; the backend checks every code the model writes aga
 - Update `openapi.yaml` with every route change: Choreo's gateway publishes it and answers 404 for an operation it
   does not list, before the request reaches the service (the smart incident analysis was unreachable on dev that way
   until 2026-12-19). Routes live in one list, `routes()` in `cmd/server/routes.go`; `TestRoutesInOpenAPI` fails when
-  that list and `openapi.yaml` disagree.
+  that list and `openapi.yaml` disagree, and `TestSmartIncidentSchemasMatchTheCode` when the smart incident schemas
+  and the Go types' JSON fields do (the handler rejects unknown request fields, so a field only the spec lists is a 400).
 
 ## Commands
 
