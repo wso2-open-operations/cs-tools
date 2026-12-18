@@ -541,10 +541,14 @@ async function sendChunk(
       }
       if (attempt >= UPLOAD_CHUNK_ATTEMPTS || !chunkFailureIsTransient(err)) {
         if (err instanceof BackendApiError) throw err;
-        // A network failure on a chunk, right after the upload was accepted,
-        // is the signature of an edge block; a device that is offline is not.
+        // A network failure (browsers raise a TypeError for it) on a chunk, right
+        // after the upload was accepted, is the signature of an edge block. A
+        // device that is offline is not, and neither is a sign-in failure.
         const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-        throw new Error(offline ? UPLOAD_INTERRUPTED_MESSAGE : UPLOAD_BLOCKED_MESSAGE, { cause: err });
+        const networkFailure = err instanceof TypeError;
+        throw new Error(offline || !networkFailure ? UPLOAD_INTERRUPTED_MESSAGE : UPLOAD_BLOCKED_MESSAGE, {
+          cause: err,
+        });
       }
       await pause(500 * 2 ** (attempt - 1), args.signal);
     }
