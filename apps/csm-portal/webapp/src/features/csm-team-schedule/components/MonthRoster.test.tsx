@@ -1838,3 +1838,50 @@ describe("MonthRoster: a special rotation day", () => {
     expect(cols.filter((c) => c === "Day")).toHaveLength(1);
   });
 });
+
+describe("MonthRoster: a public holiday on the day header", () => {
+  const VESAK = { country: "Sri Lanka", date: "2026-09-22", title: "Vesak", source: "MANUAL" as const };
+  const header = (container: HTMLElement, dayOfMonth: number): HTMLElement =>
+    [...container.querySelectorAll<HTMLElement>("thead th.day")][dayOfMonth - 1];
+
+  it("marks a stored holiday's day and names it on hover", () => {
+    const { container } = renderRoster({
+      dayHolidays: [VESAK, { country: "India", date: "2026-09-22", title: "Onam", source: "CALENDAR" }],
+    });
+    const th = header(container, 22);
+    expect(th).toHaveClass("phd");
+    expect(within(th).getByText("PH")).toBeInTheDocument();
+    // Every country's holiday that day, in country order.
+    expect(th.title).toContain("Public holiday: Onam (India) · Vesak (Sri Lanka)");
+    // Only that day.
+    expect(header(container, 21)).not.toHaveClass("phd");
+    expect(container.querySelectorAll("thead th.day.phd")).toHaveLength(1);
+  });
+
+  it("is not clickable outside edit mode, even for someone who may mark holidays", () => {
+    const onDayHoliday = vi.fn();
+    const { container } = renderRoster({ dayHolidays: [VESAK], editing: false, onDayHoliday });
+    const th = header(container, 22);
+    expect(th).not.toHaveAttribute("role", "button");
+    fireEvent.click(th);
+    expect(onDayHoliday).not.toHaveBeenCalled();
+  });
+
+  it("opens the day's holidays on a click in edit mode, on any day", () => {
+    const onDayHoliday = vi.fn();
+    const { container } = renderRoster({ dayHolidays: [VESAK], editing: true, onDayHoliday });
+    const marked = header(container, 22);
+    expect(marked).toHaveAttribute("role", "button");
+    expect(marked).toHaveAccessibleName(/Public holiday on .*: Vesak \(Sri Lanka\)/);
+    fireEvent.click(marked);
+    expect(onDayHoliday).toHaveBeenCalledWith(
+      expect.objectContaining({ date: "2026-09-22", anchor: expect.objectContaining({ top: expect.any(Number) }) }),
+    );
+
+    // A day that is not a holiday yet is where one is marked.
+    const plain = header(container, 23);
+    expect(plain).toHaveAccessibleName(/Mark a public holiday on/);
+    fireEvent.keyDown(plain, { key: "Enter" });
+    expect(onDayHoliday).toHaveBeenLastCalledWith(expect.objectContaining({ date: "2026-09-23" }));
+  });
+});

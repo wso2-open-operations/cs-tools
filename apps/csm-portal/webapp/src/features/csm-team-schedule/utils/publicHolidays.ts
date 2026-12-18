@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import type { SchedulePublicHoliday } from "../types";
+import type { SchedulePublicHoliday, StoredPublicHoliday } from "../types";
 
 /**
  * The "Public holiday" tag the Team Schedule places on a CRE member (entity
@@ -41,4 +41,22 @@ export function holidayNote(h: SchedulePublicHoliday): string {
 export function withHolidayNote(title: string | undefined, h: SchedulePublicHoliday | undefined): string | undefined {
   if (!h) return title;
   return title ? `${title} · ${holidayNote(h)}` : holidayNote(h);
+}
+
+/** The stored holidays of each day, every country, keyed YYYY-MM-DD, each
+ *  day's in country order. What the roster's day header marks. */
+export function holidaysByDay(holidays: readonly StoredPublicHoliday[]): Map<string, StoredPublicHoliday[]> {
+  const out = new Map<string, StoredPublicHoliday[]>();
+  for (const h of holidays) {
+    const day = out.get(h.date);
+    if (day) day.push(h);
+    else out.set(h.date, [h]);
+  }
+  for (const day of out.values()) day.sort((a, b) => a.country.localeCompare(b.country));
+  return out;
+}
+
+/** A day header's hover line, e.g. "Public holiday: Vesak (Sri Lanka) · Onam (India)". */
+export function dayHolidayNote(day: readonly StoredPublicHoliday[]): string {
+  return `Public holiday: ${day.map((h) => `${h.title} (${h.country})`).join(" · ")}`;
 }

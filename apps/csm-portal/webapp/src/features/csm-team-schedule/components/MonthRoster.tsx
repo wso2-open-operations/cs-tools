@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import RosterLegend, { type LegendItem } from "./RosterLegend";
 import RotaPicker, { type RotaOption } from "./RotaPicker";
 import type { CellEngagement } from "./CellPicker";
@@ -31,6 +31,7 @@ import type {
   ScheduleTier,
   RotaFamily,
   SchedulePublicHoliday,
+  StoredPublicHoliday,
 } from "../types";
 import { addDays, initialsOf, isRotationShift, kindsOfferedOn, mondayOf, movesOfferedOn, toIsoDate, weekendZoneTitle, zoneColumnOf, zoneDisplayName, zoneLabelOn, type RosterSpan } from "../utils/rota";
 import {
@@ -44,7 +45,7 @@ import {
   dayMarkerTitle,
 } from "../utils/engagementAllocations";
 import { ordinaryDayCode, REGULAR_HOURS_CODE } from "../utils/standingDay";
-import { holidaysByPersonAndDay, PUBLIC_HOLIDAY_KIND, withHolidayNote } from "../utils/publicHolidays";
+import { dayHolidayNote, holidaysByDay, holidaysByPersonAndDay, PUBLIC_HOLIDAY_KIND, withHolidayNote } from "../utils/publicHolidays";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
 import { useSpecialDay } from "../utils/specialDayContext";
 import { OFF_TIMESHEET_NOTE, tagHoverText, tagSideText } from "../utils/tagHover";
@@ -86,6 +87,15 @@ interface MonthRosterProps {
   /** Public holidays of the people on screen: the day is shaded and named on
    *  hover, for those it applies to only. Not leave; changes no shift. */
   publicHolidays?: SchedulePublicHoliday[];
+  /** The public holidays stored over the days shown, every country: the day's
+   *  header is marked PH and names them on hover, whoever is on screen. */
+  dayHolidays?: readonly StoredPublicHoliday[];
+  /** Given (with edit mode on) to a reader who may add and remove holidays: a
+   *  day header then opens that day's holidays to mark or clear one. */
+  onDayHoliday?: (target: {
+    date: string;
+    anchor: { top: number; left: number; bottom: number; right: number };
+  }) => void;
   /** The first day drawn with the time-zone chips (ZONE_CHIPS_FROM unless
    *  given); a day before it keeps LK, IND or NLK. */
   zoneChipsFrom?: string;
@@ -300,6 +310,8 @@ export default function MonthRoster({
   engagementAllocations,
   engagementsFailed = false,
   publicHolidays,
+  dayHolidays,
+  onDayHoliday,
   zoneChipsFrom = ZONE_CHIPS_FROM,
   assignments,
   absences,
@@ -374,6 +386,10 @@ export default function MonthRoster({
   );
   /** Public holidays, `${userId}|${day}`. */
   const holidayByPerson = useMemo(() => holidaysByPersonAndDay(publicHolidays ?? []), [publicHolidays]);
+  /** Stored holidays by day, every country, for the day header. */
+  const holidayByDay = useMemo(() => holidaysByDay(dayHolidays ?? []), [dayHolidays]);
+  /** A day header opens its holidays only in edit mode, as a cell does. */
+  const marksHolidays = editing && Boolean(onDayHoliday);
   /** The 1st of each month after the first: where the grid draws a month rule
    *  and names the month, so ninety columns still read as three months. */
   const opensMonth = (d: Date): boolean => d.getDate() === 1 && d.getTime() !== days[0].getTime();
@@ -1726,15 +1742,45 @@ export default function MonthRoster({
               {days.map((d) => {
                 const iso = toIsoDate(d);
                 const weekend = d.getDay() === 0 || d.getDay() === 6;
+                const dayName = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+                const holidays = holidayByDay.get(iso);
+                const note = holidays ? dayHolidayNote(holidays) : undefined;
+                const open = (el: HTMLElement): void => {
+                  const r = el.getBoundingClientRect();
+                  onDayHoliday?.({ date: iso, anchor: { top: r.top, left: r.left, bottom: r.bottom, right: r.right } });
+                };
                 return (
                   <th
                     key={iso}
                     colSpan={split ? zonesFor(iso, weekend).length : undefined}
                     className={`day ${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""} ${
                       iso === selectedIso ? "sel" : ""
-                    } ${d.getDay() === 1 ? "wkstart" : ""}${opensMonth(d) ? " mstart" : ""}${weekMarks(iso)}`}
+                    } ${d.getDay() === 1 ? "wkstart" : ""}${opensMonth(d) ? " mstart" : ""}${weekMarks(iso)}${
+                      holidays ? " phd" : ""
+                    }${marksHolidays ? " phedit" : ""}`}
                     aria-current={iso === selectedIso ? "date" : undefined}
-                    title={d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}
+                    title={
+                      marksHolidays
+                        ? `${note ? `${dayName} · ${note}` : dayName} · Click to mark or clear a public holiday`
+                        : note
+                          ? `${dayName} · ${note}`
+                          : dayName
+                    }
+                    {...(marksHolidays
+                      ? {
+                          role: "button",
+                          tabIndex: 0,
+                          "aria-label": note
+                            ? `Public holiday on ${dayName}: ${note.replace(/^Public holiday: /, "")}`
+                            : `Mark a public holiday on ${dayName}`,
+                          onClick: (e: ReactMouseEvent<HTMLElement>) => open(e.currentTarget),
+                          onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
+                            if (e.key !== "Enter" && e.key !== " ") return;
+                            e.preventDefault();
+                            open(e.currentTarget);
+                          },
+                        }
+                      : {})}
                   >
                     <span className="d">{d.getDate()}</span>
                     {/* The month is named where it starts, and on the first
@@ -1744,6 +1790,11 @@ export default function MonthRoster({
                       <span className="mo">{d.toLocaleDateString(undefined, { month: "short" })}</span>
                     ) : null}
                     <span className="w">{d.toLocaleDateString(undefined, { weekday: "short" })}</span>
+                    {holidays ? (
+                      <span className="phb" aria-hidden={marksHolidays ? true : undefined}>
+                        PH
+                      </span>
+                    ) : null}
                   </th>
                 );
               })}

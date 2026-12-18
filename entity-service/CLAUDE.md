@@ -289,6 +289,10 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   away a removed day's untouched tags. **The refresh replaces only CALENDAR rows**
   (`ReplaceCountryRange`): it never deletes a manual day or retitles one, so a calendar
   configured later cannot wipe what was added by hand.
+  The portal uses these same routes in two places: Rota Settings > Public holidays (a year, a
+  paste or a file), and the Team Schedule roster's day header, which in edit mode opens that
+  day's holidays to mark one (country and name) or clear one, for a reader with `canEdit`. Both
+  the roster and This week mark a stored day's header PH, every country, named on hover.
 - **Read:** `POST /team-schedule/public-holidays/search` reads only the stored copy, so the
   roster works while the services are down. A holiday is not leave and moves no shift.
 - **Working on a public holiday (CRE only)**, `service/holiday_availability_service.go`,

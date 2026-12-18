@@ -29,14 +29,25 @@ import type { AddPublicHolidaysPayload, PublicHolidaysList } from "../types";
 
 const listKey = (from: string, to: string) => ["team-schedule", "public-holiday-editor", from, to] as const;
 
-/** After a change, the editor's list and the roster's shading read the holidays again. */
+/** The server places (or takes away) the Public holiday tags in the background
+ *  after a write, so the roster's leave is read again once they have had time. */
+const TAG_PLACEMENT_SETTLE_MS = 4_000;
+
+/** After a change, the editor's list and the roster's shading read the holidays
+ *  again, and the roster's tags a little later. */
 function refreshHolidays(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["team-schedule", "public-holiday-editor"] });
   void qc.invalidateQueries({ queryKey: ["team-schedule", "public-holidays"] });
+  setTimeout(() => void qc.invalidateQueries({ queryKey: ["team-schedule", "absences"] }), TAG_PLACEMENT_SETTLE_MS);
 }
 
-/** The stored holidays in a window (every country), with canEdit and the countries in use. */
-export function usePublicHolidayList(from: string, to: string): UseQueryResult<PublicHolidaysList, Error> {
+/** The stored holidays in a window (every country), with canEdit and the countries
+ *  in use. Read by the Rota Settings editor and by the roster's day header. */
+export function usePublicHolidayList(
+  from: string,
+  to: string,
+  enabled = true,
+): UseQueryResult<PublicHolidaysList, Error> {
   const api = useBackendApi();
   return useQuery<PublicHolidaysList, Error>({
     queryKey: listKey(from, to),
@@ -44,6 +55,7 @@ export function usePublicHolidayList(from: string, to: string): UseQueryResult<P
       (await api.get<PublicHolidaysList>(
         `/team-schedule/public-holidays?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
       )) ?? { holidays: [], countries: [], canEdit: false },
+    enabled,
     staleTime: 60 * 1000,
   });
 }

@@ -200,6 +200,12 @@ a lead removes it; leave marked over the day replaces it. A tag nobody touched g
 when its holiday is no longer the person's (their country changed, or they left CRE), and their
 own country's holiday is tagged instead. (A holiday is not leave and moves no shift by itself.)
 
+**CUS-459** A portal admin or a rota admin of any family shall be able to add a holiday by hand
+(country, date, name; a day already stored takes the new name) and to remove any stored day. Leads
+and Rota Managers may not, because a holiday is shared by every family. The Team Schedule marks each
+stored holiday's day on its header, and offers the same add and remove on a day's header in edit
+mode, as well as in Rota Settings.
+
 ## 5. Health checks (moved)
 
 The liveness and database health checks are an operator requirement and are described once, in
@@ -219,9 +225,7 @@ not part of what the service does today.
    backend and the person it forwards. Should the alert settings follow the same rule?
 2. **A saved webhook address is stored as plain text** in the database. The notes accept that
    anyone who can read the database can read the addresses. Is that acceptable?
-3. **Holidays have no manual edit.** A wrong or missing holiday can only be fixed at the
-   calendar source or by the refresh. Is that intended?
-4. **Only two countries have a fallback.** A person with no recorded country and not on the
+3. **Only two countries have a fallback.** A person with no recorded country and not on the
    India team is treated as Sri Lanka. Confirm that is right for people in other countries.
 
 ## 8. Where this is implemented
@@ -233,7 +237,7 @@ not part of what the service does today.
 | Alert settings routes | `GET/PUT/DELETE /team-schedule/case-alerts/settings/...` (rooms, webhook, test, routes, values, runtime, applied) |
 | Alert settings tables | migrations `0233`, `0237`, `0238`, `0243`, `0244` |
 | Public holidays | `internal/service/public_holiday_service.go`, `internal/holidays/`, `internal/service/holiday_availability_service.go` |
-| Holiday routes | `POST /team-schedule/public-holidays/search`, `POST /team-schedule/public-holidays/refresh` |
+| Holiday routes | `POST /team-schedule/public-holidays/search`, `POST /team-schedule/public-holidays/refresh`, `GET`/`POST /team-schedule/public-holidays`, `DELETE /team-schedule/public-holidays/{country}/{date}` |
 | Holiday settings | `HOLIDAY_CALENDAR_*`, `HR_ENTITY_*` (set together or not at all) |
 | Existing spec | [../specs/team-schedule.md](../specs/team-schedule.md) |
 | Stopping calls by hand | `internal/service/call_alert_stop_service.go`, `internal/repository/call_alert_stop_repo.go`, `GET /call-alert-stops/permission`, `POST /call-alert-stops`, migration `0325` |
