@@ -280,8 +280,10 @@ func TestPublishCaseCreatedEvent_InternalCaseEmailsStaffOnly(t *testing.T) {
 }
 
 // publishAnnouncementCreated runs publishCaseCreatedEvent for an announcement
-// whose watch list holds only its author (as CreateCase leaves it), returning
-// the published recipients, or nil with published=false when nothing went out.
+// whose case view carries a watch list holding its author, standing in for a
+// watcher row the announcement must ignore (the announcement audience is never
+// sourced from the watch list). It returns the published recipients, or nil with
+// published=false when nothing went out.
 func publishAnnouncementCreated(t *testing.T, roleContacts, defaultWatchers []string) (recipients []string, published bool) {
 	t.Helper()
 	pub := &mockEventPublisher{}
