@@ -669,7 +669,7 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	// Watchers are persisted first (immediately above) because
 	// publishCaseCreatedEvent's own GetCaseByID re-fetch needs them already
 	// written to resolve Recipients.
-	publishCaseCreatedEvent(ctx, s.publisher, s.GetCaseByID, s.ProjectContactEmailsByRole, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req, c.ID)
+	publishCaseCreatedEvent(ctx, s.publisher, s.GetCaseByID, s.announcementContactEmails, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req, c.ID)
 	if req.Type == "service_request" && s.srNotices != nil {
 		s.srNotices.OnCreated(ctx, c.ID)
 	}
@@ -1025,6 +1025,12 @@ func (s *caseService) GetCaseByID(ctx context.Context, id string) (domain.CaseVi
 		return domain.CaseView{}, err
 	}
 	return s.repo.GetCaseByID(ctx, id, scope)
+}
+
+// announcementContactEmails resolves an announcement's contacts with the shared
+// rule (resolveAnnouncementContacts) against this service's repository.
+func (s *caseService) announcementContactEmails(ctx context.Context, projectID string, security bool) ([]string, error) {
+	return resolveAnnouncementContacts(ctx, s.repo.ProjectContactEmailsByRole, s.repo.ProjectHasSecurityContact, projectID, security)
 }
 
 // ProjectContactEmailsByRole implements CaseService.
@@ -2109,7 +2115,7 @@ func (s *caseService) caseEventWatchList(ctx context.Context, cv domain.CaseView
 				security = true
 			}
 			var err error
-			roleContacts, err = resolveAnnouncementContacts(ctx, s.ProjectContactEmailsByRole, cv.ProjectDetails.ID, security)
+			roleContacts, err = s.announcementContactEmails(ctx, cv.ProjectDetails.ID, security)
 			if err != nil {
 				slog.ErrorContext(ctx, "case event: resolving announcement recipients failed", "caseId", cv.ID, "error", err)
 			}

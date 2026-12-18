@@ -408,17 +408,38 @@ func watchListUserEmails(watchList []domain.WatchListUser) []string {
 // addressed to, shared by case.created and every later event so they never
 // disagree. A general announcement goes to the project's PORTAL_USER contacts.
 // A security announcement goes to its SECURITY_CONTACT holders, or, when the
-// project has none, to its PORTAL_USER contacts instead (the same rule that
-// decides who can see a security announcement). lookup is
-// ProjectContactEmailsByRole.
-func resolveAnnouncementContacts(ctx context.Context, lookup func(context.Context, string, string) ([]string, error), projectID string, security bool) ([]string, error) {
+// project has no security contact, to its PORTAL_USER contacts instead.
+//
+// "No security contact" is decided by the database's own predicate
+// (project_has_security_contact, the one the visibility policy uses), not by
+// whether any security contact has an emailable state: a security contact whose
+// state is unset counts as one there, so portal users are still denied the
+// announcement and must not be emailed it. emails is ProjectContactEmailsByRole;
+// hasSecurityContact is CaseRepository.ProjectHasSecurityContact. If that read
+// fails the project is assumed to have one (no fallback), so an error never
+// widens the audience.
+func resolveAnnouncementContacts(
+	ctx context.Context,
+	emails func(context.Context, string, string) ([]string, error),
+	hasSecurityContact func(context.Context, string) (bool, error),
+	projectID string,
+	security bool,
+) ([]string, error) {
 	if security {
-		securityContacts, err := lookup(ctx, projectID, "SECURITY_CONTACT")
+		securityContacts, err := emails(ctx, projectID, "SECURITY_CONTACT")
 		if err != nil || len(securityContacts) > 0 {
 			return securityContacts, err
 		}
+		has, err := hasSecurityContact(ctx, projectID)
+		if err != nil {
+			slog.ErrorContext(ctx, "announcement recipients: checking for a security contact failed, not falling back to portal users", "projectId", projectID, "error", err)
+			return nil, nil
+		}
+		if has {
+			return nil, nil
+		}
 	}
-	return lookup(ctx, projectID, "PORTAL_USER")
+	return emails(ctx, projectID, "PORTAL_USER")
 }
 
 // isAnnouncementCase reports whether cv is an announcement.
@@ -1436,9 +1457,9 @@ const applyCaseStateSLATimeout = 5 * time.Second
 // what events.CaseCreatedPayload needs and req/the create response don't
 // have.
 //
-// resolveProjectContactEmailsByRole is the caller's own
-// ProjectContactEmailsByRole method value, used only for req.Type ==
-// "announcement" (see below).
+// announcementContacts is the caller's own announcementContactEmails method
+// value (resolveAnnouncementContacts bound to the repository), used only for
+// req.Type == "announcement" (see below).
 //
 // Only type=="case" requires a severity to publish at all: a case with no
 // severity has no priority to report (CaseCreatedPayload.Priority has no
@@ -1461,8 +1482,8 @@ const applyCaseStateSLATimeout = 5 * time.Second
 //     stakeholder reassignment is reflected on the very next notification).
 //   - "announcement": the project contacts resolveAnnouncementContacts
 //     returns (PORTAL_USER, or for a security announcement the
-//     SECURITY_CONTACT holders, or PORTAL_USER when there are none), via
-//     resolveProjectContactEmailsByRole, unioned with the account's
+//     SECURITY_CONTACT holders, or PORTAL_USER when the project has no
+//     security contact by the database's own rule), unioned with the account's
 //     default watchers. An announcement has no watch list: CreateCase does not
 //     subscribe its author, and any watcher rows it has are ignored here and by
 //     every later case.* event (see announcementAudience), so a project with no
@@ -1488,7 +1509,7 @@ func publishCaseCreatedEvent(
 	ctx context.Context,
 	publisher EventPublisherService,
 	getCaseByID func(context.Context, string) (domain.CaseView, error),
-	resolveProjectContactEmailsByRole func(context.Context, string, string) ([]string, error),
+	announcementContacts func(ctx context.Context, projectID string, security bool) ([]string, error),
 	resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error),
 	resolveAccountSRETeam accountSRETeamResolver,
 	req domain.CreateCaseRequest,
@@ -1530,7 +1551,7 @@ func publishCaseCreatedEvent(
 		// An announcement has no watch list: its audience is the project
 		// contacts holding the role, the same set every later event about it
 		// is addressed to (see announcementAudience).
-		roleContacts, err := resolveAnnouncementContacts(ctx, resolveProjectContactEmailsByRole, req.ProjectID, req.IsSecurityAnnouncement)
+		roleContacts, err := announcementContacts(ctx, req.ProjectID, req.IsSecurityAnnouncement)
 		if err != nil {
 			slog.ErrorContext(ctx, "create case: resolving announcement recipients failed", "caseId", caseID, "error", err)
 			return

@@ -220,7 +220,8 @@ project. See [sla.md](../specs/sla.md).
 email the ticket's watchers. The event is not published if the ticket has no project, or if
 it is a case with no severity. For an announcement the recipients are the project's contacts
 with the portal-user role; for a security announcement, its security contacts, or its portal
-users when the project has no security contact. They are the same people for every later
+users when the project has no security contact (by the same rule portal visibility uses: any
+non-deactivated security contact counts). They are the same people for every later
 event on the announcement (comments, status changes). An announcement has no watch list. The
 account's default watchers are included as for every ticket.
 

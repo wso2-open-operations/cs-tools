@@ -94,6 +94,7 @@ type stubCaseRepo struct {
 	getCaseWorkaroundProvidedOn   func(ctx context.Context, caseID string) (*time.Time, error)
 	projectContactEmailsByRole    func(ctx context.Context, projectID, role string) ([]string, error)
 	announcementIsSecurity        func(ctx context.Context, caseID string) (bool, error)
+	projectHasSecurityContact     func(ctx context.Context, projectID string) (bool, error)
 	updateCaseAssignee            func(ctx context.Context, caseID string, userID *string, callerEmail string) (time.Time, bool, error)
 	acknowledgeCase               func(ctx context.Context, caseID, actorID, actorEmail string) (bool, domain.AssignedEngineerRef, string, time.Time, error)
 	updateCaseParent              func(ctx context.Context, caseID, parentID, callerEmail string) (time.Time, error)
@@ -361,6 +362,16 @@ func (s *stubCaseRepo) ProjectContactEmailsByRole(ctx context.Context, projectID
 func (s *stubCaseRepo) AnnouncementIsSecurity(ctx context.Context, caseID string) (bool, error) {
 	if s.announcementIsSecurity != nil {
 		return s.announcementIsSecurity(ctx, caseID)
+	}
+	return false, nil
+}
+
+// ProjectHasSecurityContact defaults to "none", so a security announcement with
+// no emailable security contact falls back to portal users unless a test says
+// the project does have one.
+func (s *stubCaseRepo) ProjectHasSecurityContact(ctx context.Context, projectID string) (bool, error) {
+	if s.projectHasSecurityContact != nil {
+		return s.projectHasSecurityContact(ctx, projectID)
 	}
 	return false, nil
 }

@@ -452,8 +452,9 @@ computed completely differently from 2.2.1:
 - A **security** announcement (a distinct flag set at creation, or the
   "Security Announcement" tag, not a different case type) narrows that audience down to the project
   contacts specifically designated as that project's security contacts. If
-  the project has no security contact at all, it goes to the project's
-  portal users instead.
+  the project has no security contact at all (by the same rule the portal
+  uses for visibility: any non-deactivated security contact counts), it goes
+  to the project's portal users instead.
 - An announcement has no watch list. Later events about it (comments, status
   changes) go to the same audience as the creation email, and the account's
   default stakeholders are included as for any case. A project with nobody

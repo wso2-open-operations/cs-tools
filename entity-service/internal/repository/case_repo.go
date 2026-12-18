@@ -636,6 +636,13 @@ type CaseRepository interface {
 	// from CaseView, whose tags are loaded best-effort. A caseID that is not an
 	// announcement returns an error. Used to choose an announcement's recipients.
 	AnnouncementIsSecurity(ctx context.Context, caseID string) (bool, error)
+	// ProjectHasSecurityContact reports whether projectID has a contact holding
+	// SECURITY_CONTACT who is not deactivated (a contact with no state counts), by
+	// calling the database's own project_has_security_contact, the function the
+	// announcement visibility policy uses. It decides whether a security
+	// announcement may fall back to the project's portal users, so the email rule
+	// cannot drift from the visibility rule.
+	ProjectHasSecurityContact(ctx context.Context, projectID string) (bool, error)
 	// UpdateCaseAssignee sets work_item.assigned_to_id to userID -- already
 	// resolved and validated as a real "user" row by the caller (CaseService.
 	// updateCaseAssignee, via GetUserByEmail) -- and bumps updated_on/updated_by,
@@ -4120,6 +4127,17 @@ func (r *caseRepo) AnnouncementIsSecurity(ctx context.Context, caseID string) (b
 		return false, fmt.Errorf("announcement is security: %w", err)
 	}
 	return security, nil
+}
+
+// ProjectHasSecurityContact implements CaseRepository.
+func (r *caseRepo) ProjectHasSecurityContact(ctx context.Context, projectID string) (bool, error) {
+	// A routing decision, not an access grant: read unrestricted, as
+	// AnnouncementIsSecurity does.
+	var has bool
+	if err := r.db.QueryRow(WithSystemIdentity(ctx), `SELECT project_has_security_contact($1::uuid)`, projectID).Scan(&has); err != nil {
+		return false, fmt.Errorf("project has security contact: %w", err)
+	}
+	return has, nil
 }
 
 // ProjectContactEmailsByRole implements CaseRepository.

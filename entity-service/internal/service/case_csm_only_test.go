@@ -294,7 +294,7 @@ func publishAnnouncementCreated(t *testing.T, roleContacts, defaultWatchers []st
 	byRole := func(context.Context, string, string) ([]string, error) { return roleContacts, nil }
 	defaults := func(context.Context, string) ([]string, error) { return defaultWatchers, nil }
 
-	publishCaseCreatedEvent(context.Background(), pub, getCase, byRole, defaults, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1"}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, getCase, announcementResolver(byRole, nil), defaults, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1"}, cv.ID)
 
 	if len(pub.calls) == 0 {
 		return nil, false
@@ -368,6 +368,7 @@ type announcementEventFixture struct {
 	svc       CaseService
 	publisher *mockEventPublisher
 	roles     *[]string
+	repo      *stubCaseRepo
 }
 
 // classification is how the database classifies the announcement: "GENERAL",
@@ -425,6 +426,7 @@ func newAnnouncementEventFixture(t *testing.T, classification string, contactsBy
 		svc:       NewCaseService(repo, userRepo, publisher, alwaysUnrestrictedAccess{}, nil),
 		publisher: publisher,
 		roles:     &roles,
+		repo:      repo,
 	}
 }
 
@@ -514,7 +516,7 @@ func TestAnnouncementCommentAdded_GeneralNeverLooksUpSecurityContacts(t *testing
 // publishSecurityAnnouncementCreated runs case.created for a security
 // announcement against a role-aware contact lookup, returning the recipients
 // and the roles looked up.
-func publishSecurityAnnouncementCreated(t *testing.T, security bool, contactsByRole map[string][]string, defaultWatchers []string) (recipients []string, published bool, roles []string) {
+func publishSecurityAnnouncementCreated(t *testing.T, security bool, contactsByRole map[string][]string, hasSecurityContact func(context.Context, string) (bool, error), defaultWatchers []string) (recipients []string, published bool, roles []string) {
 	t.Helper()
 	pub := &mockEventPublisher{}
 	cv := domain.CaseView{
@@ -528,7 +530,7 @@ func publishSecurityAnnouncementCreated(t *testing.T, security bool, contactsByR
 	}
 	defaults := func(context.Context, string) ([]string, error) { return defaultWatchers, nil }
 
-	publishCaseCreatedEvent(context.Background(), pub, getCase, byRole, defaults, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1", IsSecurityAnnouncement: security}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, getCase, announcementResolver(byRole, hasSecurityContact), defaults, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1", IsSecurityAnnouncement: security}, cv.ID)
 
 	if len(pub.calls) == 0 {
 		return nil, false, roles
@@ -543,7 +545,7 @@ func publishSecurityAnnouncementCreated(t *testing.T, security bool, contactsByR
 func TestPublishCaseCreatedEvent_SecurityAnnouncementPrefersSecurityContacts(t *testing.T) {
 	got, ok, roles := publishSecurityAnnouncementCreated(t, true, map[string][]string{
 		"PORTAL_USER": {"john.roe@example.com"}, "SECURITY_CONTACT": {"sam.poe@example.com"},
-	}, nil)
+	}, nil, nil)
 	if !ok || !slices.Equal(got, []string{"sam.poe@example.com"}) {
 		t.Errorf("Recipients = %v (published %v), want only the security contact", got, ok)
 	}
@@ -553,7 +555,7 @@ func TestPublishCaseCreatedEvent_SecurityAnnouncementPrefersSecurityContacts(t *
 }
 
 func TestPublishCaseCreatedEvent_SecurityAnnouncementFallsBackToPortalUsers(t *testing.T) {
-	got, ok, roles := publishSecurityAnnouncementCreated(t, true, map[string][]string{"PORTAL_USER": {"john.roe@example.com"}}, nil)
+	got, ok, roles := publishSecurityAnnouncementCreated(t, true, map[string][]string{"PORTAL_USER": {"john.roe@example.com"}}, nil, nil)
 	if !ok || !slices.Equal(got, []string{"john.roe@example.com"}) {
 		t.Errorf("Recipients = %v (published %v), want the portal user", got, ok)
 	}
@@ -563,10 +565,10 @@ func TestPublishCaseCreatedEvent_SecurityAnnouncementFallsBackToPortalUsers(t *t
 }
 
 func TestPublishCaseCreatedEvent_SecurityAnnouncementWithNoContactsNotifiesOnlyDefaultWatchers(t *testing.T) {
-	if got, ok, _ := publishSecurityAnnouncementCreated(t, true, nil, nil); ok {
+	if got, ok, _ := publishSecurityAnnouncementCreated(t, true, nil, nil, nil); ok {
 		t.Errorf("published to %v, want nothing", got)
 	}
-	got, ok, _ := publishSecurityAnnouncementCreated(t, true, nil, []string{"am@wso2.com"})
+	got, ok, _ := publishSecurityAnnouncementCreated(t, true, nil, nil, []string{"am@wso2.com"})
 	if !ok || !slices.Equal(got, []string{"am@wso2.com"}) {
 		t.Errorf("Recipients = %v (published %v), want only the default watcher", got, ok)
 	}
@@ -575,7 +577,7 @@ func TestPublishCaseCreatedEvent_SecurityAnnouncementWithNoContactsNotifiesOnlyD
 func TestPublishCaseCreatedEvent_GeneralAnnouncementIgnoresSecurityContacts(t *testing.T) {
 	got, ok, roles := publishSecurityAnnouncementCreated(t, false, map[string][]string{
 		"PORTAL_USER": {"john.roe@example.com"}, "SECURITY_CONTACT": {"sam.poe@example.com"},
-	}, nil)
+	}, nil, nil)
 	if !ok || !slices.Equal(got, []string{"john.roe@example.com"}) {
 		t.Errorf("Recipients = %v (published %v), want only the portal user", got, ok)
 	}
@@ -687,6 +689,88 @@ func TestAnnouncementCommentAdded_ClassificationErrorIsTreatedAsSecurity(t *test
 	}
 	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
 	if want := []string{"am@wso2.com", "sam.poe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+// announcementResolver binds resolveAnnouncementContacts to a role lookup and
+// a security-contact check the way caseService.announcementContactEmails binds
+// it to the repository. A nil check means "the project has none".
+func announcementResolver(byRole func(context.Context, string, string) ([]string, error), hasSecurityContact func(context.Context, string) (bool, error)) func(context.Context, string, bool) ([]string, error) {
+	if hasSecurityContact == nil {
+		hasSecurityContact = func(context.Context, string) (bool, error) { return false, nil }
+	}
+	return func(ctx context.Context, projectID string, security bool) ([]string, error) {
+		return resolveAnnouncementContacts(ctx, byRole, hasSecurityContact, projectID, security)
+	}
+}
+
+func hasSecurityContact(v bool) func(context.Context, string) (bool, error) {
+	return func(context.Context, string) (bool, error) { return v, nil }
+}
+
+// A security contact the database counts (state unset) but that has no
+// emailable state: the portal users are denied the announcement, so they must
+// not receive it. Only the default watchers do.
+func TestPublishCaseCreatedEvent_SecurityAnnouncementWithUnemailableSecurityContactDoesNotFallBack(t *testing.T) {
+	contacts := map[string][]string{"PORTAL_USER": {"john.roe@example.com"}}
+	got, ok, _ := publishSecurityAnnouncementCreated(t, true, contacts, hasSecurityContact(true), nil)
+	if ok {
+		t.Errorf("published to %v, want nothing", got)
+	}
+	got, ok, _ = publishSecurityAnnouncementCreated(t, true, contacts, hasSecurityContact(true), []string{"am@wso2.com"})
+	if !ok || !slices.Equal(got, []string{"am@wso2.com"}) {
+		t.Errorf("Recipients = %v (published %v), want only the default watcher", got, ok)
+	}
+}
+
+// If the check fails, no fallback: an error never widens the audience.
+func TestPublishCaseCreatedEvent_SecurityAnnouncementContactCheckErrorDoesNotFallBack(t *testing.T) {
+	failing := func(context.Context, string) (bool, error) { return false, errors.New("check unavailable") }
+	got, ok, _ := publishSecurityAnnouncementCreated(t, true, map[string][]string{"PORTAL_USER": {"john.roe@example.com"}}, failing, []string{"am@wso2.com"})
+	if !ok || !slices.Equal(got, []string{"am@wso2.com"}) {
+		t.Errorf("Recipients = %v (published %v), want only the default watcher", got, ok)
+	}
+}
+
+// With emailable security contacts the check is not consulted at all.
+func TestPublishCaseCreatedEvent_SecurityAnnouncementWithSecurityEmailsSkipsTheContactCheck(t *testing.T) {
+	called := false
+	check := func(context.Context, string) (bool, error) { called = true; return false, nil }
+	got, ok, _ := publishSecurityAnnouncementCreated(t, true, map[string][]string{"SECURITY_CONTACT": {"sam.poe@example.com"}, "PORTAL_USER": {"john.roe@example.com"}}, check, nil)
+	if !ok || !slices.Equal(got, []string{"sam.poe@example.com"}) {
+		t.Errorf("Recipients = %v (published %v), want only the security contact", got, ok)
+	}
+	if called {
+		t.Error("the security-contact check ran although security contact emails were found")
+	}
+}
+
+// The same rule on a later event.
+func TestAnnouncementCommentAdded_UnemailableSecurityContactDoesNotFallBackToPortalUsers(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "SECURITY", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}})
+	f.repo.projectHasSecurityContact = hasSecurityContact(true)
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+func TestAnnouncementCommentAdded_SecurityContactCheckErrorDoesNotFallBackToPortalUsers(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "SECURITY", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}})
+	f.repo.projectHasSecurityContact = func(context.Context, string) (bool, error) { return false, errors.New("check unavailable") }
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com"}; !slices.Equal(got, want) {
 		t.Errorf("Recipients = %v, want %v", got, want)
 	}
 }

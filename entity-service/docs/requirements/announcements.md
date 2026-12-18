@@ -97,7 +97,8 @@ stay protected.
 
 **COL-212A** An announcement (security by the same rule as COL-212: its type or its tag) is emailed to the project's portal users; a security announcement
 is emailed to the project's security contacts, or to its portal users when the project has no
-security contact (the same rule as COL-210's visibility table). Comments, status changes and
+security contact, decided by the same rule as COL-210's visibility table (any non-deactivated
+security contact counts, even one who cannot be emailed, in which case nobody falls back). Comments, status changes and
 every other email about the announcement go to the same people. An announcement has no watch
 list, and the account's default watchers are still included.
 

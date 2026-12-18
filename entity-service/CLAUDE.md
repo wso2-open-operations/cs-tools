@@ -1932,7 +1932,7 @@ Publishers (all best-effort and logged on failure, none fails the request):
   (`req.IsSecurityAnnouncement` on creation; on later events the database rule, type SECURITY or the
   "Security Announcement" tag, read by `CaseRepository.AnnouncementIsSecurity`, assumed security
   if that read fails) every contact holding `SECURITY_CONTACT`, or every `PORTAL_USER`
-  contact when the project has no security contact (the lead-user role is not special-cased), bypassing the watch-list mechanism (a project contact often has no
+  contact when the project has no security contact by the database's own rule (`CaseRepository.ProjectHasSecurityContact`, which calls `project_has_security_contact`: any non-deactivated security contact counts, even one with no emailable state, and a failed check means no fallback; the lead-user role is not special-cased), bypassing the watch-list mechanism (a project contact often has no
   matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). An announcement has no
   watch list: `CreateCase` does not subscribe its author, and every later `case.*` event about it
   (comment added, status changed, severity changed, assigned) is addressed the same way, the role
