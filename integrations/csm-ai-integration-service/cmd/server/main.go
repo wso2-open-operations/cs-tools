@@ -66,7 +66,7 @@ func main() {
 		modelClient        *anthropic.Client
 	)
 	if cfg.Enabled() {
-		client := claude.NewClient(claude.Config{APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Timeout: cfg.Timeout})
+		client := claude.NewClient(claude.Config{APIKey: cfg.APIKey, APIKeyHeader: cfg.APIKeyHeader, BaseURL: cfg.BaseURL, Timeout: cfg.Timeout})
 		modelClient = &client
 		dashboardGenerator = dashboards.NewGenerator(client, cfg.Model, cfg.Timeout, dashboardCatalogue)
 	}

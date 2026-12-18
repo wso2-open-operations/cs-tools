@@ -20,6 +20,7 @@ See `CLAUDE.md` for what lives here and what stays in the backend.
 | `PORT` | `8080` | Listen port |
 | `ANTHROPIC_API_KEY` | (none) | Key for the model calls (a secret). Unset: the service starts, model calls are off |
 | `CLAUDE_BASE_URL` | (none) | **Required with the key**: the URL of the CSM AI gateway the key belongs to (absolute http(s) URL; an internal address, keep it out of committed files). No fallback to the Anthropic API |
+| `CLAUDE_API_KEY_HEADER` | `x-api-key` | The header the gateway reads the key from. Any other valid HTTP header name sends the key in that header instead, and `x-api-key` is not sent |
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | Model id |
 | `CLAUDE_TIMEOUT` | `45s` | One model call's timeout (Go duration, > 0) |
 | `EMAIL_DOMAIN_MODEL` | `claude-haiku-5-5` | Model asked about email domains the rules leave open |

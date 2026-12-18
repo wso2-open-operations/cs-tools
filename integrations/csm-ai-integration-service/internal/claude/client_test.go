@@ -211,3 +211,59 @@ func TestNewClient_ARetryAfterPastTheDeadlineIsNotWaitedFor(t *testing.T) {
 		t.Errorf("calls = %d, want 1", n)
 	}
 }
+
+// keyHeaders runs one call through a client built from cfg and returns the
+// request headers the gateway saw.
+func keyHeaders(t *testing.T, cfg Config) http.Header {
+	t.Helper()
+	t.Setenv("ANTHROPIC_API_KEY", "env-key")
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, fakeMessage)
+	}))
+	defer srv.Close()
+	cfg.BaseURL = srv.URL
+	cfg.Timeout = 5 * time.Second
+	if _, err := sendOne(t, NewClient(cfg)); err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	return got
+}
+
+func TestNewClient_KeyHeader(t *testing.T) {
+	const key = "test-key"
+	for name, tc := range map[string]struct {
+		header    string
+		wantIn    string
+		wantAbsnt string
+	}{
+		"empty keeps x-api-key":        {"", "X-Api-Key", "Api-Key"},
+		"x-api-key in any case":        {"X-API-KEY", "X-Api-Key", "Api-Key"},
+		"custom header, not x-api-key": {"API-Key", "Api-Key", "X-Api-Key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := keyHeaders(t, Config{APIKey: key, APIKeyHeader: tc.header})
+			if got := h.Get(tc.wantIn); got != key {
+				t.Errorf("%s = %q, want the key", tc.wantIn, got)
+			}
+			if got := h.Values(tc.wantIn); len(got) != 1 {
+				t.Errorf("%s sent %d times, want once", tc.wantIn, len(got))
+			}
+			if got := h.Get(tc.wantAbsnt); got != "" {
+				t.Errorf("%s = %q, want absent", tc.wantAbsnt, got)
+			}
+			if h.Get("Anthropic-Version") == "" {
+				t.Error("no anthropic-version header")
+			}
+			for k, v := range h {
+				for _, x := range v {
+					if x == "env-key" {
+						t.Errorf("header %s carries the environment key", k)
+					}
+				}
+			}
+		})
+	}
+}
