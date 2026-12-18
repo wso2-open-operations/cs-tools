@@ -1803,7 +1803,7 @@ func TestCaseService_UpdateCase_StatusChanged_InternalCaseEmailsStaffOnly(t *tes
 // AccountDefaultWatcherEmails, never read from the persisted watch list --
 // see CaseRepository.AccountDefaultWatcherEmails' own doc comment), and a
 // persisted watcher who is no longer a live project contact (and not
-// internal staff) is silently dropped by filterActiveWatchListUsers right
+// internal staff) is silently dropped by caseEventWatchList right
 // before the email goes out, rather than still being emailed indefinitely.
 func TestCaseService_UpdateCase_StatusChanged_RecipientsIncludeFreshDefaultsAndDropStaleWatchers(t *testing.T) {
 	const projectID = "proj-1"
@@ -3986,7 +3986,7 @@ func TestFilterActiveWatchListUsers_KeepsInvitedContacts(t *testing.T) {
 		in = append(in, domain.WatchListUser{ID: id, Email: id + "@example.com"})
 	}
 	got := map[string]bool{}
-	for _, w := range svc.filterActiveWatchListUsers(context.Background(), cv, in) {
+	for _, w := range svc.caseEventWatchList(context.Background(), cv, in) {
 		got[w.ID] = true
 	}
 	for id, state := range states {

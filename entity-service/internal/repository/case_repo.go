@@ -3941,7 +3941,9 @@ func (r *caseRepo) CaseWatcherUserIDs(ctx context.Context, caseID string) ([]str
 	return ids, rows.Err()
 }
 
-// AddCaseWatcherIfAbsent implements CaseRepository.
+// AddCaseWatcherIfAbsent implements CaseRepository. It adds nothing for an
+// announcement, which has no watch list (its events go to project contacts by
+// role); the check is in the statement so a comment costs no extra read.
 func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID string) error {
 	// ON CONFLICT DO NOTHING against work_item_watcher's own UNIQUE
 	// (work_item_id, user_id) constraint, not a WHERE NOT EXISTS check --
@@ -3958,6 +3960,7 @@ func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID st
 		SELECT gen_random_uuid(), wi.id, $2
 		FROM work_item wi
 		WHERE wi.id = $1
+		  AND NOT EXISTS (SELECT 1 FROM announcement a WHERE a.id = wi.id)
 		ON CONFLICT (work_item_id, user_id) DO NOTHING`, caseID, userID)
 	if err != nil {
 		return fmt.Errorf("add case watcher if absent: %w", err)
