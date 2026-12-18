@@ -1,4 +1,4 @@
-# Layered over docker-compose.yml and alert-e2e.compose.yml by `alert-e2e.sh smart` (scenario S16): turns on the smart
+# Layered over docker-compose.yml and alert-e2e.compose.yml by `alert-e2e.sh smart` (scenarios S16-S19): turns on the smart
 # incident flow in the e2e entity-service and points it at csm-ai-integration-service, which calls Claude for real.
 #
 # The model key and base URL never appear here or in the script's output: alert-e2e.sh passes the file named by
@@ -11,7 +11,7 @@ services:
       # Inside the compose network no Choreo gateway sits in between, so no token URL or client credentials.
       ALERT_SMART_INCIDENT_AI_URL: http://csm-ai-integration-service:8080
       ALERT_SMART_INCIDENT_POLL_INTERVAL: 2s
-      # Short, so the scenario does not wait two minutes for its window to close (it closes 30 s after its end).
+      # Short, so the scenarios do not wait two minutes for its window to close (it closes 30 s after its end).
       ALERT_SMART_GROUP_WINDOW: ${ALERT_E2E_SMART_WINDOW:-20s}
     # S16 resolves the smart incident through the API (the cascade runs there, not in SQL).
     ports:

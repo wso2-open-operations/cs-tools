@@ -205,6 +205,29 @@ func smartGroupKey(service, environment string) string {
 	return s + "|" + e
 }
 
+// isDefaultService says whether service is the Default service's: a source's fill-in for an alert with no service,
+// or the service INCIDENT_DEFAULT_SERVICE_ID names (looked up once per pass in seen). A failed lookup fails the pass,
+// which the next poll runs again, rather than grouping an alert it could not place.
+func (w *SmartIncidentCreator) isDefaultService(ctx context.Context, service string, seen map[string]bool) (bool, error) {
+	if model.IsCatchAllService(service) {
+		return true, nil
+	}
+	if w.cfg.DefaultServiceID == "" {
+		return false, nil
+	}
+	name := strings.TrimSpace(service)
+	k := strings.ToLower(name)
+	if v, ok := seen[k]; ok {
+		return v, nil
+	}
+	id, found, err := w.repo.ServiceIDByName(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	seen[k] = found && strings.EqualFold(id, w.cfg.DefaultServiceID)
+	return seen[k], nil
+}
+
 func smartFingerprint(a domain.SmartAlert) string {
 	return model.Fingerprint(model.Alert{Source: a.Source, Service: a.Service, MetricName: a.MetricName,
 		Environment: a.Environment, UniqueIdentifier: a.AlertIdentifier})
@@ -221,7 +244,11 @@ func smartIsResolving(severity string) bool {
 //   - a firing alert joins the window of its service and environment that covers its time, else opens one there;
 //   - a resolving alert joins only such a window that already holds its alert type (it matters only for the
 //     auto-resolve rule); otherwise it is left alone;
-//   - an alert with no service or environment is never grouped (its default incident covers it).
+//   - an alert with no service or environment is never grouped (its default incident covers it), nor is one of the
+//     Default service: a service the source filled in because the alert named none (model.IsCatchAllService), or
+//     the service INCIDENT_DEFAULT_SERVICE_ID names. Unrelated systems share those, so they are no deployment. The
+//     query leaves them out before its batch limit (they are never assigned, so they would otherwise fill every
+//     batch); isDefaultService checks them again.
 func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 	since := w.now().Add(-2*w.cfg.Window - smartIncidentGrace)
 	floor := since.Add(-smartIncidentMaxLookback)
@@ -238,7 +265,8 @@ func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 				since = floor
 			}
 		}
-		alerts, err := tx.UnassignedAlerts(ctx, since, smartIncidentAssignBatch)
+		alerts, err := tx.UnassignedAlerts(ctx, since, smartIncidentAssignBatch,
+			repository.SmartAlertExclusions{CatchAllServices: model.CatchAllServices(), DefaultServiceID: w.cfg.DefaultServiceID})
 		if err != nil || len(alerts) == 0 {
 			return err
 		}
@@ -247,9 +275,15 @@ func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 			return err
 		}
 		sort.SliceStable(alerts, func(i, j int) bool { return alerts[i].ReceivedOn.Before(alerts[j].ReceivedOn) })
+		defaultService := map[string]bool{} // this pass's answers, by lower-case service
 		for _, a := range alerts {
 			key := smartGroupKey(a.Service, a.Environment)
 			if key == "" {
+				continue
+			}
+			if isDefault, err := w.isDefaultService(ctx, a.Service, defaultService); err != nil {
+				return err
+			} else if isDefault {
 				continue
 			}
 			fp := smartFingerprint(a)
