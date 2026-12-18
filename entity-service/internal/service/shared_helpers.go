@@ -1419,11 +1419,12 @@ const applyCaseStateSLATimeout = 5 * time.Second
 //     via resolveProjectContactEmailsByRole — bypassing the watch-list
 //     mechanism entirely, since a project contact often has no matching
 //     "user" row to add as a work_item_watcher (work_item_watcher.user_id is
-//     NOT NULL). Falls back to the case's own WatchList emails (still unioned
-//     with the account's default watchers) when no contact holds the
-//     requested role for that project — a project with no security contacts
-//     must still notify someone for a security announcement, not silently
-//     notify no one.
+//     NOT NULL). There is no watch-list fallback: the case's WatchList only
+//     ever holds the announcement's author (CreateCase subscribes the
+//     creator), so falling back to it would email the author once per
+//     project with no contact in the role. When no contact holds the role,
+//     only the account's default watchers (unioned in as for every type)
+//     are notified, and with none of those either nothing is published.
 //
 // A case created with no recipients either way is a real, expected state
 // (watchers/contacts are often added or invited after creation), not an
@@ -1497,15 +1498,11 @@ func publishCaseCreatedEvent(
 			slog.ErrorContext(ctx, "create case: resolving announcement recipients failed", "caseId", caseID, "error", err)
 			return
 		}
-		if len(recipients) > 0 {
-			contacts = recipients
-		}
-		if len(recipients) == 0 {
-			// No project contact holds the requested role -- fall back to
-			// the case's own WatchList (plus the account's default watchers,
-			// unioned below) rather than notifying no one.
-			recipients = watchListUserEmails(cv.WatchList)
-		}
+		// No watch-list fallback when nobody holds the role: the list only
+		// holds the announcement's author. Every announcement recipient is a
+		// project contact, so contacts is exactly the resolved set (empty
+		// when there is none, never the watch list's contacts).
+		contacts = recipients
 	} else {
 		recipients = watchListUserEmails(cv.WatchList)
 	}

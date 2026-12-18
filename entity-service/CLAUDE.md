@@ -1930,9 +1930,9 @@ Publishers (all best-effort and logged on failure, none fails the request):
   it is `CaseService.ProjectContactEmailsByRole`: every `project_contact` currently holding the
   `SECURITY_CONTACT` project role when `req.IsSecurityAnnouncement` is true, else every contact
   holding `PORTAL_USER`, bypassing the watch-list mechanism (a project contact often has no
-  matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). It falls back to the
-  case's own watch-list emails (still unioned with the account's default watchers) when no
-  contact holds the requested role.
+  matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). There is no watch-list
+  fallback (the list only holds the announcement's author): when no contact holds the requested
+  role, only the account's default watchers are notified, and with none nothing is published.
 
   `csm-notification-service`'s `handleCaseCreated` mirrors this split on the Chat side: its Google
   Chat alert is skipped for these four non-`"case"` types; they notify by email only.

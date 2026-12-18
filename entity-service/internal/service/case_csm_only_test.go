@@ -276,3 +276,84 @@ func TestPublishCaseCreatedEvent_InternalCaseEmailsStaffOnly(t *testing.T) {
 		t.Errorf("Recipients = %v, want %v", payload.Recipients, want)
 	}
 }
+
+// publishAnnouncementCreated runs publishCaseCreatedEvent for an announcement
+// whose watch list holds only its author (as CreateCase leaves it), returning
+// the published recipients, or nil with published=false when nothing went out.
+func publishAnnouncementCreated(t *testing.T, roleContacts, defaultWatchers []string) (recipients []string, published bool) {
+	t.Helper()
+	pub := &mockEventPublisher{}
+	cv := domain.CaseView{
+		ID: "00000000-0000-0000-0000-000000000001", Number: "CS0001",
+		ProjectDetails: &domain.EntityRef{ID: "proj-1", Name: "Project One"},
+		WatchList:      []domain.WatchListUser{{Email: "jane.doe@example.com"}},
+	}
+	getCase := func(context.Context, string) (domain.CaseView, error) { return cv, nil }
+	byRole := func(context.Context, string, string) ([]string, error) { return roleContacts, nil }
+	defaults := func(context.Context, string) ([]string, error) { return defaultWatchers, nil }
+
+	publishCaseCreatedEvent(context.Background(), pub, getCase, byRole, defaults, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1"}, cv.ID)
+
+	if len(pub.calls) == 0 {
+		return nil, false
+	}
+	if len(pub.calls) != 1 {
+		t.Fatalf("published %v, want at most one case.created", publishedTypes(pub.calls))
+	}
+	var payload events.CaseCreatedPayload
+	if err := json.Unmarshal(pub.calls[0].payload, &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	return payload.Recipients, true
+}
+
+func TestPublishCaseCreatedEvent_AnnouncementRoleContactsAreRecipients(t *testing.T) {
+	got, ok := publishAnnouncementCreated(t, []string{"john.roe@example.com"}, nil)
+	if !ok {
+		t.Fatal("nothing published, want one case.created")
+	}
+	if want := []string{"john.roe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+// With nobody in the role, the author on the watch list must not be emailed.
+func TestPublishCaseCreatedEvent_AnnouncementNoRoleContactDoesNotFallBackToWatchList(t *testing.T) {
+	if got, ok := publishAnnouncementCreated(t, nil, nil); ok {
+		t.Fatalf("published to %v, want nothing", got)
+	}
+}
+
+func TestPublishCaseCreatedEvent_AnnouncementNoRoleContactNotifiesOnlyDefaultWatchers(t *testing.T) {
+	got, ok := publishAnnouncementCreated(t, nil, []string{"am@wso2.com"})
+	if !ok {
+		t.Fatal("nothing published, want one case.created to the default watchers")
+	}
+	if want := []string{"am@wso2.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+// A non-announcement type still notifies its watch list.
+func TestPublishCaseCreatedEvent_NonAnnouncementStillUsesWatchList(t *testing.T) {
+	pub := &mockEventPublisher{}
+	cv := domain.CaseView{
+		ID: "00000000-0000-0000-0000-000000000002", Number: "CS0002",
+		ProjectDetails: &domain.EntityRef{ID: "proj-1", Name: "Project One"},
+		WatchList:      []domain.WatchListUser{{Email: "jane.doe@example.com"}},
+	}
+	getCase := func(context.Context, string) (domain.CaseView, error) { return cv, nil }
+
+	publishCaseCreatedEvent(context.Background(), pub, getCase, nil, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
+
+	if len(pub.calls) != 1 {
+		t.Fatalf("published %v, want one case.created", publishedTypes(pub.calls))
+	}
+	var payload events.CaseCreatedPayload
+	if err := json.Unmarshal(pub.calls[0].payload, &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if want := []string{"jane.doe@example.com"}; !slices.Equal(payload.Recipients, want) {
+		t.Errorf("Recipients = %v, want %v", payload.Recipients, want)
+	}
+}
