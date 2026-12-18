@@ -370,7 +370,7 @@ type announcementEventFixture struct {
 	roles     *[]string
 }
 
-func newAnnouncementEventFixture(t *testing.T, announcementType string) announcementEventFixture {
+func newAnnouncementEventFixture(t *testing.T, announcementType string, contactsByRole map[string][]string) announcementEventFixture {
 	t.Helper()
 	typ := "announcement"
 	var roles []string
@@ -395,7 +395,7 @@ func newAnnouncementEventFixture(t *testing.T, announcementType string) announce
 		},
 		projectContactEmailsByRole: func(_ context.Context, _, role string) ([]string, error) {
 			roles = append(roles, role)
-			return []string{"john.roe@example.com"}, nil
+			return contactsByRole[role], nil
 		},
 		accountDefaultWatcherEmails: func(context.Context, string) ([]string, error) {
 			return []string{"am@wso2.com"}, nil
@@ -430,7 +430,7 @@ func publishedRecipients(t *testing.T, pub *mockEventPublisher, eventType events
 // A comment on an announcement goes to the people the announcement itself went
 // to (role contacts and default watchers), not to its author for having made it.
 func TestAnnouncementCommentAdded_NotifiesRoleContactsNotAuthor(t *testing.T) {
-	f := newAnnouncementEventFixture(t, "GENERAL")
+	f := newAnnouncementEventFixture(t, "GENERAL", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}})
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
 	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
@@ -449,7 +449,7 @@ func TestAnnouncementCommentAdded_NotifiesRoleContactsNotAuthor(t *testing.T) {
 }
 
 func TestAnnouncementCommentAdded_SecurityAnnouncementUsesSecurityContacts(t *testing.T) {
-	f := newAnnouncementEventFixture(t, "SECURITY")
+	f := newAnnouncementEventFixture(t, "SECURITY", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}, "SECURITY_CONTACT": {"sam.poe@example.com"}})
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
 	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
@@ -458,11 +458,119 @@ func TestAnnouncementCommentAdded_SecurityAnnouncementUsesSecurityContacts(t *te
 	if !slices.Equal(*f.roles, []string{"SECURITY_CONTACT"}) {
 		t.Errorf("role lookups = %v, want [SECURITY_CONTACT]", *f.roles)
 	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com", "sam.poe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v (portal users must not be included)", got, want)
+	}
+}
+
+// A security announcement in a project with no security contact goes to its
+// portal users, on a later event as on creation.
+func TestAnnouncementCommentAdded_SecurityWithoutSecurityContactFallsBackToPortalUsers(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "SECURITY", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}})
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !slices.Equal(*f.roles, []string{"SECURITY_CONTACT", "PORTAL_USER"}) {
+		t.Errorf("role lookups = %v, want [SECURITY_CONTACT PORTAL_USER]", *f.roles)
+	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com", "john.roe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+// A general announcement never looks up security contacts.
+func TestAnnouncementCommentAdded_GeneralNeverLooksUpSecurityContacts(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "GENERAL", map[string][]string{"SECURITY_CONTACT": {"sam.poe@example.com"}})
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !slices.Equal(*f.roles, []string{"PORTAL_USER"}) {
+		t.Errorf("role lookups = %v, want [PORTAL_USER]", *f.roles)
+	}
+}
+
+// publishSecurityAnnouncementCreated runs case.created for a security
+// announcement against a role-aware contact lookup, returning the recipients
+// and the roles looked up.
+func publishSecurityAnnouncementCreated(t *testing.T, security bool, contactsByRole map[string][]string, defaultWatchers []string) (recipients []string, published bool, roles []string) {
+	t.Helper()
+	pub := &mockEventPublisher{}
+	cv := domain.CaseView{
+		ID: "00000000-0000-0000-0000-000000000004", Number: "CS0004",
+		ProjectDetails: &domain.EntityRef{ID: "proj-1", Name: "Project One"},
+	}
+	getCase := func(context.Context, string) (domain.CaseView, error) { return cv, nil }
+	byRole := func(_ context.Context, _, role string) ([]string, error) {
+		roles = append(roles, role)
+		return contactsByRole[role], nil
+	}
+	defaults := func(context.Context, string) ([]string, error) { return defaultWatchers, nil }
+
+	publishCaseCreatedEvent(context.Background(), pub, getCase, byRole, defaults, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1", IsSecurityAnnouncement: security}, cv.ID)
+
+	if len(pub.calls) == 0 {
+		return nil, false, roles
+	}
+	var payload events.CaseCreatedPayload
+	if err := json.Unmarshal(pub.calls[0].payload, &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	return payload.Recipients, true, roles
+}
+
+func TestPublishCaseCreatedEvent_SecurityAnnouncementPrefersSecurityContacts(t *testing.T) {
+	got, ok, roles := publishSecurityAnnouncementCreated(t, true, map[string][]string{
+		"PORTAL_USER": {"john.roe@example.com"}, "SECURITY_CONTACT": {"sam.poe@example.com"},
+	}, nil)
+	if !ok || !slices.Equal(got, []string{"sam.poe@example.com"}) {
+		t.Errorf("Recipients = %v (published %v), want only the security contact", got, ok)
+	}
+	if !slices.Equal(roles, []string{"SECURITY_CONTACT"}) {
+		t.Errorf("role lookups = %v, want [SECURITY_CONTACT]", roles)
+	}
+}
+
+func TestPublishCaseCreatedEvent_SecurityAnnouncementFallsBackToPortalUsers(t *testing.T) {
+	got, ok, roles := publishSecurityAnnouncementCreated(t, true, map[string][]string{"PORTAL_USER": {"john.roe@example.com"}}, nil)
+	if !ok || !slices.Equal(got, []string{"john.roe@example.com"}) {
+		t.Errorf("Recipients = %v (published %v), want the portal user", got, ok)
+	}
+	if !slices.Equal(roles, []string{"SECURITY_CONTACT", "PORTAL_USER"}) {
+		t.Errorf("role lookups = %v, want [SECURITY_CONTACT PORTAL_USER]", roles)
+	}
+}
+
+func TestPublishCaseCreatedEvent_SecurityAnnouncementWithNoContactsNotifiesOnlyDefaultWatchers(t *testing.T) {
+	if got, ok, _ := publishSecurityAnnouncementCreated(t, true, nil, nil); ok {
+		t.Errorf("published to %v, want nothing", got)
+	}
+	got, ok, _ := publishSecurityAnnouncementCreated(t, true, nil, []string{"am@wso2.com"})
+	if !ok || !slices.Equal(got, []string{"am@wso2.com"}) {
+		t.Errorf("Recipients = %v (published %v), want only the default watcher", got, ok)
+	}
+}
+
+func TestPublishCaseCreatedEvent_GeneralAnnouncementIgnoresSecurityContacts(t *testing.T) {
+	got, ok, roles := publishSecurityAnnouncementCreated(t, false, map[string][]string{
+		"PORTAL_USER": {"john.roe@example.com"}, "SECURITY_CONTACT": {"sam.poe@example.com"},
+	}, nil)
+	if !ok || !slices.Equal(got, []string{"john.roe@example.com"}) {
+		t.Errorf("Recipients = %v (published %v), want only the portal user", got, ok)
+	}
+	if !slices.Equal(roles, []string{"PORTAL_USER"}) {
+		t.Errorf("role lookups = %v, want [PORTAL_USER]", roles)
+	}
 }
 
 // A work note stays staff-only: the role contact is dropped.
 func TestAnnouncementCommentAdded_WorkNoteStaysStaffOnly(t *testing.T) {
-	f := newAnnouncementEventFixture(t, "GENERAL")
+	f := newAnnouncementEventFixture(t, "GENERAL", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}})
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeWorkNote, Content: "Internal note"}
 	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
@@ -475,7 +583,7 @@ func TestAnnouncementCommentAdded_WorkNoteStaysStaffOnly(t *testing.T) {
 }
 
 func TestAnnouncementStatusChanged_NotifiesRoleContactsNotAuthor(t *testing.T) {
-	f := newAnnouncementEventFixture(t, "GENERAL")
+	f := newAnnouncementEventFixture(t, "GENERAL", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}})
 	newState := domain.CaseStateWaitingOnWSO2
 	if _, err := f.svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &newState}); err != nil {
 		t.Fatalf("unexpected error: %v", err)

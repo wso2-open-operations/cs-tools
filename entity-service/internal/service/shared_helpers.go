@@ -404,14 +404,21 @@ func watchListUserEmails(watchList []domain.WatchListUser) []string {
 	return recipients
 }
 
-// announcementContactRole is the project role whose contacts an announcement
-// is addressed to: SECURITY_CONTACT for a security announcement, PORTAL_USER
-// otherwise.
-func announcementContactRole(security bool) string {
+// resolveAnnouncementContacts is the project contacts an announcement is
+// addressed to, shared by case.created and every later event so they never
+// disagree. A general announcement goes to the project's PORTAL_USER contacts.
+// A security announcement goes to its SECURITY_CONTACT holders, or, when the
+// project has none, to its PORTAL_USER contacts instead (the same rule that
+// decides who can see a security announcement). lookup is
+// ProjectContactEmailsByRole.
+func resolveAnnouncementContacts(ctx context.Context, lookup func(context.Context, string, string) ([]string, error), projectID string, security bool) ([]string, error) {
 	if security {
-		return "SECURITY_CONTACT"
+		securityContacts, err := lookup(ctx, projectID, "SECURITY_CONTACT")
+		if err != nil || len(securityContacts) > 0 {
+			return securityContacts, err
+		}
 	}
-	return "PORTAL_USER"
+	return lookup(ctx, projectID, "PORTAL_USER")
 }
 
 // isAnnouncementCase reports whether cv is an announcement.
@@ -1458,9 +1465,10 @@ const applyCaseStateSLATimeout = 5 * time.Second
 //     AccountDefaultWatcherEmails' own doc comment for why these are never
 //     persisted into WatchList/work_item_watcher at all (so a later
 //     stakeholder reassignment is reflected on the very next notification).
-//   - "announcement": every project_contact holding the SECURITY_CONTACT
-//     project role (req.IsSecurityAnnouncement true) or PORTAL_USER (false),
-//     via resolveProjectContactEmailsByRole, unioned with the account's
+//   - "announcement": the project contacts resolveAnnouncementContacts
+//     returns (PORTAL_USER, or for a security announcement the
+//     SECURITY_CONTACT holders, or PORTAL_USER when there are none), via
+//     resolveProjectContactEmailsByRole, unioned with the account's
 //     default watchers. An announcement has no watch list: CreateCase does not
 //     subscribe its author, and any watcher rows it has are ignored here and by
 //     every later case.* event (see announcementAudience), so a project with no
@@ -1528,7 +1536,7 @@ func publishCaseCreatedEvent(
 		// An announcement has no watch list: its audience is the project
 		// contacts holding the role, the same set every later event about it
 		// is addressed to (see announcementAudience).
-		roleContacts, err := resolveProjectContactEmailsByRole(ctx, req.ProjectID, announcementContactRole(req.IsSecurityAnnouncement))
+		roleContacts, err := resolveAnnouncementContacts(ctx, resolveProjectContactEmailsByRole, req.ProjectID, req.IsSecurityAnnouncement)
 		if err != nil {
 			slog.ErrorContext(ctx, "create case: resolving announcement recipients failed", "caseId", caseID, "error", err)
 			return

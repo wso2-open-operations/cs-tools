@@ -2098,7 +2098,7 @@ func (s *caseService) caseEventWatchList(ctx context.Context, cv domain.CaseView
 		var roleContacts []string
 		if cv.ProjectDetails != nil {
 			var err error
-			roleContacts, err = s.ProjectContactEmailsByRole(ctx, cv.ProjectDetails.ID, announcementContactRole(isSecurityAnnouncementCase(cv)))
+			roleContacts, err = resolveAnnouncementContacts(ctx, s.ProjectContactEmailsByRole, cv.ProjectDetails.ID, isSecurityAnnouncementCase(cv))
 			if err != nil {
 				slog.ErrorContext(ctx, "case event: resolving announcement recipients failed", "caseId", cv.ID, "error", err)
 			}

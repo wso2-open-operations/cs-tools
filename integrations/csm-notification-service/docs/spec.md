@@ -450,16 +450,14 @@ computed completely differently from 2.2.1:
 - An **ordinary** announcement's audience is every one of the target
   project's own registered portal users.
 - A **security** announcement (a distinct flag set at creation, not a
-  different case type) narrows that audience down to only the project
-  contacts specifically designated as that project's security contacts —
-  nobody else on the project receives it.
-- If a project genuinely has nobody holding the targeted role at all (no
-  portal users on an ordinary announcement, or no designated security
-  contact on a security one), the service does not give up and send
-  nothing — it falls back to the same watch-list-plus-default-stakeholders
-  combination an ordinary case would use (2.2.1), so the announcement still
-  reaches someone connected to that project rather than silently reaching
-  no one.
+  different case type) narrows that audience down to the project
+  contacts specifically designated as that project's security contacts. If
+  the project has no security contact at all, it goes to the project's
+  portal users instead.
+- An announcement has no watch list. Later events about it (comments, status
+  changes) go to the same audience as the creation email, and the account's
+  default stakeholders are included as for any case. A project with nobody
+  in the audience and no default stakeholders produces no email.
 - Like every other non-case-type notification, an announcement is
   email-only — it never generates a chat alert, regardless of severity or
   whether it's a security announcement.
@@ -569,7 +567,7 @@ unless noted otherwise.
 | Notification | What triggers it | Channel(s) | Who receives it |
 |---|---|---|---|
 | Case created | A new case is opened | Email, and chat unless the case is low severity or one of a few case types that are email-only | The case's recipient list; chat goes to a fixed monitoring space |
-| Announcement created | An announcement case is created for a project | Email only, never chat | Every registered portal user on the project — or, for a security announcement, only that project's designated security contacts (section 2.2.3) |
+| Announcement created | An announcement case is created for a project | Email only, never chat | Every registered portal user on the project — or, for a security announcement, that project's designated security contacts, or its portal users when it has none (section 2.2.3) |
 | Comment added | A comment is posted on a case | Email, with a different layout for an internal-only note | The case's recipient list, narrowed to WSO2 addresses only for an internal note (section 2.2.2) |
 | Status changed | A case's status changes | Email | The case's recipient list; customers see Work In Progress and Waiting On WSO2 as "In Progress" and are not emailed for a move between them (section 2.2.5) |
 | Case assigned | A case gets a new assignee | Email | The case's recipient list |

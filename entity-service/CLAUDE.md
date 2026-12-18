@@ -1927,9 +1927,10 @@ Publishers (all best-effort and logged on failure, none fails the request):
   `security_report_analysis` it is the case's own resolved watch-list emails, unioned with the
   account's default-watcher stakeholders resolved fresh via
   `CaseRepository.AccountDefaultWatcherEmails` (see "Case watch list" below). For `announcement`
-  it is `CaseService.ProjectContactEmailsByRole`: every `project_contact` currently holding the
-  `SECURITY_CONTACT` project role when `req.IsSecurityAnnouncement` is true, else every contact
-  holding `PORTAL_USER`, bypassing the watch-list mechanism (a project contact often has no
+  it is `resolveAnnouncementContacts` over `CaseService.ProjectContactEmailsByRole`: every
+  `project_contact` holding `PORTAL_USER` for a general announcement; for a security announcement
+  (`req.IsSecurityAnnouncement`) every contact holding `SECURITY_CONTACT`, or every `PORTAL_USER`
+  contact when the project has no security contact (the lead-user role is not special-cased), bypassing the watch-list mechanism (a project contact often has no
   matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). An announcement has no
   watch list: `CreateCase` does not subscribe its author, and every later `case.*` event about it
   (comment added, status changed, severity changed, assigned) is addressed the same way, the role
