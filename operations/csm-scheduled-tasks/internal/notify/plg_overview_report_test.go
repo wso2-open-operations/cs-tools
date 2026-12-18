@@ -27,7 +27,7 @@ func TestRenderPlgOverviewReportLaysOutTheChartsAndEscapesEverything(t *testing.
 	}
 	out := RenderPlgOverviewReport(PlgOverviewReport{
 		From: "2026-12-14", To: "2026-12-21",
-		Stats: []PlgOverviewStat{{"Registrations", "24", "over 8 days"}, {"Eligible corporate", "3", "registrations"}, {"Organisations activated", "21", "opened a console"}},
+		Stats: []PlgOverviewStat{{"Registrations", "24", "over 8 days"}, {"Eligible corporate", "3", "registrations"}},
 		Trend: img("trend"), Regions: img("region"), Campaigns: img("campaign"), EntryProducts: img("entry"),
 		Activations: img("activation"), EmailClasses: img("email"), Qualification: img("qualification"),
 		QualifiedByCampaign: img("stack"),
@@ -43,18 +43,18 @@ func TestRenderPlgOverviewReportLaysOutTheChartsAndEscapesEverything(t *testing.
 			t.Errorf("the chart %q is not in the email", id)
 		}
 	}
-	// The headline tiles and the three donuts are a third each, the two product charts a half each,
-	// with a spacer between cards, and each row stacks on a narrow screen.
-	if n := strings.Count(out, `class="third"`); n != 6 {
-		t.Errorf("%d third-width cells, want 6 (three tiles and three donuts)", n)
+	// The three donuts are a third each; the two tiles, the two product charts and the campaign pair are a
+	// half each; with a spacer between cards, and each row stacks on a narrow screen.
+	if n := strings.Count(out, `class="third"`); n != 3 {
+		t.Errorf("%d third-width cells, want 3 (the donuts)", n)
 	}
-	if n := strings.Count(out, `class="half"`); n != 2 {
-		t.Errorf("%d half-width cells, want 2", n)
+	if n := strings.Count(out, `class="half"`); n != 6 {
+		t.Errorf("%d half-width cells, want 6 (two tiles, two product charts, two campaign charts)", n)
 	}
 	if n := strings.Count(out, `class="gap"`); n != 5 {
 		t.Errorf("%d spacers, want 5", n)
 	}
-	for _, want := range []string{"Registrations", ">24<", ">21<", "opened a console"} {
+	for _, want := range []string{"Registrations", ">24<", "Eligible corporate", ">3<"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the headline tiles do not contain %q", want)
 		}

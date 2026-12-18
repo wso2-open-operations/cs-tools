@@ -157,11 +157,15 @@ func TestTheReportShowsTheChartsAndTheTableWithMaskedEmails(t *testing.T) {
 			t.Errorf("the alt text does not contain %q", want)
 		}
 	}
-	// The headline figures: the week's registrations (4 + 9), the eligible corporate table's total and the activations.
-	for _, want := range []string{"Registrations", ">13<", "Eligible corporate", ">2<", "Organisations activated", ">3<"} {
+	// The headline figures: the week's registrations (4 + 9) and the eligible corporate table's total.
+	// There is no activations total: the chart shows each product's own.
+	for _, want := range []string{"Registrations", ">13<", "Eligible corporate", ">2<"} {
 		if !strings.Contains(m.body, want) {
 			t.Errorf("the headline tiles do not contain %q", want)
 		}
+	}
+	if strings.Contains(m.body, "Organisations activated<") || strings.Contains(m.body, "opened a console") {
+		t.Error("the headline tiles carry an activations total")
 	}
 	for _, want := range []string{
 		"console access events", "Eligible corporate registrations",

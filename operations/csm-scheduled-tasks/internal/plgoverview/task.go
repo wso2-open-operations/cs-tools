@@ -273,10 +273,11 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 		}
 	}
 	registrations := total(trend)
+	// Two headline figures. Activations have no total here: they say which product's console each organisation
+	// used, so the chart shows them per product.
 	r.Stats = []notify.PlgOverviewStat{
 		{Label: "Registrations", Value: fmt.Sprintf("%d", registrations), Note: fmt.Sprintf("over %d days", len(trend))},
 		{Label: "Eligible corporate", Value: fmt.Sprintf("%d", eligibleTotal), Note: "registrations"},
-		{Label: "Organisations activated", Value: fmt.Sprintf("%d", total(activations)), Note: "opened a console"},
 	}
 
 	var err error
@@ -314,9 +315,11 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 		return r, nil, err
 	}
 
-	// The campaigns are a ranking, so ranked bars across the width, not a ring of eleven parts.
+	// The campaigns are a ranking, so ranked bars, not a ring of eleven parts, beside the outcomes per
+	// campaign, drawn the same height so the two cards line up.
+	rowHeight = max(BarsHeight(len(campaigns), true), StackedHeight(len(d.QualifiedByCampaign)))
 	if r.Campaigns, err = add("campaign", "UTM campaigns of the registrations", campaigns, func() ([]byte, error) {
-		return Bars("UTM campaigns of the registrations", "Busiest campaigns first", campaigns, 0, FullWidth)
+		return Bars("UTM campaigns of the registrations", "Busiest campaigns first", campaigns, rowHeight, ChartWidth)
 	}); err != nil {
 		return r, nil, err
 	}
@@ -328,7 +331,7 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 		stackParts = append(stackParts, Slice{Label: readable(q.Label), Count: q.Eligible + q.Monitor + q.Excluded + q.NotAssessed})
 	}
 	const stackTitle = "Qualified registrations with UTM campaign"
-	if r.QualifiedByCampaign, err = add("qualified", stackTitle, stackParts, func() ([]byte, error) { return Stacked(stackTitle, stack) }); err != nil {
+	if r.QualifiedByCampaign, err = add("qualified", stackTitle, stackParts, func() ([]byte, error) { return Stacked(stackTitle, stack, rowHeight, ChartWidth) }); err != nil {
 		return r, nil, err
 	}
 	return r, images, nil

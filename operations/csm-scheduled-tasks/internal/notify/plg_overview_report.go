@@ -54,9 +54,9 @@ type PlgOverviewReport struct {
 	From, To string
 	// Stats are the headline figures shown first, as tiles.
 	Stats []PlgOverviewStat
-	// The charts. Each is shown only when it has a ContentID: the trend and the campaigns across the
-	// width, the region, email and qualification donuts three to a row, the two product charts two to a
-	// row, then the outcomes across the width.
+	// The charts. Each is shown only when it has a ContentID: the trend across the width, the region, email
+	// and qualification donuts three to a row, the two product charts two to a row, then the campaigns and
+	// their outcomes two to a row.
 	Trend, Regions, EmailClasses, Qualification, EntryProducts, Activations, Campaigns, QualifiedByCampaign PlgOverviewImage
 	// Rows are the table's rows, at most what the caller asked for; TotalRows is what the period holds.
 	Rows      []PlgOverviewRow
@@ -79,8 +79,7 @@ func RenderPlgOverviewReport(r PlgOverviewReport) string {
 	plgFull(&b, r.Trend)
 	plgRow(&b, "third", r.Regions, r.EmailClasses, r.Qualification)
 	plgRow(&b, "half", r.EntryProducts, r.Activations)
-	plgFull(&b, r.Campaigns)
-	plgFull(&b, r.QualifiedByCampaign)
+	plgRow(&b, "half", r.Campaigns, r.QualifiedByCampaign)
 
 	fmt.Fprintf(&b, `<h3 style="margin:28px 0 6px; font-size:16px; color:#0B1633;">Eligible corporate registrations</h3>`)
 	shown := len(r.Rows)
@@ -164,8 +163,13 @@ func plgStats(b *strings.Builder, stats []PlgOverviewStat) {
 				`<p style="margin:0; font-size:12px; line-height:16px; color:#898781;">%s</p>`+
 				`</td></tr></table>`, escapeHTML(s.Label), escapeHTML(s.Value), escapeHTML(s.Note)))
 	}
+	// Two tiles are half the width each, three a third.
+	class := "third"
+	if len(tiles) == 2 {
+		class = "half"
+	}
 	if len(tiles) > 0 {
-		plgCells(b, "third", tiles)
+		plgCells(b, class, tiles)
 	}
 }
 

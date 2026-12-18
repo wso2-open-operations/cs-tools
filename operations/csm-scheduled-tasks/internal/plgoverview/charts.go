@@ -127,13 +127,17 @@ func BarsHeight(n int, subtitle bool) int {
 }
 
 // StackedHeight is the shown height of the outcome chart of n rows.
-func StackedHeight(n int) int { return 84 + min(n, maxRows)*barRow + 14 }
+func StackedHeight(n int) int { return contentTop(true) + min(n, maxRows)*barRow + 14 }
 
 const (
 	donutOuter, donutInner = 66.0, 47.0
 	donutLegendTop         = 60 + 2*66 + 38
 	donutRow               = 27
-	barRow                 = 34
+	// barThick is the thickness of a bar and barGap the surface between two neighbours: big bars that
+	// all but touch, so a ranking reads as one block with its steps, not as thin lines in white space.
+	barThick = 30.0
+	barGap   = 2.0
+	barRow   = barThick + barGap
 )
 
 func contentTop(subtitle bool) int {
@@ -436,17 +440,17 @@ func Bars(title, subtitle string, parts []Slice, height, width int) ([]byte, err
 	top := float64(contentTop(subtitle != ""))
 	labelW := math.Min(190, float64(width)*0.34)
 	baseX := 22 + labelW + 12
-	room := float64(width) - baseX - 70 // the count sits past the tip
-	c.vline(baseX, top-8, float64(rows)*barRow, baseColor)
+	room := float64(width) - baseX - 60 // the count sits past the tip
+	c.vline(baseX, top, float64(rows)*barRow-barGap, baseColor)
 	for i, p := range parts {
 		if i >= rows {
 			break
 		}
 		y := top + float64(i)*barRow
-		c.text(c.fit(p.Label, 12.5, labelW), 22, y+13, 12.5, inkSecondary, alignLeft, regularWeight)
-		length := math.Max(5, room*float64(p.Count)/float64(largest))
-		c.roundRect(baseX, y+3, length, 12, 0, 4, 4, 0, palette[0])
-		c.text(fmt.Sprintf("%d", p.Count), baseX+length+10, y+13.5, 12.5, inkPrimary, alignLeft, mediumWeight)
+		c.text(c.fit(p.Label, 12.5, labelW), 22, y+barThick/2+4.5, 12.5, inkSecondary, alignLeft, regularWeight)
+		length := math.Max(6, room*float64(p.Count)/float64(largest))
+		c.roundRect(baseX, y, length, barThick, 0, 5, 5, 0, palette[0])
+		c.text(fmt.Sprintf("%d", p.Count), baseX+length+10, y+barThick/2+4.5, 12.5, inkPrimary, alignLeft, mediumWeight)
 	}
 	return c.png()
 }
@@ -509,7 +513,7 @@ func Trend(title, subtitle string, days []Slice) ([]byte, error) {
 		c.text(fmt.Sprintf("%d", v), left-12, y+4, 11.5, inkMuted, alignRight, regularWeight)
 	}
 	slot := plotW / float64(len(days))
-	barW := math.Min(24, slot*0.42)
+	barW := slot - barGap // big columns, 2px apart
 	peak := 0
 	for i, d := range days {
 		if d.Count > days[peak].Count {
@@ -532,10 +536,10 @@ func Trend(title, subtitle string, days []Slice) ([]byte, error) {
 
 // Stacked draws one thin bar per row split into the four outcomes, 2px apart, with a legend above
 // and the row's total at its end. A row's bar is sized against the largest row.
-func Stacked(title string, rows []StackRow) ([]byte, error) {
-	const w = FullWidth
+func Stacked(title string, rows []StackRow, height, width int) ([]byte, error) {
+	w := width
 	n := min(len(rows), maxRows)
-	h := max(StackedHeight(n), 200)
+	h := max(height, StackedHeight(n))
 	c, err := newCanvas(w, h, title, "")
 	if err != nil {
 		return nil, err
@@ -557,17 +561,17 @@ func Stacked(title string, rows []StackRow) ([]byte, error) {
 		c.empty()
 		return c.png()
 	}
-	const top = 84.0
-	labelW, x0 := 220.0, 22.0
+	top := float64(contentTop(true))
+	labelW, x0 := math.Min(190, float64(w)*0.28), 22.0
 	baseX := x0 + labelW + 12
-	room := float64(w) - baseX - 70
-	c.vline(baseX, top-8, float64(n)*barRow, baseColor)
+	room := float64(w) - baseX - 60
+	c.vline(baseX, top, float64(n)*barRow-barGap, baseColor)
 	for i, r := range rows {
 		if i >= n {
 			break
 		}
 		y := top + float64(i)*barRow
-		c.text(c.fit(r.Label, 12.5, labelW), x0, y+13, 12.5, inkSecondary, alignLeft, regularWeight)
+		c.text(c.fit(r.Label, 12.5, labelW), x0, y+barThick/2+4.5, 12.5, inkSecondary, alignLeft, regularWeight)
 		sum := r.Parts[0] + r.Parts[1] + r.Parts[2] + r.Parts[3]
 		var segs []int
 		for k, v := range r.Parts {
@@ -585,15 +589,15 @@ func Stacked(title string, rows []StackRow) ([]byte, error) {
 			}
 			left, right := 0.0, 0.0
 			if si == 0 {
-				left = 4
+				left = 5
 			}
 			if si == len(segs)-1 {
-				right = 4
+				right = 5
 			}
-			c.roundRect(x, y+3, drawW, 12, left, right, right, left, outcomeColors[k])
+			c.roundRect(x, y, drawW, barThick, left, right, right, left, outcomeColors[k])
 			x += part
 		}
-		c.text(fmt.Sprintf("%d", sum), x+10, y+13.5, 12.5, inkPrimary, alignLeft, mediumWeight)
+		c.text(fmt.Sprintf("%d", sum), x+10, y+barThick/2+4.5, 12.5, inkPrimary, alignLeft, mediumWeight)
 	}
 	return c.png()
 }

@@ -53,9 +53,9 @@ func TestEveryChartIsAPNGAtTwiceItsShownSize(t *testing.T) {
 	if w, _ := decode(t, b, err); w != FullWidth*chartScale {
 		t.Errorf("trend width %d, want the full width %d", w, FullWidth*chartScale)
 	}
-	b, err = Stacked("Outcomes", []StackRow{{"launch", [4]int{2, 1, 0, 1}}})
-	if w, _ := decode(t, b, err); w != FullWidth*chartScale {
-		t.Errorf("stacked width %d, want the full width %d", w, FullWidth*chartScale)
+	b, err = Stacked("Outcomes", []StackRow{{"launch", [4]int{2, 1, 0, 1}}}, 0, ChartWidth)
+	if w, _ := decode(t, b, err); w != ChartWidth*chartScale {
+		t.Errorf("stacked width %d, want %d", w, ChartWidth*chartScale)
 	}
 }
 
@@ -67,7 +67,7 @@ func TestAChartWithNothingInItStillDraws(t *testing.T) {
 		"bars":    func() ([]byte, error) { return Bars("t", "", nil, 0, ChartWidth) },
 		"trend":   func() ([]byte, error) { return Trend("t", "", nil) },
 		"trend0":  func() ([]byte, error) { return Trend("t", "", []Slice{{"2026-12-19", 0}}) },
-		"stacked": func() ([]byte, error) { return Stacked("t", nil) },
+		"stacked": func() ([]byte, error) { return Stacked("t", nil, 0, ChartWidth) },
 	} {
 		b, err := draw()
 		decode(t, b, err)
