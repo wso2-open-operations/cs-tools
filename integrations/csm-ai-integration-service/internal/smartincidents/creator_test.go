@@ -558,7 +558,7 @@ func TestAnalyzeLogsTheEstimatedCost(t *testing.T) {
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	_, err := newTestAnalyzer(t, &fakeModel{reply: twoGroups}).Analyze(context.Background(),
+	_, err := newTestAnalyzer(t, &fakeModel{reply: dbGroupDiskApart}).Analyze(context.Background(),
 		request(alert("a1", "m1", StateFiring, 0), alert("a2", "m2", StateFiring, 0), alert("a3", "m3", StateFiring, 0)))
 	if err != nil {
 		t.Fatal(err)
@@ -584,7 +584,7 @@ func TestAnalyzeLogsNoCostForAnUnknownModel(t *testing.T) {
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	srv := httptest.NewServer(&fakeModel{reply: twoGroups})
+	srv := httptest.NewServer(&fakeModel{reply: dbGroupDiskApart})
 	t.Cleanup(srv.Close)
 	client := claude.NewClient(claude.Config{APIKey: "test", BaseURL: srv.URL, Timeout: 5 * time.Second})
 	_, err := NewAnalyzer(&client, "claude-something-else", 5*time.Second).Analyze(context.Background(),
