@@ -401,8 +401,8 @@ const Toolbar = ({
           }
           editor.dispatchCommand(TOGGLE_LINK_COMMAND, {
             url: sanitized,
-            target: linkNewTab ? "_blank" : null,
-            rel: linkNewTab ? "noopener noreferrer" : null,
+            target: linkNewTab ? "_blank" : undefined,
+            rel: linkNewTab ? "noopener noreferrer" : undefined,
           });
         }
       });

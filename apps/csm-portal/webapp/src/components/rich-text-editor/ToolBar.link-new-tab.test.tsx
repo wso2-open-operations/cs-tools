@@ -151,6 +151,8 @@ describe("ToolBar link popover: Open in new tab", () => {
     const anchor = await submitLink(false);
     expect(anchor.getAttribute("href")).toBe("https://example.com/page");
     expect(anchor.hasAttribute("target")).toBe(false);
+    // Lexical's own default for a link with no explicit rel.
+    expect(anchor.getAttribute("rel")).toBe("noreferrer");
   });
 });
 

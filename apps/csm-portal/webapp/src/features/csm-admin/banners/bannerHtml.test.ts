@@ -186,6 +186,38 @@ describe("banner HTML", () => {
   });
 });
 
+describe("links in a notice banner message", () => {
+  const notice = (message: string) =>
+    buildBannerHtml({ ...EMPTY_BANNER_CONTENT, type: "info", message }, "b1");
+  const anchorOf = (html: string) => {
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    return holder.querySelector("a");
+  };
+
+  it("keeps target=_blank and adds rel=noopener noreferrer on a new-tab link", () => {
+    const html = notice('<p>See <a href="https://example.com/page" target="_blank">docs</a></p>');
+    const a = anchorOf(html);
+    expect(a?.getAttribute("target")).toBe("_blank");
+    expect(a?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("leaves a link without a target without one", () => {
+    const a = anchorOf(notice('<p>See <a href="https://example.com/page">docs</a></p>'));
+    expect(a?.getAttribute("href")).toBe("https://example.com/page");
+    expect(a?.hasAttribute("target")).toBe(false);
+  });
+
+  it("keeps the new-tab target when the saved banner is reopened and saved again", () => {
+    const saved = notice('<p><a href="https://example.com/page" target="_blank" rel="noopener noreferrer">docs</a></p>');
+    const reopened = parseBannerHtml(saved);
+    expect(reopened.message).toContain('target="_blank"');
+    const a = anchorOf(buildBannerHtml(reopened, "b1"));
+    expect(a?.getAttribute("target")).toBe("_blank");
+    expect(a?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+});
+
 describe("hasVisibleBannerHtml", () => {
   it("counts text and pictures as something to show", () => {
     expect(hasVisibleBannerHtml("Maintenance tonight")).toBe(true);
