@@ -61,11 +61,20 @@ type SmartIncidentCreatorRepository interface {
 	SmartIncidentNumbersOfWindow(ctx context.Context, windowID string) ([]string, error)
 }
 
+// SmartAlertExclusions are the services whose alerts are never grouped: the catch-all names, compared as
+// model.IsCatchAllService normalises a name (lower case, spaces, underscores and hyphens as one space), and the
+// service DefaultServiceID names, matched as ServiceIDByName finds a service (the newest of that name, ignoring case).
+type SmartAlertExclusions struct {
+	CatchAllServices []string
+	DefaultServiceID string
+}
+
 // SmartAssignTx is what the worker may do while it holds the assignment lock.
 type SmartAssignTx interface {
 	// UnassignedAlerts returns alerts received after since that are in no window, with a service and environment,
-	// oldest first, at most limit.
-	UnassignedAlerts(ctx context.Context, since time.Time, limit int) ([]domain.SmartAlert, error)
+	// and not of a service skip names, oldest first, at most limit. Skipping happens before the limit: such alerts
+	// are never assigned, so left in they would come back every pass and fill the batch.
+	UnassignedAlerts(ctx context.Context, since time.Time, limit int, skip SmartAlertExclusions) ([]domain.SmartAlert, error)
 	// RecentWindows returns the windows that closed after since, with their alert types; Closed for one no longer open.
 	RecentWindows(ctx context.Context, since time.Time) ([]domain.SmartWindow, error)
 	// CreateWindow opens a window and returns its id.
@@ -86,6 +95,11 @@ FROM alert a
 WHERE a.gateway_received_on > $1
   AND btrim(coalesce(a.service, '')) <> '' AND btrim(coalesce(a.environment, '')) <> ''
   AND NOT EXISTS (SELECT 1 FROM smart_incident_window_alert s WHERE s.alert_id = a.id)
+  AND btrim(regexp_replace(lower(a.service), '[[:space:]_-]+', ' ', 'g')) <> ALL($3::text[])
+  AND NOT EXISTS (
+    SELECT 1 FROM (SELECT sv.id FROM service sv WHERE lower(sv.name) = lower(btrim(a.service))
+                   ORDER BY sv.created_on DESC, sv.id LIMIT 1) named
+    WHERE named.id = nullif($4, '')::uuid)
 ORDER BY a.gateway_received_on, a.number
 LIMIT $2`
 
@@ -190,8 +204,12 @@ type smartAssignTx struct {
 	tx pgx.Tx
 }
 
-func (t smartAssignTx) UnassignedAlerts(ctx context.Context, since time.Time, limit int) ([]domain.SmartAlert, error) {
-	rows, err := t.tx.Query(ctx, unassignedSmartAlertsQuery, since, limit)
+func (t smartAssignTx) UnassignedAlerts(ctx context.Context, since time.Time, limit int, skip SmartAlertExclusions) ([]domain.SmartAlert, error) {
+	catchAll := skip.CatchAllServices
+	if catchAll == nil {
+		catchAll = []string{}
+	}
+	rows, err := t.tx.Query(ctx, unassignedSmartAlertsQuery, since, limit, catchAll, skip.DefaultServiceID)
 	if err != nil {
 		return nil, fmt.Errorf("unassigned smart alerts: %w", err)
 	}

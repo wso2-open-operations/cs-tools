@@ -246,7 +246,9 @@ func smartIsResolving(severity string) bool {
 //     auto-resolve rule); otherwise it is left alone;
 //   - an alert with no service or environment is never grouped (its default incident covers it), nor is one of the
 //     Default service: a service the source filled in because the alert named none (model.IsCatchAllService), or
-//     the service INCIDENT_DEFAULT_SERVICE_ID names. Unrelated systems share those, so they are no deployment.
+//     the service INCIDENT_DEFAULT_SERVICE_ID names. Unrelated systems share those, so they are no deployment. The
+//     query leaves them out before its batch limit (they are never assigned, so they would otherwise fill every
+//     batch); isDefaultService checks them again.
 func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 	since := w.now().Add(-2*w.cfg.Window - smartIncidentGrace)
 	floor := since.Add(-smartIncidentMaxLookback)
@@ -263,7 +265,8 @@ func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 				since = floor
 			}
 		}
-		alerts, err := tx.UnassignedAlerts(ctx, since, smartIncidentAssignBatch)
+		alerts, err := tx.UnassignedAlerts(ctx, since, smartIncidentAssignBatch,
+			repository.SmartAlertExclusions{CatchAllServices: model.CatchAllServices(), DefaultServiceID: w.cfg.DefaultServiceID})
 		if err != nil || len(alerts) == 0 {
 			return err
 		}

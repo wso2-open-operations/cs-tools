@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -61,11 +62,12 @@ type fakeSmartRepo struct {
 
 	plans        map[string]domain.SmartWindowPlan // stored plans, by window id
 	interrupted  []string
-	lastAssigned time.Time    // LastAssignedOn's answer
-	since        time.Time    // the bound UnassignedAlerts was last asked for
-	assignPasses atomic.Int32 // WithAssignLock calls (the run loop's test reads it while the loops run)
-	purges       []time.Time  // PurgeClosedWindows' closedBefore, per call
-	purged       []int64      // PurgeClosedWindows' answers, in order; 0 once used up
+	lastAssigned time.Time                       // LastAssignedOn's answer
+	since        time.Time                       // the bound UnassignedAlerts was last asked for
+	skip         repository.SmartAlertExclusions // the exclusions UnassignedAlerts was last asked for
+	assignPasses atomic.Int32                    // WithAssignLock calls (the run loop's test reads it while the loops run)
+	purges       []time.Time                     // PurgeClosedWindows' closedBefore, per call
+	purged       []int64                         // PurgeClosedWindows' answers, in order; 0 once used up
 }
 
 func newFakeSmartRepo() *fakeSmartRepo {
@@ -80,8 +82,8 @@ func (r *fakeSmartRepo) WithAssignLock(ctx context.Context, fn func(repository.S
 	}
 	return true, fn(r)
 }
-func (r *fakeSmartRepo) UnassignedAlerts(_ context.Context, since time.Time, _ int) ([]domain.SmartAlert, error) {
-	r.since = since
+func (r *fakeSmartRepo) UnassignedAlerts(_ context.Context, since time.Time, _ int, skip repository.SmartAlertExclusions) ([]domain.SmartAlert, error) {
+	r.since, r.skip = since, skip
 	return r.unassigned, nil
 }
 func (r *fakeSmartRepo) LastAssignedOn(context.Context) (time.Time, error) {
@@ -284,6 +286,11 @@ func TestAssignLeavesTheDefaultServiceOut(t *testing.T) {
 	}
 	if err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	// The query leaves them out before its batch limit, so they never take a batch slot; the check above stays as a
+	// second guard.
+	if want := (repository.SmartAlertExclusions{CatchAllServices: []string{"managed services"}, DefaultServiceID: "default-svc"}); !reflect.DeepEqual(repo.skip, want) {
+		t.Errorf("UnassignedAlerts asked to skip %+v, want %+v", repo.skip, want)
 	}
 	for _, id := range []string{"m1", "m2", "m3", "m4", "d1", "d2"} {
 		if w, ok := repo.assigned[id]; ok {

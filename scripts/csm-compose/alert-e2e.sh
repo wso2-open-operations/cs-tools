@@ -42,7 +42,8 @@
 #   alert-e2e.sh demo       local: D1, the narrated demo: S16's alerts followed step by step to a smart incident that
 #                           stays open; the local portal and csm-notification-service are pointed at it, and its card
 #                           goes to the Chat space whose webhook is in ALERT_E2E_DEMO_CHAT_FILE (outside the repository,
-#                           ALERT_E2E_DEMO_CHAT_WEBHOOK=<url>). One model call. Stays up until 'alert-e2e.sh down'
+#                           ALERT_E2E_DEMO_CHAT_WEBHOOK=<url>). One model call. Stays up until 'alert-e2e.sh down'.
+#                           Needs the base stack's kafka running (incident.created, so the Chat cards); refuses without it
 #   alert-e2e.sh demo-dev   D1 against the dev environment, no containers: the same narration, through dev's alert API
 #                           (ALERT_E2E_EDGE_URL, e.g. https://<user>:<password>@<alert API>/{source}; the APIM key is
 #                           asked for, hidden, unless ALERT_E2E_EDGE_HEADER is set) and dev's database
@@ -89,6 +90,16 @@ compose_files_of() { # service
   done
   [ "${#out[@]}" -gt 0 ] || out=("$ROOT/docker-compose.yml")
   printf '%s\n' "${out[@]}"
+}
+
+# require_kafka stops the demo before anything starts when the base stack's Kafka is down: the run would pass, but
+# incident.created would not be published, so no Chat card would be sent.
+require_kafka() {
+  if ! "${COMPOSE[@]}" ps --status running --services | grep -qx kafka; then
+    echo "the demo needs the base stack's kafka: without it incident.created is not published and no Chat card is sent." >&2
+    echo "Start it (docker compose up -d kafka) and run the demo again." >&2
+    exit 1
+  fi
 }
 
 require_base() {
@@ -450,17 +461,31 @@ down() {
     # ALERT_E2E_AI_ENV_FILE.
     docker compose -f docker-compose.yml up -d --force-recreate --no-deps csm-ai-integration-service >/dev/null 2>&1 || true
   fi
+  local restore_failed=0
   if [ -f "$WORK/demo-rewired" ]; then
-    # Recreated from the compose files each was started with (demo-files-*), without the demo overlay.
-    local svc
+    # Recreated from the compose files each was started with (demo-files-*), without the demo overlay. A service that
+    # cannot be recreated (one of its files is gone) is reported, and its record kept so down can be run again.
+    local svc err
     for svc in csm-portal-backend csm-notification-service; do
+      [ -f "$WORK/demo-files-$svc" ] || continue # restored by an earlier down
       local files=() f
       while IFS= read -r f; do [ -z "$f" ] || files+=(-f "$f"); done < "$WORK/demo-files-$svc"
       [ "${#files[@]}" -gt 0 ] || files=(-f docker-compose.yml)
-      docker compose "${files[@]}" up -d --force-recreate --no-deps "$svc" >/dev/null 2>&1 || true
+      if ! err=$(docker compose "${files[@]}" up -d --force-recreate --no-deps "$svc" 2>&1 >/dev/null); then
+        echo "could not recreate $svc from its compose files ($(tr '\n' ' ' < "$WORK/demo-files-$svc")): $(printf '%s' "$err" | tail -1)" >&2
+        restore_failed=1
+      else
+        rm -f "$WORK/demo-files-$svc"
+      fi
     done
   fi
   psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB" >/dev/null 2>&1 || true
+  if [ "$restore_failed" = 1 ]; then
+    # Keep what the next down needs: the services still to restore and their files.
+    find "$WORK" -mindepth 1 -maxdepth 1 ! -name 'demo-files-*' ! -name demo-rewired -exec rm -rf {} +
+    echo "alert e2e removed, but the portal backend or notification service is still pointed at it: fix the error above and run 'alert-e2e.sh down' again" >&2
+    return 1
+  fi
   rm -rf "$WORK"
   echo "alert e2e removed"
 }
@@ -507,6 +532,7 @@ case "${1:-all}" in
     ;;
   demo)
     check_ai_env_file
+    require_kafka
     up
     demo
     ;;
@@ -515,5 +541,5 @@ case "${1:-all}" in
     up
     run
     ;;
-  *) sed -n '18,57p' "$0"; exit 2 ;;
+  *) sed -n '18,58p' "$0"; exit 2 ;;
 esac

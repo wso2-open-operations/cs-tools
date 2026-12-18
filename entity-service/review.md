@@ -244,6 +244,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A key that groups records as "the same thing" (service plus environment) leaves out the values a source fills in
       when the field is missing: the alert transforms give every alert with no service `managed_services` or `Managed
       Services`, so the smart incident creator put unrelated systems' alerts in one window.
+- [ ] A batch read of "rows not handled yet" leaves out, in the query before its `LIMIT`, the rows the worker skips
+      without marking: the Default service's alerts are never assigned, so they came back every pass and could fill
+      the smart incident creator's batch, keeping later alerts out of their windows.
 - [ ] A background loop's look-back is longer than anything else in that loop can block, or runs in its own loop: the smart
       incident flush (an AI call of up to 120 s per window) shared one goroutine with a 4.5-minute assignment look-back.
 - [ ] A value another service returns is checked against what the table allows (a CHECK, a primary key, a column length)

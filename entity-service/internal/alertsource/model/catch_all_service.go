@@ -16,13 +16,27 @@
 
 package model
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // catchAllServices are the services the source transforms fill in for an alert that names none (their
 // defaults["SERVICE"]), normalised as IsCatchAllService compares them. Every source's sample pins this set
 // (TestSamples_AnAlertWithNoServiceGetsNoServiceOrTheCatchAll).
 var catchAllServices = map[string]bool{
 	"managed services": true, // managed_services (OpenSearch, Datadog, Elasticsearch, OpenObserve, Icinga), Managed Services (Prometheus, GCP)
+}
+
+// CatchAllServices returns the catch-all names in IsCatchAllService's normalised form (lower case, words joined by
+// one space), sorted, for a query that compares names normalised the same way.
+func CatchAllServices() []string {
+	out := make([]string, 0, len(catchAllServices))
+	for n := range catchAllServices {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // IsCatchAllService says whether service is a fill-in a source gave an alert that named no service of its own:
