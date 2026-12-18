@@ -54,9 +54,12 @@ import type {
   ProductUpdateLevel,
   SearchUpdatesPayload,
   UpdateDescription,
+  UpdateLevelGroup,
 } from "@features/updates/types/updates";
 import {
   buildReportData,
+  formatReleasedDate,
+  levelReleasedTimestamp,
   parseJsonStringArray,
   type ReportData,
   type ReportRow,
@@ -213,7 +216,7 @@ interface UpdateDetailsDialogProps {
   descriptions: UpdateDescription[];
 }
 
-function UpdateDetailsDialog({
+export function UpdateDetailsDialog({
   open,
   onClose,
   levelKey,
@@ -265,9 +268,24 @@ function UpdateDetailsDialog({
 
             return (
               <Box key={desc.updateNumber}>
-                <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1.5 }}>
-                  Update Number: {desc.updateNumber}
-                </Typography>
+                <Stack
+                  direction="row"
+                  alignItems="baseline"
+                  justifyContent="space-between"
+                  spacing={2}
+                  sx={{ mb: 1.5 }}
+                >
+                  <Typography variant="subtitle1" fontWeight={600}>
+                    Update Number: {desc.updateNumber}
+                  </Typography>
+                  <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    data-testid={`update-released-${desc.updateNumber}`}
+                  >
+                    Released: {formatReleasedDate(desc.timestamp)}
+                  </Typography>
+                </Stack>
                 <Stack spacing={2}>
                   {desc.description && (
                     <UpdateSection title="Description" content={desc.description} />
@@ -517,9 +535,89 @@ function UpdatesFilterSkeleton(): JSX.Element {
   );
 }
 
-export default function CsmUpdatesPage(): JSX.Element {
-  const theme = useTheme();
+const LEVEL_HEADER_SX = { fontWeight: 600, textTransform: "uppercase", fontSize: "0.75rem", width: "25%" } as const;
 
+// The search results: one row per update level. A level's Released date is its latest
+// update number's date (levelReleasedTimestamp); View opens that level's details.
+export function UpdateLevelsTable({
+  entries,
+  onView,
+}: {
+  entries: [string, UpdateLevelGroup][];
+  onView: (levelKey: string) => void;
+}): JSX.Element {
+  const theme = useTheme();
+  return (
+    <TableContainer component={Paper}>
+      <Table sx={{ minWidth: 650, width: "100%", tableLayout: "fixed" }}>
+        <TableHead>
+          <TableRow>
+            <TableCell sx={LEVEL_HEADER_SX}>Update Level</TableCell>
+            <TableCell align="center" sx={LEVEL_HEADER_SX}>Update Type</TableCell>
+            <TableCell align="center" sx={LEVEL_HEADER_SX}>Released</TableCell>
+            <TableCell align="right" sx={LEVEL_HEADER_SX}>Details</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {entries.map(([levelKey, entry]) => {
+            const chipColor = getUpdateTypeChipColor(entry.updateType);
+            return (
+              <TableRow key={levelKey} hover sx={{ "&:last-child td, &:last-child th": { border: 0 } }}>
+                <TableCell>
+                  <Typography variant="body2">{levelKey}</Typography>
+                </TableCell>
+                <TableCell align="center">
+                  <Box sx={{ display: "flex", justifyContent: "center" }}>
+                    <Chip
+                      label={entry.updateType.charAt(0).toUpperCase() + entry.updateType.slice(1)}
+                      size="small"
+                      sx={{
+                        height: 22,
+                        fontSize: "0.72rem",
+                        fontWeight: 600,
+                        bgcolor: alpha(theme.palette[chipColor].main, 0.15),
+                        color: theme.palette[chipColor].dark,
+                        border: `1px solid ${alpha(theme.palette[chipColor].main, 0.35)}`,
+                      }}
+                    />
+                  </Box>
+                </TableCell>
+                <TableCell align="center">
+                  <Typography variant="body2" color="text.secondary" data-testid={`level-released-${levelKey}`}>
+                    {formatReleasedDate(levelReleasedTimestamp(entry.updateDescriptionLevels))}
+                  </Typography>
+                </TableCell>
+                <TableCell align="right">
+                  <Button
+                    variant="text"
+                    size="small"
+                    onClick={() => onView(levelKey)}
+                    sx={{
+                      color: "warning.main",
+                      fontWeight: 500,
+                      p: 0,
+                      minWidth: 0,
+                      textTransform: "none",
+                      "&:hover": {
+                        bgcolor: "transparent",
+                        textDecoration: "underline",
+                        color: "warning.dark",
+                      },
+                    }}
+                  >
+                    View
+                  </Button>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  );
+}
+
+export default function CsmUpdatesPage(): JSX.Element {
   const [filter, setFilter] = useState<FilterState>(INITIAL_FILTER);
   const [search, setSearch] = useState<SearchUpdatesPayload | null>(null);
   const [openLevel, setOpenLevel] = useState<string | null>(null);
@@ -838,72 +936,7 @@ export default function CsmUpdatesPage(): JSX.Element {
                 updates.
               </Typography>
 
-              <TableContainer component={Paper}>
-                <Table sx={{ minWidth: 650, width: "100%", tableLayout: "fixed" }}>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell sx={{ fontWeight: 600, textTransform: "uppercase", fontSize: "0.75rem", width: "33.33%" }}>
-                        Update Level
-                      </TableCell>
-                      <TableCell align="center" sx={{ fontWeight: 600, textTransform: "uppercase", fontSize: "0.75rem", width: "33.33%" }}>
-                        Update Type
-                      </TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 600, textTransform: "uppercase", fontSize: "0.75rem", width: "33.33%" }}>
-                        Details
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {sortedEntries.map(([levelKey, entry]) => {
-                      const chipColor = getUpdateTypeChipColor(entry.updateType);
-                      return (
-                        <TableRow key={levelKey} hover sx={{ "&:last-child td, &:last-child th": { border: 0 } }}>
-                          <TableCell>
-                            <Typography variant="body2">{levelKey}</Typography>
-                          </TableCell>
-                          <TableCell align="center">
-                            <Box sx={{ display: "flex", justifyContent: "center" }}>
-                              <Chip
-                                label={entry.updateType.charAt(0).toUpperCase() + entry.updateType.slice(1)}
-                                size="small"
-                                sx={{
-                                  height: 22,
-                                  fontSize: "0.72rem",
-                                  fontWeight: 600,
-                                  bgcolor: alpha(theme.palette[chipColor].main, 0.15),
-                                  color: theme.palette[chipColor].dark,
-                                  border: `1px solid ${alpha(theme.palette[chipColor].main, 0.35)}`,
-                                }}
-                              />
-                            </Box>
-                          </TableCell>
-                          <TableCell align="right">
-                            <Button
-                              variant="text"
-                              size="small"
-                              onClick={() => setOpenLevel(levelKey)}
-                              sx={{
-                                color: "warning.main",
-                                fontWeight: 500,
-                                p: 0,
-                                minWidth: 0,
-                                textTransform: "none",
-                                "&:hover": {
-                                  bgcolor: "transparent",
-                                  textDecoration: "underline",
-                                  color: "warning.dark",
-                                },
-                              }}
-                            >
-                              View
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+              <UpdateLevelsTable entries={sortedEntries} onView={setOpenLevel} />
             </Stack>
           )}
         </Box>
