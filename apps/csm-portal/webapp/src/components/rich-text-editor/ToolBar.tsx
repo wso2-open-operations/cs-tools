@@ -51,6 +51,8 @@ import {
   Button,
   IconButton,
   Typography,
+  Checkbox,
+  FormControlLabel,
 } from "@wso2/oxygen-ui";
 import { useEffect, useState, useCallback, useRef } from "react";
 import {
@@ -154,6 +156,7 @@ const Toolbar = ({
   );
   const [linkUrl, setLinkUrl] = useState("");
   const [linkText, setLinkText] = useState("");
+  const [linkNewTab, setLinkNewTab] = useState(false);
 
   // Focus editor helper
   const focusEditor = useCallback(() => {
@@ -366,9 +369,12 @@ const Toolbar = ({
       editor.dispatchCommand(TOGGLE_LINK_COMMAND, null);
     } else {
       setLinkAnchorEl(event.currentTarget as HTMLButtonElement);
-      const selection = editor.getEditorState().read(() => $getSelection());
-      if ($isRangeSelection(selection)) {
-        setLinkText(selection.getTextContent());
+      const selectedText = editor.getEditorState().read(() => {
+        const selection = $getSelection();
+        return $isRangeSelection(selection) ? selection.getTextContent() : null;
+      });
+      if (selectedText !== null) {
+        setLinkText(selectedText);
       }
     }
   };
@@ -393,13 +399,18 @@ const Toolbar = ({
               $setSelection(rangeSelection);
             }
           }
-          editor.dispatchCommand(TOGGLE_LINK_COMMAND, sanitized);
+          editor.dispatchCommand(TOGGLE_LINK_COMMAND, {
+            url: sanitized,
+            target: linkNewTab ? "_blank" : null,
+            rel: linkNewTab ? "noopener noreferrer" : null,
+          });
         }
       });
     }
     setLinkAnchorEl(null);
     setLinkUrl("");
     setLinkText("");
+    setLinkNewTab(false);
   };
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -797,6 +808,18 @@ const Toolbar = ({
                   input: { sx: { fontSize: "0.8125rem" } },
                   inputLabel: { sx: { fontSize: "0.8125rem" } },
                 }}
+              />
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={linkNewTab}
+                    onChange={(e) => setLinkNewTab(e.target.checked)}
+                  />
+                }
+                label="Open in new tab"
+                slotProps={{ typography: { sx: { fontSize: "0.8125rem" } } }}
+                sx={{ mx: 0 }}
               />
               <Button
                 variant="contained"
