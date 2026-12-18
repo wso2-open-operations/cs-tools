@@ -73,7 +73,7 @@ const SeedSelectedWordPlugin = () => {
   return null;
 };
 
-function renderToolbarHarness(onChange: (html: string) => void) {
+function renderToolbarHarness(onChange: (html: string) => void, allowLinkNewTab = true) {
   return render(
     <ThemeProvider theme={createTheme()}>
       <ErrorBannerProvider>
@@ -92,7 +92,7 @@ function renderToolbarHarness(onChange: (html: string) => void) {
             placeholder={null}
             ErrorBoundary={LexicalErrorBoundary}
           />
-          <Toolbar />
+          <Toolbar allowLinkNewTab={allowLinkNewTab} />
           <LinkPlugin />
           <SeedSelectedWordPlugin />
           <OnChangePlugin
@@ -137,6 +137,43 @@ describe("ToolBar link popover: Open in new tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Link" }));
     const checkbox = await screen.findByRole("checkbox", { name: "Open in new tab" });
     expect(checkbox).not.toBeChecked();
+  });
+
+  it("does not render the checkbox unless allowLinkNewTab is set", async () => {
+    renderToolbarHarness(() => {}, false);
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    await screen.findByLabelText("URL");
+    expect(screen.queryByRole("checkbox", { name: "Open in new tab" })).toBeNull();
+  });
+
+  it("adds a plain link, as before, when allowLinkNewTab is not set", async () => {
+    const onChange = vi.fn();
+    renderToolbarHarness(onChange, false);
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    fireEvent.change(screen.getByLabelText("URL"), { target: { value: "https://example.com/page" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Link" }));
+    await waitFor(() => expect(onChange.mock.calls.at(-1)?.[0]).toContain("<a "));
+    const container = document.createElement("div");
+    container.innerHTML = onChange.mock.calls.at(-1)?.[0] as string;
+    const anchor = container.querySelector("a");
+    expect(anchor?.getAttribute("href")).toBe("https://example.com/page");
+    expect(anchor?.hasAttribute("target")).toBe(false);
+  });
+
+  it("clears the checkbox and URL when the popover is dismissed and reopened", async () => {
+    renderToolbarHarness(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    fireEvent.change(screen.getByLabelText("URL"), { target: { value: "https://example.com/page" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Open in new tab" }));
+    expect(screen.getByRole("checkbox", { name: "Open in new tab" })).toBeChecked();
+
+    fireEvent.keyDown(screen.getByLabelText("URL"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByLabelText("URL")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    expect(await screen.findByRole("checkbox", { name: "Open in new tab" })).not.toBeChecked();
+    expect(screen.getByLabelText("URL")).toHaveValue("");
   });
 
   it("exports target=_blank and rel=noopener noreferrer when checked", async () => {

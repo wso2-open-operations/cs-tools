@@ -121,6 +121,7 @@ const Toolbar = ({
   showKeyboardHint = false,
   enterToSubmit = false,
   imageUploader,
+  allowLinkNewTab = false,
 }: {
   onAttachmentClick?: () => void;
   /** Why attaching is off (the form is full): the button is disabled and says so. */
@@ -131,6 +132,11 @@ const Toolbar = ({
   enterToSubmit?: boolean;
   /** Stores a picked image instead of embedding it as base64; see {@link ImageUploadHandler}. */
   imageUploader?: ImageUploadHandler;
+  /**
+   * Offer an "Open in new tab" choice in the link popover. Off by default: only
+   * turn it on where the content is rendered with its link targets kept.
+   */
+  allowLinkNewTab?: boolean;
 }) => {
   const isDescribeIssue = variant === "describeIssue";
   const [editor] = useLexicalComposerContext();
@@ -363,11 +369,18 @@ const Toolbar = ({
     });
   };
 
+  const resetLinkFields = () => {
+    setLinkUrl("");
+    setLinkText("");
+    setLinkNewTab(false);
+  };
+
   const onLinkClick = (event: React.MouseEvent<HTMLElement>) => {
     focusEditor();
     if (isLink) {
       editor.dispatchCommand(TOGGLE_LINK_COMMAND, null);
     } else {
+      resetLinkFields();
       setLinkAnchorEl(event.currentTarget as HTMLButtonElement);
       const selectedText = editor.getEditorState().read(() => {
         const selection = $getSelection();
@@ -399,18 +412,21 @@ const Toolbar = ({
               $setSelection(rangeSelection);
             }
           }
-          editor.dispatchCommand(TOGGLE_LINK_COMMAND, {
-            url: sanitized,
-            target: linkNewTab ? "_blank" : undefined,
-            rel: linkNewTab ? "noopener noreferrer" : undefined,
-          });
+          editor.dispatchCommand(
+            TOGGLE_LINK_COMMAND,
+            allowLinkNewTab
+              ? {
+                  url: sanitized,
+                  target: linkNewTab ? "_blank" : undefined,
+                  rel: linkNewTab ? "noopener noreferrer" : undefined,
+                }
+              : sanitized,
+          );
         }
       });
     }
     setLinkAnchorEl(null);
-    setLinkUrl("");
-    setLinkText("");
-    setLinkNewTab(false);
+    resetLinkFields();
   };
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -769,7 +785,10 @@ const Toolbar = ({
           <Popover
             open={Boolean(linkAnchorEl)}
             anchorEl={linkAnchorEl}
-            onClose={() => setLinkAnchorEl(null)}
+            onClose={() => {
+              setLinkAnchorEl(null);
+              resetLinkFields();
+            }}
             anchorOrigin={{
               vertical: "bottom",
               horizontal: "left",
@@ -809,18 +828,20 @@ const Toolbar = ({
                   inputLabel: { sx: { fontSize: "0.8125rem" } },
                 }}
               />
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={linkNewTab}
-                    onChange={(e) => setLinkNewTab(e.target.checked)}
-                  />
-                }
-                label="Open in new tab"
-                slotProps={{ typography: { sx: { fontSize: "0.8125rem" } } }}
-                sx={{ mx: 0 }}
-              />
+              {allowLinkNewTab && (
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={linkNewTab}
+                      onChange={(e) => setLinkNewTab(e.target.checked)}
+                    />
+                  }
+                  label="Open in new tab"
+                  slotProps={{ typography: { sx: { fontSize: "0.8125rem" } } }}
+                  sx={{ mx: 0 }}
+                />
+              )}
               <Button
                 variant="contained"
                 size="small"
