@@ -24,9 +24,10 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   `alertsource/model.IsCatchAllService`, pinned against every source's sample) or the service
   `INCIDENT_DEFAULT_SERVICE_ID` names (looked up once per pass; a failed lookup fails the pass). Unrelated systems
   share those, so they name no deployment; each alert keeps its own incident. They are never assigned, so the
-  unassigned-alerts query leaves them out before its batch limit (`SmartAlertExclusions`, the same rules in SQL);
-  otherwise they would come back every pass and could fill the batch, keeping later alerts out of their windows
-  until those left the look-back. A service that is merely unknown to
+  unassigned-alerts query leaves them out before its batch limit (`SmartAlertExclusions`, the same rules in SQL,
+  trimming every character Go's `unicode.IsSpace` counts, as the creator's `strings.TrimSpace` does; `btrim` alone
+  trims only spaces); otherwise they would come back every pass and could fill the batch, keeping later alerts out of
+  their windows until those left the look-back. A service that is merely unknown to
   the CMDB is still grouped under its own name. A window that opens right after the last one of
   its deployment points to it, and its incident's note names the earlier smart incidents.
 - **Alert type = fingerprint** (the processor's identity). A type's last alert decides whether it is still firing.

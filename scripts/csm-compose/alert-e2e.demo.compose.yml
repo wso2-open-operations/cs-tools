@@ -3,9 +3,10 @@
 # compose files each service was started with (sre-e2e.compose.yml's gateway shim included) and `alert-e2e.sh down`
 # recreates both from those files.
 #
-# Cards go where the notification service already routes them (the Alert Settings rooms). Optionally, alert-e2e.sh
-# builds ALERT_E2E_DEMO_CHAT_SPACES from the file named by ALERT_E2E_DEMO_CHAT_FILE (outside the repository) and passes
-# it to compose in its environment, never printed; the webhook never appears here.
+# Cards go where the notification service already routes them (the Alert Settings rooms). With ALERT_E2E_DEMO_CHAT_FILE
+# (outside the repository), alert-e2e.sh builds ALERT_E2E_DEMO_CHAT_SPACES and ALERT_E2E_DEMO_CHAT_FANOUT from it and
+# passes them to compose in its environment, never printed; the webhook never appears here. Without it, the stack's own
+# INCIDENT_CHAT_SPACES / INCIDENT_CHAT_FANOUT (if any) are kept.
 services:
   alert-entity-service:
     environment:
@@ -23,5 +24,7 @@ services:
     environment:
       # The card's "View Incident" button opens the local portal.
       CSM_PORTAL_WEB_BASE_URL: ${ALERT_E2E_PORTAL_URL:-http://localhost:3001}
-      # {"<assignment group>": "<webhook>"}: the demo incidents' group to the demo Chat space.
-      INCIDENT_CHAT_SPACES: ${ALERT_E2E_DEMO_CHAT_SPACES:-}
+      # {"#alert-e2e-demo": "<webhook>"} and {"<the demo incidents' group>": ["#alert-e2e-demo"]}: the fanout wins over
+      # the group's Alert Settings room and the default-group fanout, so the cards reach the demo space alone.
+      INCIDENT_CHAT_SPACES: ${ALERT_E2E_DEMO_CHAT_SPACES:-${INCIDENT_CHAT_SPACES:-}}
+      INCIDENT_CHAT_FANOUT: ${ALERT_E2E_DEMO_CHAT_FANOUT:-${INCIDENT_CHAT_FANOUT:-}}

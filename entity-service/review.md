@@ -247,6 +247,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A batch read of "rows not handled yet" leaves out, in the query before its `LIMIT`, the rows the worker skips
       without marking: the Default service's alerts are never assigned, so they came back every pass and could fill
       the smart incident creator's batch, keeping later alerts out of their windows.
+- [ ] SQL that repeats a Go check normalises text the same way: Go's `strings.TrimSpace` / `strings.Fields` strip every
+      Unicode space, Postgres' `btrim` only `' '`, so a Default-service alert ending in a tab or no-break space still
+      took a smart incident batch slot.
 - [ ] A background loop's look-back is longer than anything else in that loop can block, or runs in its own loop: the smart
       incident flush (an AI call of up to 120 s per window) shared one goroutine with a 4.5-minute assignment look-back.
 - [ ] A value another service returns is checked against what the table allows (a CHECK, a primary key, a column length)

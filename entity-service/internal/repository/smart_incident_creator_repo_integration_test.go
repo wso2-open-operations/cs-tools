@@ -169,6 +169,11 @@ func TestSmartIncidentRepositoryIntegration_DefaultServiceAlertsTakeNoBatchSlot(
 	storeSmartAlert(t, ctx, db, "catchall1", "managed_services", "prod", itSmartAt)
 	storeSmartAlert(t, ctx, db, "catchall2", " Managed  Services ", "prod", itSmartAt)
 	storeSmartAlert(t, ctx, db, "default", "it-smart-default ", "prod", itSmartAt)
+	// Spaces Go trims (strings.TrimSpace, strings.Fields) but btrim and an ASCII class would not: tab, no-break
+	// space, ideographic space, and an environment of spaces alone.
+	storeSmartAlert(t, ctx, db, "default-tab", "\tIt-Smart-Default\u00a0", "prod", itSmartAt)
+	storeSmartAlert(t, ctx, db, "catchall3", "managed\u3000services\n", "prod", itSmartAt)
+	storeSmartAlert(t, ctx, db, "no-env", "it-smart-orders", "\u00a0\t", itSmartAt)
 	ok := storeSmartAlert(t, ctx, db, "ok", "it-smart-orders", "prod", itSmartAt.Add(time.Second))
 
 	skip := SmartAlertExclusions{CatchAllServices: []string{"managed services"}, DefaultServiceID: itSmartDefaultService}
