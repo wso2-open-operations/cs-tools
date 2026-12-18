@@ -93,6 +93,7 @@ type stubCaseRepo struct {
 	getCaseEtaSharedOn            func(ctx context.Context, caseID string) (*time.Time, error)
 	getCaseWorkaroundProvidedOn   func(ctx context.Context, caseID string) (*time.Time, error)
 	projectContactEmailsByRole    func(ctx context.Context, projectID, role string) ([]string, error)
+	announcementIsSecurity        func(ctx context.Context, caseID string) (bool, error)
 	updateCaseAssignee            func(ctx context.Context, caseID string, userID *string, callerEmail string) (time.Time, bool, error)
 	acknowledgeCase               func(ctx context.Context, caseID, actorID, actorEmail string) (bool, domain.AssignedEngineerRef, string, time.Time, error)
 	updateCaseParent              func(ctx context.Context, caseID, parentID, callerEmail string) (time.Time, error)
@@ -353,6 +354,15 @@ func (s *stubCaseRepo) ProjectContactEmailsByRole(ctx context.Context, projectID
 		return s.projectContactEmailsByRole(ctx, projectID, role)
 	}
 	return nil, nil
+}
+
+// AnnouncementIsSecurity defaults to "general", like an announcement with no
+// security type or tag.
+func (s *stubCaseRepo) AnnouncementIsSecurity(ctx context.Context, caseID string) (bool, error) {
+	if s.announcementIsSecurity != nil {
+		return s.announcementIsSecurity(ctx, caseID)
+	}
+	return false, nil
 }
 
 func (s *stubCaseRepo) UpdateCaseAssignee(ctx context.Context, caseID string, userID *string, callerEmail string) (time.Time, bool, error) {

@@ -370,8 +370,15 @@ type announcementEventFixture struct {
 	roles     *[]string
 }
 
-func newAnnouncementEventFixture(t *testing.T, announcementType string, contactsByRole map[string][]string) announcementEventFixture {
+// classification is how the database classifies the announcement: "GENERAL",
+// "SECURITY" (by type), "TAG" (type GENERAL but carrying the security tag) or
+// "ERROR" (the classification read fails).
+func newAnnouncementEventFixture(t *testing.T, classification string, contactsByRole map[string][]string) announcementEventFixture {
 	t.Helper()
+	announcementType := "GENERAL"
+	if classification == "SECURITY" {
+		announcementType = "SECURITY"
+	}
 	typ := "announcement"
 	var roles []string
 	repo := &stubCaseRepo{
@@ -392,6 +399,15 @@ func newAnnouncementEventFixture(t *testing.T, announcementType string, contacts
 		},
 		updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
 			return domain.Case{ID: req.ID, State: req.State}, nil, nil
+		},
+		announcementIsSecurity: func(context.Context, string) (bool, error) {
+			switch classification {
+			case "SECURITY", "TAG":
+				return true, nil
+			case "ERROR":
+				return false, errors.New("classification unavailable")
+			}
+			return false, nil
 		},
 		projectContactEmailsByRole: func(_ context.Context, _, role string) ([]string, error) {
 			roles = append(roles, role)
@@ -628,5 +644,49 @@ func TestCreateCase_AnnouncementDoesNotSubscribeCreator(t *testing.T) {
 func TestCreateCase_OtherTypesStillSubscribeCreator(t *testing.T) {
 	if n := createAndCountCreatorSubscriptions(t, validCreateCaseRequest()); n != 1 {
 		t.Errorf("creator subscribed %d times for a case, want 1", n)
+	}
+}
+
+// A general-typed announcement carrying the security tag is a security
+// announcement: only the security contacts get a comment, never the portal
+// users, who cannot see it.
+func TestAnnouncementCommentAdded_TagOnlySecurityAnnouncementUsesSecurityContacts(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "TAG", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}, "SECURITY_CONTACT": {"sam.poe@example.com"}})
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com", "sam.poe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+func TestAnnouncementCommentAdded_TagOnlySecurityWithoutSecurityContactFallsBackToPortalUsers(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "TAG", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}})
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com", "john.roe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+// If the classification cannot be read the announcement is treated as
+// security: the audience is never widened by an error.
+func TestAnnouncementCommentAdded_ClassificationErrorIsTreatedAsSecurity(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "ERROR", map[string][]string{"PORTAL_USER": {"john.roe@example.com"}, "SECURITY_CONTACT": {"sam.poe@example.com"}})
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com", "sam.poe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
 	}
 }

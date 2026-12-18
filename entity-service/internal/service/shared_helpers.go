@@ -426,12 +426,6 @@ func isAnnouncementCase(cv domain.CaseView) bool {
 	return cv.Type != nil && *cv.Type == "announcement"
 }
 
-// isSecurityAnnouncementCase reports whether cv is a security announcement
-// (announcement.announcement_type SECURITY).
-func isSecurityAnnouncementCase(cv domain.CaseView) bool {
-	return cv.AnnouncementType != nil && strings.EqualFold(*cv.AnnouncementType, "SECURITY")
-}
-
 // announcementAudience is the watch list an announcement's events are
 // addressed through: the project contacts holding its role (roleContacts,
 // from ProjectContactEmailsByRole), each a project contact, plus the locked

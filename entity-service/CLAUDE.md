@@ -1929,7 +1929,9 @@ Publishers (all best-effort and logged on failure, none fails the request):
   `CaseRepository.AccountDefaultWatcherEmails` (see "Case watch list" below). For `announcement`
   it is `resolveAnnouncementContacts` over `CaseService.ProjectContactEmailsByRole`: every
   `project_contact` holding `PORTAL_USER` for a general announcement; for a security announcement
-  (`req.IsSecurityAnnouncement`) every contact holding `SECURITY_CONTACT`, or every `PORTAL_USER`
+  (`req.IsSecurityAnnouncement` on creation; on later events the database rule, type SECURITY or the
+  "Security Announcement" tag, read by `CaseRepository.AnnouncementIsSecurity`, assumed security
+  if that read fails) every contact holding `SECURITY_CONTACT`, or every `PORTAL_USER`
   contact when the project has no security contact (the lead-user role is not special-cased), bypassing the watch-list mechanism (a project contact often has no
   matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). An announcement has no
   watch list: `CreateCase` does not subscribe its author, and every later `case.*` event about it

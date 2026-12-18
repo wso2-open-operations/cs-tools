@@ -2086,7 +2086,9 @@ func (s *caseService) watcherRejectionMessage(ctx context.Context, who string) s
 // An announcement has no watch list: for it this returns its announcementAudience
 // instead (the project contacts holding its role, resolved now, plus the locked
 // stakeholder rows), so every event publisher addresses it the way case.created
-// does.
+// does. Whether it is a security announcement is read from the database (type
+// or the "Security Announcement" tag, as its visibility policy decides) and, if
+// that read fails, assumed to be, so the audience is never widened by an error.
 //
 // A failed role lookup is logged and not propagated: the event is best-effort
 // and goes out regardless, to the stakeholder rows and so the account's default
@@ -2097,8 +2099,17 @@ func (s *caseService) caseEventWatchList(ctx context.Context, cv domain.CaseView
 	if isAnnouncementCase(cv) {
 		var roleContacts []string
 		if cv.ProjectDetails != nil {
+			// Security by the database's own rule (type or tag), read for this
+			// case rather than taken from cv, whose tags load best-effort. If it
+			// cannot be read the announcement is treated as security, so the
+			// audience is never widened on an error.
+			security, secErr := s.repo.AnnouncementIsSecurity(ctx, cv.ID)
+			if secErr != nil {
+				slog.ErrorContext(ctx, "case event: classifying announcement failed, treating it as security", "caseId", cv.ID, "error", secErr)
+				security = true
+			}
 			var err error
-			roleContacts, err = resolveAnnouncementContacts(ctx, s.ProjectContactEmailsByRole, cv.ProjectDetails.ID, isSecurityAnnouncementCase(cv))
+			roleContacts, err = resolveAnnouncementContacts(ctx, s.ProjectContactEmailsByRole, cv.ProjectDetails.ID, security)
 			if err != nil {
 				slog.ErrorContext(ctx, "case event: resolving announcement recipients failed", "caseId", cv.ID, "error", err)
 			}

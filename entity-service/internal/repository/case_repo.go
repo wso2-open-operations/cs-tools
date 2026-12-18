@@ -629,6 +629,13 @@ type CaseRepository interface {
 	// project with no contact holding role returns an empty slice, not an
 	// error.
 	ProjectContactEmailsByRole(ctx context.Context, projectID, role string) ([]string, error)
+	// AnnouncementIsSecurity reports whether the announcement caseID counts as a
+	// security announcement, by the same rule as the database's visibility
+	// policy (announcement_is_security): its announcement_type is SECURITY or it
+	// carries the "Security Announcement" tag. Read in one statement rather than
+	// from CaseView, whose tags are loaded best-effort. A caseID that is not an
+	// announcement returns an error. Used to choose an announcement's recipients.
+	AnnouncementIsSecurity(ctx context.Context, caseID string) (bool, error)
 	// UpdateCaseAssignee sets work_item.assigned_to_id to userID -- already
 	// resolved and validated as a real "user" row by the caller (CaseService.
 	// updateCaseAssignee, via GetUserByEmail) -- and bumps updated_on/updated_by,
@@ -4097,6 +4104,22 @@ func (r *caseRepo) GetCaseWorkaroundProvidedOn(ctx context.Context, caseID strin
 		return nil, fmt.Errorf("get case workaround provided on: %w", err)
 	}
 	return providedOn, nil
+}
+
+// AnnouncementIsSecurity implements CaseRepository.
+func (r *caseRepo) AnnouncementIsSecurity(ctx context.Context, caseID string) (bool, error) {
+	// An email-routing decision, not an access grant: read unrestricted so a
+	// row-level policy cannot hide the announcement or its tag and make a
+	// security announcement look general.
+	var security bool
+	err := r.db.QueryRow(WithSystemIdentity(ctx), `
+		SELECT announcement_is_security(a.id, a.announcement_type)
+		FROM announcement a
+		WHERE a.id = $1`, caseID).Scan(&security)
+	if err != nil {
+		return false, fmt.Errorf("announcement is security: %w", err)
+	}
+	return security, nil
 }
 
 // ProjectContactEmailsByRole implements CaseRepository.

@@ -449,8 +449,8 @@ computed completely differently from 2.2.1:
 
 - An **ordinary** announcement's audience is every one of the target
   project's own registered portal users.
-- A **security** announcement (a distinct flag set at creation, not a
-  different case type) narrows that audience down to the project
+- A **security** announcement (a distinct flag set at creation, or the
+  "Security Announcement" tag, not a different case type) narrows that audience down to the project
   contacts specifically designated as that project's security contacts. If
   the project has no security contact at all, it goes to the project's
   portal users instead.
