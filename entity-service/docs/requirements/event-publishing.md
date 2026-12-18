@@ -128,7 +128,7 @@ says when this service publishes each one.
 
 | Event | When it is published |
 |---|---|
-| Case created | After a case, service request, engagement, security report analysis or announcement is created, if it has a project and recipients. A "case" type also needs a severity. Recipients are the case's watchers plus the account's default watchers; an announcement goes to the project contacts holding the security-contact (security announcements) or portal-user role, with no watch-list fallback when nobody holds it (only the account's default watchers are then notified). |
+| Case created | After a case, service request, engagement, security report analysis or announcement is created, if it has a project and recipients. A "case" type also needs a severity. Recipients are the case's watchers plus the account's default watchers; an announcement goes to the project contacts holding the security-contact (security announcements) or portal-user role, and has no watch list: every later event about it (comment added, status changed and so on) goes to the same contacts, plus the account's default watchers, and a project with nobody in the role notifies only the default watchers. |
 | Comment added | After a comment or work note is written. A work note goes only to addresses in the company's own domain and is marked internal. The author's display name is included; the event is skipped if there are no watchers. |
 | Status changed | When a case's state actually changes. Skipped with no project or no watchers. |
 | Severity changed | When a case's severity changes, for the case type only. Skipped with no watchers. |

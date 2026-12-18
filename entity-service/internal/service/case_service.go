@@ -661,7 +661,11 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		callerEmail, _ := emailFromJWT(middleware.UserIDTokenFromContext(ctx))
 		s.addRequestedWatchers(ctx, c.ID, callerEmail, watcherIDs)
 	}
-	s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
+	// An announcement has no watch list (it is addressed to project contacts by
+	// role, see announcementAudience), so its author is not subscribed.
+	if req.Type != "announcement" {
+		s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
+	}
 	// Watchers are persisted first (immediately above) because
 	// publishCaseCreatedEvent's own GetCaseByID re-fetch needs them already
 	// written to resolve Recipients.
@@ -803,7 +807,8 @@ func (s *caseService) addRequestedWatchers(ctx context.Context, caseID, callerEm
 // themselves in watchList -- same reasoning as subscribeCommenterToWatchList,
 // applied at creation instead of on comment. Internal or external makes no
 // difference here: that distinction has no bearing on whether the creator
-// belongs on the watch list.
+// belongs on the watch list. Not called for an announcement, which has no
+// watch list (CreateCase skips it).
 //
 // creatorIdentity is c.CreatedBy, whatever shape it actually has -- NOT
 // reliably a resolved platform user id. It is one
@@ -2073,7 +2078,24 @@ func (s *caseService) watcherRejectionMessage(ctx context.Context, who string) s
 // validateWatchListProjectMembership, which fails the whole request on the
 // same error: there is no request to fail here, only a best-effort
 // notification about to go out regardless.
+//
+// An announcement has no watch list: for it this returns its announcementAudience
+// instead (the project contacts holding its role, resolved now, plus the locked
+// stakeholder rows), so every event publisher addresses it the way case.created
+// does. A failed role lookup leaves only the stakeholder rows, so the event still
+// reaches the account's default watchers.
 func (s *caseService) filterActiveWatchListUsers(ctx context.Context, cv domain.CaseView, watchList []domain.WatchListUser) []domain.WatchListUser {
+	if isAnnouncementCase(cv) {
+		var roleContacts []string
+		if cv.ProjectDetails != nil {
+			var err error
+			roleContacts, err = s.ProjectContactEmailsByRole(ctx, cv.ProjectDetails.ID, announcementContactRole(isSecurityAnnouncementCase(cv)))
+			if err != nil {
+				slog.ErrorContext(ctx, "case event: resolving announcement recipients failed", "caseId", cv.ID, "error", err)
+			}
+		}
+		return announcementAudience(watchList, roleContacts)
+	}
 	if cv.ProjectDetails == nil || len(watchList) == 0 {
 		return watchList
 	}

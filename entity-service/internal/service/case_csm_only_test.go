@@ -22,10 +22,12 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
 type stubCSMOnlyItems struct {
@@ -355,5 +357,168 @@ func TestPublishCaseCreatedEvent_NonAnnouncementStillUsesWatchList(t *testing.T)
 	}
 	if want := []string{"jane.doe@example.com"}; !slices.Equal(payload.Recipients, want) {
 		t.Errorf("Recipients = %v, want %v", payload.Recipients, want)
+	}
+}
+
+// announcementEventFixture is an announcement case whose watch list holds its
+// author (a stale row, as an earlier version subscribed the creator) and a
+// locked stakeholder row, served by a stub repo whose role lookup records the
+// role it was asked for.
+type announcementEventFixture struct {
+	svc       CaseService
+	publisher *mockEventPublisher
+	roles     *[]string
+}
+
+func newAnnouncementEventFixture(t *testing.T, announcementType string) announcementEventFixture {
+	t.Helper()
+	typ := "announcement"
+	var roles []string
+	repo := &stubCaseRepo{
+		createCaseComment: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {
+			return domain.CaseComment{ID: "comment-1", CaseID: req.CaseID, Type: req.Type, Content: req.Content}, nil
+		},
+		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
+			prior := domain.CaseStateWorkInProgress
+			return domain.CaseView{
+				ID: testDeploymentUUID, Number: "CS0001", Subject: "s", State: &prior,
+				Type: &typ, AnnouncementType: &announcementType,
+				ProjectDetails: &domain.EntityRef{ID: "proj-1", Name: "Project One"},
+				WatchList: []domain.WatchListUser{
+					{Email: "jane.doe@example.com"},
+					{Email: "am@wso2.com", Locked: true},
+				},
+			}, nil
+		},
+		updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
+			return domain.Case{ID: req.ID, State: req.State}, nil, nil
+		},
+		projectContactEmailsByRole: func(_ context.Context, _, role string) ([]string, error) {
+			roles = append(roles, role)
+			return []string{"john.roe@example.com"}, nil
+		},
+		accountDefaultWatcherEmails: func(context.Context, string) ([]string, error) {
+			return []string{"am@wso2.com"}, nil
+		},
+	}
+	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
+		return domain.User{ID: "user-1", Email: "jane.doe@example.com", FirstName: "Jane", LastName: "Doe"}, nil
+	}}
+	publisher := &mockEventPublisher{}
+	return announcementEventFixture{
+		svc:       NewCaseService(repo, userRepo, publisher, alwaysUnrestrictedAccess{}, nil),
+		publisher: publisher,
+		roles:     &roles,
+	}
+}
+
+func publishedRecipients(t *testing.T, pub *mockEventPublisher, eventType events.Type) ([]string, []string) {
+	t.Helper()
+	if len(pub.calls) != 1 || pub.calls[0].eventType != eventType {
+		t.Fatalf("published %v, want one %s", publishedTypes(pub.calls), eventType)
+	}
+	var payload struct {
+		Recipients         []string `json:"recipients"`
+		CustomerRecipients []string `json:"customerRecipients"`
+	}
+	if err := json.Unmarshal(pub.calls[0].payload, &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	return payload.Recipients, payload.CustomerRecipients
+}
+
+// A comment on an announcement goes to the people the announcement itself went
+// to (role contacts and default watchers), not to its author for having made it.
+func TestAnnouncementCommentAdded_NotifiesRoleContactsNotAuthor(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "GENERAL")
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, customers := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com", "john.roe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+	if want := []string{"john.roe@example.com"}; !slices.Equal(customers, want) {
+		t.Errorf("CustomerRecipients = %v, want %v", customers, want)
+	}
+	if !slices.Equal(*f.roles, []string{"PORTAL_USER"}) {
+		t.Errorf("role lookups = %v, want [PORTAL_USER]", *f.roles)
+	}
+}
+
+func TestAnnouncementCommentAdded_SecurityAnnouncementUsesSecurityContacts(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "SECURITY")
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeComment, Content: "An update"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !slices.Equal(*f.roles, []string{"SECURITY_CONTACT"}) {
+		t.Errorf("role lookups = %v, want [SECURITY_CONTACT]", *f.roles)
+	}
+}
+
+// A work note stays staff-only: the role contact is dropped.
+func TestAnnouncementCommentAdded_WorkNoteStaysStaffOnly(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "GENERAL")
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	req := domain.CreateCaseCommentRequest{CaseID: testDeploymentUUID, Type: domain.CommentTypeWorkNote, Content: "Internal note"}
+	if _, err := f.svc.CreateCaseComment(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeCommentAdded)
+	if want := []string{"am@wso2.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+func TestAnnouncementStatusChanged_NotifiesRoleContactsNotAuthor(t *testing.T) {
+	f := newAnnouncementEventFixture(t, "GENERAL")
+	newState := domain.CaseStateWaitingOnWSO2
+	if _, err := f.svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &newState}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, _ := publishedRecipients(t, f.publisher, events.TypeStatusChanged)
+	if want := []string{"am@wso2.com", "john.roe@example.com"}; !slices.Equal(got, want) {
+		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+// createAndCountCreatorSubscriptions creates a case of reqType and returns how
+// many times the creator was subscribed to its watch list.
+func createAndCountCreatorSubscriptions(t *testing.T, req domain.CreateCaseRequest) int {
+	t.Helper()
+	subscribed := 0
+	repo := &stubCaseRepo{
+		createCase: func(_ context.Context, r domain.CreateCaseRequest) (domain.Case, error) {
+			return domain.Case{ID: "00000000-0000-0000-0000-000000000003", Number: "CS0003", CreatedBy: r.CreatedBy}, nil
+		},
+		addCaseWatcherByEmailIfAbsent: func(context.Context, string, string) error {
+			subscribed++
+			return nil
+		},
+	}
+	userRepo := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
+		return domain.User{ID: "user-1", Email: "jane.doe@example.com"}, nil
+	}}
+	svc := NewCaseService(repo, userRepo, nil, alwaysUnrestrictedAccess{}, nil)
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	if _, err := svc.CreateCase(ctx, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return subscribed
+}
+
+func TestCreateCase_AnnouncementDoesNotSubscribeCreator(t *testing.T) {
+	if n := createAndCountCreatorSubscriptions(t, validAnnouncementCreateCaseRequest()); n != 0 {
+		t.Errorf("creator subscribed %d times for an announcement, want 0", n)
+	}
+}
+
+func TestCreateCase_OtherTypesStillSubscribeCreator(t *testing.T) {
+	if n := createAndCountCreatorSubscriptions(t, validCreateCaseRequest()); n != 1 {
+		t.Errorf("creator subscribed %d times for a case, want 1", n)
 	}
 }

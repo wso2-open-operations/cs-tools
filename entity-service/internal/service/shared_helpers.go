@@ -404,8 +404,52 @@ func watchListUserEmails(watchList []domain.WatchListUser) []string {
 	return recipients
 }
 
+// announcementContactRole is the project role whose contacts an announcement
+// is addressed to: SECURITY_CONTACT for a security announcement, PORTAL_USER
+// otherwise.
+func announcementContactRole(security bool) string {
+	if security {
+		return "SECURITY_CONTACT"
+	}
+	return "PORTAL_USER"
+}
+
+// isAnnouncementCase reports whether cv is an announcement.
+func isAnnouncementCase(cv domain.CaseView) bool {
+	return cv.Type != nil && *cv.Type == "announcement"
+}
+
+// isSecurityAnnouncementCase reports whether cv is a security announcement
+// (announcement.announcement_type SECURITY).
+func isSecurityAnnouncementCase(cv domain.CaseView) bool {
+	return cv.AnnouncementType != nil && strings.EqualFold(*cv.AnnouncementType, "SECURITY")
+}
+
+// announcementAudience is the watch list an announcement's events are
+// addressed through: the project contacts holding its role (roleContacts,
+// from ProjectContactEmailsByRole), each a project contact, plus the locked
+// stakeholder rows of current. An announcement has no watch list of its own:
+// every other row on current (its author, anyone added by a watch-list edit)
+// is ignored, so the audience of every case.* event about it, case.created
+// included, is the role contacts and the account's default watchers.
+func announcementAudience(current []domain.WatchListUser, roleContacts []string) []domain.WatchListUser {
+	out := make([]domain.WatchListUser, 0, len(roleContacts)+len(current))
+	for _, w := range current {
+		if w.Locked {
+			out = append(out, w)
+		}
+	}
+	for _, e := range roleContacts {
+		out = append(out, domain.WatchListUser{Email: e, IsProjectContact: true})
+	}
+	return out
+}
+
 // caseRecipients is who a case.* event about cv emails: its watch list and its
-// account's default watchers, narrowed by onlyStaffIfInternal.
+// account's default watchers, narrowed by onlyStaffIfInternal. For an
+// announcement cv.WatchList must already be its announcementAudience (the
+// pre-send step that sets it for the event publishers does that), so the same
+// function serves every case type.
 func caseRecipients(cv domain.CaseView, defaultWatchers []string) []string {
 	return onlyStaffIfInternal(cv, mergeUnique(watchListUserEmails(cv.WatchList), defaultWatchers))
 }
@@ -1416,15 +1460,12 @@ const applyCaseStateSLATimeout = 5 * time.Second
 //     stakeholder reassignment is reflected on the very next notification).
 //   - "announcement": every project_contact holding the SECURITY_CONTACT
 //     project role (req.IsSecurityAnnouncement true) or PORTAL_USER (false),
-//     via resolveProjectContactEmailsByRole — bypassing the watch-list
-//     mechanism entirely, since a project contact often has no matching
-//     "user" row to add as a work_item_watcher (work_item_watcher.user_id is
-//     NOT NULL). There is no watch-list fallback: the case's WatchList only
-//     ever holds the announcement's author (CreateCase subscribes the
-//     creator), so falling back to it would email the author once per
-//     project with no contact in the role. When no contact holds the role,
-//     only the account's default watchers (unioned in as for every type)
-//     are notified, and with none of those either nothing is published.
+//     via resolveProjectContactEmailsByRole, unioned with the account's
+//     default watchers. An announcement has no watch list: CreateCase does not
+//     subscribe its author, and any watcher rows it has are ignored here and by
+//     every later case.* event (see announcementAudience), so a project with no
+//     contact in the role notifies only the default watchers, and with none of
+//     those nothing is published.
 //
 // A case created with no recipients either way is a real, expected state
 // (watchers/contacts are often added or invited after creation), not an
@@ -1483,36 +1524,21 @@ func publishCaseCreatedEvent(
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, cv, "create case")
 
-	var recipients []string
-	// contacts is who among them is a live contact of the project: the
-	// watchers marked as such, or every announcement recipient, which is
-	// resolved from the project's own contacts.
-	contacts := contactEmails(cv.WatchList)
 	if req.Type == "announcement" {
-		role := "PORTAL_USER"
-		if req.IsSecurityAnnouncement {
-			role = "SECURITY_CONTACT"
-		}
-		recipients, err = resolveProjectContactEmailsByRole(ctx, req.ProjectID, role)
+		// An announcement has no watch list: its audience is the project
+		// contacts holding the role, the same set every later event about it
+		// is addressed to (see announcementAudience).
+		roleContacts, err := resolveProjectContactEmailsByRole(ctx, req.ProjectID, announcementContactRole(req.IsSecurityAnnouncement))
 		if err != nil {
 			slog.ErrorContext(ctx, "create case: resolving announcement recipients failed", "caseId", caseID, "error", err)
 			return
 		}
-		// No watch-list fallback when nobody holds the role: the list only
-		// holds the announcement's author. Every announcement recipient is a
-		// project contact, so contacts is exactly the resolved set (empty
-		// when there is none, never the watch list's contacts).
-		contacts = recipients
-	} else {
-		recipients = watchListUserEmails(cv.WatchList)
+		cv.WatchList = announcementAudience(cv.WatchList, roleContacts)
 	}
-	recipients = onlyStaffIfInternal(cv, mergeUnique(recipients, defaultWatchers))
+	recipients := caseRecipients(cv, defaultWatchers)
 	// An internal case is hidden from the customer portal (see
 	// caseCustomerRecipients), so nobody on it gets a customer link.
-	createdCustomerRecipients := []string{}
-	if !cv.IsInternal {
-		createdCustomerRecipients = customerRecipientsAmong(contacts, withAssignedEngineer(cv, defaultWatchers), recipients)
-	}
+	createdCustomerRecipients := caseCustomerRecipients(cv, defaultWatchers, recipients)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "create case: case.created not published, case has no watchers to email", "caseId", caseID)
 		return
