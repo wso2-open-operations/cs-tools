@@ -43,6 +43,12 @@
 #                           stays open; the local portal and csm-notification-service are pointed at it, and its card
 #                           goes to the Chat space whose webhook is in ALERT_E2E_DEMO_CHAT_FILE (outside the repository,
 #                           ALERT_E2E_DEMO_CHAT_WEBHOOK=<url>). One model call. Stays up until 'alert-e2e.sh down'
+#   alert-e2e.sh demo-dev   D1 against the dev environment, no containers: the same narration, through dev's alert API
+#                           (ALERT_E2E_EDGE_URL, e.g. https://<user>:<password>@<alert API>/{source}; the APIM key is
+#                           asked for, hidden, unless ALERT_E2E_EDGE_HEADER is set) and dev's database
+#                           (ALERT_E2E_DATABASE_URL, read access). ALERT_E2E_PORTAL_URL prints the dev portal link. Raises
+#                           3 alert incidents and 1 smart incident there (left open) and makes one billed model call;
+#                           needs ALERT_E2E_DEV_CONFIRM=yes
 #   alert-e2e.sh up | run | down   the local steps one at a time
 #
 # Local needs the base stack's postgres (docker compose up -d postgres); with its kafka running too, incident.created
@@ -459,11 +465,38 @@ down() {
   echo "alert e2e removed"
 }
 
+# demo_dev runs D1 against the dev environment: nothing local starts, and nothing is written to dev's database by the
+# harness; the alerts go through dev's alert API like any monitoring source's.
+demo_dev() {
+  : "${ALERT_E2E_DATABASE_URL:?set ALERT_E2E_DATABASE_URL to the dev database; read access is enough}"
+  if [ -z "${ALERT_E2E_EDGE_URL:-}" ]; then
+    echo "set ALERT_E2E_EDGE_URL to dev's alert API with {source}, e.g. https://<user>:<password>@<host>/<path>/{source}" >&2
+    exit 2
+  fi
+  if [ "${ALERT_E2E_DEV_CONFIRM:-}" != yes ]; then
+    echo "demo-dev sends 3 alerts to dev's alert API: they raise 3 real incidents there (service e2e-orders-api-...), which may" >&2
+    echo "page whoever dev pages for the Default service's group, and one smart incident, left open, after one billed model" >&2
+    echo "call. Set ALERT_E2E_DEV_CONFIRM=yes to run it." >&2
+    exit 2
+  fi
+  if [ -z "${ALERT_E2E_EDGE_HEADER:-}" ]; then
+    local key
+    read -r -s -p "APIM subscription key for dev's alert API (input hidden): " key; echo
+    [ -n "$key" ] || { echo "No key given." >&2; exit 2; }
+    export ALERT_E2E_EDGE_HEADER="Ocp-Apim-Subscription-Key: $key"
+  fi
+  export ALERT_E2E_RUN="${ALERT_E2E_RUN:-dev$(date +%s)}"
+  log "D1 against the dev environment"
+  (cd entity-service && ALERT_E2E=1 ALERT_E2E_TARGET=dev ALERT_E2E_MODE=demo \
+    go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 10m)
+}
+
 case "${1:-all}" in
   up) up ;;
   run) run ;;
   down) down ;;
   dev) dev ;;
+  demo-dev) demo_dev ;;
   observe) observe ;;
   ci) ci ;;
   smart)
@@ -482,5 +515,5 @@ case "${1:-all}" in
     up
     run
     ;;
-  *) sed -n '18,51p' "$0"; exit 2 ;;
+  *) sed -n '18,57p' "$0"; exit 2 ;;
 esac

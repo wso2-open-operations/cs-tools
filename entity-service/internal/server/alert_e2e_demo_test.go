@@ -26,15 +26,15 @@ import (
 	"time"
 )
 
-// smartDemo is D1, the narrated demo of the smart incident creator (`alert-e2e.sh demo`): S16's three alerts of one
-// deployment, followed step by step from the monitoring source to the smart incident, which is left open so it can be
-// shown in the portal and in Google Chat. Each step is read from the database as it happens, never assumed.
+// smartDemo is D1, the narrated demo of the smart incident creator: S16's three alerts of one deployment, followed
+// step by step from the monitoring source to the smart incident, which is left open so it can be shown in the portal
+// and in Google Chat. Each step is read from the database as it happens, never assumed. Locally (`alert-e2e.sh demo`)
+// it runs against the local stack; on the dev target (`alert-e2e.sh demo-dev`) it sends through dev's alert API and
+// reads dev's database, and the window's length and timing are dev's own.
 func (h *alertE2E) smartDemo(t *testing.T) {
 	ctx := context.Background()
-	service := envOr("ALERT_E2E_DEMO_SERVICE", "orders-api") + "-" + h.run
-	env := envOr("ALERT_E2E_DEMO_ENVIRONMENT", "production")
-	portal := strings.TrimRight(envOr("ALERT_E2E_PORTAL_URL", "http://localhost:3001"), "/")
-	window := e2eDuration(t, "ALERT_E2E_SMART_WINDOW", 20*time.Second)
+	d := newDemoSettings(h.dev, h.run, os.Getenv)
+	service, env := d.service, d.env
 	n := 0
 	step := func(format string, args ...any) {
 		n++
@@ -59,7 +59,11 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	step("The Alert Edge takes the request and a gateway puts it on a queue")
+	if h.dev {
+		step("Dev's alert API (APIM) takes the request and its gateway puts it on a queue")
+	} else {
+		step("The Alert Edge takes the request and a gateway puts it on a queue")
+	}
 	s := h.send(t, e2eCloudSQS, e2eTierPriority, "prometheus", service, body)
 	say("%s", edgeHop(s))
 	say("delivery id %s", s.deliveryID)
@@ -79,11 +83,11 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 
 	step("The smart incident creator puts the alerts of service %s / %s into one window", service, env)
 	var windowID string
-	var closes time.Time
+	var opened, closes time.Time
 	eventually(t, time.Minute, "window opened", func() (bool, string) {
-		err := h.db.QueryRow(ctx, `SELECT id::text, closes_on FROM smart_incident_window WHERE lower(service) = lower($1) ORDER BY opened_on LIMIT 1`,
-			service).Scan(&windowID, &closes)
-		return err == nil, "no window yet"
+		err := h.db.QueryRow(ctx, `SELECT id::text, opened_on, closes_on FROM smart_incident_window WHERE lower(service) = lower($1)
+			ORDER BY opened_on LIMIT 1`, service).Scan(&windowID, &opened, &closes)
+		return err == nil, "no window yet (the creator windows new alerts every poll)"
 	})
 	var types []string
 	eventually(t, time.Minute, "alert types windowed", func() (bool, string) {
@@ -103,7 +107,7 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 		}
 		return len(types) == len(stored), fmt.Sprintf("%d of %d alerts windowed", len(types), len(stored))
 	})
-	say("window %s, %s long, closes at %s", windowID, window, closes.Local().Format("15:04:05"))
+	say("window %s, %s long, closes at %s", windowID, closes.Sub(opened).Round(time.Second), closes.Local().Format("15:04:05"))
 	say("alert types found in the window: %d", len(types))
 	for _, ty := range types {
 		say("  %s", ty)
@@ -171,7 +175,11 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 		if si.incidentID == "" {
 			t.Fatalf("smart incident %q was recorded but not raised", si.title)
 		}
-		say("smart incident %s  (AI-generated, no call placed: ALERT_SMART_INCIDENT_BY_CALL is off)", h.number(t, si.incidentID))
+		if h.dev {
+			say("smart incident %s  (AI-generated; it places calls only if dev's ALERT_SMART_INCIDENT_BY_CALL is on)", h.number(t, si.incidentID))
+		} else {
+			say("smart incident %s  (AI-generated, no call placed: ALERT_SMART_INCIDENT_BY_CALL is off)", h.number(t, si.incidentID))
+		}
 		for _, m := range h.smartMembers(t, si.id) {
 			if want := own[m.alertNumber]; m.incidentID != want {
 				t.Errorf("member %s links incident %s, want its own incident %s", m.alertNumber, h.number(t, m.incidentID), h.number(t, want))
@@ -180,10 +188,17 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 		}
 	}
 
-	step("incident.created goes out on the event hub; csm-notification-service posts the card to Google Chat (see the [chat] lines)")
+	if h.dev {
+		step("incident.created goes out on the event hub; csm-notification-service posts the card to the assignment group's Google Chat room")
+	} else {
+		step("incident.created goes out on the event hub; csm-notification-service posts the card to Google Chat (see the [chat] lines)")
+	}
 	step("Open it in the CSM portal")
 	for _, si := range smart {
-		say("smart incident %s: %s/operations/incidents/%s", h.number(t, si.incidentID), portal, si.incidentID)
+		say("smart incident %s: %s", h.number(t, si.incidentID), d.incidentLink(si.incidentID))
+	}
+	if h.dev && d.portal == "" {
+		say("(set ALERT_E2E_PORTAL_URL to the dev portal's address to print the whole link)")
 	}
 	if f := os.Getenv("ALERT_E2E_DEMO_RESULT_FILE"); f != "" {
 		var lines []string
@@ -196,9 +211,36 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 	}
 }
 
-func envOr(key, def string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
+// demoSettings are D1's service, environment and portal. On dev the service starts with "e2e-", as every alert the
+// harness sends there does, and the portal link has no host unless ALERT_E2E_PORTAL_URL gives one: the repository is
+// public, so no dev address is written into it.
+type demoSettings struct{ service, env, portal string }
+
+func newDemoSettings(dev bool, run string, getenv func(string) string) demoSettings {
+	get := func(key, def string) string {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			return v
+		}
+		return def
 	}
-	return def
+	service, portal := "orders-api", "http://localhost:3001"
+	if dev {
+		service, portal = "e2e-orders-api", ""
+	}
+	return demoSettings{
+		service: get("ALERT_E2E_DEMO_SERVICE", service) + "-" + run,
+		env:     get("ALERT_E2E_DEMO_ENVIRONMENT", "production"),
+		portal:  strings.TrimRight(get("ALERT_E2E_PORTAL_URL", portal), "/"),
+	}
+}
+
+// incidentLink is the incident's page in the CSM portal.
+func (d demoSettings) incidentLink(id string) string {
+	return d.portal + "/operations/incidents/" + id
+}
+
+// harnessNeedsQueues says whether the harness must be given queues to send to. Only D1 on the dev target sends nothing
+// straight to a queue, so with dev's alert API (ALERT_E2E_EDGE_URL) it needs none.
+func harnessNeedsQueues(dev bool, mode, edgeURL string) bool {
+	return !(dev && mode == "demo" && edgeURL != "")
 }

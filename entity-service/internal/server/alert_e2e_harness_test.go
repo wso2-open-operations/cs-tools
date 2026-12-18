@@ -102,10 +102,9 @@ func TestServeAlertE2EHarness(t *testing.T) {
 			h.scenario(t, sc)
 		}
 	case "demo":
-		if h.dev {
-			t.Fatal("ALERT_E2E_MODE=demo runs locally only: it raises a smart incident and leaves it open")
-		}
-		h.scenario(t, e2eScenario{"D1", "demo: the smart incident creator, step by step, from the monitoring source to the smart incident", false, h.smartDemo, ""})
+		// Also on dev (alert-e2e.sh demo-dev): it raises 3 alert incidents and one smart incident there, leaves the
+		// smart incident open and makes one billed model call; it writes nothing to the database itself.
+		h.scenario(t, e2eScenario{"D1", "demo: the smart incident creator, step by step, from the monitoring source to the smart incident", true, h.smartDemo, ""})
 	case "hybrid":
 		if h.dev {
 			t.Fatal("ALERT_E2E_MODE=hybrid has no dev scenario yet (S12 runs locally and in CI only): run dev in v2")
@@ -292,7 +291,7 @@ func newAlertE2E(t *testing.T) *alertE2E {
 		}
 		h.clouds = append(h.clouds, e2eCloudServiceBus)
 	}
-	if len(h.clouds) == 0 {
+	if len(h.clouds) == 0 && harnessNeedsQueues(h.dev, os.Getenv("ALERT_E2E_MODE"), os.Getenv("ALERT_E2E_EDGE_URL")) {
 		t.Fatal("no queues to send to: set ALERT_E2E_SQS_PRIORITY_URL and _STANDARD_URL, or ALERT_E2E_SERVICEBUS and its queues")
 	}
 	if !h.dev && len(h.clouds) != 2 {
@@ -324,7 +323,8 @@ func newAlertE2E(t *testing.T) *alertE2E {
 		where = "dev environment"
 	}
 	h.edgeSettings(t)
-	fmt.Printf("SRE alerts v2 end to end: %s, run %s, clouds %s, %d sources\n", where, h.run, strings.Join(h.clouds, " + "), len(h.sources))
+	fmt.Printf("SRE alerts v2 end to end: %s, run %s, clouds %s, %d sources\n", where, h.run,
+		cmpOr(strings.Join(h.clouds, " + "), "chosen by the edge"), len(h.sources))
 	fmt.Printf("  %s\n", h.edgeDescription())
 	return h
 }
