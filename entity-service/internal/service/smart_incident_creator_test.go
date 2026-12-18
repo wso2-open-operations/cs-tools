@@ -260,6 +260,30 @@ func TestAssignOpensOneWindowPerServiceAndEnvironmentAndWindow(t *testing.T) {
 	}
 }
 
+func TestAssignLeavesOutASourcesDefaultService(t *testing.T) {
+	// A source fills a missing service label with its default ("Managed Services", "managed_services"), which every
+	// unlabelled alert shares, whoever sent it: windowing on it would group unrelated deployments.
+	repo := newFakeSmartRepo()
+	repo.unassigned = []domain.SmartAlert{
+		smartAlert("d1", "Managed Services", "Production", "db", "critical", 0),
+		smartAlert("d2", "Managed Services", "Production", "disk", "major", 10*time.Second),
+		smartAlert("d3", "managed_services", "production", "queue", "critical", 20*time.Second),
+		smartAlert("d4", " MANAGED SERVICES", "Unknown", "cpu", "major", 30*time.Second),
+		smartAlert("a1", "checkout-api", "prod", "db", "critical", 40*time.Second),
+	}
+	if err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.created) != 1 || repo.created[0].GroupKey != "checkout-api|prod" {
+		t.Fatalf("windows %+v, want only checkout-api|prod", repo.created)
+	}
+	for _, id := range []string{"d1", "d2", "d3", "d4"} {
+		if _, ok := repo.assigned[id]; ok {
+			t.Errorf("%s has a source's default service and was assigned, want left out", id)
+		}
+	}
+}
+
 func TestAssignJoinsAnOpenWindowAndSkipsWhenAnotherReplicaHoldsTheLock(t *testing.T) {
 	repo := newFakeSmartRepo()
 	repo.open = []domain.SmartWindow{{ID: "open-1", GroupKey: "checkout-api|prod", OpenedOn: sw0, ClosesOn: sw0.Add(2 * time.Minute), Fingerprints: map[string]bool{}}}

@@ -49,3 +49,16 @@ func Fingerprint(a Alert) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{a.Source, a.Service, a.MetricName, a.Environment, a.UniqueIdentifier}, "|")))
 	return hex.EncodeToString(sum[:])
 }
+
+// defaultServices are the services the transforms fill in when a source sends none (each transform's own default,
+// "Managed Services" or "managed_services"), normalised as IsDefaultService compares them. Every unlabelled alert
+// shares one, whoever sent it. TestSamples_AMissingServiceIsADefaultService fails when a transform's default is
+// missing here.
+var defaultServices = map[string]bool{"managed services": true}
+
+// IsDefaultService says whether service is a transform's default for an alert that named none, ignoring case,
+// surrounding spaces and whether words are joined by spaces, underscores or hyphens.
+func IsDefaultService(service string) bool {
+	words := strings.FieldsFunc(strings.ToLower(service), func(r rune) bool { return r == ' ' || r == '_' || r == '-' || r == '\t' })
+	return defaultServices[strings.Join(words, " ")]
+}

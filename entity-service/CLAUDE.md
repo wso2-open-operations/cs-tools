@@ -859,7 +859,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
 - **Not audited.** 0315 excludes `alert` from the audit log.
 - **Smart incidents** (`service/smart_incident_creator.go`, migrations 0387, 0388 and 100038, off unless
   `ALERT_SMART_INCIDENT_MODE`): beside the processor, never changing it. Alerts of one deployment are windowed
-  (`ALERT_SMART_GROUP_WINDOW`); a closed window with two or more firing alert types (fingerprints) is grouped by root
+  (`ALERT_SMART_GROUP_WINDOW`; never one with no service or a source's default service, `model.IsDefaultService`,
+  which every unlabelled alert shares); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
   (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. Resolving it resolves the open incidents
   its alerts raised (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
