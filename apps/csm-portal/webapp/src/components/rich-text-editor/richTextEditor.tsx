@@ -681,19 +681,21 @@ export function stripLexicalTableStylingFromHtml(html: string): string {
 }
 
 /** The `mso-list` declaration of a Word list paragraph: `l0 level2 lfo1` (list id, level, instance). */
-function parseMsoList(el: Element): { id: string; level: number } | null {
+function parseMsoList(el: Element): { id: string; level: number; instance: string } | null {
   const style = el.getAttribute("style") ?? "";
   const match = /mso-list\s*:\s*([^;]*)/i.exec(style);
   const isListClass = /\bMsoListParagraph/i.test(el.getAttribute("class") ?? "");
   // The List Paragraph style alone is not a list item (Word applies it to plain text too): it
   // counts only when a list glyph is actually there.
-  if (!match) return isListClass && hasWordListGlyph(el) ? { id: "", level: 1 } : null;
+  if (!match) return isListClass && hasWordListGlyph(el) ? { id: "", level: 1, instance: "" } : null;
   const value = match[1].trim();
   if (/^(ignore|none)\b/i.test(value)) return null;
   const id = /^(l\d+)/i.exec(value)?.[1];
   if (!id && !isListClass) return null;
   const level = Number(/\blevel(\d+)/i.exec(value)?.[1] ?? 1);
-  return { id: id ?? "", level: level >= 1 ? level : 1 };
+  // `lfoN` is the list instance: Word writes a new one where the numbering restarts.
+  const instance = /\b(lfo\d+)/i.exec(value)?.[1]?.toLowerCase() ?? "";
+  return { id: id ?? "", level: level >= 1 ? level : 1, instance };
 }
 
 /**
@@ -819,7 +821,7 @@ export function convertWordListsToHtmlLists(dom: Document): boolean {
       else break;
     }
 
-    type Level = { level: number; list: HTMLElement; ordered: boolean; id: string };
+    type Level = { level: number; list: HTMLElement; ordered: boolean; id: string; instance: string };
     const stack: Level[] = [];
     const roots: HTMLElement[] = [];
     for (const p of run) {
@@ -839,19 +841,23 @@ export function convertWordListsToHtmlLists(dom: Document): boolean {
       };
 
       let top = stack[stack.length - 1];
-      if (top && top.level === info.level && (top.ordered !== ordered || top.id !== info.id)) {
+      if (
+        top &&
+        top.level === info.level &&
+        (top.ordered !== ordered || top.id !== info.id || top.instance !== info.instance)
+      ) {
         stack.pop();
         top = stack[stack.length - 1];
         const list = newList();
         if (top) top.list.lastElementChild?.appendChild(list);
         else roots.push(list);
-        stack.push({ level: info.level, list, ordered, id: info.id });
+        stack.push({ level: info.level, list, ordered, id: info.id, instance: info.instance });
       } else if (!top || top.level < info.level) {
         const list = newList();
         const parentItem = top?.list.lastElementChild;
         if (parentItem) parentItem.appendChild(list);
         else roots.push(list);
-        stack.push({ level: info.level, list, ordered, id: info.id });
+        stack.push({ level: info.level, list, ordered, id: info.id, instance: info.instance });
       }
       const li = dom.createElement("li");
       for (const o of Array.from(p.getElementsByTagName("*"))) if (o.tagName.toLowerCase() === "o:p") o.remove();

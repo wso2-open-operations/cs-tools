@@ -391,6 +391,19 @@ describe("convertWordListsToHtmlLists", () => {
   const bullet = (level: number, glyph: string, text: string, kind = "MsoListParagraph"): string =>
     `<p class=${kind} style="margin-left:.5in;text-indent:-.25in;mso-list:l0 level${level} lfo1"><![if !supportLists]><span style="font-family:Symbol;mso-list:Ignore">${glyph}<span style="font:7.0pt 'Times New Roman'">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; </span></span><![endif]>${text}<o:p></o:p></p>`;
 
+  it("starts a new list where Word restarts the numbering (a new lfo instance of the same list id)", () => {
+    const item = (lfo: number, n: string, text: string): string =>
+      `<p class=MsoListParagraph style="mso-list:l0 level1 lfo${lfo}"><span style="mso-list:Ignore">${n}<span>&nbsp; </span></span>${text}</p>`;
+    const out = run(item(1, "1.", "A") + item(1, "2.", "B") + item(2, "1.", "C") + item(2, "2.", "D"));
+    expect(out).toBe("<ol><li>A</li><li>B</li></ol><ol><li>C</li><li>D</li></ol>");
+  });
+
+  it("keeps one list when the instance stays the same", () => {
+    const item = (n: string, text: string): string =>
+      `<p class=MsoListParagraph style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">${n}<span>&nbsp; </span></span>${text}</p>`;
+    expect(run(item("1.", "A") + item("2.", "B"))).toBe("<ol><li>A</li><li>B</li></ol>");
+  });
+
   it("turns a two-level bulleted list into nested <ul>s and removes the glyphs", () => {
     const out = run(
       "<p class=MsoNormal>Before<o:p></o:p></p>" +

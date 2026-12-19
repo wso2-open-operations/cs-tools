@@ -577,6 +577,46 @@ describe("rendered HTML paste: Keep Formatting / Remove Formatting", () => {
   });
 });
 
+describe.each(CONFIGS)("[%s] Keep Formatting of a restarted numbered list", (cfg) => {
+  const word = (lfo: number, n: string, text: string): string =>
+    `<p class=MsoListParagraph style="mso-list:l0 level1 lfo${lfo}"><span style="mso-list:Ignore">${n}<span>&nbsp; </span></span>${text}<o:p></o:p></p>`;
+
+  it("Word: a new lfo instance restarting at 1 stays its own list, numbered from 1", async () => {
+    const m = mount(cfg);
+    await pasteAnd(
+      m,
+      { "text/html": word(1, "1.", "A") + word(1, "2.", "B") + word(2, "1.", "C"), "text/plain": "1. A\n2. B\n1. C" },
+      "keep",
+    );
+    const lists = Array.from(getEditable().querySelectorAll(":scope > ol"));
+    expect(lists).toHaveLength(2);
+    expect(lists.map((ol) => Array.from(ol.querySelectorAll("li")).map((li) => [li.textContent, li.value]))).toEqual([
+      [["A", 1], ["B", 2]],
+      [["C", 1]],
+    ]);
+  });
+
+  it("Word: a new lfo instance that continues the count still joins the list", async () => {
+    const m = mount(cfg);
+    await pasteAnd(
+      m,
+      { "text/html": word(1, "1.", "A") + word(1, "2.", "B") + word(2, "3.", "C"), "text/plain": "1. A\n2. B\n3. C" },
+      "keep",
+    );
+    const lists = Array.from(getEditable().querySelectorAll(":scope > ol"));
+    expect(lists).toHaveLength(1);
+    expect(Array.from(lists[0].querySelectorAll("li")).map((li) => li.value)).toEqual([1, 2, 3]);
+  });
+
+  it("HTML from a page: a second <ol> starting again keeps its own numbers", async () => {
+    const m = mount(cfg);
+    await pasteAnd(m, { "text/html": "<ol><li>A</li><li>B</li></ol><ol><li>C</li></ol>", "text/plain": "A\nB\nC" }, "keep");
+    const lists = Array.from(getEditable().querySelectorAll(":scope > ol"));
+    expect(lists).toHaveLength(2);
+    expect(lists[1].querySelector("li")?.value).toBe(1);
+  });
+});
+
 const imgs = () => Array.from(getEditable().querySelectorAll("img"));
 
 describe("image paste", () => {

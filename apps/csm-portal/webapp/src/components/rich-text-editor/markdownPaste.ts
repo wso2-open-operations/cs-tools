@@ -264,7 +264,7 @@ function olStart(ol: Element): number {
  * number. An empty paragraph between them keeps both lists and their numbers; an `<ol>` that
  * continues the count (`start` = previous start + its items) is left to merge. Mutates `dom`.
  */
-function separateRenumberedOrderedLists(dom: Document): void {
+export function separateRenumberedOrderedLists(dom: Document): void {
   for (const ol of Array.from(dom.body.children)) {
     if (ol.tagName !== "OL") continue;
     const previous = ol.previousElementSibling;

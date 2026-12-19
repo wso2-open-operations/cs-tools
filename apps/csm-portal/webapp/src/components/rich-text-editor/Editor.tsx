@@ -74,6 +74,7 @@ import {
   isAppImageSrc,
   markdownToPasteDom,
   mergeAdjacentParagraphs,
+  separateRenumberedOrderedLists,
 } from "@components/rich-text-editor/markdownPaste";
 import { $insertPastedNodes } from "@components/rich-text-editor/insertPastedNodes";
 import { $caretOnRootIntoBlock } from "@components/rich-text-editor/splitLineBreakLines";
@@ -850,6 +851,9 @@ const PasteNormalizationPlugin = ({
       convertWordListsToHtmlLists(dom);
       unwrapNestedPreCodeElements(dom);
       collapseEmptyParagraphElements(dom);
+      // A restarted numbered list (Word's new `lfoN`, or two <ol>s from a page) keeps its own
+      // numbers: the editor would otherwise join adjacent lists. After the empty-paragraph clean-up.
+      separateRenumberedOrderedLists(dom);
       // A picture that is also on the clipboard as a file is stored from that file; only its
       // HTML copy is dropped. A `data:` copy is matched by type and size; other base64 images go
       // to the uploader below.
