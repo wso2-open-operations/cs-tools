@@ -45,7 +45,7 @@ import {
   dayMarkerTitle,
 } from "../utils/engagementAllocations";
 import { ordinaryDayCode, REGULAR_HOURS_CODE } from "../utils/standingDay";
-import { dayHolidayNote, holidaysByDay, holidaysByPersonAndDay, PUBLIC_HOLIDAY_KIND, withHolidayNote } from "../utils/publicHolidays";
+import { dayHolidayBadge, dayHolidayNote, HOLIDAY_TAG_KINDS, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
 import { useSpecialDay } from "../utils/specialDayContext";
 import { OFF_TIMESHEET_NOTE, tagHoverText, tagSideText } from "../utils/tagHover";
@@ -759,10 +759,10 @@ export default function MonthRoster({
           // turn that day shows on its own. Moves to another team are not
           // allocations here and keep their own rule above.
           if (kind?.bucket === "ALLOCATION" && !kind.movesToTeamKey && weekendDay) continue;
-          // Leave, and the Public holiday tag, take the person off the rota:
+          // Leave, and the Public holiday and Year-end vacation tags, take the person off the rota:
           // the tag is the cell and a turn under it is uncovered. Any other
           // allocation is drawn beside the turn, which the person still works.
-          const offRota = kind?.bucket === "LEAVE" || ab.kindCode === PUBLIC_HOLIDAY_KIND;
+          const offRota = kind?.bucket === "LEAVE" || HOLIDAY_TAG_KINDS.has(ab.kindCode);
           const target =
             kind?.bucket === "ALLOCATION" && !offRota && holdsTurn(row, iso) ? row.allocs : row.days;
           if (offRota && iso >= ab.startsOn && !row.clash.has(iso)) {
@@ -1771,8 +1771,8 @@ export default function MonthRoster({
                           role: "button",
                           tabIndex: 0,
                           "aria-label": note
-                            ? `Public holiday on ${dayName}: ${note.replace(/^Public holiday: /, "")}`
-                            : `Mark a public holiday on ${dayName}`,
+                            ? `Holiday on ${dayName}: ${note}`
+                            : `Mark a holiday on ${dayName}`,
                           onClick: (e: ReactMouseEvent<HTMLElement>) => open(e.currentTarget),
                           onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
                             if (e.key !== "Enter" && e.key !== " ") return;
@@ -1792,7 +1792,7 @@ export default function MonthRoster({
                     <span className="w">{d.toLocaleDateString(undefined, { weekday: "short" })}</span>
                     {holidays ? (
                       <span className="phb" aria-hidden={marksHolidays ? true : undefined}>
-                        PH
+                        {dayHolidayBadge(holidays)}
                       </span>
                     ) : null}
                   </th>

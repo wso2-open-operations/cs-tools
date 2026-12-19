@@ -206,6 +206,14 @@ and Rota Managers may not, because a holiday is shared by every family. The Team
 stored holiday's day on its header, and offers the same add and remove on a day's header in edit
 mode, as well as in Rota Settings.
 
+**CUS-460** A stored day shall be either a **public holiday** or the company's **year-end
+vacation** (the break of up to two weeks at the end of December). A year-end vacation day is placed,
+removed and taken off the timesheet and the rota exactly as a public holiday is, but with the
+**Year-end vacation** (YE-VAC) tag instead of PH, and its days get no reminder notice. Changing a
+day's kind takes away the other kind's tags nobody touched and places the new one. The day header's
+dialog marks a year-end vacation over a range of days in one go, suggests the names already stored
+for the country, and names who added a day by their name, never their email.
+
 ## 5. Health checks (moved)
 
 The liveness and database health checks are an operator requirement and are described once, in

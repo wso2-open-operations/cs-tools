@@ -3832,3 +3832,9 @@
 .csm-ts .sme-dlgreason { font-size: 12px; color: var(--muted); margin: 0; }
 .csm-ts .sme-panelempty { font-size: 12.5px; color: var(--muted); padding: 10px 0; }
 @media (max-width: 760px) { .csm-ts .sme-phead .ra-mem-title { flex-basis: 100%; } }
+.csm-ts .dhd-kind { display: flex; gap: 8px; }
+.csm-ts .dhd-kind label { flex: 1; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 12.5px; cursor: pointer; }
+.csm-ts .dhd-kind label.on { border-color: var(--accent); background: var(--accent-soft-2); }
+.csm-ts .dhd-kind input { margin: 0; }
+.csm-ts .dhd-add input[readonly] { background: var(--surface-2); color: var(--muted); }
+.csm-ts .phe-kind { color: var(--muted); font-size: 11.5px; }

@@ -17,9 +17,19 @@
  */
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from "react";
-import { useAddPublicHolidays, useRemovePublicHoliday } from "../api/usePublicHolidayEditor";
-import type { StoredPublicHoliday } from "../types";
+import { useAddPublicHolidays, usePublicHolidayList, useRemovePublicHoliday } from "../api/usePublicHolidayEditor";
+import type { HolidayKind, StoredPublicHoliday } from "../types";
 import { MAX_HOLIDAY_TITLE } from "../utils/holidayLines";
+import {
+  dayHolidayBadge,
+  holidayKindLabel,
+  holidayKindOf,
+  holidaySourceLabel,
+  MAX_VACATION_DAYS,
+  shiftIsoDate,
+  storedTitlesFor,
+  vacationDays,
+} from "../utils/publicHolidays";
 
 interface DayHolidayDialogProps {
   /** The day clicked, YYYY-MM-DD. */
@@ -35,6 +45,13 @@ interface DayHolidayDialogProps {
 
 /** Most of the roster is in Sri Lanka, so it is offered first when free. */
 const DEFAULT_COUNTRY = "Sri Lanka";
+
+/** The name a year-end vacation day gets unless the reader types another. */
+const VACATION_TITLE = "Year-end vacation";
+
+/** How far either side of the day the names already used are read from, so
+ *  they can be offered as you type (the list route takes at most 366 days). */
+const SUGGESTION_REACH_DAYS = 180;
 
 function dayLabel(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
@@ -53,18 +70,21 @@ function isWeekend(iso: string): boolean {
 }
 
 /**
- * Marks or clears a public holiday from the roster's day header, in edit mode,
- * for a portal or rota admin (`canEdit` of `GET /team-schedule/public-holidays`).
- * The same writes as Rota Settings > Public holidays, one day at a time: a
- * holiday is per country, and the server then places the Public holiday tag on
- * that country's CRE members (a coming weekday only), or takes away the tags
- * nobody touched when it is cleared. Whoever works that day is made available
- * by removing the tag from their cell, as before.
+ * Marks or clears a holiday from the roster's day header, in edit mode, for a
+ * portal or rota admin (`canEdit` of `GET /team-schedule/public-holidays`). The
+ * same writes as Rota Settings > Public holidays: a day is per country, and the
+ * server then tags that country's CRE members on each coming weekday (PH for a
+ * public holiday, YE-VAC for the year-end vacation), or takes away the tags
+ * nobody touched when it is cleared. A year-end vacation is marked over a range
+ * of days in one go. Whoever works is made available by removing the tag from
+ * their cell, as before.
  */
 export default function DayHolidayDialog({ date, holidays, countries, anchor, onClose }: DayHolidayDialogProps): JSX.Element {
   const add = useAddPublicHolidays();
   const remove = useRemovePublicHoliday();
+  const known = usePublicHolidayList(shiftIsoDate(date, -SUGGESTION_REACH_DAYS), shiftIsoDate(date, SUGGESTION_REACH_DAYS));
   const titleId = useId();
+  const suggestId = useId();
   const box = useRef<HTMLDivElement>(null);
   const [origin, setOrigin] = useState<string>();
 
@@ -75,11 +95,25 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
     countries[0] ??
     DEFAULT_COUNTRY;
   const [country, setCountry] = useState(firstFree);
+  const [kind, setKind] = useState<HolidayKind>("PUBLIC_HOLIDAY");
   const [title, setTitle] = useState("");
+  const [lastDay, setLastDay] = useState(date);
   const [error, setError] = useState<string>();
   const busy = add.isPending || remove.isPending;
   const name = title.trim();
-  const canMark = name.length > 0 && name.length <= MAX_HOLIDAY_TITLE && country !== "" && !busy;
+  const vacation = kind === "YEAR_END_VACATION";
+  const range = vacation ? vacationDays(date, lastDay) : { days: [date] };
+  const days = "days" in range ? range.days : [];
+  const canMark = name.length > 0 && name.length <= MAX_HOLIDAY_TITLE && country !== "" && days.length > 0 && !busy;
+
+  const stored = known.data?.holidays ?? [];
+  const suggestions = storedTitlesFor(stored, country);
+  // The days of the range already stored for the country: they take the new
+  // name and kind.
+  const inRange = new Set(days);
+  const restated = new Set(stored.filter((h) => h.country === country && inRange.has(h.date)).map((h) => h.date));
+  if (taken.has(country)) restated.add(date);
+  const restatedDays = restated.size;
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -106,11 +140,20 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const pickKind = (next: HolidayKind): void => {
+    setKind(next);
+    // The vacation's usual name is filled in, and taken out again when the
+    // reader goes back to a public holiday without changing it.
+    if (next === "YEAR_END_VACATION" && name === "") setTitle(VACATION_TITLE);
+    if (next === "PUBLIC_HOLIDAY" && name === VACATION_TITLE) setTitle("");
+    if (next === "PUBLIC_HOLIDAY") setLastDay(date);
+  };
+
   const mark = (): void => {
     if (!canMark) return;
     setError(undefined);
     add.mutate(
-      { country, holidays: [{ date, title: name }] },
+      { country, kind, holidays: days.map((d) => ({ date: d, title: name })) },
       {
         onSuccess: () => onClose(),
         onError: (e) => setError(e.message || "The holiday was not saved. Try again."),
@@ -129,7 +172,12 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
     );
   };
 
-  const restated = taken.has(country);
+  const tag = vacation ? "Year-end vacation" : "Public holiday";
+  const note = vacation
+    ? `CRE members in ${country || "that country"} get a Year-end vacation (YE-VAC) tag on each coming weekday of these ${days.length || ""} days, which takes them off the rota. Weekends are marked with no tag. Remove the tag from anyone who works.`
+    : isWeekend(date)
+      ? "A weekend holiday puts no tag on anyone; it only marks the day."
+      : `CRE members in ${country || "that country"} get a Public holiday (PH) tag on this day (if it is still to come), which takes them off the rota. Remove the tag from anyone who works it.`;
 
   return (
     <div
@@ -149,7 +197,7 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
       >
         <div className="pk-head">
           <span className="pk-who" id={titleId}>
-            <b>Public holiday on {dayLabel(date)}</b>
+            <b>Holiday on {dayLabel(date)}</b>
             <small>Every team, for the people of the country chosen</small>
           </span>
           <button type="button" className="pk-x" onClick={onClose} aria-label="Close">
@@ -159,17 +207,16 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
 
         <div className="dhd-body">
           {holidays.length === 0 ? (
-            <p className="dhd-none">Not a public holiday in any country.</p>
+            <p className="dhd-none">Not a holiday in any country.</p>
           ) : (
             <ul className="dhd-list" aria-label="Holidays on this day">
               {holidays.map((h) => (
                 <li key={h.country}>
-                  <span className="chip sm EXC">PH</span>
+                  <span className="chip sm EXC">{dayHolidayBadge([h])}</span>
                   <span className="dhd-t">
                     <b>{h.title}</b>
                     <small>
-                      {h.country} ·{" "}
-                      {h.source === "MANUAL" ? `By hand${h.updatedBy ? ` (${h.updatedBy})` : ""}` : "From the calendar"}
+                      {h.country} · {holidayKindLabel(holidayKindOf(h))} · {holidaySourceLabel(h)}
                     </small>
                   </span>
                   <button
@@ -186,7 +233,24 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
             </ul>
           )}
 
-          <div className="dhd-add" role="group" aria-label="Mark as a public holiday">
+          <div className="dhd-kind" role="radiogroup" aria-label="What the day is">
+            {(["PUBLIC_HOLIDAY", "YEAR_END_VACATION"] as const).map((k) => (
+              <label key={k} className={kind === k ? "on" : undefined}>
+                <input
+                  type="radio"
+                  name={`${titleId}-kind`}
+                  value={k}
+                  checked={kind === k}
+                  onChange={() => pickKind(k)}
+                  disabled={busy}
+                />
+                <span className="chip sm EXC">{k === "YEAR_END_VACATION" ? "YE-VAC" : "PH"}</span>
+                {holidayKindLabel(k)}
+              </label>
+            ))}
+          </div>
+
+          <div className="dhd-add" role="group" aria-label={`Mark as ${tag.toLowerCase()}`}>
             <label className="rrs-field">
               <span>Country</span>
               <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label="Country" disabled={busy}>
@@ -198,7 +262,7 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
               </select>
             </label>
             <label className="rrs-field">
-              <span>Holiday name</span>
+              <span>{vacation ? "Name" : "Holiday name"}</span>
               <input
                 value={title}
                 maxLength={MAX_HOLIDAY_TITLE}
@@ -206,21 +270,56 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
                 onKeyDown={(e) => {
                   if (e.key === "Enter") mark();
                 }}
-                placeholder="e.g. Vesak Full Moon Poya Day"
-                aria-label="Holiday name"
+                placeholder={vacation ? VACATION_TITLE : "e.g. Vesak Full Moon Poya Day"}
+                aria-label={vacation ? "Name" : "Holiday name"}
                 aria-required="true"
+                list={suggestions.length > 0 ? suggestId : undefined}
                 disabled={busy}
               />
+              {suggestions.length > 0 ? (
+                <datalist id={suggestId} data-testid="holiday-name-suggestions">
+                  {suggestions.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+              ) : null}
             </label>
+            {vacation ? (
+              <>
+                <label className="rrs-field">
+                  <span>First day</span>
+                  <input value={dayLabel(date)} readOnly aria-label="First day" tabIndex={-1} />
+                </label>
+                <label className="rrs-field">
+                  <span>Last day</span>
+                  <input
+                    type="date"
+                    value={lastDay}
+                    min={date}
+                    max={shiftIsoDate(date, MAX_VACATION_DAYS - 1)}
+                    onChange={(e) => setLastDay(e.target.value)}
+                    aria-label="Last day"
+                    disabled={busy}
+                  />
+                </label>
+              </>
+            ) : null}
           </div>
 
           <p className="cp-help dhd-note">
-            {isWeekend(date)
-              ? "A weekend holiday puts no tag on anyone; it only marks the day."
-              : `CRE members in ${country || "that country"} get a Public holiday tag on this day (if it is still to come), which takes them off the rota. Remove the tag from anyone who works it.`}
-            {restated ? ` ${country}'s holiday on this day takes the new name.` : ""}
+            {"error" in range ? null : note}
+            {restatedDays === 0
+              ? ""
+              : vacation
+                ? ` ${restatedDays} day${restatedDays === 1 ? "" : "s"} already stored for ${country} take${restatedDays === 1 ? "s" : ""} the new name and kind.`
+                : ` ${country}'s holiday on this day takes the new name and kind.`}
           </p>
 
+          {"error" in range ? (
+            <div className="tf-err" role="alert">
+              {range.error}
+            </div>
+          ) : null}
           {error ? (
             <div className="tf-err" role="alert">
               {error}
@@ -233,7 +332,11 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
             Cancel
           </button>
           <button type="button" className="btn sm primary" disabled={!canMark} onClick={mark}>
-            {add.isPending ? "Saving…" : "Mark as holiday"}
+            {add.isPending
+              ? "Saving…"
+              : vacation
+                ? `Mark ${days.length} day${days.length === 1 ? "" : "s"} as year-end vacation`
+                : "Mark as holiday"}
           </button>
         </div>
       </div>

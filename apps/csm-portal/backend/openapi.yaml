@@ -21637,7 +21637,9 @@ paths:
                         date: { type: string, format: date }
                         title: { type: string }
                         source: { type: string, enum: [CALENDAR, MANUAL] }
+                        kind: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
                         updatedBy: { type: string }
+                        updatedByName: { type: string, description: "The person's name, when known." }
                   countries: { type: array, items: { type: string } }
                   canEdit: { type: boolean }
         "400":
@@ -21682,6 +21684,10 @@ paths:
               required: [country, holidays]
               properties:
                 country: { type: string, maxLength: 100 }
+                kind:
+                  type: string
+                  enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+                  description: What the days are (the PH or YE-VAC tag); PUBLIC_HOLIDAY when absent.
                 holidays:
                   type: array
                   maxItems: 200
@@ -21813,6 +21819,7 @@ paths:
                         title: { type: string }
                         country: { type: string, description: 'e.g. "Sri Lanka", "India".' }
                         countrySource: { type: string, enum: [EMPLOYEE, TEAM] }
+                        kind: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
                   count: { type: integer }
         "400":
           description: Bad request.

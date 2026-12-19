@@ -44,7 +44,7 @@ import {
   allocationTitle,
   allocationsByPersonAndDay,
 } from "../utils/engagementAllocations";
-import { dayHolidayNote, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
+import { dayHolidayBadge, dayHolidayNote, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
 import { accentOf } from "../utils/rotaHues";
 import { useSpecialDay } from "../utils/specialDayContext";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
@@ -659,7 +659,7 @@ export default function WeekTable({
                   title={holidays ? dayHolidayNote(holidays) : undefined}
                 >
                   {shortDayName(d)} <small>{d.getDate()}</small>
-                  {holidays ? <span className="phb">PH</span> : null}
+                  {holidays ? <span className="phb">{dayHolidayBadge(holidays)}</span> : null}
                 </th>
               );
             })}

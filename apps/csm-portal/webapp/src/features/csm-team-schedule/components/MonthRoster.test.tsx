@@ -1872,7 +1872,7 @@ describe("MonthRoster: a public holiday on the day header", () => {
     const { container } = renderRoster({ dayHolidays: [VESAK], editing: true, onDayHoliday });
     const marked = header(container, 22);
     expect(marked).toHaveAttribute("role", "button");
-    expect(marked).toHaveAccessibleName(/Public holiday on .*: Vesak \(Sri Lanka\)/);
+    expect(marked).toHaveAccessibleName(/^Holiday on .*: Public holiday: Vesak \(Sri Lanka\)$/);
     fireEvent.click(marked);
     expect(onDayHoliday).toHaveBeenCalledWith(
       expect.objectContaining({ date: "2026-09-22", anchor: expect.objectContaining({ top: expect.any(Number) }) }),
@@ -1880,7 +1880,7 @@ describe("MonthRoster: a public holiday on the day header", () => {
 
     // A day that is not a holiday yet is where one is marked.
     const plain = header(container, 23);
-    expect(plain).toHaveAccessibleName(/Mark a public holiday on/);
+    expect(plain).toHaveAccessibleName(/^Mark a holiday on /);
     fireEvent.keyDown(plain, { key: "Enter" });
     expect(onDayHoliday).toHaveBeenLastCalledWith(expect.objectContaining({ date: "2026-09-23" }));
   });

@@ -51,10 +51,11 @@ type PublicHolidayRepository interface {
 	StoredHolidays(ctx context.Context, country string, from, to time.Time) ([]domain.StoredPublicHoliday, error)
 	// StoredCountries is every country with a stored row.
 	StoredCountries(ctx context.Context) ([]string, error)
-	// UpsertManualHolidays stores country's days as manual rows, in one
-	// transaction: a day already stored (from the calendar or by hand) takes
-	// the new title and becomes manual. Returns how many days it stored.
-	UpsertManualHolidays(ctx context.Context, country string, days []domain.PublicHolidayDay, actor string, at time.Time) (int, error)
+	// UpsertManualHolidays stores country's days as manual rows of one kind
+	// (PUBLIC_HOLIDAY or YEAR_END_VACATION), in one transaction: a day already
+	// stored (from the calendar or by hand) takes the new title and kind and
+	// becomes manual. Returns how many days it stored.
+	UpsertManualHolidays(ctx context.Context, country, kind string, days []domain.PublicHolidayDay, actor string, at time.Time) (int, error)
 	// DeleteHoliday removes one stored day, manual or not; false when there
 	// was none.
 	DeleteHoliday(ctx context.Context, country, date string) (bool, error)
@@ -211,11 +212,16 @@ func (r *publicHolidayRepository) ReplaceCountryRange(ctx context.Context, count
 // country is not empty, ordered by date and country.
 func (r *publicHolidayRepository) StoredHolidays(ctx context.Context, country string, from, to time.Time) ([]domain.StoredPublicHoliday, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT country, to_char(holiday_date, 'YYYY-MM-DD'), title, source, updated_by
-		  FROM team_schedule_public_holiday
-		 WHERE ($1 = '' OR country = $1)
-		   AND holiday_date BETWEEN $2::date AND $3::date
-		 ORDER BY holiday_date, country`,
+		SELECT h.country, to_char(h.holiday_date, 'YYYY-MM-DD'), h.title, h.source, h.kind, h.updated_by,
+		       (SELECT NULLIF(`+engineerName+`, '')
+		          FROM "user" u
+		         WHERE lower(u.email) = lower(h.updated_by)
+		         ORDER BY u.is_active IS DISTINCT FROM FALSE DESC, u.id
+		         LIMIT 1)
+		  FROM team_schedule_public_holiday h
+		 WHERE ($1 = '' OR h.country = $1)
+		   AND h.holiday_date BETWEEN $2::date AND $3::date
+		 ORDER BY h.holiday_date, h.country`,
 		country, from.Format("2006-01-02"), to.Format("2006-01-02"))
 	if err != nil {
 		return nil, fmt.Errorf("query stored holidays: %w", err)
@@ -224,7 +230,7 @@ func (r *publicHolidayRepository) StoredHolidays(ctx context.Context, country st
 	out := []domain.StoredPublicHoliday{}
 	for rows.Next() {
 		var d domain.StoredPublicHoliday
-		if err := rows.Scan(&d.Country, &d.Date, &d.Title, &d.Source, &d.UpdatedBy); err != nil {
+		if err := rows.Scan(&d.Country, &d.Date, &d.Title, &d.Source, &d.Kind, &d.UpdatedBy, &d.UpdatedByName); err != nil {
 			return nil, fmt.Errorf("scan stored holiday: %w", err)
 		}
 		out = append(out, d)
@@ -250,22 +256,22 @@ func (r *publicHolidayRepository) StoredCountries(ctx context.Context) ([]string
 	return out, rows.Err()
 }
 
-// UpsertManualHolidays stores a country's days as manual rows in one
-// transaction. A day already stored takes the new title and becomes manual, so
-// a later refresh leaves it alone.
-func (r *publicHolidayRepository) UpsertManualHolidays(ctx context.Context, country string, days []domain.PublicHolidayDay, actor string, at time.Time) (int, error) {
+// UpsertManualHolidays stores a country's days as manual rows of one kind in
+// one transaction. A day already stored takes the new title and kind and
+// becomes manual, so a later refresh leaves it alone.
+func (r *publicHolidayRepository) UpsertManualHolidays(ctx context.Context, country, kind string, days []domain.PublicHolidayDay, actor string, at time.Time) (int, error) {
 	dates, titles := mergeHolidayDays(days)
 	if len(dates) == 0 {
 		return 0, nil
 	}
 	tag, err := r.db.Exec(ctx, `
-		INSERT INTO team_schedule_public_holiday (country, holiday_date, title, fetched_on, source, updated_by)
-		SELECT $1, d, t, $4, 'MANUAL', $5
+		INSERT INTO team_schedule_public_holiday (country, holiday_date, title, fetched_on, source, updated_by, kind)
+		SELECT $1, d, t, $4, 'MANUAL', $5, $6
 		  FROM unnest($2::date[], $3::text[]) AS x(d, t)
 		ON CONFLICT (country, holiday_date) DO UPDATE
 		   SET title = EXCLUDED.title, fetched_on = EXCLUDED.fetched_on,
-		       source = 'MANUAL', updated_by = EXCLUDED.updated_by`,
-		country, dates, titles, at, actor)
+		       source = 'MANUAL', updated_by = EXCLUDED.updated_by, kind = EXCLUDED.kind`,
+		country, dates, titles, at, actor, kind)
 	if err != nil {
 		return 0, fmt.Errorf("upsert manual holidays: %w", err)
 	}
@@ -290,7 +296,7 @@ func (r *publicHolidayRepository) HolidaysBetween(ctx context.Context, countries
 		return nil, nil
 	}
 	rows, err := r.db.Query(ctx, `
-		SELECT country, to_char(holiday_date, 'YYYY-MM-DD'), title
+		SELECT country, to_char(holiday_date, 'YYYY-MM-DD'), title, kind
 		  FROM team_schedule_public_holiday
 		 WHERE country = ANY($1::text[])
 		   AND holiday_date BETWEEN $2::date AND $3::date
@@ -303,7 +309,7 @@ func (r *publicHolidayRepository) HolidaysBetween(ctx context.Context, countries
 	var out []domain.PublicHolidayDay
 	for rows.Next() {
 		var d domain.PublicHolidayDay
-		if err := rows.Scan(&d.Country, &d.Date, &d.Title); err != nil {
+		if err := rows.Scan(&d.Country, &d.Date, &d.Title, &d.Kind); err != nil {
 			return nil, fmt.Errorf("scan holiday: %w", err)
 		}
 		out = append(out, d)
