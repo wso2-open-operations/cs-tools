@@ -159,7 +159,7 @@ func TestTheReportShowsTheChartsAndTheTableWithMaskedEmails(t *testing.T) {
 	}
 	// The headline figures: the week's registrations (4 + 9) and the eligible corporate table's total.
 	// There is no activations total: the chart shows each product's own.
-	for _, want := range []string{"Registrations", ">13<", "Eligible corporate", ">2<"} {
+	for _, want := range []string{"Registrations", ">13<", "Corporate Registrations", ">2<"} {
 		if !strings.Contains(m.body, want) {
 			t.Errorf("the headline tiles do not contain %q", want)
 		}
@@ -168,12 +168,18 @@ func TestTheReportShowsTheChartsAndTheTableWithMaskedEmails(t *testing.T) {
 		t.Error("the headline tiles carry an activations total")
 	}
 	for _, want := range []string{
-		"console access events", "Eligible corporate registrations",
-		"co-1", "u-1", "launch", "Trial extended", "2026-12-20", // the first row registered a day before the run
+		"console access events", "Corporate Registrations", "Organisation id",
+		"co-1", "launch", "2026-12-20", // the first row registered a day before the run
 		"***@example.com", "***@acme.example",
 	} {
 		if !strings.Contains(m.body, strings.TrimSpace(want)) {
 			t.Errorf("the mail does not contain %q", want)
+		}
+	}
+	// The owner's id and the tier are used (to look the email up) or kept, but not shown.
+	for _, hidden := range []string{"u-1", "u-2", "Trial extended", "Owner user id", ">Tier<"} {
+		if strings.Contains(m.body, hidden) {
+			t.Errorf("the table shows %q", hidden)
 		}
 	}
 	// Never the address, only its masked form; "unknown" is not a class of email.

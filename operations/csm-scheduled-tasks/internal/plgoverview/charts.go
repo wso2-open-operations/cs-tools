@@ -80,7 +80,7 @@ var (
 	baseColor    = hex(0xc3c2b7)
 
 	// palette is the categorical order, validated for colour-vision differences, used for a chart
-	// whose parts have no colour of their own. A bar chart of one series uses the first colour only.
+	// whose parts have no colour of their own. A line or a ranking is one series and takes one colour of it, a different one in each chart.
 	palette = []color.RGBA{
 		hex(0x2a78d6), hex(0xeb6834), hex(0x1baf7a), hex(0xeda100), hex(0xe87ba4), hex(0x6250d6),
 	}
@@ -267,6 +267,39 @@ func (c *canvas) fill(col color.RGBA, pts [][2]float64) {
 	r.Draw(c.img, b, image.NewUniform(col), image.Point{})
 }
 
+// wash fills the closed path with the colour at the given opacity (0 to 1), for the faint area under a line.
+func (c *canvas) wash(col color.RGBA, opacity float64, pts [][2]float64) {
+	if len(pts) < 3 {
+		return
+	}
+	b := c.img.Bounds()
+	r := vector.NewRasterizer(b.Dx(), b.Dy())
+	r.MoveTo(float32(c.s(pts[0][0])), float32(c.s(pts[0][1])))
+	for _, p := range pts[1:] {
+		r.LineTo(float32(c.s(p[0])), float32(c.s(p[1])))
+	}
+	r.ClosePath()
+	r.Draw(c.img, b, image.NewUniform(color.NRGBA{col.R, col.G, col.B, uint8(math.Round(255 * opacity))}), image.Point{})
+}
+
+// stroke draws the polyline through the points as a line of the given shown width, with round joins and caps.
+func (c *canvas) stroke(col color.RGBA, width float64, pts [][2]float64) {
+	half := width / 2
+	for i := 0; i < len(pts)-1; i++ {
+		x0, y0, x1, y1 := pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1]
+		dx, dy := x1-x0, y1-y0
+		length := math.Hypot(dx, dy)
+		if length == 0 {
+			continue
+		}
+		nx, ny := -dy/length*half, dx/length*half
+		c.fill(col, [][2]float64{{x0 + nx, y0 + ny}, {x1 + nx, y1 + ny}, {x1 - nx, y1 - ny}, {x0 - nx, y0 - ny}})
+	}
+	for _, p := range pts {
+		c.circle(p[0], p[1], half, col)
+	}
+}
+
 // arc is the points of a circle arc from angle a0 to a1 (radians, clockwise from the right).
 func arc(cx, cy, r, a0, a1 float64) [][2]float64 {
 	steps := int(math.Max(2, math.Ceil(math.Abs(a1-a0)/0.06)))
@@ -353,8 +386,8 @@ func foldParts(parts []Slice, max int) []Slice {
 // Donut draws the parts as a thin ring, the total in its middle, and the legend under it: colour,
 // label, count and share. Past six parts the smallest are one "Other" part (a part-to-whole ring is
 // for a handful). The parts are 2px apart, never outlined.
-func Donut(title string, parts []Slice, height int) ([]byte, error) {
-	const w = ThirdWidth
+func Donut(title string, parts []Slice, height, width int) ([]byte, error) {
+	w := width
 	parts = foldParts(parts, maxDonutParts)
 	h := max(height, DonutHeight(len(parts)))
 	c, err := newCanvas(w, h, title, "")
@@ -421,6 +454,11 @@ func Donut(title string, parts []Slice, height int) ([]byte, error) {
 // Bars draws ranked horizontal bars of one series in one colour, each a thin bar with a rounded tip
 // and a square base on a hairline, with its count at the tip. width is the shown width.
 func Bars(title, subtitle string, parts []Slice, height, width int) ([]byte, error) {
+	return BarsIn(title, subtitle, parts, height, width, palette[0])
+}
+
+// BarsIn is Bars drawn in col.
+func BarsIn(title, subtitle string, parts []Slice, height, width int, col color.RGBA) ([]byte, error) {
 	rows := min(len(parts), maxRows)
 	h := max(height, BarsHeight(len(parts), subtitle != ""))
 	c, err := newCanvas(width, h, title, subtitle)
@@ -449,7 +487,7 @@ func Bars(title, subtitle string, parts []Slice, height, width int) ([]byte, err
 		y := top + float64(i)*barRow
 		c.text(c.fit(p.Label, 12.5, labelW), 22, y+barThick/2+4.5, 12.5, inkSecondary, alignLeft, regularWeight)
 		length := math.Max(6, room*float64(p.Count)/float64(largest))
-		c.roundRect(baseX, y, length, barThick, 0, 5, 5, 0, palette[0])
+		c.roundRect(baseX, y, length, barThick, 0, 5, 5, 0, col)
 		c.text(fmt.Sprintf("%d", p.Count), baseX+length+10, y+barThick/2+4.5, 12.5, inkPrimary, alignLeft, mediumWeight)
 	}
 	return c.png()
@@ -479,59 +517,6 @@ func day(label string) string {
 		return t.Format("Mon 2")
 	}
 	return label
-}
-
-// Trend draws one thin column per day over a hairline grid, labelling only the busiest day and the last.
-func Trend(title, subtitle string, days []Slice) ([]byte, error) {
-	const w, h = FullWidth, 300
-	c, err := newCanvas(w, h, title, subtitle)
-	if err != nil {
-		return nil, err
-	}
-	largest := 0
-	for _, d := range days {
-		if d.Count > largest {
-			largest = d.Count
-		}
-	}
-	if len(days) == 0 || largest == 0 {
-		c.empty()
-		return c.png()
-	}
-	const steps = 3
-	top := niceMax(largest, steps)
-	left, right, plotTop, plotBottom := 58.0, 28.0, 84.0, 252.0
-	plotW := float64(w) - left - right
-	for i := 0; i <= steps; i++ {
-		v := top * i / steps
-		y := plotBottom - (plotBottom-plotTop)*float64(i)/steps
-		col := gridColor
-		if i == 0 {
-			col = baseColor
-		}
-		c.hline(left, y, plotW, col)
-		c.text(fmt.Sprintf("%d", v), left-12, y+4, 11.5, inkMuted, alignRight, regularWeight)
-	}
-	slot := plotW / float64(len(days))
-	barW := slot - barGap // big columns, 2px apart
-	peak := 0
-	for i, d := range days {
-		if d.Count > days[peak].Count {
-			peak = i
-		}
-	}
-	for i, d := range days {
-		centre := left + slot*(float64(i)+0.5)
-		height := (plotBottom - plotTop) * float64(d.Count) / float64(top)
-		if d.Count > 0 {
-			c.roundRect(centre-barW/2, plotBottom-height, barW, height, 4, 4, 0, 0, palette[0])
-		}
-		if i == peak || i == len(days)-1 {
-			c.text(fmt.Sprintf("%d", d.Count), centre, plotBottom-height-9, 12.5, inkPrimary, alignCentre, mediumWeight)
-		}
-		c.text(day(d.Label), centre, plotBottom+22, 11.5, inkMuted, alignCentre, regularWeight)
-	}
-	return c.png()
 }
 
 // Stacked draws one thin bar per row split into the four outcomes, 2px apart, with a legend above
@@ -598,6 +583,105 @@ func Stacked(title string, rows []StackRow, height, width int) ([]byte, error) {
 			x += part
 		}
 		c.text(fmt.Sprintf("%d", sum), x+10, y+barThick/2+4.5, 12.5, inkPrimary, alignLeft, mediumWeight)
+	}
+	return c.png()
+}
+
+// plotArea draws the hairline grid and the y-axis ticks for a chart whose largest value is largest, and returns the plot's
+// left, width, top and bottom (shown pixels) and the value at its top.
+func (c *canvas) plotArea(subtitle bool, largest int) (left, plotW, plotTop, plotBottom float64, top int) {
+	const steps = 3
+	top = niceMax(largest, steps)
+	left = 46.0
+	right := 26.0
+	plotTop, plotBottom = float64(contentTop(subtitle))+24, c.h-44
+	plotW = c.w - left - right
+	for i := 0; i <= steps; i++ {
+		y := plotBottom - (plotBottom-plotTop)*float64(i)/steps
+		col := gridColor
+		if i == 0 {
+			col = baseColor
+		}
+		c.hline(left, y, plotW, col)
+		c.text(fmt.Sprintf("%d", top*i/steps), left-10, y+4, 11.5, inkMuted, alignRight, regularWeight)
+	}
+	return left, plotW, plotTop, plotBottom, top
+}
+
+func largestOf(parts []Slice) int {
+	n := 0
+	for _, p := range parts {
+		if p.Count > n {
+			n = p.Count
+		}
+	}
+	return n
+}
+
+// Trend draws the daily counts as a line: a 2px line with round joins over a faint wash, a dot on every day ringed in the
+// surface colour, and the day's count above its dot, over a hairline grid.
+func Trend(title, subtitle string, days []Slice, height, width int) ([]byte, error) {
+	return TrendIn(title, subtitle, days, height, width, palette[0])
+}
+
+// TrendIn is Trend drawn in col.
+func TrendIn(title, subtitle string, days []Slice, height, width int, col color.RGBA) ([]byte, error) {
+	c, err := newCanvas(width, max(height, 300), title, subtitle)
+	if err != nil {
+		return nil, err
+	}
+	largest := largestOf(days)
+	if len(days) == 0 || largest == 0 {
+		c.empty()
+		return c.png()
+	}
+	left, plotW, plotTop, plotBottom, top := c.plotArea(subtitle != "", largest)
+	slot := plotW / float64(len(days))
+	pts := make([][2]float64, len(days))
+	for i, d := range days {
+		pts[i] = [2]float64{left + slot*(float64(i)+0.5), plotBottom - (plotBottom-plotTop)*float64(d.Count)/float64(top)}
+	}
+	area := append([][2]float64{{pts[0][0], plotBottom}}, pts...)
+	area = append(area, [2]float64{pts[len(pts)-1][0], plotBottom})
+	c.wash(col, 0.10, area)
+	c.stroke(col, 2, pts)
+	for i, p := range pts {
+		c.circle(p[0], p[1], 6.5, surfaceColor) // the 2px ring that keeps a dot clear of the line
+		c.circle(p[0], p[1], 4.5, col)
+		c.text(fmt.Sprintf("%d", days[i].Count), p[0], p[1]-14, 12.5, inkPrimary, alignCentre, mediumWeight)
+		c.text(day(days[i].Label), p[0], plotBottom+22, 11.5, inkMuted, alignCentre, regularWeight)
+	}
+	return c.png()
+}
+
+// Columns draws one big column per part, 2px apart, over a hairline grid, with every part's count on its cap and its name
+// under it (cut to fit its slot). It is the chart for a handful of named parts.
+func Columns(title, subtitle string, parts []Slice, height, width int) ([]byte, error) {
+	return ColumnsIn(title, subtitle, parts, height, width, palette[0])
+}
+
+// ColumnsIn is Columns drawn in col.
+func ColumnsIn(title, subtitle string, parts []Slice, height, width int, col color.RGBA) ([]byte, error) {
+	c, err := newCanvas(width, max(height, 300), title, subtitle)
+	if err != nil {
+		return nil, err
+	}
+	largest := largestOf(parts)
+	if len(parts) == 0 || largest == 0 {
+		c.empty()
+		return c.png()
+	}
+	left, plotW, plotTop, plotBottom, top := c.plotArea(subtitle != "", largest)
+	slot := plotW / float64(len(parts))
+	for i, p := range parts {
+		x := left + slot*float64(i)
+		centre := x + slot/2
+		height := (plotBottom - plotTop) * float64(p.Count) / float64(top)
+		if p.Count > 0 {
+			c.roundRect(x+barGap/2, plotBottom-height, slot-barGap, height, 5, 5, 0, 0, col)
+		}
+		c.text(fmt.Sprintf("%d", p.Count), centre, plotBottom-height-9, 12.5, inkPrimary, alignCentre, mediumWeight)
+		c.text(c.fit(p.Label, 11.5, slot-4), centre, plotBottom+22, 11.5, inkMuted, alignCentre, regularWeight)
 	}
 	return c.png()
 }

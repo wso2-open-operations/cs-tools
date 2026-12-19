@@ -1144,17 +1144,15 @@ client in entity-service's `M2M_CLIENT_IDS`, and entity-service with `POST /plg/
   changed by `SUB_CRON_SCHEDULES` (`{"plg_overview_report": "<cron>"}`) without a code change.
 - **Period.** The `PLG_OVERVIEW_REPORT_DAYS` (default 7) days before the run's date, up to now, so a Monday run covers the
   week since the last one with a few hours' overlap and never a gap. Both reads take the same `from`.
-- **Body: HTML with the charts as inline images, no file attached.** Two headline tiles (registrations and eligible
-  corporate registrations; there is no activations total, the chart shows each product's own), then the Overview's cards drawn in Go as PNGs
+- **Body: HTML with the charts as inline images, no file attached.** A one-line description of the report (its period), then two headline tiles (registrations and
+  Corporate Registrations, the corporate and eligible ones; there is no activations total, the chart shows each product's own), then the Overview's cards drawn in Go as PNGs
   (`plgoverview/charts.go`, on the standard library and `golang.org/x/image`'s vector rasteriser, OpenType reader and the Go
   fonts it ships: pure Go, no cgo, no headless browser, and no dependency outside the Go project). Each is a rounded card on the
   chart surface, drawn at twice its shown size so it stays sharp on a dense screen and reads the same when a client darkens the
   page. The look follows the data-visualisation rules, except that the bars are big, by request: 30px bars (and trend columns that fill their
   slot) with only a 2px gap of surface between neighbours, so a ranking reads as one block, each with a rounded tip and a square base,
-  a hairline grid, one colour for one series, a 2px gap (not an outline) between touching marks, ink for text and the data colour only on marks, the validated
-  categorical palette (blue, orange, aqua, yellow, magenta, violet) and the status colours for the outcomes. The trend is columns on
-  a grid that label only the busiest day and the last; the region, email class and qualification donuts are three to a row, drawn
-  the same height, with the total in the ring and a legend (a donut keeps at most six parts, the rest one "Other", because a
+  a hairline grid, one colour for the trend line, one colour within a chart, and some charts with a colour of their own (regions orange, entry products aqua, UTM campaigns violet; the trend and activated products stay blue; no pink), a 2px gap (not an outline) between touching marks, ink for text and the data colour only on marks, the validated
+  categorical palette (blue, orange, aqua, yellow, magenta, violet) and the status colours for the outcomes. The daily trend (a line: 2px, round joins, a faint wash under it, a dot on every day and that day's count on its dot) and the regions (a column per region with its count on top) are side by side, drawn the same height; the email-class and qualification donuts are side by side, drawn the same height, with the total in the ring and a legend (a donut keeps at most six parts, the rest one "Other", because a
   part-to-whole ring is for a handful); entry and activated products are ranked bars side by side (the activation chart's subtitle
   says it is created by tracking console access events); UTM campaigns are ranked bars, not a ring of eleven parts, beside the outcomes per
   campaign as stacked bars (drawn the same height so the two cards line up). A bar chart lists at most 12 bars (the Overview's ten busiest, "Other" and one more).
@@ -1162,8 +1160,9 @@ client in entity-service's `M2M_CLIENT_IDS`, and entity-service with `POST /plg/
   `POST /send-email` takes; `notify.redirected` passes them through a debug or run-now redirect) and the HTML refers to each as
   `cid:plg-overview-<name>@report`, never a `data:` URI or SVG, which Gmail drops. Each image has alt text carrying its figures, for a
   client that blocks images, and a sender that cannot attach files sends the email without them. Cards in a row are separated by
-  spacer cells, so each is exactly as wide as its neighbours, and a row stacks on a narrow screen. Then the table: company id, owner
-  user id, region, email, registered, entry product, UTM campaign and tier. `notify.RenderPlgOverviewReport`, template
+  spacer cells, so each is exactly as wide as its neighbours, and a row stacks on a narrow screen. Then the Corporate Registrations table:
+  organisation id, region, email, registered, entry product and UTM campaign (the owner's user id is used to look the email up but is not
+  shown, and neither is the tier). Signed "Best regards, PLG CS Team". The body text is set in Inter (Google Fonts, as the other reports load their font) with Segoe UI, the system font and Arial as the fallback for a client that does not load web fonts; the charts are images, in the Go font. `notify.RenderPlgOverviewReport`, template
   `plg_overview_report.html` (listed in `logoTemplates()`). It is sent even when the table is empty: the charts are the report. The
   eight images are about 0.5 MB together.
 - **The email is masked here.** entity-service stores no email: a row carries the owner's Cloud user id, and the task

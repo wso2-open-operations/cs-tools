@@ -27,12 +27,12 @@ func TestRenderPlgOverviewReportLaysOutTheChartsAndEscapesEverything(t *testing.
 	}
 	out := RenderPlgOverviewReport(PlgOverviewReport{
 		From: "2026-12-14", To: "2026-12-21",
-		Stats: []PlgOverviewStat{{"Registrations", "24", "over 8 days"}, {"Eligible corporate", "3", "registrations"}},
+		Stats: []PlgOverviewStat{{"Registrations", "24", "over 8 days"}, {"Corporate Registrations", "3", "in the period"}},
 		Trend: img("trend"), Regions: img("region"), Campaigns: img("campaign"), EntryProducts: img("entry"),
 		Activations: img("activation"), EmailClasses: img("email"), Qualification: img("qualification"),
 		QualifiedByCampaign: img("stack"),
-		Rows: []PlgOverviewRow{{CompanyID: "co-<b>1</b>", OwnerUserID: "u-1", Region: "us", Email: "***@example.com",
-			Registered: "2026-12-20", EntryProduct: "API Platform", Campaign: "launch", Tier: "Trial"}},
+		Rows: []PlgOverviewRow{{OrganisationID: "co-<b>1</b>", Region: "us", Email: "***@example.com",
+			Registered: "2026-12-20", EntryProduct: "API Platform", Campaign: "launch"}},
 		TotalRows: 1,
 	})
 	if strings.Contains(out, "<b>x</b>") || strings.Contains(out, "<b>1</b>") {
@@ -43,29 +43,35 @@ func TestRenderPlgOverviewReportLaysOutTheChartsAndEscapesEverything(t *testing.
 			t.Errorf("the chart %q is not in the email", id)
 		}
 	}
-	// The three donuts are a third each; the two tiles, the two product charts and the campaign pair are a
-	// half each; with a spacer between cards, and each row stacks on a narrow screen.
-	if n := strings.Count(out, `class="third"`); n != 3 {
-		t.Errorf("%d third-width cells, want 3 (the donuts)", n)
+	// Every row is two cards, a half each: the tiles, the two line charts, the two donuts, the two product
+	// charts and the campaign pair, with a spacer between them; each row stacks on a narrow screen.
+	if n := strings.Count(out, `class="third"`); n != 0 {
+		t.Errorf("%d third-width cells, want none", n)
 	}
-	if n := strings.Count(out, `class="half"`); n != 6 {
-		t.Errorf("%d half-width cells, want 6 (two tiles, two product charts, two campaign charts)", n)
+	if n := strings.Count(out, `class="half"`); n != 10 {
+		t.Errorf("%d half-width cells, want 10 (five rows of two)", n)
 	}
 	if n := strings.Count(out, `class="gap"`); n != 5 {
 		t.Errorf("%d spacers, want 5", n)
 	}
-	for _, want := range []string{"Registrations", ">24<", "Eligible corporate", ">3<"} {
+	for _, want := range []string{"Registrations", ">24<", "Corporate Registrations", ">3<"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the headline tiles do not contain %q", want)
 		}
 	}
 	for _, want := range []string{
-		"2026-12-14 to 2026-12-21", "Eligible corporate registrations",
-		"Company id", "Owner user id", "Email", "Registered", "Entry product", "UTM campaign", "Tier", "***@example.com",
-		"1 registration.",
+		"2026-12-14 to 2026-12-21", "Corporate Registrations", "This weekly report summarises Choreo Cloud Registrations from 2026-12-14 to 2026-12-21.",
+		"Organisation id", "Region", "Email", "Registered", "Entry product", "UTM campaign", "***@example.com",
+		"1 registration.", "Best regards,", "PLG CS Team",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the report does not contain %q", want)
+		}
+	}
+	// The report no longer carries the owner's id, the tier, the chart-counting note or the old names.
+	for _, gone := range []string{"Owner user id", ">Tier<", "Charts count each organisation once", "Company id", "Eligible corporate", "Best Regards"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("the report still contains %q", gone)
 		}
 	}
 	if strings.Contains(out, "<!-- [BODY] -->") || strings.Contains(out, "<!-- [YEAR] -->") {

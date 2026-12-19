@@ -44,7 +44,7 @@ type PlgOverviewStat struct {
 // PlgOverviewRow is one registration of the report's table, every field already in the words
 // the email shows. Email is masked by the caller; this package never sees an address.
 type PlgOverviewRow struct {
-	CompanyID, OwnerUserID, Region, Email, Registered, EntryProduct, Campaign, Tier string
+	OrganisationID, Region, Email, Registered, EntryProduct, Campaign string
 }
 
 // PlgOverviewReport is what the weekly PLG overview email shows: the Overview's charts for the
@@ -54,9 +54,9 @@ type PlgOverviewReport struct {
 	From, To string
 	// Stats are the headline figures shown first, as tiles.
 	Stats []PlgOverviewStat
-	// The charts. Each is shown only when it has a ContentID: the trend across the width, the region, email
-	// and qualification donuts three to a row, the two product charts two to a row, then the campaigns and
-	// their outcomes two to a row.
+	// The charts, two to a row, in this order: the trend and the regions (bar charts), the email and
+	// qualification donuts, the two product charts, then the campaigns and their outcomes. Each is shown
+	// only when it has a ContentID.
 	Trend, Regions, EmailClasses, Qualification, EntryProducts, Activations, Campaigns, QualifiedByCampaign PlgOverviewImage
 	// Rows are the table's rows, at most what the caller asked for; TotalRows is what the period holds.
 	Rows      []PlgOverviewRow
@@ -72,16 +72,16 @@ type PlgOverviewReport struct {
 // footer-only detail every template here has.
 func RenderPlgOverviewReport(r PlgOverviewReport) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `<p style="margin:0 0 10px;">Here is the PLG overview for %s to %s.</p>`, escapeHTML(r.From), escapeHTML(r.To))
-	fmt.Fprintf(&b, `<p style="margin:0 0 14px; font-size:13px; color:#8a8f98;">Charts count each organisation once, by its first registration in the period.</p>`)
+	fmt.Fprintf(&b, `<p style="margin:0 0 16px;">This weekly report summarises Choreo Cloud Registrations from %s to %s.</p>`,
+		escapeHTML(r.From), escapeHTML(r.To))
 
 	plgStats(&b, r.Stats)
-	plgFull(&b, r.Trend)
-	plgRow(&b, "third", r.Regions, r.EmailClasses, r.Qualification)
+	plgRow(&b, "half", r.Trend, r.Regions)
+	plgRow(&b, "half", r.EmailClasses, r.Qualification)
 	plgRow(&b, "half", r.EntryProducts, r.Activations)
 	plgRow(&b, "half", r.Campaigns, r.QualifiedByCampaign)
 
-	fmt.Fprintf(&b, `<h3 style="margin:28px 0 6px; font-size:16px; color:#0B1633;">Eligible corporate registrations</h3>`)
+	fmt.Fprintf(&b, `<h3 style="margin:28px 0 6px; font-size:16px; color:#0B1633;">Corporate Registrations</h3>`)
 	shown := len(r.Rows)
 	switch {
 	case r.TotalRows == 0:
@@ -147,7 +147,12 @@ func plgRow(b *strings.Builder, class string, images ...PlgOverviewImage) {
 			drawn = append(drawn, img)
 		}
 	}
-	if len(drawn) > 0 {
+	switch len(drawn) {
+	case 0:
+	case 1:
+		// A chart on its own takes the whole row, not half of it.
+		plgCells(b, "full", drawn)
+	default:
 		plgCells(b, class, drawn)
 	}
 }
@@ -177,8 +182,8 @@ func plgStats(b *strings.Builder, stats []PlgOverviewStat) {
 func plgRowsTable(b *strings.Builder, rows []PlgOverviewRow) {
 	b.WriteString(`<table class="reportTable" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed; font-size:12px; border-collapse:collapse;"><thead><tr>`)
 	for _, h := range []struct{ label, width string }{
-		{"Company id", "12%"}, {"Owner user id", "23%"}, {"Region", "7%"}, {"Email", "19%"},
-		{"Registered", "9%"}, {"Entry product", "12%"}, {"UTM campaign", "10%"}, {"Tier", "8%"},
+		{"Organisation id", "16%"}, {"Region", "12%"}, {"Email", "24%"},
+		{"Registered", "13%"}, {"Entry product", "18%"}, {"UTM campaign", "17%"},
 	} {
 		fmt.Fprintf(b, `<th align="left" width="%s" style="padding:8px 6px; background-color:#f1f3f5; color:#465868; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">%s</th>`,
 			h.width, escapeHTML(h.label))
@@ -186,7 +191,7 @@ func plgRowsTable(b *strings.Builder, rows []PlgOverviewRow) {
 	b.WriteString(`</tr></thead><tbody>`)
 	for _, r := range rows {
 		b.WriteString("<tr>")
-		for _, v := range []string{r.CompanyID, r.OwnerUserID, r.Region, r.Email, r.Registered, r.EntryProduct, r.Campaign, r.Tier} {
+		for _, v := range []string{r.OrganisationID, r.Region, r.Email, r.Registered, r.EntryProduct, r.Campaign} {
 			b.WriteString(eolUsageCell(1, escapeHTML(v)))
 		}
 		b.WriteString("</tr>")

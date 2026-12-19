@@ -123,12 +123,9 @@ func SendReport(src Source, directory Directory, email EmailSender, to, cc []str
 		unresolved := 0
 		for _, r := range eligible.Registrations {
 			row := notify.PlgOverviewRow{
-				CompanyID: orNone(r.MoesifCompanyID), OwnerUserID: orNone(r.OwnerUserID), Region: orNone(r.Region),
+				OrganisationID: orNone(r.MoesifCompanyID), Region: orNone(r.Region),
 				Email: none, Registered: r.RegisteredOn.UTC().Format("2006-01-02"), EntryProduct: r.EntryProduct,
-				Campaign: orNone(r.UTMCampaign), Tier: none,
-			}
-			if r.SubscriptionTier != nil && *r.SubscriptionTier != "" {
-				row.Tier = humanize(*r.SubscriptionTier)
+				Campaign: orNone(r.UTMCampaign),
 			}
 			if directory != nil && r.OwnerUserID != nil && *r.OwnerUserID != "" {
 				region := ""
@@ -263,6 +260,7 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 	entry, activations := slices(d.RegistrationsByEntryProduct, readable), slices(d.ActivationsByProduct, readable)
 	classes, outcomes := emailClasses(d.EmailClassification), slices(d.QualificationOverview, humanize)
 
+	// The trend is the first series of the dashboard's daily registrations: the total per day.
 	var trend []Slice
 	if len(d.RegistrationsOverTime.Series) > 0 {
 		all := d.RegistrationsOverTime.Series[0]
@@ -277,22 +275,28 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 	// used, so the chart shows them per product.
 	r.Stats = []notify.PlgOverviewStat{
 		{Label: "Registrations", Value: fmt.Sprintf("%d", registrations), Note: fmt.Sprintf("over %d days", len(trend))},
-		{Label: "Eligible corporate", Value: fmt.Sprintf("%d", eligibleTotal), Note: "registrations"},
+		{Label: "Corporate Registrations", Value: fmt.Sprintf("%d", eligibleTotal), Note: "in the period"},
 	}
 
+	// The daily trend and the regions are two column charts side by side, drawn the same height.
 	var err error
+	rowHeight := 320
 	subtitle := fmt.Sprintf("Choreo Cloud registrations per day, %d in total", registrations)
-	if r.Trend, err = add("trend", "Registration trends", trend, func() ([]byte, error) { return Trend("Registration trends", subtitle, trend) }); err != nil {
+	if r.Trend, err = add("trend", "Registration trends", trend, func() ([]byte, error) {
+		return TrendIn("Registration trends", subtitle, trend, rowHeight, ChartWidth, palette[0])
+	}); err != nil {
+		return r, nil, err
+	}
+	if r.Regions, err = add("region", "Registrations by region", region, func() ([]byte, error) {
+		return ColumnsIn("Registrations by region", "Where each organisation signed up", region, rowHeight, ChartWidth, palette[1])
+	}); err != nil {
 		return r, nil, err
 	}
 
-	// Three composition donuts in a row, drawn the same height so the cards line up.
-	rowHeight := max(DonutHeight(len(foldParts(region, maxDonutParts))), DonutHeight(len(classes)), DonutHeight(len(outcomes)))
+	// The two composition donuts side by side.
+	rowHeight = max(DonutHeight(len(classes)), DonutHeight(len(outcomes)))
 	donut := func(name, title string, parts []Slice) (notify.PlgOverviewImage, error) {
-		return add(name, title, parts, func() ([]byte, error) { return Donut(title, parts, rowHeight) })
-	}
-	if r.Regions, err = donut("region", "Registrations by region", region); err != nil {
-		return r, nil, err
+		return add(name, title, parts, func() ([]byte, error) { return Donut(title, parts, rowHeight, ChartWidth) })
 	}
 	if r.EmailClasses, err = donut("email", "Email classification", classes); err != nil {
 		return r, nil, err
@@ -305,12 +309,12 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 	const activationNote = "Created by tracking console access events."
 	rowHeight = max(BarsHeight(len(entry), true), BarsHeight(len(activations), true))
 	if r.EntryProducts, err = add("entry", "Registrations by entry product", entry, func() ([]byte, error) {
-		return Bars("Registrations by entry product", "First product each organisation registered on", entry, rowHeight, ChartWidth)
+		return BarsIn("Registrations by entry product", "First product each organisation registered on", entry, rowHeight, ChartWidth, palette[2])
 	}); err != nil {
 		return r, nil, err
 	}
 	if r.Activations, err = add("activation", "Organisations by activated product (created by tracking console access events)", activations, func() ([]byte, error) {
-		return Bars("Organisations by activated product", activationNote, activations, rowHeight, ChartWidth)
+		return BarsIn("Organisations by activated product", activationNote, activations, rowHeight, ChartWidth, palette[0])
 	}); err != nil {
 		return r, nil, err
 	}
@@ -319,7 +323,7 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 	// campaign, drawn the same height so the two cards line up.
 	rowHeight = max(BarsHeight(len(campaigns), true), StackedHeight(len(d.QualifiedByCampaign)))
 	if r.Campaigns, err = add("campaign", "UTM campaigns of the registrations", campaigns, func() ([]byte, error) {
-		return Bars("UTM campaigns of the registrations", "Busiest campaigns first", campaigns, rowHeight, ChartWidth)
+		return BarsIn("UTM campaigns of the registrations", "Busiest campaigns first", campaigns, rowHeight, ChartWidth, palette[5])
 	}); err != nil {
 		return r, nil, err
 	}
