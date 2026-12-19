@@ -208,12 +208,18 @@ func (r *publicHolidayRepository) ReplaceCountryRange(ctx context.Context, count
 	return stored, nil
 }
 
+// holidayAdderName is who added a day, as the portal names them: the display
+// name, else first + last, else NULL ("Added in the portal"). Unlike
+// engineerName it never falls back to the login, which can be an email, and
+// the portal never shows an email for this.
+const holidayAdderName = `COALESCE(NULLIF(TRIM(u.name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''))`
+
 // StoredHolidays lists the stored rows between two dates, of one country when
 // country is not empty, ordered by date and country.
 func (r *publicHolidayRepository) StoredHolidays(ctx context.Context, country string, from, to time.Time) ([]domain.StoredPublicHoliday, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT h.country, to_char(h.holiday_date, 'YYYY-MM-DD'), h.title, h.source, h.kind, h.updated_by,
-		       (SELECT NULLIF(`+engineerName+`, '')
+		       (SELECT `+holidayAdderName+`
 		          FROM "user" u
 		         WHERE lower(u.email) = lower(h.updated_by)
 		         ORDER BY u.is_active IS DISTINCT FROM FALSE DESC, u.id

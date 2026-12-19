@@ -294,7 +294,8 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   day's holidays to mark one (country and name) or clear one, for a reader with `canEdit`. Both
   the roster and This week mark a stored day's header PH (YE-VAC when every day stored there is
   a year-end vacation day), every country, named on hover. The list carries `updatedByName`
-  (the `"user"` name for `updated_by`, absent when unknown), so the portal names who added a day
+  (the `"user"` display name, else first and last name, for `updated_by`; absent when unknown or
+  when neither is set, never the login, which can be an email), so the portal names who added a day
   and never shows the email.
 - **Year-end vacation** (migration 0390): a stored day has a `kind`, `PUBLIC_HOLIDAY` (default,
   every calendar row) or `YEAR_END_VACATION` (only by hand: `POST` with `kind`; a day already
@@ -303,7 +304,8 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   `team_schedule_holiday_tag_placed.kind` records which one a placement was, and a placement
   whose day is no longer stored **with the same kind** counts as cancelled: its untouched tag is
   removed and the next run places the other kind's (`PlaceHolidayTag` re-reads the kind under
-  `FOR SHARE` and places nothing when it changed). `DueReminders` skips vacation days: a notice
+  `FOR SHARE` and places nothing when it changed; `PlacedBetween`, behind the availability reads and
+  the reminders, leaves such a placement out at once, before the cleanup runs). `DueReminders` skips vacation days: a notice
   per team per day of a two-week break would only repeat itself. Covered by
   `TestHolidayAvailabilityRepository_DayChangesKind`.
 - **Read:** `POST /team-schedule/public-holidays/search` reads only the stored copy, so the

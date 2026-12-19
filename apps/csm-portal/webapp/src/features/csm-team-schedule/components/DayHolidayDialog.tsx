@@ -31,6 +31,10 @@ import {
   vacationDays,
 } from "../utils/publicHolidays";
 
+/** What Tab stops on inside the dialog, in document order. */
+const FOCUSABLE =
+  'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])';
+
 interface DayHolidayDialogProps {
   /** The day clicked, YYYY-MM-DD. */
   date: string;
@@ -134,7 +138,25 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      // Tab goes round inside the dialog, as in the cell picker: the roster
+      // behind it is not reachable while it is open.
+      if (e.key !== "Tab" || !box.current) return;
+      const stops = [...box.current.querySelectorAll<HTMLElement>("*")].filter((el) => el.matches(FOCUSABLE));
+      if (stops.length === 0) return;
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      const here = document.activeElement;
+      if (e.shiftKey && (here === first || here === box.current || !box.current.contains(here))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (here === last || !box.current.contains(here))) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

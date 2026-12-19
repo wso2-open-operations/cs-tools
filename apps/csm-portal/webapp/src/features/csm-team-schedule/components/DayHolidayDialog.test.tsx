@@ -218,6 +218,18 @@ describe("DayHolidayDialog", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("1 day already stored for Sri Lanka takes the new name and kind.");
   });
 
+  it("keeps Tab inside the dialog", () => {
+    renderDialog();
+    const dialog = screen.getByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    close.focus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(close).toHaveFocus();
+  });
+
   it("closes on Escape and on Cancel", () => {
     const { onClose } = renderDialog();
     fireEvent.keyDown(document, { key: "Escape" });

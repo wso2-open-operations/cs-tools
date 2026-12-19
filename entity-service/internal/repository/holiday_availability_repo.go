@@ -340,6 +340,13 @@ func (r *holidayAvailabilityRepository) PlacedBetween(ctx context.Context, from,
 		  LEFT JOIN team t ON lower(t.key) = lower(p.team_key)
 		 WHERE p.holiday_date BETWEEN $1::date AND $2::date
 		   AND (cardinality($3::text[]) = 0 OR lower(p.team_key) = ANY($3::text[]))
+		   -- A placement whose day is no longer stored with its kind is
+		   -- cancelled, even before the background cleanup takes its tag away:
+		   -- a day changed to year-end vacation must not still read as a
+		   -- public holiday (and get its reminder) in that window.
+		   AND EXISTS (SELECT 1 FROM team_schedule_public_holiday h
+		                WHERE h.country = p.country AND h.holiday_date = p.holiday_date
+		                  AND h.kind = p.kind)
 		 ORDER BY p.holiday_date, lower(p.team_key), 2`,
 		from, to, lowerKeys(teamKeys))
 	if err != nil {

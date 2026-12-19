@@ -522,6 +522,11 @@ func TestHolidayAvailabilityRepository_DayChangesKind(t *testing.T) {
 		[]domain.PublicHolidayDay{{Country: phCountry, Date: d, Title: "Year-end vacation"}}, phLeadEmail, time.Now()); err != nil {
 		t.Fatalf("change the day's kind: %v", err)
 	}
+	// Until the cleanup runs, the old PH placement reads as cancelled: the day
+	// is no longer a public holiday, so no read (a reminder included) sees one.
+	if rows, err := repo.PlacedBetween(ctx, d, d, []string{phTeamKey}); err != nil || len(rows) != 0 {
+		t.Fatalf("placements right after the kind change %+v, %v; want none", rows, err)
+	}
 	// A run that read the day before the change still places nothing for it.
 	if ok, err := repo.PlaceHolidayTag(ctx, domain.HolidayTagPlacement{UserID: phLeadID, TeamKey: phTeamKey, Date: d, Country: phCountry, Title: "Test Day"}); err != nil || ok {
 		t.Fatalf("a PH tag for a day now year-end vacation: %v, %v; want not placed", ok, err)
@@ -555,5 +560,18 @@ func TestHolidayAvailabilityRepository_DayChangesKind(t *testing.T) {
 	}
 	if s.UpdatedByName == nil || *s.UpdatedByName != "Lena Test" {
 		t.Errorf("updatedByName = %v, want the changer's name", s.UpdatedByName)
+	}
+
+	// A changer with no name on record is named by nobody, never by their
+	// login, which can be an email.
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET name = '', first_name = '', last_name = '', user_name = email WHERE id = $1`, phLeadID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = holidays.StoredHolidays(ctx, phCountry, day, day)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored %+v, %v", stored, err)
+	}
+	if stored[0].UpdatedByName != nil {
+		t.Errorf("updatedByName = %q for a changer with no name, want none", *stored[0].UpdatedByName)
 	}
 }

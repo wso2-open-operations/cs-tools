@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import RosterLegend, { type LegendItem } from "./RosterLegend";
 import RotaPicker, { type RotaOption } from "./RotaPicker";
 import type { CellEngagement } from "./CellPicker";
@@ -1731,7 +1731,12 @@ export default function MonthRoster({
         ref={wrapRef}
         onScroll={() => (touched.current = true)}
       >
-        <table className={`tw roster${split ? " split" : ""}`} onKeyDown={editing ? onGridKey : undefined}>
+        <table
+          className={`tw roster${split ? " split" : ""}${
+            split && days.some((d) => holidayByDay.has(toIsoDate(d))) ? " hasph" : ""
+          }`}
+          onKeyDown={editing ? onGridKey : undefined}
+        >
           <thead>
             <tr>
               {/* Spans the zone row too on a split day, so the heading sits in
@@ -1745,6 +1750,23 @@ export default function MonthRoster({
                 const dayName = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
                 const holidays = holidayByDay.get(iso);
                 const note = holidays ? dayHolidayNote(holidays) : undefined;
+                const dayHeader = (
+                  <>
+                    <span className="d">{d.getDate()}</span>
+                    {/* The month is named where it starts, and on the first
+                        column too: a window opening on the 14th still has to
+                        say which month the 14th is in. */}
+                    {d.getDate() === 1 || d.getTime() === days[0].getTime() ? (
+                      <span className="mo">{d.toLocaleDateString(undefined, { month: "short" })}</span>
+                    ) : null}
+                    <span className="w">{d.toLocaleDateString(undefined, { weekday: "short" })}</span>
+                    {holidays ? (
+                      <span className="phb" aria-hidden={marksHolidays ? true : undefined}>
+                        {dayHolidayBadge(holidays)}
+                      </span>
+                    ) : null}
+                  </>
+                );
                 const open = (el: HTMLElement): void => {
                   const r = el.getBoundingClientRect();
                   onDayHoliday?.({ date: iso, anchor: { top: r.top, left: r.left, bottom: r.bottom, right: r.right } });
@@ -1766,35 +1788,22 @@ export default function MonthRoster({
                           ? `${dayName} · ${note}`
                           : dayName
                     }
-                    {...(marksHolidays
-                      ? {
-                          role: "button",
-                          tabIndex: 0,
-                          "aria-label": note
-                            ? `Holiday on ${dayName}: ${note}`
-                            : `Mark a holiday on ${dayName}`,
-                          onClick: (e: ReactMouseEvent<HTMLElement>) => open(e.currentTarget),
-                          onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
-                            if (e.key !== "Enter" && e.key !== " ") return;
-                            e.preventDefault();
-                            open(e.currentTarget);
-                          },
-                        }
-                      : {})}
                   >
-                    <span className="d">{d.getDate()}</span>
-                    {/* The month is named where it starts, and on the first
-                        column too: a window opening on the 14th still has to
-                        say which month the 14th is in. */}
-                    {d.getDate() === 1 || d.getTime() === days[0].getTime() ? (
-                      <span className="mo">{d.toLocaleDateString(undefined, { month: "short" })}</span>
-                    ) : null}
-                    <span className="w">{d.toLocaleDateString(undefined, { weekday: "short" })}</span>
-                    {holidays ? (
-                      <span className="phb" aria-hidden={marksHolidays ? true : undefined}>
-                        {dayHolidayBadge(holidays)}
-                      </span>
-                    ) : null}
+                    {/* The header stays a column header; in edit mode the day
+                        inside it is a real button, so a screen reader keeps
+                        the date headings. */}
+                    {marksHolidays ? (
+                      <button
+                        type="button"
+                        className="phbtn"
+                        aria-label={note ? `Holiday on ${dayName}: ${note}` : `Mark a holiday on ${dayName}`}
+                        onClick={(e) => open(e.currentTarget.closest("th") ?? e.currentTarget)}
+                      >
+                        {dayHeader}
+                      </button>
+                    ) : (
+                      dayHeader
+                    )}
                   </th>
                 );
               })}

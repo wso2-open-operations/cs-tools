@@ -1862,7 +1862,7 @@ describe("MonthRoster: a public holiday on the day header", () => {
     const onDayHoliday = vi.fn();
     const { container } = renderRoster({ dayHolidays: [VESAK], editing: false, onDayHoliday });
     const th = header(container, 22);
-    expect(th).not.toHaveAttribute("role", "button");
+    expect(th.querySelector("button")).toBeNull();
     fireEvent.click(th);
     expect(onDayHoliday).not.toHaveBeenCalled();
   });
@@ -1870,8 +1870,11 @@ describe("MonthRoster: a public holiday on the day header", () => {
   it("opens the day's holidays on a click in edit mode, on any day", () => {
     const onDayHoliday = vi.fn();
     const { container } = renderRoster({ dayHolidays: [VESAK], editing: true, onDayHoliday });
-    const marked = header(container, 22);
-    expect(marked).toHaveAttribute("role", "button");
+    // The header stays a column header; the day inside it is the button.
+    const th = header(container, 22);
+    expect(th.tagName).toBe("TH");
+    expect(th).not.toHaveAttribute("role");
+    const marked = within(th).getByRole("button");
     expect(marked).toHaveAccessibleName(/^Holiday on .*: Public holiday: Vesak \(Sri Lanka\)$/);
     fireEvent.click(marked);
     expect(onDayHoliday).toHaveBeenCalledWith(
@@ -1879,9 +1882,9 @@ describe("MonthRoster: a public holiday on the day header", () => {
     );
 
     // A day that is not a holiday yet is where one is marked.
-    const plain = header(container, 23);
+    const plain = within(header(container, 23)).getByRole("button");
     expect(plain).toHaveAccessibleName(/^Mark a holiday on /);
-    fireEvent.keyDown(plain, { key: "Enter" });
+    fireEvent.click(plain);
     expect(onDayHoliday).toHaveBeenLastCalledWith(expect.objectContaining({ date: "2026-09-23" }));
   });
 });
