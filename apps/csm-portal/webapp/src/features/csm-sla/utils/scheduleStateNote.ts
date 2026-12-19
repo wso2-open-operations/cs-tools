@@ -60,7 +60,7 @@ export function buildScheduleStateNote(
   now: Date,
 ): ScheduleStateNote | null {
   if (!state) return null;
-  const boundary = new Date(state.nextChangeAt);
+  const boundary = new Date(state.nextChangeOn);
   if (Number.isNaN(boundary.getTime()) || now.getTime() >= boundary.getTime()) {
     return null;
   }

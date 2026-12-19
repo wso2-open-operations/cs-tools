@@ -131,7 +131,7 @@ describe("toWorkItemSla", () => {
     const scheduleState = {
       timezone: "America/New_York",
       counting: true,
-      nextChangeAt: "2026-12-19T05:00:00Z",
+      nextChangeOn: "2026-12-19T05:00:00Z",
     };
     expect(toWorkItemSla({ ...baseView, scheduleState }).scheduleState).toEqual(scheduleState);
     expect(toWorkItemSla(baseView).scheduleState).toBeNull();

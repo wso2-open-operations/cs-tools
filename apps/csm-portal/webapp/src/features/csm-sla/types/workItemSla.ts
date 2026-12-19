@@ -59,13 +59,13 @@ export interface WorkItemSla {
 
 /**
  * Whether a business-days clock is counting right now, and when that next
- * changes, computed by the backend. `nextChangeAt` is ISO-8601 UTC;
+ * changes, computed by the backend. `nextChangeOn` is ISO-8601 UTC;
  * `timezone` is the IANA zone the schedule runs in.
  */
 export interface SlaScheduleState {
   timezone: string;
   counting: boolean;
-  nextChangeAt: string;
+  nextChangeOn: string;
 }
 
 export interface WorkItemSlaList {
