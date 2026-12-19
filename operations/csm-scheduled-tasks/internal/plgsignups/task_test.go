@@ -146,7 +146,8 @@ func TestOnlyTheFieldsUsedAreRequested(t *testing.T) {
 	want := "request.time,action_name,user_id,company_id,metadata.initiating_product,metadata.product," +
 		"metadata.utm_source,metadata.utm_medium,metadata.utm_campaign," +
 		"metadata.initial_utm_source,metadata.initial_utm_medium,metadata.initial_utm_campaign," +
-		"metadata.referring_domain,metadata.initial_referring_domain,metadata.sign_in_method,metadata.preferred_language,metadata.region"
+		"metadata.referring_domain,metadata.initial_referring_domain,metadata.sign_in_method,metadata.preferred_language,metadata.region," +
+		"request.geo_ip.country"
 	if got != want {
 		t.Errorf("fields = %s", got)
 	}
@@ -272,5 +273,31 @@ func TestRegionAloneIsMetadataAndBlankRegionIsNot(t *testing.T) {
 	}
 	if got[1].Metadata != nil || got[2].Metadata != nil {
 		t.Errorf("blank/absent region produced %+v / %+v", got[1].Metadata, got[2].Metadata)
+	}
+}
+
+// The country is read from request.geo_ip.country, trimmed, and a blank one is not sent.
+func TestTheCountryIsReadFromTheRequestGeoObject(t *testing.T) {
+	for name, tc := range map[string]struct {
+		geo  map[string]any
+		want string
+	}{
+		"a country":     {map[string]any{"geo_ip": map[string]any{"country": " Sri Lanka "}}, "Sri Lanka"},
+		"blank":         {map[string]any{"geo_ip": map[string]any{"country": "  "}}, ""},
+		"no geo object": {nil, ""},
+	} {
+		h := registration("g", "c-g", "api-platform")
+		req := map[string]any{"time": "2026-11-09T11:00:00.000"}
+		for k, v := range tc.geo {
+			req[k] = v
+		}
+		h.Source["request"] = req
+		ent := &fakeEntity{}
+		if err := run(&fakeSearcher{hits: []moesif.Hit{h}}, ent); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(ent.batches) != 1 || len(ent.batches[0]) != 1 || ent.batches[0][0].CountryName != tc.want {
+			t.Errorf("%s: batches = %+v, want country %q", name, ent.batches, tc.want)
+		}
 	}
 }

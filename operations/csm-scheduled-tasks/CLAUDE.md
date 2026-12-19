@@ -1095,6 +1095,7 @@ summary total, registrations by product, lifecycle stage and subscription mix co
   refuses a window shorter than the schedule's longest gap between runs plus `DRIVER_INTERVAL`
   (`schedule.LongestGap`), since events in between would never be read, and a schedule limited to
   certain days of the month, months or years, whose gaps an eight-day sample cannot bound.
+- **Country.** Read from the event's `request.geo_ip.country` and sent as `countryName`; entity-service stores it on the organisation, and an event with none leaves a stored country as it is.
 - **Failures.** An event with no company id or product, or one entity-service rejects, is recorded in
   `plg_ingest_failure` under its Moesif event id, by ids only; entity-service keeps one open row per
   event id (a partial unique index, migration 0288), so later runs do not repeat it. Neither fails the

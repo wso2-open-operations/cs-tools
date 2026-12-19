@@ -82,10 +82,13 @@ type Options struct {
 
 // event is one signup, reduced to what the portal needs.
 type event struct {
-	id, action, userID, companyID, product string
-	at                                     time.Time
-	meta                                   Metadata
+	id, action, userID, companyID, product, country string
+	at                                              time.Time
+	meta                                            Metadata
 }
+
+// countryField is where a Moesif event holds the visitor's country: the request's geo object.
+const countryField = "request.geo_ip.country"
 
 // Sync returns a registry.Task.Handler that lands the signups of the last
 // opts.Window. Rejected events are recorded, not returned as errors; an
@@ -99,10 +102,11 @@ func Sync(src Searcher, ent Entity, opts Options, now func() time.Time) func(ctx
 		to := now().UTC()
 		from := to.Add(-opts.Window)
 		hits, more, err := src.SearchEvents(ctx, moesif.Query{
-			From:     from,
-			To:       to,
-			Filter:   moesif.TermsFilter("action_name.raw", opts.Events),
-			Fields:   append(append([]string{"request.time", "action_name", "user_id", "company_id"}, opts.ProductFields...), metadataFields(prefix)...),
+			From:   from,
+			To:     to,
+			Filter: moesif.TermsFilter("action_name.raw", opts.Events),
+			Fields: append(append(append([]string{"request.time", "action_name", "user_id", "company_id"}, opts.ProductFields...),
+				metadataFields(prefix)...), countryField),
 			MaxPages: opts.MaxPages,
 		})
 		if err != nil {
@@ -131,6 +135,7 @@ func Sync(src Searcher, ent Entity, opts Options, now func() time.Time) func(ctx
 				CompanyID:         e.companyID,
 				UserID:            e.userID,
 				InitiatingProduct: strings.ToLower(e.product),
+				CountryName:       e.country,
 				Metadata:          e.metadata(),
 			})
 			owners = append(owners, e)
@@ -190,6 +195,7 @@ func toEvent(h moesif.Hit, productFields []string, prefix string) event {
 			break
 		}
 	}
+	e.country = moesif.Text(h.Source, countryField)
 	text := func(name string) string { return moesif.Text(h.Source, prefix+name) }
 	e.meta = Metadata{
 		UTMSource: text("utm_source"), UTMMedium: text("utm_medium"), UTMCampaign: text("utm_campaign"),
