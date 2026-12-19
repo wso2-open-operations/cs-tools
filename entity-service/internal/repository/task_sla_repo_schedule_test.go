@@ -24,7 +24,7 @@ import (
 
 // fakeTaskSlaRow feeds scanTaskSlaView values in taskSlaViewColumns order,
 // with a policy attached and the given clock schedule.
-type fakeTaskSlaRow struct{ schedule string }
+type fakeTaskSlaRow struct{ schedule, stage string }
 
 func (f fakeTaskSlaRow) Scan(dest ...any) error {
 	if len(dest) != 17 {
@@ -32,7 +32,11 @@ func (f fakeTaskSlaRow) Scan(dest ...any) error {
 	}
 	sp := func(v string) *string { return &v }
 	*(dest[0].(*string)) = "00000000-0000-0000-0000-000000000001"
-	*(dest[1].(**string)) = sp("PAUSED")
+	stage := f.stage
+	if stage == "" {
+		stage = "PAUSED"
+	}
+	*(dest[1].(**string)) = sp(stage)
 	*(dest[5].(**string)) = sp("00000000-0000-0000-0000-000000000002")
 	*(dest[6].(**string)) = sp("Policy A")
 	*(dest[7].(**string)) = sp("RESPONSE")
