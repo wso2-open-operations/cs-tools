@@ -6790,6 +6790,11 @@ type TaskSlaDefinition struct {
 	Name   *string `json:"name"`
 	Type   *string `json:"type"`
 	Target *string `json:"target"`
+	// Schedule is the clock's schedule label exactly as the SLA engine reads
+	// it (for example "WSO2 Business days" or "24 x 7"), so a client can tell
+	// a business-day clock from a round-the-clock one. Null when the clock
+	// has no schedule.
+	Schedule *string `json:"schedule"`
 }
 
 // TaskSlaTaskRef is a reference to the task associated with a task SLA record.

@@ -160,6 +160,10 @@ func scanTaskSlaView(row interface{ Scan(...any) error }) (domain.TaskSlaView, e
 			lower := strings.ToLower(*polTarget)
 			def.Target = &lower
 		}
+		if schedule != "" {
+			sched := schedule
+			def.Schedule = &sched
+		}
 		v.SlaDefinition = def
 	}
 	v.BusinessElapsedPercentage = elapsedPct

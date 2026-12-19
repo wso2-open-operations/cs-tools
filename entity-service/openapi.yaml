@@ -37573,6 +37573,14 @@ components:
         target:
           type: string
           nullable: true
+        schedule:
+          type: string
+          nullable: true
+          description: >-
+            The clock's schedule label exactly as the SLA engine uses it, for
+            example "WSO2 Business days" or "24 x 7". Lets a client tell a
+            business-day clock from a round-the-clock one. Null when the clock
+            has no schedule.
 
     TaskSlaTaskRef:
       type: object
