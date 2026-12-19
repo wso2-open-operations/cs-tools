@@ -51,6 +51,19 @@ export interface WorkItemSla {
   startTime: string | null;
   /** ISO-8601 UTC; null while the SLA is still running. */
   stopTime: string | null;
+  /** Live schedule state of the clock; null unless it is an in-progress business-days clock. */
+  scheduleState: SlaScheduleState | null;
+}
+
+/**
+ * Whether a business-days clock is counting right now, and when that next
+ * changes, computed by the backend. `nextChangeOn` is ISO-8601 UTC;
+ * `timezone` is the IANA zone the schedule runs in.
+ */
+export interface SlaScheduleState {
+  timezone: string;
+  counting: boolean;
+  nextChangeOn: string;
 }
 
 export interface WorkItemSlaList {
@@ -73,6 +86,7 @@ export interface TaskSlaView {
     type?: string | null;
     target?: string | null;
   } | null;
+  scheduleState?: SlaScheduleState | null;
   stage: string | null;
   task: {
     id?: string | null;

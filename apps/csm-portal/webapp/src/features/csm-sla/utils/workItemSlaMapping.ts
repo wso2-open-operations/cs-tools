@@ -84,5 +84,6 @@ export function toWorkItemSla(view: TaskSlaView): WorkItemSla {
     businessElapsedPercent,
     startTime: view.startTime,
     stopTime: view.endTime,
+    scheduleState: view.scheduleState ?? null,
   };
 }
