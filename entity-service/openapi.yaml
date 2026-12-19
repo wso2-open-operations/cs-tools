@@ -44256,7 +44256,7 @@ components:
             counting:
               type: boolean
               description: True when the current moment falls on a business day in that timezone.
-            nextChangeAt:
+            nextChangeOn:
               type: string
               format: date-time
               description: The next instant, in UTC, at which counting changes.

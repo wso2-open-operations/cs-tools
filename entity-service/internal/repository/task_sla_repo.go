@@ -125,7 +125,7 @@ func taskSlaScheduleState(schedule, stage string, now time.Time) *domain.TaskSla
 	return &domain.TaskSlaScheduleState{
 		Timezone:     businessdays.LocationName,
 		Counting:     businessdays.IsBusinessDay(now),
-		NextChangeAt: businessdays.NextBusinessDayBoundary(now).UTC().Format(time.RFC3339),
+		NextChangeOn: businessdays.NextBusinessDayBoundary(now).UTC().Format(time.RFC3339),
 	}
 }
 
