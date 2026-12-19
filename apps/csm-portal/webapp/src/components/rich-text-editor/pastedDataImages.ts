@@ -16,6 +16,7 @@
 
 import { inlineImageMaxBytes } from "@config/attachmentLimitsConfig";
 import {
+  base64DecodedBytes,
   inlineImageRefusal,
   rememberInlineImageSize,
   type ImagePasteRefusal,
@@ -30,9 +31,7 @@ const DATA_IMAGE = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/\s]*={0,2})$
 function dataImageBytes(src: string): { type: string; bytes: number } | null {
   const match = DATA_IMAGE.exec(src.trim());
   if (!match) return null;
-  const payload = match[2].replace(/\s/g, "");
-  const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
-  return { type: match[1].toLowerCase(), bytes: Math.floor((payload.length * 3) / 4) - padding };
+  return { type: match[1].toLowerCase(), bytes: base64DecodedBytes(match[2]) };
 }
 
 /** The type and size of a picture file the clipboard carries. */
