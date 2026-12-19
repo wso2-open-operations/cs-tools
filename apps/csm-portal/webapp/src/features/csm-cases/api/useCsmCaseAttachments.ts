@@ -37,6 +37,12 @@ import {
   type AttachmentPreviewSource,
 } from "@features/csm-cases/utils/attachmentPreview";
 import { downloadWithProgress } from "@features/csm-cases/api/trackedDownload";
+import { saveBlob } from "@utils/saveBlob";
+import {
+  attachmentsZipName,
+  buildAttachmentsZip,
+  type AttachmentsZipResult,
+} from "@features/csm-cases/api/attachmentsZip";
 import { useSuccessBanner } from "@context/success-banner/SuccessBannerContext";
 import {
   deleteEntityAttachment,
@@ -271,6 +277,32 @@ export function useDownloadCsmCaseAttachment(): (
         onSaved: (outcome) => notify(attachment.filename, outcome),
       }),
     [api, notify],
+  );
+}
+
+/**
+ * Returns a function that downloads attachments as one zip, saved as
+ * `<case-number>_attachments.zip` (see {@link buildAttachmentsZip}). It resolves
+ * with what went into the zip and what could not be fetched, for the caller to
+ * report; when nothing could be fetched nothing is saved.
+ */
+export function useDownloadCsmCaseAttachmentsZip(): (
+  attachments: CaseAttachment[],
+  caseNumber: string,
+) => Promise<AttachmentsZipResult> {
+  const api = useBackendApi();
+  const { showSuccess } = useSuccessBanner();
+  return useCallback(
+    async (attachments: CaseAttachment[], caseNumber: string): Promise<AttachmentsZipResult> => {
+      const result = await buildAttachmentsZip(api, attachments);
+      if (result.zip) {
+        const name = attachmentsZipName(caseNumber);
+        saveBlob(result.zip, name);
+        showSuccess(`Download of ${name} started.`);
+      }
+      return result;
+    },
+    [api, showSuccess],
   );
 }
 
