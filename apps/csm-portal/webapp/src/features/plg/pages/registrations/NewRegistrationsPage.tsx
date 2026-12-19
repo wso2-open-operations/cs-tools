@@ -22,10 +22,12 @@ import { useNavigate } from "react-router";
 
 
 import { useAcknowledge, useRegistrations } from "@features/plg/api/hooks";
-import type { LifecycleStage, RegistrationItem } from "@features/plg/api/types";
+import type { HealthState, LifecycleStage, RegistrationItem, SubscriptionTier } from "@features/plg/api/types";
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader } from "@features/plg/components/common";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
+import { HealthSelect } from "@features/plg/components/HealthSelect";
 import { StageSelect } from "@features/plg/components/StageSelect";
+import { TierSelect } from "@features/plg/components/TierSelect";
 import { formatDate, formatRelative } from "@features/plg/utils/format";
 
 const PAGE_SIZE = 25;
@@ -48,6 +50,8 @@ export default function NewRegistrationsPage() {
   const [unacknowledgedOnly, setUnacknowledgedOnly] = useState(true);
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState<LifecycleStage | "">("");
+  const [tier, setTier] = useState<SubscriptionTier | "">("");
+  const [health, setHealth] = useState<HealthState | "">("");
   const [page, setPage] = useState(0);
 
   const request = useMemo(
@@ -56,10 +60,12 @@ export default function NewRegistrationsPage() {
       filters: {
         query: query.trim() || undefined,
         lifecycleStages: stage ? [stage] : undefined,
+        subscriptionTiers: tier ? [tier] : undefined,
+        healthStates: health ? [health] : undefined,
       },
       pagination: { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
     }),
-    [unacknowledgedOnly, query, stage, page],
+    [unacknowledgedOnly, query, stage, tier, health, page],
   );
 
   const { data, isPending, error } = useRegistrations(request);
@@ -106,7 +112,7 @@ export default function NewRegistrationsPage() {
 
       <Card sx={{ p: 2, mb: 2 }}>
         <Grid container spacing={1.5} alignItems="center">
-          <Grid size={{ xs: 12, md: 4 }}>
+          <Grid size={{ xs: 12, md: 3 }}>
             <TextField
               fullWidth
               size="small"
@@ -118,7 +124,7 @@ export default function NewRegistrationsPage() {
               }}
             />
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
             <StageSelect
               value={stage}
               onChange={(s) => {
@@ -127,7 +133,25 @@ export default function NewRegistrationsPage() {
               }}
             />
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 5 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <TierSelect
+              value={tier}
+              onChange={(t) => {
+                setTier(t);
+                setPage(0);
+              }}
+            />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <HealthSelect
+              value={health}
+              onChange={(h) => {
+                setHealth(h);
+                setPage(0);
+              }}
+            />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
             <FormControlLabel
               control={
                 <Switch

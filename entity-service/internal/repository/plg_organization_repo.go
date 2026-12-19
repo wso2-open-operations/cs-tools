@@ -70,6 +70,12 @@ func buildConditions(f *domain.OrganizationSearchFilters, b *argBuilder) []strin
 		                                AND op.subscription_tier::TEXT = ANY(`+
 			b.add(stringsOf(f.SubscriptionTiers))+`::TEXT[]))`)
 	}
+	if len(f.HealthStates) > 0 {
+		conds = append(conds, `EXISTS (SELECT 1 FROM plg_org_platform op
+		                              WHERE op.organization_id = v.organization_id
+		                                AND op.health_state::TEXT = ANY(`+
+			b.add(stringsOf(f.HealthStates))+`::TEXT[]))`)
+	}
 	// Cast the column, not the parameter — the idiom every id filter in this
 	// package uses, including organization_id and playbook_id.
 	if len(f.OwnerIDs) > 0 {

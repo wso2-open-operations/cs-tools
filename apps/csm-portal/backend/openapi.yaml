@@ -33622,9 +33622,19 @@ components:
                     type: array
                     items:
                       type: integer
-        utmSources:
+        activationsByProduct:
           type: array
-          description: Entry registrations by utm_source of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Organisations that first opened each product's console in the period (the pairing's activated_on, set from console events within the organisation's trial), busiest first.
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              count:
+                type: integer
+        utmCampaigns:
+          type: array
+          description: Entry registrations by utm_campaign of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -33662,9 +33672,9 @@ components:
                 type: string
               count:
                 type: integer
-        qualifiedByUtm:
+        qualifiedByCampaign:
           type: array
-          description: Eligibility outcomes per utm_source (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Eligibility outcomes per utm_campaign (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -33823,7 +33833,7 @@ components:
       properties:
         dimension:
           type: string
-          enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
+          enum: [region, entryProduct, activatedProduct, utmCampaign, emailClassification, qualification, qualifiedByCampaign, registrationTrend]
         label:
           type: string
           maxLength: 255
@@ -33831,7 +33841,7 @@ components:
         outcome:
           type: string
           enum: [ELIGIBLE, MONITOR, EXCLUDED, NOT_ASSESSED]
-          description: Only for qualifiedByUtm.
+          description: Only for qualifiedByCampaign.
         series:
           type: string
           maxLength: 255
@@ -33886,7 +33896,7 @@ components:
               region:
                 nullable: true
                 type: string
-              utmSource:
+              utmCampaign:
                 nullable: true
                 type: string
               emailClassification:
@@ -34156,6 +34166,12 @@ components:
             type: string
         subscriptionTiers:
           type: array
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `SUSPENDED` (the trial ended and nothing was bought), `PAYG` or `ENTERPRISE`."
+          items:
+            type: string
+        healthStates:
+          type: array
+          description: "`NONE`, `HEALTHY` or `AT_RISK`. The organisation search matches an organisation with a pairing in any of them; the registration search matches the row's own."
           items:
             type: string
         ownerIds:
@@ -34328,7 +34344,7 @@ components:
           description: "`NONE` (not yet marked), `HEALTHY` or `AT_RISK`."
         subscriptionTier:
           type: string
-          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED` or `PAYG`."
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `SUSPENDED` (the trial ended and nothing was bought), `PAYG` or `ENTERPRISE`."
         reason:
           type: string
           description: Required whenever a tracked axis changes. Must not be blank.
