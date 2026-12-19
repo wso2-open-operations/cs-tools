@@ -6925,6 +6925,11 @@ type TaskSlaDefinition struct {
 	Name   *string `json:"name"`
 	Type   *string `json:"type"`
 	Target *string `json:"target"`
+	// Schedule is the clock's schedule label exactly as the SLA engine reads
+	// it (for example "WSO2 Business days" or "24 x 7"), so a client can tell
+	// a business-day clock from a round-the-clock one. Null when the clock
+	// has no schedule.
+	Schedule *string `json:"schedule"`
 }
 
 // TaskSlaTaskRef is a reference to the task associated with a task SLA record.
@@ -6945,6 +6950,21 @@ type TaskSlaView struct {
 	BusinessElapsedPercentage *float64           `json:"businessElapsedPercentage"`
 	StartTime                 *string            `json:"startTime"`
 	EndTime                   *string            `json:"endTime"`
+	// ScheduleState is computed at request time for an in-progress clock on
+	// the business-days schedule only; null for every other schedule or stage.
+	ScheduleState *TaskSlaScheduleState `json:"scheduleState"`
+}
+
+// TaskSlaScheduleState tells a client whether a business-day clock is
+// counting right now and when that next changes, so no client has to
+// hardcode the schedule's timezone or weekend rule.
+type TaskSlaScheduleState struct {
+	// Timezone is the IANA zone the schedule is defined in.
+	Timezone string `json:"timezone"`
+	// Counting is true when the current moment is on a business day.
+	Counting bool `json:"counting"`
+	// NextChangeOn is the next instant Counting flips (RFC 3339, UTC).
+	NextChangeOn string `json:"nextChangeOn"`
 }
 
 // SearchTaskSlasResponse is the response for POST /task-slas/search.

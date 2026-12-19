@@ -14,11 +14,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { WorkItemSlaTable } from "@features/csm-sla/components/WorkItemSlaTable";
 import type { WorkItemSla, WorkItemSlaList } from "@features/csm-sla/types/workItemSla";
+import { clearUserPreferredTimeZone, setUserPreferredTimeZone } from "@utils/dateTime";
 import { useGetWorkItemSlas } from "@features/csm-sla/api/useGetWorkItemSlas";
 
 vi.mock("@features/csm-sla/api/useGetWorkItemSlas", () => ({
@@ -39,6 +40,8 @@ const SLA_ROW: WorkItemSla = {
   businessElapsedPercent: 50,
   startTime: "2026-07-01T10:00:00Z",
   stopTime: null,
+  schedule: null,
+  scheduleState: null,
 };
 
 function mockResult(overrides: Partial<ReturnType<typeof useGetWorkItemSlas>>): void {
@@ -150,5 +153,91 @@ describe("WorkItemSlaTable", () => {
     expect(
       screen.getByRole("row", { name: "S1 - Response 100% elapsed" }),
     ).toBeInTheDocument();
+  });
+
+  describe("schedule state note", () => {
+    // 2026-12-19T05:00:00Z is Saturday 12:00 AM in New York (EST) and 10:30 AM in Kolkata.
+    const BOUNDARY = "2026-12-19T05:00:00Z";
+    const COUNTING_ROW: WorkItemSla = {
+      ...SLA_ROW,
+      scheduleState: { timezone: "America/New_York", counting: true, nextChangeOn: BOUNDARY },
+    };
+    const PAUSED_ROW: WorkItemSla = {
+      ...SLA_ROW,
+      scheduleState: {
+        timezone: "America/New_York",
+        counting: false,
+        nextChangeOn: "2026-12-21T05:00:00Z",
+      },
+    };
+
+    function renderRow(row: WorkItemSla, now: string): void {
+      // Tests here are synchronous, so faking timers too is safe and lets the
+      // boundary timer be advanced.
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(now));
+      mockResult({ data: { count: 1, slas: [row] } });
+      render(<WorkItemSlaTable workItemId="case-1" workItemLabel="case" />);
+    }
+
+    beforeEach(() => {
+      setUserPreferredTimeZone("Asia/Kolkata");
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      clearUserPreferredTimeZone();
+    });
+
+    it("shows when counting, with the boundary in the schedule zone and the viewer zone", () => {
+      renderRow(COUNTING_ROW, "2026-12-18T20:00:00Z");
+      expect(
+        screen.getByText(
+          "Counting until Sat 12:00 AM New York time (Sat 10:30 AM GMT+5:30)",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("shows the weekend rule and resume time when not counting", () => {
+      renderRow(PAUSED_ROW, "2026-12-19T17:00:00Z");
+      expect(
+        screen.getByText(
+          "Weekend in New York, resumes Mon 12:00 AM New York time (Mon 10:30 AM GMT+5:30)",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("shows nothing when the row has no schedule state", () => {
+      renderRow(SLA_ROW, "2026-12-19T17:00:00Z");
+      expect(screen.queryByText(/counting until|resumes/i)).not.toBeInTheDocument();
+    });
+
+    it("hides a mounted note when time crosses the boundary, with no refetch", () => {
+      renderRow(COUNTING_ROW, "2026-12-19T04:59:55Z");
+      expect(screen.getByText(/counting until/i)).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(4_000);
+      });
+      expect(screen.getByText(/counting until/i)).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(screen.queryByText(/counting until|resumes/i)).not.toBeInTheDocument();
+    });
+
+    it("clears the boundary timer on unmount", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-19T04:59:55Z"));
+      mockResult({ data: { count: 1, slas: [COUNTING_ROW] } });
+      const { unmount } = render(<WorkItemSlaTable workItemId="case-1" workItemLabel="case" />);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("hides the note once now is past the boundary, until the next refetch", () => {
+      renderRow(COUNTING_ROW, BOUNDARY);
+      expect(screen.queryByText(/counting until|resumes/i)).not.toBeInTheDocument();
+    });
   });
 });

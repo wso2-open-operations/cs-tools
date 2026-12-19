@@ -44185,6 +44185,14 @@ components:
         target:
           type: string
           nullable: true
+        schedule:
+          type: string
+          nullable: true
+          description: >-
+            The clock's schedule label exactly as the SLA engine uses it, for
+            example "WSO2 Business days" or "24 x 7". Lets a client tell a
+            business-day clock from a round-the-clock one. Null when the clock
+            has no schedule.
 
     TaskSlaTaskRef:
       type: object
@@ -44233,6 +44241,25 @@ components:
         endTime:
           type: string
           nullable: true
+        scheduleState:
+          type: object
+          nullable: true
+          description: >-
+            Computed when the request is served, only for an in-progress clock
+            on the business-days schedule; null for every other schedule or
+            stage. Lets a client show whether the clock is counting without
+            knowing the schedule's timezone or weekend rule.
+          properties:
+            timezone:
+              type: string
+              description: IANA timezone the schedule is defined in.
+            counting:
+              type: boolean
+              description: True when the current moment falls on a business day in that timezone.
+            nextChangeOn:
+              type: string
+              format: date-time
+              description: The next instant, in UTC, at which counting changes.
 
     SearchTaskSlasResponse:
       type: object
