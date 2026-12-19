@@ -147,6 +147,25 @@ type rawHit struct {
 	Sort   []any          `json:"sort"`
 }
 
+// AggregateEvents runs an aggregation over the events in [from, to) and returns Moesif's "aggregations" object
+// (numbers decoded as json.Number). No event is returned (size 0), so only what the aggregations compute leaves
+// Moesif. aggs is the Elasticsearch-style "aggs" body.
+func (c *Client) AggregateEvents(ctx context.Context, from, to time.Time, aggs map[string]any) (map[string]any, error) {
+	raw, err := c.search(ctx, from, to, map[string]any{"size": 0, "aggs": aggs})
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Aggregations map[string]any `json:"aggregations"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil || parsed.Aggregations == nil {
+		return nil, errors.New("moesif: event aggregation response is unreadable")
+	}
+	return parsed.Aggregations, nil
+}
+
 // search posts one event-search body for [from, to) and returns the response,
 // which is never logged: it can carry personal data.
 func (c *Client) search(ctx context.Context, from, to time.Time, body map[string]any) ([]byte, error) {

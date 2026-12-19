@@ -27,6 +27,10 @@ catches it too.
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] A merge that keeps both sides of a docs table puts each new row where it belongs, not just after the other
+      side: the MAU row landed inside the rota group, so the rota rows' "Same" pointed at its switch.
+- [ ] A doc line describing a filter says what the filter matches, checked against its query: "last dotted part"
+      was written for a `*.x` wildcard that also matches a longer dotted end.
 - [ ] A guardrail that keeps customer data from an outside address fails closed (refuse to start) when it is not
       configured, rather than warning and mailing anyway — the account manager emails first shipped warn-only.
 - [ ] A handler error carries counts, not email addresses or names: the engine logs it, stores it in the ledger and
