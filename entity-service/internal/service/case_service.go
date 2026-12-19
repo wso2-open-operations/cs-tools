@@ -661,11 +661,15 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 		callerEmail, _ := emailFromJWT(middleware.UserIDTokenFromContext(ctx))
 		s.addRequestedWatchers(ctx, c.ID, callerEmail, watcherIDs)
 	}
-	s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
+	// An announcement has no watch list (it is addressed to project contacts by
+	// role, see announcementAudience), so its author is not subscribed.
+	if req.Type != "announcement" {
+		s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
+	}
 	// Watchers are persisted first (immediately above) because
 	// publishCaseCreatedEvent's own GetCaseByID re-fetch needs them already
 	// written to resolve Recipients.
-	publishCaseCreatedEvent(ctx, s.publisher, s.GetCaseByID, s.ProjectContactEmailsByRole, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req, c.ID)
+	publishCaseCreatedEvent(ctx, s.publisher, s.GetCaseByID, s.announcementContactEmails, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req, c.ID)
 	if req.Type == "service_request" && s.srNotices != nil {
 		s.srNotices.OnCreated(ctx, c.ID)
 	}
@@ -803,7 +807,8 @@ func (s *caseService) addRequestedWatchers(ctx context.Context, caseID, callerEm
 // themselves in watchList -- same reasoning as subscribeCommenterToWatchList,
 // applied at creation instead of on comment. Internal or external makes no
 // difference here: that distinction has no bearing on whether the creator
-// belongs on the watch list.
+// belongs on the watch list. Not called for an announcement, which has no
+// watch list (CreateCase skips it).
 //
 // creatorIdentity is c.CreatedBy, whatever shape it actually has -- NOT
 // reliably a resolved platform user id. It is one
@@ -1022,6 +1027,12 @@ func (s *caseService) GetCaseByID(ctx context.Context, id string) (domain.CaseVi
 	return s.repo.GetCaseByID(ctx, id, scope)
 }
 
+// announcementContactEmails resolves an announcement's contacts with the shared
+// rule (resolveAnnouncementContacts) against this service's repository.
+func (s *caseService) announcementContactEmails(ctx context.Context, projectID string, security bool) ([]string, error) {
+	return resolveAnnouncementContacts(ctx, s.repo.ProjectContactEmailsByRole, s.repo.ProjectHasSecurityContact, projectID, security)
+}
+
 // ProjectContactEmailsByRole implements CaseService.
 func (s *caseService) ProjectContactEmailsByRole(ctx context.Context, projectID, role string) ([]string, error) {
 	return s.repo.ProjectContactEmailsByRole(ctx, projectID, role)
@@ -1179,7 +1190,7 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 		if cv, err := s.GetCaseByID(ctx, req.CaseID); err != nil {
 			slog.ErrorContext(ctx, "create comment: enrich case for case.comment_added publish failed", "caseId", req.CaseID)
 		} else {
-			cv.WatchList = s.filterActiveWatchListUsers(ctx, cv, cv.WatchList)
+			cv.WatchList = s.caseEventWatchList(ctx, cv, cv.WatchList)
 			publishCommentAddedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.ProjectOnboardingInfo, cv, req, c.ID, authorName, actorEmail, isSupportEngineerResponse)
 		}
 	}
@@ -1255,6 +1266,9 @@ func (s *caseService) completeResponseSLAOnComment(ctx context.Context, caseID s
 // user row (the M2M CreateCaseCommentAs path deliberately has none -- see
 // that method's own doc comment) is skipped the same way
 // isSupportEngineerAuthor already treats it: can't confirm, not an error.
+//
+// An announcement has no watch list (it is addressed to project contacts by
+// role, see announcementAudience), so the repository insert is a no-op for one.
 func (s *caseService) subscribeCommenterToWatchList(ctx context.Context, caseID, actorEmail string) {
 	user, err := s.userRepo.GetUserByEmail(ctx, actorEmail)
 	if err != nil {
@@ -1912,7 +1926,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// comment.
 	if req.State != nil && before != nil && derefState(before.State) != *req.State && !adminReopen {
 		if label, ok := caseStateDisplayLabel[*req.State]; ok {
-			before.WatchList = s.filterActiveWatchListUsers(ctx, *before, before.WatchList)
+			before.WatchList = s.caseEventWatchList(ctx, *before, before.WatchList)
 			publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, req.ID, label, *before)
 		}
 	}
@@ -1949,7 +1963,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 					s.slaEngine.ApplyCaseStateEffects(ctx, req.ID, *cv.State)
 				}
 			}
-			cv.WatchList = s.filterActiveWatchListUsers(ctx, cv, cv.WatchList)
+			cv.WatchList = s.caseEventWatchList(ctx, cv, cv.WatchList)
 			publishSeverityChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req.ID, string(derefSeverity(oldSeverity)), string(*c.Severity), cv)
 		}
 	}
@@ -1989,7 +2003,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 // nothing to validate watchers against, so the check is skipped rather than
 // rejecting every watch-list update on such a case.
 //
-// See filterActiveWatchListUsers/isActiveProjectWatcher for this same
+// See caseEventWatchList/isActiveProjectWatcher for this same
 // eligibility question asked again later, pre-send, against an already-
 // persisted watch list rather than a new submission -- that one drops a
 // now-ineligible watcher silently instead of rejecting a request.
@@ -2051,8 +2065,9 @@ func (s *caseService) watcherRejectionMessage(ctx context.Context, who string) s
 	return msg + " can be added"
 }
 
-// filterActiveWatchListUsers keeps only the persisted watchers in watchList
-// who are still eligible RIGHT NOW: INTERNAL staff, or a REGISTERED, INVITED
+// caseEventWatchList is the watch list a case.* event about an existing case is
+// addressed through. For every type but an announcement it keeps only the
+// persisted watchers in watchList who are still eligible RIGHT NOW: INTERNAL staff, or a REGISTERED, INVITED
 // or RE-INVITED project_contact on cv's own project (an invited contact is
 // emailed too, and never gets the CSM link; adding a watcher still needs a
 // REGISTERED one, see validateWatchListProjectMembership), re-run here
@@ -2073,7 +2088,40 @@ func (s *caseService) watcherRejectionMessage(ctx context.Context, who string) s
 // validateWatchListProjectMembership, which fails the whole request on the
 // same error: there is no request to fail here, only a best-effort
 // notification about to go out regardless.
-func (s *caseService) filterActiveWatchListUsers(ctx context.Context, cv domain.CaseView, watchList []domain.WatchListUser) []domain.WatchListUser {
+//
+// An announcement has no watch list: for it this returns its announcementAudience
+// instead (the project contacts holding its role, resolved now, plus the locked
+// stakeholder rows), so every event publisher addresses it the way case.created
+// does. Whether it is a security announcement is read from the database (type
+// or the "Security Announcement" tag, as its visibility policy decides) and, if
+// that read fails, assumed to be, so the audience is never widened by an error.
+//
+// A failed role lookup is logged and not propagated: the event is best-effort
+// and goes out regardless, to the stakeholder rows and so the account's default
+// watchers only, so that one event does not reach the role contacts. (The four
+// publishers take no error from this step, and case.created, which resolves the
+// same contacts itself, skips its event on the same failure instead.)
+func (s *caseService) caseEventWatchList(ctx context.Context, cv domain.CaseView, watchList []domain.WatchListUser) []domain.WatchListUser {
+	if isAnnouncementCase(cv) {
+		var roleContacts []string
+		if cv.ProjectDetails != nil {
+			// Security by the database's own rule (type or tag), read for this
+			// case rather than taken from cv, whose tags load best-effort. If it
+			// cannot be read the announcement is treated as security, so the
+			// audience is never widened on an error.
+			security, secErr := s.repo.AnnouncementIsSecurity(ctx, cv.ID)
+			if secErr != nil {
+				slog.ErrorContext(ctx, "case event: classifying announcement failed, treating it as security", "caseId", cv.ID, "error", secErr)
+				security = true
+			}
+			var err error
+			roleContacts, err = s.announcementContactEmails(ctx, cv.ProjectDetails.ID, security)
+			if err != nil {
+				slog.ErrorContext(ctx, "case event: resolving announcement recipients failed", "caseId", cv.ID, "error", err)
+			}
+		}
+		return announcementAudience(watchList, roleContacts)
+	}
 	if cv.ProjectDetails == nil || len(watchList) == 0 {
 		return watchList
 	}
@@ -2117,7 +2165,7 @@ func isLiveContactState(state string) bool {
 // emailed about a case on projectID: either INTERNAL staff, or a
 // REGISTERED, INVITED or RE-INVITED project_contact on that project — the same two-part check validateWatchListProjectMembership
 // applies inline for a watch-list edit, factored out here so
-// filterActiveWatchListUsers can reuse it for a pre-send re-check instead.
+// caseEventWatchList can reuse it for a pre-send re-check instead.
 func (s *caseService) isActiveProjectWatcher(ctx context.Context, projectID, userID string) (bool, error) {
 	contact, err := s.projectContactRepo.GetProjectContactByUserID(ctx, projectID, userID, "")
 	if err == nil && isLiveContactState(contact.RegistrationState) {
@@ -2501,7 +2549,7 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 		return
 	}
 
-	cv.WatchList = s.filterActiveWatchListUsers(ctx, cv, cv.WatchList)
+	cv.WatchList = s.caseEventWatchList(ctx, cv, cv.WatchList)
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, s.AccountDefaultWatcherEmails, cv, "update case")
 	recipients := caseRecipients(cv, defaultWatchers)
 	if len(recipients) == 0 {

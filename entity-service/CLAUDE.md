@@ -324,7 +324,7 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
 
 ## Case emails say who is a project contact (`customerRecipients`)
 
-The five `case.*` email events (created, comment added, status changed, assigned, severity changed) carry `customerRecipients`, the part of `recipients` who get the customer-portal link: the case's watchers who are contacts of its project in state `REGISTERED`, `INVITED` or `RE-INVITED` (so an external user is never sent the CSM link; a `DEACTIVATED` contact or one with no state is not a contact, and an external watcher who is neither is left off the watch list, by `fetchCaseWatchers` and again by the pre-send `filterActiveWatchListUsers`, which keeps the same three states; `WatchListUser.IsProjectContact`, read by `fetchCaseWatchers` through `account_contact.user_id`), whatever their user type, so an internal user added as a contact is treated as a customer. A default watcher is never one (the five stakeholders and the onboarding owner, even when also a contact), nor is the case's assigned engineer (`withAssignedEngineer`: an internal user who is both gets the CSM link, since work notes exist only there; a customer project's engineer is not a contact, so nothing changes), nobody is one on an internal case (`work_item.is_internal`, hidden from the customer portal, so a customer link could not open it), and for an announcement every recipient resolved from the project's contacts is. Always sent (`caseCustomerRecipients`, never nil): `[]` means nobody is a contact. csm-notification-service sends them the customer link and everyone else the CSM link; a consumer without the field classifies by role. The events also carry `recipientUserIds` (lowercased email to user id, from the watch list, stakeholders included), which the consumer logs instead of addresses. Deploy csm-notification-service first, it decodes strictly.
+The five `case.*` email events (created, comment added, status changed, assigned, severity changed) carry `customerRecipients`, the part of `recipients` who get the customer-portal link: the case's watchers who are contacts of its project in state `REGISTERED`, `INVITED` or `RE-INVITED` (so an external user is never sent the CSM link; a `DEACTIVATED` contact or one with no state is not a contact, and an external watcher who is neither is left off the watch list, by `fetchCaseWatchers` and again by the pre-send `caseEventWatchList`, which keeps the same three states; `WatchListUser.IsProjectContact`, read by `fetchCaseWatchers` through `account_contact.user_id`), whatever their user type, so an internal user added as a contact is treated as a customer. A default watcher is never one (the five stakeholders and the onboarding owner, even when also a contact), nor is the case's assigned engineer (`withAssignedEngineer`: an internal user who is both gets the CSM link, since work notes exist only there; a customer project's engineer is not a contact, so nothing changes), nobody is one on an internal case (`work_item.is_internal`, hidden from the customer portal, so a customer link could not open it), and for an announcement every recipient resolved from the project's contacts is. Always sent (`caseCustomerRecipients`, never nil): `[]` means nobody is a contact. csm-notification-service sends them the customer link and everyone else the CSM link; a consumer without the field classifies by role. The events also carry `recipientUserIds` (lowercased email to user id, from the watch list, stakeholders included), which the consumer logs instead of addresses. Deploy csm-notification-service first, it decodes strictly.
 
 ## Announcements never name their author
 
@@ -1927,12 +1927,19 @@ Publishers (all best-effort and logged on failure, none fails the request):
   `security_report_analysis` it is the case's own resolved watch-list emails, unioned with the
   account's default-watcher stakeholders resolved fresh via
   `CaseRepository.AccountDefaultWatcherEmails` (see "Case watch list" below). For `announcement`
-  it is `CaseService.ProjectContactEmailsByRole`: every `project_contact` currently holding the
-  `SECURITY_CONTACT` project role when `req.IsSecurityAnnouncement` is true, else every contact
-  holding `PORTAL_USER`, bypassing the watch-list mechanism (a project contact often has no
-  matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). It falls back to the
-  case's own watch-list emails (still unioned with the account's default watchers) when no
-  contact holds the requested role.
+  it is `resolveAnnouncementContacts` over `CaseService.ProjectContactEmailsByRole`: every
+  `project_contact` holding `PORTAL_USER` for a general announcement; for a security announcement
+  (`req.IsSecurityAnnouncement` on creation; on later events the database rule, type SECURITY or the
+  "Security Announcement" tag, read by `CaseRepository.AnnouncementIsSecurity`, assumed security
+  if that read fails) every contact holding `SECURITY_CONTACT`, or every `PORTAL_USER`
+  contact when the project has no security contact by the database's own rule (`CaseRepository.ProjectHasSecurityContact`, which calls `project_has_security_contact`: any non-deactivated security contact counts, even one with no emailable state, and a failed check means no fallback; the lead-user role is not special-cased), bypassing the watch-list mechanism (a project contact often has no
+  matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). An announcement has no
+  watch list: `CreateCase` does not subscribe its author, and every later `case.*` event about it
+  (comment added, status changed, severity changed, assigned) is addressed the same way, the role
+  contacts resolved at send time plus the default watchers (`announcementAudience`, applied by
+  `caseEventWatchList`). Watcher rows an announcement already has, or gets from a watch-list
+  edit, are ignored. When no contact holds the role, only the default watchers are notified, and
+  with none nothing is published.
 
   `csm-notification-service`'s `handleCaseCreated` mirrors this split on the Chat side: its Google
   Chat alert is skipped for these four non-`"case"` types; they notify by email only.
@@ -4766,7 +4773,7 @@ changed.
   has none — see that method's own doc comment) is skipped the same way
   `isSupportEngineerAuthor` already treats it: can't confirm, not an error.
   This needed no new eligibility check of its own:
-  `validateWatchListProjectMembership`/`filterActiveWatchListUsers` already
+  `validateWatchListProjectMembership`/`caseEventWatchList` already
   apply to whatever ends up in `work_item_watcher` regardless of how it got
   there, so a commenter who later leaves the project is dropped from future
   emails by that existing mechanism exactly like any other persisted
@@ -4784,7 +4791,7 @@ changed.
   everything except case creation.** `validateWatchListProjectMembership`
   only ever ran once, when a watcher was first added — someone who later
   left the project (deactivated) kept being emailed indefinitely, since
-  nothing re-checked. `filterActiveWatchListUsers`/
+  nothing re-checked. `caseEventWatchList`/
   `isActiveProjectWatcher` (`case_service.go`) re-run a two-part check
   (INTERNAL staff, or a REGISTERED, INVITED or RE-INVITED `project_contact`
   on the case's project: an invited contact keeps getting the emails, while

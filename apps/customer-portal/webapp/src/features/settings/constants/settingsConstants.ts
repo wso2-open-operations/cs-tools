@@ -207,6 +207,9 @@ export const SETTINGS_USER_PENDING_STATUS = {
 export const SETTINGS_USER_PENDING_PROCESSING_TOOLTIP =
   "Still being processed. If it does not appear in a minute, retry the invitation.";
 
+/** Shown in the Role column when a contact holds no project role. */
+export const SETTINGS_USER_NO_ROLE_LABEL = "No project role";
+
 export const SETTINGS_USER_RETRY_TOOLTIP = "Retry invitation";
 
 export const SETTINGS_USER_DISMISS_TOOLTIP = "Dismiss";

@@ -74,6 +74,7 @@ describe("toWorkItemSla", () => {
       businessElapsedPercent: 50,
       startTime: "2026-07-01T10:00:00Z",
       stopTime: null,
+      scheduleState: null,
     });
   });
 
@@ -112,6 +113,17 @@ describe("toWorkItemSla", () => {
       businessElapsedPercent: 0,
       startTime: null,
       stopTime: null,
+      scheduleState: null,
     });
+  });
+
+  it("passes the schedule state through, and defaults it to null", () => {
+    const scheduleState = {
+      timezone: "America/New_York",
+      counting: true,
+      nextChangeOn: "2026-12-19T05:00:00Z",
+    };
+    expect(toWorkItemSla({ ...baseView, scheduleState }).scheduleState).toEqual(scheduleState);
+    expect(toWorkItemSla(baseView).scheduleState).toBeNull();
   });
 });

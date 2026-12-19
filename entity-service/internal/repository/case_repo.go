@@ -629,6 +629,20 @@ type CaseRepository interface {
 	// project with no contact holding role returns an empty slice, not an
 	// error.
 	ProjectContactEmailsByRole(ctx context.Context, projectID, role string) ([]string, error)
+	// AnnouncementIsSecurity reports whether the announcement caseID counts as a
+	// security announcement, by the same rule as the database's visibility
+	// policy (announcement_is_security): its announcement_type is SECURITY or it
+	// carries the "Security Announcement" tag. Read in one statement rather than
+	// from CaseView, whose tags are loaded best-effort. A caseID that is not an
+	// announcement returns an error. Used to choose an announcement's recipients.
+	AnnouncementIsSecurity(ctx context.Context, caseID string) (bool, error)
+	// ProjectHasSecurityContact reports whether projectID has a contact holding
+	// SECURITY_CONTACT who is not deactivated (a contact with no state counts), by
+	// calling the database's own project_has_security_contact, the function the
+	// announcement visibility policy uses. It decides whether a security
+	// announcement may fall back to the project's portal users, so the email rule
+	// cannot drift from the visibility rule.
+	ProjectHasSecurityContact(ctx context.Context, projectID string) (bool, error)
 	// UpdateCaseAssignee sets work_item.assigned_to_id to userID -- already
 	// resolved and validated as a real "user" row by the caller (CaseService.
 	// updateCaseAssignee, via GetUserByEmail) -- and bumps updated_on/updated_by,
@@ -3941,7 +3955,9 @@ func (r *caseRepo) CaseWatcherUserIDs(ctx context.Context, caseID string) ([]str
 	return ids, rows.Err()
 }
 
-// AddCaseWatcherIfAbsent implements CaseRepository.
+// AddCaseWatcherIfAbsent implements CaseRepository. It adds nothing for an
+// announcement, which has no watch list (its events go to project contacts by
+// role); the check is in the statement so a comment costs no extra read.
 func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID string) error {
 	// ON CONFLICT DO NOTHING against work_item_watcher's own UNIQUE
 	// (work_item_id, user_id) constraint, not a WHERE NOT EXISTS check --
@@ -3958,6 +3974,7 @@ func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID st
 		SELECT gen_random_uuid(), wi.id, $2
 		FROM work_item wi
 		WHERE wi.id = $1
+		  AND NOT EXISTS (SELECT 1 FROM announcement a WHERE a.id = wi.id)
 		ON CONFLICT (work_item_id, user_id) DO NOTHING`, caseID, userID)
 	if err != nil {
 		return fmt.Errorf("add case watcher if absent: %w", err)
@@ -4094,6 +4111,33 @@ func (r *caseRepo) GetCaseWorkaroundProvidedOn(ctx context.Context, caseID strin
 		return nil, fmt.Errorf("get case workaround provided on: %w", err)
 	}
 	return providedOn, nil
+}
+
+// AnnouncementIsSecurity implements CaseRepository.
+func (r *caseRepo) AnnouncementIsSecurity(ctx context.Context, caseID string) (bool, error) {
+	// An email-routing decision, not an access grant: read unrestricted so a
+	// row-level policy cannot hide the announcement or its tag and make a
+	// security announcement look general.
+	var security bool
+	err := r.db.QueryRow(WithSystemIdentity(ctx), `
+		SELECT announcement_is_security(a.id, a.announcement_type)
+		FROM announcement a
+		WHERE a.id = $1`, caseID).Scan(&security)
+	if err != nil {
+		return false, fmt.Errorf("announcement is security: %w", err)
+	}
+	return security, nil
+}
+
+// ProjectHasSecurityContact implements CaseRepository.
+func (r *caseRepo) ProjectHasSecurityContact(ctx context.Context, projectID string) (bool, error) {
+	// A routing decision, not an access grant: read unrestricted, as
+	// AnnouncementIsSecurity does.
+	var has bool
+	if err := r.db.QueryRow(WithSystemIdentity(ctx), `SELECT project_has_security_contact($1::uuid)`, projectID).Scan(&has); err != nil {
+		return false, fmt.Errorf("project has security contact: %w", err)
+	}
+	return has, nil
 }
 
 // ProjectContactEmailsByRole implements CaseRepository.

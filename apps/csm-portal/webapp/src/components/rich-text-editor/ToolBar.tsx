@@ -51,6 +51,8 @@ import {
   Button,
   IconButton,
   Typography,
+  Checkbox,
+  FormControlLabel,
 } from "@wso2/oxygen-ui";
 import { useEffect, useState, useCallback, useRef } from "react";
 import {
@@ -124,6 +126,7 @@ const Toolbar = ({
   enterToSubmit = false,
   enterInsertsLineBreak = false,
   imageUploader,
+  allowLinkNewTab = false,
 }: {
   onAttachmentClick?: () => void;
   /** Why attaching is off (the form is full): the button is disabled and says so. */
@@ -140,6 +143,11 @@ const Toolbar = ({
   enterInsertsLineBreak?: boolean;
   /** Stores a picked image instead of embedding it as base64; see {@link ImageUploadHandler}. */
   imageUploader?: ImageUploadHandler;
+  /**
+   * Offer an "Open in new tab" choice in the link popover. Off by default: only
+   * turn it on where the content is rendered with its link targets kept.
+   */
+  allowLinkNewTab?: boolean;
 }) => {
   const isDescribeIssue = variant === "describeIssue";
   const [editor] = useLexicalComposerContext();
@@ -165,6 +173,7 @@ const Toolbar = ({
   );
   const [linkUrl, setLinkUrl] = useState("");
   const [linkText, setLinkText] = useState("");
+  const [linkNewTab, setLinkNewTab] = useState(false);
 
   // Focus editor helper
   const focusEditor = useCallback(() => {
@@ -418,18 +427,27 @@ const Toolbar = ({
     });
   };
 
+  const resetLinkFields = () => {
+    setLinkUrl("");
+    setLinkText("");
+    setLinkNewTab(false);
+  };
+
   const onLinkClick = (event: React.MouseEvent<HTMLElement>) => {
     focusEditor();
     if (isLink) {
       editor.dispatchCommand(TOGGLE_LINK_COMMAND, null);
     } else {
+      resetLinkFields();
       setLinkAnchorEl(event.currentTarget as HTMLButtonElement);
       // getTextContent needs an active editor state, so read inside the editor.
       const selectedText = editor.getEditorState().read(() => {
         const selection = $getSelection();
         return $isRangeSelection(selection) ? selection.getTextContent() : null;
       });
-      if (selectedText !== null) setLinkText(selectedText);
+      if (selectedText !== null) {
+        setLinkText(selectedText);
+      }
     }
   };
 
@@ -453,13 +471,21 @@ const Toolbar = ({
               $setSelection(rangeSelection);
             }
           }
-          editor.dispatchCommand(TOGGLE_LINK_COMMAND, sanitized);
+          editor.dispatchCommand(
+            TOGGLE_LINK_COMMAND,
+            allowLinkNewTab
+              ? {
+                  url: sanitized,
+                  target: linkNewTab ? "_blank" : undefined,
+                  rel: linkNewTab ? "noopener noreferrer" : undefined,
+                }
+              : sanitized,
+          );
         }
       });
     }
     setLinkAnchorEl(null);
-    setLinkUrl("");
-    setLinkText("");
+    resetLinkFields();
   };
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -812,7 +838,10 @@ const Toolbar = ({
           <Popover
             open={Boolean(linkAnchorEl)}
             anchorEl={linkAnchorEl}
-            onClose={() => setLinkAnchorEl(null)}
+            onClose={() => {
+              setLinkAnchorEl(null);
+              resetLinkFields();
+            }}
             anchorOrigin={{
               vertical: "bottom",
               horizontal: "left",
@@ -852,6 +881,20 @@ const Toolbar = ({
                   inputLabel: { sx: { fontSize: "0.8125rem" } },
                 }}
               />
+              {allowLinkNewTab && (
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={linkNewTab}
+                      onChange={(e) => setLinkNewTab(e.target.checked)}
+                    />
+                  }
+                  label="Open in new tab"
+                  slotProps={{ typography: { sx: { fontSize: "0.8125rem" } } }}
+                  sx={{ mx: 0 }}
+                />
+              )}
               <Button
                 variant="contained"
                 size="small"

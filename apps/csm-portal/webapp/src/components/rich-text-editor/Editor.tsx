@@ -1010,6 +1010,7 @@ const Editor = ({
   minHeight = 150,
   showToolbar = true,
   toolbarVariant = "full",
+  allowLinkNewTab = false,
   onSubmitKeyDown,
   enterToSubmit = false,
   enterInsertsLineBreak = false,
@@ -1041,6 +1042,8 @@ const Editor = ({
   minHeight?: number | string;
   showToolbar?: boolean;
   toolbarVariant?: ToolbarVariant;
+  /** Offer "Open in new tab" in the toolbar's link popover; see the toolbar prop. */
+  allowLinkNewTab?: boolean;
   onSubmitKeyDown?: () => void;
   enterToSubmit?: boolean;
   /**
@@ -1185,6 +1188,7 @@ const Editor = ({
               }
               disabled={disabled}
               variant={toolbarVariant}
+              allowLinkNewTab={allowLinkNewTab}
               showKeyboardHint={showKeyboardHint}
               enterToSubmit={enterToSubmit}
               enterInsertsLineBreak={lineBreakMode}
