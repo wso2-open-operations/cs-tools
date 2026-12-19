@@ -51,6 +51,26 @@ func loadGenerateRateLimits(getenv func(string) string) (generateRateLimits, err
 	return generateRateLimits{PerMinute: perMinute, PerDay: perDay}, nil
 }
 
+// loadWso2CloudDirectoryLimits reads WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE and
+// WSO2_CLOUD_DIRECTORY_LIMIT_PER_DAY, each user's cap on WSO2 Cloud Directory API
+// lookups: whole numbers > 0, defaulting to
+// handler.DefaultWso2CloudDirectoryLimitPerMinute and ...PerDay. There is no
+// "off": the Directory API's limit is shared by every caller.
+func loadWso2CloudDirectoryLimits(getenv func(string) string) (generateRateLimits, error) {
+	perMinute, err := positiveIntEnv(getenv, "WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE", handler.DefaultWso2CloudDirectoryLimitPerMinute)
+	if err != nil {
+		return generateRateLimits{}, err
+	}
+	perDay, err := positiveIntEnv(getenv, "WSO2_CLOUD_DIRECTORY_LIMIT_PER_DAY", handler.DefaultWso2CloudDirectoryLimitPerDay)
+	if err != nil {
+		return generateRateLimits{}, err
+	}
+	if perDay < perMinute {
+		return generateRateLimits{}, fmt.Errorf("WSO2_CLOUD_DIRECTORY_LIMIT_PER_DAY (%d) must not be below WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE (%d)", perDay, perMinute)
+	}
+	return generateRateLimits{PerMinute: perMinute, PerDay: perDay}, nil
+}
+
 // positiveIntEnv reads key as a whole number > 0 (whitespace trimmed), or def
 // when it is unset or blank.
 func positiveIntEnv(getenv func(string) string, key string, def int) (int, error) {
