@@ -55,6 +55,12 @@ import type {
   SearchUpdatesPayload,
   UpdateDescription,
 } from "@features/updates/types/updates";
+import UpdateSeverityChip from "@features/updates/components/UpdateSeverityChip";
+import {
+  getAdvisorySeverityColor,
+  getHighestSeverityOfAdvisories,
+  getHighestSeverityOfDescriptions,
+} from "@features/updates/utils/severity";
 import {
   buildReportData,
   parseJsonStringArray,
@@ -248,6 +254,7 @@ function UpdateDetailsDialog({
                 border: `1px solid ${alpha(theme.palette[chipColor].main, 0.35)}`,
               }}
             />
+            <UpdateSeverityChip severity={getHighestSeverityOfDescriptions(descriptions)} />
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
             <X size={18} />
@@ -296,7 +303,7 @@ function UpdateDetailsDialog({
                               <Typography variant="body2" fontWeight={600}>
                                 {a.id}
                               </Typography>
-                              <Chip size="small" label={a.severity} color="error" variant="outlined" />
+                              <Chip size="small" label={a.severity} color={getAdvisorySeverityColor(a.severity) ?? "default"} variant="outlined" />
                             </Stack>
                             {a.overview && <HtmlOrText content={a.overview} />}
                           </Paper>
@@ -355,6 +362,7 @@ function ReportRowBlock({ row }: { row: ReportRow }): JSX.Element {
             border: `1px solid ${alpha(theme.palette[chipColor].main, 0.35)}`,
           }}
         />
+        <UpdateSeverityChip severity={getHighestSeverityOfAdvisories(row.securityAdvisories)} />
         <Box sx={{ flex: 1 }} />
         <Typography variant="caption" color="text.secondary">
           {row.released}
@@ -412,7 +420,7 @@ function ReportRowBlock({ row }: { row: ReportRow }): JSX.Element {
                 <Paper key={a.id} variant="outlined" sx={{ p: 1 }}>
                   <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
                     <Typography variant="body2" fontWeight={600}>{a.id}</Typography>
-                    <Chip size="small" label={a.severity} color="error" variant="outlined" />
+                    <Chip size="small" label={a.severity} color={getAdvisorySeverityColor(a.severity) ?? "default"} variant="outlined" />
                   </Stack>
                   {a.overview && <HtmlOrText content={a.overview} />}
                 </Paper>
@@ -862,7 +870,7 @@ export default function CsmUpdatesPage(): JSX.Element {
                             <Typography variant="body2">{levelKey}</Typography>
                           </TableCell>
                           <TableCell align="center">
-                            <Box sx={{ display: "flex", justifyContent: "center" }}>
+                            <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 1 }}>
                               <Chip
                                 label={entry.updateType.charAt(0).toUpperCase() + entry.updateType.slice(1)}
                                 size="small"
@@ -874,6 +882,9 @@ export default function CsmUpdatesPage(): JSX.Element {
                                   color: theme.palette[chipColor].dark,
                                   border: `1px solid ${alpha(theme.palette[chipColor].main, 0.35)}`,
                                 }}
+                              />
+                              <UpdateSeverityChip
+                                severity={getHighestSeverityOfDescriptions(entry.updateDescriptionLevels)}
                               />
                             </Box>
                           </TableCell>

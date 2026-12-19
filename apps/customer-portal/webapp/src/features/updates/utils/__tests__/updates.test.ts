@@ -20,10 +20,16 @@ import {
   getStatValue,
   getStatTooltipText,
   getPendingUpdateLevels,
+  getHighestAdvisorySeverity,
+  getAdvisorySeverityChipColor,
   NULL_PLACEHOLDER,
 } from "@features/updates/utils/updates";
 import { UPDATES_STATS } from "@features/updates/constants/updatesConstants";
-import type { RecommendedUpdateLevelItem } from "@features/updates/types/updates";
+import type {
+  RecommendedUpdateLevelItem,
+  SecurityAdvisory,
+  UpdateLevelEntry,
+} from "@features/updates/types/updates";
 
 const createUpdateLevelItem = (
   overrides: Partial<RecommendedUpdateLevelItem> = {},
@@ -194,6 +200,93 @@ describe("updates utilities", () => {
       const regular = rows.filter((r) => r.updateType === "regular");
       expect(security.length).toBe(9);
       expect(regular.length).toBe(2);
+    });
+  });
+
+  describe("advisory severity helpers", () => {
+    const advisory = (id: string, severity: string): SecurityAdvisory => ({
+      id,
+      overview: "",
+      severity,
+      description: "",
+      impact: "",
+      solution: "",
+      notes: "",
+      credits: "",
+    });
+    const entryWith = (
+      ...groups: SecurityAdvisory[][]
+    ): UpdateLevelEntry => ({
+      updateType: "security",
+      updateDescriptionLevels: groups.map(
+        (securityAdvisories) =>
+          ({ securityAdvisories }) as UpdateLevelEntry["updateDescriptionLevels"][number],
+      ),
+    });
+
+    it("returns null when there are no advisories", () => {
+      expect(getHighestAdvisorySeverity(entryWith([]))).toBeNull();
+      expect(getHighestAdvisorySeverity(entryWith())).toBeNull();
+      expect(getHighestAdvisorySeverity(undefined)).toBeNull();
+    });
+
+    it("tolerates a missing securityAdvisories field", () => {
+      const entry = {
+        updateType: "regular",
+        updateDescriptionLevels: [{}],
+      } as unknown as UpdateLevelEntry;
+      expect(getHighestAdvisorySeverity(entry)).toBeNull();
+    });
+
+    it("picks the highest severity across advisories and levels", () => {
+      expect(
+        getHighestAdvisorySeverity(
+          entryWith(
+            [advisory("ADV-0001", "Low"), advisory("ADV-0002", "High")],
+            [advisory("ADV-0003", "Medium")],
+          ),
+        ),
+      ).toBe("High");
+      expect(
+        getHighestAdvisorySeverity(
+          entryWith([advisory("ADV-0004", "High")], [advisory("ADV-0005", "Critical")]),
+        ),
+      ).toBe("Critical");
+    });
+
+    it("ranks case-insensitively and keeps the original label", () => {
+      expect(
+        getHighestAdvisorySeverity(
+          entryWith([advisory("ADV-0001", "low"), advisory("ADV-0002", "MEDIUM")]),
+        ),
+      ).toBe("MEDIUM");
+    });
+
+    it("ranks known severities above unknown ones, and surfaces unknown when alone", () => {
+      expect(
+        getHighestAdvisorySeverity(
+          entryWith([advisory("ADV-0001", "9.8"), advisory("ADV-0002", "Low")]),
+        ),
+      ).toBe("Low");
+      expect(
+        getHighestAdvisorySeverity(entryWith([advisory("ADV-0001", "9.8")])),
+      ).toBe("9.8");
+    });
+
+    it("ignores blank severities", () => {
+      expect(
+        getHighestAdvisorySeverity(entryWith([advisory("ADV-0001", "  ")])),
+      ).toBeNull();
+    });
+
+    it("maps severities to theme colours and unknown to null", () => {
+      expect(getAdvisorySeverityChipColor("Critical")).toBe("error");
+      expect(getAdvisorySeverityChipColor("high")).toBe("warning");
+      expect(getAdvisorySeverityChipColor("Medium")).toBe("info");
+      expect(getAdvisorySeverityChipColor("LOW")).toBe("success");
+      expect(getAdvisorySeverityChipColor("9.8")).toBeNull();
+      expect(getAdvisorySeverityChipColor(null)).toBeNull();
+      expect(getAdvisorySeverityChipColor(undefined)).toBeNull();
     });
   });
 });
