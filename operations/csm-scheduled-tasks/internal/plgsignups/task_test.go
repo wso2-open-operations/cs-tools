@@ -147,7 +147,7 @@ func TestOnlyTheFieldsUsedAreRequested(t *testing.T) {
 		"metadata.utm_source,metadata.utm_medium,metadata.utm_campaign," +
 		"metadata.initial_utm_source,metadata.initial_utm_medium,metadata.initial_utm_campaign," +
 		"metadata.referring_domain,metadata.initial_referring_domain,metadata.sign_in_method,metadata.preferred_language,metadata.region," +
-		"request.geo_ip.country"
+		"request.geo_ip.country_name"
 	if got != want {
 		t.Errorf("fields = %s", got)
 	}
@@ -276,14 +276,14 @@ func TestRegionAloneIsMetadataAndBlankRegionIsNot(t *testing.T) {
 	}
 }
 
-// The country is read from request.geo_ip.country, trimmed, and a blank one is not sent.
+// The country is read from request.geo_ip.country_name (the name, not its code), trimmed, and a blank one is not sent.
 func TestTheCountryIsReadFromTheRequestGeoObject(t *testing.T) {
 	for name, tc := range map[string]struct {
 		geo  map[string]any
 		want string
 	}{
-		"a country":     {map[string]any{"geo_ip": map[string]any{"country": " Sri Lanka "}}, "Sri Lanka"},
-		"blank":         {map[string]any{"geo_ip": map[string]any{"country": "  "}}, ""},
+		"a country":     {map[string]any{"geo_ip": map[string]any{"country_name": " Sri Lanka ", "country_code2": "LK"}}, "Sri Lanka"},
+		"blank":         {map[string]any{"geo_ip": map[string]any{"country_name": "  "}}, ""},
 		"no geo object": {nil, ""},
 	} {
 		h := registration("g", "c-g", "api-platform")

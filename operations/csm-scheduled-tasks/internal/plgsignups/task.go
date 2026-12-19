@@ -88,7 +88,7 @@ type event struct {
 }
 
 // countryField is where a Moesif event holds the visitor's country: the request's geo object.
-const countryField = "request.geo_ip.country"
+const countryField = "request.geo_ip.country_name"
 
 // Sync returns a registry.Task.Handler that lands the signups of the last
 // opts.Window. Rejected events are recorded, not returned as errors; an
