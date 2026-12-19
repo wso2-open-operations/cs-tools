@@ -29,13 +29,13 @@ func TestTaskSlaScheduleState(t *testing.T) {
 
 	t.Run("counting on a business day", func(t *testing.T) {
 		s := taskSlaScheduleState(slaScheduleWSO2BusinessDays, "IN_PROGRESS", fri)
-		if s == nil || !s.Counting || s.Timezone != "America/New_York" || s.NextChangeAt != "2026-01-10T05:00:00Z" {
+		if s == nil || !s.Counting || s.Timezone != "America/New_York" || s.NextChangeOn != "2026-01-10T05:00:00Z" {
 			t.Fatalf("unexpected state %+v", s)
 		}
 	})
 	t.Run("not counting on a weekend", func(t *testing.T) {
 		s := taskSlaScheduleState(slaScheduleWSO2BusinessDays, "IN_PROGRESS", sat)
-		if s == nil || s.Counting || s.NextChangeAt != "2026-01-12T05:00:00Z" {
+		if s == nil || s.Counting || s.NextChangeOn != "2026-01-12T05:00:00Z" {
 			t.Fatalf("unexpected state %+v", s)
 		}
 	})

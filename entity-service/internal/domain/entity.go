@@ -6828,8 +6828,8 @@ type TaskSlaScheduleState struct {
 	Timezone string `json:"timezone"`
 	// Counting is true when the current moment is on a business day.
 	Counting bool `json:"counting"`
-	// NextChangeAt is the next instant Counting flips (RFC 3339, UTC).
-	NextChangeAt string `json:"nextChangeAt"`
+	// NextChangeOn is the next instant Counting flips (RFC 3339, UTC).
+	NextChangeOn string `json:"nextChangeOn"`
 }
 
 // SearchTaskSlasResponse is the response for POST /task-slas/search.
