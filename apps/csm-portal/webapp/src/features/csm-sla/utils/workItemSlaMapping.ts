@@ -85,5 +85,6 @@ export function toWorkItemSla(view: TaskSlaView): WorkItemSla {
     startTime: view.startTime,
     stopTime: view.endTime,
     schedule: view.slaDefinition?.schedule ?? null,
+    scheduleState: view.scheduleState ?? null,
   };
 }

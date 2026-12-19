@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { WorkItemSlaTable } from "@features/csm-sla/components/WorkItemSlaTable";
 import type { WorkItemSla, WorkItemSlaList } from "@features/csm-sla/types/workItemSla";
+import { clearUserPreferredTimeZone, setUserPreferredTimeZone } from "@utils/dateTime";
 import { useGetWorkItemSlas } from "@features/csm-sla/api/useGetWorkItemSlas";
 
 vi.mock("@features/csm-sla/api/useGetWorkItemSlas", () => ({
@@ -40,6 +41,7 @@ const SLA_ROW: WorkItemSla = {
   startTime: "2026-07-01T10:00:00Z",
   stopTime: null,
   schedule: null,
+  scheduleState: null,
 };
 
 function mockResult(overrides: Partial<ReturnType<typeof useGetWorkItemSlas>>): void {
@@ -153,48 +155,65 @@ describe("WorkItemSlaTable", () => {
     ).toBeInTheDocument();
   });
 
-  describe("weekend not-counting note", () => {
-    const NOTE = "Weekend, not counting";
-    const SATURDAY = new Date("2026-12-19T17:00:00Z");
-    const WEDNESDAY = new Date("2026-12-16T17:00:00Z");
-    const BUSINESS_ROW: WorkItemSla = { ...SLA_ROW, schedule: "WSO2 Business days" };
+  describe("schedule state note", () => {
+    // 2026-12-19T05:00:00Z is Saturday 12:00 AM in New York (EST) and 10:30 AM in Kolkata.
+    const BOUNDARY = "2026-12-19T05:00:00Z";
+    const COUNTING_ROW: WorkItemSla = {
+      ...SLA_ROW,
+      scheduleState: { timezone: "America/New_York", counting: true, nextChangeAt: BOUNDARY },
+    };
+    const PAUSED_ROW: WorkItemSla = {
+      ...SLA_ROW,
+      scheduleState: {
+        timezone: "America/New_York",
+        counting: false,
+        nextChangeAt: "2026-12-21T05:00:00Z",
+      },
+    };
 
-    function renderRow(row: WorkItemSla, now: Date): void {
+    function renderRow(row: WorkItemSla, now: string): void {
       // Fake only Date so Testing Library / MUI timers keep running.
       vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(now);
+      vi.setSystemTime(new Date(now));
       mockResult({ data: { count: 1, slas: [row] } });
       render(<WorkItemSlaTable workItemId="case-1" workItemLabel="case" />);
     }
 
+    beforeEach(() => {
+      setUserPreferredTimeZone("Asia/Kolkata");
+    });
+
     afterEach(() => {
       vi.useRealTimers();
+      clearUserPreferredTimeZone();
     });
 
-    it("shows on a Saturday for an in-progress business-day row", () => {
-      renderRow(BUSINESS_ROW, SATURDAY);
-      expect(screen.getByText(NOTE)).toBeInTheDocument();
-      expect(screen.getByText("In progress")).toBeInTheDocument();
+    it("shows when counting, with the boundary in the schedule zone and the viewer zone", () => {
+      renderRow(COUNTING_ROW, "2026-12-18T20:00:00Z");
+      expect(
+        screen.getByText(
+          "Counting until Sat 12:00 AM New York time (Sat 10:30 AM GMT+5:30)",
+        ),
+      ).toBeInTheDocument();
     });
 
-    it("is hidden on a weekday", () => {
-      renderRow(BUSINESS_ROW, WEDNESDAY);
-      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    it("shows the weekend rule and resume time when not counting", () => {
+      renderRow(PAUSED_ROW, "2026-12-19T17:00:00Z");
+      expect(
+        screen.getByText(
+          "Weekend in New York, resumes Mon 12:00 AM New York time (Mon 10:30 AM GMT+5:30)",
+        ),
+      ).toBeInTheDocument();
     });
 
-    it("is hidden for a 24 x 7 row on a Saturday", () => {
-      renderRow({ ...SLA_ROW, schedule: "24 x 7" }, SATURDAY);
-      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    it("shows nothing when the row has no schedule state", () => {
+      renderRow(SLA_ROW, "2026-12-19T17:00:00Z");
+      expect(screen.queryByText(/counting until|resumes/i)).not.toBeInTheDocument();
     });
 
-    it("is hidden for a paused business-day row on a Saturday", () => {
-      renderRow({ ...BUSINESS_ROW, stage: "paused", stageLabel: "Paused" }, SATURDAY);
-      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
-    });
-
-    it("is hidden when the schedule is unknown on a Saturday", () => {
-      renderRow(SLA_ROW, SATURDAY);
-      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    it("hides the note once now is past the boundary, until the next refetch", () => {
+      renderRow(COUNTING_ROW, BOUNDARY);
+      expect(screen.queryByText(/counting until|resumes/i)).not.toBeInTheDocument();
     });
   });
 });

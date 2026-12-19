@@ -75,6 +75,7 @@ describe("toWorkItemSla", () => {
       startTime: "2026-07-01T10:00:00Z",
       stopTime: null,
       schedule: null,
+      scheduleState: null,
     });
   });
 
@@ -114,6 +115,7 @@ describe("toWorkItemSla", () => {
       startTime: null,
       stopTime: null,
       schedule: null,
+      scheduleState: null,
     });
   });
 
@@ -123,5 +125,15 @@ describe("toWorkItemSla", () => {
       slaDefinition: { ...baseView.slaDefinition, schedule: "WSO2 Business days" },
     });
     expect(row.schedule).toBe("WSO2 Business days");
+  });
+
+  it("carries the live schedule state onto the row", () => {
+    const scheduleState = {
+      timezone: "America/New_York",
+      counting: true,
+      nextChangeAt: "2026-12-19T05:00:00Z",
+    };
+    expect(toWorkItemSla({ ...baseView, scheduleState }).scheduleState).toEqual(scheduleState);
+    expect(toWorkItemSla(baseView).scheduleState).toBeNull();
   });
 });

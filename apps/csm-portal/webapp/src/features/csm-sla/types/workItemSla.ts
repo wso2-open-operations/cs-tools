@@ -53,6 +53,19 @@ export interface WorkItemSla {
   stopTime: string | null;
   /** Clock schedule name (e.g. "WSO2 Business days", "24 x 7"); null when unknown. */
   schedule: string | null;
+  /** Live schedule state of the clock; null unless it is an in-progress business-days clock. */
+  scheduleState: SlaScheduleState | null;
+}
+
+/**
+ * Whether a business-days clock is counting right now, and when that next
+ * changes, computed by the backend. `nextChangeAt` is ISO-8601 UTC;
+ * `timezone` is the IANA zone the schedule runs in.
+ */
+export interface SlaScheduleState {
+  timezone: string;
+  counting: boolean;
+  nextChangeAt: string;
 }
 
 export interface WorkItemSlaList {
@@ -77,6 +90,7 @@ export interface TaskSlaView {
     /** Clock schedule name (e.g. "WSO2 Business days", "24 x 7"). */
     schedule?: string | null;
   } | null;
+  scheduleState?: SlaScheduleState | null;
   stage: string | null;
   task: {
     id?: string | null;

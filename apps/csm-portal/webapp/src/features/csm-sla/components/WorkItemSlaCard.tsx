@@ -38,7 +38,7 @@ import { formatAbsoluteForUser } from "@utils/dateTime";
 import { formatRelativeTime } from "@features/csm-dashboard/utils/abtDashboard";
 import { useRelativeTimeTick } from "@components/RelativeTime";
 import type { WorkItemSla } from "@features/csm-sla/types/workItemSla";
-import { showsWeekendNotCounting } from "@features/csm-sla/utils/businessDayWeekend";
+import { buildScheduleStateNote } from "@features/csm-sla/utils/scheduleStateNote";
 
 /** The known, closed set of SLA stages that map to a curated chip color. */
 type KnownSlaStage = "in_progress" | "paused" | "completed" | "cancelled" | "breached";
@@ -237,6 +237,7 @@ export function WorkItemSlaCard({
               ) : (
                 slas.map((sla) => {
                   const elapsedPct = Math.min(Math.max(sla.businessElapsedPercent, 0), 100);
+                  const scheduleNote = buildScheduleStateNote(sla.scheduleState, new Date(now));
                   return (
                     <TableRow
                       key={sla.id}
@@ -257,15 +258,15 @@ export function WorkItemSlaCard({
                           color={stageColor(sla)}
                           label={sla.stageLabel}
                         />
-                        {showsWeekendNotCounting(sla, new Date(now)) && (
-                          <Tooltip title="This clock only counts Monday to Friday (New York time), so it is not advancing over the weekend.">
+                        {scheduleNote && (
+                          <Tooltip title={scheduleNote.tooltip}>
                             <Typography
                               component="span"
                               variant="caption"
                               color="text.secondary"
                               sx={{ ml: 1 }}
                             >
-                              Weekend, not counting
+                              {scheduleNote.text}
                             </Typography>
                           </Tooltip>
                         )}
