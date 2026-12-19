@@ -51,6 +51,8 @@ export interface WorkItemSla {
   startTime: string | null;
   /** ISO-8601 UTC; null while the SLA is still running. */
   stopTime: string | null;
+  /** Clock schedule name (e.g. "WSO2 Business days", "24 x 7"); null when unknown. */
+  schedule: string | null;
 }
 
 export interface WorkItemSlaList {
@@ -72,6 +74,8 @@ export interface TaskSlaView {
     name?: string | null;
     type?: string | null;
     target?: string | null;
+    /** Clock schedule name (e.g. "WSO2 Business days", "24 x 7"). */
+    schedule?: string | null;
   } | null;
   stage: string | null;
   task: {

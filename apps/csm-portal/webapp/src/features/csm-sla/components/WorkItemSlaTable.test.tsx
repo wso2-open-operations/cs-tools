@@ -15,7 +15,7 @@
 // under the License.
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { WorkItemSlaTable } from "@features/csm-sla/components/WorkItemSlaTable";
 import type { WorkItemSla, WorkItemSlaList } from "@features/csm-sla/types/workItemSla";
@@ -39,6 +39,7 @@ const SLA_ROW: WorkItemSla = {
   businessElapsedPercent: 50,
   startTime: "2026-07-01T10:00:00Z",
   stopTime: null,
+  schedule: null,
 };
 
 function mockResult(overrides: Partial<ReturnType<typeof useGetWorkItemSlas>>): void {
@@ -150,5 +151,50 @@ describe("WorkItemSlaTable", () => {
     expect(
       screen.getByRole("row", { name: "S1 - Response 100% elapsed" }),
     ).toBeInTheDocument();
+  });
+
+  describe("weekend not-counting note", () => {
+    const NOTE = "Weekend, not counting";
+    const SATURDAY = new Date("2026-12-19T17:00:00Z");
+    const WEDNESDAY = new Date("2026-12-16T17:00:00Z");
+    const BUSINESS_ROW: WorkItemSla = { ...SLA_ROW, schedule: "WSO2 Business days" };
+
+    function renderRow(row: WorkItemSla, now: Date): void {
+      // Fake only Date so Testing Library / MUI timers keep running.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+      mockResult({ data: { count: 1, slas: [row] } });
+      render(<WorkItemSlaTable workItemId="case-1" workItemLabel="case" />);
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("shows on a Saturday for an in-progress business-day row", () => {
+      renderRow(BUSINESS_ROW, SATURDAY);
+      expect(screen.getByText(NOTE)).toBeInTheDocument();
+      expect(screen.getByText("In progress")).toBeInTheDocument();
+    });
+
+    it("is hidden on a weekday", () => {
+      renderRow(BUSINESS_ROW, WEDNESDAY);
+      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    });
+
+    it("is hidden for a 24 x 7 row on a Saturday", () => {
+      renderRow({ ...SLA_ROW, schedule: "24 x 7" }, SATURDAY);
+      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    });
+
+    it("is hidden for a paused business-day row on a Saturday", () => {
+      renderRow({ ...BUSINESS_ROW, stage: "paused", stageLabel: "Paused" }, SATURDAY);
+      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    });
+
+    it("is hidden when the schedule is unknown on a Saturday", () => {
+      renderRow(SLA_ROW, SATURDAY);
+      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    });
   });
 });

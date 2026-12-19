@@ -74,6 +74,7 @@ describe("productDiscussionSlaToRow", () => {
       businessElapsedPercent: 0.7,
       startTime: "2026-01-01T00:00:00Z",
       stopTime: null,
+      schedule: null,
     });
   });
 

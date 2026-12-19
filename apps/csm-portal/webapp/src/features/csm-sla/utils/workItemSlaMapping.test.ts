@@ -74,6 +74,7 @@ describe("toWorkItemSla", () => {
       businessElapsedPercent: 50,
       startTime: "2026-07-01T10:00:00Z",
       stopTime: null,
+      schedule: null,
     });
   });
 
@@ -112,6 +113,15 @@ describe("toWorkItemSla", () => {
       businessElapsedPercent: 0,
       startTime: null,
       stopTime: null,
+      schedule: null,
     });
+  });
+
+  it("carries the definition schedule onto the row", () => {
+    const row = toWorkItemSla({
+      ...baseView,
+      slaDefinition: { ...baseView.slaDefinition, schedule: "WSO2 Business days" },
+    });
+    expect(row.schedule).toBe("WSO2 Business days");
   });
 });

@@ -28,6 +28,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
 import { Clock, RefreshCw } from "@wso2/oxygen-ui-icons-react";
@@ -37,6 +38,7 @@ import { formatAbsoluteForUser } from "@utils/dateTime";
 import { formatRelativeTime } from "@features/csm-dashboard/utils/abtDashboard";
 import { useRelativeTimeTick } from "@components/RelativeTime";
 import type { WorkItemSla } from "@features/csm-sla/types/workItemSla";
+import { showsWeekendNotCounting } from "@features/csm-sla/utils/businessDayWeekend";
 
 /** The known, closed set of SLA stages that map to a curated chip color. */
 type KnownSlaStage = "in_progress" | "paused" | "completed" | "cancelled" | "breached";
@@ -255,6 +257,18 @@ export function WorkItemSlaCard({
                           color={stageColor(sla)}
                           label={sla.stageLabel}
                         />
+                        {showsWeekendNotCounting(sla, new Date(now)) && (
+                          <Tooltip title="This clock only counts Monday to Friday (New York time), so it is not advancing over the weekend.">
+                            <Typography
+                              component="span"
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ ml: 1 }}
+                            >
+                              Weekend, not counting
+                            </Typography>
+                          </Tooltip>
+                        )}
                       </TableCell>
                       <TableCell>{sla.businessTimeLeftLabel}</TableCell>
                       <TableCell>{sla.businessElapsedLabel}</TableCell>
