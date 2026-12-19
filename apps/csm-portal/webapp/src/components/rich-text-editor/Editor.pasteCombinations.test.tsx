@@ -404,6 +404,13 @@ describe("plain-text paste: whitespace, newlines and carets", () => {
       expect(m.html()).toContain("<br>  - c<br>\tZ</pre>");
       expect(m.html().match(/<pre/g)?.length).toBe(1);
     });
+    it("an HTML-only picture with no text and no file pasted into a code block: no prompt, nothing inserted", async () => {
+      const m = mount(cfg, { value: "<pre><code>c</code></pre>", caret: "code" });
+      const offered = await pasteAnd(m, { "text/html": '<img src="https://example.com/p.png">' });
+      expect(offered).toEqual([]);
+      expect(m.html()).not.toContain("example.com");
+      expect(imgs()).toHaveLength(0);
+    });
     it("an HTML-only table with empty edge cells keeps its tabs (code block, and Remove Formatting)", async () => {
       const clip = { "text/html": "<table><tr><td></td><td>B</td><td></td></tr><tr><td>C</td><td></td><td></td></tr></table>" };
       const code = mount(cfg, { value: "<pre><code>c</code></pre>", caret: "code" });
@@ -622,6 +629,43 @@ describe("image paste", () => {
     expect(m.html()).not.toContain("https://example.com/p.png");
   });
 
+  it("[reply] one image file with HTML holding two remote pictures: Keep drops only the one the file stores, the other is a link", async () => {
+    const m = mount("reply");
+    await pasteAnd(
+      m,
+      {
+        "text/html":
+          '<img src="https://example.com/a.png" alt="a"><p>caption</p><p><img src="https://example.com/b.png" alt="b"></p>',
+        "text/plain": "caption",
+      },
+      "keep",
+      [png()],
+    );
+    expect(m.onImageUpload).toHaveBeenCalledTimes(1);
+    expect(imgs()).toHaveLength(1);
+    expect(m.html()).not.toContain("https://example.com/a.png");
+    expect(m.html()).toMatch(/<a href="https:\/\/example.com\/b.png"[^>]*>b<\/a>/);
+    expect(inlineText(m.html())).toContain("caption");
+  });
+
+  it("[reply] an image file whose data: copy is in the HTML: a remote picture beside it stays a link", async () => {
+    // The file is accounted for by its own base64 copy (same type and size), so the remote one is not it.
+    const m = mount("reply");
+    await pasteAnd(
+      m,
+      {
+        "text/html":
+          '<p>shot <img src="data:image/png;base64,AAAAAA==" alt="d"> and <img src="https://example.com/r.png" alt="r"></p>',
+        "text/plain": "shot and",
+      },
+      "keep",
+      [png()],
+    );
+    expect(m.onImageUpload).toHaveBeenCalledTimes(1);
+    expect(m.html()).not.toContain("data:image");
+    expect(m.html()).toMatch(/<a href="https:\/\/example.com\/r.png"[^>]*>r<\/a>/);
+  });
+
   it.each(["keep", "remove"] as Choice[])(
     "[reply/%s] copying cells from Excel (png of the range + table html) inserts one representation, not an image AND a table",
     async (choice) => {
@@ -631,9 +675,17 @@ describe("image paste", () => {
       // Pre-existing (ClipboardImagePlugin is untouched by the two commits).
       const m = mount("reply");
       await pasteAnd(m, { "text/html": EXCEL, "text/plain": EXCEL_TEXT }, choice, [png("cells.png")]);
-      const hasImage = imgs().length > 0;
-      const hasText = inlineText(m.html()).includes("Bob");
-      expect(hasImage && hasText).toBe(false);
+      // The cells arrive once, as the table or its tab-separated text; the picture of them never does.
+      expect(m.onImageUpload).not.toHaveBeenCalled();
+      expect(imgs()).toHaveLength(0);
+      if (choice === "keep") {
+        expect(m.html()).toBe(
+          "<table><tbody><tr><td><p>Name</p></td><td><p>Age</p></td></tr><tr><td><p>Bob</p></td><td><p>30</p></td></tr></tbody></table>",
+        );
+      } else {
+        expect(m.html()).toContain("Name\tAge");
+        expect(m.html()).toContain("Bob\t30");
+      }
     },
   );
 

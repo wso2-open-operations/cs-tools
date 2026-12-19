@@ -124,10 +124,21 @@ export function htmlToPastePlainText(html: string): string {
       out += "\n";
       return;
     }
-    if ((tag === "TD" || tag === "TH") && el.previousElementSibling) {
-      // A separator belongs to the cell's place in its row, so an empty cell still keeps its tab.
-      trimLineEnd();
-      out += "\t";
+    if (tag === "TD" || tag === "TH") {
+      // Each cell is converted on its own, so a <p> inside it adds no line break around the cell;
+      // the cells of a row are then joined by tabs. A separator belongs to the cell's place in its
+      // row, so an empty cell still keeps its tab.
+      const before = out;
+      out = "";
+      for (const child of Array.from(el.childNodes)) walk(child, inPre);
+      const cell = out.replace(/^[\n ]+/, "").replace(/[\n ]+$/, "");
+      out = before;
+      if (el.previousElementSibling) {
+        trimLineEnd();
+        out += "\t";
+      }
+      out += cell;
+      return;
     }
     const block = PLAIN_TEXT_BLOCK_TAGS.has(tag);
     if (block) endLine();

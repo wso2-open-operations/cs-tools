@@ -342,6 +342,16 @@ describe("htmlToPastePlainText", () => {
     ).toBe("A\t\n\tD");
   });
 
+  it("joins cells that hold block elements with a tab, not a line break, keeping empty cells", () => {
+    expect(htmlToPastePlainText("<table><tr><td><p>A</p></td><td><p>B</p></td></tr></table>")).toBe("A\tB");
+    expect(
+      htmlToPastePlainText(
+        "<table><tr><td><p>A</p></td><td><p></p></td><td><div>C</div></td></tr><tr><td><p>D</p></td><td></td><td><p>F</p></td></tr></table>",
+      ),
+    ).toBe("A\t\tC\nD\t\tF");
+    expect(htmlToPastePlainText("<table><tr><th><p>H1</p></th><th><p>H2</p></th></tr></table><p>after</p>")).toBe("H1\tH2\nafter");
+  });
+
   it("keeps a <pre>'s own newlines and ignores <style>", () => {
     expect(htmlToPastePlainText("<style>p{}</style><pre>a\n  b</pre>")).toBe("a\n  b");
   });

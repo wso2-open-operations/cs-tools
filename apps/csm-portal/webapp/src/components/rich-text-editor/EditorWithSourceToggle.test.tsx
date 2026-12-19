@@ -209,9 +209,12 @@ describe("EditorWithSourceToggle — whitespace survives the source -> rich swit
     const onChange = vi.fn();
     render(<EditorWithSourceToggle value={TYPED} onChange={onChange} />);
     fireEvent.click(screen.getByRole("switch")); // to source
+    expect(sourceBox()).not.toBeNull();
+    // Only what the returning editor reports counts, not the first rich editor's onChange.
+    onChange.mockClear();
     fireEvent.click(screen.getByRole("switch")); // and back: the editor re-reads the value
     await waitFor(() => expect(richEditor()).not.toBeNull());
-    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(TYPED));
     expect(onChange.mock.calls.at(-1)?.[0]).toBe(TYPED);
   });
 

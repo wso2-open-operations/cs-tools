@@ -379,12 +379,20 @@ export function trimTrailingLineBreaks(html: string): string {
   let p = runStart;
   while (p > 0 && isSpace(html[p - 1])) p -= 1;
   if (p > 0 && html[p - 1] === ">") {
+    // Find the `<` that opens the tag ending here, stepping over quoted attribute values (a `>`
+    // inside `title="a>b"` is not the end of an earlier tag). No `<` before another `>` or an
+    // unclosed quote means the `>` is not a tag's end.
     let k = p - 2;
-    while (k >= 0 && html[k] !== ">") k -= 1;
-    for (let i = k + 1; i < p - 1; i += 1) {
-      if (html[i] === "<" && (html[i + 1] === "p" || html[i + 1] === "P") && (i + 2 === p - 1 || isSpace(html[i + 2]))) {
-        return html;
+    while (k >= 0 && html[k] !== "<" && html[k] !== ">") {
+      const ch = html[k];
+      if (ch === '"' || ch === "'") {
+        k -= 1;
+        while (k >= 0 && html[k] !== ch) k -= 1;
       }
+      k -= 1;
+    }
+    if (k >= 0 && html[k] === "<" && (html[k + 1] === "p" || html[k + 1] === "P") && (k + 2 === p - 1 || isSpace(html[k + 2]))) {
+      return html;
     }
   }
   return html.slice(0, runStart) + html.slice(tailStart);

@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import MarkdownIt from "markdown-it";
 import { describe, expect, it } from "vitest";
 import { looksLikeMarkdown } from "./looksLikeMarkdown";
 
@@ -140,6 +141,26 @@ describe("looksLikeMarkdown", () => {
     ["an issue reference", "#123 broke"],
   ])("does not treat %s as Markdown", (_name, text) => {
     expect(looksLikeMarkdown(text)).toBe(false);
+  });
+});
+
+describe("looksLikeMarkdown agrees with markdown-it on what is a table", () => {
+  const renderer = new MarkdownIt();
+  it.each([
+    ["a single-column table", "| Name |\n| --- |\n| Alice |", true],
+    ["a single-column table without the leading pipe", "Name |\n--- |\nAlice |", true],
+    ["a single-column table without the trailing pipe", "| Name\n| ---\n| Alice", true],
+    ["an escaped pipe in a header cell", "| a \\| b | c |\n|---|---|", true],
+    ["two headers, three separator cells", "foo | bar\n---|---|---", false],
+    ["two headers, one separator cell", "| a | b |\n| --- |", false],
+    ["one header, two separator cells", "| a |\n|---|---|", false],
+    ["a pipe inside a code span (markdown-it still splits on it)", "`a|b` | c\n---|---", false],
+    ["an empty separator cell between columns", "a | b\n---||---", false],
+    ["a header that is a lone pipe", "|\n|---|", false],
+    ["an escaped trailing pipe", "| a \\|\n|---|---|", false],
+  ])("%s", (_name, text, isTable) => {
+    expect(renderer.render(text).includes("<table>"), "markdown-it").toBe(isTable);
+    expect(looksLikeMarkdown(text)).toBe(isTable);
   });
 });
 

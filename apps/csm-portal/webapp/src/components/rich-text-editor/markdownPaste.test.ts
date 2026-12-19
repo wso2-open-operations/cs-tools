@@ -130,6 +130,14 @@ describe("flattenTablesToParagraphs (a paste into a table cell)", () => {
     expect(html(dom)).toBe("<p>first second | one two | x y | a b</p>");
   });
 
+  it("keeps a row whose only content is a literal pipe; skips rows with no text at all", () => {
+    const dom = parse(
+      "<table><tr><td>|</td></tr><tr><td>|</td><td></td></tr><tr><td> </td><td></td></tr><tr><td>a</td></tr></table>",
+    );
+    flattenTablesToParagraphs(dom);
+    expect(html(dom)).toBe("<p>|</p><p>| | </p><p>a</p>");
+  });
+
   it("flattens a nested table into its outer row's text", () => {
     const dom = parse("<table><tr><td>a</td><td><table><tr><td>b</td></tr></table></td></tr></table>");
     flattenTablesToParagraphs(dom);
@@ -163,6 +171,21 @@ describe("mergeAdjacentParagraphs only merges plain, non-empty paragraphs", () =
     expect(merged("<p>A</p>middle<p>B</p>")).toBe("<p>A</p>middle<p>B</p>");
     expect(merged("<p>A</p>middle<p>B</p><p>C</p>")).toBe("<p>A</p>middle<p>B<br><br>C</p>");
     expect(merged("<p>A</p><p>B</p>tail<p>C</p>")).toBe("<p>A<br><br>B</p>tail<p>C</p>");
+  });
+
+  it("stays linear on a long run of short paragraphs (each paragraph's text is read once)", () => {
+    const dom = parse("<p>x</p>".repeat(8000));
+    const start = performance.now();
+    mergeAdjacentParagraphs(dom);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(dom.body.children).toHaveLength(1);
+    expect(dom.body.querySelectorAll("br")).toHaveLength(2 * 7999);
+  });
+
+  it("keeps merging each new neighbour after a merge and stops at a styled paragraph or text in between", () => {
+    expect(merged('<p>a</p><p>b</p><p>c</p><p class="x">d</p><p>e</p>tail<p>f</p><p>g</p>')).toBe(
+      '<p>a<br><br>b<br><br>c</p><p class="x">d</p><p>e</p>tail<p>f<br><br>g</p>',
+    );
   });
 
   it("merges across whitespace-only text and comments", () => {

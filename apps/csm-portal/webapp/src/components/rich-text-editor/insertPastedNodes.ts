@@ -201,7 +201,7 @@ function $selectEnd(node: LexicalNode): void {
  *    processor); at the start of a block it stays a block of its own;
  * 2. the rest is inserted BETWEEN the two halves of the caret's block (split up to the root
  *    or table cell, so a heading, quote or list item is split, never nested into);
- * 3. text after the caret joins a trailing pasted paragraph, otherwise stays in its own block
+ * 3. text after the caret joins a trailing pasted paragraph (not a heading), otherwise stays in its own block
  *    after the pasted content; an empty half is dropped, never left as `<p></p>`.
  *
  * The caret ends at the end of the pasted content. Call it inside an update.
@@ -261,7 +261,8 @@ export function $insertPastedNodes(selection: RangeSelection, nodes: LexicalNode
     while (tail && ($isListNode(tail) || ($isListItemNode(tail) && $isListNode(tail.getFirstChild())))) {
       tail = (tail as ElementNode).getFirstChild();
     }
-    if (tail && isTextualBlock(last) && $isElementNode(tail)) {
+    // Only a paragraph takes the tail in: a pasted heading stays the heading that was pasted.
+    if (tail && $isParagraphNode(last) && $isElementNode(tail)) {
       caretIndex = last.getChildrenSize();
       last.append(...tail.getChildren());
       tail.remove();

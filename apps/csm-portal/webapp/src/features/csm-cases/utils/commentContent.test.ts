@@ -478,6 +478,16 @@ describe("trimTrailingLineBreaks", () => {
     expect(trimTrailingLineBreaks("")).toBe("");
   });
 
+  it("reads the opening tag of a breaks-only paragraph past a > inside a quoted attribute", () => {
+    expect(trimTrailingLineBreaks('<p>Hi</p><p title="a>b"><br></p>')).toBe('<p>Hi</p><p title="a>b"><br></p>');
+    expect(trimTrailingLineBreaks("<p>Hi</p><p title='a>b' class=\"c\"><br><br></p>")).toBe(
+      "<p>Hi</p><p title='a>b' class=\"c\"><br><br></p>",
+    );
+    expect(trimTrailingLineBreaks('<p title="x>y">Hi<br></p>')).toBe('<p title="x>y">Hi</p>');
+    expect(trimTrailingLineBreaks("<p>Hi<br></p>")).toBe("<p>Hi</p>");
+    expect(trimTrailingLineBreaks('<p>Hi</p><span title="a>b"><br></p>')).toBe('<p>Hi</p><span title="a>b"></p>');
+  });
+
   it("is linear: tens of thousands of <br> are trimmed or left alone fast", () => {
     const brs = "<br>".repeat(50_000);
     let started = performance.now();

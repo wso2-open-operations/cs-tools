@@ -783,6 +783,11 @@ const PasteNormalizationPlugin = ({
             );
             return true;
           }
+          // Nothing to put in the code (an HTML-only picture with no alt text): never the prompt.
+          if (hasMeaningfulHtmlContent(html)) {
+            event.preventDefault();
+            return true;
+          }
         }
 
         // HTML with nothing in it (a lone <meta>, empty blocks) has nothing to keep: its
@@ -845,14 +850,35 @@ const PasteNormalizationPlugin = ({
       convertWordListsToHtmlLists(dom);
       unwrapNestedPreCodeElements(dom);
       collapseEmptyParagraphElements(dom);
+      // A picture that is also on the clipboard as a file is stored from that file; only its
+      // HTML copy is dropped. A `data:` copy is matched by type and size; other base64 images go
+      // to the uploader below.
+      const dataImages = () =>
+        Array.from(dom.querySelectorAll("img")).filter((img) =>
+          /^data:/i.test((img.getAttribute("src") ?? "").trim()),
+        ).length;
+      const dataBefore = dataImages();
+      dropDataImagesMatchingFiles(dom, pendingPaste.imageFiles);
+      // A remote copy cannot be matched by its bytes: each file not matched above accounts for one
+      // foreign image, the first ones in document order (a copied picture's own <img> comes first).
+      // The rest are not on the clipboard as files and become links like any other.
+      let unmatchedFiles = pendingPaste.hasImageFile
+        ? Math.max(pendingPaste.imageFiles.length, 1) - (dataBefore - dataImages())
+        : 0;
       // Never hot-link a foreign image: a link, or nothing when the picture file is stored on its
       // own. An image of this app (copied out of an editor: a `blob:` preview, a stored `/<uuid>`)
       // stays an image, within the inline image limits. A `data:` image is left for the upload
       // step below.
       let room = limitImages ? inlineImagesInEditor(editor) : null;
       const result: { refused: ImagePasteRefusal | null } = { refused: null };
+      for (const img of Array.from(dom.querySelectorAll("img"))) {
+        if (unmatchedFiles <= 0) break;
+        const src = (img.getAttribute("src") ?? "").trim();
+        if (/^data:/i.test(src) || isAppImageSrc(src, pendingPaste.appImageSrcs)) continue;
+        img.remove();
+        unmatchedFiles -= 1;
+      }
       imagesToLinks(dom, {
-        dropAll: pendingPaste.hasImageFile,
         decide: (img) => {
           const src = (img.getAttribute("src") ?? "").trim();
           if (/^data:/i.test(src)) return "keep";
@@ -871,9 +897,6 @@ const PasteNormalizationPlugin = ({
       if (result.refused) onPasteError?.(result.refused);
       // A picture the pasted HTML carries as base64 is uploaded like a pasted
       // picture file (or dropped), never embedded in the comment.
-      // A picture that is also on the clipboard as a file is stored from that file;
-      // only its HTML copy is dropped. Other base64 images go to the uploader below.
-      dropDataImagesMatchingFiles(dom, pendingPaste.imageFiles);
       uploadPastedDataImages(dom, room ?? inlineImagesInEditor(editor), onImageUpload, (reason) =>
         onPasteError?.(reason),
       );

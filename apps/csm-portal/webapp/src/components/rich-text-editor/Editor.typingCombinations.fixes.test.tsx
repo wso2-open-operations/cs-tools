@@ -64,7 +64,9 @@ both("Normal over two headings applies to both", async (c) => {
   c.selectAll();
   await c.block("paragraph");
   await settle();
-  expect(c.html()).not.toContain("<h2");
+  // "Normal" also sets the body font size on the text.
+  const N = (t: string) => `<p><span style="font-size: 1rem;">${t}</span></p>`;
+  expect(c.html()).toBe(N("a") + N("b"));
 }, "<h2>a</h2><h2>b</h2>");
 
 both("Quote over a paragraph and a heading", async (c) => {
@@ -475,6 +477,39 @@ describe("draft restore keeps editor-authored trailing line breaks", () => {
   });
 });
 
+// The HTML importer keeps a `<br>` inside a link (`<a>one<br>two</a>`): the line split only
+// looked at the paragraph's own children, so the two lines became ONE item/heading.
+describe("reply box: lines broken inside a link are converted per line, link kept on each", () => {
+  const LINKED = '<p><a href="https://example.com">one<br>two</a></p>';
+  const A = (t: string) => `<a href="https://example.com" class="editor-link">${t}</a>`;
+  reply("Bullet List makes one item per line", async (c) => {
+    c.selectAll();
+    await c.click("Bullet List");
+    await settle();
+    expect(c.html()).toBe(`<ul class="editor-list-ul"><li value="1">${A("one")}</li><li value="2">${A("two")}</li></ul>`);
+  }, LINKED);
+  reply("Heading 2 makes one heading per line", async (c) => {
+    c.selectAll();
+    await c.block("h2");
+    await settle();
+    expect(c.html()).toBe(`<h2>${A("one")}</h2><h2>${A("two")}</h2>`);
+  }, LINKED);
+  reply("Align Center applies to each line as a paragraph of its own", async (c) => {
+    c.selectAll();
+    await c.click("Align Center");
+    await settle();
+    expect(c.html()).toBe(`<p style="text-align: center;">${A("one")}</p><p style="text-align: center;">${A("two")}</p>`);
+  }, LINKED);
+  reply("a link after plain lines, with a blank line inside it", async (c) => {
+    c.selectAll();
+    await c.click("Numbered List");
+    await settle();
+    expect(c.html()).toBe(
+      `<ol class="editor-list-ol"><li value="1">x</li><li value="2">${A("one")}</li><li value="3">${A("two")}</li></ol>`,
+    );
+  }, '<p>x<br><a href="https://example.com">one<br><br>two</a></p>');
+});
+
 // An existing empty paragraph (HTML import of `<p><br></p>` has no LineBreakNode) inside the
 // selection was counted as kept content, so Bullet/Numbered List left an empty item for it.
 describe("reply box: list conversion drops empty paragraphs of the selection, like blank <br> lines", () => {
@@ -502,14 +537,14 @@ describe("reply box: list conversion drops empty paragraphs of the selection, li
     c.selectAll();
     await c.click("Bullet List");
     await settle();
-    expect((c.html().match(/<li/g) ?? []).length).toBe(1);
+    expect(c.html()).toBe('<ul class="editor-list-ul"><li value="1"></li></ul>');
   }, "<p><br></p><p><br></p>");
   it("normal editor (flag off): the empty paragraph becomes an empty item as before", async () => {
     const c = mount("normal", "<p>a</p><p><br></p><p>b</p>");
     c.selectAll();
     await c.click("Bullet List");
     await settle();
-    expect((c.html().match(/<li/g) ?? []).length).toBe(3);
+    expect(c.html()).toBe('<ul class="editor-list-ul"><li value="1">a</li><li value="2"></li><li value="3">b</li></ul>');
   });
   reply("a heading conversion keeps the empty paragraph (blank lines are dropped for lists only)", async (c) => {
     c.selectAll();

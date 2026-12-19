@@ -37,13 +37,21 @@ export function rememberInlineImageSize(previewUrl: string, bytes: number): void
   previewSizes.set(previewUrl, bytes);
 }
 
+/**
+ * The bytes a base64 payload decodes to, from its length. Whitespace (a line-wrapped payload)
+ * is not data, so it is removed before the length and the padding are read.
+ */
+export function base64DecodedBytes(payload: string): number {
+  const body = payload.replace(/\s/g, "");
+  const padding = body.endsWith("==") ? 2 : body.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((body.length * 3) / 4) - padding);
+}
+
 /** The bytes a `data:...;base64,` image decodes to, from its length (0 for anything else). */
 export function dataImageBytes(src: string): number {
   const comma = src.indexOf(",");
   if (!/^data:/i.test(src) || comma < 0) return 0;
-  const body = src.slice(comma + 1);
-  const padding = body.endsWith("==") ? 2 : body.endsWith("=") ? 1 : 0;
-  return Math.max(0, Math.floor((body.length * 3) / 4) - padding);
+  return base64DecodedBytes(src.slice(comma + 1));
 }
 
 /**

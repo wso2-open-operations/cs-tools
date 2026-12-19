@@ -42,30 +42,31 @@ function isMergeableParagraph(el: Element): boolean {
  */
 export function mergeAdjacentParagraphs(dom: Document): void {
   const body = dom.body;
-  let child = body.firstElementChild;
-  while (child) {
-    // Only whitespace-only text and comments may lie between two paragraphs that are joined: any
-    // other text (`<p>A</p>middle<p>B</p>`) sits between them, so joining would move it after both.
-    const gap: Node[] = [];
-    let after: Node | null = child.nextSibling;
-    while (
-      after &&
-      (after.nodeType === Node.COMMENT_NODE ||
-        (after.nodeType === Node.TEXT_NODE && (after.textContent ?? "").trim() === ""))
-    ) {
-      gap.push(after);
-      after = after.nextSibling;
-    }
-    if (after && after.nodeType === Node.ELEMENT_NODE && isMergeableParagraph(child) && isMergeableParagraph(after as Element)) {
+  for (let child = body.firstElementChild; child; child = child.nextElementSibling) {
+    // Judged once per paragraph: a merge only adds text, so a mergeable target stays mergeable
+    // (re-reading its growing textContent after every merge was quadratic).
+    if (!isMergeableParagraph(child)) continue;
+    for (;;) {
+      // Only whitespace-only text and comments may lie between two paragraphs that are joined: any
+      // other text (`<p>A</p>middle<p>B</p>`) sits between them, so joining would move it after both.
+      const gap: Node[] = [];
+      let after: Node | null = child.nextSibling;
+      while (
+        after &&
+        (after.nodeType === Node.COMMENT_NODE ||
+          (after.nodeType === Node.TEXT_NODE && (after.textContent ?? "").trim() === ""))
+      ) {
+        gap.push(after);
+        after = after.nextSibling;
+      }
+      if (!after || after.nodeType !== Node.ELEMENT_NODE || !isMergeableParagraph(after as Element)) break;
       const next = after as Element;
       for (const node of gap) node.parentNode?.removeChild(node);
       child.appendChild(dom.createElement("br"));
       child.appendChild(dom.createElement("br"));
       while (next.firstChild) child.appendChild(next.firstChild);
       next.remove();
-      continue; // look at the same paragraph against its new neighbour
     }
-    child = child.nextElementSibling;
   }
 }
 
@@ -178,11 +179,12 @@ export function flattenTablesToParagraphs(dom: Document): void {
         Array.from(row.children)
           .filter((cell) => cell.tagName === "TD" || cell.tagName === "TH")
           // Block/<br> structure becomes whitespace first (`textContent` would glue `a<br>b` into `ab`).
-          .map((cell) => htmlToPastePlainText(cell.innerHTML).replace(/\s+/g, " ").trim())
-          .join(" | "),
+          .map((cell) => htmlToPastePlainText(cell.innerHTML).replace(/\s+/g, " ").trim()),
       )
-      .filter((text) => text.replace(/[\s|]/g, "") !== "")
-      .map((text) => {
+      // A row is empty when no cell has text; a cell holding a literal `|` is text.
+      .filter((cells) => cells.some((cell) => cell !== ""))
+      .map((cells) => {
+        const text = cells.join(" | ");
         const p = dom.createElement("p");
         p.textContent = text;
         return p;
@@ -205,6 +207,8 @@ export function flattenTablesToParagraphs(dom: Document): void {
  * - `<hr>` is dropped (the editor has no horizontal rule).
  * - A loose list's `<li><p>` and a quote's `<blockquote><p>` are unwrapped (their
  *   paragraphs joined by `<br><br>` in a quote): both hold inline content in the editor.
+ * - Two adjacent top-level `<ol>`s whose second does not continue the first's numbering get an
+ *   empty `<p>` between them, so the editor keeps both start numbers (it merges adjacent lists).
  */
 export function markdownToPasteDom(markdown: string): Document {
   const html = sanitizeRichTextHtml(markdownToHtml(markdown));
@@ -243,5 +247,30 @@ export function markdownToPasteDom(markdown: string): Document {
 
   unwrapNestedPreCodeElements(dom);
   collapseEmptyParagraphElements(dom);
+  separateRenumberedOrderedLists(dom);
   return dom;
+}
+
+/** An `<ol>`'s first number (`start`, 1 when absent or not a number). */
+function olStart(ol: Element): number {
+  const start = Number.parseInt(ol.getAttribute("start") ?? "", 10);
+  return Number.isFinite(start) ? start : 1;
+}
+
+/**
+ * The editor joins two adjacent lists of the same type into one (a Lexical `ListNode`
+ * transform), so a second top-level `<ol>` that does not continue the numbering of the one
+ * before it (`1) a` `2) b`, then `5. c`: a new delimiter starts a new list) would lose its start
+ * number. An empty paragraph between them keeps both lists and their numbers; an `<ol>` that
+ * continues the count (`start` = previous start + its items) is left to merge. Mutates `dom`.
+ */
+function separateRenumberedOrderedLists(dom: Document): void {
+  for (const ol of Array.from(dom.body.children)) {
+    if (ol.tagName !== "OL") continue;
+    const previous = ol.previousElementSibling;
+    if (previous?.tagName !== "OL") continue;
+    const items = Array.from(previous.children).filter((c) => c.tagName === "LI").length;
+    if (olStart(ol) === olStart(previous) + items) continue;
+    ol.before(dom.createElement("p"));
+  }
 }

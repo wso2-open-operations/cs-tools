@@ -26,7 +26,8 @@
  *   lines between items are fine, a prose line breaks the run)
  * - a blockquote: two or more consecutive `> text` lines, or one followed by another
  *   Markdown signal (a lone `> app@1.0.0 build` from npm, or `>30 days`, is not one)
- * - a GFM table (a header row with pipes, then a `|---|---|` row)
+ * - a GFM table (a header row with pipes, then a `|---|---|` row with as many cells; one
+ *   column is enough: `| a |` then `| --- |`)
  * - `**bold**` (not glued to a word, so `2**3**4` is not bold) or `__bold text__`
  *   (a space inside, so a Python `__init__` is not bold)
  * - `[text](url)` where the url is http(s), mailto:, `./`, `../`, `/` or `#anchor`
@@ -47,13 +48,51 @@ const FENCE = /^ {0,3}(?:`{3,}|~{3,})[\w+#.-]*[ \t]*$/;
 const HEADING = /^ {0,3}#{1,6}[ \t]+\S/;
 const LIST_LINE = /^ {0,6}(?:[-*+]|\d{1,3}[.)])[ \t]+\S/;
 const BLOCKQUOTE = /^ {0,3}>[ \t]?\S/;
-const TABLE_SEPARATOR = /^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$/;
+const SEPARATOR_CELL = /^:?-{3,}:?$/;
 // Not glued to a word or a slash: `**/node_modules/**` and `src/**/test/**` are globs, not bold.
 const STAR_BOLD = /(?<![\w*/])\*\*(?=[^\s*/])[^*\n]{1,200}?(?<=[^\s*/])\*\*(?![\w*/])/;
 // Words (no whitespace, no underscore) separated by blanks: unambiguous, so no backtracking blow-up.
 const UNDERSCORE_BOLD = /(?<![\w_])__[^\s_]{1,100}(?:[ \t]+[^\s_]{1,100}){1,20}__(?![\w_])/;
 const LINK = /\[[^\][\n]{1,200}\]\((?:https?:\/\/|mailto:|\.{1,2}\/|\/|#)[^)\s]{0,500}\)/;
 const STRIKE = /~~[^\s~][^~\n]{0,200}(?<=[^\s~])~~/;
+
+/**
+ * The number of cells of a GFM table separator row (`|---|:--:|`, `--- |`), or 0 when the
+ * line is not one. As markdown-it reads it: split on every `|`, an empty cell only at
+ * either end; here each cell also needs three dashes, and the row at least one pipe.
+ */
+function separatorCells(line: string): number {
+  if (!line.includes("|")) return 0;
+  const cells = line.split("|");
+  let count = 0;
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i].trim();
+    if (cell === "") {
+      if (i === 0 || i === cells.length - 1) continue;
+      return 0;
+    }
+    if (!SEPARATOR_CELL.test(cell)) return 0;
+    count++;
+  }
+  return count;
+}
+
+/**
+ * The number of cells of a table header row, as markdown-it counts them: split on every `|`
+ * not preceded by a backslash (a pipe in a code span splits too), one empty cell at either
+ * end dropped. 0 when the line has no pipe.
+ */
+function headerCells(line: string): number {
+  const text = line.trim();
+  if (!text.includes("|")) return 0;
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "|" && text[i - 1] !== "\\") count++;
+  }
+  if (text.startsWith("|")) count--;
+  if (count > 0 && text.endsWith("|") && text[text.length - 2] !== "\\") count--;
+  return count;
+}
 
 export function looksLikeMarkdown(input: string): boolean {
   const text = input.slice(0, MAX_SCANNED_CHARS);
@@ -76,7 +115,12 @@ export function looksLikeMarkdown(input: string): boolean {
     } else {
       quoteRun = 0;
     }
-    if (previous.includes("|") && TABLE_SEPARATOR.test(line)) return true;
+    if (previous.includes("|")) {
+      // A header row and a separator row with the same number of cells (markdown-it renders
+      // nothing else as a table).
+      const cells = separatorCells(line);
+      if (cells > 0 && cells === headerCells(previous)) return true;
+    }
     if (LIST_LINE.test(line)) {
       if (quoteSeen) return true; // a quote line plus a list line
       listSeen = true;

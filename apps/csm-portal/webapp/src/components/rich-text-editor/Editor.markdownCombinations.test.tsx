@@ -514,6 +514,9 @@ describe("invariants: every document, every caret context, both choices", () => 
     expectSafeAndTidy(html);
     const text = visibleText(html);
 
+    // Every document prompts (see above) wherever Markdown can land; only a code block bypasses
+    // the dialog and pastes the source literally. A missing prompt must fail, not pass as literal.
+    expect(prompted, "Markdown prompt shown").toBe(ctx !== "code");
     if (choice === "plain" || !prompted) {
       // Nothing introduced, nothing lost: every non-empty source line is still there verbatim.
       for (const line of md.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
@@ -606,9 +609,16 @@ describe("known gaps: these degrade silently", () => {
     expect(simple(html)).toBe("<h1>S</h1><p>multi spaces inside</p>");
   });
 
-  it("(gap) adjacent ordered lists with different delimiters merge and the second start number is lost", async () => {
+  it("adjacent ordered lists with different delimiters stay two lists: the second keeps its start number", async () => {
     const { html } = await run("root", "1) paren\n2) two\n\n5. five\n6. six", "markdown");
-    expect(simple(html)).toBe("<ol><li>paren</li><li>two</li><li>five</li><li>six</li></ol>");
+    expect(html).toContain('<ol start="5"');
+    // An empty line between them: the editor joins two adjacent lists of one type.
+    expect(simple(html)).toBe('<ol><li>paren</li><li>two</li></ol><p><br></p><ol start="5"><li>five</li><li>six</li></ol>');
+  });
+
+  it("a second ordered list that continues the count merges into the first (nothing is lost)", async () => {
+    const { html } = await run("root", "1) paren\n2) two\n\n3. three", "markdown");
+    expect(simple(html)).toBe("<ol><li>paren</li><li>two</li><li>three</li></ol>");
   });
 
   it("(gap) a GFM table whose separator row has fewer than three dashes per column is not detected (pastes as plain text)", async () => {
@@ -718,6 +728,24 @@ describe("blocks pasted into a heading, list item, table cell or mid-line", () =
     fireEvent.click(screen.getByRole("button", { name: "Paste as Markdown" }));
     await tick();
     expect(simple(onChange.mock.calls.at(-1)?.[0] as string)).toBe("<ul><li>x</li><li>y</li></ul><p>hello</p>");
+  });
+
+  it("a heading pasted at the start of a paragraph stays a heading of its own: the paragraph's text is not pulled into it", async () => {
+    for (const [doc, expected] of [
+      ["## H", "<h2>H</h2><p>tail</p>"],
+      ["- x\n- y\n\n## H", "<ul><li>x</li><li>y</li></ul><h2>H</h2><p>tail</p>"],
+      ["- x\n- y\n\nlast", "<ul><li>x</li><li>y</li></ul><p>lasttail</p>"],
+    ] as const) {
+      cleanup();
+      const onChange = vi.fn();
+      render(<Editor autoFocus showToolbar={false} onChange={onChange} value="<p>tail</p>" {...REPLY} />);
+      act(() => { getLexical().update(() => { firstText().select(0, 0); }, { discrete: true }); });
+      paste({ "text/plain": doc });
+      await tick();
+      fireEvent.click(screen.getByRole("button", { name: "Paste as Markdown" }));
+      await tick();
+      expect(simple(onChange.mock.calls.at(-1)?.[0] as string), doc).toBe(expected);
+    }
   });
 
   it("Keep Formatting of a rendered list at the end of a heading or list item uses the same insertion", async () => {

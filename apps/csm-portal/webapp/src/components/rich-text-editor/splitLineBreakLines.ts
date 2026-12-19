@@ -15,6 +15,7 @@
 // under the License.
 
 import {
+  $copyNode,
   $createParagraphNode,
   $getRoot,
   $getSelection,
@@ -23,6 +24,7 @@ import {
   $isElementNode,
   $isParagraphNode,
   $isTextNode,
+  type ElementNode,
   type LexicalNode,
   type ParagraphNode,
   type PointType,
@@ -37,6 +39,66 @@ function owningParagraph(node: LexicalNode): ParagraphNode | null {
     current = current.getParent();
   }
   return null;
+}
+
+/**
+ * The HTML importer keeps a `<br>` inside an inline element (`<a>one<br>two</a>`), where
+ * the line split, which reads the paragraph's own children, would not see it. Lifts every
+ * such break up to the paragraph, wrapping each piece of the element's content in a copy
+ * of it (`<a>one</a><br><a>two</a>`), so the link stays on every line. Selection points
+ * on text are kept; an element point on a split element moves to the piece it was in.
+ */
+function $liftBreaksOutOfInlines(
+  paragraph: ParagraphNode,
+  points: PointType[],
+): void {
+  const lift = (element: ElementNode): void => {
+    for (const child of element.getChildren()) {
+      if ($isElementNode(child) && child.isInline()) lift(child);
+    }
+    if (!element.getChildren().some($isLineBreakNode)) return;
+
+    // Element points on `element` by child, so they can follow the child they were before.
+    const onElement = points
+      .filter((point) => point.type === "element" && point.getNode().is(element))
+      .map((point) => ({ point, offset: point.offset }));
+    const children = element.getChildren();
+    let piece: ElementNode = element;
+    let last: LexicalNode = element;
+    for (const child of children) {
+      if ($isLineBreakNode(child)) {
+        last.insertAfter(child);
+        last = child;
+        piece = $copyNode(element);
+      } else if (!piece.is(element)) {
+        if (!piece.isAttached()) last.insertAfter(piece);
+        piece.append(child);
+        last = piece;
+      }
+    }
+    // The point stays before the child it was before (after the last child at the end).
+    for (const { point, offset } of onElement) {
+      const atEnd = offset >= children.length;
+      const child = children[atEnd ? children.length - 1 : offset];
+      const parent = child.getParentOrThrow();
+      point.set(parent.getKey(), child.getIndexWithinParent() + (atEnd ? 1 : 0), "element");
+    }
+    if (element.getChildrenSize() === 0) element.remove();
+  };
+  // Element points on the paragraph itself keep the child they were before.
+  const onParagraph = points
+    .filter((point) => point.type === "element" && point.getNode().is(paragraph))
+    .map((point) => ({ point, before: paragraph.getChildAtIndex(point.offset) }));
+  for (const child of paragraph.getChildren()) {
+    if ($isElementNode(child) && child.isInline()) lift(child);
+  }
+  for (const { point, before } of onParagraph) {
+    if (before?.isAttached() && before.getParent()?.is(paragraph)) {
+      point.set(paragraph.getKey(), before.getIndexWithinParent(), "element");
+    } else if (!before) {
+      point.set(paragraph.getKey(), paragraph.getChildrenSize(), "element");
+    }
+  }
 }
 
 /** Index in `children` where each line starts (a line ends at a LineBreakNode). */
@@ -71,6 +133,9 @@ function childOffsetIn(paragraph: ParagraphNode, point: PointType): number | nul
  * between LineBreakNodes, so converting the paragraph as it stands would make
  * ONE list item/heading holding several `<br>`-separated lines.
  *
+ * A `<br>` inside a link (or another inline element) counts too: it is lifted to the
+ * paragraph first, the link wrapping each line's piece.
+ *
  * Only plain paragraphs are touched, and only the selected lines are split
  * out: the lines before and after stay together in their own paragraph (with
  * their `<br>`s) so unselected text is not re-spaced. The selection is kept
@@ -96,6 +161,7 @@ export function $splitSelectedLinesIntoParagraphs(
     : [selection.anchor, selection.focus];
 
   for (const paragraph of paragraphs) {
+    $liftBreaksOutOfInlines(paragraph, [start, end]);
     const children = paragraph.getChildren();
     if (!children.some($isLineBreakNode)) {
       // No `<br>` to split on (an imported `<p><br></p>` is an empty paragraph, not a line break),

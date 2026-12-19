@@ -34,6 +34,12 @@ describe("isFlatClipboardHtml", () => {
     expect(isFlatClipboardHtml("<p class=MsoNormal>just text</p>")).toBe(true);
   });
 
+  it("keeps a code view's styled spans flat, even underlined or struck-through by style only", () => {
+    expect(
+      isFlatClipboardHtml('<div><span style="text-decoration:underline;color:#ce9178">**x**</span><span style="text-decoration:line-through">y</span></div>'),
+    ).toBe(true);
+  });
+
   it("treats pre/code as flat", () => {
     expect(isFlatClipboardHtml("<pre><code>a **b**</code></pre>")).toBe(true);
   });
@@ -47,6 +53,9 @@ describe("isFlatClipboardHtml", () => {
     ["a link", '<p><a href="https://x.com">x</a></p>'],
     ["bold", "<p><b>x</b></p>"],
     ["italic", "<p><em>x</em></p>"],
+    ["underline", "<p><u>**literal**</u></p>"],
+    ["strikethrough", "<p><s>x</s></p>"],
+    ["a <strike> or <del>", "<p><strike>x</strike><del>y</del></p>"],
     ["an image", '<img src="https://x.com/a.png">'],
     ["a Word list paragraph", '<p class=MsoListParagraph style="text-indent:-.25in;mso-list:l0 level1 lfo1">First</p>'],
     ["a Word numbered list with the mso-list style only", '<p style="mso-list:l0 level1 lfo2">1.&nbsp;One</p>'],
