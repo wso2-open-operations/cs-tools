@@ -30738,6 +30738,25 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/TaskSlaDefinitionRef'
+        scheduleState:
+          type: object
+          nullable: true
+          description: >-
+            Present only for an in-progress clock on the business-days
+            schedule. Says whether the clock is counting right now and when
+            that next changes, so clients need no timezone or weekend rule of
+            their own.
+          properties:
+            timezone:
+              type: string
+              description: IANA zone the schedule's day boundaries are decided in.
+            counting:
+              type: boolean
+              description: True on a business day in that zone, false over the weekend.
+            nextChangeAt:
+              type: string
+              format: date-time
+              description: UTC instant at which counting next flips.
         stage:
           type: string
           nullable: true
