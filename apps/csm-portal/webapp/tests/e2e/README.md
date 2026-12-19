@@ -266,3 +266,21 @@ Set `E2E_SHOT_DIR=<dir>` to also save a picture of each step: the region the ste
 inside a 100dvh shell, so a full-page picture would only show its top). The webapp must be a build that has the merged
 Standard changes tab (rebuild the compose service `csm-portal-webapp` after changing it:
 `docker-compose -p csmcr up -d --build csm-portal-webapp` from the repository root).
+
+## WSO2 Cloud tab (mocked backend)
+
+`specs/wso2-cloud/wso2-cloud-tab.spec.ts` drives the WSO2 Cloud tab in a real browser with every `/wso2-cloud...`
+call and `/users/me` answered by `utils/fakeWso2CloudApi.ts`. That file holds no rules of its own: it hands each call
+to the tab's Vitest fake (`src/features/csm-wso2-cloud/test/fakeCloudRequestsBackend.ts`), loaded at run time, so the
+browser specs and the page tests share one set of backend rules. Nothing reaches WSO2 Cloud, Salesforce or a database,
+and nothing is written. It needs a captured `approver` session (skipped without one, like the other specs).
+
+What it checks: the Organizations page starts empty and says it searches by exact handle or ID; an email is refused in
+the page before any call; a handle in any case opens the org; an unknown handle says so; over the per-user Directory
+lookup limit (a 429, `overDirectoryLimit`) the page shows when to try again; the org page's monthly active users (this
+month so far, last month, the table of months, "No MAU recorded yet."); approving someone else's pending upgrade, and
+the backend's refusal when the requester approves their own; the AI credits page's totals and rows, and that a row's handle is read only when its Show is clicked (one request).
+
+```bash
+node_modules/.bin/playwright test tests/e2e/specs/wso2-cloud/
+```
