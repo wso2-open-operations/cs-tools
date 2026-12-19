@@ -17,8 +17,19 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { SchedulePublicHoliday } from "../types";
-import { holidayNote, holidaysByPersonAndDay, withHolidayNote } from "./publicHolidays";
+import type { SchedulePublicHoliday, StoredPublicHoliday } from "../types";
+import {
+  dayHolidayBadge,
+  dayHolidayNote,
+  HOLIDAY_TAG_KINDS,
+  holidayNote,
+  holidaysByPersonAndDay,
+  holidaySourceLabel,
+  shiftIsoDate,
+  storedTitlesFor,
+  vacationDays,
+  withHolidayNote,
+} from "./publicHolidays";
 
 const poya: SchedulePublicHoliday = {
   userId: "u1",
@@ -42,5 +53,91 @@ describe("public holidays", () => {
     expect(withHolidayNote(undefined, poya)).toBe("Public holiday: Il Full Moon Poya Day (Sri Lanka)");
     expect(withHolidayNote("Ann · LK", undefined)).toBe("Ann · LK");
     expect(withHolidayNote(undefined, undefined)).toBeUndefined();
+  });
+});
+
+const stored = (over: Partial<StoredPublicHoliday>): StoredPublicHoliday => ({
+  country: "Sri Lanka",
+  date: "2027-12-24",
+  title: "Christmas Eve",
+  source: "MANUAL",
+  ...over,
+});
+
+describe("year-end vacation days", () => {
+  it("names a person's year-end vacation day as such", () => {
+    expect(holidayNote({ ...poya, title: "Year-end vacation", kind: "YEAR_END_VACATION" })).toBe(
+      "Year-end vacation (Sri Lanka)",
+    );
+    // A different name is still given.
+    expect(holidayNote({ ...poya, title: "Company shutdown", kind: "YEAR_END_VACATION" })).toBe(
+      "Year-end vacation: Company shutdown (Sri Lanka)",
+    );
+  });
+
+  it("badges a day YE-VAC only when every stored day is a vacation day", () => {
+    const vac = stored({ kind: "YEAR_END_VACATION" });
+    expect(dayHolidayBadge([vac])).toBe("YE-VAC");
+    expect(dayHolidayBadge([vac, stored({ country: "India", kind: "PUBLIC_HOLIDAY" })])).toBe("PH");
+    // An older server sends no kind: a public holiday.
+    expect(dayHolidayBadge([stored({})])).toBe("PH");
+  });
+
+  it("groups the hover line by kind", () => {
+    expect(
+      dayHolidayNote([
+        stored({ title: "Year-end vacation", kind: "YEAR_END_VACATION" }),
+        stored({ country: "India", title: "Christmas", kind: "PUBLIC_HOLIDAY" }),
+      ]),
+    ).toBe("Year-end vacation (Sri Lanka) · Public holiday: Christmas (India)");
+  });
+
+  it("takes both holiday tags off the rota", () => {
+    expect(HOLIDAY_TAG_KINDS.has("PH")).toBe(true);
+    expect(HOLIDAY_TAG_KINDS.has("YE-VAC")).toBe(true);
+    expect(HOLIDAY_TAG_KINDS.has("ALLO_IND")).toBe(false);
+  });
+});
+
+describe("holidaySourceLabel", () => {
+  it("names who added a day, never their email", () => {
+    expect(holidaySourceLabel(stored({ updatedBy: "lena@x.test", updatedByName: " Lena Perera " }))).toBe("Added by Lena Perera");
+    expect(holidaySourceLabel(stored({ updatedBy: "lena@x.test" }))).toBe("Added in the portal");
+    expect(holidaySourceLabel(stored({ source: "CALENDAR" }))).toBe("From the holiday calendar");
+  });
+});
+
+describe("storedTitlesFor", () => {
+  it("lists one country's names, most used first", () => {
+    const list = [
+      stored({ date: "2027-01-01", title: "Poya" }),
+      stored({ date: "2027-02-01", title: "Poya" }),
+      stored({ date: "2027-02-04", title: "Independence Day" }),
+      stored({ country: "India", title: "Diwali" }),
+      stored({ date: "2027-03-01", title: "  " }),
+    ];
+    expect(storedTitlesFor(list, "Sri Lanka")).toEqual(["Poya", "Independence Day"]);
+    expect(storedTitlesFor(list, "India")).toEqual(["Diwali"]);
+  });
+});
+
+describe("vacationDays", () => {
+  it("lists every day of the range, across a year end", () => {
+    expect(vacationDays("2027-12-30", "2028-01-02")).toEqual({
+      days: ["2027-12-30", "2027-12-31", "2028-01-01", "2028-01-02"],
+    });
+    expect(vacationDays("2027-12-20", "2027-12-20")).toEqual({ days: ["2027-12-20"] });
+  });
+
+  it("refuses a backwards, too long or missing range", () => {
+    expect(vacationDays("2027-12-20", "2027-12-19")).toEqual({ error: "The last day is before the first." });
+    expect(vacationDays("2027-12-01", "2028-01-01")).toEqual({ error: "Mark at most 31 days at a time." });
+    expect("days" in vacationDays("2027-12-01", "2027-12-31")).toBe(true);
+    expect(vacationDays("2027-12-20", "")).toEqual({ error: "Pick the last day of the vacation." });
+  });
+
+  it("shifts a date by days", () => {
+    expect(shiftIsoDate("2027-12-31", 1)).toBe("2028-01-01");
+    expect(shiftIsoDate("2027-03-01", -1)).toBe("2027-02-28");
   });
 });

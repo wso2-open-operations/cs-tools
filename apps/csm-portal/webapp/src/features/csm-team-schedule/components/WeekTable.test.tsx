@@ -495,3 +495,18 @@ describe("WeekTable: a rota admin editing the week", () => {
     expect(screen.getByRole("combobox", { name: "Add someone to Weekend Day L1 support on Tue 22" })).toBeInTheDocument();
   });
 });
+
+describe("WeekTable: a public holiday on the day header", () => {
+  it("marks a stored holiday's day and names it on hover", () => {
+    const { container } = renderWeek({
+      assignments: [assignment({ name: "Ben", rotaDate: "2026-09-21", shiftCode: EVENING.code })],
+      dayHolidays: [{ country: "Sri Lanka", date: "2026-09-22", title: "Vesak", source: "MANUAL" }],
+    });
+    const headers = [...container.querySelectorAll<HTMLElement>("thead th:not(.lab)")];
+    expect(headers).toHaveLength(7);
+    expect(headers[1]).toHaveClass("phd");
+    expect(headers[1].title).toBe("Public holiday: Vesak (Sri Lanka)");
+    expect(within(headers[1]).getByText("PH")).toBeInTheDocument();
+    expect(headers[0]).not.toHaveClass("phd");
+  });
+});

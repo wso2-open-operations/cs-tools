@@ -47,6 +47,7 @@ type fakePublicHolidayRepo struct {
 	listed    []domain.StoredPublicHoliday
 	countries []string
 	manual    []domain.PublicHolidayDay
+	kind      string
 	actor     string
 	deleted   []string // "country|date"
 	missing   bool     // DeleteHoliday finds nothing
@@ -69,8 +70,9 @@ func (f *fakePublicHolidayRepo) StoredCountries(context.Context) ([]string, erro
 }
 
 // UpsertManualHolidays records the days and the actor.
-func (f *fakePublicHolidayRepo) UpsertManualHolidays(_ context.Context, _ string, days []domain.PublicHolidayDay, actor string, _ time.Time) (int, error) {
+func (f *fakePublicHolidayRepo) UpsertManualHolidays(_ context.Context, _, kind string, days []domain.PublicHolidayDay, actor string, _ time.Time) (int, error) {
 	f.manual = append(f.manual, days...)
+	f.kind = kind
 	f.actor = actor
 	return len(days), nil
 }
@@ -297,14 +299,15 @@ func TestPublicHolidayRefresh_OneAtATime(t *testing.T) {
 }
 
 // TestPublicHolidaySearch_OnlyThePeopleItAppliesTo checks that Search returns each holiday only for the
-// people of its country, sorted by date, with where the country came from.
+// people of its country, sorted by date, with where the country came from and its kind (a day stored
+// with no kind is a public holiday).
 func TestPublicHolidaySearch_OnlyThePeopleItAppliesTo(t *testing.T) {
 	repo := &fakePublicHolidayRepo{people: basePeople(), indiaKey: "phoenix",
 		locations: map[string]string{frUser: "France"},
 		stored: map[string][]domain.PublicHolidayDay{
 			"Sri Lanka": {{Country: "Sri Lanka", Date: "2026-11-24", Title: "Il Full Moon Poya Day"}},
 			"India":     {{Country: "India", Date: "2026-11-24", Title: "Guru Nanak Jayanti"}},
-			"France":    {{Country: "France", Date: "2026-11-11", Title: "Armistice"}},
+			"France":    {{Country: "France", Date: "2026-11-11", Title: "Armistice", Kind: domain.PublicHolidayKindYearEndVacation}},
 		}}
 	svc := NewPublicHolidayService(repo, alwaysUnrestrictedAccess{}, nil, nil)
 	resp, err := svc.Search(context.Background(), domain.SearchSchedulePublicHolidaysRequest{
@@ -314,9 +317,12 @@ func TestPublicHolidaySearch_OnlyThePeopleItAppliesTo(t *testing.T) {
 		t.Fatalf("Search: %v", err)
 	}
 	want := []domain.SchedulePublicHoliday{
-		{UserID: frUser, Date: "2026-11-11", Title: "Armistice", Country: "France", CountrySource: domain.PublicHolidayCountryFromEmployee},
-		{UserID: lkUser, Date: "2026-11-24", Title: "Il Full Moon Poya Day", Country: "Sri Lanka", CountrySource: domain.PublicHolidayCountryFromTeam},
-		{UserID: inUser, Date: "2026-11-24", Title: "Guru Nanak Jayanti", Country: "India", CountrySource: domain.PublicHolidayCountryFromTeam},
+		{UserID: frUser, Date: "2026-11-11", Title: "Armistice", Country: "France", CountrySource: domain.PublicHolidayCountryFromEmployee,
+			Kind: domain.PublicHolidayKindYearEndVacation},
+		{UserID: lkUser, Date: "2026-11-24", Title: "Il Full Moon Poya Day", Country: "Sri Lanka", CountrySource: domain.PublicHolidayCountryFromTeam,
+			Kind: domain.PublicHolidayKindPublicHoliday},
+		{UserID: inUser, Date: "2026-11-24", Title: "Guru Nanak Jayanti", Country: "India", CountrySource: domain.PublicHolidayCountryFromTeam,
+			Kind: domain.PublicHolidayKindPublicHoliday},
 	}
 	if !reflect.DeepEqual(resp.Holidays, want) || resp.Count != 3 {
 		t.Fatalf("got %+v", resp.Holidays)

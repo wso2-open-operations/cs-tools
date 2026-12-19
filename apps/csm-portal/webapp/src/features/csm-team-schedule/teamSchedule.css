@@ -668,6 +668,16 @@
   z-index: 2;
 }
 
+/* A holiday badge is a second line in the day header. While a holiday is in
+   view the first row is fixed at a height that holds it, and the zone row
+   sticks below that, so scrolling never slides it over a badge. */
+.csm-ts .tw.roster.split.hasph thead tr:first-child th {
+  height: 40px;
+}
+.csm-ts .tw.roster.split.hasph thead tr.zrow th {
+  top: 40px;
+}
+
 /* Where the two sticky axes cross, the engineer column still wins. */
 .csm-ts .tw.roster.split thead tr.zrow th.lab {
   z-index: 4;
@@ -3688,6 +3698,92 @@
   padding-inline: 3px;
 }
 
+/* A day that is a stored public holiday (any country): its header carries the
+   same stripe and a small PH badge, named on hover. In edit mode a portal or
+   rota admin clicks the header to mark or clear one (DayHolidayDialog). */
+.csm-ts .tw thead th.phd {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--exc-bg) 22%, transparent) 0 4px,
+    transparent 4px 9px
+  );
+}
+.csm-ts .tw thead th .phb {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--exc-bg);
+  color: var(--exc-fg);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  letter-spacing: 0.03em;
+}
+.csm-ts .tw.roster thead th.day .phb {
+  display: block;
+  width: max-content;
+  margin: 2px auto 0;
+}
+/* Today and the selected day set the header's whole background; the stripe
+   is laid over their tint so a holiday still shows on those days. */
+.csm-ts .tw.roster thead th.day.phd.today {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--exc-bg) 22%, transparent) 0 4px, transparent 4px 9px),
+    linear-gradient(color-mix(in srgb, var(--today) 13%, transparent), color-mix(in srgb, var(--today) 13%, transparent)),
+    var(--surface-solid);
+}
+.csm-ts .tw.roster thead th.day.phd.sel {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--exc-bg) 22%, transparent) 0 4px, transparent 4px 9px),
+    linear-gradient(color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 16%, transparent)),
+    var(--surface-solid);
+}
+.csm-ts .tw.roster thead th.day.phd.sel.today {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--exc-bg) 22%, transparent) 0 4px, transparent 4px 9px),
+    linear-gradient(color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--accent) 22%, transparent)),
+    var(--surface-solid);
+}
+/* In edit mode the day inside the header is a button: it looks like the
+   header text and fills the cell, and the ring is drawn on the header. */
+.csm-ts .tw.roster thead th.day .phbtn {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.csm-ts .tw.roster thead th.day .phbtn:focus-visible {
+  outline: none;
+}
+.csm-ts .tw.roster thead th.day.phedit {
+  cursor: pointer;
+}
+.csm-ts .tw.roster thead th.day.phedit:hover,
+.csm-ts .tw.roster thead th.day.phedit:has(.phbtn:focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.csm-ts .pk-scrim .picker.dhd { width: min(440px, 100%); }
+.csm-ts .dhd-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; overflow-y: auto; }
+.csm-ts .dhd-none { margin: 0; font-size: 12.5px; color: var(--muted); }
+.csm-ts .dhd-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.csm-ts .dhd-list li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.csm-ts .dhd-t { display: flex; flex-direction: column; min-width: 0; flex: 1; font-size: 12.5px; }
+.csm-ts .dhd-t small { color: var(--muted); font-size: 11.5px; }
+.csm-ts .dhd-add { display: grid; grid-template-columns: 140px 1fr; gap: 10px; }
+.csm-ts .dhd-add .rrs-field + .rrs-field { margin-top: 0; }
+.csm-ts .dhd-add select,
+.csm-ts .dhd-add input { height: 32px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); padding: 0 9px; font: inherit; font-size: 12.5px; color: var(--ink); }
+.csm-ts .dhd-note { margin: 0; }
+.csm-ts .dhd-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+
 /* Rota reminder Cc picker: chips for the people copied, and a search box that
    suggests the family's members. */
 .csm-ts .rcc { display: grid; gap: 6px; min-width: 0; }
@@ -3783,3 +3879,9 @@
 .csm-ts .sme-dlgreason { font-size: 12px; color: var(--muted); margin: 0; }
 .csm-ts .sme-panelempty { font-size: 12.5px; color: var(--muted); padding: 10px 0; }
 @media (max-width: 760px) { .csm-ts .sme-phead .ra-mem-title { flex-basis: 100%; } }
+.csm-ts .dhd-kind { display: flex; gap: 8px; }
+.csm-ts .dhd-kind label { flex: 1; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 12.5px; cursor: pointer; }
+.csm-ts .dhd-kind label.on { border-color: var(--accent); background: var(--accent-soft-2); }
+.csm-ts .dhd-kind input { margin: 0; }
+.csm-ts .dhd-add input[readonly] { background: var(--surface-2); color: var(--muted); }
+.csm-ts .phe-kind { color: var(--muted); font-size: 11.5px; }

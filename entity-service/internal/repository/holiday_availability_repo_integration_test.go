@@ -485,3 +485,93 @@ func TestHolidayAvailabilityRepository_RemoveMisplacedHolidayTags(t *testing.T) 
 		t.Fatalf("placing again after the cleanup: %v, %v", ok, err)
 	}
 }
+
+// TestHolidayAvailabilityRepository_DayChangesKind covers a public holiday
+// changed to a year-end vacation day: the untouched PH tag is taken away as
+// cancelled, the YE-VAC tag is placed instead, and the stored day names who
+// changed it.
+func TestHolidayAvailabilityRepository_DayChangesKind(t *testing.T) {
+	pool := phPool(t)
+	ctx := context.Background()
+	day := time.Now().AddDate(0, 0, 14)
+	for day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+		day = day.AddDate(0, 0, 1)
+	}
+	d := day.Format(time.DateOnly)
+	seedHolidayTeam(t, pool, d)
+	repo := repository.NewHolidayAvailabilityRepository(pool)
+	holidays := repository.NewPublicHolidayRepository(pool)
+	tags := func(code string) int {
+		t.Helper()
+		var c int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM team_schedule_absence a JOIN team_schedule_absence_kind k ON k.id = a.kind_id
+			WHERE a.user_id = $1 AND a.starts_on = $2::date AND k.code = $3`, phMemberID, d, code).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	if ok, err := repo.PlaceHolidayTag(ctx, domain.HolidayTagPlacement{UserID: phMemberID, TeamKey: phTeamKey, Date: d, Country: phCountry, Title: "Test Day"}); err != nil || !ok {
+		t.Fatalf("place the public holiday: %v, %v", ok, err)
+	}
+	if tags(domain.HolidayTagKindCode) != 1 {
+		t.Fatal("no PH tag on the public holiday")
+	}
+
+	if _, err := holidays.UpsertManualHolidays(ctx, phCountry, domain.PublicHolidayKindYearEndVacation,
+		[]domain.PublicHolidayDay{{Country: phCountry, Date: d, Title: "Year-end vacation"}}, phLeadEmail, time.Now()); err != nil {
+		t.Fatalf("change the day's kind: %v", err)
+	}
+	// Until the cleanup runs, the old PH placement reads as cancelled: the day
+	// is no longer a public holiday, so no read (a reminder included) sees one.
+	if rows, err := repo.PlacedBetween(ctx, d, d, []string{phTeamKey}); err != nil || len(rows) != 0 {
+		t.Fatalf("placements right after the kind change %+v, %v; want none", rows, err)
+	}
+	// A run that read the day before the change still places nothing for it.
+	if ok, err := repo.PlaceHolidayTag(ctx, domain.HolidayTagPlacement{UserID: phLeadID, TeamKey: phTeamKey, Date: d, Country: phCountry, Title: "Test Day"}); err != nil || ok {
+		t.Fatalf("a PH tag for a day now year-end vacation: %v, %v; want not placed", ok, err)
+	}
+	if _, err := repo.RemoveCancelledHolidayTags(ctx, d); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if tags(domain.HolidayTagKindCode) != 0 {
+		t.Fatal("the PH tag stayed after the day became year-end vacation")
+	}
+	ok, err := repo.PlaceHolidayTag(ctx, domain.HolidayTagPlacement{UserID: phMemberID, TeamKey: phTeamKey, Date: d, Country: phCountry,
+		Title: "Year-end vacation", Kind: domain.PublicHolidayKindYearEndVacation})
+	if err != nil || !ok {
+		t.Fatalf("place the year-end vacation: %v, %v", ok, err)
+	}
+	if tags(domain.YearEndVacationTagKindCode) != 1 {
+		t.Fatal("no YE-VAC tag on the year-end vacation day")
+	}
+	rows, err := repo.PlacedBetween(ctx, d, d, []string{phTeamKey})
+	if err != nil || len(rows) != 1 || rows[0].Kind != domain.PublicHolidayKindYearEndVacation {
+		t.Fatalf("placements %+v, %v; want the member's year-end vacation", rows, err)
+	}
+
+	stored, err := holidays.StoredHolidays(ctx, phCountry, day, day)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored %+v, %v", stored, err)
+	}
+	s := stored[0]
+	if s.Kind != domain.PublicHolidayKindYearEndVacation || s.Source != domain.PublicHolidaySourceManual {
+		t.Errorf("stored day = %+v, want a manual year-end vacation day", s)
+	}
+	if s.UpdatedByName == nil || *s.UpdatedByName != "Lena Test" {
+		t.Errorf("updatedByName = %v, want the changer's name", s.UpdatedByName)
+	}
+
+	// A changer with no name on record is named by nobody, never by their
+	// login, which can be an email.
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET name = '', first_name = '', last_name = '', user_name = email WHERE id = $1`, phLeadID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = holidays.StoredHolidays(ctx, phCountry, day, day)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored %+v, %v", stored, err)
+	}
+	if stored[0].UpdatedByName != nil {
+		t.Errorf("updatedByName = %q for a changer with no name, want none", *stored[0].UpdatedByName)
+	}
+}

@@ -216,6 +216,7 @@ func (s *publicHolidayService) Search(ctx context.Context, req domain.SearchSche
 		for _, w := range byCountry[d.Country] {
 			out = append(out, domain.SchedulePublicHoliday{
 				UserID: w.userID, Date: d.Date, Title: d.Title, Country: d.Country, CountrySource: w.source,
+				Kind: holidayKindOrDefault(d.Kind),
 			})
 		}
 	}
@@ -484,13 +485,38 @@ func (s *publicHolidayService) manualHolidayDate(raw string) (string, error) {
 	return d.Format(time.DateOnly), nil
 }
 
-// Add stores one country's holidays as manual rows, then places the tags.
+// holidayKindOrDefault reads an empty stored kind as a public holiday.
+func holidayKindOrDefault(kind string) string {
+	if kind == "" {
+		return domain.PublicHolidayKindPublicHoliday
+	}
+	return kind
+}
+
+// manualHolidayKind checks an add's kind: empty is a public holiday.
+func manualHolidayKind(raw string) (string, error) {
+	switch k := strings.ToUpper(strings.TrimSpace(raw)); k {
+	case "", domain.PublicHolidayKindPublicHoliday:
+		return domain.PublicHolidayKindPublicHoliday, nil
+	case domain.PublicHolidayKindYearEndVacation:
+		return k, nil
+	default:
+		return "", &apierror.ValidationError{Msg: fmt.Sprintf("kind %q is not PUBLIC_HOLIDAY or YEAR_END_VACATION", raw)}
+	}
+}
+
+// Add stores one country's holidays (or year-end vacation days) as manual
+// rows, then places the tags.
 func (s *publicHolidayService) Add(ctx context.Context, req domain.AddPublicHolidaysRequest) (domain.AddPublicHolidaysResponse, error) {
 	actor, err := s.requireEditor(ctx)
 	if err != nil {
 		return domain.AddPublicHolidaysResponse{}, err
 	}
 	country, err := holidayCountry(req.Country)
+	if err != nil {
+		return domain.AddPublicHolidaysResponse{}, err
+	}
+	kind, err := manualHolidayKind(req.Kind)
 	if err != nil {
 		return domain.AddPublicHolidaysResponse{}, err
 	}
@@ -513,13 +539,13 @@ func (s *publicHolidayService) Add(ctx context.Context, req domain.AddPublicHoli
 		if utf8.RuneCountInString(title) > maxHolidayTitleLen {
 			return domain.AddPublicHolidaysResponse{}, &apierror.ValidationError{Msg: fmt.Sprintf("holiday %d (%s): the title is at most %d characters", i+1, date, maxHolidayTitleLen)}
 		}
-		days = append(days, domain.PublicHolidayDay{Country: country, Date: date, Title: title})
+		days = append(days, domain.PublicHolidayDay{Country: country, Date: date, Title: title, Kind: kind})
 	}
-	stored, err := s.repo.UpsertManualHolidays(ctx, country, days, actor, s.now().UTC())
+	stored, err := s.repo.UpsertManualHolidays(ctx, country, kind, days, actor, s.now().UTC())
 	if err != nil {
 		return domain.AddPublicHolidaysResponse{}, err
 	}
-	slog.InfoContext(ctx, "public holidays: added by hand", "country", country, "days", stored)
+	slog.InfoContext(ctx, "public holidays: added by hand", "country", country, "kind", kind, "days", stored)
 	s.placeSoon(ctx)
 	return domain.AddPublicHolidaysResponse{Stored: stored}, nil
 }

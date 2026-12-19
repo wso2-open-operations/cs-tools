@@ -79,14 +79,43 @@ func TestPublicHolidays_AddStoresManualDaysAndPlacesTags(t *testing.T) {
 		t.Errorf("stored = %d, want 2", resp.Stored)
 	}
 	want := []domain.PublicHolidayDay{
-		{Country: "Sri Lanka", Date: "2026-12-25", Title: "Christmas Day"},
-		{Country: "Sri Lanka", Date: "2027-01-14", Title: "Tamil Thai Pongal Day"},
+		{Country: "Sri Lanka", Date: "2026-12-25", Title: "Christmas Day", Kind: domain.PublicHolidayKindPublicHoliday},
+		{Country: "Sri Lanka", Date: "2027-01-14", Title: "Tamil Thai Pongal Day", Kind: domain.PublicHolidayKindPublicHoliday},
 	}
 	if !reflect.DeepEqual(repo.manual, want) {
 		t.Errorf("stored days = %+v, want %+v", repo.manual, want)
 	}
+	if repo.kind != domain.PublicHolidayKindPublicHoliday {
+		t.Errorf("kind = %q, want a public holiday when none is sent", repo.kind)
+	}
 	if repo.actor != "rota.admin@example.com" {
 		t.Errorf("actor = %q, want the caller's email", repo.actor)
+	}
+	waitPlaced(t, placer)
+}
+
+// Year-end vacation days are stored as their own kind, whatever the case the
+// kind is sent in, and the tags are placed right after.
+func TestPublicHolidays_AddYearEndVacation(t *testing.T) {
+	repo := &fakePublicHolidayRepo{}
+	svc, placer := manualHolidayService(repo, allowEditor)
+	if _, err := svc.Add(scheduleCaller("rota.admin@example.com"), domain.AddPublicHolidaysRequest{
+		Country: "Sri Lanka",
+		Kind:    " year_end_vacation ",
+		Holidays: []domain.ManualPublicHoliday{
+			{Date: "2026-12-21", Title: "Year-end vacation"},
+			{Date: "2026-12-22", Title: "Year-end vacation"},
+		},
+	}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if repo.kind != domain.PublicHolidayKindYearEndVacation {
+		t.Errorf("kind = %q, want YEAR_END_VACATION", repo.kind)
+	}
+	for _, d := range repo.manual {
+		if d.Kind != domain.PublicHolidayKindYearEndVacation {
+			t.Errorf("day %s stored as %q", d.Date, d.Kind)
+		}
 	}
 	waitPlaced(t, placer)
 }
@@ -130,6 +159,7 @@ func TestPublicHolidays_AddValidation(t *testing.T) {
 		"a slash":           {domain.AddPublicHolidaysRequest{Country: "Sri/Lanka", Holidays: day("2027-01-01", "x")}, "slash"},
 		"long country":      {domain.AddPublicHolidaysRequest{Country: strings.Repeat("a", maxHolidayCountryLen+1), Holidays: day("2027-01-01", "x")}, "at most"},
 		"no days":           {domain.AddPublicHolidaysRequest{Country: "India"}, "holidays is required"},
+		"unknown kind":      {domain.AddPublicHolidaysRequest{Country: "India", Kind: "COMPANY_PARTY", Holidays: day("2027-01-26", "x")}, "is not PUBLIC_HOLIDAY or YEAR_END_VACATION"},
 		"too many":          {domain.AddPublicHolidaysRequest{Country: "India", Holidays: tooMany}, "at most"},
 		"not a date":        {domain.AddPublicHolidaysRequest{Country: "India", Holidays: day("26/01/2027", "x")}, "holiday 1"},
 		"year typo":         {domain.AddPublicHolidaysRequest{Country: "India", Holidays: day("2207-01-26", "x")}, "outside 2025 to 2028"},

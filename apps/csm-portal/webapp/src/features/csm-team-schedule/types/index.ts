@@ -303,12 +303,18 @@ export interface SchedulePublicHoliday {
   country: string;
   /** EMPLOYEE: the person's own location; TEAM: their team's country. */
   countrySource: "EMPLOYEE" | "TEAM";
+  /** What the day is; absent from an older server, read as a public holiday. */
+  kind?: HolidayKind;
 }
 
 export interface SchedulePublicHolidaysResponse {
   holidays: SchedulePublicHoliday[];
   count: number;
 }
+
+/** A stored day's kind: a public holiday (the PH tag) or the company's
+ *  year-end vacation (the YE-VAC tag), entity migration 0390. */
+export type HolidayKind = "PUBLIC_HOLIDAY" | "YEAR_END_VACATION";
 
 /** One stored holiday day, as the holiday editor lists it. */
 export interface StoredPublicHoliday {
@@ -318,8 +324,12 @@ export interface StoredPublicHoliday {
   title: string;
   /** CALENDAR: the daily refresh; MANUAL: added in the portal. */
   source: "CALENDAR" | "MANUAL";
-  /** Who added or last changed a manual day. */
+  /** What the day is; absent from an older server, read as a public holiday. */
+  kind?: HolidayKind;
+  /** Who added or last changed a manual day (an email). */
   updatedBy?: string;
+  /** That person's name, when they are a known user. */
+  updatedByName?: string;
 }
 
 /** GET /team-schedule/public-holidays. */
@@ -340,6 +350,8 @@ export interface ManualPublicHoliday {
 /** POST /team-schedule/public-holidays. */
 export interface AddPublicHolidaysPayload {
   country: string;
+  /** PUBLIC_HOLIDAY when absent. A day already stored takes this kind. */
+  kind?: HolidayKind;
   holidays: ManualPublicHoliday[];
 }
 

@@ -58,7 +58,7 @@ func TestPublicHolidayManual_SurvivesTheCalendarRefresh(t *testing.T) {
 		t.Fatalf("ReplaceCountryRange: %v", err)
 	}
 	// By hand: a day the calendar lacks, and a calendar day retitled.
-	n, err := repo.UpsertManualHolidays(ctx, manualCountry, []domain.PublicHolidayDay{
+	n, err := repo.UpsertManualHolidays(ctx, manualCountry, domain.PublicHolidayKindPublicHoliday, []domain.PublicHolidayDay{
 		{Country: manualCountry, Date: "2027-02-04", Title: "Independence Day"},
 		{Country: manualCountry, Date: "2027-01-14", Title: "Thai Pongal"},
 	}, "admin@example.com", at)
