@@ -34,11 +34,20 @@ export function useScheduleBoundaryClock(slas: WorkItemSla[]): number {
   useEffect(() => {
     const nowMs = Date.now();
     let earliest = Infinity;
+    let passedSinceSample = false;
     for (const sla of slas) {
       const boundary = sla.scheduleState
         ? new Date(sla.scheduleState.nextChangeOn).getTime()
         : NaN;
       if (boundary > nowMs && boundary < earliest) earliest = boundary;
+      // A boundary that fell between the last clock sample and this effect run
+      // would otherwise leave an expired note on screen until the next tick.
+      if (boundary > clock && boundary <= nowMs) passedSinceSample = true;
+    }
+    if (passedSinceSample) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setClock(nowMs);
+      return undefined;
     }
     if (earliest === Infinity) return undefined;
     const timer = setTimeout(
