@@ -22,11 +22,42 @@ import {
 import type { CaseAttachment } from "@features/csm-cases/types/csmCases";
 import { zipStored } from "@utils/xlsxWriter";
 
-/** The largest zip `zipStored` can write: it has no ZIP64, so every offset is 32-bit. */
+/** The largest offset or size `zipStored` can write: it has no ZIP64, so each is 32-bit. */
 export const ATTACHMENTS_ZIP_MAX_BYTES = 0xffffffff;
+
+/** The most entries `zipStored` can write: the count is 16-bit. */
+export const ATTACHMENTS_ZIP_MAX_ENTRIES = 0xffff;
 
 export const ATTACHMENTS_ZIP_TOO_LARGE_MESSAGE =
   "These attachments are too large to download as one zip. Download them one by one.";
+
+/** The files do not fit in one zip; its message says what to do instead. */
+export class AttachmentsZipTooLargeError extends Error {
+  constructor() {
+    super(ATTACHMENTS_ZIP_TOO_LARGE_MESSAGE);
+    this.name = "AttachmentsZipTooLargeError";
+  }
+}
+
+const encoder = new TextEncoder();
+
+/**
+ * Whether `zipStored` can write these entries without ZIP64: the central
+ * directory starts after every local header (30 bytes plus the UTF-8 name) and
+ * its data, and that offset, the directory's own size (46 bytes plus the name
+ * per entry) and the entry count must each fit the zip's 32-bit or 16-bit field.
+ */
+export function fitsStoredZip(entries: Array<{ path: string; size: number }>): boolean {
+  if (entries.length > ATTACHMENTS_ZIP_MAX_ENTRIES) return false;
+  let local = 0;
+  let central = 0;
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.path).length;
+    local += 30 + nameBytes + entry.size;
+    central += 46 + nameBytes;
+  }
+  return local <= ATTACHMENTS_ZIP_MAX_BYTES && central <= ATTACHMENTS_ZIP_MAX_BYTES;
+}
 
 /** The name "Download all" saves the zip under: `<case-number>_attachments.zip`. */
 export function attachmentsZipName(caseNumber: string): string {
@@ -71,8 +102,8 @@ export interface AttachmentsZipResult {
  * Fetches each attachment through the portal backend (which checks access), one
  * after another rather than in a parallel burst, and packs the ones that arrive
  * into one zip. A file that cannot be fetched is left out and reported in
- * `failed`; it does not stop the others. Throws {@link ATTACHMENTS_ZIP_TOO_LARGE_MESSAGE}
- * when the files together are too large for one zip.
+ * `failed`; it does not stop the others. Throws {@link AttachmentsZipTooLargeError}
+ * when the files together are too large for one zip ({@link fitsStoredZip}).
  */
 export async function buildAttachmentsZip(
   api: BackendApi,
@@ -89,15 +120,19 @@ export async function buildAttachmentsZip(
       });
       const data = new Uint8Array(await blob.arrayBuffer());
       total += data.length;
-      if (total > ATTACHMENTS_ZIP_MAX_BYTES) throw new Error(ATTACHMENTS_ZIP_TOO_LARGE_MESSAGE);
+      // Stop early, before holding much more in memory; the exact check is below.
+      if (total > ATTACHMENTS_ZIP_MAX_BYTES) throw new AttachmentsZipTooLargeError();
       fetched.push({ attachment, data });
     } catch (error) {
-      if (error instanceof Error && error.message === ATTACHMENTS_ZIP_TOO_LARGE_MESSAGE) throw error;
+      if (error instanceof AttachmentsZipTooLargeError) throw error;
       failed.push({ attachment, error });
     }
   }
   if (fetched.length === 0) return { zip: null, included: [], failed };
   const names = zipEntryNames(fetched.map((f) => f.attachment.filename));
+  if (!fitsStoredZip(fetched.map((f, i) => ({ path: names[i], size: f.data.length })))) {
+    throw new AttachmentsZipTooLargeError();
+  }
   const bytes = zipStored(fetched.map((f, i) => ({ path: names[i], data: f.data })));
   return {
     zip: new Blob([bytes], { type: "application/zip" }),

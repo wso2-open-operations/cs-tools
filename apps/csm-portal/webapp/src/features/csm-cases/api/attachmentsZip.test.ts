@@ -28,8 +28,11 @@ vi.mock("@api/backend/client", () => {
 import type { BackendApi } from "@api/backend/client";
 import type { CaseAttachment } from "@features/csm-cases/types/csmCases";
 import {
+  ATTACHMENTS_ZIP_MAX_BYTES,
+  ATTACHMENTS_ZIP_MAX_ENTRIES,
   attachmentsZipName,
   buildAttachmentsZip,
+  fitsStoredZip,
   zipEntryNames,
 } from "@features/csm-cases/api/attachmentsZip";
 
@@ -85,6 +88,26 @@ describe("zipEntryNames", () => {
       "noext",
       "noext (2)",
     ]);
+  });
+});
+
+describe("fitsStoredZip", () => {
+  it("counts each local header and name, not only the file bytes", () => {
+    // 30-byte header + 1-byte name + data ends exactly at the 32-bit limit.
+    expect(fitsStoredZip([{ path: "a", size: ATTACHMENTS_ZIP_MAX_BYTES - 31 }])).toBe(true);
+    expect(fitsStoredZip([{ path: "a", size: ATTACHMENTS_ZIP_MAX_BYTES - 30 }])).toBe(false);
+  });
+
+  it("counts a name by its UTF-8 bytes", () => {
+    // "é" is 2 bytes in UTF-8.
+    expect(fitsStoredZip([{ path: "é", size: ATTACHMENTS_ZIP_MAX_BYTES - 32 }])).toBe(true);
+    expect(fitsStoredZip([{ path: "é", size: ATTACHMENTS_ZIP_MAX_BYTES - 31 }])).toBe(false);
+  });
+
+  it("refuses more entries than the 16-bit count holds", () => {
+    const entry = { path: "x", size: 0 };
+    expect(fitsStoredZip(Array(ATTACHMENTS_ZIP_MAX_ENTRIES).fill(entry))).toBe(true);
+    expect(fitsStoredZip(Array(ATTACHMENTS_ZIP_MAX_ENTRIES + 1).fill(entry))).toBe(false);
   });
 });
 
