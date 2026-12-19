@@ -27,7 +27,7 @@ import (
 type fakeTaskSlaRow struct{ schedule, stage string }
 
 func (f fakeTaskSlaRow) Scan(dest ...any) error {
-	if len(dest) != 17 {
+	if len(dest) != 16 {
 		return fmt.Errorf("unexpected column count %d", len(dest))
 	}
 	sp := func(v string) *string { return &v }
