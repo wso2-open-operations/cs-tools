@@ -25,6 +25,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/businessdays"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"golang.org/x/sync/errgroup"
 )
@@ -112,6 +113,22 @@ const taskSlaViewJoins = `
 	LEFT JOIN work_item wi ON wi.id = sla.work_item_id
 	LEFT JOIN sla_policy pol ON pol.id = sla.sla_policy_id`
 
+// taskSlaNow is the clock scheduleState is computed against; tests replace it.
+var taskSlaNow = time.Now
+
+// taskSlaScheduleState returns the live counting state for an in-progress
+// clock on the business-days schedule, nil for any other schedule or stage.
+func taskSlaScheduleState(schedule, stage string, now time.Time) *domain.TaskSlaScheduleState {
+	if schedule != slaScheduleWSO2BusinessDays || stage != "IN_PROGRESS" {
+		return nil
+	}
+	return &domain.TaskSlaScheduleState{
+		Timezone:     businessdays.LocationName,
+		Counting:     businessdays.IsBusinessDay(now),
+		NextChangeAt: businessdays.NextBusinessDayBoundary(now).UTC().Format(time.RFC3339),
+	}
+}
+
 func scanTaskSlaView(row interface{ Scan(...any) error }) (domain.TaskSlaView, error) {
 	var v domain.TaskSlaView
 	var (
@@ -145,6 +162,7 @@ func scanTaskSlaView(row interface{ Scan(...any) error }) (domain.TaskSlaView, e
 	}
 	if stage != nil {
 		v.Stage = taskSlaStageDisplay(*stage)
+		v.ScheduleState = taskSlaScheduleState(schedule, *stage, taskSlaNow())
 	}
 	if taskID != nil {
 		ref := &domain.TaskSlaTaskRef{ID: taskID, Name: taskNumber}

@@ -37629,6 +37629,25 @@ components:
         endTime:
           type: string
           nullable: true
+        scheduleState:
+          type: object
+          nullable: true
+          description: >-
+            Computed when the request is served, only for an in-progress clock
+            on the business-days schedule; null for every other schedule or
+            stage. Lets a client show whether the clock is counting without
+            knowing the schedule's timezone or weekend rule.
+          properties:
+            timezone:
+              type: string
+              description: IANA timezone the schedule is defined in.
+            counting:
+              type: boolean
+              description: True when the current moment falls on a business day in that timezone.
+            nextChangeAt:
+              type: string
+              format: date-time
+              description: The next instant, in UTC, at which counting changes.
 
     SearchTaskSlasResponse:
       type: object

@@ -6815,6 +6815,21 @@ type TaskSlaView struct {
 	BusinessElapsedPercentage *float64           `json:"businessElapsedPercentage"`
 	StartTime                 *string            `json:"startTime"`
 	EndTime                   *string            `json:"endTime"`
+	// ScheduleState is computed at request time for an in-progress clock on
+	// the business-days schedule only; null for every other schedule or stage.
+	ScheduleState *TaskSlaScheduleState `json:"scheduleState"`
+}
+
+// TaskSlaScheduleState tells a client whether a business-day clock is
+// counting right now and when that next changes, so no client has to
+// hardcode the schedule's timezone or weekend rule.
+type TaskSlaScheduleState struct {
+	// Timezone is the IANA zone the schedule is defined in.
+	Timezone string `json:"timezone"`
+	// Counting is true when the current moment is on a business day.
+	Counting bool `json:"counting"`
+	// NextChangeAt is the next instant Counting flips (RFC 3339, UTC).
+	NextChangeAt string `json:"nextChangeAt"`
 }
 
 // SearchTaskSlasResponse is the response for POST /task-slas/search.
