@@ -212,3 +212,21 @@ func TestInColoursDrawInTheGivenColour(t *testing.T) {
 		t.Error("columns are not drawn in their own colour only")
 	}
 }
+
+func TestADonutKeepsATinySliceNextToAHugeOne(t *testing.T) {
+	b, err := Donut("Skew", []Slice{{"big", 999}, {"tiny", 1}}, 0, ChartWidth)
+	decode(t, b, err)
+	img, _ := png.Decode(bytes.NewReader(b))
+	want, n := palette[1], 0
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			if r, g, bl, _ := img.At(x, y).RGBA(); uint8(r>>8) == want.R && uint8(g>>8) == want.G && uint8(bl>>8) == want.B {
+				n++
+			}
+		}
+	}
+	// The legend dot alone is about 216 pixels; the slice itself is only a sliver on top of it.
+	if n < 200 {
+		t.Errorf("%d pixels of the second colour, too few for its legend dot", n)
+	}
+}

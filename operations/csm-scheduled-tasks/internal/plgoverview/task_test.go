@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/schedule"
 )
 
 var runAt = time.Date(2026, 12, 21, 3, 30, 0, 0, time.UTC) // a Monday
@@ -84,6 +85,12 @@ func (f *fakeEmail) SendEmailWithAttachments(_ context.Context, to, cc []string,
 }
 
 func sample() *fakeSource {
+	s := sampleSource()
+	s.dash.Summary.TotalRegistrations = 15 // more than the trend's 13: registrations with no region are in it
+	return s
+}
+
+func sampleSource() *fakeSource {
 	return &fakeSource{
 		dash: &Dashboard{
 			RegistrationsOverTime: TimeSeries{
@@ -157,9 +164,9 @@ func TestTheReportShowsTheChartsAndTheTableWithMaskedEmails(t *testing.T) {
 			t.Errorf("the alt text does not contain %q", want)
 		}
 	}
-	// The headline figures: the week's registrations (4 + 9) and the eligible corporate table's total.
+	// The headline figures: the period's registrations (the summary's total, not the trend's 4 + 9) and the eligible corporate table's total.
 	// There is no activations total: the chart shows each product's own.
-	for _, want := range []string{"Registrations", ">13<", "Corporate Registrations", ">2<"} {
+	for _, want := range []string{"Registrations", ">15<", "Corporate Registrations", ">2<"} {
 		if !strings.Contains(m.body, want) {
 			t.Errorf("the headline tiles do not contain %q", want)
 		}
@@ -272,6 +279,54 @@ func TestMaskEmailShowsOnlyTheDomain(t *testing.T) {
 	} {
 		if got := MaskEmail(in); got != want {
 			t.Errorf("MaskEmail(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTheWindowFollowsTheClaimedPeriodNotTheClock(t *testing.T) {
+	src := sample()
+	e := &fakeEmail{}
+	period := runAt.AddDate(0, 0, -3) // the run was due on Friday and succeeds on Monday
+	ctx := schedule.WithPeriod(context.Background(), period)
+	if err := SendReport(src, nil, e, []string{"lead@example.com"}, nil, Options{EmailsEnabled: true}, func() time.Time { return runAt })(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if want := period.AddDate(0, 0, -DefaultDays).Format("2006-01-02"); src.froms[0] != want {
+		t.Errorf("from = %s, want %s (the period's, not the clock's)", src.froms[0], want)
+	}
+}
+
+func TestACancelledRunStopsLookingUpOwners(t *testing.T) {
+	dir := &fakeDirectory{emails: map[string]string{"u-1": "jane@example.com"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e := &fakeEmail{}
+	err := SendReport(sample(), dir, e, []string{"lead@example.com"}, nil, Options{EmailsEnabled: true}, func() time.Time { return runAt })(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(dir.calls) != 0 || len(e.got) != 0 {
+		t.Errorf("lookups %v, mails %d; want none after cancellation", dir.calls, len(e.got))
+	}
+}
+
+func TestEmptyCampaignCardsLeaveRoomForTheirMessage(t *testing.T) {
+	d := sampleSource().dash
+	d.UTMCampaigns, d.QualifiedByCampaign = nil, nil
+	_, images, err := buildReport(d, "2026-12-14", "2026-12-21", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range images {
+		if a.ContentName != "campaign.png" && a.ContentName != "qualified.png" {
+			continue
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(a.Content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Height < emptyCardHeight*chartScale {
+			t.Errorf("%s is %dpx tall, want at least %d", a.ContentName, cfg.Height, emptyCardHeight*chartScale)
 		}
 	}
 }

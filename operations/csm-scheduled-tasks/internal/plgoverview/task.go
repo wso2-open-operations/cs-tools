@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/schedule"
 )
 
 // TaskName is the registry (and SUB_CRON_SCHEDULES / SUB_CRON_RECIPIENTS) name of the task.
@@ -40,6 +41,9 @@ const (
 	DefaultDays    = 7
 	DefaultMaxRows = 200
 )
+
+// emptyCardHeight keeps a card with nothing to draw tall enough for its legend and its message.
+const emptyCardHeight = 140
 
 const none = "—" // an em dash, for a value the registration has not got
 
@@ -103,7 +107,12 @@ func SendReport(src Source, directory Directory, email EmailSender, to, cc []str
 		if maxRows <= 0 {
 			maxRows = DefaultMaxRows
 		}
+		// A retry runs on a later day than the claimed period; the window follows the period so a
+		// report that succeeds late still covers the days it was due for.
 		today := now().UTC()
+		if p, ok := schedule.PeriodFromContext(ctx); ok {
+			today = p.UTC()
+		}
 		from := today.AddDate(0, 0, -days).Format("2006-01-02")
 
 		dash, err := src.Dashboard(ctx, from)
@@ -122,6 +131,10 @@ func SendReport(src Source, directory Directory, email EmailSender, to, cc []str
 		report.TotalRows = eligible.Total
 		unresolved := 0
 		for _, r := range eligible.Registrations {
+			// A cancelled run stops here: each lookup can wait on a token request that ignores ctx.
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("plgoverview: stopped while looking up owners: %w", err)
+			}
 			row := notify.PlgOverviewRow{
 				OrganisationID: orNone(r.MoesifCompanyID), Region: orNone(r.Region),
 				Email: none, Registered: r.RegisteredOn.UTC().Format("2006-01-02"), EntryProduct: r.EntryProduct,
@@ -271,10 +284,12 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 		}
 	}
 	registrations := total(trend)
+	// The headline is every registration of the period. The trend leaves out those with no region.
+	headline := d.Summary.TotalRegistrations
 	// Two headline figures. Activations have no total here: they say which product's console each organisation
 	// used, so the chart shows them per product.
 	r.Stats = []notify.PlgOverviewStat{
-		{Label: "Registrations", Value: fmt.Sprintf("%d", registrations), Note: fmt.Sprintf("over %d days", len(trend))},
+		{Label: "Registrations", Value: fmt.Sprintf("%d", headline), Note: fmt.Sprintf("over %d days", len(trend))},
 		{Label: "Corporate Registrations", Value: fmt.Sprintf("%d", eligibleTotal), Note: "in the period"},
 	}
 
@@ -322,6 +337,9 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 	// The campaigns are a ranking, so ranked bars, not a ring of eleven parts, beside the outcomes per
 	// campaign, drawn the same height so the two cards line up.
 	rowHeight = max(BarsHeight(len(campaigns), true), StackedHeight(len(d.QualifiedByCampaign)))
+	if len(campaigns) == 0 && len(d.QualifiedByCampaign) == 0 {
+		rowHeight = max(rowHeight, emptyCardHeight) // room for the legend and the empty-state line
+	}
 	if r.Campaigns, err = add("campaign", "UTM campaigns of the registrations", campaigns, func() ([]byte, error) {
 		return BarsIn("UTM campaigns of the registrations", "Busiest campaigns first", campaigns, rowHeight, ChartWidth, palette[5])
 	}); err != nil {

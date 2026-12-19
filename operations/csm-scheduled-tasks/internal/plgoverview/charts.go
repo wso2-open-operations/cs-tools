@@ -416,7 +416,8 @@ func Donut(title string, parts []Slice, height, width int) ([]byte, error) {
 			continue
 		}
 		sweep := 2 * math.Pi * float64(p.Count) / float64(sum)
-		a0, a1 := angle+gap/2, angle+sweep-gap/2
+		g := math.Min(gap, sweep/2) // a thin slice keeps a positive sweep
+		a0, a1 := angle+g/2, angle+sweep-g/2
 		col := palette[i%len(palette)]
 		if p.Label == "Other" {
 			col = otherColor

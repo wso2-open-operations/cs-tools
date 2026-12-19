@@ -87,14 +87,21 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 			if err != nil {
 				return nil, err
 			}
+			// The trial gives access to every product for a while, then turns read-only: a console
+			// event after that is not an activation. Checked on the time that would be stored, after
+			// the clamps below, so a clamp cannot carry an activation past the trial.
+			pastTrial := func(t time.Time) bool {
+				return in.ActivationTrialDays > 0 && t.After(act.registeredOn.AddDate(0, 0, in.ActivationTrialDays))
+			}
+			expired := &domain.IngestResult{Status: "expired", OrganizationID: act.orgID,
+				Message: "the organisation's trial had ended"}
 			switch {
 			case act.orgID == "":
 				return &domain.IngestResult{Status: "skipped", Message: "organisation has not registered yet"}, nil
-			case in.ActivationTrialDays > 0 && registeredOn.After(act.registeredOn.AddDate(0, 0, in.ActivationTrialDays)):
-				// The trial gives access to every product for a while, then turns read-only: a console
-				// event after that is not an activation.
-				return &domain.IngestResult{Status: "expired", OrganizationID: act.orgID,
-					Message: "the organisation's trial had ended"}, nil
+			case pastTrial(registeredOn):
+				return expired, nil
+			case act.pairingID != "" && pastTrial(act.pairingOn):
+				return expired, nil
 			case act.pairingID != "":
 				// The product is already there (its entry product, or one an earlier activation
 				// added). The pairing is left as it is; only when its console was first opened is
@@ -128,6 +135,9 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 				// the activation becomes its first, and must still not predate the organisation.
 				registeredOn = act.registeredOn
 			}
+			if pastTrial(registeredOn) {
+				return expired, nil
+			}
 		}
 		orgID, orgCreated, err = upsertCloudOrganization(ctx, tx, in, registeredOn)
 		if err != nil {
@@ -151,7 +161,7 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 		}
 	}
 
-	var pairingCreated bool
+	var pairingCreated, activationMoved bool
 	if platform != "" {
 		pairID, created, err := upsertOrgPlatform(ctx, tx, in, orgID, platform, registeredOn)
 		if err != nil {
@@ -160,9 +170,11 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 		res.OrgPlatformID, pairingCreated = &pairID, created
 		if in.ExistingOrganizationOnly {
 			// A product added by its first console event is activated from that event.
-			if _, err := markActivated(ctx, tx, pairID, registeredOn, registeredOn); err != nil {
+			moved, err := markActivated(ctx, tx, pairID, registeredOn, registeredOn)
+			if err != nil {
 				return nil, err
 			}
+			activationMoved = moved
 		}
 		if err := upsertRegistrationMetadata(ctx, tx, pairID, in.Metadata); err != nil {
 			return nil, err
@@ -180,6 +192,10 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 	}
 
 	res.Status, res.Message = describeIngest(orgCreated, pairingCreated, platform)
+	if activationMoved && res.Status == "unchanged" {
+		// A concurrent request already added the pairing; this one only moved its activation earlier.
+		res.Status, res.Message = "updated", "recorded when the product's console was first opened"
+	}
 	return res, nil
 }
 

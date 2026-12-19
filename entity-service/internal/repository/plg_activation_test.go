@@ -196,6 +196,35 @@ func TestActivationAfterTheTrialIsExpired(t *testing.T) {
 	}
 }
 
+// A clamp must not carry an activation past the trial: a product whose own registration is
+// already after the trial ended cannot be activated by an event inside it.
+func TestActivationOfAProductRegisteredAfterTheTrialIsExpired(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	company := "activation-late-pairing-" + runTag()
+	registered := time.Now().UTC().AddDate(0, 0, -60)
+	if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "identity-platform",
+		CreatedOn: &domain.SourceTime{Time: registered}}, nil); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	// The second product registers on day 40, after a 30-day trial.
+	if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "api-platform",
+		CreatedOn: &domain.SourceTime{Time: registered.AddDate(0, 0, 40)}}, nil); err != nil {
+		t.Fatalf("register second product: %v", err)
+	}
+	res, err := ingest.Register(ctx, domain.Registration{
+		CompanyID: company, InitiatingProduct: "api-platform", ExistingOrganizationOnly: true, ActivationTrialDays: 30,
+		CreatedOn: &domain.SourceTime{Time: registered.AddDate(0, 0, 15)},
+	}, nil)
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if res.Status != "expired" {
+		t.Errorf("an event on day 15 for a product registered on day 40 of a 30-day trial = %+v, want expired", res)
+	}
+}
+
 // A console event that appears to come before the organisation registered must not make the
 // console product its entry product: the activation is placed just after the entry registration.
 func TestActivationBeforeRegistrationDoesNotChangeTheEntryProduct(t *testing.T) {

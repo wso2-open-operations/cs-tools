@@ -113,6 +113,9 @@ type CampaignQualification struct {
 
 // Dashboard is the part of entity-service's dashboard payload the report draws.
 type Dashboard struct {
+	Summary struct {
+		TotalRegistrations int `json:"totalRegistrations"`
+	} `json:"summary"`
 	RegistrationsOverTime       TimeSeries              `json:"registrationsOverTime"`
 	RegistrationsByRegion       []CountByLabel          `json:"registrationsByRegion"`
 	RegistrationsByEntryProduct []CountByLabel          `json:"registrationsByEntryProduct"`
