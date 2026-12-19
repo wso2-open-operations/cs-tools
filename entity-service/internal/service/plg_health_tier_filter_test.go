@@ -31,9 +31,10 @@ func TestValidateOrganizationFiltersChecksHealthAndTier(t *testing.T) {
 		filters domain.OrganizationSearchFilters
 		want    string // "" for accepted
 	}{
-		{"suspended health", domain.OrganizationSearchFilters{HealthStates: []domain.HealthState{domain.HealthSuspended}}, ""},
 		{"every health value", domain.OrganizationSearchFilters{HealthStates: domain.HealthStateOrder}, ""},
+		{"suspended tier", domain.OrganizationSearchFilters{SubscriptionTiers: []domain.SubscriptionTier{domain.TierSuspended}}, ""},
 		{"enterprise tier", domain.OrganizationSearchFilters{SubscriptionTiers: []domain.SubscriptionTier{domain.TierEnterprise}}, ""},
+		{"suspended is not a health", domain.OrganizationSearchFilters{HealthStates: []domain.HealthState{"SUSPENDED"}}, "healthState"},
 		{"an unknown health", domain.OrganizationSearchFilters{HealthStates: []domain.HealthState{"ASLEEP"}}, "healthState"},
 		{"an unknown tier", domain.OrganizationSearchFilters{SubscriptionTiers: []domain.SubscriptionTier{"GOLD"}}, "subscriptionTier"},
 	} {
@@ -43,18 +44,6 @@ func TestValidateOrganizationFiltersChecksHealthAndTier(t *testing.T) {
 			t.Errorf("%s: err = %v, want accepted", c.name, err)
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%s: err = %v, want one mentioning %q", c.name, err, c.want)
-		}
-	}
-}
-
-// Suspended is a status, not a risk: it offers the playbooks a healthy pairing does.
-func TestSuspendedIsNotAtRisk(t *testing.T) {
-	if domain.HealthSuspended == domain.HealthAtRisk {
-		t.Fatal("suspended must not be at risk")
-	}
-	for _, k := range domain.ApplicablePlaybookTypes(domain.HealthSuspended) {
-		if k == domain.PlaybookRecovery {
-			t.Errorf("a suspended pairing is offered the recovery playbook")
 		}
 	}
 }

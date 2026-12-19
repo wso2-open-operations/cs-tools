@@ -23,14 +23,15 @@ import (
 )
 
 // The organisation and registration lists filter by health and tier, and accept
-// the Suspended health and the Enterprise tier.
+// the Suspended and Enterprise tiers.
 func TestValidateSearchFiltersHealthAndTier(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		f    domain.OrganizationSearchFilters
 		ok   bool
 	}{
-		{"suspended", domain.OrganizationSearchFilters{HealthStates: []domain.HealthState{domain.HealthSuspended}}, true},
+		{"suspended tier", domain.OrganizationSearchFilters{SubscriptionTiers: []domain.SubscriptionTier{domain.TierSuspended}}, true},
+		{"suspended is not a health", domain.OrganizationSearchFilters{HealthStates: []domain.HealthState{"SUSPENDED"}}, false},
 		{"enterprise", domain.OrganizationSearchFilters{SubscriptionTiers: []domain.SubscriptionTier{domain.TierEnterprise}}, true},
 		{"every health value", domain.OrganizationSearchFilters{HealthStates: domain.HealthStateOrder}, true},
 		{"unknown health", domain.OrganizationSearchFilters{HealthStates: []domain.HealthState{"ASLEEP"}}, false},

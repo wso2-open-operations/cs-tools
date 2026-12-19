@@ -14,8 +14,7 @@
 -- specific language governing permissions and limitations
 -- under the License.
 
--- PLG: a SUSPENDED health value, for a pairing whose service has been suspended.
--- It is not a risk: the at-risk counts and the recovery playbook still read
--- AT_RISK only. Kept in its own file: ALTER TYPE ... ADD VALUE can't share a
--- transaction with a statement that uses the new value.
-ALTER TYPE plg_health_enum ADD VALUE IF NOT EXISTS 'SUSPENDED';
+-- PLG: a SUSPENDED subscription tier, for a customer whose trial has ended and
+-- who has not bought a subscription. Kept in its own file: ALTER TYPE ... ADD
+-- VALUE can't share a transaction with a statement that uses the new value.
+ALTER TYPE plg_subscription_tier_enum ADD VALUE IF NOT EXISTS 'SUSPENDED';

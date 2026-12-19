@@ -26,7 +26,7 @@ import (
 // The health filter is on both lists: the organisation list matches an
 // organisation with any pairing in a state, the registration list the row's own.
 func TestHealthFilterInBothLists(t *testing.T) {
-	f := &domain.OrganizationSearchFilters{HealthStates: []domain.HealthState{domain.HealthSuspended}}
+	f := &domain.OrganizationSearchFilters{HealthStates: []domain.HealthState{domain.HealthAtRisk}}
 	for _, c := range []struct {
 		name  string
 		conds func(*argBuilder) []string

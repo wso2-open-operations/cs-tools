@@ -45884,12 +45884,12 @@ components:
             type: string
         subscriptionTiers:
           type: array
-          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `PAYG` or `ENTERPRISE`."
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `SUSPENDED` (the trial ended and nothing was bought), `PAYG` or `ENTERPRISE`."
           items:
             type: string
         healthStates:
           type: array
-          description: "`NONE`, `HEALTHY`, `AT_RISK` or `SUSPENDED`. The organisation search matches an organisation with a pairing in any of them; the registration search matches the row's own."
+          description: "`NONE`, `HEALTHY` or `AT_RISK`. The organisation search matches an organisation with a pairing in any of them; the registration search matches the row's own."
           items:
             type: string
         ownerIds:

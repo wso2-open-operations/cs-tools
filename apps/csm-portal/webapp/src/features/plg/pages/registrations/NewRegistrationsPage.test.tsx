@@ -110,7 +110,7 @@ describe("NewRegistrationsPage", () => {
     expect(lastFilters().lifecycleStages).toBeUndefined();
   });
 
-  it("filters by tier and by health, offering Enterprise and Suspended", () => {
+  it("filters by tier, offering Suspended, and by health", () => {
     render(<NewRegistrationsPage />);
     const lastFilters = () =>
       (page.requests[page.requests.length - 1] as {
@@ -119,11 +119,11 @@ describe("NewRegistrationsPage", () => {
     expect(lastFilters().subscriptionTiers).toBeUndefined();
     expect(lastFilters().healthStates).toBeUndefined();
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Subscription tier" }));
-    fireEvent.click(screen.getByRole("option", { name: "Enterprise" }));
-    expect(lastFilters().subscriptionTiers).toEqual(["ENTERPRISE"]);
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Health" }));
     fireEvent.click(screen.getByRole("option", { name: "Suspended" }));
-    expect(lastFilters().healthStates).toEqual(["SUSPENDED"]);
+    expect(lastFilters().subscriptionTiers).toEqual(["SUSPENDED"]);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Health" }));
+    fireEvent.click(screen.getByRole("option", { name: "At risk" }));
+    expect(lastFilters().healthStates).toEqual(["AT_RISK"]);
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Health" }));
     fireEvent.click(screen.getByRole("option", { name: "All health states" }));
     expect(lastFilters().healthStates).toBeUndefined();

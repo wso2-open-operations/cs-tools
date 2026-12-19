@@ -121,16 +121,13 @@ const (
 	HealthNone    HealthState = "NONE"
 	HealthHealthy HealthState = "HEALTHY"
 	HealthAtRisk  HealthState = "AT_RISK"
-	// HealthSuspended marks a pairing whose service is suspended. It is a status,
-	// not a risk: nothing counts it as at risk and it offers the playbooks HEALTHY does.
-	HealthSuspended HealthState = "SUSPENDED"
 )
 
 // HealthStateOrder is the display order for filters and tiles.
-var HealthStateOrder = []HealthState{HealthNone, HealthHealthy, HealthAtRisk, HealthSuspended}
+var HealthStateOrder = []HealthState{HealthNone, HealthHealthy, HealthAtRisk}
 
 // ValidHealthState is the allow-list checked in the service layer.
-var ValidHealthState = map[HealthState]bool{HealthNone: true, HealthHealthy: true, HealthAtRisk: true, HealthSuspended: true}
+var ValidHealthState = map[HealthState]bool{HealthNone: true, HealthHealthy: true, HealthAtRisk: true}
 
 // PlaybookType is what a playbook is trying to do.
 type PlaybookType string
@@ -262,23 +259,26 @@ const (
 	// thing to know about a conversation that is running long.
 	TierTrialExtended SubscriptionTier = "TRIAL_EXTENDED"
 	TierPayg          SubscriptionTier = "PAYG"
+	// TierSuspended is a customer whose trial has ended and who has not bought a
+	// subscription. It has no dates to record: the trial's own are kept.
+	TierSuspended SubscriptionTier = "SUSPENDED"
 	// TierEnterprise is a customer on a negotiated contract. It has no trial dates.
 	TierEnterprise SubscriptionTier = "ENTERPRISE"
 )
 
 // SubscriptionTierOrder is the display order for filters and the donut. It is
-// the commercial progression: arrive, try, try a bit longer, pay.
+// the commercial progression: arrive, try, try a bit longer, lapse, pay.
 var SubscriptionTierOrder = []SubscriptionTier{
-	TierFree, TierTrial, TierTrialExtended, TierPayg, TierEnterprise,
+	TierFree, TierTrial, TierTrialExtended, TierSuspended, TierPayg, TierEnterprise,
 }
 
 // ValidSubscriptionTier is the allow-list checked in the service layer.
 var ValidSubscriptionTier = map[SubscriptionTier]bool{
-	TierFree: true, TierTrial: true, TierTrialExtended: true, TierPayg: true, TierEnterprise: true,
+	TierFree: true, TierTrial: true, TierTrialExtended: true, TierSuspended: true, TierPayg: true, TierEnterprise: true,
 }
 
 // DatedTier reports whether a tier has an end date to record. Only TRIAL and
-// TRIAL_EXTENDED do; FREE and PAYG do not run out.
+// TRIAL_EXTENDED do; FREE, SUSPENDED and PAYG do not run out.
 func DatedTier(t SubscriptionTier) bool {
 	return t == TierTrial || t == TierTrialExtended
 }
@@ -875,7 +875,7 @@ type ProductDetail struct {
 	TrialExtendedDate     *time.Time        `json:"trialExtendedDate"`
 	// CurrentPeriodEndDate is whichever of the two dates the CURRENT tier makes
 	// live, resolved in SQL by plg_current_period_end_date so the rule has one
-	// home. NULL on FREE and PAYG, which have no period that ends.
+	// home. NULL on FREE, SUSPENDED and PAYG, which have no period that ends.
 	CurrentPeriodEndDate *time.Time `json:"currentPeriodEndDate"`
 
 	// Acknowledgement.

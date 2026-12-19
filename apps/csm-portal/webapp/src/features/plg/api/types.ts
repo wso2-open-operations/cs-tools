@@ -28,17 +28,15 @@ export type LifecycleStage = (typeof LIFECYCLE_STAGES)[number];
  * How a pairing is doing, wherever it has got to — the second axis.
  *
  * Set by an engineer, never derived; NONE until one marks it, shown as "—". It
- * decides which kind of playbook the pairing is offered (NONE and SUSPENDED as
- * HEALTHY). SUSPENDED is a status, not a risk: nothing counts it as at risk.
+ * decides which kind of playbook the pairing is offered (NONE as HEALTHY).
  */
-export const HEALTH_STATES = ["NONE", "HEALTHY", "AT_RISK", "SUSPENDED"] as const;
+export const HEALTH_STATES = ["NONE", "HEALTHY", "AT_RISK"] as const;
 export type HealthState = (typeof HEALTH_STATES)[number];
 
 export const HEALTH_LABEL: Record<HealthState, string> = {
   NONE: "None",
   HEALTHY: "Healthy",
   AT_RISK: "At risk",
-  SUSPENDED: "Suspended",
 };
 
 /** What a playbook is for. Three kinds, in the order the editor offers them. */
@@ -71,14 +69,14 @@ export function applicablePlaybookTypes(h: HealthState): PlaybookType[] {
 }
 
 /**
- * The tiers, in commercial order: arrive, try, try a bit longer, pay, and a
- * negotiated contract.
+ * The tiers, in commercial order: arrive, try, try a bit longer, lapse (the trial
+ * ended and nothing was bought), pay, and a negotiated contract.
  *
  * TRIAL_EXTENDED is a state the portal acts on: it has its own end date, and a
- * customer sitting in it has had their trial rescued once already. ENTERPRISE has
- * no dates, like PAYG.
+ * customer sitting in it has had their trial rescued once already. SUSPENDED and
+ * ENTERPRISE have no dates, like PAYG.
  */
-export const SUBSCRIPTION_TIERS = ["FREE", "TRIAL", "TRIAL_EXTENDED", "PAYG", "ENTERPRISE"] as const;
+export const SUBSCRIPTION_TIERS = ["FREE", "TRIAL", "TRIAL_EXTENDED", "SUSPENDED", "PAYG", "ENTERPRISE"] as const;
 export type SubscriptionTier = (typeof SUBSCRIPTION_TIERS)[number];
 
 /** Tiers that run out, and therefore have a date to record. */
@@ -483,7 +481,7 @@ export interface ProductDetail {
   trialExtendedDate: string | null;
   /**
    * Whichever of the two dates the CURRENT tier makes live — resolved by the
-   * database so the rule has one home. Null on FREE and PAYG, which do not end.
+   * database so the rule has one home. Null on FREE, SUSPENDED and PAYG, which do not end.
    */
   currentPeriodEndDate: string | null;
 

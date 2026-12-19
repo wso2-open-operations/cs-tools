@@ -359,7 +359,7 @@ var (
 	plgFilters = map[string]valueRule{
 		"productCodes":       {kind: valuesEnum, values: []string{"IAM", "API_PLATFORM", "INTEGRATION_PLATFORM", "AGENT_PLATFORM", "ENG_PLATFORM"}},
 		"lifecycleStages":    {kind: valuesEnum, values: []string{"REGISTRATION", "PLG_CS_ELIGIBLE", "FIRST_VALUE_ACHIEVED", "ACTIVATED", "COMMERCIAL", "ABANDONED"}},
-		"subscriptionTiers":  {kind: valuesEnum, values: []string{"FREE", "TRIAL", "TRIAL_EXTENDED", "PAYG", "ENTERPRISE"}},
+		"subscriptionTiers":  {kind: valuesEnum, values: []string{"FREE", "TRIAL", "TRIAL_EXTENDED", "SUSPENDED", "PAYG", "ENTERPRISE"}},
 		"registeredFrom":     aDate,
 		"registeredTo":       aDate,
 		"unowned":            {kind: valuesJSONBool},
