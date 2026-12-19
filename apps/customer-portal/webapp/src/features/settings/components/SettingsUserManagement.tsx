@@ -75,6 +75,7 @@ import {
   SETTINGS_USER_RESEND_ERROR,
   SETTINGS_USER_RESEND_SUCCESS,
   SETTINGS_USER_RESEND_TOOLTIP,
+  SETTINGS_USER_NO_ROLE_LABEL,
   SETTINGS_USER_RETRY_TOOLTIP,
   SETTINGS_USER_ROLE_PERMISSIONS_TITLE,
   SETTINGS_USER_SEARCH_PLACEHOLDER,
@@ -463,19 +464,7 @@ export default function SettingsUserManagement({
                     </Box>
                   </TableCell>
                   <TableCell>
-                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-                      {getRoleBadges(contact).map((badge) => (
-                        <Chip
-                          key={badge.label}
-                          size="small"
-                          icon={<badge.Icon size={12} />}
-                          label={badge.label}
-                          variant="outlined"
-                          color={badge.chipColor}
-                          sx={getRoleChipSx(badge.chipColor)}
-                        />
-                      ))}
-                    </Box>
+                    <RoleBadgeList contact={contact} />
                   </TableCell>
                   <TableCell>
                     <Chip
@@ -668,6 +657,33 @@ interface PendingInviteRowProps {
   onDismiss: (email: string) => void;
 }
 
+/** Role chips for a contact, or a muted note when the contact holds no project role. */
+function RoleBadgeList({ contact }: { contact: ProjectContact }): JSX.Element {
+  const badges = getRoleBadges(contact);
+  if (badges.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        {SETTINGS_USER_NO_ROLE_LABEL}
+      </Typography>
+    );
+  }
+  return (
+    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+      {badges.map((badge) => (
+        <Chip
+          key={badge.label}
+          size="small"
+          icon={<badge.Icon size={12} />}
+          label={badge.label}
+          variant="outlined"
+          color={badge.chipColor}
+          sx={getRoleChipSx(badge.chipColor)}
+        />
+      ))}
+    </Box>
+  );
+}
+
 /**
  * A table row for an invitation that is not yet a contact: shown straight
  * away with the details the admin entered, so the page never waits on the
@@ -761,19 +777,7 @@ function PendingInviteRow({
         </Box>
       </TableCell>
       <TableCell>
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-          {getRoleBadges(roleSource).map((badge) => (
-            <Chip
-              key={badge.label}
-              size="small"
-              icon={<badge.Icon size={12} />}
-              label={badge.label}
-              variant="outlined"
-              color={badge.chipColor}
-              sx={getRoleChipSx(badge.chipColor)}
-            />
-          ))}
-        </Box>
+        <RoleBadgeList contact={roleSource} />
       </TableCell>
       <TableCell>
         {/* Processing can arrive with no toast, so announce the change. */}
