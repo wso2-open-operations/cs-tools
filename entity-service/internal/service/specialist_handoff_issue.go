@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -47,6 +49,16 @@ const githubIssueTitleMax = 256
 
 // handoffIssueTimeLayout is how the issue shows times, always in UTC.
 const handoffIssueTimeLayout = "2006-01-02 15:04 UTC"
+
+// githubIssueBodyMax is the most characters the issue body may carry. GitHub
+// refuses a body over 65,536 with a 422; this leaves headroom.
+const githubIssueBodyMax = 60000
+
+// handoffDescriptionTruncated closes a description cut to fit githubIssueBodyMax.
+const handoffDescriptionTruncated = "\n\n_Description truncated: see the incident in the CSM portal._"
+
+// handoffImageOmitted stands in for an inline base64 image in the description.
+const handoffImageOmitted = "[image omitted]"
 
 // handoffNoteMax bounds one work note in the issue's list.
 const handoffNoteMax = 400
@@ -122,27 +134,45 @@ func buildHandoffIssueBody(in handoffIssueInput) string {
 	}
 
 	b.WriteString("\n### Description\n\n")
-	if d := strings.TrimSpace(handoffIssueBody(inc)); d != "" {
-		b.WriteString(d)
-	} else {
-		b.WriteString("_No description._")
+	desc := "_No description._"
+	if d := strings.TrimSpace(stripInlineImages(handoffIssueBody(inc))); d != "" {
+		desc = d
 	}
-	b.WriteString("\n")
 
+	var tail strings.Builder
+	tail.WriteString("\n")
 	if len(inc.RecentWorkNotes) > 0 {
-		b.WriteString("\n### Recent work notes\n\n")
+		tail.WriteString("\n### Recent work notes\n\n")
 		for _, n := range inc.RecentWorkNotes {
 			text := issueNoteText(n.Content)
 			if text == "" {
 				continue
 			}
-			fmt.Fprintf(&b, "- **%s** %s: %s\n", n.CreatedOn.UTC().Format(handoffIssueTimeLayout), issueOneLine(n.Author), text)
+			fmt.Fprintf(&tail, "- **%s** %s: %s\n", n.CreatedOn.UTC().Format(handoffIssueTimeLayout), issueOneLine(n.Author), text)
 		}
 	}
 
-	fmt.Fprintf(&b, "\n---\n<sub>Raised from the CSM portal when %s was escalated to Special Ops. "+
+	fmt.Fprintf(&tail, "\n---\n<sub>Raised from the CSM portal when %s was escalated to Special Ops. "+
 		"This issue isn't linked to the incident: comments here don't reach the CSM portal.</sub>\n", inc.Number)
-	return b.String()
+
+	// Only the description gives way: the table and footer are what the
+	// receiving team needs, and the full text stays in the portal.
+	if budget := githubIssueBodyMax - utf8.RuneCountInString(b.String()) - utf8.RuneCountInString(tail.String()); utf8.RuneCountInString(desc) > budget {
+		keep := budget - utf8.RuneCountInString(handoffDescriptionTruncated)
+		if keep < 0 {
+			keep = 0
+		}
+		desc = strings.TrimRightFunc(string([]rune(desc)[:keep]), unicode.IsSpace) + handoffDescriptionTruncated
+	}
+	return b.String() + desc + tail.String()
+}
+
+// stripInlineImages replaces base64 data-URI images (HTML <img> and Markdown
+// image syntax) with a short marker: they can be megabytes and add nothing a
+// GitHub issue can show.
+func stripInlineImages(s string) string {
+	s = inlineImgTag.ReplaceAllString(s, handoffImageOmitted)
+	return inlineMdImage.ReplaceAllString(s, handoffImageOmitted)
 }
 
 // issuePriorityText is "P1 Critical (impact High, urgency High)", with whatever
@@ -169,6 +199,8 @@ var (
 	noteBreakTags = regexp.MustCompile(`(?i)<\s*(br|/p|/li|/div|/tr)\s*/?>`)
 	noteTags      = regexp.MustCompile(`<[^>]*>`)
 	issueSpaces   = regexp.MustCompile(`\s+`)
+	inlineImgTag  = regexp.MustCompile(`(?is)<img\b[^>]*?\bsrc\s*=\s*["']?\s*data:[^>]*>`)
+	inlineMdImage = regexp.MustCompile(`(?is)!\[[^\]]*\]\(\s*data:[^)]*\)`)
 )
 
 // issueNoteText is a work note as one line of plain text for the issue's list:

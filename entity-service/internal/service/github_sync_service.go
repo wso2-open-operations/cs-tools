@@ -233,14 +233,15 @@ type githubSyncService struct {
 	srNotices srNotifier
 	// caseStates moves a case that is Awaiting Info to Waiting on WSO2 once a GitHub comment lands on it. Set with WithGithubCaseStates.
 	caseStates githubCaseStateMover
-	// integrationLogin is our own GitHub account. Events it sent are our own
-	// writes coming back and are dropped -- identity, not string-matching the
-	// comment body the way the case webhook does.
+	// integrationLogins are our own GitHub accounts (the configured ones plus
+	// github-actions[bot]). Events they sent are our own writes coming back
+	// and are dropped -- identity, not string-matching the comment body the
+	// way the case webhook does.
 	integrationLogins []string
-	// issueAuthorLogin is the account this service creates issues under
-	// (GITHUB_INTEGRATION_LOGIN). Distinct from github-actions[bot], which runs
-	// the repository's workflows and only ever labels and comments.
-	issueAuthorLogin string
+	// issueAuthorLogins are the accounts this service creates issues under
+	// (GITHUB_INTEGRATION_LOGIN, a list). Distinct from github-actions[bot],
+	// which runs the repository's workflows and only ever labels and comments.
+	issueAuthorLogins []string
 	// repoConfigs reads each repository's own mapping file. Nil (the
 	// default) leaves account_github_repo the only source, as before.
 	repoConfigs *githubRepoConfigs
@@ -295,14 +296,14 @@ type githubIssueClient interface {
 }
 
 // NewGithubSyncService constructs the webhook policy.
-func NewGithubSyncService(repo repository.GithubSyncRepository, gh githubIssueClient, integrationLogin string) GithubSyncService {
-	return NewGithubSyncServiceWithLabels(repo, gh, integrationLogin, DefaultGithubLabels())
+func NewGithubSyncService(repo repository.GithubSyncRepository, gh githubIssueClient, integrationLogins []string) GithubSyncService {
+	return NewGithubSyncServiceWithLabels(repo, gh, integrationLogins, DefaultGithubLabels())
 }
 
 // NewGithubSyncServiceWithLabels is NewGithubSyncService with an explicit
 // label vocabulary.
-func NewGithubSyncServiceWithLabels(repo repository.GithubSyncRepository, gh githubIssueClient, integrationLogin string, labels GithubLabels) GithubSyncService {
-	return &githubSyncService{repo: repo, gh: gh, integrationLogins: integrationLoginSet(integrationLogin), issueAuthorLogin: strings.TrimSpace(integrationLogin), labels: labels}
+func NewGithubSyncServiceWithLabels(repo repository.GithubSyncRepository, gh githubIssueClient, integrationLogins []string, labels GithubLabels) GithubSyncService {
+	return &githubSyncService{repo: repo, gh: gh, integrationLogins: integrationLoginSet(integrationLogins), issueAuthorLogins: trimmedLogins(integrationLogins), labels: labels}
 }
 
 // WithMutations returns the service able to write change requests. Without it
@@ -342,8 +343,8 @@ func WithGithubCaseStates(svc GithubSyncService, cases CaseService) GithubSyncSe
 
 // NewGithubSyncServiceWriting is the full service: recognises, writes, and
 // pushes the resulting label changes back to the issue.
-func NewGithubSyncServiceWriting(repo repository.GithubSyncRepository, mutate repository.GithubMutationRepository, gh githubIssueClient, integrationLogin string, labels GithubLabels) GithubSyncService {
-	return &githubSyncService{repo: repo, gh: gh, integrationLogins: integrationLoginSet(integrationLogin), issueAuthorLogin: strings.TrimSpace(integrationLogin), labels: labels, mutate: mutate}
+func NewGithubSyncServiceWriting(repo repository.GithubSyncRepository, mutate repository.GithubMutationRepository, gh githubIssueClient, integrationLogins []string, labels GithubLabels) GithubSyncService {
+	return &githubSyncService{repo: repo, gh: gh, integrationLogins: integrationLoginSet(integrationLogins), issueAuthorLogins: trimmedLogins(integrationLogins), labels: labels, mutate: mutate}
 }
 
 // SkipReasonSMETeamRepository is the skip reason for a delivery from an SME
@@ -669,16 +670,39 @@ func (s *githubSyncService) handleComment(ctx context.Context, p IssuePayload, m
 // (an issue we raised from a case must not come back as a new service request)
 // without silencing the workflow.
 func (s *githubSyncService) isOwnIssue(p IssuePayload) bool {
-	return s.issueAuthorLogin != "" &&
-		strings.EqualFold(p.Issue.User.Login, s.issueAuthorLogin)
+	return loginIn(s.issueAuthorLogins, p.Issue.User.Login)
+}
+
+// loginIn reports whether login is in logins. GitHub logins are
+// case-insensitive, and an empty login never matches.
+func loginIn(logins []string, login string) bool {
+	if login == "" {
+		return false
+	}
+	for _, l := range logins {
+		if l != "" && strings.EqualFold(login, l) {
+			return true
+		}
+	}
+	return false
+}
+
+// trimmedLogins is the configured logins without surrounding whitespace or
+// empty entries.
+func trimmedLogins(configured []string) []string {
+	var out []string
+	for _, l := range configured {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // isOwnEvent reports whether this delivery is an echo of something we caused.
 func (s *githubSyncService) isOwnEvent(p IssuePayload) bool {
-	for _, login := range s.integrationLogins {
-		if login != "" && strings.EqualFold(p.Sender.Login, login) {
-			return true
-		}
+	if loginIn(s.integrationLogins, p.Sender.Login) {
+		return true
 	}
 	// A comment we relayed carries this marker, and so does one the workflow
 	// posted on our behalf. Either way it originated here.
@@ -693,12 +717,8 @@ func (s *githubSyncService) isOwnEvent(p IssuePayload) bool {
 // github-actions[bot] is always included: with the dispatch architecture it is
 // the account that actually posts, whatever the configured integration login
 // is. Leaving it to configuration would make a loop the default.
-func integrationLoginSet(configured string) []string {
-	out := []string{"github-actions[bot]"}
-	if c := strings.TrimSpace(configured); c != "" {
-		out = append(out, c)
-	}
-	return out
+func integrationLoginSet(configured []string) []string {
+	return append([]string{"github-actions[bot]"}, trimmedLogins(configured)...)
 }
 
 // CreateServiceRequestFromIssue implements GithubSyncService.
