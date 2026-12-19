@@ -30753,7 +30753,7 @@ components:
             counting:
               type: boolean
               description: True on a business day in that zone, false over the weekend.
-            nextChangeAt:
+            nextChangeOn:
               type: string
               format: date-time
               description: UTC instant at which counting next flips.
