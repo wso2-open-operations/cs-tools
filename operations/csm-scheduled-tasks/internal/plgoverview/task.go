@@ -49,8 +49,8 @@ const none = "—" // an em dash, for a value the registration has not got
 
 // Source is the subset of *Client the task reads.
 type Source interface {
-	Dashboard(ctx context.Context, from string) (*Dashboard, error)
-	EligibleRegistrations(ctx context.Context, from string, limit int) (*Eligible, error)
+	Dashboard(ctx context.Context, from, to string) (*Dashboard, error)
+	EligibleRegistrations(ctx context.Context, from, to string, limit int) (*Eligible, error)
 }
 
 // Directory turns an owner's Cloud user id into an email, from the Cloud of the organisation's
@@ -110,16 +110,20 @@ func SendReport(src Source, directory Directory, email EmailSender, to, cc []str
 		// A retry runs on a later day than the claimed period; the window follows the period so a
 		// report that succeeds late still covers the days it was due for.
 		today := now().UTC()
+		until := "" // up to now
 		if p, ok := schedule.PeriodFromContext(ctx); ok {
 			today = p.UTC()
+			// entity-service reads a date as its midnight, so the day after the period's keeps the
+			// period's own day in and leaves out what registered after it.
+			until = today.AddDate(0, 0, 1).Format("2006-01-02")
 		}
 		from := today.AddDate(0, 0, -days).Format("2006-01-02")
 
-		dash, err := src.Dashboard(ctx, from)
+		dash, err := src.Dashboard(ctx, from, until)
 		if err != nil {
 			return fmt.Errorf("plgoverview: read the dashboard: %w", err)
 		}
-		eligible, err := src.EligibleRegistrations(ctx, from, maxRows)
+		eligible, err := src.EligibleRegistrations(ctx, from, until, maxRows)
 		if err != nil {
 			return fmt.Errorf("plgoverview: read the eligible registrations: %w", err)
 		}

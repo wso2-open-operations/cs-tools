@@ -331,7 +331,7 @@ func upsertCloudOrganization(ctx context.Context, tx pgx.Tx, in domain.Registrat
 		INSERT INTO plg_organization (created_on, country_name, moesif_company_id, owner_user_id)
 		VALUES ($1, NULLIF(BTRIM($2), ''), $3, NULLIF($4, '')::UUID)
 		ON CONFLICT ON CONSTRAINT uq_plg_organization_moesif_company DO UPDATE
-		SET country_name  = COALESCE(EXCLUDED.country_name, plg_organization.country_name),
+		SET country_name  = COALESCE(plg_organization.country_name, EXCLUDED.country_name),
 		    owner_user_id = COALESCE(plg_organization.owner_user_id, EXCLUDED.owner_user_id),
 		    created_on    = LEAST(plg_organization.created_on, EXCLUDED.created_on),
 		    updated_at    = NOW()

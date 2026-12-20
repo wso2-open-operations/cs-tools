@@ -383,6 +383,14 @@ func foldParts(parts []Slice, max int) []Slice {
 	return append(out, Slice{Label: "Other", Count: rest})
 }
 
+// sliceArc is the drawn arc of a slice that starts at angle and spans sweep, with the gap to its
+// neighbours split between its ends. The gap is held to half the sweep so a thin slice keeps a
+// positive arc (a1 > a0) instead of turning inside out.
+func sliceArc(angle, sweep, gap float64) (a0, a1 float64) {
+	g := math.Min(gap, sweep/2)
+	return angle + g/2, angle + sweep - g/2
+}
+
 // Donut draws the parts as a thin ring, the total in its middle, and the legend under it: colour,
 // label, count and share. Past six parts the smallest are one "Other" part (a part-to-whole ring is
 // for a handful). The parts are 2px apart, never outlined.
@@ -416,8 +424,7 @@ func Donut(title string, parts []Slice, height, width int) ([]byte, error) {
 			continue
 		}
 		sweep := 2 * math.Pi * float64(p.Count) / float64(sum)
-		g := math.Min(gap, sweep/2) // a thin slice keeps a positive sweep
-		a0, a1 := angle+g/2, angle+sweep-g/2
+		a0, a1 := sliceArc(angle, sweep, gap)
 		col := palette[i%len(palette)]
 		if p.Label == "Other" {
 			col = otherColor

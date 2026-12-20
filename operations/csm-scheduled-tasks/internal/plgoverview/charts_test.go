@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"image/color"
 	"image/png"
+	"math"
 	"strings"
 	"testing"
 )
@@ -213,20 +214,16 @@ func TestInColoursDrawInTheGivenColour(t *testing.T) {
 	}
 }
 
-func TestADonutKeepsATinySliceNextToAHugeOne(t *testing.T) {
-	b, err := Donut("Skew", []Slice{{"big", 999}, {"tiny", 1}}, 0, ChartWidth)
-	decode(t, b, err)
-	img, _ := png.Decode(bytes.NewReader(b))
-	want, n := palette[1], 0
-	for y := 0; y < img.Bounds().Dy(); y++ {
-		for x := 0; x < img.Bounds().Dx(); x++ {
-			if r, g, bl, _ := img.At(x, y).RGBA(); uint8(r>>8) == want.R && uint8(g>>8) == want.G && uint8(bl>>8) == want.B {
-				n++
-			}
-		}
+func TestAThinSliceKeepsAPositiveArc(t *testing.T) {
+	gap := 2.4 / ((donutOuter + donutInner) / 2)
+	sweep := 2 * math.Pi * 1 / 1000 // one in a thousand, narrower than the gap
+	a0, a1 := sliceArc(0, sweep, gap)
+	if !(a1 > a0) {
+		t.Errorf("arc %v to %v, want a positive sweep", a0, a1)
 	}
-	// The legend dot alone is about 216 pixels; the slice itself is only a sliver on top of it.
-	if n < 200 {
-		t.Errorf("%d pixels of the second colour, too few for its legend dot", n)
+	// A wide slice still loses the whole gap, half at each end.
+	a0, a1 = sliceArc(1, 1, gap)
+	if math.Abs((a1-a0)-(1-gap)) > 1e-9 {
+		t.Errorf("a wide slice spans %v, want %v", a1-a0, 1-gap)
 	}
 }

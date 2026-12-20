@@ -32,7 +32,7 @@ func TestActivationAddsAProductButNeverCreatesTheOrganisation(t *testing.T) {
 	ingest := NewIngestRepository(pool)
 	tag := runTag()
 	known, unknown := "activation-known-"+tag, "activation-unknown-"+tag
-	base := time.Now().UTC().Add(-2 * time.Hour)
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Microsecond) // what timestamptz keeps
 	at := func(m int) *domain.SourceTime {
 		return &domain.SourceTime{Time: base.Add(time.Duration(m) * time.Minute)}
 	}
@@ -311,5 +311,38 @@ func TestActivationBeforeRegistrationOfAnOrganisationWithNoPairing(t *testing.T)
 	}
 	if pairedOn.Before(createdOn) {
 		t.Errorf("the activated pairing is registered at %s, before the organisation (%s)", pairedOn, createdOn)
+	}
+}
+
+// The country is the signup's: a later event for the same company (a subscription event read
+// with a different IP) does not replace it, but fills it in when the first had none.
+func TestTheSignupCountryIsKept(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	company := "country-kept-" + runTag()
+	register := func(country string, product string) {
+		t.Helper()
+		if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: product, CountryName: country,
+			CreatedOn: &domain.SourceTime{Time: time.Now().UTC().Add(-time.Hour)}}, nil); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+	}
+	country := func() *string {
+		t.Helper()
+		var c *string
+		if err := pool.QueryRow(ctx, `SELECT country_name FROM plg_organization WHERE moesif_company_id = $1`, company).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	register("", "identity-platform")
+	if c := country(); c != nil {
+		t.Fatalf("country = %q before any event carried one", *c)
+	}
+	register("India", "identity-platform")
+	register("Germany", "api-platform")
+	if c := country(); c == nil || *c != "India" {
+		t.Errorf("country = %v, want the first one kept (India)", c)
 	}
 }

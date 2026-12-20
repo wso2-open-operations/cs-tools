@@ -1095,7 +1095,7 @@ summary total, registrations by product, lifecycle stage and subscription mix co
   refuses a window shorter than the schedule's longest gap between runs plus `DRIVER_INTERVAL`
   (`schedule.LongestGap`), since events in between would never be read, and a schedule limited to
   certain days of the month, months or years, whose gaps an eight-day sample cannot bound.
-- **Country.** Read from the event's `request.geo_ip.country_name` (the country's name; the geo object also holds the IP address and coordinates, which are never requested) and sent as `countryName`; entity-service stores it on the organisation, and an event with none leaves a stored country as it is.
+- **Country.** Read from the event's `request.geo_ip.country_name` (the country's name; the geo object also holds the IP address and coordinates, which are never requested) and sent as `countryName`; entity-service stores it on the organisation, and the first country stored is kept: an event with none leaves it as it is, and a later event (a subscription event, say) never replaces it.
 - **Failures.** An event with no company id or product, or one entity-service rejects, is recorded in
   `plg_ingest_failure` under its Moesif event id, by ids only; entity-service keeps one open row per
   event id (a partial unique index, migration 0288), so later runs do not repeat it. Neither fails the
@@ -1143,7 +1143,7 @@ client in entity-service's `M2M_CLIENT_IDS`, and entity-service with `POST /plg/
   activations are in. Cron is read in the container's time zone (`TZ=UTC`, as for every task), and the schedule is
   changed by `SUB_CRON_SCHEDULES` (`{"plg_overview_report": "<cron>"}`) without a code change.
 - **Period.** The `PLG_OVERVIEW_REPORT_DAYS` (default 7) days before the run's date, up to now, so a Monday run covers the
-  week since the last one with a few hours' overlap and never a gap. Both reads take the same `from`. The period's end is the run's claimed period (`schedule.PeriodFromContext`), not the clock, so a late retry still covers the days it was due for. The Registrations headline is the dashboard summary's total (the trend leaves out registrations with no region); a cancelled run stops before the next owner lookup.
+  week since the last one with a few hours' overlap and never a gap. Both reads take the same `from`. The period's end is the run's claimed period (`schedule.PeriodFromContext`), not the clock, so a late retry still covers the days it was due for; both reads then also send `to` (the day after the period's date, which entity-service reads as that midnight) so nothing registered after the period's day is in it. The Registrations headline is the dashboard summary's total (the trend leaves out registrations with no region); a cancelled run stops before the next owner lookup.
 - **Body: HTML with the charts as inline images, no file attached.** A one-line description of the report (its period), then two headline tiles (registrations and
   Corporate Registrations, the corporate and eligible ones; there is no activations total, the chart shows each product's own), then the Overview's cards drawn in Go as PNGs
   (`plgoverview/charts.go`, on the standard library and `golang.org/x/image`'s vector rasteriser, OpenType reader and the Go

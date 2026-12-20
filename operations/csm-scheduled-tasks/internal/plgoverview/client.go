@@ -145,18 +145,25 @@ type Eligible struct {
 }
 
 // Dashboard reads the Overview for the period from the given day (YYYY-MM-DD) to now.
-func (c *Client) Dashboard(ctx context.Context, from string) (*Dashboard, error) {
+func (c *Client) Dashboard(ctx context.Context, from, to string) (*Dashboard, error) {
 	var out Dashboard
-	if err := c.do(ctx, http.MethodGet, "/plg/analytics/dashboard?from="+url.QueryEscape(from), nil, &out); err != nil {
+	query := "from=" + url.QueryEscape(from)
+	if to != "" {
+		query += "&to=" + url.QueryEscape(to)
+	}
+	if err := c.do(ctx, http.MethodGet, "/plg/analytics/dashboard?"+query, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
 // EligibleRegistrations reads the corporate, eligible registrations of the period, newest first.
-func (c *Client) EligibleRegistrations(ctx context.Context, from string, limit int) (*Eligible, error) {
+func (c *Client) EligibleRegistrations(ctx context.Context, from, to string, limit int) (*Eligible, error) {
 	var out Eligible
 	body := map[string]any{"from": from, "limit": limit}
+	if to != "" {
+		body["to"] = to
+	}
 	if err := c.do(ctx, http.MethodPost, "/plg/analytics/eligible-corporate-registrations", body, &out); err != nil {
 		return nil, err
 	}

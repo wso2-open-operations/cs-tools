@@ -39,16 +39,17 @@ type fakeSource struct {
 	dashErr     error
 	eligibleErr error
 	froms       []string
+	tos         []string
 	limit       int
 }
 
-func (f *fakeSource) Dashboard(_ context.Context, from string) (*Dashboard, error) {
-	f.froms = append(f.froms, from)
+func (f *fakeSource) Dashboard(_ context.Context, from, to string) (*Dashboard, error) {
+	f.froms, f.tos = append(f.froms, from), append(f.tos, to)
 	return f.dash, f.dashErr
 }
 
-func (f *fakeSource) EligibleRegistrations(_ context.Context, from string, limit int) (*Eligible, error) {
-	f.froms = append(f.froms, from)
+func (f *fakeSource) EligibleRegistrations(_ context.Context, from, to string, limit int) (*Eligible, error) {
+	f.froms, f.tos = append(f.froms, from), append(f.tos, to)
 	f.limit = limit
 	return f.eligible, f.eligibleErr
 }
@@ -293,6 +294,10 @@ func TestTheWindowFollowsTheClaimedPeriodNotTheClock(t *testing.T) {
 	}
 	if want := period.AddDate(0, 0, -DefaultDays).Format("2006-01-02"); src.froms[0] != want {
 		t.Errorf("from = %s, want %s (the period's, not the clock's)", src.froms[0], want)
+	}
+	// Both reads stop at the end of the period's own day, not at now.
+	if want := period.AddDate(0, 0, 1).Format("2006-01-02"); len(src.tos) != 2 || src.tos[0] != want || src.tos[1] != want {
+		t.Errorf("to = %v, want %s on both reads", src.tos, want)
 	}
 }
 
