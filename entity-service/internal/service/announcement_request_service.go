@@ -87,6 +87,23 @@ type announcementRequestService struct {
 	repo   repository.AnnouncementRequestRepository
 	cases  caseFanOutClient
 	access AccessService
+	// approvals and notifier are set by WithAnnouncementApprovals; without them
+	// no approval email is published (the approval request itself is still
+	// opened and decided by the repository).
+	approvals repository.ApprovalRequestRepository
+	notifier  *approvalNotifier
+}
+
+// WithAnnouncementApprovals attaches the approval request lookup and the
+// approval.requested / approval.decided publisher to an announcement request
+// service. publisher may be nil. A no-op if svc is not the Postgres
+// *announcementRequestService.
+func WithAnnouncementApprovals(svc AnnouncementRequestService, approvals repository.ApprovalRequestRepository, publisher EventPublisherService) AnnouncementRequestService {
+	if as, ok := svc.(*announcementRequestService); ok {
+		as.approvals = approvals
+		as.notifier = newApprovalNotifier(publisher)
+	}
+	return svc
 }
 
 // NewAnnouncementRequestService constructs an AnnouncementRequestService
@@ -251,14 +268,40 @@ func (s *announcementRequestService) Submit(ctx context.Context, id string, req 
 	if current.DryRunCaseID == nil {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "a dry run must be recorded before submitting for approval"}
 	}
-	return s.repo.Submit(ctx, id, req)
+	submitted, err := s.repo.Submit(ctx, id, req)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	s.announceApproval(ctx, submitted.ID, req.NotifyEmails, false)
+	return submitted, nil
+}
+
+// announceApproval publishes the approval event for the announcement's newest
+// approval request: requested after a submit, decided after an approval. It
+// never fails the call it follows.
+func (s *announcementRequestService) announceApproval(ctx context.Context, announcementID string, notifyEmails []string, decided bool) {
+	if s.approvals == nil || s.notifier == nil {
+		return
+	}
+	row, err := s.approvals.LatestForEntity(ctx, domain.ApprovalEntityAnnouncement, announcementID)
+	if err != nil || row == nil {
+		slog.ErrorContext(ctx, "announcement approval: could not read the approval request to announce", "announcementId", announcementID)
+		return
+	}
+	if decided {
+		s.notifier.decided(ctx, *row)
+		return
+	}
+	s.notifier.requested(ctx, *row, notifyEmails)
 }
 
 // Approve implements AnnouncementRequestService. Rejects unless the current
-// state is pending_approval. There is deliberately no approver-role check
-// here — the real approval decision already happened over email, outside
-// this service; this call only records that whoever is working the
-// request says it's been approved.
+// state is pending_approval. There is no approver-role check here: whether the
+// caller may approve (the approver role or an admin) is csm-portal-backend's
+// route check, as for banners. The rule kept here is the second person: the
+// repository refuses (403 approval_self_decision) the person who wrote or
+// submitted the announcement, under the row lock, and decides the announcement's
+// approval request in the same transaction.
 func (s *announcementRequestService) Approve(ctx context.Context, id, actorID, actorEmail string) (domain.AnnouncementRequest, error) {
 	if strings.TrimSpace(actorID) == "" {
 		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "actorId is required"}
@@ -271,7 +314,12 @@ func (s *announcementRequestService) Approve(ctx context.Context, id, actorID, a
 	if current.State != domain.AnnouncementRequestStatePendingApproval {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only a request pending approval can be approved, not " + string(current.State)}
 	}
-	return s.repo.Approve(ctx, id, actorID, actorEmail)
+	approved, err := s.repo.Approve(ctx, id, actorID, actorEmail)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	s.announceApproval(ctx, approved.ID, nil, true)
+	return approved, nil
 }
 
 // MarkPublished implements AnnouncementRequestService. Rejects unless the

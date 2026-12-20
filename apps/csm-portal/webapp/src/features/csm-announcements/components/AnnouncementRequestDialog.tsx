@@ -122,7 +122,7 @@ function isEmptyHtml(html: string): boolean {
  * Detail + action dialog for a not-yet-published announcement request,
  * opened from the registry page's "Pending" tab. One dialog covers every
  * state rather than a separate route per state — the record is small and the
- * state-appropriate actions (Submit / Mark as approved / Publish) belong
+ * state-appropriate actions (Submit / Approve / Publish) belong
  * right next to the content they act on. See the Phase 2 plan's own
  * per-state edit-behavior breakdown, mirrored exactly below:
  *  - draft: content is freely editable; "Submit for approval" itself runs
@@ -146,11 +146,11 @@ export default function AnnouncementRequestDialog({
   onClose,
   caseMembers = [],
 }: AnnouncementRequestDialogProps): JSX.Element {
-  // canWrite alone gates "Mark as approved" (it only records a decision taken over
-  // email); everything that edits, submits, schedules, publishes or updates a
-  // request needs canCreateAnnouncement (announcement creator or admin, on top
-  // of write access).
-  const { canWrite, canCreateAnnouncement } = usePortalAccess();
+  // Approving needs canApproveRequests (the approver role or admin) and a
+  // different person from the creator; everything that edits, submits,
+  // schedules, publishes or updates a request needs canCreateAnnouncement
+  // (announcement creator or admin, on top of write access).
+  const { canApproveRequests, canCreateAnnouncement } = usePortalAccess();
   const { data: request, isLoading, isError, refetch } = useGetAnnouncementRequest(requestId);
   const update = useUpdateAnnouncementRequest();
   const recordDryRun = useRecordAnnouncementRequestDryRun();
@@ -708,9 +708,9 @@ export default function AnnouncementRequestDialog({
                   variant="contained"
                   size="small"
                   onClick={() => approve.mutate({ id: request.id })}
-                  disabled={approve.isPending || !canWrite}
+                  disabled={approve.isPending || !canApproveRequests || isRequestCreator}
                 >
-                  {approve.isPending ? "Approving…" : "Mark as approved"}
+                  {approve.isPending ? "Approving…" : "Approve"}
                 </Button>
                 <Button
                   variant="text"
@@ -720,6 +720,15 @@ export default function AnnouncementRequestDialog({
                 >
                   Edit
                 </Button>
+                {!canApproveRequests ? (
+                  <Typography variant="caption" color="text.secondary">
+                    Waiting for an approver.
+                  </Typography>
+                ) : isRequestCreator ? (
+                  <Typography variant="caption" color="text.secondary">
+                    Someone else has to approve a request you created.
+                  </Typography>
+                ) : null}
                 {approve.isError && (
                   <Typography variant="caption" color="error">
                     {approve.error instanceof Error ? approve.error.message : "Could not approve."}

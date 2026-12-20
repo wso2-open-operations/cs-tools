@@ -1,0 +1,91 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package handler
+
+import (
+	"context"
+	"log/slog"
+	"net/mail"
+	"strings"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
+)
+
+// maxApproverEmails is how many addresses go to entity-service as notifyEmails;
+// it matches the cap entity-service applies, so nothing is dropped silently there.
+const maxApproverEmails = 50
+
+// approverRoleReader is the one SCIM call the approver lookup needs.
+type approverRoleReader interface {
+	GetRole(ctx context.Context, roleID string) ([]scim.RoleMember, error)
+}
+
+// ApproverEmailResolver lists who should be emailed when something needs
+// approval: every member of the configured approver role(s), read from the
+// identity provider the same way GET /users/time-card-approvers reads its
+// approvers. It is best effort by design: a request for approval must still be
+// created when the lookup fails or nothing is configured, so every failure
+// becomes an empty list and a log line, never an error to the caller.
+type ApproverEmailResolver struct {
+	scim    approverRoleReader
+	roleIDs []string
+}
+
+// NewApproverEmailResolver creates a resolver reading membership of roleIDs
+// (see RoleIDsForKey). With no role IDs it always resolves to nobody.
+func NewApproverEmailResolver(scim approverRoleReader, roleIDs []string) *ApproverEmailResolver {
+	return &ApproverEmailResolver{scim: scim, roleIDs: roleIDs}
+}
+
+// Resolve returns the approvers' email addresses, de-duplicated and without
+// requesterEmail (nobody is asked to approve their own request). A nil resolver,
+// no configured role ID, or a failed lookup yields nil.
+func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail string) []string {
+	if r == nil || r.scim == nil || len(r.roleIDs) == 0 {
+		return nil
+	}
+	requester := strings.ToLower(strings.TrimSpace(requesterEmail))
+	seen := make(map[string]struct{})
+	var emails []string
+	for _, roleID := range r.roleIDs {
+		members, err := r.scim.GetRole(ctx, roleID)
+		if err != nil {
+			// The error is not logged raw: a SCIM failure body can echo an email.
+			slog.WarnContext(ctx, "approver email lookup failed; the approval request goes out without notification recipients", "roleID", roleID, "cause", scimFailureCause(err))
+			continue
+		}
+		for _, m := range members {
+			email := strings.TrimSpace(m.Email)
+			if email == "" {
+				continue
+			}
+			if _, err := mail.ParseAddress(email); err != nil {
+				continue
+			}
+			key := strings.ToLower(email)
+			if _, dup := seen[key]; dup || key == requester {
+				continue
+			}
+			seen[key] = struct{}{}
+			emails = append(emails, email)
+			if len(emails) == maxApproverEmails {
+				return emails
+			}
+		}
+	}
+	return emails
+}

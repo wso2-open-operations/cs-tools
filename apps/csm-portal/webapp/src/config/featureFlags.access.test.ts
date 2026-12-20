@@ -79,6 +79,7 @@ describe("feature visibility by portal access", () => {
       "engagements",
       "allocations",
       "announcements",
+      "approvals",
       "customers",
       // The PLG Overview is open to every internal role; the rest of PLG is not (below).
       "plg",

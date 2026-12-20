@@ -30,6 +30,7 @@ import (
 const maxPortalBannerHTML = 100000
 
 type portalBannerService struct {
+	approvals                repository.ApprovalRequestRepository
 	repo                     repository.PortalBannerRepository
 	access                   AccessService
 	csmPortalBackendClientID string
@@ -41,6 +42,15 @@ type portalBannerService struct {
 // on AUTH_ADMIN_ROLES the way this service's sibling admin-gated features are.
 func NewPortalBannerService(repo repository.PortalBannerRepository, access AccessService, csmPortalBackendClientID string) PortalBannerService {
 	return &portalBannerService{repo: repo, access: access, csmPortalBackendClientID: csmPortalBackendClientID}
+}
+
+// WithBannerApprovals lets the admin list carry each banner's latest approval
+// request. A no-op if svc is not the Postgres *portalBannerService.
+func WithBannerApprovals(svc PortalBannerService, approvals repository.ApprovalRequestRepository) PortalBannerService {
+	if bs, ok := svc.(*portalBannerService); ok {
+		bs.approvals = approvals
+	}
+	return svc
 }
 
 func (s *portalBannerService) ListCustomer(ctx context.Context) (domain.PortalBannerViewList, error) {
@@ -77,6 +87,26 @@ func (s *portalBannerService) ListAdmin(ctx context.Context) (domain.PortalBanne
 	if rows == nil {
 		rows = []domain.PortalBanner{}
 	}
+	if s.approvals != nil {
+		latest, err := s.approvals.LatestForEntityType(ctx, domain.ApprovalEntityBanner)
+		if err != nil {
+			return domain.PortalBannerList{}, err
+		}
+		for i := range rows {
+			req, ok := latest[rows[i].ID]
+			if !ok {
+				continue
+			}
+			list := []domain.ApprovalRequest{req}
+			if err := markApprovedBannersStale(ctx, s.approvals, list); err != nil {
+				return domain.PortalBannerList{}, err
+			}
+			rows[i].Approval = &domain.ApprovalBannerSummary{
+				ID: list[0].ID, Status: list[0].Status, ApprovedBy: list[0].ApprovedBy,
+				ApprovedOn: list[0].ApprovedOn, Stale: list[0].Stale, DecisionNote: list[0].DecisionNote,
+			}
+		}
+	}
 	return domain.PortalBannerList{Banners: rows}, nil
 }
 
@@ -88,6 +118,11 @@ func (s *portalBannerService) Create(ctx context.Context, req domain.SavePortalB
 	clean, err := normalizePortalBanner(req)
 	if err != nil {
 		return domain.PortalBanner{}, err
+	}
+	// A new banner has no approval yet: it is saved as a draft, approval is
+	// asked for, and only then can it be published.
+	if clean.Status == domain.PortalBannerPublished {
+		return domain.PortalBanner{}, &apierror.ConflictError{Msg: "a banner is saved as a draft first and published once it is approved", Code: domain.ApprovalCodeRequired}
 	}
 	return s.repo.Create(ctx, actor, clean)
 }

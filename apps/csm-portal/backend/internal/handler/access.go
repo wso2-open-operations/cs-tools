@@ -384,6 +384,19 @@ const (
 	// authorizes for the caller, so they need no further narrowing here.
 	// Deleting an attachment stays on PermWrite.
 	PermUploadAttachment
+	// PermApproveRequest is approving or rejecting an approval request (a portal
+	// banner or a customer announcement waiting for sign-off): approver and
+	// admin only -- NOT the CS engineer, same narrowing as PermApproveTimeCard.
+	// It grants no read access by itself; PermViewApprovals does. This is the
+	// one role check: entity-service only refuses the requester deciding their
+	// own request.
+	PermApproveRequest
+	// PermViewApprovals is reading the approval requests (list and detail): every
+	// PermView holder, so an engineer can see where their request stands, plus the
+	// approver role, so an approver who holds nothing else can open the requests
+	// waiting for them. It is wider than PermApproveRequest on purpose and grants
+	// nothing else the approver role was not already given.
+	PermViewApprovals
 )
 
 // AccessConfig names, per portal role, the role names on the token that grant
@@ -404,6 +417,13 @@ type AccessConfig struct {
 	Admin             []string
 	TimecardApprover  []string
 	DashboardDesigner []string
+	// Approver grants PermApproveRequest and PermViewApprovals (see their own
+	// doc comments): approving or rejecting an approval request for a portal
+	// banner or customer announcement, and reading those requests. Like
+	// comment_updater an unset variable is not a lockout (admin holds the
+	// permission regardless), but nobody else can approve and nobody is
+	// emailed, so deploy it set before banners and announcements ship.
+	Approver []string
 	// SalesSolutions grants PermViewSharedEntity (see that permission's own
 	// doc comment for exactly which routes -- deliberately NOT all of
 	// PermView). It's also, independently, a marker role: GET /users/me
@@ -591,6 +611,7 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			{key: "cs_engineer", names: build(cfg.CsEngineer)},
 			{key: "usage_metrics_viewer", names: build(cfg.UsageMetricsViewer)},
 			{key: "timecard_approver", names: build(cfg.TimecardApprover)},
+			{key: "approver", names: build(cfg.Approver)},
 			{key: "dashboard_designer", names: build(cfg.DashboardDesigner)},
 			{key: "admin", names: build(cfg.Admin)},
 			{key: "sales_solutions", names: build(cfg.SalesSolutions)},
@@ -693,6 +714,12 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// doc comments for the in-handler narrowing for product_team.
 			PermAssignIncident:   build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
 			PermUploadAttachment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
+			// approver and admin only -- see PermApproveRequest's own doc comment.
+			PermApproveRequest: build(cfg.Approver, cfg.Admin),
+			// Every PermView holder plus approver -- see PermViewApprovals' own doc comment.
+			PermViewApprovals: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
+				cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin, cfg.TimecardApprover, cfg.DashboardDesigner,
+				cfg.SecurityTeam, cfg.Approver),
 		},
 	}
 }

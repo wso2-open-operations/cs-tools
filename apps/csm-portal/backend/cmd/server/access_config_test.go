@@ -27,7 +27,7 @@ func TestLoadAccessConfig(t *testing.T) {
 		"AUTH_ATTACHMENT_DOWNLOADER_ROLES", "AUTH_USAGE_METRICS_VIEWER_ROLES",
 		"AUTH_SUPPORT_ENGINEER_ROLES", "AUTH_ADMIN_ROLES", "AUTH_TIMECARD_APPROVER_ROLES",
 		"AUTH_DASHBOARD_DESIGNER_ROLES", "AUTH_ANNOUNCEMENT_CREATOR_ROLES", "AUTH_SECURITY_TEAM_ROLES", "AUTH_ONBOARDING_LEAD_ROLES",
-		"AUTH_PRODUCT_CATALOG_MANAGER_ROLES",
+		"AUTH_PRODUCT_CATALOG_MANAGER_ROLES", "AUTH_APPROVER_ROLES",
 	}
 	resetEnv := func(t *testing.T) {
 		for _, name := range envs {
@@ -97,6 +97,22 @@ func TestLoadAccessConfig(t *testing.T) {
 		t.Setenv("AUTH_PRODUCT_CATALOG_MANAGER_ROLES", "")
 		if got := loadAccessConfig().ProductCatalogManager; len(got) != 0 {
 			t.Errorf("ProductCatalogManager = %v, want empty when unset", got)
+		}
+	})
+
+	t.Run("the approver role reads its own variable and is optional", func(t *testing.T) {
+		resetEnv(t)
+		t.Setenv("AUTH_APPROVER_ROLES", " test-approvers , test-leads ")
+		got := loadAccessConfig()
+		if want := []string{"test-approvers", "test-leads"}; !slices.Equal(got.Approver, want) {
+			t.Errorf("Approver = %v, want %v", got.Approver, want)
+		}
+		if len(got.Admin) != 0 {
+			t.Errorf("Admin = %v, want it untouched by this variable", got.Admin)
+		}
+		t.Setenv("AUTH_APPROVER_ROLES", "")
+		if got := loadAccessConfig().Approver; len(got) != 0 {
+			t.Errorf("Approver = %v, want empty when unset", got)
 		}
 	})
 

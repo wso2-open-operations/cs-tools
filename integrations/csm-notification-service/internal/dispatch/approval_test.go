@@ -1,0 +1,147 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/eventbus"
+)
+
+const approvalTestID = "7b1c2f3e-4d5a-4b6c-8d9e-0f1a2b3c4d5e"
+
+func approvalRequestedRecord(recipients string) eventbus.Record {
+	return eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+		`"approvalId":"` + approvalTestID + `","entityType":"banner","entityId":"c0ffee00-0000-4000-8000-000000000001",` +
+		`"title":"Planned maintenance","summary":"Shown to customers","requestedBy":"req@example.com","requestedByName":"Sam Requester",` +
+		`"requestedOn":"2026-12-10T09:30:00Z","recipients":` + recipients + `}}`)}
+}
+
+func approvalDecidedRecord(decision, note string) eventbus.Record {
+	return eventbus.Record{Value: []byte(`{"type":"approval.decided","entityId":"` + approvalTestID + `","payload":{` +
+		`"approvalId":"` + approvalTestID + `","entityType":"announcement","entityId":"c0ffee00-0000-4000-8000-000000000002",` +
+		`"title":"Version end of life","decision":"` + decision + `","decidedBy":"appr@example.com","decidedByName":"Alex Approver",` +
+		`"decidedOn":"2026-12-10T10:00:00Z","note":"` + note + `","recipients":["req@example.com"]}}`)}
+}
+
+func TestDispatcher_ApprovalRequested_EmailsTheApprovers(t *testing.T) {
+	email := &mockEmailSender{}
+	d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+	if err := d.Handle(context.Background(), approvalRequestedRecord(`["a1@example.com","A1@example.com","outsider@elsewhere.org","not-an-email"]`)); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if len(email.calls) != 1 {
+		t.Fatalf("emails sent = %d, want 1", len(email.calls))
+	}
+	got := email.calls[0]
+	if got.subject != "Approval requested: Planned maintenance" {
+		t.Errorf("subject = %q", got.subject)
+	}
+	if !reflect.DeepEqual(got.to, []string{"a1@example.com"}) {
+		t.Errorf("to = %v, want the one internal approver once", got.to)
+	}
+	for _, want := range []string{"Sam Requester", "Banner", "Planned maintenance", "Shown to customers", "https://csm.example/approvals/" + approvalTestID} {
+		if !strings.Contains(got.htmlBody, want) {
+			t.Errorf("body does not contain %q", want)
+		}
+	}
+	if strings.Contains(got.htmlBody, "Expected sent to") || strings.Contains(got.htmlBody, "<!-- [") {
+		t.Error("body shows the debug row or a leftover placeholder")
+	}
+}
+
+func TestDispatcher_ApprovalDecided_EmailsTheRequester(t *testing.T) {
+	for decision, subject := range map[string]string{"approved": "Approved: Version end of life", "rejected": "Rejected: Version end of life"} {
+		email := &mockEmailSender{}
+		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+		if err := d.Handle(context.Background(), approvalDecidedRecord(decision, "Looks good")); err != nil {
+			t.Fatalf("%s: %v", decision, err)
+		}
+		if len(email.calls) != 1 || email.calls[0].subject != subject {
+			t.Fatalf("%s: calls = %+v", decision, email.calls)
+		}
+		body := email.calls[0].htmlBody
+		for _, want := range []string{decision, "Alex Approver", "Announcement", "Looks good", "https://csm.example/approvals/" + approvalTestID} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: body does not contain %q", decision, want)
+			}
+		}
+		if !reflect.DeepEqual(email.calls[0].to, []string{"req@example.com"}) {
+			t.Errorf("%s: to = %v", decision, email.calls[0].to)
+		}
+	}
+}
+
+func TestDispatcher_Approval_SendsNothing(t *testing.T) {
+	t.Run("no internal approver", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+		if err := d.Handle(context.Background(), approvalRequestedRecord(`["outsider@elsewhere.org"]`)); err != nil || len(email.calls) != 0 {
+			t.Errorf("err = %v sent = %d", err, len(email.calls))
+		}
+	})
+	t.Run("sending off", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := NewDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, false, false, nil, true, "", nil).WithACPReactivation(nil, []string{"@example.com"})
+		if err := d.Handle(context.Background(), approvalRequestedRecord(`["a1@example.com"]`)); err != nil || len(email.calls) != 0 {
+			t.Errorf("err = %v sent = %d", err, len(email.calls))
+		}
+	})
+	t.Run("debug mode without debug recipients", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := NewDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, true, true, nil, true, "", nil).WithACPReactivation(nil, []string{"@example.com"})
+		if err := d.Handle(context.Background(), approvalRequestedRecord(`["a1@example.com"]`)); err != nil || len(email.calls) != 0 {
+			t.Errorf("err = %v sent = %d", err, len(email.calls))
+		}
+	})
+}
+
+func TestDispatcher_Approval_DebugModeRedirects(t *testing.T) {
+	email := &mockEmailSender{}
+	d := NewDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, true, true, []string{"debug@example.com"}, true, "", nil).
+		WithACPReactivation(nil, []string{"@example.com"})
+	if err := d.Handle(context.Background(), approvalRequestedRecord(`["a1@example.com"]`)); err != nil {
+		t.Fatal(err)
+	}
+	got := email.calls[0]
+	if !reflect.DeepEqual(got.to, []string{"debug@example.com"}) {
+		t.Errorf("to = %v, want the debug inbox alone", got.to)
+	}
+	if !strings.Contains(got.htmlBody, "Expected sent to: a1@example.com") {
+		t.Error("the debug copy does not say who it was meant for")
+	}
+}
+
+func TestDispatcher_Approval_SendFailureIsRetried(t *testing.T) {
+	email := &mockEmailSender{err: errors.New("email service down")}
+	d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+	if err := d.Handle(context.Background(), approvalRequestedRecord(`["a1@example.com"]`)); err == nil {
+		t.Fatal("a failed send was not returned, so the record would not be retried")
+	}
+	// The claim is released on failure, so the redelivery sends.
+	email.err = nil
+	if err := d.Handle(context.Background(), approvalRequestedRecord(`["a1@example.com"]`)); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(email.calls) != 2 {
+		t.Errorf("sends = %d, want the failed attempt and the retry", len(email.calls))
+	}
+}
