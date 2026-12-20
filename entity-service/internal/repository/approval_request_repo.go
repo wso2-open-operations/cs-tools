@@ -322,7 +322,7 @@ func withTx(ctx context.Context, db *pgxpool.Pool, op string, fn func(tx pgx.Tx)
 	return nil
 }
 
-func sameEmail(a, b string) bool {
+func sameApprovalActor(a, b string) bool {
 	return a != "" && strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
@@ -364,11 +364,11 @@ func decideApprovalTx(ctx context.Context, tx pgx.Tx, id string, d ApprovalDecis
 	}
 	switch d.Action {
 	case ApprovalActionCancel:
-		if !sameEmail(cur.RequestedBy, d.ActorEmail) {
+		if !sameApprovalActor(cur.RequestedBy, d.ActorEmail) {
 			return domain.ApprovalRequest{}, &apierror.ForbiddenError{Msg: "only the person who asked can cancel the request", Code: domain.ApprovalCodeRequesterOnly}
 		}
 	case ApprovalActionApprove, ApprovalActionReject:
-		if sameEmail(cur.RequestedBy, d.ActorEmail) {
+		if sameApprovalActor(cur.RequestedBy, d.ActorEmail) {
 			return domain.ApprovalRequest{}, &apierror.ForbiddenError{Msg: "the person who asked cannot approve or reject their own request", Code: domain.ApprovalCodeSelfDecision}
 		}
 	default:
@@ -447,8 +447,8 @@ func applyAnnouncementDecision(ctx context.Context, tx pgx.Tx, req domain.Approv
 	}
 	if d.Action == ApprovalActionApprove {
 		byID := d.ActorID != "" && (d.ActorID == createdBy || d.ActorID == submittedBy)
-		byEmail := (createdByEmail != nil && sameEmail(*createdByEmail, d.ActorEmail)) ||
-			(submittedByEmail != nil && sameEmail(*submittedByEmail, d.ActorEmail))
+		byEmail := (createdByEmail != nil && sameApprovalActor(*createdByEmail, d.ActorEmail)) ||
+			(submittedByEmail != nil && sameApprovalActor(*submittedByEmail, d.ActorEmail))
 		if byID || byEmail {
 			return &apierror.ForbiddenError{Msg: "the person who wrote or submitted an announcement cannot approve it", Code: domain.ApprovalCodeSelfDecision}
 		}
