@@ -3782,6 +3782,9 @@
 .csm-ts .dhd-add select,
 .csm-ts .dhd-add input { height: 32px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); padding: 0 9px; font: inherit; font-size: 12.5px; color: var(--ink); }
 .csm-ts .dhd-note { margin: 0; }
+/* The last clear's result; the dialog stays open after one. */
+.csm-ts .dhd-done { margin: 0; }
+.csm-ts .dhd-list li .btn { flex: none; }
 .csm-ts .dhd-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
 
 /* Rota reminder Cc picker: chips for the people copied, and a search box that

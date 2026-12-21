@@ -17,7 +17,12 @@
  */
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from "react";
-import { useAddPublicHolidays, usePublicHolidayList, useRemovePublicHoliday } from "../api/usePublicHolidayEditor";
+import {
+  useAddPublicHolidays,
+  usePublicHolidayList,
+  useRemovePublicHoliday,
+  useRemovePublicHolidays,
+} from "../api/usePublicHolidayEditor";
 import type { HolidayKind, StoredPublicHoliday } from "../types";
 import { MAX_HOLIDAY_TITLE } from "../utils/holidayLines";
 import {
@@ -29,6 +34,7 @@ import {
   shiftIsoDate,
   storedTitlesFor,
   vacationDays,
+  vacationRun,
 } from "../utils/publicHolidays";
 
 /** What Tab stops on inside the dialog, in document order. */
@@ -56,6 +62,12 @@ const VACATION_TITLE = "Year-end vacation";
 /** How far either side of the day the names already used are read from, so
  *  they can be offered as you type (the list route takes at most 366 days). */
 const SUGGESTION_REACH_DAYS = 180;
+
+/** "18 May": the ends of a vacation, in the clear-all button's name. */
+function shortDayLabel(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
 
 function dayLabel(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
@@ -86,6 +98,7 @@ function isWeekend(iso: string): boolean {
 export default function DayHolidayDialog({ date, holidays, countries, anchor, onClose }: DayHolidayDialogProps): JSX.Element {
   const add = useAddPublicHolidays();
   const remove = useRemovePublicHoliday();
+  const removeAll = useRemovePublicHolidays();
   const known = usePublicHolidayList(shiftIsoDate(date, -SUGGESTION_REACH_DAYS), shiftIsoDate(date, SUGGESTION_REACH_DAYS));
   const titleId = useId();
   const suggestId = useId();
@@ -103,7 +116,10 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
   const [title, setTitle] = useState("");
   const [lastDay, setLastDay] = useState(date);
   const [error, setError] = useState<string>();
-  const busy = add.isPending || remove.isPending;
+  // What the last clear did. The dialog stays open after one, so the next day
+  // or country can be cleared without opening it again.
+  const [notice, setNotice] = useState<string>();
+  const busy = add.isPending || remove.isPending || removeAll.isPending;
   const name = title.trim();
   const vacation = kind === "YEAR_END_VACATION";
   const range = vacation ? vacationDays(date, lastDay) : { days: [date] };
@@ -174,6 +190,7 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
   const mark = (): void => {
     if (!canMark) return;
     setError(undefined);
+    setNotice(undefined);
     add.mutate(
       { country, kind, holidays: days.map((d) => ({ date: d, title: name })) },
       {
@@ -185,11 +202,26 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
 
   const clear = (h: StoredPublicHoliday): void => {
     setError(undefined);
+    setNotice(undefined);
     remove.mutate(
       { country: h.country, date: h.date },
       {
-        onSuccess: () => onClose(),
+        onSuccess: () => setNotice(`Cleared the ${h.country} holiday.`),
         onError: (e) => setError(e.message || "The holiday was not cleared. Try again."),
+      },
+    );
+  };
+
+  // Clears every day of the vacation the day belongs to (vacationRun), so a
+  // two-week break is undone in one go rather than a day at a time.
+  const clearVacation = (h: StoredPublicHoliday, run: readonly string[]): void => {
+    setError(undefined);
+    setNotice(undefined);
+    removeAll.mutate(
+      { country: h.country, dates: [...run] },
+      {
+        onSuccess: () => setNotice(`Cleared ${run.length} days of the ${h.country} vacation.`),
+        onError: (e) => setError(e.message || "The vacation was not cleared. Try again."),
       },
     );
   };
@@ -232,26 +264,41 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
             <p className="dhd-none">Not a holiday in any country.</p>
           ) : (
             <ul className="dhd-list" aria-label="Holidays on this day">
-              {holidays.map((h) => (
-                <li key={h.country}>
-                  <span className="chip sm EXC">{dayHolidayBadge([h])}</span>
-                  <span className="dhd-t">
-                    <b>{h.title}</b>
-                    <small>
-                      {h.country} · {holidayKindLabel(holidayKindOf(h))} · {holidaySourceLabel(h)}
-                    </small>
-                  </span>
-                  <button
-                    type="button"
-                    className="btn sm ghost"
-                    disabled={busy}
-                    onClick={() => clear(h)}
-                    aria-label={`Clear the ${h.country} holiday`}
-                  >
-                    Clear
-                  </button>
-                </li>
-              ))}
+              {holidays.map((h) => {
+                const run = vacationRun(stored, h.country, h.date);
+                return (
+                  <li key={h.country}>
+                    <span className="chip sm EXC">{dayHolidayBadge([h])}</span>
+                    <span className="dhd-t">
+                      <b>{h.title}</b>
+                      <small>
+                        {h.country} · {holidayKindLabel(holidayKindOf(h))} · {holidaySourceLabel(h)}
+                      </small>
+                    </span>
+                    {run.length > 1 ? (
+                      <button
+                        type="button"
+                        className="btn sm ghost"
+                        disabled={busy}
+                        onClick={() => clearVacation(h, run)}
+                        aria-label={`Clear all ${run.length} days of the ${h.country} vacation, ${shortDayLabel(run[0])} to ${shortDayLabel(run[run.length - 1])}`}
+                        title={`${shortDayLabel(run[0])} to ${shortDayLabel(run[run.length - 1])}`}
+                      >
+                        Clear all {run.length} days
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn sm ghost"
+                      disabled={busy}
+                      onClick={() => clear(h)}
+                      aria-label={`Clear the ${h.country} holiday`}
+                    >
+                      Clear
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
 
@@ -346,6 +393,11 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
             <div className="tf-err" role="alert">
               {error}
             </div>
+          ) : null}
+          {notice ? (
+            <p className="cp-help dhd-done" role="status">
+              {notice}
+            </p>
           ) : null}
         </div>
 

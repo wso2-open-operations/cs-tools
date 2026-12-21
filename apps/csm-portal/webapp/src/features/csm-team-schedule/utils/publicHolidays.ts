@@ -149,6 +149,22 @@ export function vacationDays(from: string, to: string): { days: string[] } | { e
   return { days };
 }
 
+/** The days of the year-end vacation that `date` is part of, for `country`, in
+ *  order: the unbroken run of stored vacation days with that day's name, so a
+ *  vacation can be cleared in one go. Empty when the day is not a vacation day. */
+export function vacationRun(holidays: readonly StoredPublicHoliday[], country: string, date: string): string[] {
+  const days = new Map<string, string>();
+  for (const h of holidays) {
+    if (h.country === country && h.kind === "YEAR_END_VACATION") days.set(h.date, h.title.trim());
+  }
+  const title = days.get(date);
+  if (title === undefined) return [];
+  const run = [date];
+  for (let d = shiftIsoDate(date, -1); days.get(d) === title; d = shiftIsoDate(d, -1)) run.unshift(d);
+  for (let d = shiftIsoDate(date, 1); days.get(d) === title; d = shiftIsoDate(d, 1)) run.push(d);
+  return run;
+}
+
 /** A YYYY-MM-DD `n` days from `iso`. */
 export function shiftIsoDate(iso: string, n: number): string {
   const [y, m, d] = iso.split("-").map(Number);

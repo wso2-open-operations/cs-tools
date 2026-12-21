@@ -25,12 +25,14 @@ import DayHolidayDialog from "./DayHolidayDialog";
 
 const addMutate = vi.fn();
 const removeMutate = vi.fn();
+const removeAllMutate = vi.fn();
 // The days stored around the clicked one, for the name suggestions.
 let known: StoredPublicHoliday[] = [];
 
 vi.mock("../api/usePublicHolidayEditor", () => ({
   useAddPublicHolidays: () => ({ mutate: addMutate, isPending: false }),
   useRemovePublicHoliday: () => ({ mutate: removeMutate, isPending: false }),
+  useRemovePublicHolidays: () => ({ mutate: removeAllMutate, isPending: false }),
   usePublicHolidayList: () => ({ data: { holidays: known, countries: [], canEdit: true } }),
 }));
 
@@ -57,6 +59,7 @@ describe("DayHolidayDialog", () => {
   beforeEach(() => {
     addMutate.mockReset();
     removeMutate.mockReset();
+    removeAllMutate.mockReset();
     known = [];
   });
 
@@ -114,7 +117,51 @@ describe("DayHolidayDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear the Sri Lanka holiday" }));
     expect(removeMutate).toHaveBeenCalledWith({ country: "Sri Lanka", date: "2027-05-20" }, expect.anything());
     act(() => (removeMutate.mock.calls[0][1] as Callbacks).onSuccess?.());
-    expect(onClose).toHaveBeenCalled();
+    // It stays open, so the next one can be cleared too.
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("Cleared the Sri Lanka holiday.");
+  });
+
+  it("clears a whole year-end vacation in one go", () => {
+    const day = (date: string): StoredPublicHoliday => ({
+      country: "Sri Lanka",
+      date,
+      title: "Year-end vacation",
+      source: "MANUAL",
+      kind: "YEAR_END_VACATION",
+    });
+    known = ["2027-05-18", "2027-05-19", "2027-05-20", "2027-05-21"].map(day);
+    const { onClose } = renderDialog({ holidays: [day("2027-05-20")] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear all 4 days of the Sri Lanka vacation, 18 May to 21 May" }));
+    expect(removeAllMutate).toHaveBeenCalledWith(
+      { country: "Sri Lanka", dates: ["2027-05-18", "2027-05-19", "2027-05-20", "2027-05-21"] },
+      expect.anything(),
+    );
+    act(() => (removeAllMutate.mock.calls[0][1] as Callbacks).onSuccess?.());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("Cleared 4 days of the Sri Lanka vacation.");
+  });
+
+  it("says how far a whole clear got when it stops", () => {
+    const day = (date: string): StoredPublicHoliday => ({
+      country: "Sri Lanka",
+      date,
+      title: "Year-end vacation",
+      source: "MANUAL",
+      kind: "YEAR_END_VACATION",
+    });
+    known = ["2027-05-20", "2027-05-21"].map(day);
+    renderDialog({ holidays: [day("2027-05-20")] });
+    fireEvent.click(screen.getByRole("button", { name: /Clear all 2 days/ }));
+    act(() => (removeAllMutate.mock.calls[0][1] as Callbacks).onError?.(new Error("Cleared 1 of 2 days; try again for the rest.")));
+    expect(screen.getByRole("alert")).toHaveTextContent("Cleared 1 of 2 days; try again for the rest.");
+  });
+
+  it("offers no whole clear for a public holiday or a one-day vacation", () => {
+    known = [{ country: "Sri Lanka", date: "2027-05-20", title: "Year-end vacation", source: "MANUAL", kind: "YEAR_END_VACATION" }];
+    renderDialog({ holidays: [VESAK, ...known.map((h) => ({ ...h, country: "India" }))] });
+    expect(screen.queryByRole("button", { name: /Clear all/ })).not.toBeInTheDocument();
   });
 
   it("shows why a save was refused and stays open", () => {

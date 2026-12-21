@@ -1,0 +1,84 @@
+/**
+ * Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+ *
+ * WSO2 LLC. licenses this file to you under the Apache License,
+ * Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = { delete: vi.fn(), post: vi.fn(), get: vi.fn() };
+vi.mock("@api/backend/client", () => ({ useBackendApi: () => api }));
+vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
+
+import { refreshHolidays, TAG_PLACEMENT_REREADS_MS, useRemovePublicHolidays } from "./usePublicHolidayEditor";
+
+function wrapper(qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+  return ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+}
+
+const path = (date: string) => `/team-schedule/public-holidays/Sri%20Lanka/${date}`;
+
+beforeEach(() => {
+  api.delete.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("useRemovePublicHolidays", () => {
+  it("removes every day, one after another", async () => {
+    api.delete.mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRemovePublicHolidays(), { wrapper: wrapper() });
+    await act(() => result.current.mutateAsync({ country: "Sri Lanka", dates: ["2026-12-21", "2026-12-22", "2026-12-23"] }));
+    expect(api.delete.mock.calls.map((c) => c[0])).toEqual([path("2026-12-21"), path("2026-12-22"), path("2026-12-23")]);
+  });
+
+  it("stops at the first failure and says how many were cleared", async () => {
+    api.delete.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("503"));
+    const { result } = renderHook(() => useRemovePublicHolidays(), { wrapper: wrapper() });
+    act(() => result.current.mutate({ country: "Sri Lanka", dates: ["2026-12-21", "2026-12-22", "2026-12-23"] }));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(api.delete).toHaveBeenCalledTimes(2);
+    expect(result.current.error?.message).toBe("Cleared 1 of 3 days; the rest are still marked. Try again.");
+  });
+});
+
+describe("refreshHolidays", () => {
+  it("reads the holidays at once and the roster's tags again at each settle time", () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient();
+    const invalidate = vi.spyOn(qc, "invalidateQueries").mockResolvedValue();
+    const keys = () => invalidate.mock.calls.map((c) => (c[0] as { queryKey: readonly string[] }).queryKey.join("/"));
+
+    refreshHolidays(qc);
+    expect(keys()).toEqual(["team-schedule/public-holiday-editor", "team-schedule/public-holidays"]);
+
+    expect(TAG_PLACEMENT_REREADS_MS.length).toBeGreaterThan(1);
+    let reads = 0;
+    let elapsed = 0;
+    for (const at of TAG_PLACEMENT_REREADS_MS) {
+      vi.advanceTimersByTime(at - elapsed - 1);
+      expect(keys().filter((k) => k === "team-schedule/absences")).toHaveLength(reads);
+      vi.advanceTimersByTime(1);
+      reads += 1;
+      elapsed = at;
+      expect(keys().filter((k) => k === "team-schedule/absences")).toHaveLength(reads);
+    }
+  });
+});

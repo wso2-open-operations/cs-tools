@@ -299,7 +299,10 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   and never shows the email.
 - **Year-end vacation** (migration 0390): a stored day has a `kind`, `PUBLIC_HOLIDAY` (default,
   every calendar row) or `YEAR_END_VACATION` (only by hand: `POST` with `kind`; a day already
-  stored takes the new kind). A vacation day is tagged with `YE-VAC` "Year-end vacation" instead
+  stored takes the new kind; one vacation add spans at most 31 days from its first day to its last,
+  `maxVacationDays`, else 400, because one save tags every CRE member of the country for each
+  weekday, and the portal's own limit is the same). The portal clears a whole vacation through the
+  same per-day `DELETE`, one day after another. A vacation day is tagged with `YE-VAC` "Year-end vacation" instead
   of `PH`, same bucket, colour, family, timesheet and rota rules (`HolidayTagKindCodeFor`).
   `team_schedule_holiday_tag_placed.kind` records which one a placement was, and a placement
   whose day is no longer stored **with the same kind** counts as cancelled: its untouched tag is

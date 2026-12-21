@@ -28,17 +28,26 @@ import { useBackendApi } from "@api/backend/client";
 import type { AddPublicHolidaysPayload, PublicHolidaysList } from "../types";
 
 const listKey = (from: string, to: string) => ["team-schedule", "public-holiday-editor", from, to] as const;
+const holidayPath = (country: string, date: string) =>
+  `/team-schedule/public-holidays/${encodeURIComponent(country)}/${encodeURIComponent(date)}`;
 
 /** The server places (or takes away) the Public holiday tags in the background
- *  after a write, so the roster's leave is read again once they have had time. */
-const TAG_PLACEMENT_SETTLE_MS = 4_000;
+ *  after a write and sends no word when it is done, so the roster's tags are read
+ *  again after these delays (ms from the write): the first for an ordinary save,
+ *  the later one for a large placement (a vacation for every CRE member) or a slow
+ *  database. A stopgap: a placement still running after the last one shows on the
+ *  next read or reload. The timers are not cancelled on unmount; they only mark
+ *  a query of the app-wide client stale, which is harmless after it. */
+export const TAG_PLACEMENT_REREADS_MS = [4_000, 15_000] as const;
 
 /** After a change, the editor's list and the roster's shading read the holidays
- *  again, and the roster's tags a little later. */
-function refreshHolidays(qc: QueryClient): void {
+ *  again, and the roster's tags a little later (TAG_PLACEMENT_REREADS_MS). */
+export function refreshHolidays(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["team-schedule", "public-holiday-editor"] });
   void qc.invalidateQueries({ queryKey: ["team-schedule", "public-holidays"] });
-  setTimeout(() => void qc.invalidateQueries({ queryKey: ["team-schedule", "absences"] }), TAG_PLACEMENT_SETTLE_MS);
+  for (const ms of TAG_PLACEMENT_REREADS_MS) {
+    setTimeout(() => void qc.invalidateQueries({ queryKey: ["team-schedule", "absences"] }), ms);
+  }
 }
 
 /** The stored holidays in a window (every country), with canEdit and the countries
@@ -78,8 +87,29 @@ export function useRemovePublicHoliday(): UseMutationResult<void, Error, { count
   const api = useBackendApi();
   const qc = useQueryClient();
   return useMutation<void, Error, { country: string; date: string }>({
-    mutationFn: ({ country, date }) =>
-      api.delete(`/team-schedule/public-holidays/${encodeURIComponent(country)}/${encodeURIComponent(date)}`),
+    mutationFn: ({ country, date }) => api.delete(holidayPath(country, date)),
+    onSettled: () => refreshHolidays(qc),
+  });
+}
+
+/** Removes several stored days of one country (a whole year-end vacation), one
+ *  after another, stopping at the first refusal. The error then says how many
+ *  were cleared; the holidays are read again either way. */
+export function useRemovePublicHolidays(): UseMutationResult<void, Error, { country: string; dates: string[] }> {
+  const api = useBackendApi();
+  const qc = useQueryClient();
+  return useMutation<void, Error, { country: string; dates: string[] }>({
+    mutationFn: async ({ country, dates }) => {
+      let cleared = 0;
+      for (const date of dates) {
+        try {
+          await api.delete(holidayPath(country, date));
+        } catch {
+          throw new Error(`Cleared ${cleared} of ${dates.length} days; the rest are still marked. Try again.`);
+        }
+        cleared += 1;
+      }
+    },
     onSettled: () => refreshHolidays(qc),
   });
 }

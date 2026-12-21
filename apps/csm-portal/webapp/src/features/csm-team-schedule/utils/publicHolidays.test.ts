@@ -28,6 +28,7 @@ import {
   shiftIsoDate,
   storedTitlesFor,
   vacationDays,
+  vacationRun,
   withHolidayNote,
 } from "./publicHolidays";
 
@@ -139,5 +140,41 @@ describe("vacationDays", () => {
   it("shifts a date by days", () => {
     expect(shiftIsoDate("2027-12-31", 1)).toBe("2028-01-01");
     expect(shiftIsoDate("2027-03-01", -1)).toBe("2027-02-28");
+  });
+});
+
+describe("vacationRun", () => {
+  const vac = (date: string, country = "Sri Lanka", title = "Year-end vacation"): StoredPublicHoliday => ({
+    country,
+    date,
+    title,
+    source: "MANUAL",
+    kind: "YEAR_END_VACATION",
+  });
+  const stored: StoredPublicHoliday[] = [
+    vac("2026-12-24"),
+    vac("2026-12-21"),
+    vac("2026-12-22"),
+    vac("2026-12-23"),
+    // A gap on the 25th ends the run.
+    vac("2026-12-26"),
+    // Another country, or a public holiday, on the same days is not part of it.
+    vac("2026-12-20", "India"),
+    { country: "Sri Lanka", date: "2026-12-20", title: "Poya", source: "MANUAL", kind: "PUBLIC_HOLIDAY" },
+  ];
+
+  it("finds the unbroken days of the vacation around the day, in order", () => {
+    expect(vacationRun(stored, "Sri Lanka", "2026-12-22")).toEqual(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"]);
+  });
+
+  it("stops at a day with another name", () => {
+    const named = [...stored, vac("2026-12-25", "Sri Lanka", "Christmas break")];
+    expect(vacationRun(named, "Sri Lanka", "2026-12-24")).toEqual(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"]);
+  });
+
+  it("is the one day when it stands alone, and nothing for a day that is not a vacation", () => {
+    expect(vacationRun(stored, "Sri Lanka", "2026-12-26")).toEqual(["2026-12-26"]);
+    expect(vacationRun(stored, "Sri Lanka", "2026-12-20")).toEqual([]);
+    expect(vacationRun(stored, "Sri Lanka", "2026-12-25")).toEqual([]);
   });
 });

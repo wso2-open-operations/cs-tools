@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -118,6 +119,63 @@ func TestPublicHolidays_AddYearEndVacation(t *testing.T) {
 		}
 	}
 	waitPlaced(t, placer)
+}
+
+// dayRun is every day from first, n days long, with one title.
+func dayRun(first string, n int) []domain.ManualPublicHoliday {
+	start, _ := time.Parse(time.DateOnly, first)
+	days := make([]domain.ManualPublicHoliday, n)
+	for i := range days {
+		days[i] = domain.ManualPublicHoliday{Date: start.AddDate(0, 0, i).Format(time.DateOnly), Title: "Year-end vacation"}
+	}
+	return days
+}
+
+// A year-end vacation spans at most maxVacationDays from its first day to its
+// last, whatever order the days come in; the webapp's own limit is the same.
+// Public holidays are spread over a year, so their span is not limited.
+func TestPublicHolidays_VacationSpan(t *testing.T) {
+	month := dayRun("2026-12-01", maxVacationDays)
+	// The last day first, and one day past the limit, with a gap in between:
+	// the span counts, not the number of days.
+	tooLong := []domain.ManualPublicHoliday{
+		{Date: "2027-01-01", Title: "Year-end vacation"},
+		{Date: "2026-12-01", Title: "Year-end vacation"},
+	}
+	cases := map[string]struct {
+		kind    string
+		days    []domain.ManualPublicHoliday
+		refused bool
+	}{
+		"a vacation of the longest span": {domain.PublicHolidayKindYearEndVacation, month, false},
+		"a vacation one day too long":    {domain.PublicHolidayKindYearEndVacation, dayRun("2026-12-01", maxVacationDays+1), true},
+		"two days too far apart":         {domain.PublicHolidayKindYearEndVacation, tooLong, true},
+		"public holidays a year apart":   {domain.PublicHolidayKindPublicHoliday, []domain.ManualPublicHoliday{{Date: "2027-01-14", Title: "Thai Pongal"}, {Date: "2027-12-25", Title: "Christmas"}}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := &fakePublicHolidayRepo{}
+			svc, placer := manualHolidayService(repo, allowEditor)
+			_, err := svc.Add(scheduleCaller("admin@example.com"), domain.AddPublicHolidaysRequest{Country: "Sri Lanka", Kind: tc.kind, Holidays: tc.days})
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("Add: %v", err)
+				}
+				if len(repo.manual) != len(tc.days) {
+					t.Errorf("stored %d days, want %d", len(repo.manual), len(tc.days))
+				}
+				waitPlaced(t, placer)
+				return
+			}
+			var invalid *apierror.ValidationError
+			if !errors.As(err, &invalid) || !strings.Contains(err.Error(), fmt.Sprintf("at most %d days", maxVacationDays)) {
+				t.Fatalf("want a ValidationError naming %d days, got %v", maxVacationDays, err)
+			}
+			if len(repo.manual) != 0 {
+				t.Errorf("stored %+v after a refusal", repo.manual)
+			}
+		})
+	}
 }
 
 // Everyone else is refused before anything is stored, and so is every caller

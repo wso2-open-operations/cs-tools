@@ -101,6 +101,10 @@ const (
 	maxHolidayTitleLen   = 200
 	// maxHolidayListDays bounds one list read.
 	maxHolidayListDays = 366
+	// maxVacationDays bounds one year-end vacation add, from its first day to
+	// its last: the webapp's MAX_VACATION_DAYS, held here too because one save
+	// tags every CRE member of the country for each of its weekdays.
+	maxVacationDays = 31
 )
 
 type publicHolidayService struct {
@@ -541,6 +545,11 @@ func (s *publicHolidayService) Add(ctx context.Context, req domain.AddPublicHoli
 		}
 		days = append(days, domain.PublicHolidayDay{Country: country, Date: date, Title: title, Kind: kind})
 	}
+	if kind == domain.PublicHolidayKindYearEndVacation {
+		if err := checkVacationSpan(days); err != nil {
+			return domain.AddPublicHolidaysResponse{}, err
+		}
+	}
 	stored, err := s.repo.UpsertManualHolidays(ctx, country, kind, days, actor, s.now().UTC())
 	if err != nil {
 		return domain.AddPublicHolidaysResponse{}, err
@@ -548,6 +557,25 @@ func (s *publicHolidayService) Add(ctx context.Context, req domain.AddPublicHoli
 	slog.InfoContext(ctx, "public holidays: added by hand", "country", country, "kind", kind, "days", stored)
 	s.placeSoon(ctx)
 	return domain.AddPublicHolidaysResponse{Stored: stored}, nil
+}
+
+// checkVacationSpan refuses a year-end vacation whose first and last day are
+// more than maxVacationDays apart, counting both, in whatever order the days
+// came. The dates are already checked YYYY-MM-DD, so they sort as text.
+func checkVacationSpan(days []domain.PublicHolidayDay) error {
+	first, last := days[0].Date, days[0].Date
+	for _, d := range days[1:] {
+		first, last = min(first, d.Date), max(last, d.Date)
+	}
+	from, errFrom := time.Parse(time.DateOnly, first)
+	to, errTo := time.Parse(time.DateOnly, last)
+	if errFrom != nil || errTo != nil {
+		return &apierror.ValidationError{Msg: "a year-end vacation day is not a date"}
+	}
+	if span := int(to.Sub(from).Hours()/24) + 1; span > maxVacationDays {
+		return &apierror.ValidationError{Msg: fmt.Sprintf("a year-end vacation is at most %d days from its first day to its last; %s to %s is %d", maxVacationDays, first, last, span)}
+	}
+	return nil
 }
 
 // Remove deletes one stored day, then places the tags again so the day's
