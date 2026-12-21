@@ -299,7 +299,7 @@ test.describe("service request creation — happy path", () => {
     let bannerText: string | null = null;
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
-      if (/\/operations\/service-requests\/[^/]+$/.test(page.url())) {
+      if (/\/operations\/service-requests\/(?!new$)[^/]+$/.test(page.url())) {
         navigated = true;
         break;
       }
@@ -324,7 +324,7 @@ test.describe("service request creation — happy path", () => {
       return;
     }
 
-    const match = page.url().match(/\/operations\/service-requests\/([^/]+)$/);
+    const match = page.url().match(/\/operations\/service-requests\/(?!new$)([^/]+)$/);
     const caseId = match?.[1];
     expect(caseId).toBeTruthy();
 

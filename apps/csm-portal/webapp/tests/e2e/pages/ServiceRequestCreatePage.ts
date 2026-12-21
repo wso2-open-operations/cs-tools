@@ -127,6 +127,6 @@ export class ServiceRequestCreatePage {
 
     await expect(this.createButton()).toBeEnabled();
     await this.createButton().click();
-    await expect(this.page).toHaveURL(/\/operations\/service-requests\/[^/]+$/, { timeout: 15_000 });
+    await expect(this.page).toHaveURL(/\/operations\/service-requests\/(?!new$)[^/]+$/, { timeout: 15_000 });
   }
 }
