@@ -259,18 +259,12 @@ export interface AttachmentDto {
   id: string;
   name: string;
   type: string;
-  size: number;
+  sizeBytes: number;
   createdBy: string;
   createdOn: string;
-  downloadUrl: string;
-  previewUrl: string;
-  description: string | null;
-}
-
-export interface CreateAttachmentRequestDto {
-  type: string;
-  name: string;
-  content: string;
+  downloadUrl?: string;
+  previewUrl?: string;
+  description?: string | null;
 }
 
 export interface GetProductsRequestDto {

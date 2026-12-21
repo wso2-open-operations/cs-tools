@@ -97,17 +97,19 @@ export default function CreateCasePage() {
         relatedCaseId: relatedCase?.id,
       });
 
-      await Promise.all(
-        attachments.map(async (attachment) => {
-          const content = await toBase64(attachment.raw);
-          await createAttachmentMutation.mutateAsync({
-            caseId: response.id,
-            type: attachment.type,
-            name: attachment.name,
-            content,
-          });
-        }),
-      );
+      // Files are uploaded once the case exists, one after another, as the webapp
+      // does. A file that fails does not undo the case: it is named instead.
+      const failed: string[] = [];
+      for (const attachment of attachments) {
+        try {
+          await createAttachmentMutation.mutateAsync({ caseId: response.id, file: attachment.raw });
+        } catch {
+          failed.push(attachment.name);
+        }
+      }
+      if (failed.length > 0) {
+        notify.error(`The case was created, but these files failed to upload: ${failed.join(", ")}.`);
+      }
 
       queryClient.invalidateQueries({ queryKey: ["cases"] });
 
@@ -491,15 +493,6 @@ function toAttachmentFile(file: File): AttachmentFile {
     type: file.type,
     raw: file,
   };
-}
-
-function toBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve((reader.result as string).split(",")[1]); // strips the data:*/*;base64, prefix
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
 
 const MAX_MB = 10;
