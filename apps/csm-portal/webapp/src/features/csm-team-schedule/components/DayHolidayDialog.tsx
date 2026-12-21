@@ -266,7 +266,9 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
           ) : (
             <ul className="dhd-list" aria-label="Holidays on this day">
               {holidays.map((h) => {
-                const run = vacationRun(stored, h.country, h.date);
+                // Only a vacation row offers the whole clear: stored is read on its own and
+                // may still call a day part of a vacation that this list says is not.
+                const run = holidayKindOf(h) === "YEAR_END_VACATION" ? vacationRun(stored, h.country, h.date) : [];
                 return (
                   <li key={h.country}>
                     <span className={`chip sm ${holidayKindColour(holidayKindOf(h))}`}>{dayHolidayBadge([h])}</span>

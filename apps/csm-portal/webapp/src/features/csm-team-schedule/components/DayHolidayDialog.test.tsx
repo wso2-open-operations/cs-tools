@@ -158,6 +158,21 @@ describe("DayHolidayDialog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Cleared 1 of 2 days; try again for the rest.");
   });
 
+  it("offers no whole clear on a public holiday row, even when the other list is older", () => {
+    // The day's list says PH; the wider list, read separately, still says the
+    // day is part of a vacation. The destructive clear follows the row's own kind.
+    known = ["2027-05-19", "2027-05-20", "2027-05-21"].map((date) => ({
+      country: "Sri Lanka",
+      date,
+      title: "Year-end vacation",
+      source: "MANUAL" as const,
+      kind: "YEAR_END_VACATION" as const,
+    }));
+    renderDialog({ holidays: [VESAK] });
+    expect(screen.queryByRole("button", { name: /Clear all/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear the Sri Lanka holiday" })).toBeInTheDocument();
+  });
+
   it("offers no whole clear for a public holiday or a one-day vacation", () => {
     known = [{ country: "Sri Lanka", date: "2027-05-20", title: "Year-end vacation", source: "MANUAL", kind: "YEAR_END_VACATION" }];
     renderDialog({ holidays: [VESAK, ...known.map((h) => ({ ...h, country: "India" }))] });
