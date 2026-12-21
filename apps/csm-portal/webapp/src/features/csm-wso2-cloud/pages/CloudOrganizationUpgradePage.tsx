@@ -25,6 +25,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
 import { useLocation, useParams } from "react-router";
+import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useGetCloudOrganization } from "@features/csm-wso2-cloud/api/useGetCloudOrganization";
 import { useGetCloudPlans } from "@features/csm-wso2-cloud/api/useGetCloudPlans";
@@ -83,7 +84,7 @@ export default function CloudOrganizationUpgradePage(): JSX.Element {
   const backPath =
     (location.state as { from?: string } | undefined)?.from ??
     `${WSO2_CLOUD_BASE}/organizations/${organizationId}`;
-  const { data: org, isLoading } = useGetCloudOrganization(organizationId);
+  const { data: org, isLoading, isError, error, refetch } = useGetCloudOrganization(organizationId);
 
   const back = <BackButton onClick={() => navigate(backPath)} />;
 
@@ -92,6 +93,19 @@ export default function CloudOrganizationUpgradePage(): JSX.Element {
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {back}
         <Skeleton variant="rounded" height={320} />
+      </Box>
+    );
+  }
+  // A failed read is not a missing organisation: say it failed and offer a retry.
+  if (isError) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        {back}
+        <QueryErrorState
+          message={error?.message || "Failed to load the organization."}
+          error={error}
+          onRetry={() => void refetch()}
+        />
       </Box>
     );
   }
@@ -359,8 +373,10 @@ function UpgradeForm({
               value={planCode}
               onChange={(e) => setPlanCode(e.target.value)}
               disabled={!subscription || productPlans.length === 0}
+              error={plans.isError}
               helperText={
-                subscription && !plans.isLoading && productPlans.length === 0
+                // "None configured" only once the plans were read; a failed read is said below.
+                subscription && plans.isSuccess && productPlans.length === 0
                   ? `No Enterprise plans are configured for ${subscription.product}.`
                   : " "
               }
@@ -372,6 +388,19 @@ function UpgradeForm({
                 </MenuItem>
               ))}
             </TextField>
+            {plans.isError && (
+              <Alert
+                severity="error"
+                sx={{ maxWidth: 480 }}
+                action={
+                  <Button color="inherit" size="small" onClick={() => void plans.refetch()}>
+                    Try again
+                  </Button>
+                }
+              >
+                Couldn't load the Enterprise plans{plans.error?.message ? `: ${plans.error.message}` : "."}
+              </Alert>
+            )}
             <TextField
               size="small"
               label="Note"

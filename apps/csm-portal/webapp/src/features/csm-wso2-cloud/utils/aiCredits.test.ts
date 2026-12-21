@@ -36,6 +36,9 @@ describe("AI credit helpers", () => {
   it("bands usage: below 80 %, from 80 %, used up", () => {
     expect(percentUsed(17850, 20000)).toBe(89);
     expect(percentUsed(5, 0)).toBe(0);
+    // Exact whole percentages are not lost to floating point.
+    expect(percentUsed(11600, 20000)).toBe(58);
+    expect(percentUsed(16000, 20000)).toBe(80);
     expect(usageBand(12600, 50000, false)).toBe("ok");
     expect(usageBand(16000, 20000, false)).toBe("high");
     expect(usageBand(20000, 20000, false)).toBe("usedUp");

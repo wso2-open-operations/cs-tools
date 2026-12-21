@@ -49,6 +49,12 @@ import type {
 /** The backend's words when WSO2 Cloud's Directory API is not connected. */
 export const DIRECTORY_DOWN = "WSO2 Cloud's directory is not connected here, so names and emails cannot be shown.";
 
+/** The backend's words when an approval names a change WSO2 Cloud has no API for (billing_api mode). */
+export const NOT_AVAILABLE = "WSO2 Cloud does not offer this kind of change to the CSM portal yet. The request stays pending.";
+
+/** The request types WSO2 Cloud can carry out; in billing_api mode any other approval is refused. */
+const APPLIED_TYPES = new Set(["upgrade_organization", "raise_ai_credit_limit"]);
+
 /** A refusal, shaped like `BackendApiError` where the pages read it. */
 export class FakeBackendError extends Error {
   constructor(
@@ -159,6 +165,15 @@ function seeded(): BeCloudRequest[] {
   ];
 }
 
+/** The Directory API's names for the ids the seeded requests and some tests use. */
+function defaultDirectory(): Record<string, string> {
+  return {
+    "org-initech": "initech",
+    "u-1002": "john.smith@example.com",
+    "org-globex": "globex",
+  };
+}
+
 function defaultSubscriptions(): CloudSubscription[] {
   return [
     { id: "sub-identity", product: "identity", planCode: "identity-payg", status: "active" },
@@ -209,6 +224,12 @@ class FakeCloudBackend {
   /** The signed-in user, as the token says. */
   me = "engineer@example.com";
   isAdmin = false;
+  /**
+   * The backend's `WSO2_CLOUD_APPLY_MODE`. `dry_run` (the default here) records every approval and changes
+   * nothing; `billing_api` carries out only upgrades and AI credit raises and refuses any other approval
+   * (503, the request stays pending), as the backend does.
+   */
+  applyMode: "dry_run" | "billing_api" = "dry_run";
   /** When set, an approval cannot be applied in WSO2 Cloud and fails with this message. */
   applyError: string | null = null;
   /** Every organisation's subscriptions; null answers 503 (WSO2 Cloud not connected). */
@@ -218,6 +239,8 @@ class FakeCloudBackend {
   /** The region an organisation is in, where a test says; elsewhere it is found in any region. */
   orgRegions: Record<string, string> = {};
   plans: CloudPlansByProduct = defaultPlans();
+  /** When set, reading the configured plans fails with this status. */
+  plansFailure: number | null = null;
   /** False answers 503 to every Salesforce read and refuses a customer upgrade. */
   salesforceConnected = true;
   /** Salesforce accounts by their 18-character id. */
@@ -230,11 +253,7 @@ class FakeCloudBackend {
    * WSO2 Cloud's Directory API: an org's handle or a user's email by id. Requests store
    * only the id, so the request page reads these live. Ids not listed here 404.
    */
-  directory: Record<string, string> = {
-    "org-initech": "initech",
-    "u-1002": "john.smith@example.com",
-    "org-globex": "globex",
-  };
+  directory: Record<string, string> = defaultDirectory();
   /** WSO2 Cloud's Directory API for organisations: id to name, handle and region. Other ids use `directory`. */
   organizations = defaultOrganizations();
   /** WSO2 Cloud's Directory API for users: id to email, organisation and region. Other ids use `directory`. */
@@ -276,6 +295,8 @@ class FakeCloudBackend {
     this.mau = {};
     this.mauFailure = null;
     this.organizations = defaultOrganizations();
+    this.directory = defaultDirectory();
+    this.applyMode = "dry_run";
     this.users = defaultUsers();
     this.userLookups = [];
     this.directoryDown = false;
@@ -289,6 +310,7 @@ class FakeCloudBackend {
     this.regions = ["us"];
     this.orgRegions = {};
     this.plans = defaultPlans();
+    this.plansFailure = null;
     this.salesforceConnected = true;
     this.salesforceAccounts = { [SF_ACTIVE.id]: SF_ACTIVE, [SF_LAPSED.id]: SF_LAPSED };
     this.salesforceOrgs = {};
@@ -425,6 +447,9 @@ class FakeCloudBackend {
           "The customer's Salesforce account no longer has an active subscription, so this upgrade cannot be approved. The request stays pending.",
         );
       }
+      if (this.applyMode === "billing_api" && !APPLIED_TYPES.has(request.type)) {
+        throw new FakeBackendError(503, NOT_AVAILABLE);
+      }
       if (this.applyError) throw new FakeBackendError(503, this.applyError);
     }
     const resolved: BeCloudRequest = {
@@ -522,7 +547,10 @@ class FakeCloudBackend {
 
   /** Answers a GET; a refusal (404 included) throws, as the real backend answers it. */
   private read = async <T>(path: string): Promise<T | null> => {
-      if (path === "/wso2-cloud/plans") return { plans: this.plans } as T;
+      if (path === "/wso2-cloud/plans") {
+        if (this.plansFailure) throw new FakeBackendError(this.plansFailure, "Failed to load the Enterprise plans.");
+        return { plans: this.plans } as T;
+      }
       const mau = path.match(/^\/wso2-cloud\/organizations\/([^/?]+)\/monthly-active-users(?:\?months=(\d+))?$/);
       if (mau) {
         if (this.mauFailure) throw new FakeBackendError(this.mauFailure, "Failed to load the organization's monthly active users.");

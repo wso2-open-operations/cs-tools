@@ -65,7 +65,8 @@ export function sameSalesforceId(a: string | undefined, b: string | undefined): 
 export function projectTakenBy(project: CloudSalesforceProject, organizationId: string): string | undefined {
   const linked = project.organization;
   if (!linked || linked.organizationId.toLowerCase() === organizationId.toLowerCase()) return undefined;
-  return linked.handle ?? linked.organizationId;
+  // Never an empty string: callers read "" as free, so a blank handle falls back to the id.
+  return linked.handle?.trim() || linked.organizationId.trim() || "another organization";
 }
 
 /** A project's label: its name and key, else its id. */

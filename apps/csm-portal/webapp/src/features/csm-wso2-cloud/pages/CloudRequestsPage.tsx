@@ -112,7 +112,8 @@ export default function CloudRequestsPage(): JSX.Element {
       <Box>
         <Typography variant="h5">Requests</Typography>
         <Typography variant="body2" color="text.secondary">
-          Changes take effect only once approved. Only Enterprise upgrades are applied for now.
+          A customer upgrade is applied as soon as it is raised. An internal upgrade or an AI credit raise takes
+          effect once someone else approves it. User and deletion requests are recorded but cannot be carried out yet.
         </Typography>
       </Box>
 

@@ -228,6 +228,14 @@ function MauHistory({ orgId, now }: { orgId: string; now: Date }): JSX.Element {
  */
 export default function CloudOrganizationDetailPage(): JSX.Element {
   const { organizationId } = useParams<{ organizationId: string }>();
+  // Keyed on the organisation, so moving to another one (the route does not remount on a
+  // param change) drops the open delete dialog, the "request raised" note and a running
+  // Upgrade check; the check's own cleanup still stops it from opening anything.
+  return <OrganizationDetail key={organizationId} />;
+}
+
+function OrganizationDetail(): JSX.Element {
+  const { organizationId } = useParams<{ organizationId: string }>();
   const navigate = useNavTransition();
   const location = useLocation();
   const backPath =

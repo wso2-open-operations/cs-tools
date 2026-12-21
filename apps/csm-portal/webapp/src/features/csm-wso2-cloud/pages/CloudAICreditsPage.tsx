@@ -216,9 +216,12 @@ export default function CloudAICreditsPage(): JSX.Element {
                   ) : (
                     rows.map((row) => (
                       <UsageRow
-                        key={row.organizationId}
+                        // The region is in the key, so a region change starts each row's handle lookup afresh
+                        // instead of asking the new region about an organisation listed for the old one.
+                        key={`${region ?? ""}:${row.organizationId}`}
                         row={row}
                         region={region}
+                        stale={list.isPlaceholderData}
                         showOverride={showOverride}
                         // Rows kept from the previous region or period while the new ones load have no Raise:
                         // the dialog would raise for this row's org with the newly chosen region.
@@ -263,11 +266,14 @@ function Tile({ value, label, loading }: { value: string; label: string; loading
 function UsageRow({
   row,
   region,
+  stale,
   showOverride,
   onRaise,
 }: {
   row: AICreditUsage;
   region?: string;
+  /** A row kept from the previous region or period while the new list loads. */
+  stale: boolean;
   showOverride: boolean;
   onRaise?: () => void;
 }): JSX.Element {
@@ -290,7 +296,7 @@ function UsageRow({
         )}
       </TableCell>
       <TableCell sx={{ maxWidth: 200 }}>
-        <HandleCell organizationId={row.organizationId} region={region} />
+        <HandleCell organizationId={row.organizationId} region={region} stale={stale} />
       </TableCell>
       <TableCell sx={{ textTransform: "capitalize" }}>{row.planCode ?? "—"}</TableCell>
       <TableCell align="right">{formatCredits(row.used)}</TableCell>
@@ -329,12 +335,27 @@ function UsageRow({
  * Directory API's shared one) each time a page opens, so each row has a Show button: one
  * lookup per click, kept for that row while the page is open (the query's 5-minute cache).
  */
-function HandleCell({ organizationId, region }: { organizationId: string; region?: string }): JSX.Element {
+function HandleCell({
+  organizationId,
+  region,
+  stale,
+}: {
+  organizationId: string;
+  region?: string;
+  stale: boolean;
+}): JSX.Element {
   const [shown, setShown] = useState(false);
   const org = useGetCloudOrganization(shown ? organizationId : undefined, region);
   if (!shown) {
     return (
-      <Button size="small" variant="text" onClick={() => setShown(true)} aria-label={`Show the handle of ${organizationId}`}>
+      <Button
+        size="small"
+        variant="text"
+        // Not for a row kept from the previous list: it may not be in the region now chosen.
+        disabled={stale}
+        onClick={() => setShown(true)}
+        aria-label={`Show the handle of ${organizationId}`}
+      >
         Show
       </Button>
     );

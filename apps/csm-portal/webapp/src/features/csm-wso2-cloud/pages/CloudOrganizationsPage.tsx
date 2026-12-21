@@ -31,7 +31,7 @@ import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useSearchCloudOrganizations } from "@features/csm-wso2-cloud/api/useSearchCloudOrganizations";
 import CloudSearchBar from "@features/csm-wso2-cloud/components/CloudSearchBar";
-import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { WSO2_CLOUD_BASE, WSO2_CLOUD_SEARCH_PARAM as SEARCH_PARAM } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import { ORG_SEARCH_HINT, parseOrgSearch } from "@features/csm-wso2-cloud/utils/orgSearch";
 
 const COLUMNS = ["Handle", "Name", "Organization ID", "Region"];
@@ -40,15 +40,16 @@ const COLUMNS = ["Handle", "Name", "Organization ID", "Region"];
  * Find an organisation by its exact handle or its id, through WSO2 Cloud's Directory
  * API. That API has no partial, name or email search, so a search finds at most one
  * organisation; a submitted search that finds it opens it directly. The query lives in
- * `?q=` so Back from an organisation returns to the same result.
+ * `?search=` so Back from an organisation returns to the same result. (Not `?q=`: the
+ * header's QuickNav opens on `?q=` and deletes it when closed.)
  */
 export default function CloudOrganizationsPage(): JSX.Element {
   const navigate = useNavTransition();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const query = searchParams.get("q") ?? "";
+  const query = searchParams.get(SEARCH_PARAM) ?? "";
   const parsed = parseOrgSearch(query);
-  const { data, isLoading, isFetching, isError, error } = useSearchCloudOrganizations(query);
+  const { data, isLoading, isFetching, isError, error, refetch } = useSearchCloudOrganizations(query);
   const organizations = data ?? [];
 
   // The search a submission asked to open on an exact match. Only a submitted
@@ -80,7 +81,10 @@ export default function CloudOrganizationsPage(): JSX.Element {
   const handleSearch = (q: string) => {
     submissions.current += 1;
     setExactFor(q.length > 0 ? { query: q, n: submissions.current } : null);
-    setSearchParams(q ? { q } : {});
+    // The same query again leaves the URL and the query key as they are, so a failed
+    // lookup would never run again: ask for it. A found one is not looked up again.
+    if (q === query && isError) void refetch();
+    setSearchParams(q ? { [SEARCH_PARAM]: q } : {});
   };
 
   return (
@@ -135,7 +139,11 @@ export default function CloudOrganizationsPage(): JSX.Element {
               ) : isError ? (
                 <TableRow>
                   <TableCell colSpan={COLUMNS.length} align="center">
-                    <QueryErrorState message={error?.message || "Failed to find the organization."} error={error} />
+                    <QueryErrorState
+                      message={error?.message || "Failed to find the organization."}
+                      error={error}
+                      onRetry={() => void refetch()}
+                    />
                   </TableCell>
                 </TableRow>
               ) : organizations.length === 0 ? (

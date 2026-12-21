@@ -134,18 +134,48 @@ describe("listCloudRequests", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
+  /** A page of 50 distinct requests, numbered by the offset asked for. */
+  const pageAt = (total: number) =>
+    vi.fn(async (_path: string, body: { pagination: { offset: number } }) => ({
+      requests: Array.from({ length: 50 }, (_, i) => be({ id: `r-${body.pagination.offset + i}` })),
+      total,
+    }));
+
   it("says when it stopped before the end, and not when the last page ends it exactly", async () => {
-    const full = Array.from({ length: 50 }, (_, i) => be({ id: `r-${i}` }));
-    const more = vi.fn().mockResolvedValue({ requests: full, total: 2001 });
+    const more = pageAt(2001);
     const cut = await listCloudRequests(api({ post: more }));
     expect(cut.requests).toHaveLength(2000);
     expect(cut.complete).toBe(false);
     expect(more).toHaveBeenCalledTimes(40);
 
-    const exact = vi.fn().mockResolvedValue({ requests: full, total: 2000 });
+    const exact = pageAt(2000);
     const all = await listCloudRequests(api({ post: exact }));
     expect(all.complete).toBe(true);
     expect(exact).toHaveBeenCalledTimes(40);
+  });
+
+  it("does not call the list complete when a request was cancelled between two pages", async () => {
+    // 51 requests; a-0 is cancelled after page 1, so a-50 moves up into page 1's range and page 2 is empty.
+    const first = Array.from({ length: 50 }, (_, i) => be({ id: `a-${i}` }));
+    const post = vi
+      .fn()
+      .mockResolvedValueOnce({ requests: first, total: 51 })
+      .mockResolvedValueOnce({ requests: [], total: 50 });
+    const list = await listCloudRequests(api({ post }));
+    expect(list.requests).toHaveLength(50);
+    expect(list.complete).toBe(false);
+  });
+
+  it("keeps a request read twice once, when one was raised between two pages", async () => {
+    const first = Array.from({ length: 50 }, (_, i) => be({ id: `a-${i}` }));
+    // A new request at the top pushes a-49 onto page 2.
+    const post = vi
+      .fn()
+      .mockResolvedValueOnce({ requests: first, total: 51 })
+      .mockResolvedValueOnce({ requests: [be({ id: "a-49" }), be({ id: "a-50" })], total: 52 });
+    const list = await listCloudRequests(api({ post }));
+    expect(list.requests.map((r) => r.id).filter((id) => id === "a-49")).toHaveLength(1);
+    expect(list.complete).toBe(false);
   });
 });
 

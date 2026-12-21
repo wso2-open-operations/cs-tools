@@ -99,6 +99,13 @@ function OrganizationChip({ id, region, from }: { id: string; region?: string; f
  */
 export default function CloudUserDetailPage(): JSX.Element {
   const { userId } = useParams<{ userId: string }>();
+  // Keyed on the user, so moving to another one (the route does not remount on a param
+  // change) never keeps an open dialog or "request raised" note for the previous user.
+  return <UserDetail key={userId} />;
+}
+
+function UserDetail(): JSX.Element {
+  const { userId } = useParams<{ userId: string }>();
   const navigate = useNavTransition();
   const location = useLocation();
   const backPath =

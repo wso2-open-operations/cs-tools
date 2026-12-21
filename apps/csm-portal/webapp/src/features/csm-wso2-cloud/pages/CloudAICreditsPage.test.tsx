@@ -47,6 +47,7 @@ function renderPage() {
 }
 
 const rowFor = (text: string) => screen.getByText(text).closest("tr") as HTMLElement;
+const findRowFor = async (text: string) => (await screen.findByText(text)).closest("tr") as HTMLElement;
 
 describe("CloudAICreditsPage", () => {
   beforeEach(() => {
@@ -211,6 +212,26 @@ describe("CloudAICreditsPage: raising an allowance", () => {
       expect(orgReads(get)).toEqual(["/wso2-cloud/organizations/org-northwind?region=us"]);
       // The other rows still only offer the button.
       expect(within(rowFor("org-cedar")).getByRole("button", { name: "Show the handle of org-cedar" })).toBeInTheDocument();
+      get.mockRestore();
+    });
+
+    it("never asks the newly chosen region about a row listed for the old one", async () => {
+      fakeCloudBackend.regions = ["us", "eu"];
+      fakeCloudBackend.directory["org-northwind"] = "northwind";
+      const get = vi.spyOn(fakeCloudBackend.api, "get");
+      renderPage();
+      const pick = async (name: RegExp) => {
+        fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Region" }));
+        fireEvent.click(await within(await screen.findByRole("listbox")).findByRole("option", { name }));
+      };
+      await pick(/\(us\)/);
+      fireEvent.click(await within(await findRowFor("org-northwind")).findByRole("button", { name: "Show the handle of org-northwind" }));
+      expect(await within(rowFor("org-northwind")).findByText("northwind")).toBeInTheDocument();
+
+      await pick(/\(eu\)/);
+      // The EU list loads; its row starts with Show again, and nothing asked EU about the US row.
+      expect(await within(await findRowFor("org-northwind")).findByRole("button", { name: "Show the handle of org-northwind" })).toBeInTheDocument();
+      expect(orgReads(get)).toEqual(["/wso2-cloud/organizations/org-northwind?region=us"]);
       get.mockRestore();
     });
 

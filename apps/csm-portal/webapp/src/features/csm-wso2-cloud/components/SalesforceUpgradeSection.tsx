@@ -183,16 +183,24 @@ function ProjectPicker(props: {
   projectId: string | undefined;
   fixed: boolean;
   recordProjectUnavailable?: string;
+  /**
+   * False when the organisation's own account has an active subscription: the form then
+   * allows only a customer upgrade, so the way out is fixing Salesforce, not an internal upgrade.
+   */
+  internalOffered: boolean;
   onChange: (projectId: string) => void;
 }): JSX.Element {
   const { account, organizationId } = props;
+  const wayOut = props.internalOffered
+    ? "or raise an internal upgrade."
+    : "then come back: with an active subscription on its own account, this organization can only have a customer upgrade.";
   if (props.recordProjectUnavailable) {
     return (
       <Alert severity="error">
         This organization&apos;s Salesforce record is already linked to project {props.recordProjectUnavailable}, which
         cannot be chosen from {accountName(account)}&apos;s projects here (it may belong to another account, or be linked
         to another organization). A customer upgrade cannot link the organization to a different project: ask the
-        account manager to correct the record in Salesforce, or raise an internal upgrade.
+        account manager to correct the record in Salesforce, {wayOut}
       </Alert>
     );
   }
@@ -203,8 +211,8 @@ function ProjectPicker(props: {
         {account.projects.length === 0
           ? `${accountName(account)} has no projects in Salesforce.`
           : `Every project of ${accountName(account)} is already linked to another organization.`}{" "}
-        A customer upgrade links the organization to one: ask the account manager to set one up in Salesforce, or
-        raise an internal upgrade.
+        A customer upgrade links the organization to one: ask the account manager to set one up in Salesforce,{" "}
+        {wayOut}
       </Alert>
     );
   }
@@ -302,6 +310,7 @@ export default function SalesforceUpgradeSection(props: SalesforceUpgradeSection
           projectId={props.projectId}
           fixed={props.projectFixed}
           recordProjectUnavailable={props.recordProjectUnavailable}
+          internalOffered={!ownAccount}
           onChange={props.onProjectChange}
         />
       )}

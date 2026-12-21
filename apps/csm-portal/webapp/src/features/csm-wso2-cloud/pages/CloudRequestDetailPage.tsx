@@ -30,6 +30,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
+import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
@@ -83,7 +84,7 @@ export default function CloudRequestDetailPage(): JSX.Element {
   const me = useIdTokenClaims()?.email ?? "you";
   const { isAdmin } = usePortalAccess();
 
-  const { data: request, isLoading } = useGetCloudRequest(requestId);
+  const { data: request, isLoading, isError, error, refetch } = useGetCloudRequest(requestId);
   const resolve = usePatchCloudRequest();
   const [rejecting, setRejecting] = useState<CloudRequest | null>(null);
   const [cancelling, setCancelling] = useState<CloudRequest | null>(null);
@@ -101,6 +102,20 @@ export default function CloudRequestDetailPage(): JSX.Element {
         {back}
         <Skeleton variant="rounded" width={280} height={32} />
         <Skeleton variant="rounded" height={200} />
+      </Box>
+    );
+  }
+
+  // A failed read is not a missing request: say it failed and offer a retry.
+  if (isError) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        {back}
+        <QueryErrorState
+          message={error?.message || "Failed to load the request."}
+          error={error}
+          onRetry={() => void refetch()}
+        />
       </Box>
     );
   }
@@ -349,7 +364,7 @@ function CreditLimitDetails({ request }: { request: CloudRequest }): JSX.Element
     { label: "Plan", value: credit.planCode ?? "—" },
     { label: "WSO2 Cloud region", value: regionLabel(credit.region) },
   ];
-  return <SettingsTable rows={rows} rejected={request.status === "rejected"} />;
+  return <SettingsTable rows={rows} applied={request.status === "approved"} />;
 }
 
 /**
@@ -390,13 +405,13 @@ function UpgradeDetails({ request }: { request: CloudRequest }): JSX.Element {
     },
   ];
 
-  return <SettingsTable rows={rows} rejected={request.status === "rejected"} />;
+  return <SettingsTable rows={rows} applied={request.status === "approved"} />;
 }
 
 type SettingRow = { label: string; before?: string; value: string; changed?: boolean };
 
 /** The settings a request changes, before (when it was requested) and after. */
-function SettingsTable({ rows, rejected }: { rows: SettingRow[]; rejected: boolean }): JSX.Element {
+function SettingsTable({ rows, applied }: { rows: SettingRow[]; applied: boolean }): JSX.Element {
   return (
     <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
       <TableContainer>
@@ -417,8 +432,8 @@ function SettingsTable({ rows, rejected }: { rows: SettingRow[]; rejected: boole
                   {row.value}
                   {row.changed && (
                     <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                      {/* A rejected request changed nothing: the difference was only asked for. */}
-                      {rejected ? "requested" : "changed"}
+                      {/* Only an approved request changed anything; a pending or rejected one only asked for it. */}
+                      {applied ? "changed" : "requested"}
                     </Typography>
                   )}
                 </TableCell>

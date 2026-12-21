@@ -42,7 +42,8 @@ export function formatCredits(credits: number): string {
 /** Whole percent of the allowance used; 0 when there is no allowance to compare with. */
 export function percentUsed(used: number, limit: number): number {
   if (limit <= 0) return 0;
-  return Math.floor((used / limit) * 100);
+  // Multiply first: (11600 / 20000) * 100 is 57.99999… in floating point, which floors to 57.
+  return Math.floor((used * 100) / limit);
 }
 
 export type UsageBand = "ok" | "high" | "usedUp";

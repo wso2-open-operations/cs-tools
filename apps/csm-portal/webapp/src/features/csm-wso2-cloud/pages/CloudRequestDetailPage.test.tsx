@@ -20,7 +20,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SEEDED, SF_ACTIVE, SF_PROJECT, fakeCloudBackend } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
+import {
+  FakeBackendError,
+  NOT_AVAILABLE,
+  SEEDED,
+  SF_ACTIVE,
+  SF_PROJECT,
+  fakeCloudBackend,
+} from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import { WSO2_CLOUD_REQUESTS_REFRESH_MS } from "@features/csm-wso2-cloud/api/queryKeys";
 import {
   NOT_CARRIED_OUT_APPROVED,
@@ -28,9 +35,11 @@ import {
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import CloudRequestDetailPage from "./CloudRequestDetailPage";
 
-vi.mock("@api/backend/client", async () => {
+// QueryErrorState reaches the real API config, which reads window.config at load.
+vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
+vi.mock("@api/backend/client", async (importOriginal) => {
   const { fakeCloudBackend } = await import("@features/csm-wso2-cloud/test/fakeCloudRequestsBackend");
-  return { useBackendApi: () => fakeCloudBackend.api };
+  return { ...(await importOriginal<object>()), useBackendApi: () => fakeCloudBackend.api };
 });
 const access = vi.hoisted(() => ({ isAdmin: false }));
 vi.mock("@context/current-user/usePortalAccess", () => ({ usePortalAccess: () => access }));
@@ -86,7 +95,7 @@ describe("CloudRequestDetailPage", () => {
     const plan = rowFor("Plan");
     expect(within(plan).getByText("identity-free")).toBeInTheDocument();
     expect(within(plan).getByText("identity-enterprise")).toBeInTheDocument();
-    expect(within(plan).getByText("changed")).toBeInTheDocument();
+    expect(within(plan).getByText("requested")).toBeInTheDocument();
     expect(within(rowFor("Billing")).getByText("Wire transfer")).toBeInTheDocument();
     // The account is created by the approval.
     expect(within(rowFor("Billing account")).getByText("Created when approved")).toBeInTheDocument();
@@ -117,6 +126,8 @@ describe("CloudRequestDetailPage", () => {
     expect(await screen.findByRole("heading", { name: "WCR0000001" })).toBeInTheDocument();
     expect(within(rowFor("Billing account")).getByText("ba-globex")).toBeInTheDocument();
     expect(within(rowFor("Billing")).getByText("Wire transfer")).toBeInTheDocument();
+    // Approved, so the plan did change.
+    expect(within(rowFor("Plan")).getByText("changed")).toBeInTheDocument();
   });
 
   it("shows who rejected a request and why, with nothing left to decide", async () => {
@@ -144,6 +155,16 @@ describe("CloudRequestDetailPage", () => {
     renderPage(unlock.id);
     expect(await screen.findByText(NOT_CARRIED_OUT_APPROVED)).toBeInTheDocument();
     expect(screen.queryByText(NOT_CARRIED_OUT_PENDING)).not.toBeInTheDocument();
+  });
+
+  it("keeps a user change pending when the billing API cannot carry it out", async () => {
+    fakeCloudBackend.applyMode = "billing_api";
+    const unlock = fakeCloudBackend.raise({ type: "unlock_user", targetId: "u-1002" }, "sam.taylor@example.com");
+    renderPage(unlock.id);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeInTheDocument();
+    expect(fakeCloudBackend.requests.find((r) => r.id === unlock.id)?.status).toBe("pending");
   });
 
   it("reads the org's handle live from WSO2 Cloud and shows its id beside it", async () => {
@@ -207,6 +228,17 @@ describe("CloudRequestDetailPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     expect(await screen.findByText("You cannot approve a request you raised.")).toBeInTheDocument();
     expect(fakeCloudBackend.requests.find((r) => r.id === own.id)?.status).toBe("pending");
+  });
+
+  it("says a read failed, not that the request is missing, and lets the person try again", async () => {
+    vi.spyOn(fakeCloudBackend.api, "get").mockRejectedValueOnce(new FakeBackendError(500, "Failed to load the request."));
+    renderPage(SEEDED.pendingUpgrade);
+
+    expect(await screen.findByText("Failed to load the request.")).toBeInTheDocument();
+    expect(screen.queryByText("Request not found")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "WCR0000003" })).toBeInTheDocument();
+    vi.restoreAllMocks();
   });
 
   it("says so when the request does not exist", async () => {
@@ -353,7 +385,7 @@ describe("CloudRequestDetailPage: raising an AI credit allowance", () => {
     const allowance = rowFor("Monthly AI credit allowance");
     expect(within(allowance).getByText("20,000")).toBeInTheDocument();
     expect(within(allowance).getByText("60,000")).toBeInTheDocument();
-    expect(within(allowance).getByText("changed")).toBeInTheDocument();
+    expect(within(allowance).getByText("requested")).toBeInTheDocument();
     expect(within(rowFor("Until")).getByText(/\(end of day, UTC\)/)).toBeInTheDocument();
     expect(within(rowFor("Plan")).getByText("free")).toBeInTheDocument();
     expect(within(rowFor("WSO2 Cloud region")).getByText(/\(us\)/)).toBeInTheDocument();

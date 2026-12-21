@@ -1106,11 +1106,11 @@ What to do when something here goes wrong (each error, what it means, who to ask
   nightly job has missed a run) it turns warning-coloured and says how many days ago (`mauFreshness`), so a stopped
   job does not pass old numbers off as current. The fake backend's `mau` (org id to months, newest first) and `mauFailure` drive the tests.
 - **Requests are real** (`api/cloudRequestsApi.ts`, stored by entity-service), but only an Enterprise upgrade
-  is carried out (through the billing API of the org's region). Lock, unlock, disable, enable and delete
+  and an AI credit raise (`raise_ai_credit_limit`) are carried out, each through the billing API of the org's region. Lock, unlock, disable, enable and delete
   have nothing to carry them out yet: the backend refuses their approval (the request stays pending), and
   in `dry_run` it records the approval and changes nothing, so the user stays as they were. The request
   page says so (`NOT_CARRIED_OUT_PENDING` / `NOT_CARRIED_OUT_APPROVED`). Drop those lines once a type gets
-  an API.
+  an API. The fake backend's `applyMode` (`dry_run` by default, or `billing_api`) picks which of the two a test sees.
 - **Requests keep only the target's id.** WSO2 Cloud's Directory API terms say not to store names, handles or
   emails, so nothing sends `targetLabel` any more: lists, dialogs and summaries show the id, and the request page
   reads the org's handle or the user's email live (`useGetCloudTargetName`, `GET /wso2-cloud/organizations/{id}` /

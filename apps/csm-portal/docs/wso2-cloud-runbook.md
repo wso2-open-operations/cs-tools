@@ -7,9 +7,10 @@ means and what to do. How it works and why is in the component docs (`apps/csm-p
 
 **Two things are always safe:**
 
-- **Approving again after a failed approval.** A failed approval changes nothing in WSO2 Cloud and leaves the
-  request pending. A billing account it already made is reused, and a subscription already on the plan only gets
-  its contract end, so nothing is done twice.
+- **Approving again after a failed approval.** The request stays pending. Usually the failure came before WSO2
+  Cloud changed anything. If the upgrade was applied but the portal could not record it (the "In 5 minutes,
+  approve the request again" row below), wait the 5 minutes first. Either way, approving again does nothing twice:
+  a billing account it already made is reused, and a subscription already on the plan only gets its contract end.
 - **Retrying a failed Salesforce link.** The upgrade stays applied whatever the link does.
 
 **Who to ask:**

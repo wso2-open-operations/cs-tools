@@ -61,6 +61,12 @@ describe("salesforce projects", () => {
     expect(projectTakenBy(free, ORG)).toBeUndefined();
   });
 
+  it("never reads a project linked elsewhere with a blank handle as free", () => {
+    const blank = { ...taken, organization: { ...taken.organization!, handle: "" } };
+    expect(projectTakenBy(blank, ORG)).toBe(taken.organization!.organizationId);
+    expect(pickUpgradeProject({ projects: [blank], organizationId: ORG })).toEqual({ fixed: false });
+  });
+
   it("labels a project by name and key", () => {
     expect(projectLabel(free)).toBe("Cloud Support (ACMECLOUD)");
     expect(projectLabel({ id: "a0P1" })).toBe("a0P1");

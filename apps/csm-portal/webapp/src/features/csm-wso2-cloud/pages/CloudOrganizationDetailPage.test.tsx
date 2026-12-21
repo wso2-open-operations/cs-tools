@@ -17,7 +17,7 @@ import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { JSX } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DIRECTORY_DOWN,
@@ -210,5 +210,38 @@ describe("CloudOrganizationDetailPage: monthly active users", () => {
     renderPage();
     expect(await screen.findAllByText("Failed to load the organization's monthly active users.")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Upgrade" })).toBeEnabled();
+  });
+});
+
+describe("CloudOrganizationDetailPage: moving to another organisation", () => {
+  beforeEach(() => {
+    fakeCloudBackend.reset();
+  });
+
+  /** A link outside the page, as the header's QuickNav or a request page would be. */
+  function GoTo({ id }: { id: string }): JSX.Element {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(`/wso2-cloud/organizations/${id}`)}>go to other org</button>;
+  }
+
+  it("does not keep the first organisation's delete dialog open for the second", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/wso2-cloud/organizations/${ORGS.acme.id}`]}>
+          <GoTo id={ORGS.globex.id} />
+          <Routes>
+            <Route path="/wso2-cloud/organizations/:organizationId" element={<CloudOrganizationDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(`Delete ${ORGS.acme.handle}?`);
+
+    fireEvent.click(screen.getByRole("button", { name: "go to other org", hidden: true }));
+    expect(await screen.findByRole("heading", { name: ORGS.globex.handle })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

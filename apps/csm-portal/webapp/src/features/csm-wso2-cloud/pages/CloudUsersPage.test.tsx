@@ -78,17 +78,17 @@ describe("CloudUsersPage", () => {
 
     fireEvent.click(link);
     expect(await screen.findByText("detail page")).toBeInTheDocument();
-    expect(screen.getByTestId("from")).toHaveTextContent(`/wso2-cloud/users?q=${USERS.jane.id.toUpperCase()}`);
+    expect(screen.getByTestId("from")).toHaveTextContent(`/wso2-cloud/users?search=${USERS.jane.id.toUpperCase()}`);
   });
 
   it("shows a user with no email on file", async () => {
-    renderPage(`/wso2-cloud/users?q=${USERS.noEmail.id}`);
+    renderPage(`/wso2-cloud/users?search=${USERS.noEmail.id}`);
     expect(await screen.findByRole("link", { name: "No email on file" })).toBeInTheDocument();
   });
 
   it("says so when no user has the ID", async () => {
     const missing = "11111111-2222-4333-8444-555555555555";
-    renderPage(`/wso2-cloud/users?q=${missing}`);
+    renderPage(`/wso2-cloud/users?search=${missing}`);
     expect(await screen.findByText(`No WSO2 Cloud user has the ID "${missing}".`)).toBeInTheDocument();
   });
 
@@ -101,9 +101,23 @@ describe("CloudUsersPage", () => {
     expect(fakeCloudBackend.userLookups).toEqual([]);
   });
 
-  it("shows the backend's words when the directory is not connected", async () => {
+  it("shows the backend's words when the directory is not connected, and looks the user up again on Try again", async () => {
     fakeCloudBackend.directoryDown = true;
-    renderPage(`/wso2-cloud/users?q=${USERS.jane.id}`);
+    renderPage(`/wso2-cloud/users?search=${USERS.jane.id}`);
     expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
+
+    fakeCloudBackend.directoryDown = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("link", { name: USERS.jane.email })).toBeInTheDocument();
+  });
+
+  it("looks a failed ID up again when the same ID is searched", async () => {
+    fakeCloudBackend.directoryDown = true;
+    renderPage(`/wso2-cloud/users?search=${USERS.jane.id}`);
+    expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
+
+    fakeCloudBackend.directoryDown = false;
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("link", { name: USERS.jane.email })).toBeInTheDocument();
   });
 });

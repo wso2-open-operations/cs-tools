@@ -20,7 +20,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import type { JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeCloudBackend, SF_ACTIVE, SF_LAPSED, SF_PROJECT } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
+import { DIRECTORY_DOWN, fakeCloudBackend, SF_ACTIVE, SF_LAPSED, SF_PROJECT } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
 import { addYears, toDateInput } from "@features/csm-wso2-cloud/utils/contractEnd";
 import CloudOrganizationUpgradePage from "./CloudOrganizationUpgradePage";
@@ -35,9 +35,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-vi.mock("@api/backend/client", async () => {
+// QueryErrorState reaches the real API config, which reads window.config at load.
+vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
+vi.mock("@api/backend/client", async (importOriginal) => {
   const { fakeCloudBackend } = await import("@features/csm-wso2-cloud/test/fakeCloudRequestsBackend");
-  return { useBackendApi: () => fakeCloudBackend.api };
+  return { ...(await importOriginal<object>()), useBackendApi: () => fakeCloudBackend.api };
 });
 
 /** The fake directory's Acme organisation. */
@@ -143,6 +145,25 @@ describe("CloudOrganizationUpgradePage", () => {
     await choose("Subscription", /identity: identity-payg/);
     expect(await screen.findByText("No Enterprise plans are configured for identity.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeDisabled();
+  });
+
+  it("says the plans could not be read, not that none are configured, and reads them again on Try again", async () => {
+    fakeCloudBackend.plansFailure = 500;
+    renderPage();
+    await choose("Subscription", /identity: identity-payg/);
+    expect(await screen.findByText(/Couldn't load the Enterprise plans/)).toBeInTheDocument();
+    expect(screen.queryByText(/No Enterprise plans are configured/)).not.toBeInTheDocument();
+
+    fakeCloudBackend.plansFailure = null;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await choose("Enterprise plan", "Enterprise (identity-enterprise)");
+  });
+
+  it("says the organization could not be read, not that it does not exist", async () => {
+    fakeCloudBackend.directoryDown = true;
+    renderPage();
+    expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
+    expect(screen.queryByText("Organization not found")).not.toBeInTheDocument();
   });
 
   it("says when WSO2 Cloud is not connected, and offers nothing to submit", async () => {
@@ -501,9 +522,23 @@ describe("CloudOrganizationUpgradePage: the Salesforce project", () => {
   it("says so, and cannot be submitted, when no project is free", async () => {
     fakeCloudBackend.salesforceOrgs[OTHER_ORG] = { accountId: SF_ACTIVE.id, region: "us", projectId: SF_PROJECT.id, handle: "acme-prod" };
     await customerWithAccount();
-    expect(screen.getByText(/Every project of Acme Corp .* is already linked to another organization/)).toBeInTheDocument();
+    const note = screen.getByText(/Every project of Acme Corp .* is already linked to another organization/);
+    // Its own account has an active subscription, so only a customer upgrade is offered: no internal way out.
+    expect(note).toHaveTextContent(/can only have a customer upgrade/);
+    expect(note).not.toHaveTextContent(/raise an internal upgrade/);
     expect(screen.queryByRole("combobox", { name: "Salesforce project" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
+  });
+
+  it("still points to an internal upgrade when the kind can be chosen", async () => {
+    fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, projects: [] };
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_LAPSED.id, region: "us" };
+    renderPage({ upgradeKind: "internal" });
+    await screen.findByText(/which has no active subscription\. For a customer upgrade, enter/);
+    await chooseKind("Customer");
+    fireEvent.change(screen.getByRole("textbox", { name: "Salesforce account ID" }), { target: { value: SF_ACTIVE.id } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/has no projects in Salesforce/)).toHaveTextContent(/or raise an internal upgrade/);
   });
 
   it("says so when the account has no projects", async () => {

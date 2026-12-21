@@ -76,7 +76,7 @@ test.describe("WSO2 Cloud: find an organization (mocked backend)", () => {
     await searchBox(page).fill("acme");
     await page.getByRole("button", { name: "Search" }).click();
     await expect(page.getByText(/Try again in 12 seconds\./)).toBeVisible();
-    await expect(page).toHaveURL(/\/wso2-cloud\/organizations\?q=acme$/);
+    await expect(page).toHaveURL(/\/wso2-cloud\/organizations\?search=acme$/);
   });
 });
 

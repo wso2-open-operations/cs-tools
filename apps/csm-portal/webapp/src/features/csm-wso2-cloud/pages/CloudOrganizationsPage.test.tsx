@@ -16,7 +16,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DIRECTORY_DOWN, fakeCloudBackend, ORGS } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
@@ -72,7 +72,7 @@ describe("CloudOrganizationsPage", () => {
     search("GLOBEX");
 
     expect(await screen.findByText("detail page")).toBeInTheDocument();
-    expect(screen.getByTestId("from")).toHaveTextContent("/wso2-cloud/organizations?q=GLOBEX");
+    expect(screen.getByTestId("from")).toHaveTextContent("/wso2-cloud/organizations?search=GLOBEX");
     expect(fakeCloudBackend.handleLookups).toEqual(["globex"]);
   });
 
@@ -111,7 +111,7 @@ describe("CloudOrganizationsPage", () => {
   });
 
   it("lists the match instead of reopening it when reached with the query already in the URL", async () => {
-    renderPage("/wso2-cloud/organizations?q=globex");
+    renderPage("/wso2-cloud/organizations?search=globex");
 
     expect(await screen.findByText("Globex Corporation")).toBeInTheDocument();
     expect(screen.getByText(ORGS.globex.id)).toBeInTheDocument();
@@ -130,11 +130,30 @@ describe("CloudOrganizationsPage", () => {
   });
 
   it("opens the match when the same query is submitted again", async () => {
-    renderPage("/wso2-cloud/organizations?q=globex");
+    renderPage("/wso2-cloud/organizations?search=globex");
     expect(await screen.findByText("Globex Corporation")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
 
     expect(await screen.findByText("detail page")).toBeInTheDocument();
+  });
+
+  it("looks a failed search up again, from Try again or by searching the same handle", async () => {
+    fakeCloudBackend.directoryDown = true;
+    renderPage("/wso2-cloud/organizations?search=globex");
+    expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(fakeCloudBackend.handleLookups).toEqual(["globex", "globex"]));
+
+    fakeCloudBackend.directoryDown = false;
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("detail page")).toBeInTheDocument();
+  });
+
+  it("keeps its query out of ?q=, which the header's QuickNav takes for itself", async () => {
+    renderPage();
+    search("acme");
+    expect(await screen.findByTestId("from")).toHaveTextContent("/wso2-cloud/organizations?search=acme");
   });
 });

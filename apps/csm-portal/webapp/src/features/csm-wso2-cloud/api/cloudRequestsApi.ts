@@ -219,9 +219,18 @@ export function toCloudRequest(be: BeCloudRequest): CloudRequest {
  * The loop stops after MAX_PAGES; `complete` is false when it stopped before
  * reaching the backend's total, so the page can say older requests are not
  * listed instead of showing a part as the whole.
+ *
+ * Pages are read by offset, so a request raised or cancelled between two reads
+ * shifts the rows: one can then be read twice (kept once) or fall between pages.
+ * The list is called complete only when the total stayed the same on every page
+ * and every one of those requests arrived; otherwise it says it may be partial,
+ * and the next refresh reads it again. (Cursor paging on the search endpoint
+ * would close the gap; it is not there yet.)
  */
 export async function listCloudRequests(api: BackendApi): Promise<CloudRequestList> {
-  const all: BeCloudRequest[] = [];
+  const byId = new Map<string, BeCloudRequest>();
+  let firstTotal: number | undefined;
+  let totalChanged = false;
   let complete = false;
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await api.post<BeSearchCloudRequestsBody, BeSearchCloudRequestsResponse>(`${BASE}/search`, {
@@ -229,13 +238,15 @@ export async function listCloudRequests(api: BackendApi): Promise<CloudRequestLi
       pagination: { limit: PAGE_LIMIT, offset: page * PAGE_LIMIT },
     });
     const rows = res.requests ?? [];
-    all.push(...rows);
-    if (rows.length < PAGE_LIMIT || all.length >= res.total) {
-      complete = true;
+    for (const row of rows) if (!byId.has(row.id)) byId.set(row.id, row);
+    firstTotal ??= res.total;
+    if (res.total !== firstTotal) totalChanged = true;
+    if (rows.length < PAGE_LIMIT || (page + 1) * PAGE_LIMIT >= res.total) {
+      complete = !totalChanged && byId.size >= res.total;
       break;
     }
   }
-  return { requests: all.map(toCloudRequest), complete };
+  return { requests: [...byId.values()].map(toCloudRequest), complete };
 }
 
 /** One request, or `null` when there is none with that id (it may have been cancelled). */
