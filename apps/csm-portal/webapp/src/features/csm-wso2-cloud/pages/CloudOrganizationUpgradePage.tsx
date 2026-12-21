@@ -18,16 +18,22 @@ import {
   Alert,
   Box,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Link,
   MenuItem,
   Skeleton,
   TextField,
   Typography,
 } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
-import { useLocation, useParams } from "react-router";
+import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useGetCloudOrganization } from "@features/csm-wso2-cloud/api/useGetCloudOrganization";
+import { useGetCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
 import { useGetCloudPlans } from "@features/csm-wso2-cloud/api/useGetCloudPlans";
 import { useGetCloudRegions } from "@features/csm-wso2-cloud/api/useGetCloudRegions";
 import { useGetCloudSubscriptions } from "@features/csm-wso2-cloud/api/useGetCloudSubscriptions";
@@ -42,6 +48,7 @@ import {
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { backTarget } from "@features/csm-wso2-cloud/utils/searchState";
 import { subscriptionBlockedReason } from "@features/csm-wso2-cloud/utils/subscriptions";
 import { customerUpgradeAccount, pickUpgradeProject } from "@features/csm-wso2-cloud/utils/salesforceProjects";
 import { contractEndProblem, suggestContractEnd } from "@features/csm-wso2-cloud/utils/contractEnd";
@@ -81,12 +88,11 @@ export default function CloudOrganizationUpgradePage(): JSX.Element {
   const { organizationId } = useParams<{ organizationId: string }>();
   const navigate = useNavTransition();
   const location = useLocation();
-  const backPath =
-    (location.state as { from?: string } | undefined)?.from ??
-    `${WSO2_CLOUD_BASE}/organizations/${organizationId}`;
+  const backTo = backTarget(location.state, `${WSO2_CLOUD_BASE}/organizations/${organizationId}`);
+  const goBack = () => navigate(backTo.path, { state: backTo.state });
   const { data: org, isLoading, isError, error, refetch } = useGetCloudOrganization(organizationId);
 
-  const back = <BackButton onClick={() => navigate(backPath)} />;
+  const back = <BackButton onClick={goBack} />;
 
   if (isLoading) {
     return (
@@ -119,22 +125,31 @@ export default function CloudOrganizationUpgradePage(): JSX.Element {
   }
 
   // Keyed on the organisation so the form starts empty for each one.
-  return <UpgradeForm key={org.id} org={org} back={back} backPath={backPath} />;
+  return <UpgradeForm key={org.id} org={org} back={back} goBack={goBack} />;
 }
 
 function UpgradeForm({
   org,
   back,
-  backPath,
+  goBack,
 }: {
   org: CloudOrganization;
   back: JSX.Element;
-  backPath: string;
+  goBack: () => void;
 }): JSX.Element {
   const navigate = useNavTransition();
   const location = useLocation();
   const checkedKind = (location.state as { upgradeKind?: CloudUpgradeKind } | undefined)?.upgradeKind;
   const post = usePostCloudRequest();
+  // A customer upgrade is applied as soon as it is confirmed, with no approver, so it is confirmed first.
+  const [confirming, setConfirming] = useState(false);
+  // A pending upgrade of this organisation: one raised earlier, or a customer upgrade that could not be
+  // applied and was left pending (the requests are read again after every submit). Another cannot be raised
+  // until it is decided or cancelled, so the form says where it is instead of letting the submit be refused.
+  const requests = useGetCloudRequests();
+  const pendingUpgrade = requests.data?.requests.find(
+    (r) => r.status === "pending" && r.type === "upgrade_organization" && r.target.id === org.id,
+  );
   const regions = useGetCloudRegions();
   const plans = useGetCloudPlans();
   const [subscriptionId, setSubscriptionId] = useState("");
@@ -222,6 +237,7 @@ function UpgradeForm({
     productPlans.some((p) => p.code === planCode) &&
     salesforceReady &&
     !contractEndError &&
+    !pendingUpgrade &&
     !post.isPending;
 
   const chooseSubscription = (id: string) => {
@@ -235,6 +251,10 @@ function UpgradeForm({
     chooseSubscription("");
   };
 
+  const plan = productPlans.find((p) => p.code === planCode);
+  const chosenProject = customerAccount?.projects.find((p) => p.id === project.projectId);
+
+  // A customer upgrade is confirmed first (it is applied at once); an internal one waits for an approver.
   const handleSubmit = () => {
     if (!subscription || !region) return;
     const now = new Date();
@@ -242,6 +262,12 @@ function UpgradeForm({
       setToday(now); // shows the problem against today; the chosen end is kept
       return;
     }
+    if (kind === "customer") setConfirming(true);
+    else submit();
+  };
+
+  const submit = () => {
+    if (!subscription || !region) return;
     post.mutate(
       {
         type: "upgrade_organization",
@@ -266,9 +292,16 @@ function UpgradeForm({
               ? `${WSO2_CLOUD_BASE}/requests/${created.id}`
               : `${WSO2_CLOUD_BASE}/requests?tab=mine`,
           ),
+        onSettled: () => setConfirming(false),
       },
     );
   };
+
+  const pendingLink = pendingUpgrade && (
+    <Link component={RouterLink} to={`${WSO2_CLOUD_BASE}/requests/${pendingUpgrade.id}`}>
+      {pendingUpgrade.number}
+    </Link>
+  );
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, maxWidth: 880 }}>
@@ -469,16 +502,69 @@ function UpgradeForm({
         />
       </SectionCard>
 
-      {post.isError && <Alert severity="error">{post.error.message}</Alert>}
+      {post.isError && (
+        <Alert severity="error">
+          {post.error.message}
+          {pendingUpgrade && (
+            <>
+              {" "}
+              The upgrade is now pending as {pendingLink}: open it to approve it again or cancel it.
+            </>
+          )}
+        </Alert>
+      )}
+      {pendingUpgrade && !post.isError && (
+        <Alert severity="info" variant="outlined">
+          This organization already has a pending upgrade, {pendingLink}. Open it to approve or cancel it before
+          raising another.
+        </Alert>
+      )}
 
       <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
-        <Button onClick={() => navigate(backPath)} disabled={post.isPending}>
+        <Button onClick={goBack} disabled={post.isPending}>
           Cancel
         </Button>
         <Button variant="contained" onClick={handleSubmit} disabled={!canSubmit}>
           {kind === "customer" ? "Upgrade now" : "Submit for approval"}
         </Button>
       </Box>
+
+      <Dialog open={confirming} onClose={() => !post.isPending && setConfirming(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Upgrade {org.handle || org.id} now?</DialogTitle>
+        <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+          <Typography variant="body2">
+            This is applied in WSO2 Cloud straight away, with no approver, and the organization is linked to the
+            project in Salesforce.
+          </Typography>
+          <Box component="dl" sx={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 2, rowGap: 0.75, m: 0 }}>
+            {[
+              ["Account", customerAccount ? `${customerAccount.name ?? "Unnamed account"} (${customerAccount.id})` : "—"],
+              ["Project", chosenProject ? `${chosenProject.name ?? chosenProject.key ?? "Unnamed project"} (${chosenProject.id})` : "—"],
+              ["Subscription", subscription ? `${subscription.product}: ${subscription.planCode || "no plan"}` : "—"],
+              ["New plan", plan ? (plan.label === plan.code ? plan.code : `${plan.label} (${plan.code})`) : planCode],
+              ["Region", region ? `${CLOUD_REGION_LABELS[region]} (${region})` : "—"],
+              ["Contract end", contractEnd],
+            ].map(([label, value]) => (
+              <Box key={label} sx={{ display: "contents" }}>
+                <Typography component="dt" variant="body2" color="text.secondary">
+                  {label}
+                </Typography>
+                <Typography component="dd" variant="body2" sx={{ m: 0, overflowWrap: "anywhere" }}>
+                  {value}
+                </Typography>
+              </Box>
+            ))}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirming(false)} disabled={post.isPending}>
+            Go back
+          </Button>
+          <Button variant="contained" onClick={submit} disabled={post.isPending}>
+            {post.isPending ? "Upgrading…" : "Upgrade now"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

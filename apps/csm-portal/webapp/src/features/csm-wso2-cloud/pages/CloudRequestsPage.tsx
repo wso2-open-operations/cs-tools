@@ -36,7 +36,8 @@ import { Link as RouterLink, useLocation, useSearchParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { useGetCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
-import { usePatchCloudRequest } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
+import { useCloudDecisionPending } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
+import ApproveRequestDialog from "@features/csm-wso2-cloud/components/ApproveRequestDialog";
 import CancelRequestDialog from "@features/csm-wso2-cloud/components/CancelRequestDialog";
 import RejectRequestDialog from "@features/csm-wso2-cloud/components/RejectRequestDialog";
 import {
@@ -78,9 +79,10 @@ export default function CloudRequestsPage(): JSX.Element {
   const tab: RequestsTab = isRequestsTab(rawTab) ? rawTab : "pending";
   const me = useIdTokenClaims()?.email ?? "you";
   const { data, isLoading, isError, error } = useGetCloudRequests();
-  const resolve = usePatchCloudRequest();
+  const deciding = useCloudDecisionPending();
   const [cancelling, setCancelling] = useState<CloudRequest | null>(null);
   const [rejecting, setRejecting] = useState<CloudRequest | null>(null);
+  const [approving, setApproving] = useState<CloudRequest | null>(null);
 
   const all = data?.requests ?? [];
   // Emails are compared as the backend compares owners: trimmed, any letter
@@ -143,12 +145,6 @@ export default function CloudRequestsPage(): JSX.Element {
         </Alert>
       )}
 
-      {resolve.isError && (
-        <Alert severity="error" onClose={() => resolve.reset()}>
-          {resolve.error.message}
-        </Alert>
-      )}
-
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
         <TableContainer>
           <Table size="small" sx={{ "& .MuiTableCell-root": { borderColor: "divider" } }}>
@@ -190,8 +186,8 @@ export default function CloudRequestsPage(): JSX.Element {
                     key={r.id}
                     request={r}
                     tab={tab}
-                    busy={resolve.isPending}
-                    onApprove={() => resolve.mutate({ id: r.id, status: "approved" })}
+                    busy={deciding}
+                    onApprove={() => setApproving(r)}
                     onReject={() => setRejecting(r)}
                     onCancel={() => setCancelling(r)}
                   />
@@ -204,6 +200,7 @@ export default function CloudRequestsPage(): JSX.Element {
 
       <CancelRequestDialog request={cancelling} onClose={() => setCancelling(null)} />
       <RejectRequestDialog request={rejecting} onClose={() => setRejecting(null)} />
+      <ApproveRequestDialog request={approving} onClose={() => setApproving(null)} />
     </Box>
   );
 }
@@ -301,10 +298,10 @@ function RequestRow({
       )}
       {tab === "pending" && (
         <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-          <Button size="small" color="success" disabled={busy} onClick={onApprove}>
+          <Button size="small" color="success" disabled={busy} onClick={onApprove} aria-label={`Approve ${r.number}`}>
             Approve
           </Button>
-          <Button size="small" color="error" disabled={busy} onClick={onReject}>
+          <Button size="small" color="error" disabled={busy} onClick={onReject} aria-label={`Reject ${r.number}`}>
             Reject
           </Button>
         </TableCell>

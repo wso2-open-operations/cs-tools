@@ -32,6 +32,7 @@ import {
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { backTarget } from "@features/csm-wso2-cloud/utils/searchState";
 import {
   CLOUD_REQUEST_TYPE_LABELS,
   type CloudRequestType,
@@ -108,8 +109,7 @@ function UserDetail(): JSX.Element {
   const { userId } = useParams<{ userId: string }>();
   const navigate = useNavTransition();
   const location = useLocation();
-  const backPath =
-    (location.state as { from?: string } | undefined)?.from ?? `${WSO2_CLOUD_BASE}/users`;
+  const backTo = backTarget(location.state, `${WSO2_CLOUD_BASE}/users`);
   const here = `${location.pathname}${location.search}`;
 
   const { data: user, isLoading, isError, error } = useGetCloudUser(userId);
@@ -117,7 +117,7 @@ function UserDetail(): JSX.Element {
   const [action, setAction] = useState<PendingAction | null>(null);
   const [raised, setRaised] = useState(false);
 
-  const back = <BackButton onClick={() => navigate(backPath)} />;
+  const back = <BackButton onClick={() => navigate(backTo.path, { state: backTo.state })} />;
 
   if (isLoading) {
     return (

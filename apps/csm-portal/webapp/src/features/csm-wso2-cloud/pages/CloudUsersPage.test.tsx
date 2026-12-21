@@ -19,6 +19,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DIRECTORY_DOWN, fakeCloudBackend, ORGS, USERS } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
+import { searchFromState } from "@features/csm-wso2-cloud/utils/searchState";
 import CloudUsersPage from "./CloudUsersPage";
 
 // QueryErrorState reaches the real API config, which reads window.config at load.
@@ -34,11 +35,14 @@ function DetailProbe() {
     <div>
       <span>detail page</span>
       <span data-testid="from">{(location.state as { from?: string } | null)?.from}</span>
+      <span data-testid="from-search">{searchFromState((location.state as { fromState?: unknown } | null)?.fromState)}</span>
     </div>
   );
 }
 
-function renderPage(initialEntry = "/wso2-cloud/users") {
+/** Renders the page, with `search` in the history entry's state as a search page keeps it. */
+function renderPage(search?: string) {
+  const initialEntry = { pathname: "/wso2-cloud/users", state: search ? { search } : null };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -78,17 +82,18 @@ describe("CloudUsersPage", () => {
 
     fireEvent.click(link);
     expect(await screen.findByText("detail page")).toBeInTheDocument();
-    expect(screen.getByTestId("from")).toHaveTextContent(`/wso2-cloud/users?search=${USERS.jane.id.toUpperCase()}`);
+    expect(screen.getByTestId("from")).toHaveTextContent(/^\/wso2-cloud\/users$/);
+    expect(screen.getByTestId("from-search")).toHaveTextContent(USERS.jane.id.toUpperCase());
   });
 
   it("shows a user with no email on file", async () => {
-    renderPage(`/wso2-cloud/users?search=${USERS.noEmail.id}`);
+    renderPage(USERS.noEmail.id);
     expect(await screen.findByRole("link", { name: "No email on file" })).toBeInTheDocument();
   });
 
   it("says so when no user has the ID", async () => {
     const missing = "11111111-2222-4333-8444-555555555555";
-    renderPage(`/wso2-cloud/users?search=${missing}`);
+    renderPage(missing);
     expect(await screen.findByText(`No WSO2 Cloud user has the ID "${missing}".`)).toBeInTheDocument();
   });
 
@@ -103,7 +108,7 @@ describe("CloudUsersPage", () => {
 
   it("shows the backend's words when the directory is not connected, and looks the user up again on Try again", async () => {
     fakeCloudBackend.directoryDown = true;
-    renderPage(`/wso2-cloud/users?search=${USERS.jane.id}`);
+    renderPage(USERS.jane.id);
     expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
 
     fakeCloudBackend.directoryDown = false;
@@ -113,7 +118,7 @@ describe("CloudUsersPage", () => {
 
   it("looks a failed ID up again when the same ID is searched", async () => {
     fakeCloudBackend.directoryDown = true;
-    renderPage(`/wso2-cloud/users?search=${USERS.jane.id}`);
+    renderPage(USERS.jane.id);
     expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
 
     fakeCloudBackend.directoryDown = false;

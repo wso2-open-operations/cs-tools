@@ -1098,6 +1098,19 @@ What to do when something here goes wrong (each error, what it means, who to ask
   shows what the API gives (id, email, organisation, region); username, created, locked, disabled and sign-in details
   read "Not available from WSO2 Cloud yet". Because their status is not known, all five actions (lock, unlock,
   disable, enable, delete) are offered. The email is read live each time, never stored.
+- **A search stays out of the URL.** A handle is personal data, and a URL reaches the browser history and anything that
+  logs page URLs, so both search pages keep the query in the history entry's state (`utils/searchState.ts`), never
+  `?search=`. A page opened from a result carries `{ from, fromState }` and its Back button restores both
+  (`backTarget`); the org page passes its own state on to the upgrade page the same way. A found org opens from a
+  link on its handle (keyboard reachable), as a user opens from their email. Test fixtures use obviously fake ids
+  (`00000000-0000-4000-8000-…`), never ids read from a real environment.
+- **Nothing that changes WSO2 Cloud is one click.** Approve (list and request page) opens `ApproveRequestDialog`, which
+  restates the change; "Upgrade now" (a customer upgrade, applied with no approver) opens a dialog restating the
+  account, project, plan, region and contract end. Every approve and reject shares one in-flight state
+  (`useCloudDecisionPending`, a mutation key), so an approve and a reject cannot run at once from two places. The list's
+  row buttons carry `aria-label`s with the request number. The upgrade page lists an org's pending upgrade with a link
+  (one raised earlier, or a customer upgrade left pending when it could not be applied) and does not let another be
+  raised until it is decided.
 - **Monthly active users are real**, counted from Moesif once a day by csm-scheduled-tasks' `wso2_cloud_mau` and read
   through `GET /wso2-cloud/organizations/{id}/monthly-active-users` (`useGetCloudOrganizationMau`). The org page shows
   this month so far and last month in the Subscription card and the last 12 computed months in a table; a computed

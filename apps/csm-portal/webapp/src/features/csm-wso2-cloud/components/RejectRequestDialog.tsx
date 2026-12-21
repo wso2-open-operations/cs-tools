@@ -25,7 +25,7 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
-import { usePatchCloudRequest } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
+import { useCloudDecisionPending, usePatchCloudRequest } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
 import {
   CLOUD_REQUEST_TYPE_LABELS,
   type CloudRequest,
@@ -43,6 +43,7 @@ export default function RejectRequestDialog({
   onClose: () => void;
 }): JSX.Element {
   const resolve = usePatchCloudRequest();
+  const deciding = useCloudDecisionPending();
   const [remark, setRemark] = useState("");
 
   const handleClose = () => {
@@ -96,7 +97,7 @@ export default function RejectRequestDialog({
           variant="contained"
           color="error"
           onClick={handleConfirm}
-          disabled={resolve.isPending || !remark.trim()}
+          disabled={deciding || !remark.trim()}
         >
           Reject request
         </Button>

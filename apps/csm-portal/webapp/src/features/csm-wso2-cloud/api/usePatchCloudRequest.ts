@@ -14,11 +14,21 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
 import { resolveCloudRequest } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
 import type { CloudRequest } from "@features/csm-wso2-cloud/types/wso2Cloud";
+
+const DECIDE_KEY = [WSO2_CLOUD_QUERY_KEY, "decide"];
+
+/**
+ * Whether any approve or reject is in flight, from any page or dialog. Each one holds its own mutation, so its own
+ * `isPending` would let an approve and a reject run at once; the decide buttons are disabled on this instead.
+ */
+export function useCloudDecisionPending(): boolean {
+  return useIsMutating({ mutationKey: DECIDE_KEY }) > 0;
+}
 
 interface ResolveInput {
   id: string;
@@ -37,6 +47,7 @@ export function usePatchCloudRequest() {
   const api = useBackendApi();
   const queryClient = useQueryClient();
   return useMutation<CloudRequest, Error, ResolveInput>({
+    mutationKey: DECIDE_KEY,
     mutationFn: ({ id, status, remark }) => resolveCloudRequest(api, id, status, remark),
     onSettled: () => queryClient.invalidateQueries({ queryKey: [WSO2_CLOUD_QUERY_KEY] }),
   });

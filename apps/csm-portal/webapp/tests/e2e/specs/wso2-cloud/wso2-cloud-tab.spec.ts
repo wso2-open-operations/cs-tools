@@ -76,7 +76,8 @@ test.describe("WSO2 Cloud: find an organization (mocked backend)", () => {
     await searchBox(page).fill("acme");
     await page.getByRole("button", { name: "Search" }).click();
     await expect(page.getByText(/Try again in 12 seconds\./)).toBeVisible();
-    await expect(page).toHaveURL(/\/wso2-cloud\/organizations\?search=acme$/);
+    // The handle stays out of the URL (it is kept in the history entry's state).
+    await expect(page).toHaveURL(/\/wso2-cloud\/organizations$/);
   });
 });
 
@@ -118,6 +119,8 @@ test.describe("WSO2 Cloud: approving a request (mocked backend)", () => {
   test("someone else's pending upgrade can be approved", async ({ page }) => {
     await page.goto(`/wso2-cloud/requests/${FAKE_REQUESTS.pendingUpgrade}`);
     await page.getByRole("button", { name: "Approve" }).click();
+    // Approving applies the change at once, so a dialog restates it first.
+    await page.getByRole("dialog").getByRole("button", { name: "Approve request" }).click();
     await expect(page.getByText("Approved", { exact: true }).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
   });
@@ -127,6 +130,7 @@ test.describe("WSO2 Cloud: approving a request (mocked backend)", () => {
     fake.me = FAKE_REQUESTER;
     await page.goto(`/wso2-cloud/requests/${FAKE_REQUESTS.pendingUpgrade}`);
     await page.getByRole("button", { name: "Approve" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Approve request" }).click();
     await expect(page.getByText("You cannot approve a request you raised.")).toBeVisible();
     await expect(page.getByText("Pending", { exact: true }).first()).toBeVisible();
   });

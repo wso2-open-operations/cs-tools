@@ -16,6 +16,7 @@
 
 import {
   Box,
+  Link,
   Skeleton,
   Table,
   TableBody,
@@ -26,13 +27,14 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import { useEffect, useRef, useState, type JSX } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useSearchCloudOrganizations } from "@features/csm-wso2-cloud/api/useSearchCloudOrganizations";
 import CloudSearchBar from "@features/csm-wso2-cloud/components/CloudSearchBar";
-import { WSO2_CLOUD_BASE, WSO2_CLOUD_SEARCH_PARAM as SEARCH_PARAM } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import { ORG_SEARCH_HINT, parseOrgSearch } from "@features/csm-wso2-cloud/utils/orgSearch";
+import { searchFromState, searchState } from "@features/csm-wso2-cloud/utils/searchState";
 
 const COLUMNS = ["Handle", "Name", "Organization ID", "Region"];
 
@@ -40,14 +42,14 @@ const COLUMNS = ["Handle", "Name", "Organization ID", "Region"];
  * Find an organisation by its exact handle or its id, through WSO2 Cloud's Directory
  * API. That API has no partial, name or email search, so a search finds at most one
  * organisation; a submitted search that finds it opens it directly. The query lives in
- * `?search=` so Back from an organisation returns to the same result. (Not `?q=`: the
- * header's QuickNav opens on `?q=` and deletes it when closed.)
+ * the history entry's state, not the URL (a handle is personal data; see `searchState`),
+ * and an organisation opened from here carries it back, so Back returns to the same result.
  */
 export default function CloudOrganizationsPage(): JSX.Element {
   const navigate = useNavTransition();
+  const navigateNow = useNavigate();
   const location = useLocation();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const query = searchParams.get(SEARCH_PARAM) ?? "";
+  const query = searchFromState(location.state);
   const parsed = parseOrgSearch(query);
   const { data, isLoading, isFetching, isError, error, refetch } = useSearchCloudOrganizations(query);
   const organizations = data ?? [];
@@ -64,19 +66,18 @@ export default function CloudOrganizationsPage(): JSX.Element {
   // Counts every submission and is never reset, so an empty search in
   // between cannot make a later submission reuse a number already handled.
   const submissions = useRef(0);
-  const listPath = `${location.pathname}${location.search}`;
-
-  const openOrganization = (id: string) =>
-    navigate(`${WSO2_CLOUD_BASE}/organizations/${id}`, { state: { from: listPath } });
+  const returnState = { from: location.pathname, fromState: searchState(query) };
 
   useEffect(() => {
     if (!exactFor || handled.current === exactFor.n || exactFor.query !== query || isFetching || !data) return;
     handled.current = exactFor.n;
     // Every match is exact (the API has no partial search), so a found organisation opens.
     if (data.length === 1) {
-      navigate(`${WSO2_CLOUD_BASE}/organizations/${data[0].id}`, { state: { from: listPath } });
+      navigate(`${WSO2_CLOUD_BASE}/organizations/${data[0].id}`, {
+        state: { from: location.pathname, fromState: searchState(query) },
+      });
     }
-  }, [exactFor, data, isFetching, query, navigate, listPath]);
+  }, [exactFor, data, isFetching, query, navigate, location.pathname]);
 
   const handleSearch = (q: string) => {
     submissions.current += 1;
@@ -84,7 +85,8 @@ export default function CloudOrganizationsPage(): JSX.Element {
     // The same query again leaves the URL and the query key as they are, so a failed
     // lookup would never run again: ask for it. A found one is not looked up again.
     if (q === query && isError) void refetch();
-    setSearchParams(q ? { [SEARCH_PARAM]: q } : {});
+    // A new history entry, so browser Back returns to the previous search.
+    navigateNow(location.pathname, { state: searchState(q) });
   };
 
   return (
@@ -159,13 +161,23 @@ export default function CloudOrganizationsPage(): JSX.Element {
                   <TableRow
                     key={o.id}
                     hover
-                    onClick={() => openOrganization(o.id)}
+                    onClick={() => navigate(`${WSO2_CLOUD_BASE}/organizations/${o.id}`, { state: returnState })}
                     sx={{ cursor: "pointer" }}
                   >
                     <TableCell sx={{ maxWidth: 240 }}>
-                      <Typography variant="body2" noWrap title={o.handle}>
+                      {/* A real link, so the organisation can also be opened from the keyboard. */}
+                      <Link
+                        component={RouterLink}
+                        to={`${WSO2_CLOUD_BASE}/organizations/${o.id}`}
+                        state={returnState}
+                        onClick={(e) => e.stopPropagation()}
+                        variant="body2"
+                        noWrap
+                        title={o.handle}
+                        sx={{ display: "block" }}
+                      >
                         {o.handle}
-                      </Typography>
+                      </Link>
                     </TableCell>
                     <TableCell sx={{ maxWidth: 280 }}>
                       <Typography variant="body2" noWrap title={o.name}>

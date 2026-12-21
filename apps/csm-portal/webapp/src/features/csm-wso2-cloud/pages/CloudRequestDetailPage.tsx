@@ -36,7 +36,8 @@ import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { useGetCloudRequest } from "@features/csm-wso2-cloud/api/useGetCloudRequest";
 import { useGetCloudTargetName } from "@features/csm-wso2-cloud/api/useGetCloudTargetName";
-import { usePatchCloudRequest } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
+import { useCloudDecisionPending } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
+import ApproveRequestDialog from "@features/csm-wso2-cloud/components/ApproveRequestDialog";
 import { useLinkCloudRequestSalesforce } from "@features/csm-wso2-cloud/api/useLinkCloudRequestSalesforce";
 import CancelRequestDialog from "@features/csm-wso2-cloud/components/CancelRequestDialog";
 import RejectRequestDialog from "@features/csm-wso2-cloud/components/RejectRequestDialog";
@@ -85,8 +86,9 @@ export default function CloudRequestDetailPage(): JSX.Element {
   const { isAdmin } = usePortalAccess();
 
   const { data: request, isLoading, isError, error, refetch } = useGetCloudRequest(requestId);
-  const resolve = usePatchCloudRequest();
+  const deciding = useCloudDecisionPending();
   const [rejecting, setRejecting] = useState<CloudRequest | null>(null);
+  const [approving, setApproving] = useState<CloudRequest | null>(null);
   const [cancelling, setCancelling] = useState<CloudRequest | null>(null);
   // The org's handle or the user's email is not stored with the request: read it live.
   const targetName = useGetCloudTargetName(
@@ -173,7 +175,7 @@ export default function CloudRequestDetailPage(): JSX.Element {
             <Button
               variant="outlined"
               color="error"
-              disabled={resolve.isPending}
+              disabled={deciding}
               onClick={() => setRejecting(request)}
             >
               Reject
@@ -181,20 +183,14 @@ export default function CloudRequestDetailPage(): JSX.Element {
             <Button
               variant="contained"
               color="success"
-              disabled={resolve.isPending}
-              onClick={() => resolve.mutate({ id: request.id, status: "approved" })}
+              disabled={deciding}
+              onClick={() => setApproving(request)}
             >
               Approve
             </Button>
           </Box>
         )}
       </Box>
-
-      {resolve.isError && (
-        <Alert severity="error" onClose={() => resolve.reset()}>
-          {resolve.error.message}
-        </Alert>
-      )}
 
       <SectionCard title="Request">
         <MetaGrid>
@@ -276,6 +272,7 @@ export default function CloudRequestDetailPage(): JSX.Element {
       {request.upgrade?.kind === "customer" && <SalesforceLinkCard request={request} />}
 
       <RejectRequestDialog request={rejecting} onClose={() => setRejecting(null)} />
+      <ApproveRequestDialog request={approving} onClose={() => setApproving(null)} />
       <CancelRequestDialog
         request={cancelling}
         onClose={() => setCancelling(null)}

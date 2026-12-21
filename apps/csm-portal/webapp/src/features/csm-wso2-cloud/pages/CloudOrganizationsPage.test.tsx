@@ -20,6 +20,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DIRECTORY_DOWN, fakeCloudBackend, ORGS } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
+import { searchFromState } from "@features/csm-wso2-cloud/utils/searchState";
 import CloudOrganizationsPage from "./CloudOrganizationsPage";
 
 // QueryErrorState reaches the real API config, which reads window.config at load.
@@ -35,11 +36,14 @@ function DetailProbe() {
     <div>
       <span>detail page</span>
       <span data-testid="from">{(location.state as { from?: string } | null)?.from}</span>
+      <span data-testid="from-search">{searchFromState((location.state as { fromState?: unknown } | null)?.fromState)}</span>
     </div>
   );
 }
 
-function renderPage(initialEntry = "/wso2-cloud/organizations") {
+/** Renders the page, with `search` in the history entry's state as a search page keeps it. */
+function renderPage(search?: string) {
+  const initialEntry = { pathname: "/wso2-cloud/organizations", state: search ? { search } : null };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -72,7 +76,8 @@ describe("CloudOrganizationsPage", () => {
     search("GLOBEX");
 
     expect(await screen.findByText("detail page")).toBeInTheDocument();
-    expect(screen.getByTestId("from")).toHaveTextContent("/wso2-cloud/organizations?search=GLOBEX");
+    expect(screen.getByTestId("from")).toHaveTextContent(/^\/wso2-cloud\/organizations$/);
+    expect(screen.getByTestId("from-search")).toHaveTextContent("GLOBEX");
     expect(fakeCloudBackend.handleLookups).toEqual(["globex"]);
   });
 
@@ -110,8 +115,8 @@ describe("CloudOrganizationsPage", () => {
     expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
   });
 
-  it("lists the match instead of reopening it when reached with the query already in the URL", async () => {
-    renderPage("/wso2-cloud/organizations?search=globex");
+  it("lists the match instead of reopening it when reached with the query already in its state", async () => {
+    renderPage("globex");
 
     expect(await screen.findByText("Globex Corporation")).toBeInTheDocument();
     expect(screen.getByText(ORGS.globex.id)).toBeInTheDocument();
@@ -130,7 +135,7 @@ describe("CloudOrganizationsPage", () => {
   });
 
   it("opens the match when the same query is submitted again", async () => {
-    renderPage("/wso2-cloud/organizations?search=globex");
+    renderPage("globex");
     expect(await screen.findByText("Globex Corporation")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
@@ -140,7 +145,7 @@ describe("CloudOrganizationsPage", () => {
 
   it("looks a failed search up again, from Try again or by searching the same handle", async () => {
     fakeCloudBackend.directoryDown = true;
-    renderPage("/wso2-cloud/organizations?search=globex");
+    renderPage("globex");
     expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -151,9 +156,19 @@ describe("CloudOrganizationsPage", () => {
     expect(await screen.findByText("detail page")).toBeInTheDocument();
   });
 
-  it("keeps its query out of ?q=, which the header's QuickNav takes for itself", async () => {
+  it("keeps the handle out of the URL: it goes back to the list in the history state", async () => {
     renderPage();
     search("acme");
-    expect(await screen.findByTestId("from")).toHaveTextContent("/wso2-cloud/organizations?search=acme");
+    expect(await screen.findByTestId("from")).toHaveTextContent(/^\/wso2-cloud\/organizations$/);
+    expect(screen.getByTestId("from-search")).toHaveTextContent("acme");
+  });
+
+  it("opens a found organisation from the keyboard through a link on its handle", async () => {
+    renderPage("globex");
+    const link = await screen.findByRole("link", { name: ORGS.globex.handle });
+    expect(link).toHaveAttribute("href", `/wso2-cloud/organizations/${ORGS.globex.id}`);
+    fireEvent.click(link);
+    expect(await screen.findByText("detail page")).toBeInTheDocument();
+    expect(screen.getByTestId("from-search")).toHaveTextContent("globex");
   });
 });

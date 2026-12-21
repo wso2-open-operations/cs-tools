@@ -37,5 +37,5 @@ export function parseUserSearch(raw: string): UserSearchQuery {
   if (q.includes("@")) {
     return { kind: "invalid", reason: "WSO2 Cloud cannot find a user by email. Enter their user ID." };
   }
-  return { kind: "invalid", reason: "That is not a user ID: a user ID looks like 01a2759a-6da6-79ad-b77d-516b1595320f." };
+  return { kind: "invalid", reason: "That is not a user ID: a user ID has 36 characters, like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx." };
 }

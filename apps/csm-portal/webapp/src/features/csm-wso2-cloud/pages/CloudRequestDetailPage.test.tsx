@@ -79,6 +79,12 @@ function rowFor(label: string): HTMLElement {
   return row;
 }
 
+/** Approves from the page: the Approve button opens a dialog that restates the change, and its button confirms. */
+async function approve() {
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Approve request" }));
+}
+
 describe("CloudRequestDetailPage", () => {
   beforeEach(() => {
     fakeCloudBackend.reset();
@@ -162,7 +168,7 @@ describe("CloudRequestDetailPage", () => {
     const unlock = fakeCloudBackend.raise({ type: "unlock_user", targetId: "u-1002" }, "sam.taylor@example.com");
     renderPage(unlock.id);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText(NOT_AVAILABLE)).toBeInTheDocument();
     expect(fakeCloudBackend.requests.find((r) => r.id === unlock.id)?.status).toBe("pending");
   });
@@ -225,7 +231,7 @@ describe("CloudRequestDetailPage", () => {
     const own = fakeCloudBackend.raise({ type: "enable_user", targetId: "u-1001"});
     renderPage(own.id);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText("You cannot approve a request you raised.")).toBeInTheDocument();
     expect(fakeCloudBackend.requests.find((r) => r.id === own.id)?.status).toBe("pending");
   });
@@ -297,17 +303,18 @@ describe("CloudRequestDetailPage: Salesforce", () => {
 
   it("links the organisation once the upgrade is approved", async () => {
     renderPage(raiseCustomerUpgrade());
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText(/Linked in Salesforce to account 001000000000001AAA/)).toBeInTheDocument();
   });
 
   it("shows a failed link with its reason, and retries it", async () => {
     fakeCloudBackend.linkError = "Salesforce could not be reached. Retry later.";
     renderPage(raiseCustomerUpgrade());
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText(/linking the organization in Salesforce failed. Salesforce could not be reached/)).toBeInTheDocument();
     fakeCloudBackend.linkError = null;
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    // The approve dialog has closed by now; wait for the page behind it to be reachable again.
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/Linked in Salesforce to account/)).toBeInTheDocument();
   });
 
@@ -316,7 +323,7 @@ describe("CloudRequestDetailPage: Salesforce", () => {
     // Another organisation was linked to the project after this request was raised.
     fakeCloudBackend.salesforceOrgs["org-other"] = { accountId: SF_ACTIVE.id, region: "eu", projectId: SF_PROJECT.id };
     renderPage(id);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(
       await screen.findByText(/linking the organization in Salesforce failed. The chosen Salesforce project is already linked to another organization/),
     ).toBeInTheDocument();
@@ -327,7 +334,7 @@ describe("CloudRequestDetailPage: Salesforce", () => {
     const id = raiseCustomerUpgrade();
     fakeCloudBackend.salesforceAccounts[SF_ACTIVE.id] = { ...SF_ACTIVE, hasActiveSubscription: false, activeOpportunities: [] };
     renderPage(id);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText(/no longer has an active subscription/)).toBeInTheDocument();
     expect(fakeCloudBackend.requests.find((r) => r.id === id)?.status).toBe("pending");
   });
@@ -397,7 +404,7 @@ describe("CloudRequestDetailPage: raising an AI credit allowance", () => {
     const request = raiseNorthwind();
     renderPage(request.id);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText("Approved by")).toBeInTheDocument();
     expect(fakeCloudBackend.aiCreditOverrides["org-northwind"]?.[0]).toMatchObject({
       operation: "replace", limit: 60000, expiresAt: "2026-12-31T23:59:59Z", active: true,

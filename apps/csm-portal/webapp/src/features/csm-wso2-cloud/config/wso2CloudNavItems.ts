@@ -31,12 +31,6 @@ import type { CsmNavSection } from "@config/csmNavItems";
 
 export const WSO2_CLOUD_BASE = "/wso2-cloud";
 
-/**
- * The URL parameter the Organizations and Users searches keep their query in. Not `q`:
- * the header's QuickNav treats `?q=` as its own deep link, opens on it and deletes it.
- */
-export const WSO2_CLOUD_SEARCH_PARAM = "search";
-
 export const WSO2_CLOUD_NAV_SECTION: CsmNavSection = {
   id: "wso2-cloud",
   label: "WSO2 Cloud",

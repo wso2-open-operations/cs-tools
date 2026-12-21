@@ -47,6 +47,7 @@ import {
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { backTarget } from "@features/csm-wso2-cloud/utils/searchState";
 import {
   CLOUD_REGIONS,
   CLOUD_REQUEST_TYPE_LABELS,
@@ -238,8 +239,7 @@ function OrganizationDetail(): JSX.Element {
   const { organizationId } = useParams<{ organizationId: string }>();
   const navigate = useNavTransition();
   const location = useLocation();
-  const backPath =
-    (location.state as { from?: string } | undefined)?.from ?? `${WSO2_CLOUD_BASE}/organizations`;
+  const backTo = backTarget(location.state, `${WSO2_CLOUD_BASE}/organizations`);
   const here = `${location.pathname}${location.search}`;
 
   const { data: org, isLoading, isError, error } = useGetCloudOrganization(organizationId);
@@ -260,7 +260,7 @@ function OrganizationDetail(): JSX.Element {
     [organizationId],
   );
 
-  const back = <BackButton onClick={() => navigate(backPath)} />;
+  const back = <BackButton onClick={() => navigate(backTo.path, { state: backTo.state })} />;
 
   if (isLoading) {
     return (
@@ -362,7 +362,8 @@ function OrganizationDetail(): JSX.Element {
               const upgradeKind = await checkUpgradeKind(org.id);
               if (check !== upgradeCheck.current) return;
               navigate(`${WSO2_CLOUD_BASE}/organizations/${org.id}/upgrade`, {
-                state: { from: here, upgradeKind },
+                // fromState: Back from the upgrade form returns here with this page's own way back.
+                state: { from: here, fromState: location.state, upgradeKind },
               });
             }}
           >

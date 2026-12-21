@@ -28,12 +28,13 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
-import { Link as RouterLink, useLocation, useSearchParams } from "react-router";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useSearchCloudUsers } from "@features/csm-wso2-cloud/api/useSearchCloudUsers";
 import CloudSearchBar from "@features/csm-wso2-cloud/components/CloudSearchBar";
-import { WSO2_CLOUD_BASE, WSO2_CLOUD_SEARCH_PARAM as SEARCH_PARAM } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { searchFromState, searchState } from "@features/csm-wso2-cloud/utils/searchState";
 import { USER_SEARCH_HINT, parseUserSearch } from "@features/csm-wso2-cloud/utils/userSearch";
 
 const COLUMNS = ["Email", "Organization ID", "Region", "User ID"];
@@ -41,18 +42,18 @@ const COLUMNS = ["Email", "Organization ID", "Region", "User ID"];
 /**
  * Find a WSO2 Cloud user by their id, through WSO2 Cloud's Directory API, to lock,
  * disable or delete them. That API has no email, name or partial search, so a search
- * finds at most one user. The query lives in `?search=` (QuickNav owns `?q=`) so Back from a user returns to the
- * same result.
+ * finds at most one user. The query lives in the history entry's state, not the URL (see `searchState`), and a
+ * user opened from here carries it back, so Back returns to the same result.
  */
 export default function CloudUsersPage(): JSX.Element {
   const navigate = useNavTransition();
+  const navigateNow = useNavigate();
   const location = useLocation();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const query = searchParams.get(SEARCH_PARAM) ?? "";
+  const query = searchFromState(location.state);
   const parsed = parseUserSearch(query);
   const { data, isLoading, isError, error, refetch } = useSearchCloudUsers(query);
   const users = data ?? [];
-  const listPath = `${location.pathname}${location.search}`;
+  const returnState = { from: location.pathname, fromState: searchState(query) };
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
@@ -72,7 +73,7 @@ export default function CloudUsersPage(): JSX.Element {
           onSearch={(q) => {
             // The same ID again would not look it up again after a failure; ask for it.
             if (q === query && isError) void refetch();
-            setSearchParams(q ? { [SEARCH_PARAM]: q } : {});
+            navigateNow(location.pathname, { state: searchState(q) });
           }}
         />
         <Typography variant="caption" color="text.secondary">
@@ -131,7 +132,7 @@ export default function CloudUsersPage(): JSX.Element {
                     key={u.id}
                     hover
                     onClick={() =>
-                      navigate(`${WSO2_CLOUD_BASE}/users/${u.id}`, { state: { from: listPath } })
+                      navigate(`${WSO2_CLOUD_BASE}/users/${u.id}`, { state: returnState })
                     }
                     sx={{ cursor: "pointer" }}
                   >
@@ -140,7 +141,7 @@ export default function CloudUsersPage(): JSX.Element {
                       <Link
                         component={RouterLink}
                         to={`${WSO2_CLOUD_BASE}/users/${u.id}`}
-                        state={{ from: listPath }}
+                        state={returnState}
                         onClick={(e) => e.stopPropagation()}
                         variant="body2"
                         noWrap

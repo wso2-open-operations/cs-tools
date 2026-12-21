@@ -190,7 +190,7 @@ export const ORGS = {
 
 /** WSO2 Cloud users, as its Directory API describes them: an email and the organisation they belong to. */
 export const USERS = {
-  jane: { id: "01a1bf07-0eb2-77c0-8627-298f7c22967c", email: "jane.doe@acme.example", organizationId: ORGS.acme.id, region: "us" },
+  jane: { id: "00000000-0000-4000-8000-0000000000a1", email: "jane.doe@acme.example", organizationId: ORGS.acme.id, region: "us" },
   noEmail: { id: "5c3e8f21-7a9b-4d60-b1e2-0f4a6c8d9e11", email: "", organizationId: ORGS.globex.id, region: "eu" },
 };
 

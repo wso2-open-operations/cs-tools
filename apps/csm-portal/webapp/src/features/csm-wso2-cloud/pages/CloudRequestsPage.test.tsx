@@ -125,7 +125,7 @@ describe("CloudRequestsPage", () => {
 
     const row = (await screen.findByText(request.number)).closest("tr");
     if (!row) throw new Error("request row not rendered");
-    fireEvent.click(within(row).getByRole("button", { name: "Reject" }));
+    fireEvent.click(within(row).getByRole("button", { name: `Reject ${request.number}` }));
 
     const dialog = await screen.findByRole("dialog");
     const confirm = within(dialog).getByRole("button", { name: "Reject request" });
@@ -156,9 +156,31 @@ describe("CloudRequestsPage", () => {
 
     const row = (await screen.findByText(lock.number)).closest("tr");
     if (!row) throw new Error("request row not rendered");
-    fireEvent.click(within(row).getByRole("button", { name: "Approve" }));
+    fireEvent.click(within(row).getByRole("button", { name: `Approve ${lock.number}` }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve request" }));
 
-    expect(await screen.findByText(/WSO2 Cloud is not connected yet/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/WSO2 Cloud is not connected yet/)).toBeInTheDocument();
     expect(within(row).getByText("Pending")).toBeInTheDocument();
+  });
+
+  it("asks before approving, restating the change, and approves nothing on Go back", async () => {
+    const lock = fakeCloudBackend.raise(
+      { type: "lock_user", targetId: "u-1003", reason: "Suspicious sign-ins." },
+      "someone@example.com",
+    );
+    renderPage("pending");
+
+    const row = (await screen.findByText(lock.number)).closest("tr");
+    if (!row) throw new Error("request row not rendered");
+    fireEvent.click(within(row).getByRole("button", { name: `Approve ${lock.number}` }));
+
+    const dialog = await screen.findByRole("dialog", { name: `Approve ${lock.number}?` });
+    expect(within(dialog).getByText(/raised by someone@example.com/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Reason: Suspicious sign-ins.")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Go back" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(fakeCloudBackend.requests.find((r) => r.id === lock.id)?.status).toBe("pending");
   });
 });

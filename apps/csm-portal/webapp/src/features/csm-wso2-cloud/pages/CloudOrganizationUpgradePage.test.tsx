@@ -82,6 +82,16 @@ async function chooseKind(kind: "Customer" | "Internal") {
   fireEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${kind} upgrade`) }));
 }
 
+/**
+ * Upgrades from the form: a customer upgrade is applied at once with no approver, so "Upgrade now" opens a dialog
+ * that restates the change, and its own "Upgrade now" confirms.
+ */
+async function upgradeNow() {
+  fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Upgrade now" }));
+}
+
 describe("CloudOrganizationUpgradePage", () => {
   beforeEach(() => {
     fakeCloudBackend.reset();
@@ -107,7 +117,7 @@ describe("CloudOrganizationUpgradePage", () => {
     expect(screen.getByText(/Acme support 2027, ends 2027-06-30/)).toBeInTheDocument();
 
     // A customer upgrade needs no approval: it is applied at once and the page opens it.
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await upgradeNow();
 
     const raised = await waitFor(() => {
       const r = fakeCloudBackend.requests.find((x) => x.targetId === ORG_ID);
@@ -246,7 +256,7 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     expect(screen.getByRole("combobox", { name: "Region" })).toHaveTextContent("Europe (eu)");
     expect(screen.getByText(/From the organization's Salesforce record/)).toBeInTheDocument();
     await choosePlan();
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await upgradeNow();
     expect(await screen.findByText(/^at \/wso2-cloud\/requests\/[0-9a-f-]+$/)).toBeInTheDocument();
     expect(fakeCloudBackend.requests[0]).toMatchObject({
       upgradeKind: "customer",
@@ -303,7 +313,7 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     expect(await screen.findByText("Acme Corp (001000000000001AAA) has an active subscription.")).toBeInTheDocument();
     expect(screen.getByText(/Acme support 2027, ends 2027-06-30/)).toBeInTheDocument();
     await choosePlan();
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await upgradeNow();
     expect(await screen.findByText(/^at \/wso2-cloud\/requests\/[0-9a-f-]+$/)).toBeInTheDocument();
     expect(fakeCloudBackend.requests[0]).toMatchObject({
       upgradeKind: "customer",
@@ -406,9 +416,32 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     renderPage({ upgradeKind: "customer" });
     await screen.findByText(/In Salesforce under Acme Corp/);
     await choosePlan();
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await upgradeNow();
     expect(await screen.findByText(/The request stays pending/)).toBeInTheDocument();
     expect(fakeCloudBackend.requests[0]).toMatchObject({ targetId: ORG_ID, status: "pending" });
+    // The form points to the request now pending, and does not let the same upgrade be raised again.
+    const pending = fakeCloudBackend.requests[0];
+    expect(await screen.findByRole("link", { name: pending.number })).toHaveAttribute("href", `/wso2-cloud/requests/${pending.id}`);
+    expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
+  });
+
+  it("restates the customer upgrade before applying it, and applies nothing on Go back", async () => {
+    fakeCloudBackend.regions = ["us", "eu"];
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "eu" };
+    renderPage({ upgradeKind: "customer" });
+    await screen.findByText(/In Salesforce under Acme Corp/);
+    await choosePlan();
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(new RegExp(SF_ACTIVE.id))).toBeInTheDocument();
+    expect(within(dialog).getByText(new RegExp(SF_PROJECT.id))).toBeInTheDocument();
+    expect(within(dialog).getByText("Europe (eu)")).toBeInTheDocument();
+    expect(within(dialog).getByText(/no approver/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Go back" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(fakeCloudBackend.requests.some((r) => r.targetId === ORG_ID)).toBe(false);
   });
 
   it("preselects the only region this environment has", async () => {
@@ -492,7 +525,7 @@ describe("CloudOrganizationUpgradePage: the Salesforce project", () => {
   it("preselects the account's only project and sends it", async () => {
     await customerWithAccount();
     expect(screen.getByRole("combobox", { name: "Salesforce project" })).toHaveTextContent("Acme Cloud Support (ACMECLOUD)");
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await upgradeNow();
     await screen.findByText(/^at \/wso2-cloud\/requests\//);
     expect(fakeCloudBackend.requests[0]).toMatchObject({ salesforceProjectId: SF_PROJECT.id, status: "approved" });
   });
@@ -502,7 +535,7 @@ describe("CloudOrganizationUpgradePage: the Salesforce project", () => {
     await customerWithAccount();
     expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
     await choose("Salesforce project", "Acme Platform (ACMEPLAT)");
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await upgradeNow();
     await screen.findByText(/^at \/wso2-cloud\/requests\//);
     expect(fakeCloudBackend.requests[0]).toMatchObject({ salesforceProjectId: SECOND.id });
   });
@@ -584,7 +617,7 @@ describe("CloudOrganizationUpgradePage: contract end", () => {
     expect(contractEndInput().value).toBe("2027-06-30");
     expect(screen.getByText(/From the customer's active Salesforce opportunity/)).toBeInTheDocument();
     await choosePlan();
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+    await upgradeNow();
     expect(await screen.findByText(/^at \/wso2-cloud\/requests\/[0-9a-f-]+$/)).toBeInTheDocument();
     expect(fakeCloudBackend.requests[0]).toMatchObject({ contractEnd: "2027-06-30" });
   });

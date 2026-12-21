@@ -18,9 +18,9 @@ import { parseUserSearch } from "@features/csm-wso2-cloud/utils/userSearch";
 
 describe("parseUserSearch", () => {
   it("reads a user id, trimmed and lower-cased", () => {
-    expect(parseUserSearch(" 01A1BF07-0EB2-77C0-8627-298F7C22967C ")).toEqual({
+    expect(parseUserSearch(" 00000000-0000-4000-8000-0000000000A1 ")).toEqual({
       kind: "id",
-      id: "01a1bf07-0eb2-77c0-8627-298f7c22967c",
+      id: "00000000-0000-4000-8000-0000000000a1",
     });
   });
 
@@ -33,7 +33,7 @@ describe("parseUserSearch", () => {
   });
 
   it("refuses names and partial ids, before any call", () => {
-    for (const q of ["jane", "01a1bf07", "01a1bf07-0eb2-77c0-8627-298f7c22967", "not-a-uuid-at-all-0000-000000000000"]) {
+    for (const q of ["jane", "00000000", "00000000-0000-4000-8000-0000000000a", "not-a-uuid-at-all-0000-000000000000"]) {
       expect(parseUserSearch(q)).toMatchObject({ kind: "invalid", reason: expect.stringMatching(/not a user ID/) });
     }
   });
