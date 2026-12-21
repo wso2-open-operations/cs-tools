@@ -18,12 +18,14 @@ import apiClient from "@src/services/apiClient";
 import { infiniteQueryOptions, mutationOptions, queryOptions } from "@tanstack/react-query";
 import type {
   ChatDto,
+  ChatMessageDto,
+  ChatMessagesDto,
   ChatsDto,
   GetChatsRequestDto,
   MessageDispatchDto,
   MessageResponseDto,
 } from "@src/types/chat.dto";
-import type { Chat, Message } from "@src/types/chat.model";
+import type { Chat, ChatComment, Message } from "@src/types/chat.model";
 
 import {
   CHAT_ADD_MESSAGE_ENDPOINT,
@@ -32,9 +34,9 @@ import {
   CHAT_INITIATE_ENDPOINT,
   PROJECT_CHATS_ENDPOINT,
 } from "@config/endpoints";
-import type { Comment, CommentsDto, PaginatedArray } from "../types";
-import { toComment } from "./cases";
+import type { PaginatedArray } from "../types";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
+import { isConversationBot } from "@utils/conversations";
 
 const initiate = async (id: string, data: Omit<MessageDispatchDto, "region" | "tier">): Promise<Message> => {
   const response = (
@@ -81,9 +83,16 @@ const getAllChats = async (id: string, body: GetChatsRequestDto = {}): Promise<P
   return result;
 };
 
-const getComments = async (id: string): Promise<Comment[]> => {
-  const response = (await apiClient.get<CommentsDto>(CHAT_COMMENTS_ENDPOINT(id))).data;
-  return response.comments.map(toComment);
+/**
+ * A conversation's messages, oldest first, as the webapp's ConversationDetailsPage
+ * reads them. A chat message is not a case comment (it has no inline attachments),
+ * so it has its own mapper.
+ */
+const getComments = async (id: string): Promise<ChatComment[]> => {
+  const response = (await apiClient.get<ChatMessagesDto>(CHAT_COMMENTS_ENDPOINT(id))).data;
+  return (response.comments ?? [])
+    .map(toChatComment)
+    .sort((a, b) => a.createdOn.getTime() - b.createdOn.getTime() || (a.isBot === b.isBot ? 0 : a.isBot ? 1 : -1));
 };
 
 /* Mappers */
@@ -105,6 +114,22 @@ function toChat(dto: ChatDto): Chat {
     createdOn: new Date(dto.createdOn.replace(" ", "T")),
     createdBy: stripStaffNameMarker(dto.createdBy),
     statusId: dto.state?.id,
+    statusLabel: dto.state?.label,
+  };
+}
+
+function toChatComment(dto: ChatMessageDto): ChatComment {
+  const isBot = isConversationBot(dto);
+  const name = [dto.createdByFirstName, dto.createdByLastName]
+    .filter((part) => Boolean(part?.trim()))
+    .join(" ")
+    .trim();
+  return {
+    id: dto.id,
+    content: dto.content ?? "",
+    createdOn: new Date((dto.createdOn ?? "").replace(" ", "T")),
+    createdBy: isBot ? "Novera" : stripStaffNameMarker(name || dto.createdBy || "Unknown"),
+    isBot,
   };
 }
 

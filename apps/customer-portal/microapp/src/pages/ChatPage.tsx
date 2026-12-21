@@ -30,6 +30,7 @@ import type { FinalNoveraResponse, NoveraResponse } from "../types/novera.dto";
 import { getAccessToken, getIdToken } from "../services/auth";
 import type { Product } from "../types";
 import { useDateTime } from "../utils/useDateTime";
+import { chatHistoryText } from "@utils/chatHistory";
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -238,7 +239,7 @@ export default function ChatPage() {
     if (isAwaitingCreateCase) {
       mutation.mutate({
         projectTypeId,
-        chatHistory: toString(messages),
+        chatHistory: chatHistoryText(messages),
         envProducts: deployments.reduce((acc, deployment, index) => {
           const products = productQueries[index]?.data ?? [];
           const productNames = products.map((p) => p.name);
@@ -314,17 +315,3 @@ export default function ChatPage() {
     </>
   );
 }
-
-const toString = (messages: ChatMessage[]): string => {
-  return messages
-    .map((msg) => {
-      const role = msg.author === "you" ? "User" : "Assistant";
-      const textContent = msg.blocks
-        .filter((block) => block.type === "text")
-        .map((block) => block.value)
-        .join(" ");
-
-      return `${role}: ${textContent}`;
-    })
-    .join("\n");
-};

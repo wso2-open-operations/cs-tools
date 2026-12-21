@@ -15,7 +15,19 @@
 // under the License.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Grid, Skeleton, Stack, Typography } from "@wso2/oxygen-ui";
+import {
+  alpha,
+  Backdrop,
+  Box,
+  Button,
+  CircularProgress,
+  colors,
+  Grid,
+  Skeleton,
+  Stack,
+  Typography,
+} from "@wso2/oxygen-ui";
+import { FileText } from "@wso2/oxygen-ui-icons-react";
 import { StatusChip } from "@components/features/support";
 import { InfoField, OverlineSlot, StickyCommentBar } from "@components/features/detail";
 import {
@@ -28,17 +40,21 @@ import { useLayout } from "@context/layout";
 import { useProject } from "@context/project";
 import { useNotify } from "@context/snackbar";
 import { SectionCard } from "@components/shared";
-import { useParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { chats } from "@src/services/chats";
-import { READ_ONLY_CONVERSATION_STATUS_IDS } from "@src/config/constants";
+import { cases } from "@src/services/cases";
+import { projects } from "@src/services/projects";
 import { useDateTime } from "../utils/useDateTime";
+import { isConversationResumable } from "@utils/conversations";
+import { chatHistoryText } from "@utils/chatHistory";
 
 export default function ChatDetailPage() {
   const layout = useLayout();
   const notify = useNotify();
   const queryClient = useQueryClient();
-  const { projectId } = useProject();
+  const navigate = useNavigate();
+  const { projectId, projectTypeId } = useProject();
   const [messages, setMessages] = useState<(ChatMessage & { id: string })[]>([]);
   const [comment, setComment] = useState("");
 
@@ -47,7 +63,9 @@ export default function ChatDetailPage() {
   const { data } = useQuery(chats.get(id!));
   const { data: comments, isLoading: isCommentsLoading } = useQuery(chats.comments(id!));
 
-  const isReadOnly = data?.statusId !== undefined && READ_ONLY_CONVERSATION_STATUS_IDS.includes(Number(data.statusId));
+  // As the webapp: only an open or active chat is resumed (messages and Create Case);
+  // any other state, and a chat still loading, is view-only.
+  const isReadOnly = !isConversationResumable(data?.statusLabel);
 
   const mutation = useMutation({
     mutationFn: (body: { message: string; envProducts: Record<string, string[]> }) => {
@@ -78,14 +96,54 @@ export default function ChatDetailPage() {
     setMessages(
       comments?.map((comment) => ({
         id: comment.id,
-        author: comment.createdBy === "Novera" ? "assistant" : "you",
-        blocks: [{ type: "text", value: comment.content || "" }],
+        author: comment.isBot ? "assistant" : "you",
+        blocks: [{ type: "text", value: comment.content }],
         timestamp: format(comment.createdOn),
       })) || [],
     );
 
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [comments, format]);
+
+  // Create Case, as on the webapp's resumed chat: the conversation so far is
+  // classified, then the create form opens with it (the microapp's new chat does the same).
+  const [isAwaitingCreateCase, setIsAwaitingCreateCase] = useState(false);
+  const { data: deployments = [], isLoading: deploymentsLoading } = useQuery({
+    ...projects.deployments(projectId!),
+    enabled: !!projectId && !isReadOnly,
+  });
+  const productQueries = useQueries({
+    queries: deployments.map((deployment) => ({
+      ...projects.products(deployment.id),
+      enabled: !!deployment.id && !isReadOnly,
+    })),
+  });
+  const productsLoading = productQueries.some((query) => query.isLoading);
+
+  const classify = useMutation({
+    ...cases.classify,
+    onSuccess: (response) => navigate("/create", { state: { messages, classifications: response } }),
+    onError: () => notify.error("Failed to prepare the case. Please try again."),
+    onSettled: () => setIsAwaitingCreateCase(false),
+  });
+
+  useEffect(() => {
+    if (!isAwaitingCreateCase || deploymentsLoading || productsLoading || classify.isPending) return;
+    classify.mutate({
+      projectTypeId,
+      chatHistory: chatHistoryText(messages),
+      envProducts: deployments.reduce(
+        (acc, deployment, index) => ({
+          ...acc,
+          [deployment.name]: (productQueries[index]?.data ?? []).map((product) => product.name),
+        }),
+        {},
+      ),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAwaitingCreateCase, deploymentsLoading, productsLoading]);
+
+  const isCreateCaseLoading = isAwaitingCreateCase || classify.isPending;
 
   const ref = useRef<HTMLSpanElement>(null);
   const [overlineSlotVariant, setOverlineSlotVariant] = useState<"normal" | "shrunk">("normal");
@@ -160,12 +218,9 @@ export default function ChatDetailPage() {
             <MessagesListContentSkeleton />
           ) : (
             <Stack gap={2} mt={1}>
-              {messages
-                .slice()
-                .reverse()
-                .map(({ id, ...message }) => (
-                  <MessageBubble key={id} {...message} thinking={false} animated={false} />
-                ))}
+              {messages.map(({ id, ...message }) => (
+                <MessageBubble key={id} {...message} thinking={false} animated={false} />
+              ))}
             </Stack>
           )}
         </SectionCard>
@@ -183,8 +238,42 @@ export default function ChatDetailPage() {
           disabled={!projectId}
           onChange={setComment}
           onSend={handleSend}
+          topSlot={
+            // The webapp's Create Case banner above the chat input.
+            <Box
+              sx={{
+                px: 2,
+                py: 1.5,
+                bgcolor: alpha(colors.yellow[800], 0.05),
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "flex-end",
+              }}
+            >
+              <Button
+                onClick={() => setIsAwaitingCreateCase(true)}
+                disabled={isCreateCaseLoading}
+                variant="outlined"
+                size="small"
+                color="warning"
+                startIcon={
+                  isCreateCaseLoading ? <CircularProgress size={14} color="inherit" /> : <FileText size={14} />
+                }
+                sx={{ textTransform: "none", fontWeight: 500, backgroundColor: "background.paper" }}
+              >
+                {isCreateCaseLoading ? "Loading..." : "Create Case"}
+              </Button>
+            </Box>
+          }
         />
       )}
+
+      <Backdrop
+        sx={{ color: "primary.contrastText", zIndex: (theme) => theme.zIndex.drawer + 1 }}
+        open={isCreateCaseLoading}
+      >
+        <CircularProgress color="inherit" />
+      </Backdrop>
     </>
   );
 }
