@@ -140,13 +140,12 @@ export default function ChatDetailPage() {
 
   // The history is taken once, when classification starts, and the same snapshot
   // goes to the form, so a message arriving meanwhile cannot make them differ.
-  // The result is handled by the callbacks given to mutate(): they belong to this
-  // page, so a result arriving after the page is left, or after the preparation is
-  // stopped (reset), opens nothing.
+  // The result, and the end of the wait, are handled by the callbacks given to
+  // mutate(): they belong to this run, so a run that the page left or stopped (reset)
+  // neither opens the form nor ends a newer preparation's wait.
   const classify = useMutation({
     mutationFn: (body: Omit<CaseClassificationRequestDto, "region" | "tier">) =>
       cases.classify.mutationFn!(body, { client: queryClient, meta: undefined }),
-    onSettled: () => setIsAwaitingCreateCase(false),
   });
 
   // Stops a Create Case preparation: the wait ends and a classification in flight is discarded.
@@ -203,6 +202,7 @@ export default function ChatDetailPage() {
         onSuccess: (response) =>
           navigate("/create", { state: { messages: history, classifications: response, conversationId: id } }),
         onError: () => notify.error("Failed to prepare the case. Please try again."),
+        onSettled: () => setIsAwaitingCreateCase(false),
       },
     );
     // Runs when one of the readiness values changes; classify.isPending guards a second start.

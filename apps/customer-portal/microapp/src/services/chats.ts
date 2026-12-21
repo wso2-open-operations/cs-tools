@@ -97,6 +97,7 @@ const CHAT_MESSAGES_MAX_PAGES = 50;
  */
 const getComments = async (id: string): Promise<ChatComment[]> => {
   const all: ChatMessageDto[] = [];
+  let complete = false;
   for (let page = 0, offset = 0; page < CHAT_MESSAGES_MAX_PAGES; page++) {
     const response = (
       await apiClient.get<ChatMessagesDto>(CHAT_COMMENTS_ENDPOINT(id), {
@@ -107,8 +108,14 @@ const getComments = async (id: string): Promise<ChatComment[]> => {
     all.push(...comments);
     // As the webapp's getNextPageParam: the end is reached once offset + limit covers totalRecords.
     offset = response.offset + response.limit;
-    if (comments.length === 0 || offset >= response.totalRecords) break;
+    if (comments.length === 0 || offset >= response.totalRecords) {
+      complete = true;
+      break;
+    }
   }
+  // Stopped by the page cap with messages left: a partial history is an error, not a
+  // success, so neither the page nor Create Case uses it as the whole conversation.
+  if (!complete) throw new Error("The conversation has more messages than can be loaded.");
   // Pages are newest first, so a message added while they are read shifts the next
   // page and repeats one already read: each message is kept once.
   const unique = [...new Map(all.map((comment) => [comment.id, comment])).values()];
