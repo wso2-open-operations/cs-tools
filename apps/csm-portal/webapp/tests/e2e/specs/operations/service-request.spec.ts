@@ -278,8 +278,7 @@ test.describe("service request creation — happy path", () => {
 
     await sr.createButton().click();
 
-    // Service requests are cases under the hood, so a successful submit lands
-    // on `/cases/:id`, not `/operations/service-requests/:id` (see
+    // A successful submit lands on `/operations/service-requests/:id` (see
     // `CreateServiceRequestPage.tsx`'s `navigate` call). But a real backend
     // rejection is also possible here and isn't something this FE-only suite
     // can drive around: confirmed live (with "General Requests" →
@@ -300,7 +299,7 @@ test.describe("service request creation — happy path", () => {
     let bannerText: string | null = null;
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
-      if (/\/cases\/[^/]+$/.test(page.url())) {
+      if (/\/operations\/service-requests\/[^/]+$/.test(page.url())) {
         navigated = true;
         break;
       }
@@ -325,7 +324,7 @@ test.describe("service request creation — happy path", () => {
       return;
     }
 
-    const match = page.url().match(/\/cases\/([^/]+)$/);
+    const match = page.url().match(/\/operations\/service-requests\/([^/]+)$/);
     const caseId = match?.[1];
     expect(caseId).toBeTruthy();
 
