@@ -17,11 +17,12 @@
 import { Alert, Box, Chip, Link, Skeleton, Typography } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
+import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useGetCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
+import { useGetCloudTargetName } from "@features/csm-wso2-cloud/api/useGetCloudTargetName";
 import { useGetCloudUser } from "@features/csm-wso2-cloud/api/useGetCloudUser";
 import ConfirmRequestDialog from "@features/csm-wso2-cloud/components/ConfirmRequestDialog";
-import UserStatusChip from "@features/csm-wso2-cloud/components/UserStatusChip";
 import {
   BackButton,
   DangerZone,
@@ -30,7 +31,6 @@ import {
   NOT_CARRIED_OUT_PENDING,
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
-import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import {
   CLOUD_REQUEST_TYPE_LABELS,
@@ -38,6 +38,11 @@ import {
   type CloudUser,
   type NewCloudRequest,
 } from "@features/csm-wso2-cloud/types/wso2Cloud";
+
+const NOT_AVAILABLE_YET = "Not available from WSO2 Cloud yet";
+
+/** What the Ops portal showed per user; WSO2 Cloud's Directory API gives none of it. */
+const UNAVAILABLE_LABELS = ["Username", "Created", "Locked", "Disabled", "Last sign-in", "Failed sign-in attempts"];
 
 interface PendingAction {
   request: NewCloudRequest;
@@ -57,10 +62,11 @@ function userAction(
   body: string,
   confirmLabel: string,
 ): PendingAction {
+  const name = user.email || user.id;
   return {
     request: {
       type,
-      target: { kind: "user", id: user.id, label: user.email },
+      target: { kind: "user", id: user.id, label: name },
     },
     title,
     body,
@@ -69,10 +75,27 @@ function userAction(
   };
 }
 
+/** The user's organisation, by its handle when the Directory API gives it, else its id. */
+function OrganizationChip({ id, region, from }: { id: string; region?: string; from: string }): JSX.Element {
+  const { data: handle } = useGetCloudTargetName({ kind: "organization", id }, region);
+  return (
+    <Chip
+      size="small"
+      variant="outlined"
+      label={handle || id}
+      clickable
+      component={RouterLink}
+      to={`${WSO2_CLOUD_BASE}/organizations/${id}`}
+      state={{ from }}
+    />
+  );
+}
+
 /**
- * One user: their account details, sign-in status and organisations, and the
- * lock / disable / delete actions. Lock and disable toggle: on a locked user
- * the action offered is Unlock, on a disabled one Enable.
+ * One user, as WSO2 Cloud's Directory API describes them: their email and organisation.
+ * Their account status is not in that API, so it reads "Not available" and every action
+ * (lock, unlock, disable, enable, delete) is offered: each only saves a request, and no
+ * WSO2 Cloud API carries one out yet.
  */
 export default function CloudUserDetailPage(): JSX.Element {
   const { userId } = useParams<{ userId: string }>();
@@ -82,7 +105,7 @@ export default function CloudUserDetailPage(): JSX.Element {
     (location.state as { from?: string } | undefined)?.from ?? `${WSO2_CLOUD_BASE}/users`;
   const here = `${location.pathname}${location.search}`;
 
-  const { data: user, isLoading, isError } = useGetCloudUser(userId);
+  const { data: user, isLoading, isError, error } = useGetCloudUser(userId);
   const { data: requests } = useGetCloudRequests();
   const [action, setAction] = useState<PendingAction | null>(null);
   const [raised, setRaised] = useState(false);
@@ -99,31 +122,40 @@ export default function CloudUserDetailPage(): JSX.Element {
     );
   }
 
-  if (isError || !user) {
+  if (isError) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        {back}
+        <QueryErrorState message={error?.message || "Failed to load the user."} error={error} />
+      </Box>
+    );
+  }
+
+  if (!user) {
     return (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {back}
         <Typography variant="h5">User not found</Typography>
         <Typography variant="body2" color="text.secondary">
-          No user with id <code>{userId}</code>.
+          No WSO2 Cloud user has the ID <code>{userId}</code>.
         </Typography>
       </Box>
     );
   }
 
+  const name = user.email || user.id;
   const pending = (requests?.requests ?? []).filter(
     (r) => r.status === "pending" && r.target.kind === "user" && r.target.id === user.id,
   );
+  const ask = (type: CloudRequestType, title: string, body: string, confirmLabel: string) =>
+    setAction(userAction(user, type, title, `${body} ${NOT_CARRIED_OUT_PENDING}`, confirmLabel));
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       {back}
 
       <Box>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-          <Typography variant="h5">{user.email}</Typography>
-          <UserStatusChip user={user} />
-        </Box>
+        <Typography variant="h5">{name}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ fontFamily: "monospace" }}>
           {user.id}
         </Typography>
@@ -146,97 +178,60 @@ export default function CloudUserDetailPage(): JSX.Element {
 
       <SectionCard title="User details">
         <MetaGrid>
-          <MetaCell label="User ID (SCIM)" mono>
+          <MetaCell label="User ID" mono>
             {user.id}
           </MetaCell>
-          <MetaCell label="Username">{user.username}</MetaCell>
-          <MetaCell label="Email">{user.email}</MetaCell>
-          <MetaCell label="Created">{formatDateTime(user.createdOn)}</MetaCell>
-          <MetaCell label="Last modified">{formatDateTime(user.lastModifiedOn)}</MetaCell>
+          <MetaCell label="Email">{user.email || "—"}</MetaCell>
+          <MetaCell label="Organization">
+            {user.organizationId ? (
+              <OrganizationChip id={user.organizationId} region={user.region} from={here} />
+            ) : (
+              "—"
+            )}
+          </MetaCell>
+          <MetaCell label="Region">{user.region ? user.region.toUpperCase() : "—"}</MetaCell>
+          {UNAVAILABLE_LABELS.map((label) => (
+            <MetaCell key={label} label={label}>
+              <Typography component="span" variant="body2" color="text.secondary">
+                {NOT_AVAILABLE_YET}
+              </Typography>
+            </MetaCell>
+          ))}
         </MetaGrid>
-      </SectionCard>
-
-      <SectionCard title="Account status">
-        <MetaGrid>
-          <MetaCell label="Locked">{user.locked ? "Yes" : "No"}</MetaCell>
-          <MetaCell label="Locked reason">{user.lockedReason ?? "—"}</MetaCell>
-          <MetaCell label="Disabled">{user.disabled ? "Yes" : "No"}</MetaCell>
-          <MetaCell label="Last sign-in">{formatDateTime(user.lastLoginOn)}</MetaCell>
-          <MetaCell label="Failed sign-in attempts">{user.failedLoginAttempts}</MetaCell>
-        </MetaGrid>
-      </SectionCard>
-
-      <SectionCard title="Organizations">
-        {user.organizations.length === 0 ? (
-          <Typography variant="body2" color="text.secondary">
-            Not a member of any organization.
-          </Typography>
-        ) : (
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-            {user.organizations.map((o) => (
-              <Chip
-                key={o.id}
-                size="small"
-                variant="outlined"
-                label={o.handle}
-                clickable
-                component={RouterLink}
-                to={`${WSO2_CLOUD_BASE}/organizations/${o.id}`}
-                state={{ from: here }}
-              />
-            ))}
-          </Box>
-        )}
       </SectionCard>
 
       <DangerZone
         actions={[
-          user.locked
-            ? {
-                title: "Unlock user",
-                description: "Lets the user sign in again.",
-                buttonLabel: "Unlock",
-                onClick: () =>
-                  setAction(
-                    userAction(user, "unlock_user", `Unlock ${user.email}?`, `This saves a request to let the user sign in again. ${NOT_CARRIED_OUT_PENDING}`, "Request unlock"),
-                  ),
-              }
-            : {
-                title: "Lock user",
-                description: "Once locked, the user can no longer sign in.",
-                buttonLabel: "Lock",
-                onClick: () =>
-                  setAction(
-                    userAction(user, "lock_user", `Lock ${user.email}?`, `This saves a request to stop the user signing in. ${NOT_CARRIED_OUT_PENDING}`, "Request lock"),
-                  ),
-              },
-          user.disabled
-            ? {
-                title: "Enable user",
-                description: "Gives the user access to the system again.",
-                buttonLabel: "Enable",
-                onClick: () =>
-                  setAction(
-                    userAction(user, "enable_user", `Enable ${user.email}?`, `This saves a request to give the user access again. ${NOT_CARRIED_OUT_PENDING}`, "Request enable"),
-                  ),
-              }
-            : {
-                title: "Disable user",
-                description: "Once disabled, the user cannot access the system.",
-                buttonLabel: "Disable",
-                onClick: () =>
-                  setAction(
-                    userAction(user, "disable_user", `Disable ${user.email}?`, `This saves a request to take the user's access away. ${NOT_CARRIED_OUT_PENDING}`, "Request disable"),
-                  ),
-              },
+          {
+            title: "Lock user",
+            description: "Once locked, the user can no longer sign in.",
+            buttonLabel: "Lock",
+            onClick: () => ask("lock_user", `Lock ${name}?`, "This saves a request to stop the user signing in.", "Request lock"),
+          },
+          {
+            title: "Unlock user",
+            description: "Lets a locked user sign in again.",
+            buttonLabel: "Unlock",
+            onClick: () => ask("unlock_user", `Unlock ${name}?`, "This saves a request to let the user sign in again.", "Request unlock"),
+          },
+          {
+            title: "Disable user",
+            description: "Once disabled, the user cannot access the system.",
+            buttonLabel: "Disable",
+            onClick: () => ask("disable_user", `Disable ${name}?`, "This saves a request to take the user's access away.", "Request disable"),
+          },
+          {
+            title: "Enable user",
+            description: "Gives a disabled user access to the system again.",
+            buttonLabel: "Enable",
+            onClick: () => ask("enable_user", `Enable ${name}?`, "This saves a request to give the user access again.", "Request enable"),
+          },
           {
             title: "Delete user",
             description: "Removes the user and their membership of every organization.",
             buttonLabel: "Delete",
             onClick: () =>
-              setAction(
-                userAction(user, "delete_user", `Delete ${user.email}?`, `This saves a request to remove the user from every organization they belong to. ${NOT_CARRIED_OUT_PENDING}`, "Request deletion"),
-              ),
+              ask("delete_user", `Delete ${name}?`, "This saves a request to remove the user from every organization they belong to.", "Request deletion"),
           },
         ]}
       />

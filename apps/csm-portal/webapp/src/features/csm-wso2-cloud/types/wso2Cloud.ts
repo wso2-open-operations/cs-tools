@@ -18,10 +18,8 @@
  * Shapes for the WSO2 Cloud section: the organisation and user management that
  * used to live in the separate Ops portal.
  *
- * These are the frontend's own types. Requests and organisations come from the
- * portal backend (`../api/cloudRequestsApi.ts` maps them onto these types).
- * Users have no backend yet (WSO2 Cloud's user API is still to come), so their
- * hooks serve sample data in this shape.
+ * These are the frontend's own types. Requests, organisations and users come from
+ * the portal backend (`../api/cloudRequestsApi.ts` maps them onto these types).
  */
 
 /**
@@ -50,24 +48,18 @@ export interface CloudOrganizationMauMonth {
   computedAt: string;
 }
 
-export interface CloudOrganizationRef {
-  id: string;
-  handle: string;
-}
-
+/**
+ * A WSO2 Cloud user as its Directory API describes them: only their email and the
+ * organisation they belong to. Account status, sign-ins and other details are not in
+ * that API, and the email is read each time, never stored.
+ */
 export interface CloudUser {
-  /** The user's SCIM id. */
   id: string;
-  username: string;
   email: string;
-  createdOn: string;
-  lastModifiedOn: string;
-  lastLoginOn?: string;
-  locked: boolean;
-  lockedReason?: string;
-  disabled: boolean;
-  failedLoginAttempts: number;
-  organizations: CloudOrganizationRef[];
+  /** The organisation the user belongs to, when the Directory API names one. */
+  organizationId?: string;
+  /** The region whose Directory API knew the user. */
+  region?: string;
 }
 
 /**

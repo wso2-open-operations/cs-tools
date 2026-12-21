@@ -40,7 +40,7 @@ vi.mock("@api/backend/client", async () => {
   return { useBackendApi: () => fakeCloudBackend.api };
 });
 
-/** A sample organisation (the organisation pages still read sample data). */
+/** The fake directory's Acme organisation. */
 const ORG_ID = "0f6c1a52-5b1e-4c39-9a51-2d7e1f3b8a01";
 
 function LocationProbe(): JSX.Element {

@@ -23,7 +23,7 @@
  * route-backed rather than a `?tab=` query.
  *
  * The ids are a public contract (`CSM_PORTAL_FEATURE_OVERRIDES` keys off
- * them). While the pages serve sample data, a deployment should list
+ * them). A deployment that should not offer WSO2 Cloud yet lists
  * `wso2-cloud` there to hide or WIP-mark the whole section.
  */
 import { Building2, ClipboardList, Cloud, Sparkles, Users } from "@wso2/oxygen-ui-icons-react";

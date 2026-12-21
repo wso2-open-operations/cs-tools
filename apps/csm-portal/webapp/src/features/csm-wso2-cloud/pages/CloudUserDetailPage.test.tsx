@@ -13,22 +13,25 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeCloudBackend } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
+import { DIRECTORY_DOWN, fakeCloudBackend, ORGS, USERS } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import CloudUserDetailPage from "./CloudUserDetailPage";
 
-vi.mock("@api/backend/client", async () => {
+// QueryErrorState reaches the real API config, which reads window.config at load.
+vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
+vi.mock("@api/backend/client", async (importOriginal) => {
   const { fakeCloudBackend } = await import("@features/csm-wso2-cloud/test/fakeCloudRequestsBackend");
-  return { useBackendApi: () => fakeCloudBackend.api };
+  return { ...(await importOriginal<object>()), useBackendApi: () => fakeCloudBackend.api };
 });
 vi.mock("@hooks/useIdTokenClaims", () => ({
   useIdTokenClaims: () => ({ email: "engineer@example.com" }),
 }));
+
+const JANE = USERS.jane;
 
 function renderPage(userId: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -46,16 +49,28 @@ function renderPage(userId: string) {
 describe("CloudUserDetailPage", () => {
   beforeEach(() => fakeCloudBackend.reset());
 
-  it("offers Unlock, not Lock, for a locked user", async () => {
-    renderPage("u-1002");
+  it("shows the user's email, organisation and region, and what WSO2 Cloud does not give", async () => {
+    renderPage(JANE.id);
 
-    expect(await screen.findByRole("heading", { name: "john.smith@example.com" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Lock" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: JANE.email })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: ORGS.acme.handle })).toHaveAttribute(
+      "href",
+      `/wso2-cloud/organizations/${ORGS.acme.id}`,
+    );
+    expect(screen.getByText("US")).toBeInTheDocument();
+    expect(screen.getAllByText("Not available from WSO2 Cloud yet")).toHaveLength(6);
+  });
+
+  it("offers every action, because WSO2 Cloud does not say whether a user is locked or disabled", async () => {
+    renderPage(JANE.id);
+    await screen.findByRole("heading", { name: JANE.email });
+    for (const name of ["Lock", "Unlock", "Disable", "Enable", "Delete"]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
   });
 
   it("raises a request instead of changing the user, and says it is waiting", async () => {
-    renderPage("u-1001");
+    renderPage(JANE.id);
     fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
 
     const dialog = await screen.findByRole("dialog");
@@ -67,16 +82,12 @@ describe("CloudUserDetailPage", () => {
 
     expect(await screen.findByText(/Request raised/)).toBeInTheDocument();
     expect(await screen.findByText(/Waiting for approval: Disable user/)).toBeInTheDocument();
-    // Still active: approval is what disables the account.
-    expect(await screen.findByRole("button", { name: "Disable" })).toBeInTheDocument();
+    expect(fakeCloudBackend.requests[0]).toMatchObject({ type: "disable_user", targetId: JANE.id });
   });
 
   it("says why when the same request is already waiting", async () => {
-    fakeCloudBackend.raise(
-      { type: "lock_user", targetId: "u-1003", reason: "Suspicious sign-ins." },
-      "someone@example.com",
-    );
-    renderPage("u-1003");
+    fakeCloudBackend.raise({ type: "lock_user", targetId: JANE.id, reason: "Suspicious sign-ins." }, "someone@example.com");
+    renderPage(JANE.id);
     fireEvent.click(await screen.findByRole("button", { name: "Lock" }));
 
     const dialog = await screen.findByRole("dialog");
@@ -85,13 +96,11 @@ describe("CloudUserDetailPage", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Request lock" }));
 
-    expect(
-      await within(dialog).findByText(/lock user request for this target is already pending/),
-    ).toBeInTheDocument();
+    expect(await within(dialog).findByText(/lock user request for this target is already pending/)).toBeInTheDocument();
   });
 
   it("needs a reason before a lock or disable can be requested", async () => {
-    renderPage("u-1001");
+    renderPage(JANE.id);
     fireEvent.click(await screen.findByRole("button", { name: "Lock" }));
 
     const dialog = await screen.findByRole("dialog");
@@ -105,17 +114,35 @@ describe("CloudUserDetailPage", () => {
     expect(request).toBeEnabled();
   });
 
-  it("does not ask for a reason to delete", async () => {
-    renderPage("u-1001");
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  it("does not ask for a reason to unlock, enable or delete", async () => {
+    renderPage(JANE.id);
+    for (const [button, confirm] of [
+      ["Unlock", "Request unlock"],
+      ["Enable", "Request enable"],
+      ["Delete", "Request deletion"],
+    ]) {
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).queryByRole("textbox", { name: /Reason/ })).not.toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: confirm })).toBeEnabled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Go back" }));
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    }
+  });
 
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).queryByRole("textbox", { name: /Reason/ })).not.toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Request deletion" })).toBeEnabled();
+  it("titles a user with no email by their ID", async () => {
+    renderPage(USERS.noEmail.id);
+    expect(await screen.findByRole("heading", { name: USERS.noEmail.id })).toBeInTheDocument();
   });
 
   it("says so when there is no such user", async () => {
-    renderPage("u-missing");
+    renderPage("11111111-2222-4333-8444-555555555555");
     expect(await screen.findByText("User not found")).toBeInTheDocument();
+  });
+
+  it("shows the backend's words when the directory is not connected", async () => {
+    fakeCloudBackend.directoryDown = true;
+    renderPage(JANE.id);
+    expect(await screen.findByText(DIRECTORY_DOWN)).toBeInTheDocument();
   });
 });

@@ -1080,20 +1080,24 @@ sharing by link"); the webapp only shows them.
   <owner>" (`sharedViaLink`); a team share's wording wins when both are set. A dashboard whose owner was
   deleted names them "a former user"; it stays while somebody can still see it, its link included.
 
-## WSO2 Cloud tab: what is real and what is sample data
+## WSO2 Cloud tab: what is real and what is not
 
 What to do when something here goes wrong (each error, what it means, who to ask) is in
 `apps/csm-portal/docs/wso2-cloud-runbook.md`; add a row there when a new refusal or failure reaches the page.
 
 `features/csm-wso2-cloud`. The backend half is in `apps/csm-portal/backend/CLAUDE.md`, "WSO2 Cloud requests".
 
-- **Organizations are real, users are sample data.** The Organizations page finds one org by its exact handle
+- **Organizations and users are real.** The Organizations page finds one org by its exact handle
   (`POST /wso2-cloud/organizations/lookup`) or its id (`GET /wso2-cloud/organizations/{id}`), from WSO2 Cloud's
   Directory API: there is no partial, name or email search, so `utils/orgSearch.ts` refuses those before any call,
   and a submitted search that finds the org opens it. The org page shows what the API gives (id, handle, name,
   region) and the org's plans from its region's billing API; owner, created and the limits the Ops portal showed
-  read "Not available from WSO2 Cloud yet" (asked for on purpose, until an API gives them). Users stay sample data
-  (`api/sampleData.ts`): the Directory API only gives a user's email. The pages carry no notice saying so.
+  read "Not available from WSO2 Cloud yet" (asked for on purpose, until an API gives them). The Users page finds one
+  user by their id only (`GET /wso2-cloud/users/{id}`, `getCloudUser`): the Directory API has no email, name or partial
+  search, so `utils/userSearch.ts` refuses those before any call and nothing is listed before a search. The user page
+  shows what the API gives (id, email, organisation, region); username, created, locked, disabled and sign-in details
+  read "Not available from WSO2 Cloud yet". Because their status is not known, all five actions (lock, unlock,
+  disable, enable, delete) are offered. The email is read live each time, never stored.
 - **Monthly active users are real**, counted from Moesif once a day by csm-scheduled-tasks' `wso2_cloud_mau` and read
   through `GET /wso2-cloud/organizations/{id}/monthly-active-users` (`useGetCloudOrganizationMau`). The org page shows
   this month so far and last month in the Subscription card and the last 12 computed months in a table; a computed
@@ -1104,7 +1108,7 @@ What to do when something here goes wrong (each error, what it means, who to ask
 - **Requests are real** (`api/cloudRequestsApi.ts`, stored by entity-service), but only an Enterprise upgrade
   is carried out (through the billing API of the org's region). Lock, unlock, disable, enable and delete
   have nothing to carry them out yet: the backend refuses their approval (the request stays pending), and
-  in `dry_run` it records the approval and changes nothing, so a sample user stays as it was. The request
+  in `dry_run` it records the approval and changes nothing, so the user stays as they were. The request
   page says so (`NOT_CARRIED_OUT_PENDING` / `NOT_CARRIED_OUT_APPROVED`). Drop those lines once a type gets
   an API.
 - **Requests keep only the target's id.** WSO2 Cloud's Directory API terms say not to store names, handles or

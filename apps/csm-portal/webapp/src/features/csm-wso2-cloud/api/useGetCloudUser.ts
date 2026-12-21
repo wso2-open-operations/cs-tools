@@ -14,16 +14,27 @@
 // specific language governing permissions and limitations
 // under the License.
 
+
 import { useQuery } from "@tanstack/react-query";
-import { getUser } from "@features/csm-wso2-cloud/api/sampleData";
+import { useBackendApi } from "@api/backend/client";
+import { getCloudUser } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
 import type { CloudUser } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
-/** One user, or `null` when there is none with that id. Sample data for now. */
+/**
+ * One user, read from WSO2 Cloud's Directory API: `null` when no region knows the id.
+ * Not retried and not refetched on focus: every call is audited and counts toward the
+ * API's 600 calls a minute for all its callers together.
+ */
 export function useGetCloudUser(id: string | undefined) {
+  const api = useBackendApi();
+  const key = id?.trim().toLowerCase();
   return useQuery<CloudUser | null, Error>({
-    queryKey: [WSO2_CLOUD_QUERY_KEY, "user", id],
-    queryFn: () => getUser(id as string),
-    enabled: !!id,
+    queryKey: [WSO2_CLOUD_QUERY_KEY, "user", key],
+    queryFn: () => getCloudUser(api, key as string),
+    enabled: !!key,
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60 * 1000,
   });
 }

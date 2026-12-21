@@ -166,12 +166,22 @@ function defaultSubscriptions(): CloudSubscription[] {
   ];
 }
 
-/** WSO2 Cloud's organisations, as its Directory API describes them (the sample users' orgs). */
+/** WSO2 Cloud's organisations, as its Directory API describes them. */
 export const ORGS = {
   acme: { id: "0f6c1a52-5b1e-4c39-9a51-2d7e1f3b8a01", name: "Acme Corp", handle: "acme", region: "us" },
   acmeDev: { id: "4b2d9e7c-0a3f-4e11-8c6d-7f5a2b9c1e02", name: "Acme Corp (dev)", handle: "acme-dev", region: "us" },
   globex: { id: "9e8a7b6c-1d2e-4f30-a1b2-c3d4e5f60703", name: "Globex Corporation", handle: "Globex", region: "eu" },
 };
+
+/** WSO2 Cloud users, as its Directory API describes them: an email and the organisation they belong to. */
+export const USERS = {
+  jane: { id: "01a1bf07-0eb2-77c0-8627-298f7c22967c", email: "jane.doe@acme.example", organizationId: ORGS.acme.id, region: "us" },
+  noEmail: { id: "5c3e8f21-7a9b-4d60-b1e2-0f4a6c8d9e11", email: "", organizationId: ORGS.globex.id, region: "eu" },
+};
+
+function defaultUsers(): Record<string, { email: string; organizationId?: string; region: string }> {
+  return Object.fromEntries(Object.values(USERS).map(({ id, ...rest }) => [id, { ...rest }]));
+}
 
 function defaultOrganizations(): Record<string, { name: string; handle: string; region: string }> {
   return Object.fromEntries(Object.values(ORGS).map(({ id, ...rest }) => [id, { ...rest }]));
@@ -227,6 +237,10 @@ class FakeCloudBackend {
   };
   /** WSO2 Cloud's Directory API for organisations: id to name, handle and region. Other ids use `directory`. */
   organizations = defaultOrganizations();
+  /** WSO2 Cloud's Directory API for users: id to email, organisation and region. Other ids use `directory`. */
+  users = defaultUsers();
+  /** Every user id looked up, so a test can see what was (and was not) asked. */
+  userLookups: string[] = [];
   /** When true, the Directory API is not connected here (503). */
   directoryDown = false;
   /** Handles WSO2 Cloud finds more than one organisation for (409). */
@@ -262,6 +276,8 @@ class FakeCloudBackend {
     this.mau = {};
     this.mauFailure = null;
     this.organizations = defaultOrganizations();
+    this.users = defaultUsers();
+    this.userLookups = [];
     this.directoryDown = false;
     this.ambiguousHandles = [];
     this.handleLookups = [];
@@ -516,9 +532,12 @@ class FakeCloudBackend {
       const named = path.match(/^\/wso2-cloud\/(organizations|users)\/([^/?]+)(?:\?region=[a-z]+)?$/);
       if (named) {
         const id = decodeURIComponent(named[2]);
+        if (named[1] === "users") this.userLookups.push(id);
         if (this.directoryDown) throw new FakeBackendError(503, DIRECTORY_DOWN);
         const org = named[1] === "organizations" ? this.organizations[id] : undefined;
         if (org) return { id, ...org } as T;
+        const user = named[1] === "users" ? this.users[id] : undefined;
+        if (user) return { id, ...user } as T;
         const name = this.directory[id];
         if (!name) throw new FakeBackendError(404, "Not found in WSO2 Cloud.");
         return (named[1] === "organizations" ? { id, name, handle: name, region: "us" } : { id, email: name, region: "us" }) as T;

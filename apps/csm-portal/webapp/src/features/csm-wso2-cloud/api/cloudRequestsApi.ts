@@ -49,6 +49,7 @@ import {
   type CloudRequestList,
   type CloudRequestType,
   type CloudSubscription,
+  type CloudUser,
   type NewCloudRequest,
 } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
@@ -369,6 +370,34 @@ export async function getCloudOrganization(
   const query = region ? `?region=${encodeURIComponent(region)}` : "";
   const org = await api.get<BeCloudOrganization>(`/wso2-cloud/organizations/${encodeURIComponent(id)}${query}`);
   return mapCloudOrganization(org, id);
+}
+
+interface BeCloudUser {
+  id?: string;
+  email?: string;
+  organizationId?: string;
+  region?: string;
+}
+
+/**
+ * One user by their id, read from WSO2 Cloud's Directory API (every region is asked,
+ * US first, unless `region` names one): their email and organisation, nothing else.
+ * `null` when no region knows them.
+ */
+export async function getCloudUser(
+  api: BackendApi,
+  id: string,
+  region?: CloudRegion | string,
+): Promise<CloudUser | null> {
+  const query = region ? `?region=${encodeURIComponent(region)}` : "";
+  const user = await api.get<BeCloudUser>(`/wso2-cloud/users/${encodeURIComponent(id)}${query}`);
+  if (!user) return null;
+  return {
+    id: user.id || id,
+    email: user.email ?? "",
+    organizationId: user.organizationId || undefined,
+    region: user.region || undefined,
+  };
 }
 
 interface BeCloudOrganizationMau {

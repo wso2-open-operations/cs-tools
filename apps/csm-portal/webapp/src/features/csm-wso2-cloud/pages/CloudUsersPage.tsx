@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+
 import {
   Box,
   Link,
@@ -32,21 +33,23 @@ import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useSearchCloudUsers } from "@features/csm-wso2-cloud/api/useSearchCloudUsers";
 import CloudSearchBar from "@features/csm-wso2-cloud/components/CloudSearchBar";
-import UserStatusChip from "@features/csm-wso2-cloud/components/UserStatusChip";
-import {
-} from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
-import { formatDateTime } from "@features/csm-wso2-cloud/utils/format";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
+import { USER_SEARCH_HINT, parseUserSearch } from "@features/csm-wso2-cloud/utils/userSearch";
 
-const COLUMNS = ["Email", "Organizations", "Status", "Last sign-in"];
-const SKELETON_ROWS = 4;
+const COLUMNS = ["Email", "Organization ID", "Region", "User ID"];
 
-/** Find a WSO2 Cloud user by email, username or id, to lock, disable or delete them. */
+/**
+ * Find a WSO2 Cloud user by their id, through WSO2 Cloud's Directory API, to lock,
+ * disable or delete them. That API has no email, name or partial search, so a search
+ * finds at most one user. The query lives in `?q=` so Back from a user returns to the
+ * same result.
+ */
 export default function CloudUsersPage(): JSX.Element {
   const navigate = useNavTransition();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q") ?? "";
+  const parsed = parseUserSearch(query);
   const { data, isLoading, isError, error } = useSearchCloudUsers(query);
   const users = data ?? [];
   const listPath = `${location.pathname}${location.search}`;
@@ -60,13 +63,18 @@ export default function CloudUsersPage(): JSX.Element {
         </Typography>
       </Box>
 
-      <CloudSearchBar
-        key={query}
-        initialValue={query}
-        label="Search users"
-        placeholder="Email, username or user ID"
-        onSearch={(q) => setSearchParams(q ? { q } : {})}
-      />
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
+        <CloudSearchBar
+          key={query}
+          initialValue={query}
+          label="Find a user"
+          placeholder="User ID"
+          onSearch={(q) => setSearchParams(q ? { q } : {})}
+        />
+        <Typography variant="caption" color="text.secondary">
+          {USER_SEARCH_HINT}
+        </Typography>
+      </Box>
 
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
         <TableContainer>
@@ -79,27 +87,33 @@ export default function CloudUsersPage(): JSX.Element {
               </TableRow>
             </TableHead>
             <TableBody>
-              {isLoading ? (
-                Array.from({ length: SKELETON_ROWS }).map((_, i) => (
-                  <TableRow key={i}>
-                    {COLUMNS.map((c) => (
-                      <TableCell key={c}>
-                        <Skeleton variant="rounded" width="70%" height={18} />
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))
+              {parsed.kind === "empty" || parsed.kind === "invalid" ? (
+                <TableRow>
+                  <TableCell colSpan={COLUMNS.length} align="center" sx={{ py: 4 }}>
+                    <Typography variant="body2" color="text.secondary">
+                      {parsed.kind === "invalid" ? parsed.reason : "Enter a user's ID to find them."}
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ) : isLoading ? (
+                <TableRow>
+                  {COLUMNS.map((c) => (
+                    <TableCell key={c}>
+                      <Skeleton variant="rounded" width="70%" height={18} />
+                    </TableCell>
+                  ))}
+                </TableRow>
               ) : isError ? (
                 <TableRow>
                   <TableCell colSpan={COLUMNS.length} align="center">
-                    <QueryErrorState message="Failed to load users." error={error} />
+                    <QueryErrorState message={error?.message || "Failed to find the user."} error={error} />
                   </TableCell>
                 </TableRow>
               ) : users.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={COLUMNS.length} align="center" sx={{ py: 4 }}>
                     <Typography variant="body2" color="text.secondary">
-                      No users match "{query}".
+                      No WSO2 Cloud user has the ID "{query.trim()}".
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -125,22 +139,20 @@ export default function CloudUsersPage(): JSX.Element {
                         title={u.email}
                         sx={{ display: "block" }}
                       >
-                        {u.email}
+                        {u.email || "No email on file"}
                       </Link>
                     </TableCell>
-                    <TableCell sx={{ maxWidth: 280 }}>
-                      <Typography
-                        variant="body2"
-                        noWrap
-                        title={u.organizations.map((o) => o.handle).join(", ")}
-                      >
-                        {u.organizations.map((o) => o.handle).join(", ") || "—"}
+                    <TableCell sx={{ maxWidth: 320 }}>
+                      <Typography variant="body2" noWrap title={u.organizationId} sx={{ fontFamily: "monospace" }}>
+                        {u.organizationId ?? "—"}
                       </Typography>
                     </TableCell>
-                    <TableCell>
-                      <UserStatusChip user={u} />
+                    <TableCell>{u.region ? u.region.toUpperCase() : "—"}</TableCell>
+                    <TableCell sx={{ maxWidth: 320 }}>
+                      <Typography variant="body2" noWrap title={u.id} sx={{ fontFamily: "monospace" }}>
+                        {u.id}
+                      </Typography>
                     </TableCell>
-                    <TableCell>{formatDateTime(u.lastLoginOn)}</TableCell>
                   </TableRow>
                 ))
               )}
