@@ -592,6 +592,8 @@ export interface BeServiceRequestCreatePayload {
    * closed case within a reopen window.
    */
   relatedCaseId?: string;
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**
@@ -610,6 +612,8 @@ export interface BeSecurityReportCreatePayload {
   description: string;
   /** Files already uploaded as drafts of `projectId`; at least one is required. */
   attachmentIds: string[];
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**
@@ -625,6 +629,8 @@ export interface BeEngagementCreatePayload {
   description: string;
   engagementType: BeEngagementType;
   engagementPaymentType: BeEngagementPaymentType;
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**

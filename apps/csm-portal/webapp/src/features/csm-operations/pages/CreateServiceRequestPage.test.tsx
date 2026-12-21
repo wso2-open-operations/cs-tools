@@ -125,6 +125,22 @@ vi.mock("@features/csm-cases/components/ProjectSelectionField", () => ({
 // module, which reads window.config at module load and throws outside a
 // configured runtime. Mock it with a real class (so `instanceof` still
 // works), mirroring CreateSecurityReportPage.test.tsx.
+// Project contacts the watch list pre-fills from; set per test.
+let projectContacts: Array<Record<string, unknown>> = [];
+vi.mock("@features/csm-projects/api/useSearchProjectContacts", () => ({
+  useSearchProjectContacts: (projectId: string | undefined) => ({
+    data: projectId ? projectContacts : undefined,
+    isLoading: false,
+    isSuccess: !!projectId,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@api/useSearchUsersByName", () => ({
+  useSearchInternalUsersByName: () => ({ data: [], isFetching: false, isError: false }),
+}));
+
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class BackendApiError extends Error {
     status: number;

@@ -410,8 +410,8 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only a support case carries a watch list on create; the entity service
-	// decides who may be added. Other create types are forwarded untouched.
+	// A create may carry a watch list (every type but an announcement, which
+	// goes by contact role); the entity service decides who may be added.
 	body, err = normalizeCaseCreateWatchList(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)

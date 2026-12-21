@@ -24482,7 +24482,7 @@ components:
             type: string
           maxItems: 500
           description: |
-            Optional, `case` type only. People to add as watchers when the case is created.
+            Optional; not used for `announcement`. People to add as watchers when the case is created.
             Every entry must be an email address, or every entry a user ID (UUID); mixing the
             two is rejected. Registered contacts of the case's project are always eligible; a
             caller who is an internal user may also add internal users. Any ineligible entry

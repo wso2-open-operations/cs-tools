@@ -77,6 +77,8 @@ export interface CaseWatchListSectionProps {
   /** True once the contacts loaded and none of them is an eligible watcher. */
   noEligibleContacts: boolean;
   disabled?: boolean;
+  /** What is being created, for the helper text ("case", "service request", …). */
+  noun?: string;
 }
 
 /**
@@ -92,6 +94,7 @@ export default function CaseWatchListSection({
   contacts,
   noEligibleContacts,
   disabled,
+  noun = "case",
 }: CaseWatchListSectionProps): JSX.Element {
   const excludeIds = useMemo(() => watchers.map(getCandidateId), [watchers]);
 
@@ -131,7 +134,7 @@ export default function CaseWatchListSection({
       >
         Watch list{" "}
         <Typography component="span" variant="caption" color="text.secondary">
-          (people notified about this case)
+          (people notified about this {noun})
         </Typography>
       </Typography>
 
@@ -141,7 +144,7 @@ export default function CaseWatchListSection({
         <Typography variant="body2" color="text.secondary">
           {noEligibleContacts
             ? "This project has no registered contacts to pre-fill. Add watchers below, or leave the list empty."
-            : "No watchers. The case will be created without a watch list."}
+            : `No watchers. The ${noun} will be created without a watch list.`}
         </Typography>
       )}
 

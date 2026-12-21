@@ -39,6 +39,8 @@ import type { BeProject } from "@api/backend/types";
 import AttachmentsField from "@components/attachments/AttachmentsField";
 import type { PendingAttachment } from "@components/attachments/pendingAttachment";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
+import CaseWatchListSection from "@features/csm-cases/components/CaseWatchListSection";
+import { useCreateWatchList } from "@features/csm-cases/hooks/useCreateWatchList";
 import ProjectSelectionField from "@features/csm-cases/components/ProjectSelectionField";
 import { useSearchDeployments } from "@features/csm-cases/api/useSearchDeployments";
 import { useGetProject } from "@features/csm-projects/api/useGetProject";
@@ -128,6 +130,7 @@ export default function CreateServiceRequestPage(): JSX.Element {
   const relatedCaseNumber = relatedCaseState?.relatedCaseNumber;
 
   const [projectId, setProjectId] = useState(lockedProjectId);
+  const watchList = useCreateWatchList({ projectId });
   const [deploymentId, setDeploymentId] = useState(relatedCaseState?.deploymentId ?? "");
   // Raw selection (possibly prefilled from the related case). The effective
   // `deployedProductId` below drops it when that product turns out to be
@@ -263,6 +266,7 @@ export default function CreateServiceRequestPage(): JSX.Element {
   // Cascade resets: a parent change invalidates every dependent field below it.
   const onProjectChange = (next: string): void => {
     setProjectId(next);
+    watchList.reset();
     setDeploymentId("");
     setDeployedProductId("");
     setCatalogId("");
@@ -332,6 +336,8 @@ export default function CreateServiceRequestPage(): JSX.Element {
       // restriction is still loading (it might turn out to be ineligible).
       !deployedProducts.isLoading &&
       !projectMetadata.isLoading &&
+      // Hold submit until the project's contacts load so pre-filled watchers are not dropped.
+      !watchList.contactsLoading &&
       // Fail closed while a selected project's eligibility is still loading
       // or couldn't be confirmed at all — see projectLoadFailed above.
       (!projectId || (!selectedProject.isLoading && !projectLoadFailed)) &&
@@ -350,6 +356,7 @@ export default function CreateServiceRequestPage(): JSX.Element {
       hasNoSrReadAccess,
       deployedProducts.isLoading,
       projectMetadata.isLoading,
+      watchList.contactsLoading,
       selectedProject.isLoading,
       projectLoadFailed,
       submitting,
@@ -369,6 +376,7 @@ export default function CreateServiceRequestPage(): JSX.Element {
     try {
       const created = await postCase.mutateAsync({
         type: "service_request",
+        ...watchList.watchListPayload,
         projectId,
         deploymentId,
         deployedProductId,
@@ -701,6 +709,22 @@ export default function CreateServiceRequestPage(): JSX.Element {
               />
             </Grid>
           )}
+          <Grid size={{ xs: 12 }}>
+            <CaseWatchListSection
+              projectId={projectId}
+              watchers={watchList.watchers}
+              edits={watchList.edits}
+              onEditsChange={watchList.setEdits}
+              contacts={{
+                isLoading: watchList.contacts.isLoading,
+                isError: watchList.contacts.isError,
+                refetch: () => void watchList.contacts.refetch(),
+              }}
+              noEligibleContacts={watchList.noEligibleContacts}
+              disabled={submitting}
+              noun="service request"
+            />
+          </Grid>
         </Grid>
 
         <Box

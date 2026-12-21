@@ -41,6 +41,8 @@ import {
 import AttachmentsField from "@components/attachments/AttachmentsField";
 import type { PendingAttachment } from "@components/attachments/pendingAttachment";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
+import CaseWatchListSection from "@features/csm-cases/components/CaseWatchListSection";
+import { useCreateWatchList } from "@features/csm-cases/hooks/useCreateWatchList";
 import ProjectSelectionField from "@features/csm-cases/components/ProjectSelectionField";
 import { useSearchDeployments } from "@features/csm-cases/api/useSearchDeployments";
 import { useDeployedProductOptions } from "@features/csm-cases/api/useDeployedProductOptions";
@@ -82,6 +84,7 @@ export default function CreateSecurityReportPage(): JSX.Element {
   const backTarget = backState?.from ?? "/security-center";
 
   const [projectId, setProjectId] = useState(lockedProjectId);
+  const watchList = useCreateWatchList({ projectId, prefill: "security" });
   const [deploymentId, setDeploymentId] = useState("");
   const [deployedProductId, setDeployedProductId] = useState("");
   const [subject, setSubject] = useState("");
@@ -117,6 +120,7 @@ export default function CreateSecurityReportPage(): JSX.Element {
   // Cascade resets: a parent change invalidates its children.
   const onProjectChange = (next: string): void => {
     setProjectId(next);
+    watchList.reset();
     setDeploymentId("");
     setDeployedProductId("");
   };
@@ -145,6 +149,8 @@ export default function CreateSecurityReportPage(): JSX.Element {
       subject.trim().length > 0 &&
       !isEmptyHtml(description) &&
       attachments.length > 0 &&
+      // Hold submit until the project's contacts load so pre-filled watchers are not dropped.
+      !watchList.contactsLoading &&
       !submitting,
     [
       projectId,
@@ -153,6 +159,7 @@ export default function CreateSecurityReportPage(): JSX.Element {
       subject,
       description,
       attachments,
+      watchList.contactsLoading,
       submitting,
     ],
   );
@@ -185,6 +192,7 @@ export default function CreateSecurityReportPage(): JSX.Element {
     try {
       const created = await postCase.mutateAsync({
         type: "security_report_analysis",
+        ...watchList.watchListPayload,
         projectId,
         deploymentId,
         deployedProductId,
@@ -389,6 +397,22 @@ export default function CreateSecurityReportPage(): JSX.Element {
                 waiting={reportDrafts.progress.waiting}
               />
             )}
+          </Grid>
+          <Grid size={{ xs: 12 }}>
+            <CaseWatchListSection
+              projectId={projectId}
+              watchers={watchList.watchers}
+              edits={watchList.edits}
+              onEditsChange={watchList.setEdits}
+              contacts={{
+                isLoading: watchList.contacts.isLoading,
+                isError: watchList.contacts.isError,
+                refetch: () => void watchList.contacts.refetch(),
+              }}
+              noEligibleContacts={watchList.noEligibleContacts}
+              disabled={submitting}
+              noun="security report"
+            />
           </Grid>
         </Grid>
 
