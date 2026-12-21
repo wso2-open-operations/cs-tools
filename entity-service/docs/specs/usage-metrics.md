@@ -10,16 +10,7 @@ tables themselves and how a reader should interpret them.
 This describes the default operating mode. In that mode, all of the data
 described here is read directly from the application's own Postgres
 database, with no live external call involved in producing any of the
-responses described below. One alternate operating mode (used in a small
-number of deployments, and not covered by this document) still reads this
-same data from a different source instead.
-
-The environment variable `PRODUCT_CONSUMPTION_DATA_READ_MODE` selects the read routing under the
-dual-write data source: `postgres` (the default, as described here) or
-`legacy`, which restores the previous routing in which these reads are served
-from the other system the dual-write mode mirrors to. It exists while some
-deployments are not yet ready for the Postgres-only read path. It has no
-effect under the other data sources, and an invalid value fails startup.
+responses described below.
 
 ## The five tables
 

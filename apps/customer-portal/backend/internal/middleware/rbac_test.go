@@ -860,3 +860,34 @@ func TestContactProjectIDs(t *testing.T) {
 		}
 	})
 }
+
+// TestRequirePermissionOrDefer: a caller holding the permission is let through
+// with the action recorded; a caller without it is let through unrecorded so
+// the handler can make its own decision (and must treat it as "no role").
+func TestRequirePermissionOrDefer(t *testing.T) {
+	var granted bool
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, granted = GrantedActionFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	for _, tc := range []struct {
+		name  string
+		roles []CanonicalRole
+		want  bool
+	}{
+		{"customer_admin holds projects:update", []CanonicalRole{RoleCustomerAdmin}, true},
+		{"another role does not, yet is let through", []CanonicalRole{RoleCustomerUser}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			granted = false
+			ts := RequirePermissionOrDefer(&mockRoleResolver{roles: tc.roles}, ModuleProjects, ActionUpdate)(handler)
+			req := httptest.NewRequest(http.MethodPatch, "/projects/1", nil)
+			req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: "usr-1"}))
+			rr := httptest.NewRecorder()
+			ts.ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK || granted != tc.want {
+				t.Fatalf("status=%d granted=%v; want 200 / %v", rr.Code, granted, tc.want)
+			}
+		})
+	}
+}

@@ -712,6 +712,53 @@ export interface DashboardAnalytics {
   qualifiedByUtm: UtmQualification[];
 }
 
+/** The clickable overview charts; the wire names of a drill-down's `dimension`. */
+export type DrilldownDimension =
+  | "region"
+  | "entryProduct"
+  | "utmSource"
+  | "emailClassification"
+  | "qualification"
+  | "qualifiedByUtm"
+  | "registrationTrend";
+
+/**
+ * The registrations behind one chart segment. `label` is the segment's raw label
+ * as the dashboard returned it (not the humanised one on screen); `outcome`
+ * narrows qualifiedByUtm; `series` narrows the trend to one region line.
+ */
+export interface DashboardDrilldownRequest {
+  dimension: DrilldownDimension;
+  label: string;
+  outcome?: string;
+  series?: string;
+  from?: string;
+  to?: string;
+  pagination: { limit: number; offset: number };
+}
+
+/** One drill-down row. No name or email: those are revealed per organisation, as in the registrations list. */
+export interface DrilldownRegistration {
+  orgPlatformId: string;
+  organizationId: string;
+  moesifCompanyId: string | null;
+  product: { id: string; code: string; name: string };
+  registeredOn: string;
+  lifecycleStage: LifecycleStage;
+  stageName: string;
+  region: string | null;
+  utmSource: string | null;
+  emailClassification: string | null;
+  eligibilityOutcome: string | null;
+}
+
+export interface DashboardDrilldownResponse {
+  registrations: DrilldownRegistration[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface UtmQualification {
   label: string;
   eligible: number;

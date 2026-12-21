@@ -994,6 +994,53 @@ type RegistrationPlatform struct {
 	IsNew          bool           `json:"isNew"`
 }
 
+// Dashboard drill-down dimensions: one per clickable overview chart.
+const (
+	DrilldownRegion         = "region"
+	DrilldownEntryProduct   = "entryProduct"
+	DrilldownUTMSource      = "utmSource"
+	DrilldownEmailClass     = "emailClassification"
+	DrilldownQualification  = "qualification"
+	DrilldownQualifiedByUTM = "qualifiedByUtm"
+	DrilldownTrend          = "registrationTrend"
+)
+
+// DashboardDrilldownRequest is the body of POST /analytics/dashboard/registrations:
+// the registrations behind one chart segment. Label is the segment's raw label
+// as the dashboard returned it, not the one shown on screen.
+type DashboardDrilldownRequest struct {
+	Dimension  string     `json:"dimension"`
+	Label      string     `json:"label"`
+	Outcome    string     `json:"outcome"`
+	Series     string     `json:"series"`
+	From       string     `json:"from"`
+	To         string     `json:"to"`
+	Pagination Pagination `json:"pagination"`
+}
+
+// DrilldownRegistration is one row of a drill-down table.
+type DrilldownRegistration struct {
+	OrgPlatformID       string         `json:"orgPlatformId"`
+	OrganizationID      string         `json:"organizationId"`
+	MoesifCompanyID     *string        `json:"moesifCompanyId"`
+	Product             ProductRef     `json:"product"`
+	RegisteredOn        time.Time      `json:"registeredOn"`
+	LifecycleStage      LifecycleStage `json:"lifecycleStage"`
+	StageName           string         `json:"stageName"`
+	Region              *string        `json:"region"`
+	UTMSource           *string        `json:"utmSource"`
+	EmailClassification *string        `json:"emailClassification"`
+	EligibilityOutcome  *string        `json:"eligibilityOutcome"`
+}
+
+// DashboardDrilldownResponse is one page of a drill-down.
+type DashboardDrilldownResponse struct {
+	Registrations []DrilldownRegistration `json:"registrations"`
+	Total         int                     `json:"total"`
+	Limit         int                     `json:"limit"`
+	Offset        int                     `json:"offset"`
+}
+
 // SearchRegistrationsRequest is the body of POST /registrations/search.
 type SearchRegistrationsRequest struct {
 	UnacknowledgedOnly bool                      `json:"unacknowledgedOnly"`

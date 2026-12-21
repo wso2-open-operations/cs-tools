@@ -341,6 +341,182 @@ describe("LogTimeCardDialog — create mode", () => {
   });
 });
 
+describe("LogTimeCardDialog — multiple approvers", () => {
+  const LIVE = [
+    { id: "lead-1", name: "Priya Lead", userName: "priya.lead", email: "priya.lead@example.test" },
+    { id: "lead-2", name: "Sam Lead", userName: "sam.lead", email: "sam.lead@example.test" },
+    { id: "me-1", name: "Jane Doe", userName: "jane.doe", email: "engineer@example.test" },
+  ];
+
+  function renderCreate(onSubmit = vi.fn()): ReturnType<typeof vi.fn> {
+    setSearchUsersData({ live: LIVE });
+    render(
+      <LogTimeCardDialog
+        caseId="case-1"
+        caseNumber="CS0000001"
+        caseSeverity="S3"
+        projectId="proj-1"
+        projectName="Acme"
+        isSubmitting={false}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    return onSubmit;
+  }
+
+  const search = (): HTMLElement =>
+    screen.getByPlaceholderText("Search engineers by name or email…");
+
+  function pick(name: string): void {
+    fireEvent.change(search(), { target: { value: "lead" } });
+    const candidate = screen
+      .getAllByTestId("approver-candidate")
+      .find((el) => el.textContent?.includes(name));
+    expect(candidate).toBeDefined();
+    fireEvent.click(candidate as HTMLElement);
+  }
+
+  function fillRequiredFields(): void {
+    fireEvent.change(screen.getByLabelText("Analysis and debugging"), {
+      target: { value: "60" },
+    });
+    fireEvent.change(screen.getByLabelText("work-log-editor"), {
+      target: { value: "<p>Investigated.</p>" },
+    });
+  }
+
+  it("keeps the search open after a pick, shows chips, and stops offering selected approvers", () => {
+    renderCreate();
+    pick("Priya Lead");
+
+    expect(screen.getByText("Approvers (team leads)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Priya Lead/ })).toBeInTheDocument();
+    expect(search()).toBeInTheDocument();
+
+    fireEvent.change(search(), { target: { value: "lead" } });
+    const shown = screen.getAllByTestId("approver-candidate").map((el) => el.textContent);
+    // Priya is selected so is not offered again; the signed-in user is never offered.
+    expect(shown).toEqual(["SLSam Leadsam.lead@example.test"]);
+  });
+
+  it("submits every selected approver, in selection order", () => {
+    const onSubmit = renderCreate();
+    fillRequiredFields();
+    pick("Sam Lead");
+    pick("Priya Lead");
+    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const input = onSubmit.mock.calls[0][0];
+    expect(input.approvers).toEqual([
+      { id: "lead-2", name: "Sam Lead" },
+      { id: "lead-1", name: "Priya Lead" },
+    ]);
+    expect(input).not.toHaveProperty("approver");
+  });
+
+  it("does not submit the card when Enter is pressed on an approver candidate", () => {
+    const onSubmit = renderCreate();
+    fillRequiredFields();
+    pick("Priya Lead");
+    fireEvent.change(search(), { target: { value: "lead" } });
+    const candidate = screen.getAllByTestId("approver-candidate")[0];
+    fireEvent.keyDown(candidate, { key: "Enter" });
+
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("removes an approver when its chip is deleted, and offers it again", () => {
+    const onSubmit = renderCreate();
+    fillRequiredFields();
+    pick("Priya Lead");
+    pick("Sam Lead");
+    const priyaChip = screen.getByText("Priya Lead").closest(".MuiChip-root") as HTMLElement;
+    fireEvent.click(priyaChip.querySelector("svg") as SVGElement);
+    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+
+    expect(onSubmit.mock.calls[0][0].approvers).toEqual([{ id: "lead-2", name: "Sam Lead" }]);
+  });
+
+  it("requires at least one approver", () => {
+    const onSubmit = renderCreate();
+    fillRequiredFields();
+    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+
+    expect(screen.getByText("Choose at least one approver.")).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("recently selected shortcut adds to the selection without closing the list", () => {
+    mockedUseRecentApprovers.mockReturnValue({
+      data: [
+        { id: "lead-1", name: "Priya Lead" },
+        { id: "lead-2", name: "Sam Lead" },
+      ],
+    } as unknown as ReturnType<typeof useRecentApprovers>);
+    setSearchUsersData({ eligible: LIVE.slice(0, 2) });
+    const onSubmit = vi.fn();
+    render(
+      <LogTimeCardDialog
+        caseId="case-1"
+        caseNumber="CS0000001"
+        caseSeverity="S3"
+        projectId="proj-1"
+        projectName="Acme"
+        isSubmitting={false}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    fillRequiredFields();
+
+    fireEvent.click(screen.getAllByTestId("approver-candidate")[0]);
+    // The remaining recent is still offered; the picked one is not.
+    expect(screen.getAllByTestId("approver-candidate")).toHaveLength(1);
+    fireEvent.click(screen.getAllByTestId("approver-candidate")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+
+    expect(onSubmit.mock.calls[0][0].approvers.map((a: { id: string }) => a.id)).toEqual([
+      "lead-1",
+      "lead-2",
+    ]);
+  });
+
+  it("shows all of an edited card's approvers read-only and never sends approvers", () => {
+    const onSubmit = vi.fn();
+    const card: CsmTimeCard = {
+      ...EDITING_CARD,
+      approvers: [
+        { id: "lead-1", name: "Priya Lead" },
+        { id: "lead-2", name: "Sam Lead" },
+      ],
+    };
+    render(
+      <LogTimeCardDialog
+        caseId={card.caseId}
+        caseNumber={card.caseNumber}
+        projectId={card.projectId}
+        projectName={card.projectName}
+        editingCard={card}
+        isSubmitting={false}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByText("Priya Lead")).toBeInTheDocument();
+    expect(screen.getByText("Sam Lead")).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText("Search engineers by name or email…"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const input = onSubmit.mock.calls[0][0];
+    expect(input).not.toHaveProperty("approvers");
+    expect(input).not.toHaveProperty("approverIds");
+  });
+});
+
 describe("LogTimeCardDialog — per-card 8 hour cap", () => {
   const CAP_MESSAGE = "Total logged time cannot exceed 8 hours (480 minutes) per time card.";
 
@@ -480,7 +656,7 @@ describe("LogTimeCardDialog — edit mode", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("submits an UpdateTimeCardInput (cardId set, no approver field) on Save changes", () => {
+  it("submits an UpdateTimeCardInput (cardId set, no approvers field) on Save changes", () => {
     const onSubmit = vi.fn();
     render(
       <LogTimeCardDialog
@@ -516,7 +692,7 @@ describe("LogTimeCardDialog — edit mode", () => {
         answering: 55,
       },
     });
-    expect(input).not.toHaveProperty("approver");
+    expect(input).not.toHaveProperty("approvers");
     expect(input).not.toHaveProperty("caseId");
   });
 
@@ -555,7 +731,7 @@ describe("LogTimeCardDialog — edit mode", () => {
       cardId: "card-1",
       workLogComment: "<p>Updated with no approver on the card.</p>",
     });
-    expect(input).not.toHaveProperty("approver");
+    expect(input).not.toHaveProperty("approvers");
   });
 });
 
@@ -647,10 +823,10 @@ describe("LogTimeCardDialog — required marks", () => {
     expect(captionHasMark("Time breakdown (minutes)")).toBe(true);
     expect(captionHasMark("Work log comment")).toBe(true);
     expect(screen.getByLabelText("work-log-editor")).toHaveAttribute("aria-required", "true");
-    expect(captionHasMark("Approver (team lead)")).toBe(true);
+    expect(captionHasMark("Approvers (team leads)")).toBe(true);
     // The search box is named by that caption (the asterisk is aria-hidden), not
     // just its placeholder.
-    const approverSearch = screen.getByRole("textbox", { name: "Approver (team lead)" });
+    const approverSearch = screen.getByRole("textbox", { name: "Approvers (team leads)" });
     expect(approverSearch).toBe(screen.getByPlaceholderText("Search engineers by name or email…"));
     expect(approverSearch).toHaveAttribute("aria-required", "true");
     // One asterisk each: the work log caption no longer carries a typed "*".
@@ -671,7 +847,7 @@ describe("LogTimeCardDialog — required marks", () => {
       />,
     );
 
-    expect(captionHasMark("Approver (team lead)")).toBe(false);
+    expect(captionHasMark("Approvers (team leads)")).toBe(false);
     expect(captionHasMark("Time breakdown (minutes)")).toBe(true);
     expect(captionHasMark("Work log comment")).toBe(true);
   });

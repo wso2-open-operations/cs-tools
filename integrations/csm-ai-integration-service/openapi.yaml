@@ -3,10 +3,11 @@ info:
   title: CSM AI Integration Service API
   version: 1.0.0
   description: >
-    The CSM platform's calls to Claude (dashboard generation and email domain
-    classification; other AI features can join under /ai/). Called by the CSM
-    portal backend, which authenticates and authorises the end user first, and
-    by csm-scheduled-tasks. Organization-visible behind
+    The CSM platform's calls to Claude (dashboard generation, email domain
+    classification and smart incident analysis; other AI features can join
+    under /ai/). Called by the CSM portal backend, which authenticates and
+    authorises the end user first, by csm-scheduled-tasks, and by
+    entity-service's smart incident flow. Organization-visible behind
     Choreo's gateway; this service performs no inbound auth of its own.
 security:
   - oauth2ClientCredentials: []
@@ -110,6 +111,44 @@ paths:
           $ref: '#/components/responses/Error'
         "504":
           $ref: '#/components/responses/Error'
+  /ai/smart-incidents/analyse:
+    post:
+      summary: Group one window of SRE alerts by root cause.
+      description: >
+        Called by entity-service's smart incident flow with the alert types of
+        one service and environment seen in one window, by their cleaned fields
+        only. One model call (with two retries of its own); returns the groups
+        that share a root cause, each with its root causes ranked, and the
+        firing alerts the model placed nowhere as one leftover group. No group
+        at all is a valid answer.
+      operationId: analyseSmartIncident
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SmartIncidentAnalyseRequest'
+      responses:
+        "200":
+          description: The analysis.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmartIncidentAnalyseResponse'
+        "400":
+          $ref: '#/components/responses/Error'
+        "422":
+          $ref: '#/components/responses/Error'
+        "429":
+          $ref: '#/components/responses/Error'
+        "500":
+          $ref: '#/components/responses/Error'
+        "502":
+          $ref: '#/components/responses/Error'
+        "503":
+          $ref: '#/components/responses/Error'
+        "504":
+          $ref: '#/components/responses/Error'
 components:
   responses:
     Error:
@@ -196,6 +235,116 @@ components:
           description: The model's sentence when it declined the request.
         usage:
           $ref: '#/components/schemas/Usage'
+    SmartIncidentAnalyseRequest:
+      type: object
+      additionalProperties: false
+      required: [service, environment, windowStart, windowEnd, alerts]
+      description: >
+        One window: both times set and the end not before the start, 2 to 50
+        alerts with unique ids, at least one of them firing. Unknown fields are
+        a 400.
+      properties:
+        service:
+          type: string
+        environment:
+          type: string
+        windowStart:
+          type: string
+          format: date-time
+        windowEnd:
+          type: string
+          format: date-time
+        alerts:
+          type: array
+          minItems: 2
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SmartIncidentAlert'
+    SmartIncidentAlert:
+      type: object
+      additionalProperties: false
+      required: [id, state]
+      description: One alert type of the window, by its cleaned fields only.
+      properties:
+        id:
+          type: string
+          maxLength: 64
+        number:
+          type: string
+        source:
+          type: string
+        metricName:
+          type: string
+        severity:
+          type: string
+        category:
+          type: string
+        state:
+          type: string
+          description: firing or resolving, in any case.
+        firstReceivedOn:
+          type: string
+          format: date-time
+        lastReceivedOn:
+          type: string
+          format: date-time
+        fireCount:
+          type: integer
+          description: How often the monitor fired; below 1 is read as 1.
+    SmartIncidentAnalyseResponse:
+      type: object
+      required: [groups, usage]
+      properties:
+        groups:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SmartIncidentGroup'
+        usage:
+          $ref: '#/components/schemas/Usage'
+    SmartIncidentGroup:
+      type: object
+      required: [title, summary, reasoning, alertIds, rootCauses, leftover]
+      properties:
+        title:
+          type: string
+          maxLength: 160
+        summary:
+          type: string
+        reasoning:
+          type: string
+        alertIds:
+          type: array
+          description: Ids from the request; each alert is in at most one group.
+          items:
+            type: string
+        rootCauses:
+          type: array
+          maxItems: 20
+          description: Ranked in code, rank 1 the most likely; empty for the leftover group.
+          items:
+            $ref: '#/components/schemas/SmartIncidentRootCause'
+        leftover:
+          type: boolean
+          description: The firing alerts the model placed nowhere, so no alert is lost.
+    SmartIncidentRootCause:
+      type: object
+      required: [rank, description, confidenceScore, evidence]
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+        description:
+          type: string
+        confidenceScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        evidence:
+          type: array
+          description: Ids of the group's own alerts that back this cause.
+          items:
+            type: string
     Usage:
       type: object
       description: >-

@@ -231,6 +231,11 @@ over the chosen period, zeros included, counting each organisation once, and onl
 5 busiest signup regions (the rest as one "OTHER (region)" line); the period is the 7, 14 or 30
 days the portal asks for as the dashboard's from/to.
 
+**CUS-788** The service shall list the registrations behind any one segment of an Overview chart (a region,
+entry product, UTM source, email class, eligibility outcome, outcome per source, or a day of the trend).
+The list uses the dashboard's own counting rules, so its total equals the number on the chart, including
+the "Other" remainders. It carries no name or email.
+
 **CUS-790** Every change in this feature shall be attributed to a **person** whose id (a valid user id) is
 sent with the request. A change with a missing or invalid person is refused, so nothing is written with
 nobody behind it. This applies to owner changes, acknowledging, pairing changes, attaching and detaching

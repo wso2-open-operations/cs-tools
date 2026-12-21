@@ -32,7 +32,7 @@ export class LogTimeDialog {
 
   titleHeading(): Locator {
     // Scoped by name: the dialog also contains several MUI Typography
-    // subtitle2 elements ("Time breakdown (hours)", "Approver (team lead)",
+    // subtitle2 elements ("Time breakdown (hours)", "Approvers (team leads)",
     // the running-total line) that render as <h6> and register as
     // accessible headings too — an unscoped getByRole("heading") matches all
     // of them, not just the DialogTitle.

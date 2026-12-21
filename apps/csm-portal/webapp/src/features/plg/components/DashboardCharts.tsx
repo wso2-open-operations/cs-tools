@@ -1,5 +1,6 @@
 import { Grid, Stack, useTheme } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
+import { useNavigate } from "react-router";
 
 import type { CountByLabel, DashboardAnalytics } from "@features/plg/api/types";
 import {
@@ -10,6 +11,7 @@ import {
   type StackSegment,
 } from "@features/plg/components/charts";
 import { LoadingBlock, SectionCard } from "@features/plg/components/common";
+import { drilldownUrl, type DrilldownQuery } from "@features/plg/utils/drilldownRoute";
 import { humanizeEnum } from "@features/plg/utils/format";
 
 /** The labels the API uses for "the source never said". */
@@ -25,9 +27,31 @@ function emailClasses(rows: CountByLabel[]): CountByLabel[] {
   return [...EMAIL_CLASSES.map((label) => ({ label, count: counts.get(label) ?? 0 })), ...rest];
 }
 
-/** Reads a placeholder (or the folded OTHER) as words; a real value (a UTM source) stays as is. */
-function readable<T extends { label: string }>(rows: T[]): T[] {
-  return rows.map((r) => (PLACEHOLDERS.has(r.label) ? { ...r, label: humanizeEnum(r.label) } : r));
+/**
+ * Reads a placeholder (or the folded OTHER) as words; a real value (a UTM source)
+ * stays as is. `raw` keeps the label the API sent, which is what a click on the
+ * segment has to ask the drill-down for.
+ */
+function readable<T extends { label: string }>(rows: T[]): Array<T & { raw: string }> {
+  return rows.map((r) => ({ ...r, raw: r.label, label: PLACEHOLDERS.has(r.label) ? humanizeEnum(r.label) : r.label }));
+}
+
+/** The outcome a Qualified-by-UTM segment stands for, as the drill-down names it. */
+const OUTCOME_OF = {
+  eligible: "ELIGIBLE",
+  monitor: "MONITOR",
+  excluded: "EXCLUDED",
+  notAssessed: "NOT_ASSESSED",
+} as const;
+
+/** A chart row, as the charts hand it back on a click. */
+type Clicked = { label: string; raw?: string };
+
+/** The period the overview is showing; present only for someone who may open the rows. */
+export interface DrilldownScope {
+  days: number;
+  /** The start date the charts were counted from. */
+  from: string;
 }
 
 /**
@@ -35,8 +59,32 @@ function readable<T extends { label: string }>(rows: T[]): T[] {
  * loading block. Qualified means the validation's eligibility outcome; a
  * registration not yet assessed shows as such so the totals add up.
  */
-export function DashboardCharts({ data }: { data?: DashboardAnalytics }): JSX.Element {
+export function DashboardCharts({
+  data,
+  drilldown,
+}: {
+  data?: DashboardAnalytics;
+  /**
+   * When set, a click on a chart segment opens the registrations behind it on
+   * their own page. Leave it out for someone who may see the charts but not the
+   * registrations (the rows are the worklist's, the charts are counts only).
+   */
+  drilldown?: DrilldownScope;
+}): JSX.Element {
   const theme = useTheme();
+  const navigate = useNavigate();
+
+  const open = (query: DrilldownQuery, title: string) =>
+    drilldown ? navigate(drilldownUrl(query, title, drilldown.days, drilldown.from)) : undefined;
+
+  /** The click handler for a category chart, or undefined when drill-down is off. */
+  const pick = <T extends Clicked>(chart: string, dimension: DrilldownQuery["dimension"], humanize = false) =>
+    drilldown
+      ? (r: T) => {
+          const raw = r.raw ?? r.label;
+          open({ dimension, label: raw }, `${chart}: ${humanize ? humanizeEnum(raw) : r.label}`);
+        }
+      : undefined;
   const segments: Array<StackSegment<"eligible" | "monitor" | "excluded" | "notAssessed">> = [
     { key: "eligible", label: "Eligible", color: theme.palette.success.main },
     { key: "monitor", label: "Monitor", color: theme.palette.warning.main },
@@ -49,12 +97,23 @@ export function DashboardCharts({ data }: { data?: DashboardAnalytics }): JSX.El
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 8 }}>
           <SectionCard fill title="Registration Trends">
-            {data ? <MultiLineChart data={data.registrationsOverTime} /> : <LoadingBlock height={280} />}
+            {data ? <MultiLineChart
+                data={data.registrationsOverTime}
+                onSelect={
+                  drilldown
+                    ? (bucket, series) =>
+                        open(
+                          { dimension: "registrationTrend", label: bucket, series: series ?? undefined },
+                          series ? `Registrations on ${bucket} (${series})` : `Registrations on ${bucket}`,
+                        )
+                    : undefined
+                }
+              /> : <LoadingBlock height={280} />}
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="Registrations by Region">
-            {data ? <CountBarChart data={readable(data.registrationsByRegion)} /> : <LoadingBlock />}
+            {data ? <CountBarChart data={readable(data.registrationsByRegion)} onSelect={pick("Region", "region")} /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
       </Grid>
@@ -62,17 +121,22 @@ export function DashboardCharts({ data }: { data?: DashboardAnalytics }): JSX.El
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="Registrations by Entry Product">
-            {data ? <CountBarChart data={data.registrationsByEntryProduct} /> : <LoadingBlock />}
+            {data ? <CountBarChart data={data.registrationsByEntryProduct} onSelect={pick("Entry product", "entryProduct")} /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="UTM Sources of the Registrations">
-            {data ? <DonutChart data={readable(data.utmSources)} solid /> : <LoadingBlock />}
+            {data ? <DonutChart data={readable(data.utmSources)} solid onSelect={pick("UTM source", "utmSource")} /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="Email Classification by Registration">
-            {data ? <DonutChart data={emailClasses(data.emailClassification)} humanize keepEmptyLabels /> : <LoadingBlock />}
+            {data ? <DonutChart
+                data={emailClasses(data.emailClassification)}
+                humanize
+                keepEmptyLabels
+                onSelect={pick("Email classification", "emailClassification", true)}
+              /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
       </Grid>
@@ -80,13 +144,29 @@ export function DashboardCharts({ data }: { data?: DashboardAnalytics }): JSX.El
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 4 }}>
           <SectionCard fill title="Registration Qualification Overview">
-            {data ? <DonutChart data={data.qualificationOverview} humanize /> : <LoadingBlock />}
+            {data ? <DonutChart
+                data={data.qualificationOverview}
+                humanize
+                onSelect={pick("Qualification", "qualification", true)}
+              /> : <LoadingBlock />}
           </SectionCard>
         </Grid>
         <Grid size={{ xs: 12, md: 8 }}>
           <SectionCard fill title="Qualified Registrations with UTM">
             {data ? (
-              <StackedBarChart rows={readable(data.qualifiedByUtm)} segments={segments} />
+              <StackedBarChart
+                rows={readable(data.qualifiedByUtm)}
+                segments={segments}
+                onSelect={
+                  drilldown
+                    ? (r, seg) =>
+                        open(
+                          { dimension: "qualifiedByUtm", label: r.raw, outcome: OUTCOME_OF[seg.key] },
+                          `${r.label}: ${seg.label}`,
+                        )
+                    : undefined
+                }
+              />
             ) : (
               <LoadingBlock />
             )}

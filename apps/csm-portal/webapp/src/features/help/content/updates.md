@@ -21,14 +21,21 @@ end level, and select **Search**:
 - **Clear** resets all four fields and drops the current results.
 
 The results table lists every update level in the range, its type (**Security**,
-**Regular**, or **Mixed**), and a **View** action.
+**Regular**, or **Mixed**), its **Released** date, and a **View** action. A level
+has no date of its own: its Released date is the date of its latest update
+number (the newest of the dates shown under **View**), or "—" when none of its
+update numbers has one.
 
 ## Viewing update details
 
 Select **View** on a row to open the full release notes for that update level:
-one block per update number, each with its description, install instructions
-(when there's more than "N/A"), bug fixes, added/modified/removed files, and any
-security advisories with their severity and overview. Descriptions and advisory
+one block per update number, each with its release date, description, install
+instructions (when there's more than "N/A"), bug fixes, added/modified/removed
+files, and any security advisories with their severity and overview.
+
+The **Released** date beside each update number is the date the updates service
+gives for that update, shown in your browser's time zone, the same date the
+report preview and PDF show. It reads "—" when the service sends none. Descriptions and advisory
 overviews may contain formatted (HTML) release-note text; the portal renders
 that formatting and sanitizes it, or falls back to plain text if the content
 isn't HTML.
