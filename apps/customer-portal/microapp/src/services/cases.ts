@@ -207,6 +207,9 @@ const getAttachmentPreview = async (attachment: Pick<Attachment, "id" | "type">)
 const getInlineImage = async (id: string): Promise<string | null> => {
   const image = await fetchInlineImage(id);
   if (image.status === "removed") throw new ImageRemovedError();
+  // A failed request is an error, not a cached "not available", so the image is
+  // asked for again the next time it is shown. Only a 404 is a lasting answer.
+  if (image.status === "error") throw new Error("The inline image could not be loaded.");
   if (image.status !== "ok") return null;
   if (!image.blob.type.startsWith("image/")) return null;
   return blobToDataUrl(image.blob);
