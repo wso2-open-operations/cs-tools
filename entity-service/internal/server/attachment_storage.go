@@ -85,8 +85,8 @@ func newAttachmentFileStore(cfg *config.Config) service.FileStore {
 
 // directTransferOptions turns on direct transfers (a large file goes between the
 // browser and Azure through signed links) when they are asked for and the store
-// can sign a link. Links are signed with the account key; signing as an Entra app
-// is not supported yet. Otherwise this is logged and every file keeps going
+// can sign a link. Links are signed with the account key, or with a user delegation
+// key for an Entra app. Otherwise this is logged and every file keeps going
 // through this service.
 func directTransferOptions(cfg *config.Config, store service.FileStore) []service.FileServiceOption {
 	if !cfg.AttachmentDirectTransfers {
@@ -94,7 +94,7 @@ func directTransferOptions(cfg *config.Config, store service.FileStore) []servic
 	}
 	links, ok := store.(service.LinkStore)
 	if !ok || !links.CanSignLinks() {
-		slog.Warn("direct attachment transfers are off: they need AZURE_STORAGE_KEY or a connection string with a key (signing as an Entra app is not supported yet)")
+		slog.Warn("direct attachment transfers are off: they need AZURE_STORAGE_KEY, a connection string with a key, or the Entra app")
 		return nil
 	}
 	warnAttachmentSizeSettings(cfg)

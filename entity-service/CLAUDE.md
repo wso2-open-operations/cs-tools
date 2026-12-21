@@ -2595,9 +2595,9 @@ size gap (`ATTACHMENT_VIA_PORTAL_MAX_MB` below `ATTACHMENT_DIRECT_UPLOAD_ABOVE_M
 `ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB` (default 16) can go between the browser and Azure through short-lived signed links, so
 its bytes pass through neither a portal backend nor this service (`WithDirectTransfers`, `LinkStore`,
 `azblobstore.UploadLinks` / `DownloadLink`). Smaller files and every inline image keep the path above, where each
-chunk and read is checked. Links are signed with the account key, so this needs `AZURE_STORAGE_KEY` or a
-connection string with a key; signing as an Entra app (a user delegation key) is not supported yet. Without a key it
-stays off and logs why (`directTransferOptions`). The storage account needs CORS for the portal origins.
+chunk and read is checked. Links are signed with the account key, or with a user delegation key when the store signs in as an Entra app (the
+app then also needs "Storage Blob Delegator" on the storage account), so this needs `AZURE_STORAGE_KEY`, a connection
+string with a key, or the Entra app. Without any of them it stays off and logs why (`directTransferOptions`). The storage account needs CORS for the portal origins.
 
 - `POST /attachments/upload` answers `directUpload: true` when the declared size is above the threshold.
   `POST /attachments/{id}/upload-links?type=` then makes the checks of a chunk once (the caller's own `PENDING`
