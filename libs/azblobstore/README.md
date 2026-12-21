@@ -108,9 +108,15 @@ For an upload that was abandoned, use `Discard` on both keys: it drops blocks th
 were put and never committed, which `Delete` cannot reach (Azure keeps them for
 about a week).
 
-Signing as an Entra app (with a user delegation key) is not supported yet: such a
-store returns `ErrLinksUnavailable` (`Copy` too). The storage account also needs
-CORS for the browsers that use the links.
+Links are signed with the account key, or, when the store signs in as an Entra app,
+with a user delegation key that the store asks Azure for, keeps for up to six hours
+and renews before a link would outlive it. For that the app needs, besides
+"Storage Blob Data Contributor" on the container, the "Storage Blob Delegator" role
+on the storage account (the key is an account-level object, so it cannot be granted
+on one container). A link made this way also stops working if the app loses its
+role. A store with nothing to sign with (a connection string without a key) returns
+`ErrLinksUnavailable` (`Copy` too). The storage account also needs CORS for the
+browsers that use the links.
 
 ## Limits to know
 

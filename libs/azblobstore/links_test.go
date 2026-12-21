@@ -17,11 +17,20 @@
 package azblobstore
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
 )
 
 // A made-up key: the signature only needs it to be valid base64.
@@ -120,23 +129,110 @@ func TestDownloadLink(t *testing.T) {
 	}
 }
 
-// TestLinks_NeedAnAccountKey: a store signed in as an Entra app cannot make a link.
-func TestLinks_NeedAnAccountKey(t *testing.T) {
+// TestLinks_EntraAppCanSign: a store signed in as an Entra app signs links, with
+// a user delegation key.
+func TestLinks_EntraAppCanSign(t *testing.T) {
 	entra, err := New(Config{Container: "c", AccountName: "a", TenantID: "11111111-1111-1111-1111-111111111111", ClientID: "22222222-2222-2222-2222-222222222222", ClientSecret: "s"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entra.CanSignLinks() {
-		t.Error("an Entra store claims it can sign links")
-	}
-	if _, _, err := entra.UploadLinks("a.pdf", 1, time.Minute); !errors.Is(err, ErrLinksUnavailable) {
-		t.Errorf("UploadLinks err = %v, want ErrLinksUnavailable", err)
-	}
-	if _, _, err := entra.DownloadLink("a.pdf", "a.pdf", "x/y", time.Minute); !errors.Is(err, ErrLinksUnavailable) {
-		t.Errorf("DownloadLink err = %v, want ErrLinksUnavailable", err)
+	if !entra.CanSignLinks() {
+		t.Error("an Entra store cannot sign links")
 	}
 	if !keyedStore(t).CanSignLinks() {
 		t.Error("a keyed store cannot sign links")
+	}
+}
+
+type fakeToken struct{}
+
+func (fakeToken) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	return azcore.AccessToken{Token: "t", ExpiresOn: time.Now().Add(time.Hour)}, nil
+}
+
+// delegationServer answers the "get user delegation key" request and counts how
+// many times it was asked.
+func delegationServer(t *testing.T, calls *atomic.Int32) *service.Client {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("comp") != "userdelegationkey" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = fmt.Fprint(w, `<?xml version="1.0" encoding="utf-8"?><UserDelegationKey>`+
+			`<SignedOid>11111111-1111-1111-1111-111111111111</SignedOid><SignedTid>22222222-2222-2222-2222-222222222222</SignedTid>`+
+			`<SignedStart>2026-01-01T00:00:00Z</SignedStart><SignedExpiry>2036-01-01T00:00:00Z</SignedExpiry>`+
+			`<SignedService>b</SignedService><SignedVersion>2022-11-02</SignedVersion><Value>a2V5a2V5a2V5</Value></UserDelegationKey>`)
+	}))
+	t.Cleanup(srv.Close)
+	svc, err := service.NewClient(srv.URL, fakeToken{}, &service.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: srv.Client()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+// TestDelegationSigner_SignsAndReusesTheKey: links of an Entra app carry the user
+// delegation fields, the key is asked for once while it lasts, and a link that
+// would outlive the held key makes the signer ask for a new one.
+func TestDelegationSigner_SignsAndReusesTheKey(t *testing.T) {
+	var calls atomic.Int32
+	s, err := New(Config{Container: "c", AccountName: "acct", AccountKey: "a2V5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.signer = &delegationSigner{svc: delegationServer(t, &calls), account: "acct"}
+
+	links, _, err := s.UploadLinks("a/b.bin", 2, time.Minute)
+	if err != nil {
+		t.Fatalf("UploadLinks: %v", err)
+	}
+	q, err := url.Parse(links[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"skoid", "sktid", "skv", "sig"} {
+		if q.Query().Get(f) == "" {
+			t.Errorf("link has no %q: %s", f, links[0])
+		}
+	}
+	if q.Query().Get("sp") != "w" {
+		t.Errorf("sp = %q, want w", q.Query().Get("sp"))
+	}
+	if _, _, err := s.DownloadLink("a/b.bin", "b.bin", "application/octet-stream", time.Minute); err != nil {
+		t.Fatalf("DownloadLink: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("asked for the key %d times, want 1", got)
+	}
+	// A new key is asked for once the held one is about to end.
+	d := s.signer.(*delegationSigner)
+	d.expires = time.Now().Add(time.Second)
+	if _, _, err := s.DownloadLink("a/b.bin", "b.bin", "application/octet-stream", time.Minute); err != nil {
+		t.Fatalf("DownloadLink: %v", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("asked for the key %d times after it was about to end, want 2", got)
+	}
+}
+
+// TestDelegationSigner_KeyRefused: when Azure refuses the key (the app lacks the
+// Storage Blob Delegator role), the error says what to check and no link is made.
+func TestDelegationSigner_KeyRefused(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	svc, err := service.NewClient(srv.URL, fakeToken{}, &service.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: srv.Client(), Retry: policy.RetryOptions{MaxRetries: -1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := New(Config{Container: "c", AccountName: "acct", AccountKey: "a2V5"})
+	s.signer = &delegationSigner{svc: svc, account: "acct"}
+	if _, _, err := s.DownloadLink("a.pdf", "a.pdf", "x/y", time.Minute); err == nil || !strings.Contains(err.Error(), "Storage Blob Delegator") {
+		t.Errorf("err = %v, want it to name the Storage Blob Delegator role", err)
 	}
 }
 

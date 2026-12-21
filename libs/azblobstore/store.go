@@ -39,6 +39,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
 )
 
 // Config says which container to use and how to sign in to it. Set one of:
@@ -46,7 +47,8 @@ import (
 //   - TenantID, ClientID and ClientSecret with AccountName: sign in as a
 //     Microsoft Entra app. This is the recommended way: give the app the
 //     "Storage Blob Data Contributor" role on the container only, and turn off
-//     shared key access on the account.
+//     shared key access on the account. For direct-transfer links and Copy the
+//     app also needs "Storage Blob Delegator" on the storage account.
 //   - AccountName and AccountKey: the account's shared key. Full control of the
 //     whole account, so keep it for development and a dedicated account.
 //   - ConnectionString: what the Azurite emulator hands out.
@@ -77,9 +79,10 @@ type Config struct {
 // Store reads and writes blobs in one container. It is safe for concurrent use.
 type Store struct {
 	container *container.Client
-	// signer makes the direct-transfer links (see links.go). It is nil unless the
-	// store signs in with an account key, which a link must be signed with.
-	signer *blob.SharedKeyCredential
+	// signer makes the direct-transfer links (see links.go): with the account key,
+	// or, for an Entra app, with a user delegation key. It is nil only for a
+	// connection string that carries no key.
+	signer linkSigner
 }
 
 // New builds a Store. It does not contact Azure; use EnsureContainer or the
@@ -91,14 +94,16 @@ func New(cfg Config) (*Store, error) {
 
 	var (
 		c      *container.Client
-		signer *blob.SharedKeyCredential
+		signer linkSigner
 		err    error
 	)
 	entra := cfg.TenantID != "" || cfg.ClientID != "" || cfg.ClientSecret != ""
 	switch {
 	case cfg.ConnectionString != "":
 		c, err = container.NewClientFromConnectionString(cfg.ConnectionString, cfg.Container, nil)
-		signer = keyFromConnectionString(cfg.ConnectionString)
+		if cred := keyFromConnectionString(cfg.ConnectionString); cred != nil {
+			signer = sharedKeySigner{cred}
+		}
 	case entra:
 		if cfg.TenantID == "" || cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.AccountName == "" {
 			return nil, errors.New("azblobstore: signing in as an Entra app needs a tenant id, client id, client secret and account name")
@@ -109,13 +114,20 @@ func New(cfg Config) (*Store, error) {
 			return nil, errors.New("azblobstore: invalid Entra app settings (check the tenant id, client id and client secret)")
 		}
 		c, err = container.NewClient(containerURL(cfg), cred, nil)
+		if err == nil {
+			svc, svcErr := service.NewClient(serviceURL(cfg), cred, nil)
+			if svcErr != nil {
+				return nil, fmt.Errorf("azblobstore: create client: %w", svcErr)
+			}
+			signer = &delegationSigner{svc: svc, account: cfg.AccountName}
+		}
 	case cfg.AccountName != "" && cfg.AccountKey != "":
 		cred, credErr := blob.NewSharedKeyCredential(cfg.AccountName, cfg.AccountKey)
 		if credErr != nil {
 			return nil, fmt.Errorf("azblobstore: invalid account key: %w", credErr)
 		}
 		c, err = container.NewClientWithSharedKeyCredential(containerURL(cfg), cred, nil)
-		signer = cred
+		signer = sharedKeySigner{cred}
 	default:
 		return nil, errors.New("azblobstore: set a connection string, an account name and key, or an Entra app (tenant id, client id, client secret) and account name")
 	}
@@ -128,11 +140,17 @@ func New(cfg Config) (*Store, error) {
 // containerURL is the container's address: the endpoint override or the
 // account's standard blob URL, then the container name.
 func containerURL(cfg Config) string {
+	return serviceURL(cfg) + "/" + cfg.Container
+}
+
+// serviceURL is the blob service's address: the endpoint override or the
+// account's standard blob URL.
+func serviceURL(cfg Config) string {
 	base := strings.TrimRight(cfg.Endpoint, "/")
 	if base == "" {
 		base = fmt.Sprintf("https://%s.blob.core.windows.net", cfg.AccountName)
 	}
-	return base + "/" + cfg.Container
+	return base
 }
 
 // CheckContainer fails if the container cannot be reached with these settings.

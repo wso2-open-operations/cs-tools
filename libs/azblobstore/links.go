@@ -22,25 +22,29 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/sas"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
 )
 
-// ErrLinksUnavailable: the store does not sign in with an account key, and signing
-// as an Entra app is not supported yet, so it makes no direct-transfer link.
+// ErrLinksUnavailable: the store has nothing to sign a link with (a connection
+// string that carries no account key), so it makes no direct-transfer link.
 // Callers keep sending the bytes themselves.
-var ErrLinksUnavailable = errors.New("azblobstore: links need an account key or a connection string")
+var ErrLinksUnavailable = errors.New("azblobstore: links need an account key, a connection string with a key, or an Entra app")
 
 // clockSkew is how far a link's start is set back, so a client whose clock runs a
 // little behind Azure's is not refused.
 const clockSkew = time.Minute
 
 // CanSignLinks reports whether UploadLinks and DownloadLink work. They need the
-// account key; signing as an Entra app (a user delegation key) is not supported yet.
+// account key, or an Entra app, which signs with a user delegation key (the app
+// then needs the "Storage Blob Delegator" role on the storage account).
 func (s *Store) CanSignLinks() bool { return s.signer != nil }
 
 // UploadLinks returns one link per block index 0 to count-1. A client sends the
@@ -98,8 +102,8 @@ const copySourceTTL = 2 * time.Minute
 const copyPollEvery = 200 * time.Millisecond
 
 // Copy makes dstKey a copy of the committed blob at srcKey (content and type),
-// inside Azure, replacing what is at dstKey. It needs an account key, because
-// Azure reads the source through a short-lived link. When srcETag is not empty
+// inside Azure, replacing what is at dstKey. It needs a way to sign links (see
+// CanSignLinks), because Azure reads the source through a short-lived link. When srcETag is not empty
 // the copy is refused with ErrSourceChanged if the source no longer has it, so a
 // file that was checked is the file that is copied. It returns ErrNotFound when
 // srcKey is missing and waits, until ctx ends, for a copy that is still pending.
@@ -183,7 +187,7 @@ func (s *Store) sign(key string, ttl time.Duration, perms sas.BlobPermissions, d
 		ContentDisposition: disposition,
 		ContentType:        contentType,
 	}
-	query, err := values.SignWithSharedKey(s.signer)
+	query, err := s.signer.sign(values)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("azblobstore: sign link for %s: %w", key, err)
 	}
@@ -222,4 +226,71 @@ func keyFromConnectionString(connectionString string) *blob.SharedKeyCredential 
 		return nil
 	}
 	return cred
+}
+
+// linkSigner signs the values of one link.
+type linkSigner interface {
+	sign(sas.BlobSignatureValues) (sas.QueryParameters, error)
+}
+
+// sharedKeySigner signs with the account key.
+type sharedKeySigner struct{ cred *blob.SharedKeyCredential }
+
+func (s sharedKeySigner) sign(v sas.BlobSignatureValues) (sas.QueryParameters, error) {
+	return v.SignWithSharedKey(s.cred)
+}
+
+// delegationKeyLife is how long a user delegation key asked for from Azure is
+// valid. Azure allows up to seven days; a short one limits what a leaked key
+// could sign. The key is renewed before a link would outlive it.
+const delegationKeyLife = 6 * time.Hour
+
+// delegationKeyTimeout bounds the request for a new user delegation key.
+const delegationKeyTimeout = 30 * time.Second
+
+// delegationSigner signs as an Entra app: it asks Azure for a user delegation
+// key, keeps it until it is about to end, and signs links with it. A link made
+// this way stops working when the key does, and when the app's role is removed.
+type delegationSigner struct {
+	svc     *service.Client
+	account string
+
+	mu      sync.Mutex
+	cred    *service.UserDelegationCredential
+	expires time.Time
+}
+
+func (d *delegationSigner) sign(v sas.BlobSignatureValues) (sas.QueryParameters, error) {
+	cred, err := d.credential(v.ExpiryTime)
+	if err != nil {
+		return sas.QueryParameters{}, err
+	}
+	return v.SignWithUserDelegation(cred)
+}
+
+// credential returns a key that is still valid when a link expiring at until
+// ends, asking Azure for a new one when the one held is too old.
+func (d *delegationSigner) credential(until time.Time) (*service.UserDelegationCredential, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cred != nil && d.expires.After(until.Add(clockSkew)) {
+		return d.cred, nil
+	}
+	now := time.Now().UTC()
+	start, expires := now.Add(-clockSkew), now.Add(delegationKeyLife)
+	if !expires.After(until.Add(clockSkew)) {
+		// A link that lasts longer than a key: ask for a key that outlasts it.
+		expires = until.Add(2 * clockSkew)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), delegationKeyTimeout)
+	defer cancel()
+	cred, err := d.svc.GetUserDelegationCredential(ctx, service.KeyInfo{
+		Start:  to.Ptr(start.Format(sas.TimeFormat)),
+		Expiry: to.Ptr(expires.Format(sas.TimeFormat)),
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("azblobstore: get a user delegation key (does the app have the Storage Blob Delegator role on the account?): %w", err)
+	}
+	d.cred, d.expires = cred, expires
+	return cred, nil
 }
