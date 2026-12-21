@@ -59,7 +59,7 @@ import {
 } from "@features/operations/utils/serviceRequestValidation";
 import { datetimeLocalWallTimeToUtcMs } from "@features/support/utils/support";
 import { WatchListSection } from "@features/support/components/case-creation-layout/form-sections/watch-list-section/WatchListSection";
-import { isEligibleWatcher } from "@features/support/utils/watchList";
+import { isEligibleWatcher, isRegisteredContact } from "@features/support/utils/watchList";
 import { resolveDisplayTimeZone } from "@utils/dateTime";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import useGetProjectContacts from "@features/settings/api/useGetProjectContacts";
@@ -394,9 +394,11 @@ export default function CreateServiceRequestPage(): JSX.Element {
     return item?.label;
   }, [catalogsData, selectedCatalogId, selectedCatalogItemId]);
 
-  const { data: contactsData, isLoading: isContactsLoading } = useGetProjectContacts(projectId || "");
-  const eligibleContacts = useMemo(
-    () => (contactsData ?? []).filter(isEligibleWatcher),
+  const { data: contactsData, isLoading: isContactsLoading, isError: isContactsError } = useGetProjectContacts(projectId || "");
+  // The picker offers every registered contact (as it did before the pre-fill);
+  // only the eligible ones are pre-selected.
+  const registeredContacts = useMemo(
+    () => (contactsData ?? []).filter(isRegisteredContact),
     [contactsData],
   );
 
@@ -404,13 +406,18 @@ export default function CreateServiceRequestPage(): JSX.Element {
   // eligible) and the project's eligible contacts, so the customer team is
   // notified without having to add themselves. The user can still edit it.
   const defaultWatchList = useMemo(() => {
-    const eligible = eligibleContacts.map((c) => c.email);
+    const eligible = (contactsData ?? []).filter(isEligibleWatcher).map((c) => c.email);
     const creator = userDetails?.email;
     return Array.from(
       new Set([...(creator && eligible.includes(creator) ? [creator] : []), ...eligible]),
     );
-  }, [eligibleContacts, userDetails?.email]);
-  const watchList = watchListEdit ?? defaultWatchList;
+  }, [contactsData, userDetails?.email]);
+  // Only emails the picker can show are sent, so what is displayed is what is
+  // submitted even if the contacts refresh after an edit.
+  const watchList = useMemo(() => {
+    const shown = new Set(registeredContacts.map((c) => c.email));
+    return (watchListEdit ?? defaultWatchList).filter((e) => shown.has(e));
+  }, [watchListEdit, defaultWatchList, registeredContacts]);
 
   const { mutateAsync: postCase, isPending: isCreatePending } = usePostCase();
   // Images in the description stay local previews until submit, when they are
@@ -849,11 +856,16 @@ export default function CreateServiceRequestPage(): JSX.Element {
         </BasicInformationSection>
 
         <WatchListSection
-          contacts={eligibleContacts}
+          contacts={registeredContacts}
           selectedEmails={watchList}
           onChange={setWatchList}
           isLoading={isContactsLoading}
         />
+        {isContactsError && (
+          <Typography variant="body2" color="error">
+            Could not load users. Please refresh and try again.
+          </Typography>
+        )}
 
         {!!productId && (
           <CatalogSelector
