@@ -394,7 +394,7 @@ export default function CreateServiceRequestPage(): JSX.Element {
         uploadedBy,
       );
       if (failed.length > 0) showError(failedUploadsMessage("service request", failed));
-      navigate(`/cases/${created.id}`, { state: { from: backTarget } });
+      navigate(`/operations/service-requests/${created.id}`, { state: { from: backTarget } });
     } catch (err) {
       setSubmitting(false);
       // The backend surfaces real validation messages on 4xx; show them.
