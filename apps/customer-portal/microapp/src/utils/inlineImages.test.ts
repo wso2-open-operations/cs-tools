@@ -65,7 +65,7 @@ describe("resolveInlineImages", () => {
     // A real reference with such an alt: the alt stays one attribute value.
     const tricky = `<img alt="x&quot; onerror=&quot;alert(1)" src="/${SN}">`;
     expect(resolveInlineImages(tricky, new Map())).toBe(
-      `<img alt="x&quot; onerror=&quot;alert(1)" style="visibility:hidden">`,
+      `<img alt="x&quot; onerror=&quot;alert(1)" style="visibility:hidden!important">`,
     );
     expect(resolveInlineImages(tricky, new Map([[SN, "data:x"]]))).toBe(
       `<img src="data:x" alt="x&quot; onerror=&quot;alert(1)">`,
@@ -79,7 +79,7 @@ describe("resolveInlineImages", () => {
   it("adds the loading style to the image's own style", () => {
     const styled = `<img src="/${SN}" style="max-width: 100%; display: block;">`;
     expect(resolveInlineImages(styled, new Map())).toBe(
-      `<img style="max-width: 100%; display: block;visibility:hidden">`,
+      `<img style="max-width: 100%; display: block;visibility:hidden!important">`,
     );
     expect(resolveInlineImages(styled, new Map([[SN, "data:x"]]))).toBe(
       `<img src="data:x" style="max-width: 100%; display: block">`,

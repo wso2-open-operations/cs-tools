@@ -151,8 +151,11 @@ export function resolveInlineImages(html: string, states: ReadonlyMap<string, In
       .replace(/;$/, "");
     if (state === undefined) {
       // Still loading: no src (nothing is fetched from the unusable original), and
-      // hidden, added to the image's own style.
-      return imgTag([...others, { name: "style", value: style ? `${style};visibility:hidden` : "visibility:hidden" }]);
+      // hidden, added to the image's own style (!important, so a style it keeps cannot show it).
+      return imgTag([
+        ...others,
+        { name: "style", value: style ? `${style};visibility:hidden!important` : "visibility:hidden!important" },
+      ]);
     }
     return imgTag([{ name: "src", value: state }, ...others, ...(style ? [{ name: "style", value: style }] : [])]);
   });
