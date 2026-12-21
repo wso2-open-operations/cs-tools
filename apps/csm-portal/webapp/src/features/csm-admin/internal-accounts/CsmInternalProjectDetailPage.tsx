@@ -82,6 +82,7 @@ function InviteDialog({
           <Stack spacing={2}>
             <Typography variant="body2" color="text.secondary">
               Only addresses in the allowed internal domains are accepted. Nothing goes to Salesforce.
+              The name is filled in automatically from this email.
             </Typography>
             {error && (
               <Alert severity="error">

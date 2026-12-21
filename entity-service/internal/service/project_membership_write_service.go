@@ -166,6 +166,20 @@ func (s *projectMembershipWriteService) authorizeMembershipWrite(ctx context.Con
 	if err != nil {
 		return "", err
 	}
+	if s.deps.InternalMembers != nil {
+		// On an internal project, admin is that project's Admin group alone: the
+		// account-wide role does not count there, and a registered Admin member
+		// of this very project may manage its contacts without it.
+		internal, err := s.deps.InternalMembers.IsInternalProject(ctx, projectID)
+		if err != nil {
+			return "", err
+		}
+		if internal {
+			if isAdmin, err = s.deps.InternalMembers.IsProjectAdmin(ctx, projectID, email); err != nil {
+				return "", err
+			}
+		}
+	}
 	if !isAdmin {
 		return "", &apierror.ForbiddenError{Msg: msgNotAccountAdmin}
 	}

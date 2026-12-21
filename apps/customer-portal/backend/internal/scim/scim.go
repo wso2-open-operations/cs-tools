@@ -46,6 +46,7 @@ const (
 	orgExternal = "external"
 
 	domainDefault    = "DEFAULT"
+	attrName         = "name"
 	attrPhoneNumbers = "phoneNumbers"
 	attrUserName     = "userName"
 	attrSchema       = "urn:scim:wso2:schema"
@@ -57,13 +58,24 @@ const (
 // phone number and last password update time. Returns nil, nil if no
 // matching user is found in the SCIM service.
 func (c *Client) SearchUser(ctx context.Context, email string) (*UserInfo, error) {
+	return c.searchUser(ctx, email, []string{attrPhoneNumbers, attrUserName, attrSchema})
+}
+
+// SearchUserWithName is SearchUser that also returns the first and last name.
+// The name is requested only here, for adding a person to an Internal App
+// Support project, so the profile lookup keeps the attributes it had.
+func (c *Client) SearchUserWithName(ctx context.Context, email string) (*UserInfo, error) {
+	return c.searchUser(ctx, email, []string{attrName, attrPhoneNumbers, attrUserName, attrSchema})
+}
+
+func (c *Client) searchUser(ctx context.Context, email string, attributes []string) (*UserInfo, error) {
 	startIndex := 1
 	var found *scimUser
 
 	for {
 		reqBody, err := json.Marshal(scimSearchRequest{
 			Domain:     domainDefault,
-			Attributes: []string{attrPhoneNumbers, attrUserName, attrSchema},
+			Attributes: attributes,
 			// RFC 7644 requires SCIM filter string literals to be quoted,
 			// with embedded quotes/backslashes escaped — %q does both.
 			Filter:     fmt.Sprintf("userName eq %q", email),
@@ -98,10 +110,15 @@ func (c *Client) SearchUser(ctx context.Context, email string) (*UserInfo, error
 		return nil, nil
 	}
 
-	return &UserInfo{
+	info := &UserInfo{
 		PhoneNumber:            extractMobilePhone(*found),
 		LastPasswordUpdateTime: extractLastPasswordUpdateTime(*found),
-	}, nil
+	}
+	if found.Name != nil {
+		info.FirstName = found.Name.GivenName
+		info.LastName = found.Name.FamilyName
+	}
+	return info, nil
 }
 
 // UpdateUserPhone updates the mobile phone number for the given user via a

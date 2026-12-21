@@ -40,6 +40,7 @@ import { useValidateProjectContact } from "@features/settings/api/useValidatePro
 import {
   ADD_USER_DETAILS_INTRO,
   ADD_USER_SYSTEM_USER_DETAILS_INTRO,
+  ADD_USER_DETAILS_INTRO_INTERNAL_APP,
   ADD_USER_MODAL_ADDING,
   ADD_USER_MODAL_ADD_USER,
   ADD_USER_EMAIL_INVALID_CONTACT_ERROR,
@@ -393,7 +394,11 @@ export default function AddUserModal({
         <>
           <DialogContent>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              {isWebUser ? ADD_USER_SYSTEM_USER_DETAILS_INTRO : ADD_USER_DETAILS_INTRO}
+              {isWebUser
+                ? ADD_USER_SYSTEM_USER_DETAILS_INTRO
+                : isInternalApp
+                  ? ADD_USER_DETAILS_INTRO_INTERNAL_APP
+                  : ADD_USER_DETAILS_INTRO}
             </Typography>
 
             <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
@@ -554,7 +559,7 @@ export default function AddUserModal({
               onClick={handleSubmit}
               disabled={!isDetailsValid || isSubmitting}
             >
-              {isWebUser
+              {isWebUser || isInternalApp
                 ? isSubmitting
                   ? ADD_USER_MODAL_ADDING
                   : ADD_USER_MODAL_ADD_USER

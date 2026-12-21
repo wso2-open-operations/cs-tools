@@ -290,6 +290,47 @@ describe("useCustomerPermissions & Permission Matrix", () => {
         expect(result.current.canAccessChangeRequests).toBe(true);
       });
 
+      it("lets a read-only account owner write on a project they are a contact of, and nowhere else", async () => {
+        const React = await import("react");
+        const { MemoryRouter, Routes, Route } = await import("react-router");
+        vi.mocked(useGetUserDetails).mockReturnValue({
+          data: {
+            id: "usr-1",
+            email: "am@wso2.com",
+            firstName: "Account",
+            lastName: "Manager",
+            timeZone: "UTC",
+            roles: ["internal"],
+            isReadOnly: true,
+            contactProjectIds: ["p-contact"],
+          },
+          isLoading: false,
+          isError: false,
+        } as ReturnType<typeof useGetUserDetails>);
+
+        const on = (projectId: string) =>
+          renderHook(() => useCustomerPermissions(), {
+            wrapper: ({ children }: { children: React.ReactNode }) =>
+              React.createElement(
+                MemoryRouter,
+                { initialEntries: [`/projects/${projectId}`] },
+                React.createElement(
+                  Routes,
+                  null,
+                  React.createElement(Route, { path: "/projects/:projectId", element: children }),
+                ),
+              ),
+          }).result.current;
+
+        const contact = on("p-contact");
+        expect(contact.canCreateCase).toBe(true);
+        expect(contact.can("deployments", "create")).toBe(true);
+        const other = on("p-other");
+        expect(other.canCreateCase).toBe(false);
+        expect(other.can("deployments", "create")).toBe(false);
+        expect(other.can("cases", "read")).toBe(true);
+      });
+
       it("defaults to false (full access) when the backend omits the field -- the normal case for a genuine customer/partner, who entity-service never classifies INTERNAL", () => {
         vi.mocked(useGetUserDetails).mockReturnValue({
           data: {

@@ -57,8 +57,8 @@ func main() {
 	// UMT_INTEGRATION_ACTOR_EMAIL is this service's own trusted M2M actor
 	// identity, asserted on POST /cases/{id}/comments (CreateCaseComment)
 	// and POST /cases/{id}/tags (AddCaseTag), as entity-service's
-	// actorEmail field. It must match an entry in entity-service's
-	// M2M_TRUSTED_ACTOR_EMAILS allowlist or every call needing it 403s.
+	// actorEmail field. entity-service honors it only when this service's
+	// client id is in its M2M_CLIENT_IDS, or every call needing it 403s.
 	// Optional here at startup by design: an empty/unset value is a
 	// deploy-time misconfiguration, not something this service validates
 	// defensively -- the resulting entity-service 403 surfaces normally.
@@ -134,8 +134,12 @@ func main() {
 	mux.HandleFunc("GET /opportunities/{id}", opportunityHandler.GetOpportunity)
 	mux.HandleFunc("POST /invoices/search", invoiceHandler.SearchInvoices)
 	mux.HandleFunc("GET /invoices/{id}", invoiceHandler.GetInvoice)
-	mux.HandleFunc("POST /outages/search", outageHandler.SearchOutages)
-	mux.HandleFunc("GET /outages/{id}", outageHandler.GetOutage)
+	// Outage reads make extra upstream calls, so keep them under the WriteTimeout.
+	withDeadline := func(h http.HandlerFunc) http.Handler {
+		return middleware.Deadline(productapi.RequestBudget, h)
+	}
+	mux.Handle("POST /outages/search", withDeadline(outageHandler.SearchOutages))
+	mux.Handle("GET /outages/{id}", withDeadline(outageHandler.GetOutage))
 	mux.HandleFunc("POST /project-opportunity-links/search", projectOpportunityLinkHandler.SearchProjectOpportunityLinks)
 	mux.HandleFunc("POST /incidents", incidentHandler.CreateIncident)
 	mux.HandleFunc("PATCH /incidents/{id}", incidentHandler.PatchIncident)

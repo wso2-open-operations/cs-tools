@@ -71,6 +71,9 @@ type fakeProjectAccessChecker struct {
 	err   error
 	calls int
 
+	// contacts is what ListProjectContacts returns (the read-only owner check).
+	contacts []entity.ProjectContact
+
 	// SearchDeployments: the deployments the caller can see, by number.
 	visibleDeployments map[string]bool
 	searchErr          error
@@ -81,6 +84,10 @@ type fakeProjectAccessChecker struct {
 func (f *fakeProjectAccessChecker) GetProject(context.Context, string) (entity.ProjectDetailsView, error) {
 	f.calls++
 	return entity.ProjectDetailsView{}, f.err
+}
+
+func (f *fakeProjectAccessChecker) ListProjectContacts(context.Context, string) ([]entity.ProjectContact, error) {
+	return f.contacts, nil
 }
 
 func (f *fakeProjectAccessChecker) SearchDeployments(_ context.Context, req entity.SearchDeploymentsRequest) (entity.SearchDeploymentsResponse, error) {

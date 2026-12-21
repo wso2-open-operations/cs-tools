@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/middleware"
 )
 
 // fakeEntityProjectClient records the UpdateProjectRequest it received.
@@ -35,6 +36,24 @@ type fakeEntityProjectClient struct {
 	gotReq entity.UpdateProjectRequest
 	called bool
 	err    error
+	// project and contacts feed the Internal App Support admin check.
+	project  entity.ProjectDetailsView
+	contacts []entity.ProjectContact
+	userType string
+}
+
+func (f *fakeEntityProjectClient) GetMe(context.Context) (entity.GetUserMeResponse, error) {
+	return entity.GetUserMeResponse{UserType: f.userType}, nil
+}
+
+func (f *fakeEntityProjectClient) GetProject(_ context.Context, id string) (entity.ProjectDetailsView, error) {
+	p := f.project
+	p.ID = id
+	return p, nil
+}
+
+func (f *fakeEntityProjectClient) ListProjectContacts(context.Context, string) ([]entity.ProjectContact, error) {
+	return f.contacts, nil
 }
 
 func (f *fakeEntityProjectClient) UpdateProject(_ context.Context, id string, req entity.UpdateProjectRequest) (entity.UpdateProjectResponse, error) {
@@ -58,7 +77,7 @@ func TestPatchProject_RouteExists(t *testing.T) {
 	mux.HandleFunc("PATCH /projects/{id}", NewProjectHandler(fake).PatchProject)
 
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasAgent":true}`))
+	mux.ServeHTTP(rec, withRoleGrant(authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasAgent":true}`)))
 
 	if rec.Code == http.StatusNotFound {
 		t.Fatal("PATCH /projects/{id} returned 404: the route is not registered")
@@ -103,7 +122,7 @@ func TestPatchProject_ExactlyOneField(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeEntityProjectClient{}
 			rec := httptest.NewRecorder()
-			req := authedRequest(http.MethodPatch, "/projects/"+testProjectID, tt.body)
+			req := withRoleGrant(authedRequest(http.MethodPatch, "/projects/"+testProjectID, tt.body))
 			req.SetPathValue("id", testProjectID)
 
 			NewProjectHandler(fake).PatchProject(rec, req)
@@ -124,7 +143,7 @@ func TestPatchProject_ExactlyOneField(t *testing.T) {
 func TestPatchProject_ReturnsTheProject(t *testing.T) {
 	fake := &fakeEntityProjectClient{}
 	rec := httptest.NewRecorder()
-	req := authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasKbReferences":true}`)
+	req := withRoleGrant(authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasKbReferences":true}`))
 	req.SetPathValue("id", testProjectID)
 
 	NewProjectHandler(fake).PatchProject(rec, req)
@@ -191,6 +210,60 @@ func TestPatchProject_RejectsUnknownFields(t *testing.T) {
 			}
 			if fake.called {
 				t.Error("the project was updated despite an undocumented property in the request")
+			}
+		})
+	}
+}
+
+// withRoleGrant marks the request as one the route let through because the
+// caller holds projects:update (a global customer_admin).
+func withRoleGrant(r *http.Request) *http.Request {
+	return r.WithContext(middleware.WithGrantedAction(r.Context(), middleware.ActionUpdate))
+}
+
+// TestPatchProject_WhoMayUpdate: a global customer_admin may update a project
+// that is not Internal App Support; an INTERNAL-type user who is the project's
+// own Admin contact may too, with or without the global role; an external user
+// is never promoted by a contact row; on an Internal App Support project the
+// global role alone is refused.
+func TestPatchProject_WhoMayUpdate(t *testing.T) {
+	admin := []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"ADMIN"}}}
+	member := []entity.ProjectContact{{Email: "customer@example.com", Roles: []string{"USER"}}}
+	in, ext := entity.UserTypeInternal, "EXTERNAL"
+	cases := []struct {
+		name     string
+		subType  string
+		userType string
+		role     bool
+		contacts []entity.ProjectContact
+		want     int
+		wantCall bool
+	}{
+		{"internal app, project admin with global role", "internal_app_support", in, true, admin, http.StatusOK, true},
+		{"internal app, project admin without global role", "internal_app_support", in, false, admin, http.StatusOK, true},
+		{"internal app, global role only", "internal_app_support", in, true, member, http.StatusForbidden, false},
+		{"other type, global role only", "regular_support", ext, true, member, http.StatusOK, true},
+		{"other type, internal project admin without global role", "regular_support", in, false, admin, http.StatusOK, true},
+		{"other type, internal plain member", "regular_support", in, false, member, http.StatusForbidden, false},
+		{"other type, internal non-member", "regular_support", in, false, nil, http.StatusForbidden, false},
+		{"other type, external project admin without global role", "regular_support", ext, false, admin, http.StatusForbidden, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeEntityProjectClient{
+				project:  entity.ProjectDetailsView{SubscriptionType: tc.subType},
+				contacts: tc.contacts,
+				userType: tc.userType,
+			}
+			req := authedRequest(http.MethodPatch, "/projects/"+testProjectID, `{"hasAgent":true}`)
+			if tc.role {
+				req = withRoleGrant(req)
+			}
+			req.SetPathValue("id", testProjectID)
+			rec := httptest.NewRecorder()
+			NewProjectHandler(fake).PatchProject(rec, req)
+			if rec.Code != tc.want || fake.called != tc.wantCall {
+				t.Fatalf("status=%d called=%v; want %d / %v", rec.Code, fake.called, tc.want, tc.wantCall)
 			}
 		})
 	}

@@ -64,6 +64,7 @@ import {
   SETTINGS_USER_EMPTY_MESSAGE,
   SETTINGS_USER_INVITE_ALREADY_RUNNING,
   SETTINGS_USER_ADDING_NOTICE,
+  SETTINGS_USER_ADD_SUCCESS,
   SETTINGS_USER_INVITE_SUCCESS,
   SETTINGS_USER_INVITING_NOTICE,
   SETTINGS_USER_SYSTEM_USER_ADD_SUCCESS,
@@ -76,6 +77,7 @@ import {
   SETTINGS_USER_RESEND_ERROR,
   SETTINGS_USER_RESEND_SUCCESS,
   SETTINGS_USER_RESEND_TOOLTIP,
+  SETTINGS_USER_NO_ROLE_LABEL,
   SETTINGS_USER_RETRY_TOOLTIP,
   SETTINGS_USER_SYSTEM_USER_PENDING_PROCESSING_TOOLTIP,
   SETTINGS_USER_SYSTEM_USER_RETRY_TOOLTIP,
@@ -108,6 +110,7 @@ import type { CreateProjectContactRequest } from "@features/settings/types/users
 import type { ProjectContact } from "@features/settings/types/users";
 import type { SettingsUserManagementProps } from "@features/settings/types/settings";
 import { joinStaffName } from "@utils/staffNameMarker";
+import { isInternalAppSupportProject } from "@utils/permission";
 
 /**
  * User management section: stat cards, search, table, role permissions.
@@ -121,6 +124,8 @@ export default function SettingsUserManagement({
   projectTypeLabel,
 }: SettingsUserManagementProps): JSX.Element {
   const theme = useTheme();
+  // Internal App Support users are added at once, not invited.
+  const isInternalApp = isInternalAppSupportProject(projectTypeLabel);
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(SETTINGS_USER_PAGE_SIZE);
@@ -189,7 +194,7 @@ export default function SettingsUserManagement({
     },
     onInvited: (email, request) =>
       showSuccess(
-        `${request.isCsIntegrationUser ? SETTINGS_USER_SYSTEM_USER_ADD_SUCCESS : SETTINGS_USER_INVITE_SUCCESS}: ${email}`,
+        `${request.isCsIntegrationUser ? SETTINGS_USER_SYSTEM_USER_ADD_SUCCESS : isInternalApp ? SETTINGS_USER_ADD_SUCCESS : SETTINGS_USER_INVITE_SUCCESS}: ${email}`,
       ),
     onFailed: (email, message) => showError(`${email}: ${message}`),
   });
@@ -214,12 +219,12 @@ export default function SettingsUserManagement({
       }
       setIsAddModalOpen(false);
       showSuccess(
-        data.isCsIntegrationUser
+        data.isCsIntegrationUser || isInternalApp
           ? `Adding ${data.contactEmail}. ${SETTINGS_USER_ADDING_NOTICE}`
           : `Inviting ${data.contactEmail}. ${SETTINGS_USER_INVITING_NOTICE}`,
       );
     },
-    [pendingInvites, showSuccess, showError],
+    [pendingInvites, showSuccess, showError, isInternalApp],
   );
 
   // Rows whose resend is still running. The mutation's own variables and
@@ -465,19 +470,7 @@ export default function SettingsUserManagement({
                     </Box>
                   </TableCell>
                   <TableCell>
-                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-                      {getRoleBadges(contact).map((badge) => (
-                        <Chip
-                          key={badge.label}
-                          size="small"
-                          icon={<badge.Icon size={12} />}
-                          label={badge.label}
-                          variant="outlined"
-                          color={badge.chipColor}
-                          sx={getRoleChipSx(badge.chipColor)}
-                        />
-                      ))}
-                    </Box>
+                    <RoleBadgeList contact={contact} />
                   </TableCell>
                   <TableCell>
                     <Chip
@@ -670,6 +663,33 @@ interface PendingInviteRowProps {
   onDismiss: (email: string) => void;
 }
 
+/** Role chips for a contact, or a muted note when the contact holds no project role. */
+function RoleBadgeList({ contact }: { contact: ProjectContact }): JSX.Element {
+  const badges = getRoleBadges(contact);
+  if (badges.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        {SETTINGS_USER_NO_ROLE_LABEL}
+      </Typography>
+    );
+  }
+  return (
+    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+      {badges.map((badge) => (
+        <Chip
+          key={badge.label}
+          size="small"
+          icon={<badge.Icon size={12} />}
+          label={badge.label}
+          variant="outlined"
+          color={badge.chipColor}
+          sx={getRoleChipSx(badge.chipColor)}
+        />
+      ))}
+    </Box>
+  );
+}
+
 /**
  * A table row for an invitation that is not yet a contact: shown straight
  * away with the details the admin entered, so the page never waits on the
@@ -778,19 +798,7 @@ function PendingInviteRow({
         </Box>
       </TableCell>
       <TableCell>
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-          {getRoleBadges(roleSource).map((badge) => (
-            <Chip
-              key={badge.label}
-              size="small"
-              icon={<badge.Icon size={12} />}
-              label={badge.label}
-              variant="outlined"
-              color={badge.chipColor}
-              sx={getRoleChipSx(badge.chipColor)}
-            />
-          ))}
-        </Box>
+        <RoleBadgeList contact={roleSource} />
       </TableCell>
       <TableCell>
         {/* Processing can arrive with no toast, so announce the change. */}

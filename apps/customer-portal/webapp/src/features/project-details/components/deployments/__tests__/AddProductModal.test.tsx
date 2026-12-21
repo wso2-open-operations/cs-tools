@@ -300,7 +300,7 @@ describe("AddProductModal", () => {
         hidden: true,
       }),
     );
-    expect(productCombobox).toHaveTextContent(/WSO2 API Manager/);
+    expect(productCombobox).toHaveValue("WSO2 API Manager");
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(mockOnClose).toHaveBeenCalled();
@@ -326,7 +326,7 @@ describe("AddProductModal", () => {
     // After reset, Product Name should be cleared (empty selection)...
     expect(
       screen.getByRole("combobox", { name: /Product Name/ }),
-    ).not.toHaveTextContent("WSO2 API Manager");
+    ).toHaveValue("");
 
     // ...but the option list itself must still be populated, not wiped -
     // regression check for the "resetForm cleared products without a
@@ -360,7 +360,7 @@ describe("AddProductModal", () => {
         hidden: true,
       }),
     );
-    expect(productCombobox).toHaveTextContent(/WSO2 API Manager/);
+    expect(productCombobox).toHaveValue("WSO2 API Manager");
 
     rerender(
       <AddProductModal
@@ -383,7 +383,7 @@ describe("AddProductModal", () => {
 
     expect(
       screen.getByRole("combobox", { name: /Product Name/ }),
-    ).not.toHaveTextContent("WSO2 API Manager");
+    ).toHaveValue("");
   });
 
   it("should tell version records that share a version apart by their profile", async () => {

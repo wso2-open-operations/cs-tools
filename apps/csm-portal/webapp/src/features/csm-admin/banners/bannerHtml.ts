@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { isBlankHtml, sanitizeBannerHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { isBlankHtml, sanitizeAnnouncementHtml, sanitizeBannerHtml } from "@utils/sanitizeHtml";
 
 /**
  * An image banner is a picture. A text banner is a message in one of the four
@@ -198,7 +198,7 @@ export function buildBannerHtml(content: BannerContent, id = ""): string {
   const bannerId = id.trim();
   const isImage = type === "image";
   const isNotice = type === "info" || type === "warning" || type === "error" || type === "success";
-  const messageHtml = compactMessageHtml(sanitizeRichTextHtml(message));
+  const messageHtml = compactMessageHtml(sanitizeAnnouncementHtml(message));
   const hasMessage = !isBlankHtml(messageHtml) && !isImage;
 
   const image = isImage && imageUrl
