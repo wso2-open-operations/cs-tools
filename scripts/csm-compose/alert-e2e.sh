@@ -39,17 +39,21 @@
 #                           ANTHROPIC_API_KEY and CLAUDE_BASE_URL; passed to compose, never printed). Billed: normally three
 #                           model calls per run (S16 one, S17 and S19 none, S18 two); a retried call (the SDK's one retry, or entity-service retrying a failed
 #                           window) is billed again. ALERT_E2E_KEEP=1 keeps everything afterwards
-#   alert-e2e.sh demo       local: D1, the narrated demo: S16's alerts, then two more inside their window, followed step by step to a smart incident that
-#                           stays open; the local portal and csm-notification-service are pointed at it, and its card
-#                           goes to the Chat space whose webhook is in ALERT_E2E_DEMO_CHAT_FILE (outside the repository,
-#                           ALERT_E2E_DEMO_CHAT_WEBHOOK=<url>), and only there, whatever room the group has. One model call. Stays up until 'alert-e2e.sh down'.
+#   alert-e2e.sh demo [n|name]   local: a narrated smart incident demo, picked from a numbered list (Enter = the last
+#                           one run; a number or name skips the list): 1 group (S16's alerts, then two more inside their
+#                           window, to a smart incident left open; one model call), 2 recover (no model call), 3 continue
+#                           (two windows, two smart incidents; two model calls), 4 default-service (no model call),
+#                           5 fallback (stops csm-ai-integration-service for the run; no model call). The local portal
+#                           and csm-notification-service are pointed at it, and its cards go to the Chat space whose
+#                           webhook is in ALERT_E2E_DEMO_CHAT_FILE (outside the repository, ALERT_E2E_DEMO_CHAT_WEBHOOK=<url>),
+#                           and only there, whatever room the group has. Stays up until 'alert-e2e.sh down'.
 #                           Needs the base stack's kafka running (incident.created, so the Chat cards); refuses without it
-#   alert-e2e.sh demo-dev   D1 against the dev environment, no containers: the same narration, through dev's alert API
-#                           (ALERT_E2E_EDGE_URL, e.g. https://<user>:<password>@<alert API>/{source}; the APIM key is
-#                           asked for, hidden, unless ALERT_E2E_EDGE_HEADER is set) and dev's database
-#                           (ALERT_E2E_DATABASE_URL, read access). ALERT_E2E_PORTAL_URL prints the dev portal link. Raises
-#                           3 alert incidents and 1 smart incident there (left open) and makes one billed model call;
-#                           needs ALERT_E2E_DEV_CONFIRM=yes
+#   alert-e2e.sh demo-dev [n|name]   the same list against the dev environment (5 excepted), no containers: the same
+#                           narration, through dev's alert API (ALERT_E2E_EDGE_URL, e.g.
+#                           https://<user>:<password>@<alert API>/{source}; the APIM key is asked for, hidden, unless
+#                           ALERT_E2E_EDGE_HEADER is set) and dev's database (ALERT_E2E_DATABASE_URL, read access).
+#                           ALERT_E2E_PORTAL_URL prints the dev portal link. Raises real incidents there (left open);
+#                           needs ALERT_E2E_DEV_CONFIRM=yes, and says first what the chosen demo raises and costs
 #   alert-e2e.sh up | run | down   the local steps one at a time
 #
 # Local needs the base stack's postgres (docker compose up -d postgres); with its kafka running too, incident.created
@@ -63,6 +67,7 @@
 # (hybrid's S12 is local and CI only); ALERT_E2E_SOURCES picks the sources (default prometheus).
 set -euo pipefail
 
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" # the usage below is printed from it after the cd
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 COMPOSE=(docker compose -f docker-compose.yml -f scripts/csm-compose/alert-e2e.compose.yml)
@@ -74,6 +79,95 @@ SB_LOCAL="Endpoint=sb://127.0.0.1;SharedAccessKeyName=RootManageSharedAccessKey;
 
 psql_db() { "${COMPOSE[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -q "$@"; }
 log() { printf '\n== %s\n' "$*"; }
+
+# DEMOS are the narrated smart incident demos, numbered as the menu shows them: key|title|billed model calls|where it
+# runs (both, or local only)|what it raises. In step with demoScenarios in entity-service/internal/server/
+# alert_e2e_demo_test.go (TestDemoMenuMatchesTheHarness checks it).
+DEMOS=(
+  "group|Group related alerts: one window, late alerts join it, AI analysis, smart incident and its notes|1|both|5 alert incidents and 1 smart incident"
+  "recover|Every alert type recovers inside its window: no smart incident, no model call|0|both|2 alert incidents, no smart incident"
+  "continue|The problem grows after its window closed: the next window continues the smart incident|2|both|5 alert incidents and 2 smart incidents"
+  "default-service|Alerts with no service of their own (the Default service) are never grouped|0|both|3 alert incidents, no smart incident"
+  "fallback|The AI service is down: every alert still gets its incident and the window falls back|0|local|3 alert incidents, no smart incident"
+)
+
+demo_field() { # entry field(1-5)
+  local IFS='|' f
+  read -ra f <<< "$1"
+  printf '%s' "${f[$(($2 - 1))]}"
+}
+
+# demo_key prints the key of the demo a choice names (its number or key, any case), for the target; it prints nothing
+# and returns 1 for no such demo, 2 for a local-only one on dev.
+demo_key() { # target choice
+  local choice i=0 e
+  choice=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+  for e in "${DEMOS[@]}"; do
+    i=$((i + 1))
+    if [ "$choice" = "$i" ] || [ "$choice" = "$(demo_field "$e" 1)" ]; then
+      if [ "$1" = dev ] && [ "$(demo_field "$e" 4)" = local ]; then return 2; fi
+      demo_field "$e" 1
+      return 0
+    fi
+  done
+  return 1
+}
+
+# demo_choice prints the key of the demo to run on a target (local or dev): the one named (an argument, else
+# ALERT_E2E_DEMO), else the one picked from the numbered menu, where Enter takes the last demo run on that target (the
+# first before any). Without a terminal (CI), or ALERT_E2E_DEMO_ASK=1, it does not ask: it takes that default. The choice
+# is remembered in ${XDG_STATE_HOME:-~/.local/state}/alert-e2e/last-demo-<target>, outside the repository. The menu
+# goes to stderr, the key to stdout.
+demo_choice() { # target [name]
+  local target=$1 named=${2:-${ALERT_E2E_DEMO:-}} dir file last="" key rc i=0 e answer
+  dir="${XDG_STATE_HOME:-$HOME/.local/state}/alert-e2e"
+  file="$dir/last-demo-$target"
+  [ -f "$file" ] && last=$(head -1 "$file")
+  if [ -n "$named" ]; then
+    key=$(demo_key "$target" "$named") && rc=0 || rc=$?
+    case $rc in
+      1) echo "no demo '$named': pick 1-${#DEMOS[@]} or a name ($(for e in "${DEMOS[@]}"; do printf '%s ' "$(demo_field "$e" 1)"; done))" >&2; return 2 ;;
+      2) echo "demo '$named' is local only: it stops a service of the local stack. Run it with 'alert-e2e.sh demo'." >&2; return 2 ;;
+    esac
+  else
+    key=$(demo_key "$target" "$last" 2>/dev/null) || key=$(demo_field "${DEMOS[0]}" 1)
+    local def_n=0
+    for e in "${DEMOS[@]}"; do i=$((i + 1)); [ "$(demo_field "$e" 1)" = "$key" ] && def_n=$i; done
+    if [ -t 0 ] || [ "${ALERT_E2E_DEMO_ASK:-}" = 1 ]; then
+      {
+        echo
+        echo "Smart incident demos ($target):"
+        i=0
+        for e in "${DEMOS[@]}"; do
+          i=$((i + 1))
+          local calls note
+          calls=$(demo_field "$e" 3)
+          case $calls in 0) note="no model call" ;; 1) note="1 billed model call" ;; *) note="$calls billed model calls" ;; esac
+          if [ "$target" = dev ] && [ "$(demo_field "$e" 4)" = local ]; then note="local only"; fi
+          printf '  %d) %-16s %s\n     %-16s raises %s; %s\n' "$i" "$(demo_field "$e" 1)" "$(demo_field "$e" 2)" "" "$(demo_field "$e" 5)" "$note"
+        done
+      } >&2
+      while :; do
+        printf 'Pick a demo [1-%d or its name; Enter = %d %s]: ' "${#DEMOS[@]}" "$def_n" "$key" >&2
+        IFS= read -r answer || answer=""
+        [ -n "$answer" ] || break
+        local picked
+        picked=$(demo_key "$target" "$answer") && rc=0 || rc=$?
+        case $rc in
+          0) key=$picked; break ;;
+          1) echo "  no demo '$answer'" >&2 ;;
+          2) echo "  '$answer' is local only: it stops a service of the local stack" >&2 ;;
+        esac
+      done
+    else
+      local cmd=demo
+      [ "$target" = dev ] && cmd=demo-dev
+      echo "demo: $key (the last one run on $target; name another with 'alert-e2e.sh $cmd <number|name>')" >&2
+    fi
+  fi
+  mkdir -p "$dir" && printf '%s\n' "$key" > "$file"
+  printf '%s\n' "$key"
+}
 
 # compose_files_of prints, one per line, the compose files a running service was started with (its compose label),
 # leaving out the alert e2e overlays; docker-compose.yml when none is left. A file that no longer exists is kept: the
@@ -339,8 +433,8 @@ smart() {
   fi
 }
 
-# demo runs D1, the narrated demo of the smart incident creator: S16's alerts followed step by step to a smart incident
-# that stays open. The local portal and csm-notification-service are pointed at the e2e stack (alert-e2e.demo.compose.yml)
+# demo runs the narrated smart incident demo in ALERT_E2E_DEMO (picked by demo_choice), followed step by step; what
+# it raises stays open. The local portal and csm-notification-service are pointed at the e2e stack (alert-e2e.demo.compose.yml)
 # so the incident opens in the portal and its card reaches the Chat space in ALERT_E2E_DEMO_CHAT_FILE. Everything stays
 # up afterwards; `alert-e2e.sh down` removes it and recreates the portal and notification service from the compose files
 # they were started with (sre-e2e.compose.yml included).
@@ -408,7 +502,14 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
   done
   wait_for 90 "csm-notification-service" sh -c "${COMPOSE[*]} logs csm-notification-service 2>&1 | grep -q 'consumer'"
 
-  log "demo: the smart incident creator, step by step (real model)"
+  local entry e
+  for e in "${DEMOS[@]}"; do [ "$(demo_field "$e" 1)" = "$ALERT_E2E_DEMO" ] && entry=$e; done
+  log "demo $ALERT_E2E_DEMO: $(demo_field "$entry" 2)"
+  if [ "$ALERT_E2E_DEMO" = fallback ]; then
+    log "stopping csm-ai-integration-service: the creator cannot reach the AI during this demo"
+    "${COMPOSE[@]}" stop csm-ai-integration-service >/dev/null
+    export ALERT_E2E_DEMO_AI_DOWN=1
+  fi
   # Chat: the notification service logs a smart incident's incident.created ("not calling") and any card it could not
   # post; nothing else, so these lines are shown as they come.
   # The follower is a job of its own (set -m gives it its own process group), so stopping it stops the whole pipeline
@@ -425,9 +526,9 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
   # shellcheck disable=SC2064 # the id is fixed now, while it is in scope
   trap "kill -- -$follower 2>/dev/null || true" EXIT
   # shellcheck disable=SC2064
-  trap "kill -- -$follower 2>/dev/null || true; exit 130" INT TERM
+  trap "kill -- -$follower 2>/dev/null || true; [ \"\$ALERT_E2E_DEMO\" != fallback ] || ${COMPOSE[*]} start csm-ai-integration-service >/dev/null 2>&1; exit 130" INT TERM
   local rc=0
-  (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE=demo ALERT_E2E_TARGET=local \
+  (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE=demo ALERT_E2E_TARGET=local ALERT_E2E_DEMO="$ALERT_E2E_DEMO" \
     ALERT_E2E_DATABASE_URL="postgres://postgres:devpassword@127.0.0.1:5433/$DB?sslmode=disable" \
     ALERT_E2E_SMART_WINDOW="${ALERT_E2E_SMART_WINDOW:-20s}" ALERT_E2E_DEMO_RESULT_FILE="$WORK/demo-result" \
     AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=us-east-1 \
@@ -440,8 +541,18 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
   kill -- -"$follower" 2>/dev/null || true
   wait "$follower" 2>/dev/null || true # reaped quietly: bash 3.2 would print "Terminated"
   trap - EXIT INT TERM
-  log "model call: token usage and estimated cost (counts only)"
-  "${COMPOSE[@]}" logs --no-log-prefix csm-ai-integration-service 2>&1 | grep 'smart incident analyse: token usage' | tail -1 || echo "no model call was made"
+  if [ "$ALERT_E2E_DEMO" = fallback ]; then
+    log "starting csm-ai-integration-service again"
+    "${COMPOSE[@]}" start csm-ai-integration-service >/dev/null
+  fi
+  log "model calls: token usage and estimated cost (counts only)"
+  local calls
+  calls=$(demo_field "$entry" 3)
+  if [ "$calls" -gt 0 ]; then
+    "${COMPOSE[@]}" logs --no-log-prefix csm-ai-integration-service 2>&1 | grep 'smart incident analyse: token usage' | tail -"$calls" || echo "no model call was made"
+  else
+    echo "none: this demo makes no model call"
+  fi
   if [ "$rc" -ne 0 ]; then
     echo "--- entity-service log (smart incident lines)" >&2
     "${COMPOSE[@]}" logs alert-entity-service 2>&1 | grep -i 'smart incident' | tail -20 >&2
@@ -521,7 +632,7 @@ down() {
   echo "alert e2e removed"
 }
 
-# demo_dev runs D1 against the dev environment: nothing local starts, and nothing is written to dev's database by the
+# demo_dev runs the demo in ALERT_E2E_DEMO against the dev environment: nothing local starts, and nothing is written to dev's database by the
 # harness; the alerts go through dev's alert API like any monitoring source's.
 demo_dev() {
   : "${ALERT_E2E_DATABASE_URL:?set ALERT_E2E_DATABASE_URL to the dev database; read access is enough}"
@@ -530,9 +641,12 @@ demo_dev() {
     exit 2
   fi
   if [ "${ALERT_E2E_DEV_CONFIRM:-}" != yes ]; then
-    echo "demo-dev sends 5 alerts (3, then 2 more inside the window) to dev's alert API: they raise 5 real incidents there (service e2e-orders-api-...), which may" >&2
-    echo "page whoever dev pages for the Default service's group, and one smart incident, left open, after one billed model" >&2
-    echo "call. Set ALERT_E2E_DEV_CONFIRM=yes to run it." >&2
+    local entry e calls
+    for e in "${DEMOS[@]}"; do [ "$(demo_field "$e" 1)" = "$ALERT_E2E_DEMO" ] && entry=$e; done
+    calls=$(demo_field "$entry" 3)
+    echo "demo-dev $ALERT_E2E_DEMO sends alerts to dev's alert API: it raises $(demo_field "$entry" 5) there, left open" >&2
+    echo "(service e2e-orders-api-...), which may page whoever dev pages for that service's group; $calls billed model call(s)." >&2
+    echo "Set ALERT_E2E_DEV_CONFIRM=yes to run it." >&2
     exit 2
   fi
   if [ -z "${ALERT_E2E_EDGE_HEADER:-}" ]; then
@@ -542,8 +656,8 @@ demo_dev() {
     export ALERT_E2E_EDGE_HEADER="Ocp-Apim-Subscription-Key: $key"
   fi
   export ALERT_E2E_RUN="${ALERT_E2E_RUN:-dev$(date +%s)}"
-  log "D1 against the dev environment"
-  (cd entity-service && ALERT_E2E=1 ALERT_E2E_TARGET=dev ALERT_E2E_MODE=demo \
+  log "demo $ALERT_E2E_DEMO against the dev environment"
+  (cd entity-service && ALERT_E2E=1 ALERT_E2E_TARGET=dev ALERT_E2E_MODE=demo ALERT_E2E_DEMO="$ALERT_E2E_DEMO" \
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 10m)
 }
 
@@ -552,7 +666,12 @@ case "${1:-all}" in
   run) run ;;
   down) down ;;
   dev) dev ;;
-  demo-dev) demo_dev ;;
+  demo-dev)
+    ALERT_E2E_DEMO=$(demo_choice dev "${2:-}")
+    export ALERT_E2E_DEMO
+    demo_dev
+    ;;
+  demo-choice) demo_choice "${2:?local or dev}" "${3:-}" ;;
   observe) observe ;;
   ci) ci ;;
   smart)
@@ -562,6 +681,8 @@ case "${1:-all}" in
     smart
     ;;
   demo)
+    ALERT_E2E_DEMO=$(demo_choice local "${2:-}")
+    export ALERT_E2E_DEMO
     check_ai_env_file
     require_kafka
     up
@@ -572,5 +693,5 @@ case "${1:-all}" in
     up
     run
     ;;
-  *) sed -n '18,58p' "$0"; exit 2 ;;
+  *) sed -n '18,67p' "$SELF"; exit 2 ;;
 esac

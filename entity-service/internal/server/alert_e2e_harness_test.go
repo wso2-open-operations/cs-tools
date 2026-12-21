@@ -102,9 +102,14 @@ func TestServeAlertE2EHarness(t *testing.T) {
 			h.scenario(t, sc)
 		}
 	case "demo":
-		// Also on dev (alert-e2e.sh demo-dev): it raises 3 alert incidents and one smart incident there, leaves the
-		// smart incident open and makes one billed model call; it writes nothing to the database itself.
-		h.scenario(t, e2eScenario{"D1", "demo: the smart incident creator, step by step, from the monitoring source to the smart incident", true, h.smartDemo, ""})
+		// ALERT_E2E_DEMO picks one narrated demo (demoScenarios) by number or key, the first when unset. Every demo but
+		// D5 also runs on dev (alert-e2e.sh demo-dev): it raises real incidents there and leaves them open, and writes
+		// nothing to the database itself.
+		d, err := pickDemo(os.Getenv("ALERT_E2E_DEMO"), h.dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.scenario(t, e2eScenario{d.id, "demo: " + d.title, !d.localOnly, func(t *testing.T) { d.run(h, t) }, ""})
 	case "hybrid":
 		if h.dev {
 			t.Fatal("ALERT_E2E_MODE=hybrid has no dev scenario yet (S12 runs locally and in CI only): run dev in v2")
