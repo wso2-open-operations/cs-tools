@@ -34,7 +34,7 @@ import {
   type LexicalNode,
 } from "lexical";
 import Editor from "./Editor";
-import { inlineImageMaxBytes } from "@config/attachmentLimitsConfig";
+import { BYTES_PER_MB, DEFAULT_INLINE_IMAGE_MAX_MB } from "@config/attachmentLimitsConfig";
 import { hasCommentContent, preprocessCommentBodyHtml, trimTrailingLineBreaks } from "../../features/csm-cases/utils/commentContent";
 import { sanitizeRichTextHtml } from "@utils/sanitizeHtml";
 import { htmlToPdfPlainText } from "@utils/pdfReportKit";
@@ -871,7 +871,7 @@ describe.each(CONFIGS)("[%s] Keep Formatting of an image copied out of an editor
   });
 
   it("a data: image over the size limit becomes its alt text and the user is told", async () => {
-    const big = `data:image/png;base64,${"A".repeat(Math.ceil(((inlineImageMaxBytes() + 1024) * 4) / 3))}`;
+    const big = `data:image/png;base64,${"A".repeat(Math.ceil(((DEFAULT_INLINE_IMAGE_MAX_MB * BYTES_PER_MB + 1024) * 4) / 3))}`;
     const { m } = await keep(IN_APP(big), withImages(big));
     expect(m.html()).not.toContain("<img");
     expect(m.html()).toContain("pic");
