@@ -59,11 +59,14 @@ type OrgCount struct {
 	ActiveUsers int    `json:"activeUsers"`
 }
 
-// Batch is the body of entity-service's POST /wso2-cloud/monthly-active-users.
+// Batch is the body of entity-service's POST /wso2-cloud/monthly-active-users. Final is set on a month's last
+// batch: entity-service marks the month computed only then, so a run that stops part way leaves a month never
+// computed before unknown rather than 0 for the orgs it did not send.
 type Batch struct {
 	Month      string     `json:"month"` // YYYY-MM
 	ComputedAt time.Time  `json:"computedAt"`
 	Items      []OrgCount `json:"items"`
+	Final      bool       `json:"final"`
 }
 
 // Options tune a run.
@@ -82,7 +85,8 @@ type Options struct {
 
 // Run returns the task handler: it computes the current month so far and the previous month (late events), and
 // stores every org's count. A month whose orgs do not all fit (Moesif reports some left out) fails the run instead
-// of storing part of it.
+// of storing part of it. Both months are always tried: one failing does not stop the other, and the run fails with
+// both errors. A failed run is retried by the engine on its next tick.
 func Run(src Aggregator, dst Recorder, opts Options, now func() time.Time) func(context.Context) error {
 	if opts.ExcludedActions == nil {
 		opts.ExcludedActions = DefaultExcludedActions
@@ -99,12 +103,13 @@ func Run(src Aggregator, dst Recorder, opts Options, now func() time.Time) func(
 	return func(ctx context.Context) error {
 		t := now().UTC()
 		current := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+		var errs []error
 		for _, month := range []time.Time{current.AddDate(0, -1, 0), current} {
 			if err := runMonth(ctx, src, dst, opts, month, t); err != nil {
-				return fmt.Errorf("wso2_cloud_mau %s: %w", month.Format("2006-01"), err)
+				errs = append(errs, fmt.Errorf("wso2_cloud_mau %s: %w", month.Format("2006-01"), err))
 			}
 		}
-		return nil
+		return errors.Join(errs...)
 	}
 }
 
@@ -155,9 +160,10 @@ func runMonth(ctx context.Context, src Aggregator, dst Recorder, opts Options, m
 	if opts.DryRun {
 		return nil
 	}
-	// One request even with no orgs, so the month is recorded as computed.
+	// One request even with no orgs, so the month is recorded as computed. The last batch is marked final.
 	for start := 0; start == 0 || start < len(items); start += opts.BatchSize {
-		batch := Batch{Month: month.Format("2006-01"), ComputedAt: now, Items: items[start:min(start+opts.BatchSize, len(items))]}
+		end := min(start+opts.BatchSize, len(items))
+		batch := Batch{Month: month.Format("2006-01"), ComputedAt: now, Items: items[start:end], Final: end == len(items)}
 		if err := dst.Record(ctx, batch); err != nil {
 			return fmt.Errorf("store counts: %w", err)
 		}
@@ -172,7 +178,7 @@ func Aggregation(excluded []string, maxOrgs, p, partitions int) map[string]any {
 	for _, a := range excluded {
 		mustNot = append(mustNot,
 			map[string]any{"term": map[string]any{"action_name.raw": a}},
-			map[string]any{"wildcard": map[string]any{"action_name.raw": "*." + a}})
+			map[string]any{"wildcard": map[string]any{"action_name.raw": "*." + escapeWildcard(a)}})
 	}
 	terms := map[string]any{"field": "company_id.raw", "size": maxOrgs}
 	if partitions > 1 {
@@ -200,6 +206,13 @@ func Aggregation(excluded []string, maxOrgs, p, partitions int) map[string]any {
 		},
 	}
 }
+
+// wildcardEscaper escapes the characters an Elasticsearch wildcard pattern treats as special, so an action name is
+// matched literally: unescaped, a "*" or "?" in WSO2_CLOUD_MAU_EXCLUDED_ACTIONS would widen the exclusion (a
+// leading "*" leaves out nearly every action).
+var wildcardEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`)
+
+func escapeWildcard(s string) string { return wildcardEscaper.Replace(s) }
 
 var errUnreadable = errors.New("moesif: the MAU aggregation's answer is not in the expected shape")
 

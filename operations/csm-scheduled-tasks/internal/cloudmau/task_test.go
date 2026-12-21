@@ -41,6 +41,8 @@ type fakeMoesif struct {
 	answers map[string]map[string]int
 	leftOut int64
 	err     error
+	// errMonth fails only the aggregations of that month (YYYY-MM).
+	errMonth map[string]error
 }
 
 func (f *fakeMoesif) AggregateEvents(_ context.Context, from, to time.Time, aggs map[string]any) (map[string]any, error) {
@@ -50,6 +52,9 @@ func (f *fakeMoesif) AggregateEvents(_ context.Context, from, to time.Time, aggs
 	}{from, to, aggs})
 	if f.err != nil {
 		return nil, f.err
+	}
+	if err := f.errMonth[from.Format("2006-01")]; err != nil {
+		return nil, err
 	}
 	buckets := []any{}
 	keys := []string{}
@@ -141,9 +146,43 @@ func TestRunSplitsIntoBatches(t *testing.T) {
 	if err := Run(src, dst, Options{BatchSize: 2}, clock)(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// November: one empty batch; December: 2 + 2 + 1.
+	// November: one empty batch; December: 2 + 2 + 1. Only each month's last batch is final.
 	if len(dst.batches) != 4 || len(dst.batches[3].Items) != 1 {
 		t.Fatalf("batches = %d", len(dst.batches))
+	}
+	for i, want := range []bool{true, false, false, true} {
+		if dst.batches[i].Final != want {
+			t.Errorf("batch %d (%s) final = %v, want %v", i, dst.batches[i].Month, dst.batches[i].Final, want)
+		}
+	}
+}
+
+func TestRunTriesBothMonthsWhenOneFails(t *testing.T) {
+	dst := &fakeRecorder{}
+	src := &fakeMoesif{
+		answers:  map[string]map[string]int{"2026-12": {"acme": 3}},
+		errMonth: map[string]error{"2026-11": errors.New("moesif timeout")},
+	}
+	err := Run(src, dst, Options{}, clock)(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "2026-11") || strings.Contains(err.Error(), "2026-12") {
+		t.Fatalf("err = %v, want only November's failure", err)
+	}
+	if len(dst.batches) != 1 || dst.batches[0].Month != "2026-12" || !dst.batches[0].Final {
+		t.Fatalf("December not stored after November failed: %+v", dst.batches)
+	}
+	// Both failing reports both.
+	src.errMonth["2026-12"] = errors.New("moesif timeout")
+	err = Run(src, &fakeRecorder{}, Options{}, clock)(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "2026-11") || !strings.Contains(err.Error(), "2026-12") {
+		t.Fatalf("err = %v, want both months", err)
+	}
+}
+
+func TestAggregationMatchesExcludedActionsLiterally(t *testing.T) {
+	// A "*" or "?" in an excluded action is not a wildcard: unescaped, "*" would leave out nearly every action.
+	body, _ := json.Marshal(Aggregation([]string{`we*ird?\name`}, 10, 0, 1))
+	if want := `"wildcard":{"action_name.raw":"*.we\\*ird\\?\\\\name"}`; !strings.Contains(string(body), want) {
+		t.Fatalf("aggregation lacks %s:\n%s", want, body)
 	}
 }
 

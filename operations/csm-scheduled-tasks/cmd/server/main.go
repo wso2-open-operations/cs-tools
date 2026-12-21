@@ -393,6 +393,9 @@ func main() {
 		plgSignupsClient    *plgsignups.Client
 		plgValidationClient *plgvalidation.Client
 		cloudMAUClient      *cloudmau.Client
+		// cloudMAUMoesif reads the same Moesif with its own, longer timeout: one MAU aggregation covers a whole month
+		// of events (up to WSO2_CLOUD_MAU_MAX_ORGS buckets, each with a distinct count), far more than a PLG page.
+		cloudMAUMoesif *moesif.Client
 	)
 	if plgMoesifSyncEnabled || plgValidationEnabled || cloudMAUEnabled {
 		moesifClient, err = moesif.NewClient(moesif.Config{
@@ -425,6 +428,17 @@ func main() {
 		if err != nil {
 			slog.Error("failed to construct entity-service PLG validation client", "err", err)
 			os.Exit(1)
+		}
+		if cloudMAUEnabled {
+			cloudMAUMoesif, err = moesif.NewClient(moesif.Config{
+				BaseURL: envString("MOESIF_BASE_URL", moesif.DefaultBaseURL),
+				APIKey:  mustEnv("MOESIF_API_KEY"),
+				Timeout: envDuration("WSO2_CLOUD_MAU_MOESIF_TIMEOUT", 2*time.Minute),
+			})
+			if err != nil {
+				slog.Error("failed to construct the WSO2 Cloud MAU Moesif client", "err", err)
+				os.Exit(1)
+			}
 		}
 		cloudMAUClient, err = cloudmau.NewClient(cloudmau.Config{
 			BaseURL:      entityServiceBaseURL,
@@ -1749,7 +1763,7 @@ func main() {
 		tasks = append(tasks, registry.Task{
 			Name:     cloudMAUTaskName,
 			Schedule: scheduleFor(scheduleOverrides, cloudMAUTaskName, "0 2 * * *"),
-			Handler: cloudmau.Run(moesifClient, cloudMAUClient, cloudmau.Options{
+			Handler: cloudmau.Run(cloudMAUMoesif, cloudMAUClient, cloudmau.Options{
 				ExcludedActions: excluded,
 				MaxOrgs:         envInt("WSO2_CLOUD_MAU_MAX_ORGS", 10000),
 				Partitions:      envInt("WSO2_CLOUD_MAU_PARTITIONS", 1),

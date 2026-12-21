@@ -242,3 +242,34 @@ func TestAggregateEventsRefusalsKeepTheBodyOut(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateEventsRefusalNamesOnlyTheErrorType(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{400, `{"error":{"type":"search_phase_execution_exception","reason":"secret-body","root_cause":[{"type":"illegal_argument_exception","reason":"secret-body"}]}}`,
+			"(search_phase_execution_exception, illegal_argument_exception)"},
+		{502, `{"error":{"type":"secret body with spaces"}}`, ""},
+		{400, `not json secret-body`, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		c, _ := NewClient(Config{BaseURL: srv.URL, APIKey: "k"})
+		_, err := c.AggregateEvents(context.Background(), from, to, map[string]any{})
+		srv.Close()
+		if err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("status %d: err = %v, want an error without the body", tc.status, err)
+			continue
+		}
+		if tc.want != "" && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("status %d: err = %v, want it to name %s", tc.status, err, tc.want)
+		}
+		if tc.want == "" && strings.Contains(err.Error(), "(") {
+			t.Errorf("status %d: err = %v, want no error type", tc.status, err)
+		}
+	}
+}
