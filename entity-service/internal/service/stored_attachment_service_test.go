@@ -67,21 +67,26 @@ type fakeStoredRepo struct {
 	}
 	deleted map[string]string // id -> deleted_by
 	// closedFiles is what ListClosedWorkItemFiles returns; closedBefore, closedLimit and
-	// closedSys record its last call. expired holds the ids MarkExpired was given.
-	closedFiles  []domain.StoredAttachmentRow
-	closedBefore time.Time
-	closedLimit  int
-	closedSys    bool
-	expired      []string
-	expireErr    error
-	deleteCtx    []bool // whether each MarkDeleted ran as the system
-	deleteOK     bool
-	completed    map[string]string // id -> storage key
-	completeCtx  []bool            // whether each MarkComplete ran as the system
-	completeOK   bool
-	failed       map[string]string // id -> detail
-	abandoned    []domain.AbandonedUpload
-	abandonedAt  time.Time // the cutoff ListAbandoned was asked for
+	// closedSys record its last call. expired holds the ids ClaimExpired claimed, claimedBefore
+	// the cutoff of its last call, reopened the ids it refuses (a case reopened since the list
+	// was read) and released the ids ReleaseExpired was given.
+	closedFiles   []domain.StoredAttachmentRow
+	closedBefore  time.Time
+	closedLimit   int
+	closedSys     bool
+	expired       []string
+	claimedBefore time.Time
+	reopened      map[string]bool
+	released      []string
+	expireErr     error
+	deleteCtx     []bool // whether each MarkDeleted ran as the system
+	deleteOK      bool
+	completed     map[string]string // id -> storage key
+	completeCtx   []bool            // whether each MarkComplete ran as the system
+	completeOK    bool
+	failed        map[string]string // id -> detail
+	abandoned     []domain.AbandonedUpload
+	abandonedAt   time.Time // the cutoff ListAbandoned was asked for
 	// pendingStaged is how many staged uploads the caller already has; pendingAsked is what the insert was limited by.
 	pendingStaged int
 	pendingAsked  struct {
@@ -212,11 +217,20 @@ func (f *fakeStoredRepo) ListClosedWorkItemFiles(ctx context.Context, closedBefo
 	return f.closedFiles, nil
 }
 
-func (f *fakeStoredRepo) MarkExpired(_ context.Context, id string) (bool, error) {
+func (f *fakeStoredRepo) ClaimExpired(_ context.Context, id string, closedBefore time.Time) (bool, error) {
 	if f.expireErr != nil {
 		return false, f.expireErr
 	}
+	f.claimedBefore = closedBefore
+	if f.reopened[id] {
+		return false, nil
+	}
 	f.expired = append(f.expired, id)
+	return true, nil
+}
+
+func (f *fakeStoredRepo) ReleaseExpired(_ context.Context, id string) (bool, error) {
+	f.released = append(f.released, id)
 	return true, nil
 }
 

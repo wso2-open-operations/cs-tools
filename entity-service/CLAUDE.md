@@ -2512,9 +2512,9 @@ Routes, registered only when `db != nil` (otherwise 404): `POST /attachments/upl
 `PUT /attachments/upload/{id}/chunks/{index}`, `GET /attachments/upload/{id}/chunks`,
 `POST /attachments/upload/{id}/confirm`, `GET /attachments/download/{id}/content`,
 `GET /attachments/inline/{id}/content`, `POST /attachments/delete`,
-`POST /attachments/uploads/cleanup` and `POST /attachments/uploads/cleanup/acknowledge`. The three that carry a
+`POST /attachments/uploads/cleanup` and `POST /attachments/uploads/cleanup/acknowledge`. The ones that carry a
 file have their own longer request limits (`attachmentRequestTimeout` in `internal/server`: a chunk 10 minutes, a
-download 30, an inline image 5; every other route keeps `REQUEST_TIMEOUT`), and the handler extends the server's
+confirm 10 (it copies a staged file inside Azure), a download 30, an inline image 5; every other route keeps `REQUEST_TIMEOUT`), and the handler extends the server's
 read and write deadlines for them too. Code:
 `internal/filestore` (the key layout), `service.StoredAttachmentService` (`stored_attachment_service.go`,
 `stored_attachment_backend.go`), `repository.StoredAttachmentRepository`, `handler.StoredAttachmentHandler`.
@@ -2753,9 +2753,13 @@ marked `DELETED` straight away. A draft description image (no work item, `projec
 
 **Retention.** `POST /attachments/retention/expire` (internal callers only, meant for a scheduled job) removes the
 files of work item attachments whose work item has been closed for `closedForDays` (at least 30, so a typo cannot
-remove recent files): it deletes the file from Azure, then marks the row `EXPIRED` with `expired_on` (migrations 0284 and 0285),
-at most `limit` (default 100, max 500) per call, with a `dryRun` that only lists the numbers. A file that cannot be
-removed keeps its row `COMPLETE` and is tried again next run. "Closed" is the work item's own `state = 'CLOSED'` and
+remove recent files): it first claims the row (`ClaimExpired`: status `EXPIRED` with `expired_on`, migrations 0284 and 0285, only while the
+work item is still closed since before the cutoff), and only then deletes the file from Azure, so a case reopened
+after the list was read keeps its files (the row is skipped, neither expired nor failed). It handles at most `limit`
+(default 100, max 500) per call, with a `dryRun` that only lists the numbers. A file that cannot be removed gives its
+row back (`ReleaseExpired`: `COMPLETE` again, `updated_on` bumped); the list is ordered by `updated_on` first, so
+such a row goes behind the others instead of heading every page. If the give-back itself fails, the row stays
+`EXPIRED` with its file in the container and the log line names the storage key. "Closed" is the work item's own `state = 'CLOSED'` and
 `closed_on` (`caseLikeOwnStateColumn`, `caseLikeOwnClosedOnColumn`), so it covers the five case-like types (case,
 engagement, service request, security report analysis, announcement); other work item types are not covered yet.
 An `EXPIRED` row is hidden from customers' lists like a deleted one, shown to internal callers with status `expired`,

@@ -78,9 +78,14 @@ func (s *attachmentRetentionService) ExpireClosedWorkItemFiles(ctx context.Conte
 	}
 	res := domain.ExpireAttachmentsResult{DryRun: req.DryRun, Found: len(rows), More: len(rows) == limit}
 	for _, row := range rows {
-		if !req.DryRun && !s.expire(ctx, sys, row) {
-			res.Failed++
-			continue
+		if !req.DryRun {
+			switch s.expire(ctx, sys, row, closedBefore) {
+			case expireFailed:
+				res.Failed++
+				continue
+			case expireSkipped:
+				continue
+			}
 		}
 		res.Expired++
 		res.Attachments = append(res.Attachments, row.Number)
@@ -88,23 +93,43 @@ func (s *attachmentRetentionService) ExpireClosedWorkItemFiles(ctx context.Conte
 	return res, nil
 }
 
-// expire removes one file, then records it. A file that cannot be removed keeps its
-// row COMPLETE, so the next run tries it again.
-func (s *attachmentRetentionService) expire(ctx, sys context.Context, row domain.StoredAttachmentRow) bool {
+// expireOutcome is what happened to one row.
+type expireOutcome int
+
+const (
+	expireDone    expireOutcome = iota // the file was removed and the row is EXPIRED
+	expireFailed                       // the file could not be removed; the row is COMPLETE and goes to the back
+	expireSkipped                      // the row is no longer due (its case was reopened, or it was already handled)
+)
+
+// expire claims one row, then removes its file. The row is claimed first, and only
+// while its work item is still closed, so a case reopened after the list was read
+// keeps its files. A file that cannot be removed gives the row back (COMPLETE,
+// at the back of the list), so the next run tries it again after the others.
+func (s *attachmentRetentionService) expire(ctx, sys context.Context, row domain.StoredAttachmentRow, closedBefore time.Time) expireOutcome {
 	if row.StorageKey == nil {
-		return false
+		return expireFailed
+	}
+	claimed, err := s.repo.ClaimExpired(sys, row.ID, closedBefore)
+	if err != nil {
+		slog.WarnContext(ctx, "could not claim a closed work item's attachment to expire", "attachmentId", row.ID, "error", err)
+		return expireFailed
+	}
+	if !claimed {
+		return expireSkipped
 	}
 	// A file that is already gone counts as removed.
 	if err := s.store.Delete(ctx, *row.StorageKey); err != nil && !errors.Is(err, azblobstore.ErrNotFound) {
 		slog.WarnContext(ctx, "could not remove a closed work item's attachment", "attachmentId", row.ID, "error", err)
-		return false
-	}
-	if _, err := s.repo.MarkExpired(sys, row.ID); err != nil {
-		slog.WarnContext(ctx, "could not mark a removed attachment expired", "attachmentId", row.ID, "error", err)
-		return false
+		if _, relErr := s.repo.ReleaseExpired(sys, row.ID); relErr != nil {
+			// The row stays EXPIRED while its file stays in the container: say where it is.
+			slog.ErrorContext(ctx, "could not give back an attachment whose file was not removed",
+				"attachmentId", row.ID, "storageKey", *row.StorageKey, "error", relErr)
+		}
+		return expireFailed
 	}
 	slog.InfoContext(ctx, "attachment expired",
 		"audit", true, "action", "expire", "callerId", auditCaller(ctx),
 		"correlationId", middleware.CorrelationIDFromContext(ctx), "attachmentId", row.ID, "attachmentNumber", row.Number)
-	return true
+	return expireDone
 }

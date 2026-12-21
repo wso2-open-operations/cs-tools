@@ -62,13 +62,20 @@ type StoredAttachmentRepository interface {
 	// deleted by another request). Meant for repository.WithSystemIdentity.
 	MarkDeleted(ctx context.Context, kind domain.StoredAttachmentKind, id, deletedBy string) (bool, error)
 	// ListClosedWorkItemFiles returns up to limit COMPLETE work item attachments whose
-	// work item was closed before closedBefore, oldest closure first. Meant for
-	// repository.WithSystemIdentity.
+	// work item was closed before closedBefore. A row that was tried and could not be
+	// expired (ReleaseExpired) goes to the back, so rows that keep failing do not hold
+	// up the rest. Meant for repository.WithSystemIdentity.
 	ListClosedWorkItemFiles(ctx context.Context, closedBefore time.Time, limit int) ([]domain.StoredAttachmentRow, error)
-	// MarkExpired records that a COMPLETE work item attachment's file was removed after
-	// its work item stayed closed: status EXPIRED, with when. It reports false when
-	// the row is no longer COMPLETE. Meant for repository.WithSystemIdentity.
-	MarkExpired(ctx context.Context, id string) (bool, error)
+	// ClaimExpired marks a COMPLETE work item attachment EXPIRED, with when, but only
+	// while its work item is still closed since before closedBefore, so a case that
+	// was reopened after the list was read keeps its file. It reports false when the
+	// row was not claimed (reopened, or no longer COMPLETE). The caller removes the
+	// file only after a true. Meant for repository.WithSystemIdentity.
+	ClaimExpired(ctx context.Context, id string, closedBefore time.Time) (bool, error)
+	// ReleaseExpired undoes ClaimExpired when the file could not be removed: the row
+	// is COMPLETE again and goes to the back of ListClosedWorkItemFiles. It reports
+	// false when the row is no longer EXPIRED.
+	ReleaseExpired(ctx context.Context, id string) (bool, error)
 	// UpdateStorageKey changes the stored key of a COMPLETE attachment from `from`
 	// to `to`, and reports whether it did (false when the row no longer has the key
 	// `from`, so a repeated call is harmless). Meant for repository.WithSystemIdentity.
@@ -562,8 +569,9 @@ func (r *storedAttachmentRepo) ListClosedWorkItemFiles(ctx context.Context, clos
 			WHERE wa.status = 'COMPLETE' AND wa.storage_key IS NOT NULL
 			  AND `+caseLikeOwnStateColumn+` = 'CLOSED'
 			  AND `+caseLikeOwnClosedOnColumn+` < $1
-			ORDER BY `+caseLikeOwnClosedOnColumn+`, wa.created_on
-			LIMIT $2)`, closedBefore, limit)
+			ORDER BY wa.updated_on, `+caseLikeOwnClosedOnColumn+`, wa.created_on
+			LIMIT $2)
+		ORDER BY updated_on, created_on`, closedBefore, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list closed work item files: %w", err)
 	}
@@ -582,14 +590,32 @@ func (r *storedAttachmentRepo) ListClosedWorkItemFiles(ctx context.Context, clos
 	return out, nil
 }
 
-// MarkExpired implements StoredAttachmentRepository.
-func (r *storedAttachmentRepo) MarkExpired(ctx context.Context, id string) (bool, error) {
+// ClaimExpired implements StoredAttachmentRepository.
+func (r *storedAttachmentRepo) ClaimExpired(ctx context.Context, id string, closedBefore time.Time) (bool, error) {
 	ct, err := r.db.Exec(ctx, `
 		UPDATE work_item_attachment
 		SET status = 'EXPIRED', expired_on = now(), updated_on = now(), updated_by = 'attachment-retention'
-		WHERE id = $1 AND status = 'COMPLETE'`, id)
+		WHERE id = $1 AND status = 'COMPLETE'
+		  AND work_item_id IN (
+			SELECT wi.id
+			FROM work_item wi
+			LEFT JOIN "case" c ON c.id = wi.id`+caseLikeJoins+`
+			WHERE `+caseLikeOwnStateColumn+` = 'CLOSED'
+			  AND `+caseLikeOwnClosedOnColumn+` < $2)`, id, closedBefore)
 	if err != nil {
-		return false, fmt.Errorf("mark attachment expired: %w", err)
+		return false, fmt.Errorf("claim attachment to expire: %w", err)
+	}
+	return ct.RowsAffected() == 1, nil
+}
+
+// ReleaseExpired implements StoredAttachmentRepository.
+func (r *storedAttachmentRepo) ReleaseExpired(ctx context.Context, id string) (bool, error) {
+	ct, err := r.db.Exec(ctx, `
+		UPDATE work_item_attachment
+		SET status = 'COMPLETE', expired_on = NULL, updated_on = now(), updated_by = 'attachment-retention'
+		WHERE id = $1 AND status = 'EXPIRED'`, id)
+	if err != nil {
+		return false, fmt.Errorf("release attachment claimed to expire: %w", err)
 	}
 	return ct.RowsAffected() == 1, nil
 }

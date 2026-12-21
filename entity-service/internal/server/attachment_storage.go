@@ -34,6 +34,9 @@ const (
 	chunkRequestTimeout = 10 * time.Minute
 	// downloadRequestTimeout bounds one file download: 100 MiB over a slow link.
 	downloadRequestTimeout = 30 * time.Minute
+	// confirmRequestTimeout bounds finishing an upload. With direct transfers on, a
+	// confirm commits the blocks and copies the staged file inside Azure (up to 1 GiB).
+	confirmRequestTimeout = 10 * time.Minute
 	// inlineImageRequestTimeout bounds an inline image, which may be moved to its
 	// work item's folder as it is read.
 	inlineImageRequestTimeout = 5 * time.Minute
@@ -122,6 +125,8 @@ func attachmentRequestTimeout(r *http.Request) (time.Duration, bool) {
 	switch {
 	case r.Method == http.MethodPut && strings.HasPrefix(p, "/attachments/upload/") && strings.Contains(p, "/chunks/"):
 		return chunkRequestTimeout, true
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/attachments/upload/") && strings.HasSuffix(p, "/confirm"):
+		return confirmRequestTimeout, true
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/attachments/download/") && strings.HasSuffix(p, "/content"):
 		return downloadRequestTimeout, true
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/attachments/inline/") && strings.HasSuffix(p, "/content"):

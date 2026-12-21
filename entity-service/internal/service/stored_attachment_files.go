@@ -404,10 +404,17 @@ func (s *storedAttachmentFileService) CompleteUpload(ctx context.Context, req do
 	putKey := s.uploadKey(target)
 	staged := target.Staged
 	if err := s.store.Commit(ctx, putKey, req.Chunks, target.ContentType); err != nil {
-		if errors.Is(err, azblobstore.ErrMissingBlocks) {
-			return domain.ConfirmAttachmentUploadResponse{}, &apierror.ConflictError{Msg: "Some chunks have not been uploaded."}
+		switch {
+		case errors.Is(err, azblobstore.ErrMissingBlocks):
+			// A confirm that is sent again after its blocks were committed (a later
+			// step failed, for example the final write answered 5xx) has no blocks
+			// left to commit, but the file is there: carry on with the checks.
+			if _, statErr := s.store.Stat(ctx, putKey); statErr != nil {
+				return domain.ConfirmAttachmentUploadResponse{}, &apierror.ConflictError{Msg: "Some chunks have not been uploaded."}
+			}
+		default:
+			return domain.ConfirmAttachmentUploadResponse{}, storeError(ctx, "Commit", req.ID, err, "Failed to finish the upload.")
 		}
-		return domain.ConfirmAttachmentUploadResponse{}, storeError(ctx, "Commit", req.ID, err, "Failed to finish the upload.")
 	}
 	info, err := s.store.Stat(ctx, putKey)
 	if err != nil {
@@ -621,8 +628,14 @@ func (s *storedAttachmentFileService) OpenInlineImage(ctx context.Context, id, w
 	// A description image is uploaded before its case exists, so its file starts in
 	// a drafts folder. The first read after it is linked moves it to the work item's
 	// own folder; if that fails the old file is read, so nothing breaks.
-	if loc.RelocateTo != "" && s.relocateInlineImage(ctx, id, key, loc.RelocateTo) {
-		key = loc.RelocateTo
+	if loc.RelocateTo != "" {
+		if s.relocateInlineImage(ctx, id, key, loc.RelocateTo) {
+			key = loc.RelocateTo
+		} else if fresh, err := s.attachments.LocateInlineImage(ctx, id); err == nil && fresh.StorageKey != "" {
+			// Another read may have moved it while this one tried: use the key the
+			// row has now, because the old file may be gone.
+			key = fresh.StorageKey
+		}
 	}
 	return s.download(ctx, id, loc, key, "")
 }
@@ -639,6 +652,13 @@ func (s *storedAttachmentFileService) relocateInlineImage(ctx context.Context, i
 	if to == "" || from == "" || from == to {
 		return false
 	}
+	// The move copies the whole image, so it takes a transfer slot like any other
+	// transfer. With none free it is skipped: the old file is read, and a later read moves it.
+	release, err := s.acquire()
+	if err != nil {
+		return false
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relocateDeadline)
 	defer cancel()
 
@@ -666,8 +686,10 @@ func (s *storedAttachmentFileService) relocateInlineImage(ctx context.Context, i
 		return false
 	}
 	if got, err := s.store.Stat(ctx, to); err != nil || got.Size != size {
+		// The copy is left where it is: another read may have moved the same image and
+		// recorded this key already, and the row must never point at a deleted file.
+		// Nothing reads it until a row points at it, and the next move writes over it.
 		slog.WarnContext(ctx, "inline image move: the copy is not the same size", "attachmentId", id, "want", size, "error", err)
-		_ = s.store.Delete(ctx, to)
 		return false
 	}
 	if err := s.attachments.InlineImageRelocated(ctx, id, domain.InlineImageRelocatedRequest{StorageKey: to}); err != nil {

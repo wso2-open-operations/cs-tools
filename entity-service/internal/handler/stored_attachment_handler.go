@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -43,6 +44,9 @@ const (
 	// attachmentImageDeadline is the same for an inline image, which is small but
 	// may be moved to its work item's folder on the way.
 	attachmentImageDeadline = 5 * time.Minute
+	// attachmentConfirmDeadline is how long finishing an upload may take: with direct
+	// transfers on it copies the staged file inside Azure (up to 1 GiB).
+	attachmentConfirmDeadline = 10 * time.Minute
 )
 
 // storedInlineImageTypes is the only set of types a streamed inline image is
@@ -170,6 +174,9 @@ func (h *StoredAttachmentHandler) ConfirmUpload(w http.ResponseWriter, r *http.R
 		return
 	}
 	req.ID = r.PathValue("id")
+	// Best effort, like a chunk: the copy of a large file outlasts the server's
+	// global write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(attachmentConfirmDeadline))
 	resp, err := h.files.CompleteUpload(r.Context(), req)
 	if err != nil {
 		writeServiceError(w, r, err)
@@ -366,7 +373,16 @@ func (h *StoredAttachmentHandler) stream(w http.ResponseWriter, f *service.FileD
 // downloadName is the name a file is saved under: no path, and nothing that could
 // break out of the header.
 func downloadName(name string) string {
-	name = strings.NewReplacer("\r", "", "\n", "", "\"", "'", "/", "_", "\\", "_").Replace(name)
+	name = strings.NewReplacer("\"", "'", "/", "_", "\\", "_").Replace(name)
+	// Every control character goes (line breaks, NUL, tab, DEL): mime.FormatMediaType
+	// refuses a value it cannot encode and returns an empty header.
+	name = strings.ToValidUTF8(name, "_")
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
 	if strings.TrimSpace(name) == "" {
 		return "attachment"
 	}

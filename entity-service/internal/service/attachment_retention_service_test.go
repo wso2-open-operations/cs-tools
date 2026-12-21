@@ -83,8 +83,31 @@ func TestExpire_AFileThatCannotBeRemovedIsKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Failed != 1 || res.Expired != 0 || len(repo.expired) != 0 {
-		t.Errorf("result = %+v, expired = %v; want one failure and the row untouched", res, repo.expired)
+	if res.Failed != 1 || res.Expired != 0 || len(repo.released) != 1 || repo.released[0] != "a1" {
+		t.Errorf("result = %+v, released = %v; want one failure and the row given back", res, repo.released)
+	}
+}
+
+// A case reopened after the list was read keeps its file: the claim is refused, so
+// the file is not touched and the row is neither expired nor failed.
+func TestExpire_AReopenedCaseKeepsItsFiles(t *testing.T) {
+	now := time.Date(2026, 11, 12, 3, 0, 0, 0, time.UTC)
+	repo := newFakeStoredRepo()
+	repo.closedFiles = []domain.StoredAttachmentRow{closedFile("a1", "WIA1", "csm/a1"), closedFile("a2", "WIA2", "csm/a2")}
+	repo.reopened = map[string]bool{"a1": true}
+	blob := newFakeBlob()
+	res, err := newRetentionSvc(repo, blob, now).ExpireClosedWorkItemFiles(context.Background(), domain.ExpireAttachmentsRequest{ClosedForDays: 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Found != 2 || res.Expired != 1 || res.Failed != 0 || len(res.Attachments) != 1 || res.Attachments[0] != "WIA2" {
+		t.Errorf("result = %+v, want only WIA2 expired", res)
+	}
+	if len(blob.deleted) != 1 || blob.deleted[0] != "csm/a2" {
+		t.Errorf("deleted = %v, want only csm/a2", blob.deleted)
+	}
+	if want := now.AddDate(0, 0, -90); !repo.claimedBefore.Equal(want) {
+		t.Errorf("claimed with cutoff %v, want %v", repo.claimedBefore, want)
 	}
 }
 

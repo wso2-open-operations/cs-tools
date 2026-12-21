@@ -306,6 +306,18 @@ func TestFiles_CompleteUpload(t *testing.T) {
 			t.Errorf("a good file was removed: %v", blob.deleted)
 		}
 	})
+	// The last write of a confirm answered 5xx after the blocks were committed: the
+	// retry has no blocks left to commit, but the file is there.
+	t.Run("a confirm retried after its blocks were committed carries on", func(t *testing.T) {
+		repo := newFakeStoredRepo()
+		pendingUpload(repo, 5)
+		blob := newFakeBlob()
+		blob.committed[workItemKey] = []byte("hello")
+		resp, err := newFileSvc(repo, blob).CompleteUpload(saCtx(t, saEmail), domain.CompleteAttachmentUploadRequest{Kind: domain.StoredAttachmentWorkItem, ID: saAttID, Chunks: 1})
+		if err != nil || resp.Status != "COMPLETE" || resp.SizeBytes != 5 {
+			t.Fatalf("CompleteUpload = %+v, %v", resp, err)
+		}
+	})
 	t.Run("a refusal that may pass keeps the file for a retry", func(t *testing.T) {
 		repo := newFakeStoredRepo()
 		pendingUpload(repo, 5)
@@ -492,6 +504,23 @@ func TestFiles_OpenInlineImage(t *testing.T) {
 		}
 		if _, still := blob.committed[drafts]; still {
 			t.Error("the old copy in drafts must be removed once the new key is recorded")
+		}
+	})
+	t.Run("the move gives its transfer slot back before the image is read", func(t *testing.T) {
+		repo, blob := setup()
+		drafts := "csm/projects/prj_9/workitems/drafts/inline_attachments/cia1_pic.png"
+		row := repo.rows[saAttID]
+		row.StorageKey = &drafts
+		repo.rows[saAttID] = row
+		blob.committed[drafts] = []byte("png-bytes")
+		// One slot only: the move and then the read must take it one after the other.
+		f, err := NewStoredAttachmentFileService(newBackendSvc(repo), blob, 1).OpenInlineImage(saCtx(t, saEmail), saAttID, "")
+		if err != nil {
+			t.Fatalf("OpenInlineImage: %v", err)
+		}
+		_ = f.Object.Body.Close()
+		if len(repo.keyUpdates) != 1 {
+			t.Errorf("key updates = %+v, want the move recorded", repo.keyUpdates)
 		}
 	})
 	t.Run("a failed move still shows the image from where it is", func(t *testing.T) {
