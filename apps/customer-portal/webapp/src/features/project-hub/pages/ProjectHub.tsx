@@ -117,6 +117,7 @@ function ProjectHubContent(): JSX.Element {
   } = useInfiniteProjects({
     searchQuery: debouncedSearchQuery || undefined,
     pageSize: PROJECT_HUB_PROJECTS_PAGE_SIZE,
+    applyProjectsView: true,
   });
 
   const projects = useMemo(() => flattenProjectPages(data), [data]);
