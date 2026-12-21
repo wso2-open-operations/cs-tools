@@ -412,6 +412,7 @@ export default function CreateSecurityReportPage(): JSX.Element {
               noEligibleContacts={watchList.noEligibleContacts}
               disabled={submitting}
               noun="security report"
+              includeSecurityContacts
             />
           </Grid>
         </Grid>
