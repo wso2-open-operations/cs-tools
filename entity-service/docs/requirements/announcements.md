@@ -25,7 +25,7 @@ published announcement, scheduled publishing, and the registry staff use to look
 
 | Who | What they do |
 |---|---|
-| Announcement creator (a CS engineer with the announcement permission, or an admin) | Writes, tests, submits, schedules and publishes a request; posts follow-ups. |
+| Announcement creator (a CS engineer with the announcement permission, or an admin) | Writes, tests, submits, schedules and publishes a request (any announcement creator may send an approved one); posts follow-ups (the request's own creator only). |
 | Approver (the approver role, or an admin) | Approves or rejects a submitted request in the portal (see [approvals](approvals.md)). Never the person who wrote or submitted it. |
 | Customer user | Reads the announcements of their own project and may reply. |
 | Security contact | A customer contact who also receives security announcements (section 4). |
@@ -114,11 +114,11 @@ comment).
 
 **COL-220** **Publishing** shall record the case that was sent to each project, and move an
 **approved** request to **published** with who published it and when. It needs at least one
-case. Only the request's **creator** may publish it. A request that is not approved is
+case. Anyone who may create announcements may publish it, not only its creator. A request that is not approved is
 refused as a conflict.
 
 **COL-221** A request can be **scheduled**: an approved request may be given a future time
-(and, by sending none, have its schedule cleared). Only the creator may schedule it, only
+(and, by sending none, have its schedule cleared). Anyone who may create announcements may schedule it, only
 when it is approved, and the time must be in the future.
 
 **COL-222** When a scheduled time arrives, a scheduled job shall publish the request on the
@@ -158,8 +158,7 @@ publishing, since there is no person to own a draft picture. They are left as wr
 **succeeded**, **failed**, or created the case but **failed the security tag**, with the case
 (if any) and an error message.
 
-**COL-231** Deliveries can be recorded only while the request is approved, and only by its
-creator. Each must name a project that is part of the request's resolved audience.
+**COL-231** Deliveries can be recorded only while the request is approved, by whoever publishes it. Each must name a project that is part of the request's resolved audience.
 
 **COL-232** A **succeeded** or **tag failed** delivery shall name the case. A **failed**
 delivery shall not name one, since it never produced a real case. Recording again for the

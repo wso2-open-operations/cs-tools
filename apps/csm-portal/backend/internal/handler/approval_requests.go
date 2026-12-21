@@ -306,12 +306,24 @@ func bodyIsEmpty(r *http.Request) bool {
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBodyBytes+1))
 	if err != nil {
-		r.Body = io.NopCloser(bytes.NewReader(raw))
+		// Hand the failed read on to whoever reads next instead of replaying
+		// the partial bytes as a complete body.
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(raw), &failedReader{err: err}))
 		return false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
+	// An oversize body is never "empty", however much of it is whitespace: the
+	// next read refuses it with 413.
+	if len(raw) > maxRequestBodyBytes {
+		return false
+	}
 	return len(bytes.TrimSpace(raw)) == 0
 }
+
+// failedReader returns err on every read.
+type failedReader struct{ err error }
+
+func (f *failedReader) Read([]byte) (int, error) { return 0, f.err }
 
 // readStrictJSON reads one JSON object into dst: unknown fields, trailing data
 // and an oversize body are refused with the matching status.

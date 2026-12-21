@@ -45,6 +45,13 @@ type ApprovalRequestedPayload struct {
 	RequestedByName string   `json:"requestedByName"`
 	RequestedOn     string   `json:"requestedOn"`
 	Recipients      []string `json:"recipients"`
+	// SampleCaseID is, for an announcement, the dry-run case the approver can
+	// open to see how it will look; empty otherwise.
+	SampleCaseID string `json:"sampleCaseId"`
+	// VisibleInCustomerPortal and VisibleInCsmPortal are, for a banner, the
+	// portals it shows on, so the email can link to each.
+	VisibleInCustomerPortal bool `json:"visibleInCustomerPortal"`
+	VisibleInCsmPortal      bool `json:"visibleInCsmPortal"`
 }
 
 // ApprovalDecidedPayload is the payload of TypeApprovalDecided. DecidedOn is

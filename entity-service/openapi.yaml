@@ -42409,6 +42409,10 @@ components:
                   type: string
                 isSecurityAnnouncement:
                   type: boolean
+                dryRunCaseId:
+                  type: string
+                  format: uuid
+                  description: The sample case the dry run created, when there is one.
     CreateApprovalRequestRequest:
       type: object
       required: [entityType, entityId]

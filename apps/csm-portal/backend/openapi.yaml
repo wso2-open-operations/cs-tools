@@ -40484,14 +40484,41 @@ components:
         stale:
           type: boolean
           description: Approved, but the banner's content changed since, so it must be approved again.
-        entity:
+        banner:
           type: object
           nullable: true
-          description: >-
-            Only on GET /approval-requests/{id}: a preview of what is being approved.
-            A banner carries html, visibleInCustomerPortal, visibleInCsmPortal,
-            startsAt and expiresAt; an announcement carries subject and description.
-          additionalProperties: true
+          description: Only on GET /approval-requests/{id}, for a banner request, a preview of what is being approved.
+          required: [html, visibleInCustomerPortal, visibleInCsmPortal]
+          properties:
+            html:
+              type: string
+            visibleInCustomerPortal:
+              type: boolean
+            visibleInCsmPortal:
+              type: boolean
+            startsAt:
+              type: string
+              format: date-time
+              nullable: true
+            expiresAt:
+              type: string
+              format: date-time
+              nullable: true
+        announcement:
+          type: object
+          nullable: true
+          description: Only on GET /approval-requests/{id}, for an announcement request, a preview of what is being approved.
+          properties:
+            subject:
+              type: string
+            description:
+              type: string
+            isSecurityAnnouncement:
+              type: boolean
+            dryRunCaseId:
+              type: string
+              format: uuid
+              description: The sample case the dry run created, when there is one.
     ApprovalRequestList:
       type: object
       required: [requests, total, limit, offset]

@@ -292,7 +292,8 @@ func (s *announcementRequestService) announceApproval(ctx context.Context, annou
 		s.notifier.decided(ctx, *row)
 		return
 	}
-	s.notifier.requested(ctx, *row, notifyEmails)
+	banner, announcement := approvalPreviewForEmail(ctx, s.approvals, *row)
+	s.notifier.requested(ctx, *row, notifyEmails, banner, announcement)
 }
 
 // Approve implements AnnouncementRequestService. Rejects unless the current
@@ -342,25 +343,17 @@ func (s *announcementRequestService) MarkPublished(ctx context.Context, id, acto
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be published, not " + string(current.State)}
 	}
-	// Publish sends real cases to real customers, so it's restricted to the
-	// request's own creator -- an approver's job is only to approve; per
-	// Danidu's explicit instruction, they must not also be able to trigger
-	// the send themselves. Self-approval (a creator approving their own
-	// request) is deliberately still allowed for now, unlike this -- there's
-	// no approver-role concept yet to enforce a "different person" rule at
-	// that step, and that's an intentional, temporary gap to revisit once
-	// one exists. This check has no such excuse: CreatedBy is always known
-	// and unambiguous.
-	if current.CreatedBy != actorID {
-		return domain.AnnouncementRequest{}, &apierror.ForbiddenError{Msg: "only the request's creator can publish it"}
-	}
+	// Anyone the CSM portal backend lets create announcements may send an
+	// approved one, not only its creator: the creator can be away when it is
+	// due, and the approval is what authorises the send. The route's own
+	// permission is the one check, and the cases are attributed to whoever
+	// sends them.
 	return s.repo.MarkPublished(ctx, id, actorID, actorEmail, caseIDs)
 }
 
 // Schedule implements AnnouncementRequestService. Sets or clears (nil)
-// scheduledFor for an approved request -- creator-only, same rule and same
-// reasoning as MarkPublished's own check: scheduling *is* choosing when
-// Publish happens, so it needs the identical restriction. A non-nil
+// scheduledFor for an approved request -- open to anyone who may publish it,
+// as scheduling is only choosing when Publish happens. A non-nil
 // scheduledFor must be strictly in the future; scheduling "now" or the past
 // makes no sense here -- use Publish directly instead.
 func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, actorEmail string, scheduledFor *time.Time) (domain.AnnouncementRequest, error) {
@@ -377,9 +370,6 @@ func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, 
 	}
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be scheduled, not " + string(current.State)}
-	}
-	if current.CreatedBy != actorID {
-		return domain.AnnouncementRequest{}, &apierror.ForbiddenError{Msg: "only the request's creator can schedule it"}
 	}
 	return s.repo.SetSchedule(ctx, id, scheduledFor)
 }
@@ -751,9 +741,6 @@ func (s *announcementRequestService) RecordDeliveries(ctx context.Context, id, a
 	}
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.SearchAnnouncementRequestDeliveriesResponse{}, &apierror.ConflictError{Msg: "deliveries can only be recorded while the request is approved, not " + string(current.State)}
-	}
-	if current.CreatedBy != actorID {
-		return domain.SearchAnnouncementRequestDeliveriesResponse{}, &apierror.ForbiddenError{Msg: "only the request's creator can record deliveries"}
 	}
 
 	resolved := make(map[string]bool, len(current.ResolvedProjectIDs))

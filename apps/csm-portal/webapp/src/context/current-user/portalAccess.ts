@@ -88,6 +88,9 @@ export const PORTAL_ROLE = {
 // write may send an announcement (see canCreateAnnouncement), so on its own it
 // grants nothing, and counting it would let a caller holding nothing else in
 // past the "no access" screen into a portal where every call is a 403.
+// approver is NOT excluded: the backend lets an approver who holds nothing else
+// open the approval requests waiting for them (PermViewApprovals), so they must
+// get past the no-access screen; every other flag stays off for them.
 // onboarding_lead is excluded too: the backend gives it no read permission,
 // only the one onboarding PATCH. project_state_manager likewise: it holds only
 // the closure-state edit. product_catalog_manager likewise: catalogue
@@ -99,7 +102,6 @@ export const PORTAL_ROLE = {
 // it's on -- a comment_updater-only caller has no view access of any kind.
 const ROLES_THAT_GRANT_ACCESS: readonly string[] = Object.values(PORTAL_ROLE).filter(
   (role) => role !== PORTAL_ROLE.announcementCreator &&
-    role !== PORTAL_ROLE.approver &&
     role !== PORTAL_ROLE.commentUpdater &&
     role !== PORTAL_ROLE.onboardingLead &&
     role !== PORTAL_ROLE.projectStateManager &&

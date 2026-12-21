@@ -550,7 +550,7 @@ type announcementRequestDeliveryInput struct {
 // own Publish fan-out pass result, one entry per project attempted in that
 // pass; actorId is always the authenticated caller, never client-supplied —
 // same restriction as publish, since this is bookkeeping for the same real
-// send only the request's own creator can drive.
+// send, which any announcement creator may drive.
 func (h *AnnouncementRequestHandler) RecordAnnouncementRequestDeliveries(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {

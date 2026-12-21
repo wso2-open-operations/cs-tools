@@ -145,3 +145,42 @@ func TestDispatcher_Approval_SendFailureIsRetried(t *testing.T) {
 		t.Errorf("sends = %d, want the failed attempt and the retry", len(email.calls))
 	}
 }
+
+func TestDispatcher_ApprovalRequested_LinksTheSampleAndThePortals(t *testing.T) {
+	t.Run("an announcement links to its sample case", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+		rec := eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+			`"approvalId":"` + approvalTestID + `","entityType":"announcement","entityId":"c0ffee00-0000-4000-8000-000000000002",` +
+			`"title":"Upgrade window","requestedBy":"req@example.com","requestedOn":"2026-12-01T09:00:00Z",` +
+			`"recipients":["a1@example.com"],"sampleCaseId":"5a5a5a5a-0000-4000-8000-000000000003"}}`)}
+		if err := d.Handle(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+		body := email.calls[0].htmlBody
+		if !strings.Contains(body, "https://csm.example/cases/5a5a5a5a-0000-4000-8000-000000000003") || !strings.Contains(body, "View a sample of the announcement") {
+			t.Errorf("no sample link in %q", body)
+		}
+		if strings.Contains(body, "View the banner") {
+			t.Errorf("an announcement email carries a banner link: %q", body)
+		}
+	})
+	t.Run("a banner links to each portal it shows on", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+		rec := eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+			`"approvalId":"` + approvalTestID + `","entityType":"banner","entityId":"c0ffee00-0000-4000-8000-000000000001",` +
+			`"title":"Maintenance","requestedBy":"req@example.com","requestedOn":"2026-12-01T09:00:00Z",` +
+			`"recipients":["a1@example.com"],"visibleInCustomerPortal":true}}`)}
+		if err := d.Handle(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+		body := email.calls[0].htmlBody
+		if !strings.Contains(body, `href="https://customer.example"`) || !strings.Contains(body, "View the banner in the Customer portal") {
+			t.Errorf("no customer portal link in %q", body)
+		}
+		if strings.Contains(body, "View the banner in the CSM portal") || strings.Contains(body, "View a sample") {
+			t.Errorf("unexpected link in %q", body)
+		}
+	})
+}

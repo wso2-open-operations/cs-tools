@@ -321,6 +321,14 @@ function BannerTypePicker({
   );
 }
 
+/**
+ * What an approver is shown for a banner: the stamped HTML, both audience
+ * switches and the schedule. Order and status are not part of it.
+ */
+function approvalContentKey(d: BannerDraft, id: string): string {
+  return JSON.stringify([buildBannerHtml(contentOf(d), id), d.visibleInCustomerPortal, d.visibleInCsmPortal, d.startsOn, d.expiresOn]);
+}
+
 function contentOf(draft: BannerDraft): BannerContent {
   if (draft.type === "image") {
     return {
@@ -379,6 +387,7 @@ export default function CsmBannersPage(): JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<BannerDraft>(() => emptyDraft(0));
+  const [openedContentKey, setOpenedContentKey] = useState("");
   const [showErrors, setShowErrors] = useState(false);
   const [saveError, setSaveError] = useState("");
   const saving = createBanner.isPending || updateBanner.isPending;
@@ -413,11 +422,17 @@ export default function CsmBannersPage(): JSX.Element {
   const orderLocked = draft.status === "unpublished";
   // Publishing needs an approved request for this exact content; the backend
   // refuses (409) otherwise, so the option is only offered once one exists.
-  const editingApproval = creating ? null : (banners.find((banner) => banner.id === editingId)?.approval ?? null);
-  const publishAllowed = isBannerPublishable(editingApproval);
+  const savedBanner = creating ? null : (banners.find((banner) => banner.id === editingId) ?? null);
+  const editingApproval = savedBanner?.approval ?? null;
+  // The draft's approval-relevant content differs from what the editor opened
+  // with, so the saved approval no longer covers it.
+  const contentChanged = !!savedBanner && openedContentKey !== "" && approvalContentKey(draft, savedBanner.id) !== openedContentKey;
+  const publishAllowed = isBannerPublishable(editingApproval) && !contentChanged;
   const publishHelp = creating
     ? "Save it as a draft, then request approval to publish."
-    : editingApproval?.status === "pending"
+    : contentChanged
+      ? "Content changed since it was approved. Save it as a draft and request approval again to publish."
+      : editingApproval?.status === "pending"
       ? "Waiting for approval."
       : editingApproval?.status === "approved" && editingApproval.stale
         ? "The banner changed after it was approved. Request approval again to publish."
@@ -462,11 +477,13 @@ export default function CsmBannersPage(): JSX.Element {
     const parsed = draftFromBanner(banner);
     const next = parsed.type === "custom" ? parsed : { ...parsed, ...colorsForBannerType(parsed.type, palette) };
     const locked = scheduleLocksStatus(next.startsOn, next.expiresOn, now);
-    setDraft({
+    const opened = {
       ...next,
       ...(locked ? { status: locked } : {}),
       ...(locked === "unpublished" ? { visibleInCustomerPortal: false, visibleInCsmPortal: false } : {}),
-    });
+    };
+    setDraft(opened);
+    setOpenedContentKey(approvalContentKey(opened, banner.id));
     setShowErrors(false);
     setSaveError("");
     setEditorKey((key) => key + 1);
@@ -964,7 +981,7 @@ export default function CsmBannersPage(): JSX.Element {
                 onChange={(event) => setStatus(event.target.value as BannerStatus)}
               >
                 <MenuItem value="draft">Draft — saved, not shown</MenuItem>
-                <MenuItem value="published" disabled={!publishAllowed && draft.status !== "published"}>
+                <MenuItem value="published" disabled={!publishAllowed && (draft.status !== "published" || contentChanged)}>
                   Published — shown where the switches are on
                 </MenuItem>
                 <MenuItem value="unpublished">Unpublished — hidden on both portals</MenuItem>

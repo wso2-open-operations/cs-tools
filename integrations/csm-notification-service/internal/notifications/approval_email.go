@@ -33,6 +33,11 @@ type ApprovalEmailData struct {
 	Decision  string
 	DecidedBy string
 	Link      string
+	// SampleLink, when set, is an announcement's sample (its dry-run case).
+	SampleLink string
+	// PortalLinks, when set, are the portals a banner shows on, each linking to
+	// that portal's start page where the banner can be seen.
+	PortalLinks []ApprovalPortalLink
 	// IntendedFor, when non-empty, shows an "Expected sent to" row — see
 	// RenderCommentAddedEmail's own doc comment for the convention.
 	IntendedFor string
@@ -40,6 +45,12 @@ type ApprovalEmailData struct {
 
 // RenderApprovalRequestedEmail fills in the email approvers get when something
 // is put up for approval. Every value is escaped.
+// ApprovalPortalLink is one portal's start page, labelled for the email.
+type ApprovalPortalLink struct {
+	Label string
+	URL   string
+}
+
 func RenderApprovalRequestedEmail(d ApprovalEmailData) string {
 	return renderApproval(approvalRequestedTemplate, d)
 }
@@ -54,6 +65,9 @@ func renderApproval(tmpl string, d ApprovalEmailData) string {
 	tmpl = applyOptionalBlock(tmpl, "INTENDED_FOR", d.IntendedFor)
 	tmpl = applyOptionalBlock(tmpl, "SUMMARY", d.Summary)
 	tmpl = applyOptionalBlock(tmpl, "NOTE", d.Note)
+	tmpl = applyOptionalBlock(tmpl, "SAMPLE", d.SampleLink)
+	portalLinks := approvalPortalLinksHTML(d.PortalLinks)
+	tmpl = applyOptionalBlock(tmpl, "PORTAL_LINKS", portalLinks)
 	return strings.NewReplacer(
 		"<!-- [INTENDED_FOR] -->", escapeHTML(d.IntendedFor),
 		"<!-- [TYPE_LABEL] -->", escapeHTML(d.TypeLabel),
@@ -64,5 +78,22 @@ func renderApproval(tmpl string, d ApprovalEmailData) string {
 		"<!-- [DECISION] -->", escapeHTML(d.Decision),
 		"<!-- [DECIDED_BY] -->", escapeHTML(d.DecidedBy),
 		"<!-- [LINK] -->", escapeHTML(d.Link),
+		"<!-- [SAMPLE_LINK] -->", escapeHTML(d.SampleLink),
+		"<!-- [PORTAL_LINKS] -->", portalLinks,
 	).Replace(tmpl)
+}
+
+// approvalPortalLinksHTML is one "View the banner in the <portal>" line per
+// portal. Labels and URLs are escaped here, so the result is inserted as is.
+func approvalPortalLinksHTML(links []ApprovalPortalLink) string {
+	var b strings.Builder
+	for _, l := range links {
+		if strings.TrimSpace(l.URL) == "" {
+			continue
+		}
+		b.WriteString(`<p style="margin:12px 0 0; font-size:13px; line-height:20px;"><a href="` + escapeHTML(l.URL) +
+			`" target="_blank" style="color:rgb(71,96,146); font-weight:700; text-decoration:none;">View the banner in the ` +
+			escapeHTML(l.Label) + `</a></p>`)
+	}
+	return b.String()
 }

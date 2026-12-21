@@ -352,4 +352,22 @@ describe("CsmBannersPage approval", () => {
     fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Status" }));
     expect(screen.getByRole("option", { name: /^Published/ })).not.toHaveAttribute("aria-disabled", "true");
   });
+
+  it("stops offering Published once the draft's content is changed after approval", async () => {
+    withApproval({
+      id: "req-9",
+      status: "approved",
+      approvedBy: "boss@example.com",
+      approvedOn: "2026-07-02T10:00:00Z",
+      stale: false,
+      decisionNote: null,
+    });
+    renderPage();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "Draft (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByLabelText("Show on the CSM portal"));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Status" }));
+    expect(screen.getByRole("option", { name: /^Published/ })).toHaveAttribute("aria-disabled", "true");
+  });
 });

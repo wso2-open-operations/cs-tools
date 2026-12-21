@@ -153,10 +153,10 @@ export default function AnnouncementRequestDialog({
   const submit = useSubmitAnnouncementRequest();
   const approve = useApproveAnnouncementRequest();
   const publish = usePublishAnnouncementRequest(request);
-  // Publish is restricted to the request's own creator server-side (an
-  // approver's job is only to approve, not to also trigger the real send) —
-  // this mirrors that here so the button reflects reality instead of
-  // failing with a 403 only after being clicked. claims.userid is the same
+  // Anyone who may create announcements can send an approved one, so Publish
+  // and Schedule no longer depend on who created it. The creator check below
+  // is still used for approving (nobody approves their own request) and for
+  // posting an update, which stays with the creator. claims.userid is the same
   // stable per-account identifier the backend's JWT "userid" claim (and so
   // request.createdBy) is sourced from — see IdTokenClaims's own doc
   // comment for why not `sub`, which is per-session.
@@ -812,7 +812,6 @@ export default function AnnouncementRequestDialog({
                       !hasUnsavedChanges &&
                       !publishNeedsDescription &&
                       claimsReady &&
-                      isRequestCreator &&
                       publish.readyToPublish &&
                       setConfirmPublishOpen(true)
                     }
@@ -821,7 +820,6 @@ export default function AnnouncementRequestDialog({
                       hasUnsavedChanges ||
                       publishNeedsDescription ||
                       !claimsReady ||
-                      !isRequestCreator ||
                       !publish.readyToPublish ||
                       !canCreateAnnouncement
                     }
@@ -837,7 +835,6 @@ export default function AnnouncementRequestDialog({
                             : "Publish"}
                   </Button>
                   {claimsReady &&
-                    isRequestCreator &&
                     publish.readyToPublish &&
                     !publish.publishing &&
                     publish.failedProjectIds.length > 0 &&
@@ -854,24 +851,18 @@ export default function AnnouncementRequestDialog({
                       </Button>
                     )}
                 </Box>
-                {claimsReady && !isRequestCreator && (
-                  <Typography variant="caption" color="text.secondary">
-                    Only {request.createdByEmail ?? request.createdBy} can publish this request — approving it
-                    doesn't grant that.
-                  </Typography>
-                )}
-                {claimsReady && isRequestCreator && hasUnsavedChanges && (
+                {claimsReady && hasUnsavedChanges && (
                   <Typography variant="caption" color="text.secondary">
                     Save your changes first — Publish sends whatever's currently saved, not what's still
                     unsaved here.
                   </Typography>
                 )}
-                {claimsReady && isRequestCreator && !hasUnsavedChanges && publish.hydratingDeliveries && (
+                {claimsReady && !hasUnsavedChanges && publish.hydratingDeliveries && (
                   <Typography variant="caption" color="text.secondary">
                     Loading previous progress…
                   </Typography>
                 )}
-                {claimsReady && isRequestCreator && !hasUnsavedChanges && publish.hydrationFailed && (
+                {claimsReady && !hasUnsavedChanges && publish.hydrationFailed && (
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                     <Typography variant="caption" color="error">
                       Couldn't load previous progress for this request — Publish is blocked until this
@@ -925,14 +916,13 @@ export default function AnnouncementRequestDialog({
                       size="small"
                       variant="text"
                       color="error"
-                      disabled={schedule.isPending || !canCreateAnnouncement || !isRequestCreator}
+                      disabled={schedule.isPending || !canCreateAnnouncement}
                       onClick={() => schedule.mutate({ id: request.id, scheduledFor: null })}
                     >
                       Cancel schedule
                     </Button>
                   </Box>
                 ) : (
-                  isRequestCreator &&
                   canCreateAnnouncement &&
                   (schedulePickerOpen ? (
                     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>

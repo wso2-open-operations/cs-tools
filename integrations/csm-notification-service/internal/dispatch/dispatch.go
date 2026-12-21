@@ -148,6 +148,9 @@ type linkResolver interface {
 	ProjectLink(projectID string) string
 	// ApprovalLink is an approval request's page in the CSM portal.
 	ApprovalLink(approvalID string) string
+	// PortalHomeLink is a portal's start page ("customer" or "csm"), where a
+	// banner is shown.
+	PortalHomeLink(audience string) string
 	ServiceRequestLink(caseID string) string
 	IncidentLink(incidentID string) string
 	// IsCustomer classifies a single email as external (customer) vs

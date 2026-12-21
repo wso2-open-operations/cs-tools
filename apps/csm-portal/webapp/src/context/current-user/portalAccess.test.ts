@@ -554,8 +554,8 @@ describe("getPortalAccess", () => {
       expect(getPortalAccess(undefined).canApproveRequests).toBe(false);
     });
 
-    it("grants nothing else, not even entry past the no-access screen", () => {
-      expect(getPortalAccess(["approver"])).toEqual({ ...NONE, canApproveRequests: true });
+    it("lets an approver who holds nothing else past the no-access screen, and grants nothing more", () => {
+      expect(getPortalAccess(["approver"])).toEqual({ ...NONE, hasAnyRole: true, canApproveRequests: true });
     });
   });
 

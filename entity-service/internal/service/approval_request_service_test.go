@@ -56,6 +56,8 @@ type fakeApprovalRepo struct {
 
 	hashes map[string]string
 	latest map[string]domain.ApprovalRequest
+	// noPreview makes Preview answer that the banner is gone.
+	noPreview bool
 }
 
 func (f *fakeApprovalRepo) Create(_ context.Context, req repository.ApprovalRequestCreate) (domain.ApprovalRequest, error) {
@@ -66,6 +68,9 @@ func (f *fakeApprovalRepo) Get(context.Context, string) (*domain.ApprovalRequest
 	return f.getRes, nil
 }
 func (f *fakeApprovalRepo) Preview(context.Context, domain.ApprovalRequest) (*domain.ApprovalBannerPreview, *domain.ApprovalAnnouncementPreview, error) {
+	if f.noPreview {
+		return nil, nil, nil
+	}
 	return &domain.ApprovalBannerPreview{HTML: "<p>x</p>"}, nil, nil
 }
 func (f *fakeApprovalRepo) Search(_ context.Context, filter repository.ApprovalRequestFilter) ([]domain.ApprovalRequest, int, error) {
@@ -332,31 +337,33 @@ func TestApprovalRequestSearchValidatesFiltersAndPagination(t *testing.T) {
 }
 
 func TestApprovalRequestReadsMarkAnApprovedBannerStaleWhenItChanged(t *testing.T) {
-	hash := "approved-hash"
+	// The stale flag is judged against the same banner read as the preview.
+	shown := domain.BannerContentHash("<p>x</p>", false, false, nil, nil)
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	row := pendingBannerRequest()
-	row.Status, row.ApprovedBy, row.ApprovedOn, row.ContentHash = domain.ApprovalStatusApproved, strPtr(approvalApprover), &now, &hash
 
 	for name, tc := range map[string]struct {
-		hashes map[string]string
-		stale  bool
+		hash      string
+		noPreview bool
+		stale     bool
+		banner    bool
 	}{
-		"unchanged":    {map[string]string{approvalBannerID: hash}, false},
-		"changed":      {map[string]string{approvalBannerID: "other"}, true},
-		"banner gone":  {map[string]string{}, true},
-		"not approved": {nil, false},
+		"unchanged":    {hash: shown, stale: false, banner: true},
+		"changed":      {hash: "approved-hash", stale: true, banner: true},
+		"banner gone":  {hash: shown, noPreview: true, stale: true, banner: false},
+		"not approved": {hash: "approved-hash", stale: false, banner: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := row
-			if name == "not approved" {
-				r.Status = domain.ApprovalStatusPending
+			hash := tc.hash
+			r := pendingBannerRequest()
+			if name != "not approved" {
+				r.Status, r.ApprovedBy, r.ApprovedOn, r.ContentHash = domain.ApprovalStatusApproved, strPtr(approvalApprover), &now, &hash
 			}
-			repo := &fakeApprovalRepo{getRes: &r, hashes: tc.hashes}
+			repo := &fakeApprovalRepo{getRes: &r, noPreview: tc.noPreview}
 			got, err := newApprovalTestService(repo, nil).Get(approvalPersonCtx(approvalApprover), approvalRequestID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Stale != tc.stale || got.Banner == nil {
+			if got.Stale != tc.stale || (got.Banner != nil) != tc.banner {
 				t.Fatalf("stale = %v (want %v), banner preview = %v", got.Stale, tc.stale, got.Banner)
 			}
 		})

@@ -209,14 +209,18 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 		return &p, nil, nil
 	case domain.ApprovalEntityAnnouncement:
 		var p domain.ApprovalAnnouncementPreview
-		err := r.db.QueryRow(ctx, `SELECT subject, description, announcement_type::TEXT = 'SECURITY'
+		var dryRunCaseID *string
+		err := r.db.QueryRow(ctx, `SELECT subject, description, announcement_type::TEXT = 'SECURITY', dry_run_case_id::TEXT
 			FROM announcement_requests WHERE id = $1::uuid`, req.EntityID).
-			Scan(&p.Subject, &p.Description, &p.IsSecurityAnnouncement)
+			Scan(&p.Subject, &p.Description, &p.IsSecurityAnnouncement, &dryRunCaseID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("approval request announcement preview: %w", err)
+		}
+		if dryRunCaseID != nil {
+			p.DryRunCaseID = *dryRunCaseID
 		}
 		return nil, &p, nil
 	}

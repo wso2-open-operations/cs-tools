@@ -801,12 +801,12 @@ The backend owns the rules (entity-service's `approval_request` table, `apps/csm
 webapp shows the state and offers only what would not be refused.
 
 - **Who may decide.** `usePortalAccess().canApproveRequests` is `admin` or the `approver` role (`PORTAL_ROLE.approver`, the key
-  `GET /users/me` returns). `approver` is an add-on role like `announcement_creator`: it is left out of `ROLES_THAT_GRANT_ACCESS`,
-  so it grants no entry on its own. The requester never decides their own request: `ApprovalDecisionPanel` compares the token's
+  `GET /users/me` returns). `approver` also grants portal entry on its own (it is in `ROLES_THAT_GRANT_ACCESS`), because the backend lets an approver who holds
+  nothing else read the approval requests (`PermViewApprovals`); every other flag stays off for them. The requester never decides their own request: `ApprovalDecisionPanel` compares the token's
   email to `requestedBy` ignoring case (`sameEmail`) and shows Cancel request instead of Approve/Reject; entity-service refuses it
   too (403 `approval_self_decision`). Reject needs a note.
 - **Pages.** `/approvals` (tabs Pending | All, a type filter; `GET /approval-requests?status=&entityType=&limit=&offset=`) and
-  `/approvals/:id` (`GET /approval-requests/{id}`, which also returns an `entity` preview: the banner HTML, sanitised and drawn
+  `/approvals/:id` (`GET /approval-requests/{id}`, which also returns a `banner` or `announcement` preview at the top level: the banner HTML, sanitised and drawn
   like the Banners preview, or the announcement subject and description). The nav entry has no `requires` (the list is a plain
   read), and the e-mail links open `/approvals/:id` for any signed-in staff user.
 - **Banners** (`CsmBannersPage`). Each card carries an approval chip from `GET /portal-banners/manage`'s per-banner `approval`

@@ -103,6 +103,9 @@ type ApprovalAnnouncementPreview struct {
 	Subject                string `json:"subject"`
 	Description            string `json:"description"`
 	IsSecurityAnnouncement bool   `json:"isSecurityAnnouncement"`
+	// DryRunCaseID is the sample case the dry run created, the one the
+	// approver can open to see how the announcement will look. Empty when none.
+	DryRunCaseID string `json:"dryRunCaseId,omitempty"`
 }
 
 // ApprovalBannerSummary is a banner's latest approval request, carried on the
@@ -153,8 +156,8 @@ type SearchApprovalRequestsResponse struct {
 // BannerContentHash fingerprints what an approver is shown for a banner: the
 // stamped HTML, both audience switches and the start and end. The order and
 // status are left out on purpose: moving a banner in the stack or publishing it
-// does not change what was approved. Times are rounded to the microsecond
-// Postgres stores, so a value read back hashes the same as the value
+// does not change what was approved. Times are truncated to the microsecond
+// the driver stores, so a value read back hashes the same as the value
 // that was written.
 func BannerContentHash(html string, customer, csm bool, startsAt, expiresAt *time.Time) string {
 	h := sha256.New()
@@ -171,7 +174,7 @@ func BannerContentHash(html string, customer, csm bool, startsAt, expiresAt *tim
 			write("-")
 			continue
 		}
-		write(t.UTC().Round(time.Microsecond).Format(time.RFC3339Nano))
+		write(t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

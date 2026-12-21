@@ -107,7 +107,8 @@ func (s *approvalRequestService) Create(ctx context.Context, req domain.CreateAp
 	if err != nil {
 		return domain.ApprovalRequest{}, err
 	}
-	s.notifier.requested(ctx, row, req.NotifyEmails)
+	banner, announcement := approvalPreviewForEmail(ctx, s.repo, row)
+	s.notifier.requested(ctx, row, req.NotifyEmails, banner, announcement)
 	return row, nil
 }
 
@@ -125,15 +126,17 @@ func (s *approvalRequestService) Get(ctx context.Context, id string) (domain.App
 	if row == nil {
 		return domain.ApprovalRequestDetail{}, &apierror.NotFoundError{Msg: "approval request not found"}
 	}
-	rows := []domain.ApprovalRequest{*row}
-	if err := s.markStale(ctx, rows); err != nil {
-		return domain.ApprovalRequestDetail{}, err
-	}
-	banner, announcement, err := s.repo.Preview(ctx, rows[0])
+	banner, announcement, err := s.repo.Preview(ctx, *row)
 	if err != nil {
 		return domain.ApprovalRequestDetail{}, err
 	}
-	return domain.ApprovalRequestDetail{ApprovalRequest: rows[0], Banner: banner, Announcement: announcement}, nil
+	// Stale comes from the same banner read as the preview, so the two cannot
+	// disagree when the banner is edited in between.
+	if row.EntityType == domain.ApprovalEntityBanner && row.Status == domain.ApprovalStatusApproved {
+		row.Stale = banner == nil || row.ContentHash == nil ||
+			*row.ContentHash != domain.BannerContentHash(banner.HTML, banner.VisibleInCustomerPortal, banner.VisibleInCsmPortal, banner.StartsAt, banner.ExpiresAt)
+	}
+	return domain.ApprovalRequestDetail{ApprovalRequest: *row, Banner: banner, Announcement: announcement}, nil
 }
 
 func (s *approvalRequestService) Search(ctx context.Context, req domain.SearchApprovalRequestsRequest) (domain.SearchApprovalRequestsResponse, error) {
@@ -287,7 +290,22 @@ func deref(s *string) string {
 	return *s
 }
 
-func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalRequest, notifyEmails []string) {
+// approvalPreviewForEmail reads what the request's email links to: a banner's
+// portals or an announcement's sample case. A failed read only leaves the
+// links out; it never stops the notice.
+func approvalPreviewForEmail(ctx context.Context, repo repository.ApprovalRequestRepository, row domain.ApprovalRequest) (*domain.ApprovalBannerPreview, *domain.ApprovalAnnouncementPreview) {
+	if repo == nil {
+		return nil, nil
+	}
+	banner, announcement, err := repo.Preview(ctx, row)
+	if err != nil {
+		slog.WarnContext(ctx, "approval request: could not read the preview for the email", "approvalId", row.ID)
+		return nil, nil
+	}
+	return banner, announcement
+}
+
+func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalRequest, notifyEmails []string, banner *domain.ApprovalBannerPreview, announcement *domain.ApprovalAnnouncementPreview) {
 	if n == nil || n.publisher == nil {
 		return
 	}
@@ -295,12 +313,19 @@ func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalReq
 	if len(recipients) == 0 {
 		slog.WarnContext(ctx, "approval request has no approver to notify", "approvalId", row.ID, "entityType", row.EntityType)
 	}
-	n.publish(ctx, events.TypeApprovalRequested, row.ID, events.ApprovalRequestedPayload{
+	payload := events.ApprovalRequestedPayload{
 		ApprovalID: row.ID, EntityType: row.EntityType, EntityID: row.EntityID,
 		Title: row.Title, Summary: deref(row.Summary),
 		RequestedBy: row.RequestedBy, RequestedByName: deref(row.RequestedByName),
 		RequestedOn: row.RequestedOn.UTC().Format(time.RFC3339), Recipients: recipients,
-	})
+	}
+	if banner != nil {
+		payload.VisibleInCustomerPortal, payload.VisibleInCsmPortal = banner.VisibleInCustomerPortal, banner.VisibleInCsmPortal
+	}
+	if announcement != nil {
+		payload.SampleCaseID = announcement.DryRunCaseID
+	}
+	n.publish(ctx, events.TypeApprovalRequested, row.ID, payload)
 }
 
 func (n *approvalNotifier) decided(ctx context.Context, row domain.ApprovalRequest) {

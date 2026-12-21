@@ -49,8 +49,8 @@ function Field({ label, children }: { label: string; children: string | JSX.Elem
 
 /** The banner as the portal will draw it, or the announcement's subject and description. */
 function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element | null {
-  const banner = request.entity?.banner;
-  const announcement = request.entity?.announcement;
+  const banner = request.banner;
+  const announcement = request.announcement;
   if (banner) {
     const shown = [banner.visibleInCustomerPortal && "Customer portal", banner.visibleInCsmPortal && "CSM portal"]
       .filter(Boolean)

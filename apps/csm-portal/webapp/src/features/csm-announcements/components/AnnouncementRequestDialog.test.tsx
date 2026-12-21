@@ -956,11 +956,10 @@ describe("AnnouncementRequestDialog — approved", () => {
     expect(handlePublish).not.toHaveBeenCalled();
   });
 
-  it("disables Publish and explains why when the current user isn't the request's creator", () => {
+  it("lets someone other than the creator publish an approved request", () => {
     mockGet({ state: "approved", resolvedProjectIds: ["p-1"], resolvedProjectCount: 1 });
-    // BASE_REQUEST.createdBy is jane@example.com — a different signed-in
-    // user must not be able to trigger the real send just because they can
-    // see the approved request (e.g. after approving it themselves).
+    // BASE_REQUEST.createdBy is jane@example.com — anyone who may create
+    // announcements can send an approved one, not only its creator.
     mockedIdTokenClaims.mockReturnValue({ userid: "someone-else@example.com" });
     const handlePublish = vi.fn();
     mockedPublish.mockReturnValue({
@@ -980,11 +979,8 @@ describe("AnnouncementRequestDialog — approved", () => {
     render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
 
     const publishBtn = screen.getByRole("button", { name: /^publish$/i });
-    expect(publishBtn).toBeDisabled();
-    expect(screen.getByText(/only jane@example.com can publish this request/i)).toBeInTheDocument();
-
-    fireEvent.click(publishBtn);
-    expect(handlePublish).not.toHaveBeenCalled();
+    expect(publishBtn).toBeEnabled();
+    expect(screen.queryByText(/can publish this request/i)).not.toBeInTheDocument();
   });
 
   // useIdTokenClaims genuinely returns undefined for a moment after mount

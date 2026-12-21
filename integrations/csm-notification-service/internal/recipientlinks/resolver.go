@@ -266,6 +266,15 @@ func (r *Resolver) ProjectLink(projectID string) string {
 	return fmt.Sprintf("%s/customers/projects/%s", r.csmBase, url.PathEscape(projectID))
 }
 
+// PortalHomeLink is the start page of a portal, where a banner is shown:
+// "customer" gives the customer portal, anything else the CSM portal.
+func (r *Resolver) PortalHomeLink(audience string) string {
+	if audience == "customer" {
+		return r.customerBase
+	}
+	return r.csmBase
+}
+
 // ApprovalLink is an approval request's page in the CSM portal, where an
 // approver decides it.
 func (r *Resolver) ApprovalLink(approvalID string) string {

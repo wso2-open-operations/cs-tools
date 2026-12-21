@@ -63,6 +63,13 @@ export default function CsmApprovalsPage(): JSX.Element {
     rowsPerPage,
   );
   const rows = query.data?.requests ?? [];
+  // Another approver can decide the last request on this page's last page: when
+  // the total shrinks below the current page, step back to the last real one.
+  const total = query.data?.total;
+  if (total !== undefined && total > 0) {
+    const lastPage = Math.ceil(total / rowsPerPage) - 1;
+    if (page > lastPage) setPage(lastPage);
+  }
   const from = `${location.pathname}${location.search}`;
 
   return (

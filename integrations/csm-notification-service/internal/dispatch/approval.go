@@ -49,15 +49,26 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode approval.requested payload: %w", err)
 	}
+	data := notifications.ApprovalEmailData{
+		TypeLabel: approvalTypeLabel(p.EntityType),
+		Title:     p.Title,
+		Summary:   p.Summary,
+		Requester: firstNonBlank(p.RequestedByName, p.RequestedBy),
+		Link:      d.links.ApprovalLink(p.ApprovalID),
+	}
+	// An announcement links to its sample (the dry-run case); a banner to the
+	// start page of each portal it shows on, where the approver can see it.
+	if id := strings.TrimSpace(p.SampleCaseID); id != "" {
+		data.SampleLink = d.links.CSMLink(id)
+	}
+	if p.VisibleInCustomerPortal {
+		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "Customer portal", URL: d.links.PortalHomeLink("customer")})
+	}
+	if p.VisibleInCsmPortal {
+		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "CSM portal", URL: d.links.PortalHomeLink("csm")})
+	}
 	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients,
-		"Approval requested: "+p.Title,
-		notifications.ApprovalEmailData{
-			TypeLabel: approvalTypeLabel(p.EntityType),
-			Title:     p.Title,
-			Summary:   p.Summary,
-			Requester: firstNonBlank(p.RequestedByName, p.RequestedBy),
-			Link:      d.links.ApprovalLink(p.ApprovalID),
-		}, notifications.RenderApprovalRequestedEmail)
+		"Approval requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
 }
 
 // handleApprovalDecided emails the requester the outcome and the approver's
