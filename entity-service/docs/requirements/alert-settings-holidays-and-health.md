@@ -209,7 +209,8 @@ mode, as well as in Rota Settings.
 **CUS-460** A stored day shall be either a **public holiday** or the company's **year-end
 vacation** (the break of up to two weeks at the end of December). A year-end vacation day is placed,
 removed and taken off the timesheet and the rota exactly as a public holiday is, but with the
-**Year-end vacation** (YE-VAC) tag instead of PH, and its days get no reminder notice. Changing a
+**Year-end vacation** (YE-VAC) tag instead of PH, and its days get no reminder notice. Each kind
+has its own colour (PH orange, YE-VAC teal), the same on the tag, the day header and the dialog. Changing a
 day's kind takes away the other kind's tags nobody touched and places the new one. The day header's
 dialog marks a year-end vacation over a range of days in one go (at most 31 days from the first to
 the last, which the service also refuses past), clears a whole vacation in one go too (the unbroken

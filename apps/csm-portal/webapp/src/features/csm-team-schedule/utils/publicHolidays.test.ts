@@ -20,8 +20,10 @@ import { describe, expect, it } from "vitest";
 import type { SchedulePublicHoliday, StoredPublicHoliday } from "../types";
 import {
   dayHolidayBadge,
+  dayHolidayColour,
   dayHolidayNote,
   HOLIDAY_TAG_KINDS,
+  holidayKindColour,
   holidayNote,
   holidaysByPersonAndDay,
   holidaySourceLabel,
@@ -82,6 +84,15 @@ describe("year-end vacation days", () => {
     expect(dayHolidayBadge([vac, stored({ country: "India", kind: "PUBLIC_HOLIDAY" })])).toBe("PH");
     // An older server sends no kind: a public holiday.
     expect(dayHolidayBadge([stored({})])).toBe("PH");
+  });
+
+  it("gives each kind its own colour, the badge's colour following the badge", () => {
+    expect(holidayKindColour("PUBLIC_HOLIDAY")).toBe("EXC");
+    expect(holidayKindColour("YEAR_END_VACATION")).toBe("VAC");
+    const vac = stored({ kind: "YEAR_END_VACATION" });
+    expect(dayHolidayColour([vac])).toBe("VAC");
+    expect(dayHolidayColour([vac, stored({ country: "India", kind: "PUBLIC_HOLIDAY" })])).toBe("EXC");
+    expect(dayHolidayColour([stored({})])).toBe("EXC");
   });
 
   it("groups the hover line by kind", () => {

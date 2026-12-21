@@ -195,8 +195,18 @@ describe("DayHolidayDialog", () => {
   it("marks a stored year-end vacation day YE-VAC", () => {
     renderDialog({ holidays: [{ ...VESAK, title: "Year-end vacation", kind: "YEAR_END_VACATION" }] });
     const list = screen.getByRole("list", { name: "Holidays on this day" });
-    expect(within(list).getByText("YE-VAC")).toBeInTheDocument();
+    expect(within(list).getByText("YE-VAC")).toHaveClass("chip", "VAC");
     expect(within(list).getByText(/Year-end vacation · Added in the portal/)).toBeInTheDocument();
+  });
+
+  it("draws each kind in its own colour, in the list and the kind picker", () => {
+    renderDialog({ holidays: [VESAK] });
+    const list = screen.getByRole("list", { name: "Holidays on this day" });
+    expect(within(list).getByText("PH")).toHaveClass("chip", "EXC");
+    const ph = screen.getByRole("radio", { name: /Public holiday/ }).closest("label") as HTMLElement;
+    const vac = screen.getByRole("radio", { name: /Year-end vacation/ }).closest("label") as HTMLElement;
+    expect(within(ph).getByText("PH")).toHaveClass("EXC");
+    expect(within(vac).getByText("YE-VAC")).toHaveClass("VAC");
   });
 
   it("marks a year-end vacation over a range of days", () => {

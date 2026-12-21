@@ -27,6 +27,7 @@ import type { HolidayKind, StoredPublicHoliday } from "../types";
 import { MAX_HOLIDAY_TITLE } from "../utils/holidayLines";
 import {
   dayHolidayBadge,
+  holidayKindColour,
   holidayKindLabel,
   holidayKindOf,
   holidaySourceLabel,
@@ -268,7 +269,7 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
                 const run = vacationRun(stored, h.country, h.date);
                 return (
                   <li key={h.country}>
-                    <span className="chip sm EXC">{dayHolidayBadge([h])}</span>
+                    <span className={`chip sm ${holidayKindColour(holidayKindOf(h))}`}>{dayHolidayBadge([h])}</span>
                     <span className="dhd-t">
                       <b>{h.title}</b>
                       <small>
@@ -313,7 +314,7 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
                   onChange={() => pickKind(k)}
                   disabled={busy}
                 />
-                <span className="chip sm EXC">{k === "YEAR_END_VACATION" ? "YE-VAC" : "PH"}</span>
+                <span className={`chip sm ${holidayKindColour(k)}`}>{k === "YEAR_END_VACATION" ? "YE-VAC" : "PH"}</span>
                 {holidayKindLabel(k)}
               </label>
             ))}

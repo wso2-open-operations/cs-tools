@@ -44,7 +44,7 @@ import {
   allocationTitle,
   allocationsByPersonAndDay,
 } from "../utils/engagementAllocations";
-import { dayHolidayBadge, dayHolidayNote, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
+import { dayHolidayBadge, dayHolidayColour, dayHolidayNote, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
 import { accentOf } from "../utils/rotaHues";
 import { useSpecialDay } from "../utils/specialDayContext";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
@@ -655,11 +655,11 @@ export default function WeekTable({
               return (
                 <th
                   key={iso}
-                  className={`${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""}${holidays ? " phd" : ""}`}
+                  className={`${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""}${holidays ? ` phd${dayHolidayColour(holidays) === "VAC" ? " vac" : ""}` : ""}`}
                   title={holidays ? dayHolidayNote(holidays) : undefined}
                 >
                   {shortDayName(d)} <small>{d.getDate()}</small>
-                  {holidays ? <span className="phb">{dayHolidayBadge(holidays)}</span> : null}
+                  {holidays ? <span className={`phb ${dayHolidayColour(holidays)}`}>{dayHolidayBadge(holidays)}</span> : null}
                 </th>
               );
             })}

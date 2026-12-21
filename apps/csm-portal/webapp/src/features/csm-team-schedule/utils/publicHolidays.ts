@@ -42,10 +42,26 @@ export function holidayKindLabel(kind: HolidayKind): string {
   return kind === "YEAR_END_VACATION" ? "Year-end vacation" : "Public holiday";
 }
 
+/** Each kind's colour token, the one its tag kind carries (entity
+ *  migration 0390): a public holiday orange (EXC), a year-end vacation teal
+ *  (VAC), so the two are told apart on the roster, the header and the dialog. */
+export function holidayKindColour(kind: HolidayKind): string {
+  return kind === "YEAR_END_VACATION" ? "VAC" : "EXC";
+}
+
+function isVacationDay(day: readonly StoredPublicHoliday[]): boolean {
+  return day.length > 0 && day.every((h) => holidayKindOf(h) === "YEAR_END_VACATION");
+}
+
 /** The day header's badge: YE-VAC when every stored day is a year-end
  *  vacation day, else PH. */
 export function dayHolidayBadge(day: readonly StoredPublicHoliday[]): string {
-  return day.length > 0 && day.every((h) => holidayKindOf(h) === "YEAR_END_VACATION") ? YEAR_END_VACATION_KIND : PUBLIC_HOLIDAY_KIND;
+  return isVacationDay(day) ? YEAR_END_VACATION_KIND : PUBLIC_HOLIDAY_KIND;
+}
+
+/** The colour of the day header's badge, following the badge. */
+export function dayHolidayColour(day: readonly StoredPublicHoliday[]): string {
+  return holidayKindColour(isVacationDay(day) ? "YEAR_END_VACATION" : "PUBLIC_HOLIDAY");
 }
 
 /** Where a stored day came from, e.g. "Added by Lena Perera". The email is

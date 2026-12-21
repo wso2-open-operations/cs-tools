@@ -65,7 +65,7 @@ INSERT INTO team_schedule_absence_kind
     (code, short_code, label, bucket, colour_token, sort_order, is_active, family,
      excludes_from_timesheet, description, created_by, updated_by)
 VALUES
-    ('YE-VAC', 'YE-VAC', 'Year-end vacation', 'ALLOCATION', 'EXC', 76, TRUE, 'CRE', TRUE,
+    ('YE-VAC', 'YE-VAC', 'Year-end vacation', 'ALLOCATION', 'VAC', 76, TRUE, 'CRE', TRUE,
      'The company''s year-end vacation, placed by the Team Schedule. Remove it to make the member available that day.',
      'migration', 'migration')
 ON CONFLICT (code) DO NOTHING;

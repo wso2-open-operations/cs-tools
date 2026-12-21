@@ -303,7 +303,8 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   `maxVacationDays`, else 400, because one save tags every CRE member of the country for each
   weekday, and the portal's own limit is the same). The portal clears a whole vacation through the
   same per-day `DELETE`, one day after another. A vacation day is tagged with `YE-VAC` "Year-end vacation" instead
-  of `PH`, same bucket, colour, family, timesheet and rota rules (`HolidayTagKindCodeFor`).
+  of `PH`, same bucket, family, timesheet and rota rules (`HolidayTagKindCodeFor`), but its own
+  colour token `VAC` (teal; PH is `EXC`, orange), so the portal tells the two apart everywhere.
   `team_schedule_holiday_tag_placed.kind` records which one a placement was, and a placement
   whose day is no longer stored **with the same kind** counts as cancelled: its untouched tag is
   removed and the next run places the other kind's (`PlaceHolidayTag` re-reads the kind under

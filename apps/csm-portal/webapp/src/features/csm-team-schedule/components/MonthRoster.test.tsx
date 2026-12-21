@@ -1856,6 +1856,18 @@ describe("MonthRoster: a public holiday on the day header", () => {
     // Only that day.
     expect(header(container, 21)).not.toHaveClass("phd");
     expect(container.querySelectorAll("thead th.day.phd")).toHaveLength(1);
+    // A public holiday is drawn in its own colour (orange), not the vacation's.
+    expect(within(th).getByText("PH")).toHaveClass("EXC");
+    expect(th).not.toHaveClass("vac");
+  });
+
+  it("draws a year-end vacation day in the vacation's own colour", () => {
+    const { container } = renderRoster({
+      dayHolidays: [{ ...VESAK, title: "Year-end vacation", kind: "YEAR_END_VACATION" }],
+    });
+    const th = header(container, 22);
+    expect(th).toHaveClass("phd", "vac");
+    expect(within(th).getByText("YE-VAC")).toHaveClass("phb", "VAC");
   });
 
   it("is not clickable outside edit mode, even for someone who may mark holidays", () => {

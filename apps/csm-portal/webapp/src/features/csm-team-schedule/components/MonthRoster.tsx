@@ -45,7 +45,7 @@ import {
   dayMarkerTitle,
 } from "../utils/engagementAllocations";
 import { ordinaryDayCode, REGULAR_HOURS_CODE } from "../utils/standingDay";
-import { dayHolidayBadge, dayHolidayNote, HOLIDAY_TAG_KINDS, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
+import { dayHolidayBadge, dayHolidayColour, dayHolidayNote, HOLIDAY_TAG_KINDS, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
 import { useSpecialDay } from "../utils/specialDayContext";
 import { OFF_TIMESHEET_NOTE, tagHoverText, tagSideText } from "../utils/tagHover";
@@ -1761,7 +1761,7 @@ export default function MonthRoster({
                     ) : null}
                     <span className="w">{d.toLocaleDateString(undefined, { weekday: "short" })}</span>
                     {holidays ? (
-                      <span className="phb" aria-hidden={marksHolidays ? true : undefined}>
+                      <span className={`phb ${dayHolidayColour(holidays)}`} aria-hidden={marksHolidays ? true : undefined}>
                         {dayHolidayBadge(holidays)}
                       </span>
                     ) : null}
@@ -1778,7 +1778,7 @@ export default function MonthRoster({
                     className={`day ${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""} ${
                       iso === selectedIso ? "sel" : ""
                     } ${d.getDay() === 1 ? "wkstart" : ""}${opensMonth(d) ? " mstart" : ""}${weekMarks(iso)}${
-                      holidays ? " phd" : ""
+                      holidays ? ` phd${dayHolidayColour(holidays) === "VAC" ? " vac" : ""}` : ""
                     }${marksHolidays ? " phedit" : ""}`}
                     aria-current={iso === selectedIso ? "date" : undefined}
                     title={
