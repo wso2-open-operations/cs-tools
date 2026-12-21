@@ -72,13 +72,14 @@ func TestPlgIdentitiesIsInternalOnly(t *testing.T) {
 	}
 }
 
-// The validation job's two routes are service-only: a person gets 403.
+// The validation job's two routes and the weekly report's table are service-only: a person gets 403.
 func TestPlgValidationRoutesRefuseAPerson(t *testing.T) {
 	mux := http.NewServeMux()
 	registerPLGRoutes(mux, nil, fakeAccess{scope: service.AccessScope{Unrestricted: true}})
 	for _, rt := range []struct{ method, path string }{
 		{http.MethodPost, "/plg/registrations/validation-queue"},
 		{http.MethodPut, "/plg/pairings/00000000-0000-0000-0000-000000000001/registration-validation"},
+		{http.MethodPost, "/plg/analytics/eligible-corporate-registrations"},
 	} {
 		req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(`{}`))
 		req = req.WithContext(auth.WithIdentity(req.Context(), auth.Identity{Validated: true, UserEmail: "engineer@example.com"}))

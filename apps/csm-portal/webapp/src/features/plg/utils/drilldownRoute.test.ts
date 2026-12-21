@@ -45,14 +45,19 @@ describe("drilldownRoute", () => {
   });
 
   it("round-trips a segment through its address", () => {
-    const url = drilldownUrl({ dimension: "qualifiedByUtm", label: "a&b=c", outcome: "ELIGIBLE" }, "UTM: a&b=c", 14, "2026-12-02");
+    const url = drilldownUrl({ dimension: "qualifiedByCampaign", label: "a&b=c", outcome: "ELIGIBLE" }, "UTM: a&b=c", 14, "2026-12-02");
     expect(url.startsWith(`${DRILLDOWN_PATH}?`)).toBe(true);
     expect(parse(url)).toEqual({
-      query: { dimension: "qualifiedByUtm", label: "a&b=c", outcome: "ELIGIBLE", series: undefined },
+      query: { dimension: "qualifiedByCampaign", label: "a&b=c", outcome: "ELIGIBLE", series: undefined },
       title: "UTM: a&b=c",
       days: 14,
       from: "2026-12-02",
     });
+  });
+
+  it("opens an activated product's segment", () => {
+    const url = drilldownUrl({ dimension: "activatedProduct", label: "API Platform" }, "Activated product: API Platform", 7, "2026-12-08");
+    expect(parse(url)?.query).toEqual({ dimension: "activatedProduct", label: "API Platform", outcome: undefined, series: undefined });
   });
 
   it("refuses an unknown chart or a missing label", () => {

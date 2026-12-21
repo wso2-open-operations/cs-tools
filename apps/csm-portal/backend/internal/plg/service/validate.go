@@ -75,6 +75,9 @@ func validateSearchFilters(f *domain.OrganizationSearchFilters) error {
 	if err := validateEnums("subscriptionTier", f.SubscriptionTiers, domain.ValidSubscriptionTier); err != nil {
 		return err
 	}
+	if err := validateEnums("healthState", f.HealthStates, domain.ValidHealthState); err != nil {
+		return err
+	}
 	if f.RegisteredFrom != nil && f.RegisteredTo != nil && f.RegisteredTo.Before(*f.RegisteredFrom) {
 		return apierror.Validation("registeredTo must not be earlier than registeredFrom")
 	}
