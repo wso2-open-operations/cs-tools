@@ -106,8 +106,8 @@ func (notConnectedDirectory) User(context.Context, string, string) (DirectoryUse
 }
 
 // dryRunDirectory answers every id with a sample name, for local stacks. Its
-// sample organizations (the webapp's sample users belong to them) can also be
-// found by handle; any other handle is not found.
+// sample organizations can also be found by handle; any other handle is not
+// found.
 type dryRunDirectory struct{}
 
 var dryRunOrgs = []DirectoryOrg{

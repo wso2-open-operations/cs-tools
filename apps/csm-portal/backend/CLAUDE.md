@@ -826,7 +826,7 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   `WSO2_CLOUD_<REGION>_DIRECTORY_BASE_URL`, else `CLOUD_API_BASE_URL` when there is one region; the token URL is
   `_DIRECTORY_TOKEN_URL`, else `CLOUD_API_TOKEN_URL` with the shared base URL, else the region's billing token URL;
   the client is the region's billing client. A region with none shows ids only (startup warns). `dry_run` answers
-  sample names, and knows four sample orgs (`dryRunOrgs`, the webapp's sample users' orgs) by id and by handle;
+  sample names, and knows four sample orgs (`dryRunOrgs`) by id and by handle;
   any other handle is not found there. Nothing here caches what it reads.
 - **Each user's Directory lookups are capped** (`WithDirectoryRateLimit`, reusing `GenerateRateLimiter`): the Directory API
   allows 600 calls a minute for all its callers together (PLG's reveal included), so `GET /wso2-cloud/organizations/{orgId}`,
