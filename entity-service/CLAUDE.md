@@ -870,8 +870,10 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`ALERT_SMART_GROUP_WINDOW`), except those of the Default service (a source's fill-in for no service, or
   `INCIDENT_DEFAULT_SERVICE_ID`'s service); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
-  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. Resolving it resolves the open incidents
-  its alerts raised (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
+  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it adds the
+  analysis as a second internal note on it and a note naming it on each of its alerts' own incidents (`addNotes`; a
+  retry that finds it by its tag adds none). Resolving it resolves the open incidents its alerts raised
+  (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry
   raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/smart-incident-creator.md`; the
   flows and their naming convention (`smart_incident_<flow>` in every layer): `docs/specs/smart-incidents.md`.
