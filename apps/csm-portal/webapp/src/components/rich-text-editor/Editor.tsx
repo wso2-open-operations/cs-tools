@@ -840,6 +840,7 @@ const PasteNormalizationPlugin = ({
   lineBreaks?: boolean;
 }): JSX.Element | null => {
   const [editor] = useLexicalComposerContext();
+  const { maxInlineImagesBytes } = useAttachmentLimits();
   const [pendingPaste, setPendingPaste] = useState<{
     html: string;
     text: string;
@@ -1008,7 +1009,7 @@ const PasteNormalizationPlugin = ({
           }
           if (!room) return "keep";
           const bytes = inlineImageSize(src.trim());
-          const refusal = inlineImageRefusal(room, bytes);
+          const refusal = inlineImageRefusal(room, bytes, maxInlineImagesBytes);
           if (refusal) {
             result.refused ??= refusal;
             return "text";
@@ -1036,7 +1037,7 @@ const PasteNormalizationPlugin = ({
       { tag: PASTE_TAG },
     );
     setPendingPaste(null);
-  }, [editor, pendingPaste, lineBreaks, limitImages, onPasteError]);
+  }, [editor, pendingPaste, lineBreaks, limitImages, onPasteError, maxInlineImagesBytes]);
 
   /**
    * "Remove Formatting" -- discards all structure and treats the paste
