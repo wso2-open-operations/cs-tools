@@ -100,10 +100,24 @@ func TestExpireClosedAttachments_ADryRunAsksOnce(t *testing.T) {
 	}
 }
 
-func TestExpireClosedAttachments_APartialFailureDoesNotFailTheRun(t *testing.T) {
-	client := &fakeRetention{pages: []ledger.AttachmentRetention{{Expired: 3, Failed: 2}}}
-	if err := ExpireClosedAttachments(client, AttachmentRetentionConfig{ClosedForDays: 90})(context.Background()); err != nil {
-		t.Errorf("err = %v, want nil", err)
+// Files that could not be removed fail the run once the work is done, so the
+// ledger shows it.
+func TestExpireClosedAttachments_AFailedFileFailsTheRunAfterTheWork(t *testing.T) {
+	client := &fakeRetention{pages: []ledger.AttachmentRetention{{Expired: 3, Failed: 2, More: true}, {Expired: 1}}}
+	if err := ExpireClosedAttachments(client, AttachmentRetentionConfig{ClosedForDays: 90})(context.Background()); err == nil {
+		t.Error("err = nil, want the run to fail because 2 files were not removed")
+	}
+	if client.calls != 2 {
+		t.Errorf("calls = %d, want 2: the failure is reported after the pages are done", client.calls)
+	}
+}
+
+// A page that removed nothing would be followed by the same rows again.
+func TestExpireClosedAttachments_StopsOnAPageThatRemovedNothing(t *testing.T) {
+	client := &fakeRetention{pages: []ledger.AttachmentRetention{{Failed: 100, More: true}, {Failed: 100, More: true}}}
+	_ = ExpireClosedAttachments(client, AttachmentRetentionConfig{ClosedForDays: 90, BatchSize: 100})(context.Background())
+	if client.calls != 1 {
+		t.Errorf("calls = %d, want 1", client.calls)
 	}
 }
 

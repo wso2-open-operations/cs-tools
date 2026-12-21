@@ -102,7 +102,10 @@ type AttachmentRetentionClient interface {
 // ExpireClosedAttachments returns a registry.Task.Handler that removes the files of
 // work items that have been closed for cfg.ClosedForDays. Entity-service decides what
 // is due and does the removal; this asks for one page at a time until it is done.
-// A file that could not be removed is tried again next run, so it only warns.
+// It stops at a page where nothing was removed (a page of rows that keep failing
+// would only come back as the same rows). A file that could not be removed is tried
+// again next run, behind the others; the run itself fails, after the work is done,
+// so the scheduled-task ledger shows it and someone looks.
 func ExpireClosedAttachments(client AttachmentRetentionClient, cfg AttachmentRetentionConfig) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		var expired, failed int
@@ -113,15 +116,16 @@ func ExpireClosedAttachments(client AttachmentRetentionClient, cfg AttachmentRet
 			}
 			expired += result.Expired
 			failed += result.Failed
-			// A dry run changes nothing, so another page would show the same rows.
-			if !result.More || cfg.DryRun {
+			// A dry run changes nothing, so another page would show the same rows;
+			// and a page that removed nothing has nothing new to offer the next one.
+			if !result.More || cfg.DryRun || result.Expired == 0 {
 				break
 			}
 		}
 		slog.InfoContext(ctx, "housekeeping: attachment retention done",
 			"closedForDays", cfg.ClosedForDays, "dryRun", cfg.DryRun, "expired", expired, "failed", failed)
 		if failed > 0 {
-			slog.WarnContext(ctx, "housekeeping: some attachment files were not removed and will be tried again", "failed", failed)
+			return fmt.Errorf("housekeeping: attachment retention: %d attachment files were not removed and will be tried again next run", failed)
 		}
 		return nil
 	}
