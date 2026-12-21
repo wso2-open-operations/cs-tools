@@ -62,11 +62,12 @@ export default function ChatDetailPage() {
 
   const { format } = useDateTime();
   const { id } = useParams();
-  const { data } = useQuery(chats.get(id!));
+  const { data, isFetching: isChatFetching } = useQuery(chats.get(id!));
   const {
     data: comments,
     isLoading: isCommentsLoading,
     isSuccess: isCommentsLoaded,
+    isError: isCommentsError,
     isFetching: isCommentsFetching,
   } = useQuery(chats.comments(id!));
 
@@ -86,6 +87,8 @@ export default function ChatDetailPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: chats.comments(id!).queryKey });
+      // A reply can resolve the chat, so its state is read again too.
+      queryClient.invalidateQueries({ queryKey: chats.get(id!).queryKey });
       setComment("");
     },
     onError: () => notify.error("Failed to send message. Please try again."),
@@ -130,8 +133,10 @@ export default function ChatDetailPage() {
   const productsLoading = productQueries.some((query) => query.isLoading);
 
   // The whole conversation is loaded, not being refetched, and no message is being
-  // sent: only then is the history complete enough to classify.
-  const isHistoryReady = isCommentsLoaded && !isCommentsFetching && !mutation.isPending;
+  // sent, and the chat's state is settled and still resumable (a reply can resolve
+  // it): only then is the history complete enough to classify.
+  const isHistoryReady =
+    isCommentsLoaded && !isCommentsFetching && !mutation.isPending && !isChatFetching && !isReadOnly;
 
   // The history is taken once, when classification starts, and the same snapshot
   // goes to the form, so a message arriving meanwhile cannot make them differ.
@@ -147,6 +152,19 @@ export default function ChatDetailPage() {
     onError: () => notify.error("Failed to prepare the case. Please try again."),
     onSettled: () => setIsAwaitingCreateCase(false),
   });
+
+  // Waiting for Create Case ends, rather than staying on the loading backdrop, if the
+  // history cannot be read again or the chat stops being resumable meanwhile.
+  useEffect(() => {
+    if (!isAwaitingCreateCase) return;
+    if (isCommentsError && !isCommentsFetching) {
+      setIsAwaitingCreateCase(false);
+      notify.error("Failed to load the conversation. Please try again.");
+    } else if (isReadOnly && !isChatFetching) {
+      setIsAwaitingCreateCase(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAwaitingCreateCase, isCommentsError, isCommentsFetching, isReadOnly, isChatFetching]);
 
   useEffect(() => {
     if (!isAwaitingCreateCase || !isHistoryReady || deploymentsLoading || productsLoading || classify.isPending) return;

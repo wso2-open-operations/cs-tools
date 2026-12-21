@@ -93,6 +93,7 @@ const CHAT_MESSAGES_MAX_PAGES = 50;
  * reads them. The backend pages them (20 by default), so all pages are read: the page
  * shows the whole conversation and Create Case classifies all of it. A chat message is
  * not a case comment (it has no inline attachments), so it has its own mapper.
+ * A message repeated across pages is kept once.
  */
 const getComments = async (id: string): Promise<ChatComment[]> => {
   const all: ChatMessageDto[] = [];
@@ -108,7 +109,10 @@ const getComments = async (id: string): Promise<ChatComment[]> => {
     offset = response.offset + response.limit;
     if (comments.length === 0 || offset >= response.totalRecords) break;
   }
-  return all
+  // Pages are newest first, so a message added while they are read shifts the next
+  // page and repeats one already read: each message is kept once.
+  const unique = [...new Map(all.map((comment) => [comment.id, comment])).values()];
+  return unique
     .map(toChatComment)
     .sort((a, b) => a.createdOn.getTime() - b.createdOn.getTime() || (a.isBot === b.isBot ? 0 : a.isBot ? 1 : -1));
 };
