@@ -99,7 +99,7 @@ func (s *wso2CloudMAUService) Record(ctx context.Context, req domain.RecordWSO2C
 		}
 		items = append(items, domain.WSO2CloudOrgMAUCount{OrgID: id, ActiveUsers: *it.ActiveUsers})
 	}
-	written, err := s.repo.Record(ctx, month, req.ComputedAt.UTC(), items)
+	written, err := s.repo.Record(ctx, month, req.ComputedAt.UTC(), items, req.Final)
 	if err != nil {
 		return domain.RecordWSO2CloudMAUResponse{}, err
 	}

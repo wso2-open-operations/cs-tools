@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -138,8 +139,8 @@ func TestWSO2CloudRequestService_UpgradeKindValidation(t *testing.T) {
 		{"internal with a project", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SalesforceProjectID = strp(testSFProject15) }), "salesforceProjectId is only accepted on a customer upgrade"},
 		{"customer without a project", customerUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SalesforceProjectID = strp(" ") }), "salesforceProjectId is required"},
 		{"not a Salesforce Id", customerUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.SalesforceProjectID = strp("a0P-1") }), "must be a Salesforce Id"},
-		{"project on another type", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", SalesforceProjectID: strp(testSFProject15)}, "only accepted on an upgrade_organization request"},
-		{"kind on another type", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", UpgradeKind: kindp(domain.WSO2CloudUpgradeInternal)}, "only accepted on an upgrade_organization request"},
+		{"project on another type", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: testCloudOrgID, SalesforceProjectID: strp(testSFProject15)}, "only accepted on an upgrade_organization request"},
+		{"kind on another type", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: testCloudOrgID, UpgradeKind: kindp(domain.WSO2CloudUpgradeInternal)}, "only accepted on an upgrade_organization request"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -537,7 +538,7 @@ func TestWSO2CloudRequestService_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 		return r
 	}
 	t.Run("its requester may approve it", func(t *testing.T) {
-		repo := &fakeWCRRepo{stored: pendingCustomer()}
+		repo := &fakeWCRRepo{stored: withClaim(pendingCustomer(), "A@wso2.com", time.Minute)}
 		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
 		if _, err := svc.Resolve(wcrUserCtx("A@wso2.com"), testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved}); err != nil {
 			t.Fatal(err)
@@ -564,4 +565,75 @@ func TestWSO2CloudRequestService_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+}
+
+// TestWSO2CloudRequestService_CustomerUpgradeLinkable pins the checks that a customer upgrade's Salesforce link can
+// still be made, run when it is raised and again when it is claimed, so a link that would be refused is caught before
+// WSO2 Cloud changes rather than after.
+func TestWSO2CloudRequestService_CustomerUpgradeLinkable(t *testing.T) {
+	const otherAccount = "001000000000009AAA"
+	otherProject := strp("a0P000000000009EAA")
+	cases := []struct {
+		name     string
+		booked   bool
+		org      *salesentity.Organization
+		otherSub bool
+		wantCode string // "" for allowed; "conflict" for a ConflictError with no code
+	}{
+		{"a free project and no org record", false, nil, false, ""},
+		{"another org's upgrade already names the project", true, nil, false, apierror.CodeWSO2CloudProjectTaken},
+		{"the org's record is linked to another project", false, &salesentity.Organization{ProjectID: otherProject, CustomerID: strp(testSFAccount18)}, false, "conflict"},
+		{"the org's record is under another account with a subscription", false, &salesentity.Organization{CustomerID: strp(otherAccount)}, true, "conflict"},
+		{"the org's record is under another account with none (it will be moved)", false, &salesentity.Organization{CustomerID: strp(otherAccount)}, false, ""},
+		{"the org's record is already on this account and project", false, &salesentity.Organization{CustomerID: strp(testSFAccount18), ProjectID: strp(testSFProject18)}, false, ""},
+	}
+	sfFor := func(org *salesentity.Organization, otherSub bool) *fakeWCRSalesforce {
+		sf := subscribedSF()
+		sf.org = org
+		sf.oppsByAccount = map[string][]salesentity.Opportunity{otherAccount: nil}
+		if otherSub {
+			sf.oppsByAccount[otherAccount] = []salesentity.Opportunity{{ID: "006B"}}
+		}
+		return sf
+	}
+	check := func(t *testing.T, err error, want string) {
+		t.Helper()
+		var ce *apierror.ConflictError
+		switch {
+		case want == "" && err != nil:
+			t.Fatalf("got %v, want it allowed", err)
+		case want != "" && !errors.As(err, &ce):
+			t.Fatalf("got %v, want a ConflictError", err)
+		case want != "" && want != "conflict" && ce.Code != want:
+			t.Fatalf("code = %q, want %q", ce.Code, want)
+		}
+	}
+	for _, c := range cases {
+		t.Run("raise: "+c.name, func(t *testing.T) {
+			repo := &fakeWCRRepo{projectBooked: c.booked}
+			_, err := NewWSO2CloudRequestService(repo, internalAccess{}, sfFor(c.org, c.otherSub), testWCRCSMClient).
+				Create(wcrUserCtx("engineer@wso2.com"), customerUpgrade(nil))
+			check(t, err, c.wantCode)
+			if c.wantCode != "" && len(repo.created) != 0 {
+				t.Fatal("a refused request was stored")
+			}
+			if repo.bookingArgs == nil || repo.bookingArgs[0] != testSFProject18 || repo.bookingArgs[2] != "" {
+				t.Fatalf("booking asked %v, want the 18-character project and no request to leave out", repo.bookingArgs)
+			}
+		})
+		t.Run("claim: "+c.name, func(t *testing.T) {
+			stored := storedCustomerUpgrade()
+			stored.Status = domain.WSO2CloudRequestPending
+			repo := &fakeWCRRepo{stored: stored, projectBooked: c.booked}
+			_, err := NewWSO2CloudRequestService(repo, internalAccess{}, sfFor(c.org, c.otherSub), testWCRCSMClient).
+				Claim(wcrUserCtx("approver@wso2.com"), testWCRID)
+			check(t, err, c.wantCode)
+			if c.wantCode != "" && repo.claimArgs != nil {
+				t.Fatal("a refused request was claimed")
+			}
+			if repo.bookingArgs == nil || repo.bookingArgs[2] != testWCRID {
+				t.Fatalf("booking asked %v, want this request left out", repo.bookingArgs)
+			}
+		})
+	}
 }

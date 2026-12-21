@@ -88,7 +88,7 @@ func wso2CloudRequestTestPool(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply 0180 part %q: %v", part.from, err)
 		}
 	}
-	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql", "0313_wso2_cloud_request_ai_credit_limit.sql", "0314_wso2_cloud_request_drop_target_label.sql", "0325_wso2_cloud_request_audit.sql"} {
+	for _, name := range []string{"0311_wso2_cloud_request.sql", "0312_wso2_cloud_request_salesforce.sql", "0313_wso2_cloud_request_ai_credit_limit.sql", "0314_wso2_cloud_request_drop_target_label.sql", "0325_wso2_cloud_request_audit.sql", "0390_wso2_cloud_request_project_pending.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
@@ -279,9 +279,7 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 	if got, err := repo.SetSalesforceLink(ctx, up.ID, domain.WSO2CloudSalesforceLinked, nil); err != nil || got != nil {
 		t.Fatalf("link while pending: %v / %v", got, err)
 	}
-	if _, err := repo.Resolve(ctx, up.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil); err != nil {
-		t.Fatalf("approve: %v", err)
-	}
+	approveClaimed(t, repo, up.ID)
 	reason := "Salesforce could not be reached. Retry later."
 	failed, err := repo.SetSalesforceLink(ctx, up.ID, domain.WSO2CloudSalesforceFailed, &reason)
 	if err != nil || failed == nil || *failed.SalesforceLinkStatus != domain.WSO2CloudSalesforceFailed ||
@@ -310,9 +308,7 @@ func TestWSO2CloudRequestIntegration_SalesforceLink(t *testing.T) {
 	if in.Region == nil || *in.Region != "us" {
 		t.Fatalf("internal upgrade region: %v", in.Region)
 	}
-	if _, err := repo.Resolve(ctx, in.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil); err != nil {
-		t.Fatalf("approve internal: %v", err)
-	}
+	approveClaimed(t, repo, in.ID)
 	if got, err := repo.SetSalesforceLink(ctx, in.ID, domain.WSO2CloudSalesforceLinked, nil); err != nil || got != nil {
 		t.Fatalf("link internal: %v / %v", got, err)
 	}
@@ -381,7 +377,28 @@ func TestWSO2CloudRequestIntegration_Claim(t *testing.T) {
 	if ok, err := repo.ReleaseClaim(ctx, lock.ID, "Approver@wso2.com"); err != nil || !ok {
 		t.Fatalf("release: %v / %v", ok, err)
 	}
-	if _, err := repo.Claim(ctx, lock.ID, "approver@wso2.com", time.Minute); err != nil {
+	// An approval needs the approver's own live claim: none, someone else's, or a lapsed one is refused.
+	if got, err := repo.Resolve(ctx, lock.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil); err != nil || got != nil {
+		t.Fatalf("approve with no claim: %+v / %v", got, err)
+	}
+	if _, err := repo.Claim(ctx, lock.ID, "other@wso2.com", time.Minute); err != nil {
+		t.Fatalf("claim by other: %v", err)
+	}
+	if got, err := repo.Resolve(ctx, lock.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil); err != nil || got != nil {
+		t.Fatalf("approve under someone else's claim: %+v / %v", got, err)
+	}
+	if ok, err := repo.ReleaseClaim(ctx, lock.ID, "other@wso2.com"); err != nil || !ok {
+		t.Fatalf("release by other: %v / %v", ok, err)
+	}
+	if _, err := repo.Claim(ctx, lock.ID, "approver@wso2.com", time.Millisecond); err != nil {
+		t.Fatalf("short claim: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got, err := repo.Resolve(ctx, lock.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil); err != nil || got != nil {
+		t.Fatalf("approve under a lapsed claim: %+v / %v", got, err)
+	}
+	// The same person on another of the company's domains holds their own claim.
+	if _, err := repo.Claim(ctx, lock.ID, "approver@choreolabs.example", time.Minute); err != nil {
 		t.Fatalf("claim again: %v", err)
 	}
 	approved, err := repo.Resolve(ctx, lock.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil)
@@ -575,4 +592,71 @@ func TestWSO2CloudRequestIntegration_WritesNameTheActor(t *testing.T) {
 		t.Fatalf("cancel without an actor: %v / %v", ok, err)
 	}
 	want("no actor", seen(), "DELETE:-")
+}
+
+// approveClaimed claims a pending request and approves it, as the CSM backend does: an approval needs the
+// approver's own live claim.
+func approveClaimed(t *testing.T, repo repository.WSO2CloudRequestRepository, id string) {
+	t.Helper()
+	ctx := context.Background()
+	if got, err := repo.Claim(ctx, id, "approver@wso2.com", time.Minute); err != nil || got == nil {
+		t.Fatalf("claim %s: %+v / %v", id, got, err)
+	}
+	if got, err := repo.Resolve(ctx, id, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil); err != nil || got == nil {
+		t.Fatalf("approve %s: %+v / %v", id, got, err)
+	}
+}
+
+func TestWSO2CloudRequestIntegration_ProjectBooking(t *testing.T) {
+	pool := wso2CloudRequestTestPool(t)
+	repo := repository.NewWSO2CloudRequestRepository(pool)
+	ctx := context.Background()
+
+	product, sub, plan := "identity", "sub-1", "enterprise-identity"
+	customer := domain.WSO2CloudUpgradeCustomer
+	account, project, region := "001000000000001AAA", "a0P000000000001AAA", "eu"
+	upgrade := func(org string) domain.CreateWSO2CloudRequestRequest {
+		return domain.CreateWSO2CloudRequestRequest{
+			Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: org,
+			Product: &product, SubscriptionID: &sub, PlanCode: &plan,
+			UpgradeKind: &customer, SalesforceAccountID: &account, SalesforceProjectID: &project, Region: &region,
+		}
+	}
+	booked := func(org, exclude string) bool {
+		t.Helper()
+		b, err := repo.ProjectBookedByOtherOrg(ctx, project, org, exclude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	a, err := repo.Create(ctx, "engineer@wso2.com", upgrade("org-a"))
+	if err != nil {
+		t.Fatalf("create a: %v", err)
+	}
+	// Pending for org-a: booked for another org, not for org-a itself (in any case), nor when left out.
+	if !booked("org-b", "") || booked("ORG-A", "") || booked("org-b", a.ID) {
+		t.Fatal("pending booking read wrong")
+	}
+	// A second pending customer upgrade of another org on the same project is refused by the index.
+	var ce *apierror.ConflictError
+	if _, err := repo.Create(ctx, "engineer@wso2.com", upgrade("org-b")); !errors.As(err, &ce) || ce.Code != apierror.CodeWSO2CloudProjectTaken {
+		t.Fatalf("second pending on the project: %v, want a ConflictError %s", err, apierror.CodeWSO2CloudProjectTaken)
+	}
+	// Approved and not linked yet still books it; linked, Salesforce shows the project's org instead.
+	approveClaimed(t, repo, a.ID)
+	if !booked("org-b", "") {
+		t.Fatal("approved, not linked: not booked")
+	}
+	if _, err := repo.SetSalesforceLink(ctx, a.ID, domain.WSO2CloudSalesforceLinked, nil); err != nil {
+		t.Fatal(err)
+	}
+	if booked("org-b", "") {
+		t.Fatal("linked: still booked here")
+	}
+	// The same org may upgrade another product into its project later.
+	if _, err := repo.Create(ctx, "engineer@wso2.com", upgrade("org-a")); err != nil {
+		t.Fatalf("same org again: %v", err)
+	}
 }

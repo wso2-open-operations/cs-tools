@@ -52,6 +52,9 @@ type fakeWCRRepo struct {
 	claimArgs []string
 	claimNil  bool
 	released  []string
+	// projectBooked is what ProjectBookedByOtherOrg answers; bookingArgs what it was asked.
+	projectBooked bool
+	bookingArgs   []string
 }
 
 func (f *fakeWCRRepo) Create(_ context.Context, by string, req domain.CreateWSO2CloudRequestRequest) (domain.WSO2CloudRequest, error) {
@@ -67,19 +70,30 @@ func (f *fakeWCRRepo) Get(context.Context, string) (domain.WSO2CloudRequest, err
 	return *f.stored, nil
 }
 
-func (f *fakeWCRRepo) Claim(_ context.Context, id, by string, _ time.Duration) (*domain.WSO2CloudRequest, error) {
+func (f *fakeWCRRepo) Claim(_ context.Context, id, by string, ttl time.Duration) (*domain.WSO2CloudRequest, error) {
 	f.claimArgs = []string{id, by}
 	if f.claimNil {
 		return nil, nil
 	}
+	until := time.Now().Add(ttl)
+	f.stored.ApplyClaimedBy, f.stored.ApplyClaimedUntil = &by, &until
 	out := *f.stored
-	out.ApplyClaimedBy = &by
 	return &out, nil
 }
 
 func (f *fakeWCRRepo) ReleaseClaim(_ context.Context, id, by string) (bool, error) {
 	f.released = append(f.released, id+" "+by)
+	if f.stored != nil {
+		f.stored.ApplyClaimedBy, f.stored.ApplyClaimedUntil = nil, nil
+	}
 	return true, nil
+}
+
+// withClaim gives r a claim by who that lapses in d (negative: already lapsed).
+func withClaim(r *domain.WSO2CloudRequest, who string, d time.Duration) *domain.WSO2CloudRequest {
+	until := time.Now().Add(d)
+	r.ApplyClaimedBy, r.ApplyClaimedUntil = &who, &until
+	return r
 }
 
 func (f *fakeWCRRepo) Search(_ context.Context, req domain.SearchWSO2CloudRequestsRequest) ([]domain.WSO2CloudRequest, int, error) {
@@ -99,6 +113,11 @@ func (f *fakeWCRRepo) Resolve(_ context.Context, id string, status domain.WSO2Cl
 }
 
 func (f *fakeWCRRepo) Delete(context.Context, string) (bool, error) { return f.deleteOK, nil }
+
+func (f *fakeWCRRepo) ProjectBookedByOtherOrg(_ context.Context, project, org, exclude string) (bool, error) {
+	f.bookingArgs = []string{project, org, exclude}
+	return f.projectBooked, nil
+}
 
 func (f *fakeWCRRepo) SetBillingAccount(_ context.Context, id, accountID string) (*domain.WSO2CloudRequest, error) {
 	f.setArgs = []string{id, accountID}
@@ -129,7 +148,7 @@ func wcrUserCtx(email string) context.Context {
 // wcrUpgrade is a complete upgrade request; tests change one field at a time.
 func wcrUpgrade() domain.CreateWSO2CloudRequestRequest {
 	return domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: "o1",
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: testCloudOrgID,
 		Product: strp("identity"), SubscriptionID: strp("sub-1"), PlanCode: strp("enterprise-identity"),
 		UpgradeKind: kindp(domain.WSO2CloudUpgradeInternal), Region: strp("us"),
 	}
@@ -157,7 +176,7 @@ func TestWSO2CloudRequestService_CreateValidation(t *testing.T) {
 		{"upgrade needs a plan", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = nil }), "planCode is required"},
 		{"plan already held", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PreviousPlanCode = strp("enterprise-identity") }), "already on"},
 		{"long plan code", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = strp(strings.Repeat("p", 101)) }), "planCode must be at most 100 characters"},
-		{"plan only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", PlanCode: strp("x")}, "only accepted on an upgrade_organization request"},
+		{"plan only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: testCloudOrgID, PlanCode: strp("x")}, "only accepted on an upgrade_organization request"},
 		{"long reason", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestLockUser, TargetID: "u1", Reason: strp(strings.Repeat("x", 2001))}, "reason must be at most 2000 characters"},
 		{"contract end not a date", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("30/11/2027") }), "contractEnd must be a date"},
 		{"contract end in the past", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.ContractEnd = strp("2001-01-01") }), "contractEnd must be after today"},
@@ -172,7 +191,7 @@ func TestWSO2CloudRequestService_CreateValidation(t *testing.T) {
 		{"raise needs a reason", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.Reason = nil }), "reason is required for a raise ai credit limit request"},
 		{"raise takes no plan", wcrRaise(func(r *domain.CreateWSO2CloudRequestRequest) { r.PlanCode = strp("x") }), "only accepted on an upgrade_organization request"},
 		{"credit limit only on a raise", withUpgrade(func(r *domain.CreateWSO2CloudRequestRequest) { r.CreditLimit = int64p(10) }), "only accepted on a raise_ai_credit_limit request"},
-		{"contract end only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: "o1", ContractEnd: strp("2030-01-01")}, "only accepted on an upgrade_organization request"},
+		{"contract end only on an upgrade", domain.CreateWSO2CloudRequestRequest{Type: domain.WSO2CloudRequestDeleteOrganization, TargetID: testCloudOrgID, ContractEnd: strp("2030-01-01")}, "only accepted on an upgrade_organization request"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -194,7 +213,7 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 	repo := &fakeWCRRepo{}
 	svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
 	_, err := svc.Create(wcrUserCtx("engineer@wso2.com"), domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: " o1 ",
+		Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: " " + testCloudOrgID + " ",
 		Reason: strp("  "), Product: strp(" identity "), SubscriptionID: strp(" sub-1 "), PlanCode: strp(" enterprise-identity "),
 		PreviousPlanCode: strp(""),
 		UpgradeKind:      kindp(domain.WSO2CloudUpgradeInternal), Region: strp(" EU "), ContractEnd: strp(" 2030-11-30 "),
@@ -203,7 +222,7 @@ func TestWSO2CloudRequestService_CreateNormalisesAndUsesTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := repo.created[0]
-	if got.TargetID != "o1" || got.Reason != nil {
+	if got.TargetID != testCloudOrgID || got.Reason != nil {
 		t.Fatalf("not normalised: %+v", got)
 	}
 	if got.Region == nil || *got.Region != "eu" {
@@ -283,7 +302,7 @@ func TestWSO2CloudRequestService_Resolve(t *testing.T) {
 		}
 	})
 	t.Run("resolved by someone else in between", func(t *testing.T) {
-		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: pending(), resolveNil: true}, internalAccess{}, nil, testWCRCSMClient)
+		svc := NewWSO2CloudRequestService(&fakeWCRRepo{stored: withClaim(pending(), "approver@wso2.com", time.Minute), resolveNil: true}, internalAccess{}, nil, testWCRCSMClient)
 		_, err := svc.Resolve(wcrUserCtx("approver@wso2.com"), testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved})
 		var ce *apierror.ConflictError
 		if !errors.As(err, &ce) {
@@ -291,7 +310,7 @@ func TestWSO2CloudRequestService_Resolve(t *testing.T) {
 		}
 	})
 	t.Run("approve", func(t *testing.T) {
-		repo := &fakeWCRRepo{stored: pending()}
+		repo := &fakeWCRRepo{stored: withClaim(pending(), "approver@wso2.com", time.Minute)}
 		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
 		out, err := svc.Resolve(wcrUserCtx("approver@wso2.com"), testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved})
 		if err != nil {
@@ -299,6 +318,53 @@ func TestWSO2CloudRequestService_Resolve(t *testing.T) {
 		}
 		if out.Status != domain.WSO2CloudRequestApproved || repo.resolveArgs[2] != "approver@wso2.com" {
 			t.Fatalf("got %+v / %v", out, repo.resolveArgs)
+		}
+	})
+	// An approval is recorded only under the approver's own live claim: the change was applied under it, and a lapsed
+	// one may have let someone else claim and apply it again.
+	for _, tc := range []struct {
+		name   string
+		stored *domain.WSO2CloudRequest
+	}{
+		{"approving without a claim is refused", pending()},
+		{"approving under a lapsed claim is refused", withClaim(pending(), "approver@wso2.com", -time.Second)},
+		{"approving under someone else's claim is refused", withClaim(pending(), "other@wso2.com", time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeWCRRepo{stored: tc.stored}
+			_, err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).Resolve(wcrUserCtx("approver@wso2.com"), testWCRID,
+				domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved})
+			var ce *apierror.ConflictError
+			if !errors.As(err, &ce) || repo.resolveArgs != nil {
+				t.Fatalf("got %v (resolve %v), want a ConflictError and no write", err, repo.resolveArgs)
+			}
+		})
+	}
+	t.Run("a claim taken on the approver's other email domain is theirs", func(t *testing.T) {
+		repo := &fakeWCRRepo{stored: withClaim(pending(), "Approver@choreolabs.example", time.Minute)}
+		if _, err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).Resolve(wcrUserCtx("approver@wso2.com"), testWCRID,
+			domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("the requester on another email domain is still the requester", func(t *testing.T) {
+		repo := &fakeWCRRepo{stored: withClaim(pending(), "requester@choreolabs.example", time.Minute)}
+		_, err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).Resolve(wcrUserCtx("requester@choreolabs.example"), testWCRID,
+			domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved})
+		var fe *apierror.ForbiddenError
+		if !errors.As(err, &fe) || repo.resolveArgs != nil {
+			t.Fatalf("got %v, want ForbiddenError", err)
+		}
+	})
+	t.Run("approving checks the dates again", func(t *testing.T) {
+		stored := withClaim(pending(), "approver@wso2.com", time.Minute)
+		stored.Type, stored.ContractEnd = domain.WSO2CloudRequestUpgradeOrganization, strp(time.Now().UTC().Format(time.DateOnly))
+		repo := &fakeWCRRepo{stored: stored}
+		_, err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).Resolve(wcrUserCtx("approver@wso2.com"), testWCRID,
+			domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved})
+		var ce *apierror.ConflictError
+		if !errors.As(err, &ce) || !strings.Contains(ce.Msg, "contract end") || repo.resolveArgs != nil {
+			t.Fatalf("got %v, want the contract end ConflictError", err)
 		}
 	})
 	t.Run("unknown request", func(t *testing.T) {
@@ -434,7 +500,7 @@ func int64p(v int64) *int64 { return &v }
 // wcrRaise is a complete AI credit limit request, changed by change.
 func wcrRaise(change func(*domain.CreateWSO2CloudRequestRequest)) domain.CreateWSO2CloudRequestRequest {
 	r := domain.CreateWSO2CloudRequestRequest{
-		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: "o1",
+		Type: domain.WSO2CloudRequestRaiseAICreditLimit, TargetID: testCloudOrgID,
 		Reason: strp("https://example.com/T-1 PoC"), Region: strp("us"),
 		CreditLimit: int64p(40000), CreditLimitExpiresOn: strp(time.Now().UTC().AddDate(0, 1, 0).Format(time.DateOnly)),
 	}
@@ -482,28 +548,41 @@ func TestWSO2CloudRequestService_OrganizationTargetsAreStoredLowerCase(t *testin
 	}
 }
 
-func TestWSO2CloudRequestService_SearchLowerCasesAnOrganizationTargetFilter(t *testing.T) {
+func TestWSO2CloudRequestService_SearchTargetFilter(t *testing.T) {
+	// The repository compares the target case-insensitively (an upper-case org UUID finds its requests with or
+	// without a types filter), so the service passes it on as typed; a search for organization requests only must
+	// name a UUID.
 	upper := strings.ToUpper(testCloudOrgID)
 	for _, tc := range []struct {
-		name  string
-		types []domain.WSO2CloudRequestType
-		want  string
+		name    string
+		target  string
+		types   []domain.WSO2CloudRequestType
+		wantErr bool
 	}{
-		{"organization types", []domain.WSO2CloudRequestType{domain.WSO2CloudRequestUpgradeOrganization}, testCloudOrgID},
-		{"user types keep the case", []domain.WSO2CloudRequestType{domain.WSO2CloudRequestLockUser}, upper},
-		{"mixed types keep the case", []domain.WSO2CloudRequestType{domain.WSO2CloudRequestLockUser, domain.WSO2CloudRequestUpgradeOrganization}, upper},
-		{"no types keep the case", nil, upper},
+		{"organization types", upper, []domain.WSO2CloudRequestType{domain.WSO2CloudRequestUpgradeOrganization}, false},
+		{"no types", upper, nil, false},
+		{"mixed types", upper, []domain.WSO2CloudRequestType{domain.WSO2CloudRequestLockUser, domain.WSO2CloudRequestUpgradeOrganization}, false},
+		{"organization types need a UUID", "..", []domain.WSO2CloudRequestType{domain.WSO2CloudRequestDeleteOrganization}, true},
+		{"user types take any id", "user-1", []domain.WSO2CloudRequestType{domain.WSO2CloudRequestLockUser}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeWCRRepo{}
 			svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient)
-			if _, err := svc.Search(wcrUserCtx("e@wso2.com"), domain.SearchWSO2CloudRequestsRequest{
-				Filters: domain.SearchWSO2CloudRequestsFilters{TargetID: strp(upper), Types: tc.types},
-			}); err != nil {
+			_, err := svc.Search(wcrUserCtx("e@wso2.com"), domain.SearchWSO2CloudRequestsRequest{
+				Filters: domain.SearchWSO2CloudRequestsFilters{TargetID: strp(tc.target), Types: tc.types},
+			})
+			var ve *apierror.ValidationError
+			if tc.wantErr {
+				if !errors.As(err, &ve) || repo.searched != nil {
+					t.Fatalf("err = %v, searched = %v; want a ValidationError and no search", err, repo.searched)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
-			if got := *repo.searched.Filters.TargetID; got != tc.want {
-				t.Fatalf("filter = %q, want %q", got, tc.want)
+			if got := *repo.searched.Filters.TargetID; got != tc.target {
+				t.Fatalf("filter = %q, want %q", got, tc.target)
 			}
 		})
 	}

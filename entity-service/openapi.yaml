@@ -42707,6 +42707,12 @@ components:
           type: string
           format: date-time
           description: When the counts were read from Moesif.
+        final:
+          type: boolean
+          default: false
+          description: >-
+            True on the computation's last batch. A month is read only once a final batch has arrived, so a run that
+            stopped part way through leaves a month never computed before unknown rather than 0.
         items:
           type: array
           maxItems: 500

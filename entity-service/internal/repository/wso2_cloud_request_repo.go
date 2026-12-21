@@ -42,9 +42,9 @@ type WSO2CloudRequestRepository interface {
 	// Search returns a page of requests, newest first, and how many match.
 	Search(ctx context.Context, req domain.SearchWSO2CloudRequestsRequest) ([]domain.WSO2CloudRequest, int, error)
 	// Resolve moves a pending request to approved or rejected and drops its claim; nil when the request is no
-	// longer pending (or gone), so a request is never resolved twice, or when a claim that has not lapsed stands in
-	// the way. Only the claim's holder approving gets past their own claim; nobody, the holder included, rejects a
-	// claimed request.
+	// longer pending (or gone), so a request is never resolved twice. An approval needs resolvedBy's own live claim
+	// (the change was applied under it); a rejection needs no live claim at all, so nobody, the holder included,
+	// rejects a claimed request.
 	Resolve(ctx context.Context, id string, status domain.WSO2CloudRequestStatus, resolvedBy string, remark *string) (*domain.WSO2CloudRequest, error)
 	// SetBillingAccount records the billing account of a pending upgrade that has none yet; nil when nothing was
 	// written (no such request, not an upgrade, not pending, or it already has one).
@@ -59,10 +59,18 @@ type WSO2CloudRequestRepository interface {
 	Claim(ctx context.Context, id, claimedBy string, ttl time.Duration) (*domain.WSO2CloudRequest, error)
 	// ReleaseClaim drops claimedBy's claim on a request; false when they hold none.
 	ReleaseClaim(ctx context.Context, id, claimedBy string) (bool, error)
+	// ProjectBookedByOtherOrg says whether a customer upgrade of an org other than orgID names the Salesforce project
+	// and is pending, or approved and not linked yet (its link may still be made). excludeID ("" for none) is left out.
+	ProjectBookedByOtherOrg(ctx context.Context, sfProjectID, orgID, excludeID string) (bool, error)
 }
 
 // wso2CloudClaimFree holds when no claim stands in the way: there is none, or it has lapsed.
 const wso2CloudClaimFree = `(apply_claimed_until IS NULL OR apply_claimed_until <= NOW())`
+
+// wso2CloudClaimHeldBy holds when the person in the given parameter holds a claim that has not lapsed. A person is
+// matched as the service's sameWSO2CloudPerson does: the same email, or the same name before the @ on another of the
+// company's domains (case ignored).
+const wso2CloudClaimHeldBy = `(apply_claimed_until > NOW() AND split_part(LOWER(apply_claimed_by), '@', 1) = split_part(LOWER(%s), '@', 1))`
 
 type wso2CloudRequestRepo struct {
 	db *pgxpool.Pool
@@ -128,6 +136,12 @@ func (r *wso2CloudRequestRepo) Create(ctx context.Context, requestedBy string, r
 			return out, &apierror.ConflictError{Msg: "a " + strings.ReplaceAll(string(req.Type), "_", " ") +
 				" request for this target is already pending"}
 		}
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wso2_cloud_request_project_pending_key" {
+			return out, &apierror.ConflictError{
+				Msg:  "another customer upgrade naming this Salesforce project is already pending; choose another project of the account",
+				Code: apierror.CodeWSO2CloudProjectTaken,
+			}
+		}
 		return out, fmt.Errorf("create wso2 cloud request: %w", err)
 	}
 	return out, nil
@@ -168,7 +182,9 @@ func (r *wso2CloudRequestRepo) Search(ctx context.Context, req domain.SearchWSO2
 		add("type = ANY($%d::text[])", types)
 	}
 	if f.TargetID != nil {
-		add("target_id = $%d", *f.TargetID)
+		// Case-insensitive: an organization's id is stored in lower case, and one typed in upper case must find it
+		// whatever the types filter.
+		add("LOWER(target_id) = LOWER($%d)", *f.TargetID)
 	}
 	if f.RequestedBy != nil {
 		add("LOWER(requested_by) = LOWER($%d)", *f.RequestedBy)
@@ -254,7 +270,7 @@ func (r *wso2CloudRequestRepo) Resolve(ctx context.Context, id string, status do
 		    SET status = $2::text, resolved_by = $3, resolved_on = NOW(), remark = $4,
 		        apply_claimed_by = NULL, apply_claimed_until = NULL
 		  WHERE id = $1::uuid AND status = 'pending'
-		    AND (`+wso2CloudClaimFree+` OR ($2::text = 'approved' AND LOWER(apply_claimed_by) = LOWER($3)))
+		    AND CASE WHEN $2::text = 'approved' THEN `+fmt.Sprintf(wso2CloudClaimHeldBy, "$3")+` ELSE `+wso2CloudClaimFree+` END
 		  RETURNING `+wso2CloudRequestColumns,
 		id, string(status), resolvedBy, remark)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -334,7 +350,7 @@ func (r *wso2CloudRequestRepo) ReleaseClaim(ctx context.Context, id, claimedBy s
 	err := r.writeAsActor(ctx, func(q querier) error {
 		tag, err := q.Exec(ctx,
 			`UPDATE wso2_cloud_request SET apply_claimed_by = NULL, apply_claimed_until = NULL
-			  WHERE id = $1::uuid AND LOWER(apply_claimed_by) = LOWER($2)`, id, claimedBy)
+			  WHERE id = $1::uuid AND split_part(LOWER(apply_claimed_by), '@', 1) = split_part(LOWER($2), '@', 1)`, id, claimedBy)
 		released = err == nil && tag.RowsAffected() > 0
 		return err
 	})
@@ -342,4 +358,19 @@ func (r *wso2CloudRequestRepo) ReleaseClaim(ctx context.Context, id, claimedBy s
 		return false, fmt.Errorf("release wso2 cloud request claim: %w", err)
 	}
 	return released, nil
+}
+
+func (r *wso2CloudRequestRepo) ProjectBookedByOtherOrg(ctx context.Context, sfProjectID, orgID, excludeID string) (bool, error) {
+	var booked bool
+	err := r.db.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM wso2_cloud_request
+		    WHERE upgrade_kind = 'customer' AND sf_project_id = $1 AND LOWER(target_id) <> LOWER($2)
+		      AND id::text <> $3::text
+		      AND (status = 'pending' OR (status = 'approved' AND sf_link_status IS DISTINCT FROM 'linked')))`,
+		sfProjectID, orgID, excludeID).Scan(&booked)
+	if err != nil {
+		return false, fmt.Errorf("check wso2 cloud request project booking: %w", err)
+	}
+	return booked, nil
 }

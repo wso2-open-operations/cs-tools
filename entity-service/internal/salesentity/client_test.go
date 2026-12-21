@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -441,5 +442,52 @@ func TestPatchStatusMapping(t *testing.T) {
 				t.Fatalf("err = %v (%T), want the mapping for %d", err, err, tc.status)
 			}
 		})
+	}
+}
+
+// TestRecordLookups_SalesforceIDCase pins salesforceIDEqual's rules on the lookups that use it (GetCustomer, GetProject;
+// contacts, invoices, opportunities, line items and partners share the same helper): an 18-character Id names its
+// record whatever its case, while a 15-character Id is case-sensitive, so a record whose 15 characters differ only in
+// case is another record and the lookup refuses it as unexpected (503) instead of returning it.
+func TestRecordLookups_SalesforceIDCase(t *testing.T) {
+	account15 := "001xx000000ABC1"
+	account18 := account15 + "AAO"
+	customer := func(returned, asked string) error {
+		client := newTestClient(t, http.StatusOK, []map[string]any{{"id": returned, "name": "Acme"}})
+		_, err := client.GetCustomer(context.Background(), asked)
+		return err
+	}
+	project := func(returned, asked string) error {
+		client := newMembershipTestClient(t, func(mux *http.ServeMux) {
+			mux.HandleFunc("/projects/search", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode([]map[string]any{{"id": returned, "name": "P"}})
+			})
+		})
+		_, err := client.GetProject(context.Background(), asked)
+		return err
+	}
+	cases := []struct {
+		name             string
+		lookup           func(returned, asked string) error
+		returned, asked  string
+		sameRecordWanted bool
+	}{
+		{"customer: 15 asked, its 18 returned lower-cased", customer, strings.ToLower(account18), account15, true},
+		{"customer: 18 asked upper-cased, its 18 returned", customer, account18, strings.ToUpper(account18), true},
+		{"customer: 15 asked, a 15 differing only in case returned", customer, strings.ToLower(account15), account15, false},
+		{"project: 15 asked, its 18 returned", project, "a0P0000000000abEAA", "a0P0000000000ab", true},
+		{"project: 18 asked lower-cased, its 18 returned", project, "a0P0000000000abEAA", "a0p0000000000abeaa", true},
+		{"project: 15 asked, another record's 18 returned", project, "a0P0000000000AbEAI", "a0P0000000000ab", false},
+	}
+	for _, c := range cases {
+		err := c.lookup(c.returned, c.asked)
+		if c.sameRecordWanted && err != nil {
+			t.Errorf("%s: err = %v, want the record", c.name, err)
+		}
+		var sue *apierror.ServiceUnavailableError
+		if !c.sameRecordWanted && !asSvcUnavailable(err, &sue) {
+			t.Errorf("%s: err = %v, want a 503 for an unexpected record", c.name, err)
+		}
 	}
 }

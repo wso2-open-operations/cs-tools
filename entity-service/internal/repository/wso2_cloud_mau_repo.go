@@ -30,12 +30,14 @@ import (
 
 // WSO2CloudMAURepository stores WSO2 Cloud orgs' monthly active users (migration 0323).
 type WSO2CloudMAURepository interface {
-	// Record upserts the counts for month (the first day of the month, UTC) and records the month as computed at
-	// computedAt, in one transaction, and returns how many counts it wrote. A batch computed before the month's latest
-	// computation writes nothing and returns 0. Org ids must already be lower-cased.
-	Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) (int, error)
-	// OrgMonths returns the org's count for each of the latest `months` computed months, newest first; 0 for a
-	// computed month with no row for the org.
+	// Record upserts the counts for month (the first day of the month, UTC) and claims the month for computedAt's
+	// computation, in one transaction, and returns how many counts it wrote. A batch computed before the month's latest
+	// computation writes nothing and returns 0. final (the computation's last batch) marks the month complete; a month
+	// is read only once complete, and stays complete while a later computation's batches arrive. Org ids must
+	// already be lower-cased.
+	Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount, final bool) (int, error)
+	// OrgMonths returns the org's count for each of the latest `months` complete months, newest first; 0 for a
+	// complete month with no row for the org.
 	OrgMonths(ctx context.Context, orgID string, months int) ([]domain.WSO2CloudOrgMAUMonth, error)
 }
 
@@ -48,7 +50,7 @@ func NewWSO2CloudMAURepository(db *pgxpool.Pool) WSO2CloudMAURepository {
 	return &wso2CloudMAURepository{db: db}
 }
 
-func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) (int, error) {
+func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount, final bool) (int, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("record wso2 cloud mau: begin: %w", err)
@@ -94,6 +96,14 @@ func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, co
 		}
 		written = int(tag.RowsAffected())
 	}
+	if final {
+		// Only this computation's last batch completes the month: complete is never set back to false, so a month
+		// read before keeps being read while a later computation is part way through.
+		if _, err := tx.Exec(ctx, `UPDATE wso2_cloud_mau_month SET complete = true WHERE month = $1::date AND computed_at = $2::timestamptz`,
+			month, computedAt); err != nil {
+			return 0, fmt.Errorf("record wso2 cloud mau: complete month: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("record wso2 cloud mau: commit: %w", err)
 	}
@@ -103,7 +113,7 @@ func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, co
 func (r *wso2CloudMAURepository) OrgMonths(ctx context.Context, orgID string, months int) ([]domain.WSO2CloudOrgMAUMonth, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT m.month, COALESCE(o.active_users, 0), COALESCE(o.computed_at, m.computed_at)
-		FROM (SELECT month, computed_at FROM wso2_cloud_mau_month ORDER BY month DESC LIMIT $2) m
+		FROM (SELECT month, computed_at FROM wso2_cloud_mau_month WHERE complete ORDER BY month DESC LIMIT $2) m
 		LEFT JOIN wso2_cloud_org_mau o ON o.month = m.month AND o.org_id = $1
 		ORDER BY m.month DESC`, orgID, months)
 	if err != nil {

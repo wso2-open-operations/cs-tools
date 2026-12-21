@@ -95,10 +95,10 @@ func TestWSO2CloudRequestService_WritesNameThePerson(t *testing.T) {
 		if _, err := svc.Claim(wcrUserCtx(approver), testWCRID); err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.ReleaseClaim(wcrUserCtx(approver), testWCRID); err != nil {
+		if _, err := svc.Resolve(wcrUserCtx(approver), testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.Resolve(wcrUserCtx(approver), testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved}); err != nil {
+		if err := svc.ReleaseClaim(wcrUserCtx(approver), testWCRID); err != nil {
 			t.Fatal(err)
 		}
 		for _, write := range []string{"Claim", "ReleaseClaim", "Resolve"} {

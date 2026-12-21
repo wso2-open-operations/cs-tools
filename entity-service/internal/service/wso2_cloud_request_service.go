@@ -143,16 +143,12 @@ func (s *wso2CloudRequestService) Create(ctx context.Context, req domain.CreateW
 		return domain.WSO2CloudRequest{}, err
 	}
 	if clean.UpgradeKind != nil && *clean.UpgradeKind == domain.WSO2CloudUpgradeCustomer {
-		account, err := s.customerAccount(ctx, *clean.SalesforceAccountID)
-		if err != nil {
-			return domain.WSO2CloudRequest{}, err
-		}
-		project, err := upgradeProject(account, *clean.SalesforceProjectID, clean.TargetID)
+		accountID, projectID, err := s.checkCustomerUpgradeLinkable(ctx, "", clean.TargetID, *clean.SalesforceAccountID, *clean.SalesforceProjectID)
 		if err != nil {
 			return domain.WSO2CloudRequest{}, err
 		}
 		// Store the Ids as Salesforce spells them (18 characters), whatever form was sent.
-		clean.SalesforceAccountID, clean.SalesforceProjectID = &account.ID, &project.ID
+		clean.SalesforceAccountID, clean.SalesforceProjectID = &accountID, &projectID
 	}
 	return s.repo.Create(ctx, requestedBy, clean)
 }
@@ -182,10 +178,13 @@ func (s *wso2CloudRequestService) Search(ctx context.Context, req domain.SearchW
 		}
 	}
 	req.Filters.TargetID = trimmedOrNil(req.Filters.TargetID)
-	if req.Filters.TargetID != nil && len(req.Filters.Types) > 0 && slices.ContainsFunc(req.Filters.Types, isWSO2CloudOrgRequest) &&
+	// The repository compares the target id case-insensitively, so an organization's UUID in any case finds its
+	// requests with or without a types filter. A search for organization requests only must name a UUID.
+	if req.Filters.TargetID != nil && len(req.Filters.Types) > 0 &&
 		!slices.ContainsFunc(req.Filters.Types, func(t domain.WSO2CloudRequestType) bool { return !isWSO2CloudOrgRequest(t) }) {
-		lower := strings.ToLower(*req.Filters.TargetID)
-		req.Filters.TargetID = &lower
+		if err := validateUUIDs("targetId", []string{*req.Filters.TargetID}); err != nil {
+			return domain.SearchWSO2CloudRequestsResponse{}, err
+		}
 	}
 	req.Filters.RequestedBy = trimmedOrNil(req.Filters.RequestedBy)
 	if err := rejectNUL("targetId", req.Filters.TargetID); err != nil {
@@ -239,6 +238,18 @@ func (s *wso2CloudRequestService) Resolve(ctx context.Context, id string, req do
 	if err := checkMayDecide(current, req.Status, resolvedBy); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
+	if req.Status == domain.WSO2CloudRequestApproved {
+		// An approval is recorded only by the person whose claim is still live: the change was applied under it. A
+		// lapsed claim may have let someone else claim and apply the change again, so this one is refused and the
+		// approver approves again, which reapplies nothing that is already in place.
+		if !holdsLiveClaim(current, resolvedBy, time.Now()) {
+			return domain.WSO2CloudRequest{}, &apierror.ConflictError{Msg: "an approval is recorded only while the approver holds the request's claim, " +
+				"and this claim has lapsed or is someone else's; approve the request again"}
+		}
+		if err := checkWSO2CloudDatesStillAhead(current, time.Now().UTC()); err != nil {
+			return domain.WSO2CloudRequest{}, err
+		}
+	}
 
 	resolved, err := s.repo.Resolve(ctx, id, req.Status, resolvedBy, remark)
 	if err != nil {
@@ -259,11 +270,36 @@ func checkMayDecide(current domain.WSO2CloudRequest, status domain.WSO2CloudRequ
 	if current.Status != domain.WSO2CloudRequestPending {
 		return &apierror.ConflictError{Msg: "this request has already been " + string(current.Status)}
 	}
-	if strings.EqualFold(current.RequestedBy, by) &&
+	if sameWSO2CloudPerson(current.RequestedBy, by) &&
 		(status != domain.WSO2CloudRequestApproved || !isCustomerUpgrade(current)) {
 		return &apierror.ForbiddenError{Msg: "a requester cannot approve or reject their own request"}
 	}
 	return nil
+}
+
+// sameWSO2CloudPerson says whether two staff emails may be one person. Staff can hold an account on more than one of
+// the company's email domains (the same name before the @), so two addresses with the same local part, case ignored,
+// count as one person whatever their domains: requesting with one and approving with the other is still deciding
+// one's own request. Only internal callers reach these checks, so a rare clash between two people only stops one of
+// them approving, never lets anyone through. The repository matches a claim's holder the same way
+// (wso2CloudSamePersonSQL).
+func sameWSO2CloudPerson(a, b string) bool {
+	a, b = strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	la, _, _ := strings.Cut(a, "@")
+	lb, _, _ := strings.Cut(b, "@")
+	return la != "" && la == lb
+}
+
+// holdsLiveClaim says whether by holds a claim on the request that has not lapsed.
+func holdsLiveClaim(r domain.WSO2CloudRequest, by string, now time.Time) bool {
+	return r.ApplyClaimedBy != nil && r.ApplyClaimedUntil != nil && r.ApplyClaimedUntil.After(now) &&
+		sameWSO2CloudPerson(*r.ApplyClaimedBy, by)
 }
 
 // notActionableNow says why a write that needed a pending, unclaimed request found none: it is gone, no longer
@@ -306,6 +342,13 @@ func (s *wso2CloudRequestService) Claim(ctx context.Context, id string) (domain.
 	}
 	if err := checkWSO2CloudDatesStillAhead(current, time.Now().UTC()); err != nil {
 		return domain.WSO2CloudRequest{}, err
+	}
+	if isCustomerUpgrade(current) && current.SalesforceAccountID != nil && current.SalesforceProjectID != nil {
+		// Salesforce may have changed since the request was raised (the project taken, the org's record moved under a
+		// paying account), and finding out only at the link would be after WSO2 Cloud has changed.
+		if _, _, err := s.checkCustomerUpgradeLinkable(ctx, current.ID, current.TargetID, *current.SalesforceAccountID, *current.SalesforceProjectID); err != nil {
+			return domain.WSO2CloudRequest{}, err
+		}
 	}
 	claimed, err := s.repo.Claim(ctx, id, by, wso2CloudClaimTTL)
 	if err != nil {
@@ -485,6 +528,12 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 	if out.TargetID == "" {
 		return req, &apierror.ValidationError{Msg: "targetId is required"}
 	}
+	// An organization's id is a UUID, and it goes into Sales Entity's link path, so nothing else is accepted.
+	if isWSO2CloudOrgRequest(req.Type) {
+		if err := validateUUIDs("targetId", []string{out.TargetID}); err != nil {
+			return req, err
+		}
+	}
 	if utf8.RuneCountInString(out.TargetID) > maxWSO2CloudTargetIDLength {
 		return req, &apierror.ValidationError{Msg: fmt.Sprintf("targetId must be at most %d characters", maxWSO2CloudTargetIDLength)}
 	}
@@ -568,7 +617,7 @@ func normalizeWSO2CloudRequest(req domain.CreateWSO2CloudRequestRequest) (domain
 const maxWSO2CloudCreditLimit = 100_000_000
 
 // normalizeWSO2CloudCreditLimit checks a raise_ai_credit_limit request's own fields and copies them to out: a region
-// (us or eu), the new allowance (1 to maxWSO2CloudCreditLimit), the last day it applies (after today and at most a
+// (us or eu), the new allowance (1 to maxWSO2CloudCreditLimit), the last day it applies (today or later, and at most a
 // year ahead), and, optionally, the allowance and plan the requester saw.
 func normalizeWSO2CloudCreditLimit(req domain.CreateWSO2CloudRequestRequest, region *string, out *domain.CreateWSO2CloudRequestRequest, now time.Time) error {
 	if region == nil {

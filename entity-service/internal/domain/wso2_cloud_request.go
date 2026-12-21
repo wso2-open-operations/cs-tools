@@ -146,7 +146,7 @@ type CreateWSO2CloudRequestRequest struct {
 	// ten years ahead.
 	ContractEnd *string `json:"contractEnd,omitempty"`
 	// raise_ai_credit_limit only: the new allowance (required, 1 to 100,000,000), the last day it applies (required,
-	// after today and at most a year ahead), and, optionally, the allowance and plan the requester saw. It also
+	// today or later, and at most a year ahead), and, optionally, the allowance and plan the requester saw. It also
 	// needs region and reason.
 	CreditLimit          *int64  `json:"creditLimit,omitempty"`
 	CreditLimitExpiresOn *string `json:"creditLimitExpiresOn,omitempty"`

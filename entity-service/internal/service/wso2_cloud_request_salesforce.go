@@ -231,6 +231,62 @@ func (s *wso2CloudRequestService) customerAccount(ctx context.Context, accountID
 	return account, nil
 }
 
+// checkCustomerUpgradeLinkable checks, before WSO2 Cloud is changed, that a customer upgrade's Salesforce link can
+// still be made: the account exists and has an active subscription, the project is the account's and free (no other
+// org linked to it in Salesforce, and no other org's customer upgrade here naming it that is pending, or approved but
+// not linked yet), and the org's own Salesforce record is not linked to another project or under another account that
+// has a subscription (the link would be refused: ORG_HAS_PROJECT, ORG_OTHER_ACCOUNT). It runs when the request is
+// raised and again when it is claimed for approval, since Salesforce can change in between. requestID is the request's
+// own id ("" when raising it). It returns the account and project Ids as Salesforce spells them.
+func (s *wso2CloudRequestService) checkCustomerUpgradeLinkable(ctx context.Context, requestID, orgID, accountID, projectID string) (string, string, error) {
+	account, err := s.customerAccount(ctx, accountID)
+	if err != nil {
+		return "", "", err
+	}
+	project, err := upgradeProject(account, projectID, orgID)
+	if err != nil {
+		return "", "", err
+	}
+	booked, err := s.repo.ProjectBookedByOtherOrg(ctx, project.ID, orgID, requestID)
+	if err != nil {
+		return "", "", err
+	}
+	if booked {
+		return "", "", &apierror.ConflictError{
+			Msg:  "another WSO2 Cloud organization's customer upgrade already names this project and is pending or not linked yet; choose another project of the account",
+			Code: apierror.CodeWSO2CloudProjectTaken,
+		}
+	}
+	sf, err := s.salesforceClient()
+	if err != nil {
+		return "", "", err
+	}
+	org, found, err := sf.FindOrganization(ctx, strings.ToLower(orgID))
+	if err != nil {
+		return "", "", err
+	}
+	if !found {
+		return account.ID, project.ID, nil
+	}
+	if org.ProjectID != nil && *org.ProjectID != "" && !salesentity.SalesforceIDEqual(*org.ProjectID, project.ID) {
+		return "", "", &apierror.ConflictError{
+			Msg: "the organization's Salesforce record is already linked to another project, so it could not be linked to this one; check it in Salesforce first",
+		}
+	}
+	if org.CustomerID != nil && *org.CustomerID != "" && !salesentity.SalesforceIDEqual(*org.CustomerID, account.ID) {
+		opps, err := sf.ActiveOpportunities(ctx, *org.CustomerID, 1)
+		if err != nil {
+			return "", "", err
+		}
+		if len(opps) > 0 {
+			return "", "", &apierror.ConflictError{
+				Msg: "the organization's Salesforce record is under another account that has an active subscription, so it would not be moved to this one; check which account is right in Salesforce first",
+			}
+		}
+	}
+	return account.ID, project.ID, nil
+}
+
 // SalesforceOrganization says what Salesforce knows about a WSO2 Cloud org: its Organization__c record and the
 // account it is under (with that account's subscription), or neither when it has no record yet.
 func (s *wso2CloudRequestService) SalesforceOrganization(ctx context.Context, orgID string) (domain.WSO2CloudSalesforceStatus, error) {

@@ -29,7 +29,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// wso2CloudMAUTestPool gives a fresh schema with migration 0323 applied twice (it must be re-runnable).
+// wso2CloudMAUTestPool gives a fresh schema with migrations 0323 and 0391 applied twice (they must be re-runnable).
 // Uses the WSO2 Cloud request tests' DSN.
 func wso2CloudMAUTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -60,13 +60,17 @@ func wso2CloudMAUTestPool(t *testing.T) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 
-	migration, err := os.ReadFile("../../migrations/0323_wso2_cloud_org_mau.sql")
-	if err != nil {
-		t.Fatalf("read 0323: %v", err)
+	var migration []byte
+	for _, name := range []string{"0323_wso2_cloud_org_mau.sql", "0391_wso2_cloud_mau_month_complete.sql"} {
+		b, err := os.ReadFile("../../migrations/" + name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		migration = append(append(migration, b...), '\n')
 	}
 	for i := 0; i < 2; i++ {
 		if _, err := pool.Exec(ctx, string(migration)); err != nil {
-			t.Fatalf("apply 0323 (pass %d): %v", i+1, err)
+			t.Fatalf("apply 0323 and 0391 (pass %d): %v", i+1, err)
 		}
 	}
 	return pool
@@ -83,7 +87,7 @@ func TestWSO2CloudMAURepository(t *testing.T) {
 
 	record := func(ctx context.Context, month, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) int {
 		t.Helper()
-		n, err := repo.Record(ctx, month, computedAt, items)
+		n, err := repo.Record(ctx, month, computedAt, items, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,6 +152,35 @@ func TestWSO2CloudMAURepository(t *testing.T) {
 	must(err)
 	if len(got) != 3 || got[0].ActiveUsers != 0 {
 		t.Fatalf("unknown org = %+v", got)
+	}
+
+	// A month is read only once its computation's final batch arrives. September's first batch alone leaves it
+	// unknown (not 0) for every org; the final batch completes it.
+	sep := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := repo.Record(ctx, sep, at(sep, 30), []domain.WSO2CloudOrgMAUCount{{OrgID: "globex", ActiveUsers: 1}}, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err = repo.OrgMonths(ctx, "acme", 12)
+	must(err)
+	if len(got) != 3 {
+		t.Fatalf("a month with no final batch was read: %+v", got)
+	}
+	if _, err := repo.Record(ctx, sep, at(sep, 30), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 2}}, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err = repo.OrgMonths(ctx, "acme", 12)
+	must(err)
+	if len(got) != 4 || got[3].Month != "2026-09" || got[3].ActiveUsers != 2 {
+		t.Fatalf("after the final batch = %+v", got)
+	}
+	// A later computation part way through keeps a complete month read, with the counts it has written so far.
+	if _, err := repo.Record(ctx, dec, at(dec, 9), []domain.WSO2CloudOrgMAUCount{{OrgID: "acme", ActiveUsers: 10}}, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err = repo.OrgMonths(ctx, "acme", 1)
+	must(err)
+	if len(got) != 1 || got[0].Month != "2026-12" || got[0].ActiveUsers != 10 {
+		t.Fatalf("December while a later run is part way = %+v", got)
 	}
 
 	// The checks refuse what the service would never send.

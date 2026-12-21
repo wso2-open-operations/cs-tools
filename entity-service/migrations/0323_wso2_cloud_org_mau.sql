@@ -26,7 +26,7 @@
 -- wso2_cloud_mau_month records every month the job has computed, so a month in
 -- which an org had no activity reads as 0 rather than unknown.
 --
--- Not synced from ServiceNow. No RLS: the routes are internal (reads) and
+-- Not synced from an external system. No RLS: the routes are internal (reads) and
 -- service-only (writes). Re-runnable.
 
 -- Not audited: the rows are counts the nightly job recomputes and overwrites, not

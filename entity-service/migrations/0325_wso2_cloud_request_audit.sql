@@ -26,18 +26,27 @@
 -- cleared on every approval attempt. Key: the primary key (id).
 --
 -- Masked (logged as changed, by whom and when, the value shown as [hidden]): reason, remark and customer_consent, the
--- free-text note, the approver's comment and the consent text recorded with a deletion request. Free text can hold personal data (the upgrade form once suggested a customer's email),
+-- free-text note, the approver's comment and the consent text recorded with a deletion request, and sf_link_error,
+-- the reason a Salesforce link failed (it can quote what Salesforce answered). Free text can hold personal data (the upgrade form once suggested a customer's email),
 -- and the audit log cannot be corrected or erased row by row, only dropped month by month after the retention
 -- period, so personal data must not be copied into it (a consent text can name the customer's email). Little is lost:
 -- reason and customer_consent are written once and reach the log only when a request is cancelled; remark is set once
 -- on a decision and decided requests are never deleted, so it stays on the row.
 --
--- Skipped where the audit log is not installed. Re-runnable: register_audit replaces its own registration and
--- trigger.
+-- Kept unmasked: requested_by and resolved_by, staff emails. Who asked for a change to a customer's plan and who
+-- approved it is what this log is for; they are WSO2 staff, not customers.
+--
+-- Skipped where the audit log is not installed, with a NOTICE saying so (and a WARNING when the audit log's table
+-- is there but register_audit is not, for example when it lives in another schema), so a skip is never silent.
+-- Re-runnable: register_audit replaces its own registration and trigger.
 DO $$
 BEGIN
     IF to_regprocedure('register_audit(text, text, text[], text[], text[])') IS NOT NULL THEN
         PERFORM register_audit(current_schema(), 'wso2_cloud_request', NULL,
-            ARRAY['apply_claimed_by', 'apply_claimed_until'], ARRAY['reason', 'remark', 'customer_consent']);
+            ARRAY['apply_claimed_by', 'apply_claimed_until'], ARRAY['reason', 'remark', 'customer_consent', 'sf_link_error']);
+    ELSIF to_regclass('audit_config') IS NOT NULL THEN
+        RAISE WARNING 'wso2_cloud_request is NOT audited: audit_config exists but register_audit(text, text, text[], text[], text[]) is not on the search path (schema %)', current_schema();
+    ELSE
+        RAISE NOTICE 'wso2_cloud_request is not audited: the audit log is not installed in this database';
     END IF;
 END $$;

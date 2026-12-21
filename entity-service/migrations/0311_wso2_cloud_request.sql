@@ -17,8 +17,7 @@
 -- Requests raised from the WSO2 Cloud tab in the CSM portal. A request is an
 -- organization upgrade or delete, or a user lock, unlock, disable, enable or
 -- delete, and someone other than the requester approves or rejects it.
--- Replaces the AAP_REQUEST and AAP_APPROVER tables of the Asgardeo Operations
--- Portal.
+-- Replaces the request and approver tables of the previous operations portal.
 --
 -- This service only stores the requests. The CSM backend does the permission
 -- checks and calls the WSO2 Cloud API. When a request is approved, the backend
@@ -37,7 +36,7 @@
 -- are not stored: WSO2 Cloud's Directory API terms say to look them up each
 -- time, so a request keeps only the target's id.
 --
--- Not synced from ServiceNow. No RLS, since all the routes are internal.
+-- Not synced from an external system. No RLS, since all the routes are internal.
 --
 -- Uses IF NOT EXISTS / ON CONFLICT throughout (the checks are dropped and added
 -- again), so it can be re-run.

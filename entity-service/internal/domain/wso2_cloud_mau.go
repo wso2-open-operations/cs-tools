@@ -29,7 +29,8 @@ const WSO2CloudMAUDefaultMonths = 12
 
 // RecordWSO2CloudMAURequest is the body of POST /wso2-cloud/monthly-active-users: one month's counts for some
 // orgs, as csm-scheduled-tasks' wso2_cloud_mau job read them from Moesif. A job posts a month in batches; each
-// batch upserts its rows and records the month as computed.
+// batch upserts its rows, and the last one (Final) marks the month as computed, so a month whose run stopped part
+// way through is not read as computed (orgs in the batches never sent would read 0 instead of unknown).
 type RecordWSO2CloudMAURequest struct {
 	// Month is YYYY-MM.
 	Month string `json:"month"`
@@ -38,6 +39,10 @@ type RecordWSO2CloudMAURequest struct {
 	// Items is required: an empty list is a computed month in which no org had activity, a missing or null one is
 	// refused.
 	Items []WSO2CloudOrgMAUItem `json:"items"`
+	// Final is true on the computation's last batch. Until a computation's last batch arrives, a month never
+	// computed before stays unknown; a month computed before keeps reading as computed (an org a failed batch left
+	// out keeps its earlier count).
+	Final bool `json:"final"`
 }
 
 // WSO2CloudOrgMAUItem is one org's count as the request carries it. ActiveUsers is a pointer so a missing or null

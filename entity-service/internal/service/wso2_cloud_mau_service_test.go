@@ -33,6 +33,7 @@ type fakeWSO2CloudMAURepo struct {
 	recordedAt    time.Time
 	recorded      []domain.WSO2CloudOrgMAUCount
 	recordCalls   int
+	recordedFinal bool
 	askedOrg      string
 	askedMonths   int
 	months        []domain.WSO2CloudOrgMAUMonth
@@ -40,8 +41,9 @@ type fakeWSO2CloudMAURepo struct {
 	stale bool
 }
 
-func (f *fakeWSO2CloudMAURepo) Record(_ context.Context, month, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount) (int, error) {
+func (f *fakeWSO2CloudMAURepo) Record(_ context.Context, month, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount, final bool) (int, error) {
 	f.recordCalls++
+	f.recordedFinal = final
 	f.recordedMonth, f.recordedAt, f.recorded = month, computedAt, items
 	if f.stale {
 		return 0, nil
@@ -183,5 +185,21 @@ func TestWSO2CloudMAUOrgMonths(t *testing.T) {
 	}
 	if _, err := svc.OrgMonths(context.Background(), "acme org", ""); err == nil {
 		t.Fatal("an org id with a space was accepted")
+	}
+}
+
+// TestWSO2CloudMAURecord_PassesFinal pins that the batch's final flag reaches the repository, which marks the month
+// complete only on the computation's last batch.
+func TestWSO2CloudMAURecord_PassesFinal(t *testing.T) {
+	for _, final := range []bool{false, true} {
+		repo := &fakeWSO2CloudMAURepo{}
+		if _, err := newMAUService(repo).Record(context.Background(), domain.RecordWSO2CloudMAURequest{
+			Month: "2026-11", ComputedAt: mauNow.Add(-time.Minute), Items: []domain.WSO2CloudOrgMAUItem{}, Final: final,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if repo.recordedFinal != final {
+			t.Fatalf("final = %v, want %v", repo.recordedFinal, final)
+		}
 	}
 }

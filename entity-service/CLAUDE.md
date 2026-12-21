@@ -240,7 +240,7 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 | `0300` | `deployed_product`, `deployment`, `deployment_attachment`, `product`, `product_version`, `product_vulnerability`, `project_group`, `project_group_role`, `project_role`, `project_type` |
 | `0301`, `0302` | `case_escalation_notification_list`; `team`, `team_member` |
 | `0303` | `sf_invoice`, `sf_opportunity`, `sf_opportunity_link`, `sf_opportunity_product` (`sync_time_stamp` and `updated_on` left out), `sla_policy`, `plg_note_revision` |
-| `0325` | `wso2_cloud_request` (`apply_claimed_by` and `apply_claimed_until` left out: they only guard a double approval and are set and cleared on every attempt; `reason` and `remark` masked: free text that can hold personal data, which the log cannot erase). Its writes go through a plain pool, so the service names the person with `repository.WithAuditActor` and the repository sets `app.audit_actor` in each write's transaction (`writeAsActor`) |
+| `0325` | `wso2_cloud_request` (`apply_claimed_by` and `apply_claimed_until` left out: they only guard a double approval and are set and cleared on every attempt; `reason`, `remark`, `customer_consent` and `sf_link_error` masked: free text that can hold personal data, which the log cannot erase; the staff emails `requested_by`/`resolved_by` are kept; a skip says so with a NOTICE, or a WARNING when `audit_config` exists without `register_audit`). Its writes go through a plain pool, so the service names the person with `repository.WithAuditActor` and the repository sets `app.audit_actor` in each write's transaction (`writeAsActor`) |
 
 Other tables are added in their own migration when wanted. The Salesforce ingest writes the `sf_*` tables, so a bulk run pays the audit cost per row, and its rows name the ingest's database role. A column added to an audited table later is recorded with no change. Exclusions, masks and the binary-column rule are fixed by column name at registration: a `bytea` column added later is recorded, and renaming an excluded or masked column starts recording it, so call `register_audit` again after either.
 
@@ -13797,7 +13797,10 @@ clause is untouched. The ServiceNow service cannot ask upstream to omit it, so i
 
 `wso2_cloud_org_mau` holds, per WSO2 Cloud org (Moesif's company id, lower-cased) and month (its first day, UTC),
 how many different people used the WSO2 Cloud console; `wso2_cloud_mau_month` records each month computed, so an org
-with no row for a computed month reads 0, and a month never computed is not listed. csm-scheduled-tasks'
+with no row for a computed month reads 0, and a month never computed is not listed. A month is read only once
+`complete` (migration 0391): the job's last batch of a computation sends `final: true`, which sets it; it is never
+cleared, so a month already read keeps being read while a later computation is part way through, and a month whose
+first computation stopped part way stays unknown rather than 0. csm-scheduled-tasks'
 `wso2_cloud_mau` job counts them from Moesif once a day and posts them in batches of at most 500 to
 `POST /wso2-cloud/monthly-active-users` (`serviceOnly`); a later computation replaces a count, an older one finishing
 late never does: a batch whose `computedAt` is before the month's latest one writes nothing (`recorded: 0`), and the
@@ -13827,7 +13830,12 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
 - **`customer`** names `salesforceAccountId` and `salesforceProjectId` too. `Create` reads
   the Account through Sales Entity and refuses one with no active opportunity (409 `wso2_cloud_no_subscription`;
   "active" is Sales Entity's `isOnlyActiveOpportunities`); the project must be one of the account's (400) with no
-  other org linked to it (409 `wso2_cloud_project_taken`; read from the org records under the account). Both Ids are
+  other org linked to it (409 `wso2_cloud_project_taken`; read from the org records under the account), no other
+  org's customer upgrade here naming it that is pending or approved and not linked yet (409, same code; migration 0390
+  also makes a second pending one on the same project a unique-index conflict), and the org's own Organization__c
+  record must not be linked to another project, nor under another account that has an active subscription (409: the
+  link would be refused). `checkCustomerUpgradeLinkable` runs these on `Create` and again on `Claim`, so a link that
+  would fail is caught before WSO2 Cloud changes. Both Ids are
   stored as Salesforce spells them (18 characters, `sf_account_id`, `sf_project_id`). A customer upgrade raised before
   projects were recorded has no project and its link names the account only.
 - Upgrades raised before 0312 have a NULL kind and are treated as internal.
@@ -13844,7 +13852,9 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   WSO2 Cloud's billing. One pending raise per org, like every other type.
 - A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
   soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
-  stay refused.
+  stay refused. "Your own" is `sameWSO2CloudPerson`: the same email, or the same name before the @ on another
+  domain (staff can hold accounts on more than one company domain), so a requester cannot approve from their other
+  address. A claim's holder is matched the same way.
 - **Only the CSM backend may decide, claim, apply or cancel** (`requireCSMPortalBackend`: `Resolve`, `Claim`,
   `ReleaseClaim`, `SetBillingAccount`, `LinkSalesforce`, `Delete` need the caller's client id to be
   `CSM_PORTAL_BACKEND_CLIENT_ID`, as banners and de-escalation do). The approver role (`wso2_cloud_approver` or
@@ -13852,8 +13862,10 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   it locally too.
 - **A claim holds a request while its approval is applied** (`apply_claimed_by` / `apply_claimed_until`, migration
   0311): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
-  included, holds one that has not lapsed), `Resolve` drops it, and while it holds only the holder approving is
-  let through (a rejection is refused for everyone, the holder too),
+  included, holds one that has not lapsed), `Resolve` drops it. **An approval needs the approver's own live
+  claim** (the change was applied under it; a lapsed claim may have let someone else claim and apply it again, so
+  that approver is refused with a 409 and approves again), and `Resolve` re-runs the date check below; a rejection
+  needs no live claim, so it is refused for everyone, the holder too, while one holds,
   `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied
   in WSO2 Cloud cannot be rejected or cancelled half-way. A claim is also refused (409) when the request's dates
   have passed since it was raised (`checkWSO2CloudDatesStillAhead`: contract end no longer after today, AI credit
