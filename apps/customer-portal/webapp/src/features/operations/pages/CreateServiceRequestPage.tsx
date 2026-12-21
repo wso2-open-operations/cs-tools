@@ -17,7 +17,7 @@ import {
   CREATE_FORM_ATTACHMENT_LIMIT_MESSAGE,
   createFormAttachmentsFull,
 } from "@config/attachmentLimitsConfig";
-import { Autocomplete, Box, Button, Chip, TextField, Typography } from "@wso2/oxygen-ui";
+import { Box, Button, Typography } from "@wso2/oxygen-ui";
 import { CircleCheck } from "@wso2/oxygen-ui-icons-react";
 import {
   useState,
@@ -58,7 +58,8 @@ import {
   isDateTimeField,
 } from "@features/operations/utils/serviceRequestValidation";
 import { datetimeLocalWallTimeToUtcMs } from "@features/support/utils/support";
-import { isEligibleWatcher, isRegisteredContact } from "@features/support/utils/watchList";
+import { WatchListSection } from "@features/support/components/case-creation-layout/form-sections/watch-list-section/WatchListSection";
+import { isEligibleWatcher } from "@features/support/utils/watchList";
 import { resolveDisplayTimeZone } from "@utils/dateTime";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import useGetProjectContacts from "@features/settings/api/useGetProjectContacts";
@@ -89,7 +90,6 @@ import { CaseType } from "@features/support/constants/supportConstants";
 import { useStoredAttachmentUpload } from "@api/useStoredAttachments";
 import { useLogger } from "@hooks/useLogger";
 import { useInlineImageUploads } from "@features/support/hooks/useInlineImageUploads";
-import { joinStaffName } from "@utils/staffNameMarker";
 import {
   uploadServiceRequestAttachments,
   ATTACHMENT_UPLOAD_WAIT_MS,
@@ -394,27 +394,22 @@ export default function CreateServiceRequestPage(): JSX.Element {
     return item?.label;
   }, [catalogsData, selectedCatalogId, selectedCatalogItemId]);
 
-  const { data: contactsData, isLoading: isContactsLoading, isError: isContactsError } = useGetProjectContacts(projectId || "");
-  const contactOptions = useMemo(
-    () =>
-      (contactsData ?? []).filter(isRegisteredContact).map((c) => ({
-        label: joinStaffName(c.firstName, c.lastName) || c.email,
-        value: c.email,
-      })),
+  const { data: contactsData, isLoading: isContactsLoading } = useGetProjectContacts(projectId || "");
+  const eligibleContacts = useMemo(
+    () => (contactsData ?? []).filter(isEligibleWatcher),
     [contactsData],
   );
 
-  // Pre-fill the watch list the way the create-case form does: the creator and
-  // the project's eligible (registered) contacts, so the customer team is
+  // Pre-fill the watch list the way the create-case form does: the creator (if
+  // eligible) and the project's eligible contacts, so the customer team is
   // notified without having to add themselves. The user can still edit it.
   const defaultWatchList = useMemo(() => {
-    const eligible = (contactsData ?? []).filter(isEligibleWatcher).map((c) => c.email);
-    const registered = new Set(contactOptions.map((o) => o.value));
+    const eligible = eligibleContacts.map((c) => c.email);
     const creator = userDetails?.email;
     return Array.from(
-      new Set([...(creator && registered.has(creator) ? [creator] : []), ...eligible]),
+      new Set([...(creator && eligible.includes(creator) ? [creator] : []), ...eligible]),
     );
-  }, [contactsData, contactOptions, userDetails?.email]);
+  }, [eligibleContacts, userDetails?.email]);
   const watchList = watchListEdit ?? defaultWatchList;
 
   const { mutateAsync: postCase, isPending: isCreatePending } = usePostCase();
@@ -851,37 +846,14 @@ export default function CreateServiceRequestPage(): JSX.Element {
           }
           projectTypeLabel={projectDetails?.type?.label}
         >
-          <Autocomplete
-            multiple
-            loading={isContactsLoading}
-            loadingText="Loading..."
-            options={contactOptions}
-            getOptionLabel={(option) => option.label}
-            value={contactOptions.filter((o) => watchList.includes(o.value))}
-            onChange={(_event, newValue) => {
-              setWatchList(newValue.map((o) => o.value));
-            }}
-            isOptionEqualToValue={(option, val) => option.value === val.value}
-            renderTags={(tagValue, getTagProps) =>
-              tagValue.map((option, index) => {
-                const { key, ...tagProps } = getTagProps({ index });
-                return (
-                  <Chip key={key} label={option.label} size="small" {...tagProps} />
-                );
-              })
-            }
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label="Watch List"
-                placeholder="Add watchers..."
-                size="small"
-                error={isContactsError}
-                helperText={isContactsError ? "Could not load users. Please refresh and try again." : undefined}
-              />
-            )}
-          />
         </BasicInformationSection>
+
+        <WatchListSection
+          contacts={eligibleContacts}
+          selectedEmails={watchList}
+          onChange={setWatchList}
+          isLoading={isContactsLoading}
+        />
 
         {!!productId && (
           <CatalogSelector
