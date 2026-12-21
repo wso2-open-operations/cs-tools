@@ -564,10 +564,15 @@ func TestWSO2CloudRequestIntegration_WritesNameTheActor(t *testing.T) {
 	if ok, err := repo.ReleaseClaim(approver, upgrade.ID, "approver@wso2.com"); err != nil || !ok {
 		t.Fatalf("release: %v / %v", ok, err)
 	}
+	// An approval needs the approver's own live claim, so the retry claims again first.
+	if c, err := repo.Claim(approver, upgrade.ID, "approver@wso2.com", time.Minute); err != nil || c == nil {
+		t.Fatalf("claim again: %+v / %v", c, err)
+	}
 	if r, err := repo.Resolve(approver, upgrade.ID, domain.WSO2CloudRequestApproved, "approver@wso2.com", nil); err != nil || r == nil {
 		t.Fatalf("resolve: %+v / %v", r, err)
 	}
-	want("an approval", seen(), "UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com")
+	want("an approval", seen(), "UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com",
+		"UPDATE:approver@wso2.com", "UPDATE:approver@wso2.com")
 
 	// A write that changes nothing still commits cleanly, and a refused one (no row) is not an error.
 	if got, err := repo.Claim(approver, upgrade.ID, "approver@wso2.com", time.Minute); err != nil || got != nil {
