@@ -11415,8 +11415,8 @@ paths:
           description: >-
             Bad request: an id that is not a UUID, an unknown category, a deployment that
             does not exist or that the caller may not see (reported the same way, so its
-            existence is not revealed), a deployment of another project, or a version of
-            another product.
+            existence is not revealed), a deployment of another project, a version of
+            another product, or a missing versionId where one is required (see `versionId`).
           content:
             application/json:
               schema:
@@ -26739,6 +26739,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /plg/analytics/dashboard/registrations:
+    post:
+      summary: Registrations behind one dashboard chart segment.
+      description: "The rows a chart counted: each organisation's entry registration in the period, so `total` equals the chart's number. Carries no name or email; those are revealed per organisation. `label` is the segment's raw label as the dashboard returned it."
+      operationId: plgDashboardDrilldown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlgDashboardDrilldownRequest"
+      responses:
+        "200":
+          description: One page of registrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlgDashboardDrilldownResponse"
+        "400":
+          description: "Bad request: an unknown dimension, a missing label, an outcome or series on the wrong chart, or a malformed date."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /plg/work-queue/search:
     post:
       summary: The work queue and its tiles.
@@ -31567,6 +31603,17 @@ components:
             (one row per distinct product); "software_model" or
             "service_model" can be requested explicitly to get version-level
             rows instead.
+        classes:
+          type: array
+          items:
+            type: string
+            enum: [software, service, internal_app]
+          description: >
+            Optional filter restricting results to any of the listed product
+            classes. Applied before pagination, so total and hasMore describe
+            the filtered set. Omitted or empty means no restriction. An
+            unrecognized value is a 400. When class is also set, a product
+            must match both.
 
     Product:
       type: object
@@ -32258,8 +32305,13 @@ components:
           format: uuid
           description: >-
             UUID of the product version being deployed. Required, except for an INTERNAL_APP
-            product (no versions), where it must be empty. An Internal App Support project takes
-            only INTERNAL_APP products, and those can be deployed only there.
+            product (no versions), where it must be empty, and for a SERVICE (cloud) product in a
+            project of type "Cloud Support" or "Cloud Evaluation Support", where it is optional
+            (omit it or send it empty; when sent it must still be a version of the product). An
+            Internal App Support project takes only INTERNAL_APP products, and those can be
+            deployed only there. No other combination is refused on the product's class alone: a
+            SERVICE product in another project type, and a SOFTWARE product in a cloud project,
+            keep requiring a version.
         cores:
           type: integer
           description: Number of cores allocated for the product.
@@ -40792,6 +40844,9 @@ components:
           type: string
         type:
           type: string
+        hasAccounts:
+          type: boolean
+          description: True when an account names the team as its CRE or SRE team.
 
     SearchTeamsResponse:
       type: object
@@ -51756,6 +51811,90 @@ components:
               changedOn:
                 type: string
                 format: date-time
+    PlgDashboardDrilldownRequest:
+      type: object
+      required: [dimension, label]
+      properties:
+        dimension:
+          type: string
+          enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
+        label:
+          type: string
+          maxLength: 255
+          description: "The segment's raw label; for registrationTrend a `YYYY-MM-DD` day."
+        outcome:
+          type: string
+          enum: [ELIGIBLE, MONITOR, EXCLUDED, NOT_ASSESSED]
+          description: Only for qualifiedByUtm.
+        series:
+          type: string
+          maxLength: 255
+          description: "Only for registrationTrend: the region line, empty for the total line."
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        pagination:
+          type: object
+          properties:
+            limit:
+              type: integer
+            offset:
+              type: integer
+    PlgDashboardDrilldownResponse:
+      type: object
+      properties:
+        registrations:
+          type: array
+          items:
+            type: object
+            properties:
+              orgPlatformId:
+                type: string
+                format: uuid
+              organizationId:
+                type: string
+                format: uuid
+              moesifCompanyId:
+                nullable: true
+                type: string
+              product:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  code:
+                    type: string
+                  name:
+                    type: string
+              registeredOn:
+                type: string
+                format: date-time
+              lifecycleStage:
+                type: string
+              stageName:
+                type: string
+              region:
+                nullable: true
+                type: string
+              utmSource:
+                nullable: true
+                type: string
+              emailClassification:
+                nullable: true
+                type: string
+              eligibilityOutcome:
+                nullable: true
+                type: string
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
     PlgRegistrationSearchResponse:
       type: object
       description: One item per organisation; total counts organisations.

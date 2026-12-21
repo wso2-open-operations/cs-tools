@@ -1841,6 +1841,7 @@ paths:
   /users/me/saved-filter-views:
     get:
       summary: List the caller's saved filter views for one CSM list.
+      description: Returns an empty `views` array, not an error, when the caller has no platform user record yet.
       operationId: listSavedFilterViews
       parameters:
         - name: listKey
@@ -1870,12 +1871,6 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
           description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-        "404":
-          description: NotFound
           content:
             application/json:
               schema:
@@ -5411,6 +5406,8 @@ paths:
       description: |
         Admin only. Passed to the entity service: the address must be in an allowed domain and
         nothing goes to Salesforce. Registered there only when portal writes are enabled.
+        On an internal project, a body with no `firstName` or `lastName` gets them from the
+        identity provider (SCIM); no match, no name on file or a failed lookup is a 400.
       operationId: postProjectContact
       parameters:
         - name: id
@@ -15746,6 +15743,48 @@ paths:
                 $ref: "#/components/schemas/PlgDashboard"
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "403":
+          description: "Forbidden — the caller's token carries no role granting PLG access, or the caller is not an active internal PLG CS user."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorPayload"
+  /plg/analytics/dashboard/registrations:
+    post:
+      summary: Registrations behind one dashboard chart segment.
+      description: "The rows a chart counted: each organisation's entry registration in the period, so `total` equals the chart's number. Carries no name or email; those are revealed per organisation. `label` is the segment's raw label as the dashboard returned it."
+      operationId: plgDashboardDrilldown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlgDashboardDrilldownRequest"
+      responses:
+        "200":
+          description: One page of registrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlgDashboardDrilldownResponse"
+        "400":
+          description: "Bad request: an unknown dimension, a missing label, an outcome or series on the wrong chart, or a malformed date."
           content:
             application/json:
               schema:
@@ -28190,6 +28229,11 @@ components:
           type: boolean
         state:
           type: string
+        approvers:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimeCardRef'
+          description: The approvers assigned to this time card, in full, not just the first. Not the complete list of people who may decide it, since an admin who is not the submitter can also approve a submitted card without being listed. Omitted when the card has no approvers.
         user:
           $ref: '#/components/schemas/TimeCardRef'
         approvedBy:
@@ -28231,7 +28275,7 @@ components:
           items:
             type: string
             format: uuid
-          description: Eligible approvers (approver_list). Must be non-empty.
+          description: Eligible approvers (approver_list). One or more; must be non-empty. The whole list is forwarded unchanged to the entity service, which validates it.
         isBillable:
           type: boolean
         issueComplexity:
@@ -28272,6 +28316,7 @@ components:
           items:
             type: string
             format: uuid
+          description: When present, replaces the whole eligible-approver list. An empty list clears all approvers; omitting the field leaves them unchanged. Forwarded unchanged to the entity service, which validates it.
         isBillable:
           type: boolean
         issueComplexity:
@@ -32853,7 +32898,7 @@ components:
         versionId:
           type: string
           format: uuid
-          description: UUID of the product version being deployed. Required, except for an internal_app product, which has no versions.
+          description: UUID of the product version being deployed. Required, except for an internal_app product, which has no versions, and for a service (cloud) product in a Cloud Support or Cloud Evaluation Support project, where it is optional. Forwarded unchanged; the entity service enforces which products need one.
         cores:
           type: integer
           description: Number of cores allocated for the product.
@@ -38509,6 +38554,90 @@ components:
               type: integer
             NO_PLAYBOOK:
               type: integer
+    PlgDashboardDrilldownRequest:
+      type: object
+      required: [dimension, label]
+      properties:
+        dimension:
+          type: string
+          enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
+        label:
+          type: string
+          maxLength: 255
+          description: "The segment's raw label; for registrationTrend a `YYYY-MM-DD` day."
+        outcome:
+          type: string
+          enum: [ELIGIBLE, MONITOR, EXCLUDED, NOT_ASSESSED]
+          description: Only for qualifiedByUtm.
+        series:
+          type: string
+          maxLength: 255
+          description: "Only for registrationTrend: the region line, empty for the total line."
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        pagination:
+          type: object
+          properties:
+            limit:
+              type: integer
+            offset:
+              type: integer
+    PlgDashboardDrilldownResponse:
+      type: object
+      properties:
+        registrations:
+          type: array
+          items:
+            type: object
+            properties:
+              orgPlatformId:
+                type: string
+                format: uuid
+              organizationId:
+                type: string
+                format: uuid
+              moesifCompanyId:
+                nullable: true
+                type: string
+              product:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  code:
+                    type: string
+                  name:
+                    type: string
+              registeredOn:
+                type: string
+                format: date-time
+              lifecycleStage:
+                type: string
+              stageName:
+                type: string
+              region:
+                nullable: true
+                type: string
+              utmSource:
+                nullable: true
+                type: string
+              emailClassification:
+                nullable: true
+                type: string
+              eligibilityOutcome:
+                nullable: true
+                type: string
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
     PlgRegistrationSearchResponse:
       type: object
       description: One item per organisation; total counts organisations.

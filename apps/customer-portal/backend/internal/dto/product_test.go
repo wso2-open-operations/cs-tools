@@ -16,7 +16,10 @@
 
 package dto
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // strPtr lives in case_detail_fields_test.go — shared across this package's tests.
 
@@ -154,4 +157,47 @@ func derefOrNil(s *string) any {
 		return nil
 	}
 	return *s
+}
+
+func TestValidateRequestedProductClass(t *testing.T) {
+	for _, ok := range []string{"", "  ", "product_model", "Product Model", "software", " SOFTWARE "} {
+		if !ValidateRequestedProductClass(ok) {
+			t.Errorf("%q should be accepted", ok)
+		}
+	}
+	for _, bad := range []string{"service", "SERVICE", "internal_app", "INTERNAL APP", "x", "software,service"} {
+		if ValidateRequestedProductClass(bad) {
+			t.Errorf("%q should be rejected", bad)
+		}
+	}
+}
+
+func TestCustomerProductClasses(t *testing.T) {
+	visible := []string{"software"}
+	for _, want := range []string{"", "  ", "product_model", "Product Model", " SOFTWARE ", "software"} {
+		if got := CustomerProductClasses(want); !slices.Equal(got, visible) {
+			t.Errorf("%q: got %v, want %v", want, got, visible)
+		}
+	}
+	for _, bad := range []string{"service", "SERVICE", "internal_app", "Internal App", "x", "software,service"} {
+		if got := CustomerProductClasses(bad); got != nil {
+			t.Errorf("%q: got %v, want nil", bad, got)
+		}
+	}
+}
+
+func TestIsCustomerVisibleProductClass(t *testing.T) {
+	for _, ok := range []string{"software", "Software", " SOFTWARE "} {
+		if !IsCustomerVisibleProductClass(&ok) {
+			t.Errorf("%q should be visible", ok)
+		}
+	}
+	for _, bad := range []string{"service", "SERVICE", "internal_app", "product_model", "", "x"} {
+		if IsCustomerVisibleProductClass(&bad) {
+			t.Errorf("%q should not be visible", bad)
+		}
+	}
+	if IsCustomerVisibleProductClass(nil) {
+		t.Error("nil class should not be visible")
+	}
 }

@@ -57,7 +57,7 @@ func WeekdayMarkCheck(rota RotaReader, store ReminderStore, email EmailSender, c
 		// The reminder this check prepares for runs at 09:00 the day after the
 		// check's own scheduled day (Config.Anchor, so a retry keeps it), and
 		// announces the next working day after that.
-		reminderDay := dayOf(cfg.anchor(), cfg.Zone).AddDate(0, 0, 1)
+		reminderDay := dayOf(cfg.anchor(ctx), cfg.Zone).AddDate(0, 0, 1)
 		if !cfg.Now().Before(reminderDay.Add(reminderHour)) {
 			// A retry that ran past the reminder: it has gone out already,
 			// copied to the rota admins, so a warning now helps nobody.
