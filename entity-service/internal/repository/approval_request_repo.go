@@ -225,6 +225,7 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 		if createdBy != nil {
 			p.CreatedBy = *createdBy
 		}
+		p.DryRunProjectID = r.sampleCaseProjectID(ctx, p.DryRunCaseID)
 		return nil, &p, nil
 	}
 	return nil, nil, nil

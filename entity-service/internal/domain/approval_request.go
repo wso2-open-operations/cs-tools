@@ -108,6 +108,9 @@ type ApprovalAnnouncementPreview struct {
 	// DryRunCaseID is the sample case the dry run created, the one the
 	// approver can open to see how the announcement will look. Empty when none.
 	DryRunCaseID string `json:"dryRunCaseId,omitempty"`
+	// DryRunProjectID is the project that sample case is in (the test
+	// project), which the customer portal link needs.
+	DryRunProjectID string `json:"dryRunProjectId,omitempty"`
 	// CreatedBy is the email of whoever wrote the announcement.
 	CreatedBy string `json:"createdBy,omitempty"`
 }

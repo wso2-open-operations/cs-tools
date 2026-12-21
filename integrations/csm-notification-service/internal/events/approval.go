@@ -40,6 +40,9 @@ type ApprovalRequestedPayload struct {
 	// SampleCaseID is, for an announcement, the dry-run case the approver can
 	// open to see how it will look.
 	SampleCaseID string `json:"sampleCaseId,omitempty"`
+	// SampleProjectID is the project the sample case is in, for the customer
+	// portal link.
+	SampleProjectID string `json:"sampleProjectId,omitempty"`
 	// CreatedBy is the email of whoever created the banner or wrote the
 	// announcement, who is copied on the email.
 	CreatedBy string `json:"createdBy,omitempty"`

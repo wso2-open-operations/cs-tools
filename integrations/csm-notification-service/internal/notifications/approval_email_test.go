@@ -63,3 +63,29 @@ func TestRenderApprovalEmails_OptionalRowsDropWhenEmpty(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderApprovalRequestedEmail_NamesOnlyThePortalsTheBannerShowsOn(t *testing.T) {
+	customer := ApprovalPortalLink{Label: "Customer portal", URL: "https://customer.example"}
+	csm := ApprovalPortalLink{Label: "CSM portal", URL: "https://csm.example"}
+	cases := map[string]struct {
+		links []ApprovalPortalLink
+		want  string
+		not   []string
+	}{
+		"both":     {[]ApprovalPortalLink{customer, csm}, ">Customer portal</a> and the <a", nil},
+		"customer": {[]ApprovalPortalLink{customer}, "appear on the <a", []string{"CSM portal", " and the "}},
+		"csm":      {[]ApprovalPortalLink{csm}, "appear on the <a", []string{"Customer portal", " and the "}},
+		"neither":  {nil, "", []string{"this banner will appear"}},
+	}
+	for name, tc := range cases {
+		body := RenderApprovalRequestedEmail(ApprovalEmailData{TypeLabel: "Banner", Title: "T", Requester: "Sam", Link: "https://csm.example/approvals/1", PortalLinks: tc.links})
+		if tc.want != "" && !strings.Contains(body, tc.want) {
+			t.Errorf("%s: body does not contain %q", name, tc.want)
+		}
+		for _, n := range tc.not {
+			if strings.Contains(body, n) {
+				t.Errorf("%s: body contains %q", name, n)
+			}
+		}
+	}
+}

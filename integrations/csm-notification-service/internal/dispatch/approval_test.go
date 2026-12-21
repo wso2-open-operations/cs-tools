@@ -147,19 +147,23 @@ func TestDispatcher_Approval_SendFailureIsRetried(t *testing.T) {
 }
 
 func TestDispatcher_ApprovalRequested_LinksTheSampleAndThePortals(t *testing.T) {
-	t.Run("an announcement links to its sample case", func(t *testing.T) {
+	t.Run("an announcement links to its sample case in the customer portal", func(t *testing.T) {
 		email := &mockEmailSender{}
 		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
 		rec := eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
 			`"approvalId":"` + approvalTestID + `","entityType":"announcement","entityId":"c0ffee00-0000-4000-8000-000000000002",` +
 			`"title":"Upgrade window","requestedBy":"req@example.com","requestedOn":"2026-12-01T09:00:00Z",` +
-			`"recipients":["a1@example.com"],"sampleCaseId":"5a5a5a5a-0000-4000-8000-000000000003"}}`)}
+			`"recipients":["a1@example.com"],"sampleCaseId":"5a5a5a5a-0000-4000-8000-000000000003","sampleProjectId":"7e57e57e-0000-4000-8000-000000000009"}}`)}
 		if err := d.Handle(context.Background(), rec); err != nil {
 			t.Fatal(err)
 		}
 		body := email.calls[0].htmlBody
-		if !strings.Contains(body, "https://csm.example/cases/5a5a5a5a-0000-4000-8000-000000000003") || !strings.Contains(body, "Open the sample announcement") {
-			t.Errorf("no sample link in %q", body)
+		want := "https://customer.example/projects/7e57e57e-0000-4000-8000-000000000009/support/cases/5a5a5a5a-0000-4000-8000-000000000003"
+		if !strings.Contains(body, want) || !strings.Contains(body, "Open the sample announcement") {
+			t.Errorf("no customer portal sample link in %q", body)
+		}
+		if strings.Contains(body, "https://csm.example/cases/") {
+			t.Errorf("the CSM link is shown too: %q", body)
 		}
 		if strings.Contains(body, "this banner will appear") {
 			t.Errorf("an announcement email carries a banner link: %q", body)
@@ -218,4 +222,19 @@ func TestDispatcher_ApprovalRequested_CopiesTheCreatorAndAcceptsCompanyDomains(t
 			}
 		}
 	})
+}
+
+func TestDispatcher_ApprovalRequested_SampleFallsBackToTheCSMPortal(t *testing.T) {
+	email := &mockEmailSender{}
+	d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+	rec := eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+		`"approvalId":"` + approvalTestID + `","entityType":"announcement","entityId":"c0ffee00-0000-4000-8000-000000000002",` +
+		`"title":"Upgrade window","requestedBy":"req@example.com","requestedOn":"2026-12-01T09:00:00Z",` +
+		`"recipients":["a1@example.com"],"sampleCaseId":"5a5a5a5a-0000-4000-8000-000000000003"}}`)}
+	if err := d.Handle(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(email.calls[0].htmlBody, "https://csm.example/cases/5a5a5a5a-0000-4000-8000-000000000003") {
+		t.Error("without the sample's project the link should fall back to the CSM portal")
+	}
 }

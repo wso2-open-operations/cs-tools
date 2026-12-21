@@ -59,8 +59,14 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 	}
 	// An announcement links to its sample (the dry-run case); a banner to the
 	// start page of each portal it shows on, where the approver can see it.
+	// The customer portal's link is the one that shows it as a customer will
+	// see it; without the sample's project it falls back to the CSM portal's.
 	if id := strings.TrimSpace(p.SampleCaseID); id != "" {
-		data.SampleLink = d.links.CSMLink(id)
+		if project := strings.TrimSpace(p.SampleProjectID); project != "" {
+			data.SampleLink = d.links.CustomerLink(project, id)
+		} else {
+			data.SampleLink = d.links.CSMLink(id)
+		}
 	}
 	if p.VisibleInCustomerPortal {
 		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "Customer portal", URL: d.links.PortalHomeLink("customer")})
