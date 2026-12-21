@@ -287,7 +287,7 @@ describe("CsmCaseCommentInput — drag-and-drop attachments", () => {
       expect(screen.getByText(/huge\.zip.*too large.*25\.00 MB/i)).toBeInTheDocument();
     });
 
-    it("keeps the default of 10 MB until the server's limit is known", () => {
+    it("keeps the 10 MB limit it was given until the server's limit is known", () => {
       render(<CsmCaseCommentInput onSubmit={vi.fn()} />);
       const composer = screen.getByTestId("csm-comment-composer");
 

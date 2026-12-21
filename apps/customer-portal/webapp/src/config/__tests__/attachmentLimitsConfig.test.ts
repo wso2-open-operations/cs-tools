@@ -33,7 +33,7 @@ const setConfig = (config: unknown) => {
 
 describe("attachment size limits", () => {
   it("default to entity-service's own defaults, used until the server answers", () => {
-    expect(DEFAULT_ENTITY_ATTACHMENT_MAX_MB).toBe(10);
+    expect(DEFAULT_ENTITY_ATTACHMENT_MAX_MB).toBe(16);
     expect(DEFAULT_INLINE_IMAGES_TOTAL_MAX_MB).toBe(1);
   });
 

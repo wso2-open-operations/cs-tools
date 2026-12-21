@@ -17,8 +17,8 @@
 
 export const BYTES_PER_MB = 1024 * 1024;
 
-/** Largest attachment (10 MiB) used until the server's limit is loaded. */
-export const DEFAULT_ENTITY_ATTACHMENT_MAX_MB = 10;
+/** Largest attachment (16 MiB, entity-service's own default) used until the server's limit is loaded. */
+export const DEFAULT_ENTITY_ATTACHMENT_MAX_MB = 16;
 
 /** Most inline-image bytes in one comment or description (1 MiB) used until the server's limit is loaded. */
 export const DEFAULT_INLINE_IMAGE_MAX_MB = 1;

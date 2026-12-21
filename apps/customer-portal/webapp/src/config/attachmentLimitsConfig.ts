@@ -21,7 +21,7 @@ const MIB = 1024 * 1024;
  * Limits used until `GET /attachments/limits` answers, and when it fails. They
  * are entity-service's own defaults; the service stays authoritative.
  */
-export const DEFAULT_ENTITY_ATTACHMENT_MAX_MB = 10;
+export const DEFAULT_ENTITY_ATTACHMENT_MAX_MB = 16;
 /** Total size of the inline images in one comment or description. */
 export const DEFAULT_INLINE_IMAGES_TOTAL_MAX_MB = 1;
 
