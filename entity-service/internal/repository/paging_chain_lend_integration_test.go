@@ -1,0 +1,340 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+// A responder slot held for another team (migration 0391), against a live
+// PostgreSQL built from every migration. Skipped unless ENTITY_TEST_DATABASE_URL
+// is set:
+//
+//	ENTITY_TEST_DATABASE_URL="postgres:///entity_test" go test -v -run TestPagingLendIntegration ./internal/repository/
+
+package repository
+
+import (
+	"context"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+)
+
+// The rotation's target team stands in for Americas (any CRE team on the chain
+// that a kind moves people onto is treated alike); the home team is the
+// person's ABT.
+const (
+	plTargetID   = "9a6e1000-0000-4000-8000-000000000001"
+	plTargetKey  = "pclendtarget"
+	plHomeID     = "9a6e1000-0000-4000-8000-000000000002"
+	plHomeKey    = "pclendhome"
+	plUserBR     = "9a6e1000-0000-4000-8000-000000000003" // on the rotation, member of home
+	plUserTarget = "9a6e1000-0000-4000-8000-000000000004" // member of the target team
+	plUserHome   = "9a6e1000-0000-4000-8000-000000000005" // another member of home
+	plMemberBR   = "9a6e1000-0000-4000-8000-000000000006"
+	plMemberTgt  = "9a6e1000-0000-4000-8000-000000000007"
+	plMemberHome = "9a6e1000-0000-4000-8000-000000000008"
+	plKindCode   = "PCLEND_TEST"
+)
+
+type plFixture struct {
+	repo    PagingChainRepository
+	members TeamMemberRepository
+	pool    *pgxpool.Pool
+}
+
+func newPagingLendFixture(t *testing.T) plFixture {
+	t.Helper()
+	dsn := os.Getenv("ENTITY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ENTITY_TEST_DATABASE_URL is not set; skipping the live-database tests")
+	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	users := []string{plUserBR, plUserTarget, plUserHome}
+	clean := func() {
+		mustExec(t, pool, `DELETE FROM team_schedule_absence WHERE user_id = ANY($1::uuid[])`, users)
+		mustExec(t, pool, `DELETE FROM team_schedule_absence_kind WHERE code = $1`, plKindCode)
+		mustExec(t, pool, `DELETE FROM team_member WHERE user_id = ANY($1::uuid[])`, users)
+		mustExec(t, pool, `DELETE FROM team WHERE id IN ($1, $2)`, plTargetID, plHomeID)
+		mustExec(t, pool, `DELETE FROM "user" WHERE id = ANY($1::uuid[])`, users)
+	}
+	clean()
+	t.Cleanup(clean)
+	for _, tm := range [][2]string{{plTargetID, plTargetKey}, {plHomeID, plHomeKey}} {
+		mustExec(t, pool, `
+			INSERT INTO team (id, created_on, updated_on, created_by, updated_by, name, key, type)
+			VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, $2, 'cre-abt')`, tm[0], tm[1])
+	}
+	for _, u := range [][2]string{{plUserBR, "lend.br@example.test"}, {plUserTarget, "lend.target@example.test"}, {plUserHome, "lend.home@example.test"}} {
+		mustExec(t, pool, `
+			INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, first_name, last_name, email)
+			VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, 'Lend', 'Fixture', $2)`, u[0], u[1])
+	}
+	for _, m := range [][3]string{{plMemberBR, plHomeID, plUserBR}, {plMemberTgt, plTargetID, plUserTarget}, {plMemberHome, plHomeID, plUserHome}} {
+		mustExec(t, pool, `
+			INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+			VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, $3, 'engineer')`, m[0], m[1], m[2])
+	}
+	// A kind that moves people onto the target team: a copy of a moving kind
+	// (the Brazil rotation's ALLO_BR in a real database), pointed at it.
+	mustExec(t, pool, `
+		INSERT INTO team_schedule_absence_kind
+		SELECT (jsonb_populate_record(NULL::team_schedule_absence_kind,
+		        to_jsonb(k) || jsonb_build_object('id', gen_random_uuid(), 'code', $1::text, 'moves_to_team_key', $2::text))).*
+		  FROM team_schedule_absence_kind k
+		 WHERE k.id = (SELECT id FROM team_schedule_absence_kind WHERE moves_to_team_key IS NOT NULL ORDER BY code LIMIT 1)`,
+		plKindCode, plTargetKey)
+	return plFixture{repo: NewPagingChainRepository(pool), members: NewTeamMemberRepository(pool), pool: pool}
+}
+
+func (f plFixture) startRotation(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.pool, `
+		INSERT INTO team_schedule_absence (user_id, team_key, kind_id, starts_on, ends_on)
+		SELECT $1::uuid, $2, id, CURRENT_DATE, CURRENT_DATE + 7 FROM team_schedule_absence_kind WHERE code = $3`,
+		plUserBR, plTargetKey, plKindCode)
+}
+
+func (f plFixture) endRotation(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.pool, `DELETE FROM team_schedule_absence WHERE user_id = $1`, plUserBR)
+}
+
+func (f plFixture) rotationRow(t *testing.T) (domain.PagingChainMember, bool) {
+	t.Helper()
+	all, err := f.repo.ListMembers(context.Background(), "CRE")
+	if err != nil {
+		t.Fatalf("ListMembers: %v", err)
+	}
+	var found []domain.PagingChainMember
+	for _, m := range all {
+		if m.UserID == plUserBR && m.TeamKey == plTargetKey {
+			found = append(found, m)
+		}
+	}
+	if len(found) > 1 {
+		t.Fatalf("the rotation person is listed %d times under the target team", len(found))
+	}
+	if len(found) == 0 {
+		return domain.PagingChainMember{}, false
+	}
+	return found[0], true
+}
+
+func (f plFixture) slot(t *testing.T, membershipID string) (tier, teamID string) {
+	t.Helper()
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT COALESCE(alert_tier, ''), COALESCE(alert_tier_team_id::text, '') FROM team_member WHERE id = $1`,
+		membershipID).Scan(&tier, &teamID); err != nil {
+		t.Fatalf("read slot: %v", err)
+	}
+	return tier, teamID
+}
+
+func (f plFixture) pagerEmails(t *testing.T, teamKey string, tiers []string) []string {
+	t.Helper()
+	rows, err := f.members.MembersByTeamKeys(context.Background(), []string{teamKey}, nil, tiers, nil)
+	if err != nil {
+		t.Fatalf("MembersByTeamKeys: %v", err)
+	}
+	var out []string
+	for _, r := range rows {
+		out = append(out, r.TeamKey+"/"+r.AlertTier+"/"+r.Email)
+	}
+	return out
+}
+
+// A person on the rotation is offered under the team it moves them onto, on
+// their home membership; nobody else from the home team is.
+func TestPagingLendIntegration_RotationPersonIsListedUnderTheTargetTeam(t *testing.T) {
+	f := newPagingLendFixture(t)
+	if _, ok := f.rotationRow(t); ok {
+		t.Fatalf("listed before any rotation")
+	}
+	f.startRotation(t)
+	got, ok := f.rotationRow(t)
+	if !ok {
+		t.Fatalf("not listed under %s while on the rotation", plTargetKey)
+	}
+	if got.MembershipID != plMemberBR || got.HomeTeamKey != plHomeKey || got.ResponderRank != 0 || got.Family != "CRE" {
+		t.Fatalf("rotation row = %+v, want home membership %s, home %s, rank 0", got, plMemberBR, plHomeKey)
+	}
+
+	lt, err := f.repo.LendTarget(context.Background(), plMemberBR, plTargetKey)
+	if err != nil {
+		t.Fatalf("LendTarget: %v", err)
+	}
+	if lt.TeamID != plTargetID || !lt.OnChain || !lt.OnRotation || lt.IsMember || lt.Family != "CRE" {
+		t.Fatalf("LendTarget = %+v", lt)
+	}
+	other, err := f.repo.LendTarget(context.Background(), plMemberHome, plTargetKey)
+	if err != nil {
+		t.Fatalf("LendTarget for someone not on the rotation: %v", err)
+	}
+	if other.OnRotation {
+		t.Fatalf("a home member with no span reads as on the rotation")
+	}
+}
+
+// Picking them takes the slot off the target team's own holder, holds it on
+// their home row, and the pager's read reports it under the target team only.
+func TestPagingLendIntegration_LentSlotIsTheTargetTeamsResponder(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	f.startRotation(t)
+
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberTgt, 1, ""); err != nil {
+		t.Fatalf("own T1 for the target member: %v", err)
+	}
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 1, plTargetID); err != nil {
+		t.Fatalf("lend T1: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "T1" || team != plTargetID {
+		t.Fatalf("rotation person's slot = %q for %q, want T1 for the target team", tier, team)
+	}
+	if tier, _ := f.slot(t, plMemberTgt); tier != "" {
+		t.Fatalf("the target team's previous T1 kept %q", tier)
+	}
+
+	m, err := f.repo.GetMember(ctx, plMemberBR)
+	if err != nil {
+		t.Fatalf("GetMember: %v", err)
+	}
+	if m.ResponderRank != 0 || m.LentTeamKey != plTargetKey || m.LentRank != 1 {
+		t.Fatalf("GetMember = rank %d, lent %q/%d; want 0 and %s/1", m.ResponderRank, m.LentTeamKey, m.LentRank, plTargetKey)
+	}
+	if row, ok := f.rotationRow(t); !ok || row.ResponderRank != 1 {
+		t.Fatalf("listed rotation row = %+v (found %v), want rank 1", row, ok)
+	}
+
+	tiers := []string{"T1", "T2", "T3"}
+	if got := f.pagerEmails(t, plTargetKey, tiers); !slices.Equal(got, []string{plTargetKey + "/T1/lend.br@example.test"}) {
+		t.Fatalf("pager read of the target team = %v", got)
+	}
+	if got := f.pagerEmails(t, plHomeKey, tiers); len(got) != 0 {
+		t.Fatalf("pager read of the home team = %v, want nobody", got)
+	}
+	// A plain member list (Rota Settings) is unchanged: own members only, the
+	// rotation person with no tier on their home team.
+	if got := f.pagerEmails(t, plTargetKey, nil); !slices.Equal(got, []string{plTargetKey + "//lend.target@example.test"}) {
+		t.Fatalf("member list of the target team = %v", got)
+	}
+	if got := f.pagerEmails(t, plHomeKey, nil); !slices.Contains(got, plHomeKey+"//lend.br@example.test") {
+		t.Fatalf("member list of the home team = %v, want the rotation person with no tier", got)
+	}
+
+	// The home team's own T1 is a different slot: another home member takes it.
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberHome, 1, ""); err != nil {
+		t.Fatalf("home T1 while the target's T1 is held from home: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "T1" || team != plTargetID {
+		t.Fatalf("the home team's T1 took the lent slot: %q for %q", tier, team)
+	}
+
+	// The target team's own member taking T1 back frees the lent slot.
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberTgt, 1, ""); err != nil {
+		t.Fatalf("own T1 back: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "" || team != "" {
+		t.Fatalf("lent slot kept %q for %q after the own member took T1", tier, team)
+	}
+}
+
+// Clearing, the one slot a person holds, the ended rotation and a role change.
+func TestPagingLendIntegration_ClearAndLimits(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	f.startRotation(t)
+
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 2, plTargetID); err != nil {
+		t.Fatalf("lend T2: %v", err)
+	}
+	// Clearing their own team's slot leaves the lent one.
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 0, ""); err != nil {
+		t.Fatalf("clear own: %v", err)
+	}
+	if tier, _ := f.slot(t, plMemberBR); tier != "T2" {
+		t.Fatalf("clearing the own slot took the lent one: %q", tier)
+	}
+	// Their own team's slot while the lent one is held: refused, not overwritten.
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 1, ""); err == nil {
+		t.Fatalf("an own slot over a lent one was accepted")
+	}
+	// After the span ends a holder is still listed, so the slot can be seen and cleared.
+	f.endRotation(t)
+	if row, ok := f.rotationRow(t); !ok || row.ResponderRank != 2 {
+		t.Fatalf("holder after the rotation ended = %+v (found %v), want listed with rank 2", row, ok)
+	}
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 0, plTargetID); err != nil {
+		t.Fatalf("clear lent: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "" || team != "" {
+		t.Fatalf("cleared slot = %q for %q", tier, team)
+	}
+	if _, ok := f.rotationRow(t); ok {
+		t.Fatalf("listed after the rotation ended and the slot was cleared")
+	}
+
+	// A promotion clears a lent slot like an own one.
+	f.startRotation(t)
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 3, plTargetID); err != nil {
+		t.Fatalf("lend T3: %v", err)
+	}
+	if err := f.repo.SetRole(ctx, pcActor, plMemberBR, "lead"); err != nil {
+		t.Fatalf("promote: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "" || team != "" {
+		t.Fatalf("promotion kept the lent slot: %q for %q", tier, team)
+	}
+
+	// The database refuses a slot "for" the row's own team.
+	if _, err := f.pool.Exec(ctx, `UPDATE team_member SET role = 'engineer', alert_tier = 'T1', alert_tier_team_id = team_id WHERE id = $1`, plMemberBR); err == nil {
+		t.Fatalf("a slot lent to the row's own team was stored")
+	}
+}
+
+// The readiness check counts a lent slot as the target team's responder.
+func TestPagingLendIntegration_ReadinessCountsTheLentSlot(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	f.startRotation(t)
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 1, plTargetID); err != nil {
+		t.Fatalf("lend T1: %v", err)
+	}
+	facts, err := f.repo.ReadinessFacts(ctx, "2026-01-01", "2026-01-07")
+	if err != nil {
+		t.Fatalf("ReadinessFacts: %v", err)
+	}
+	var target, home []string
+	for _, m := range facts.CREMembers {
+		if m.UserID != plUserBR {
+			continue
+		}
+		switch m.TeamKey {
+		case plTargetKey:
+			target = append(target, m.AlertTier)
+		case plHomeKey:
+			home = append(home, m.AlertTier)
+		}
+	}
+	if !slices.Equal(target, []string{"T1"}) || !slices.Equal(home, []string{""}) {
+		t.Fatalf("readiness rows: target %v home %v; want [T1] and [\"\"]", target, home)
+	}
+}

@@ -678,6 +678,30 @@ admins and rota managers are granted and taken back.
   teams held only as marker, so the page offers Generate month, the tags and
   Case Paging only where the reader leads the team or runs its family.
 
+## Responders on a rotation (0391)
+
+A Brazil rotation (`ALLO_BR`, or any kind whose `moves_to_team_key` names a CRE
+team on the chain) moves someone onto Americas for a span without making them a
+member. Case Paging still offers them as an Americas L0 responder:
+
+- **Listed** under Americas on their own membership (`homeTeamKey`/`homeTeamName`
+  on the row; `rotationMembers`): an engineer or sub lead of a CRE team with a
+  current or coming span onto it, or holding its slot already (so a slot stays
+  visible and clearable after the span ends). Never one of its leads.
+- **Picked** with `PATCH .../members/{id}` `{responderRank, teamKey}`: the slot
+  is held on the home row, `team_member.alert_tier` with `alert_tier_team_id` =
+  that team. The unique index is on `COALESCE(alert_tier_team_id, team_id)`, so
+  the home team's own slot of the same rank is a different one. Who may pick is
+  that team's rule (`canSetResponders`).
+- **Paged** as that team's: the team-members read reports the slot under that
+  team when tiers are asked for (as csm-notification-service asks), and the
+  readiness check counts it there. A plain member list (Rota Settings) is
+  unchanged.
+- **One slot per person**: their own team's or the rotation team's, never both
+  (409 naming the other). A promotion clears it; Rota Settings keeps it on a role
+  change and refuses an own tier over it. Memberships, rotas and the worklog are
+  untouched.
+
 ## Case Alerts settings (0233)
 
 The chat rooms, the ServiceNow group routes and the rest of the paging
@@ -1078,6 +1102,12 @@ download the template from the environment you import into):
   change as well as a migration.
 
 ## Change log
+
+- **0391 Responders on a rotation.** `team_member.alert_tier_team_id` (nullable,
+  references `team`), a check that it is never the row's own team and needs a
+  tier, and `team_member_alert_tier_unique` rebuilt on
+  `(COALESCE(alert_tier_team_id, team_id), alert_tier)`. Re-runnable; no row
+  changes. See "Responders on a rotation".
 
 - **Catalogue says who is active (no migration).** Each catalogue `members` and
   `heads` entry carries `isActive` (`"user".is_active`; no recorded state counts

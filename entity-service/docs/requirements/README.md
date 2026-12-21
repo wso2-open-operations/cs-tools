@@ -95,7 +95,7 @@ tests, so a requirement can be traced to both.
 |---|---|---|
 | [Change requests](change-requests.md) | `CHG` | 75 |
 | [Incidents, problems, incident tasks and conversations](incidents-and-problems.md) | `CHG` | 62 |
-| [Incident follow-up automation and paging ranks](incident-reports.md) | `CHG` | 31 |
+| [Incident follow-up automation and paging ranks](incident-reports.md) | `CHG` | 32 |
 
 ### Portal features
 

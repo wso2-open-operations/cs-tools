@@ -117,6 +117,17 @@ and the assignable-role allow-list are organisation vocabulary and live in the C
 portal backend (`apps/csm-portal/backend`), resolved once at startup. This service
 holds no organisation vocabulary at all — do not reintroduce it.
 
+## A responder slot can be another team's (`team_member.alert_tier_team_id`, 0391)
+
+Someone a rotation moves onto a CRE team without making them a member (the Brazil rotation onto
+Americas) holds that team's responder slot on their **own** membership row: `alert_tier` plus
+`alert_tier_team_id` = the team it is for (NULL = the row's own team). So a reader of `alert_tier`
+must decide which: the slot's team is `COALESCE(alert_tier_team_id, team_id)` (the unique index,
+the team-members read the pager uses, readiness), and a row's own tier is `alert_tier` only where
+`alert_tier_team_id IS NULL` (Rota Settings, the own-team Case Paging row). Reading `alert_tier`
+alone pages the person for the wrong team. Details: `docs/specs/team-schedule.md`, "Responders on
+a rotation".
+
 ## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
 
 Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE case Git issues".

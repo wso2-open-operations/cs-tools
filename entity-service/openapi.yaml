@@ -14238,6 +14238,10 @@ paths:
         by the CRE head or CS head (or the team's America lead) or a CRE rota
         admin; the America lead and the CRE and CS heads by a CRE rota admin or
         a portal admin. The SRE side cannot be changed here. Needs a user token.
+        With `teamKey` naming another CRE team, `responderRank` is that team's
+        slot for someone a rotation moves onto it (a row with `homeTeamKey`),
+        held on their own membership; picked by whoever may pick that team's
+        responders.
       operationId: updatePagingMember
       parameters:
         - name: membershipId
@@ -34232,6 +34236,14 @@ components:
           minimum: 0
           maximum: 3
           description: 1, 2 or 3 for the team's 1st, 2nd or 3rd responder (Tier 1); 0 for none.
+        homeTeamKey:
+          type: string
+          description: >
+            Set on someone a rotation (the Brazil rotation) moves onto this team
+            who is not its member: their own team, which `membershipId` belongs
+            to. Such a row may only be this team's responder.
+          example: vega
+        homeTeamName: { type: string, example: Vega }
         canEditPhone:
           type: boolean
           description: Whether the caller may set this person's paging-only number.
@@ -34301,6 +34313,13 @@ components:
           minimum: 0
           maximum: 3
           description: Make this person that responder of their team's Tier 1 (0 clears).
+        teamKey:
+          type: string
+          description: >
+            With responderRank only: the team the slot is for, when it is not the
+            membership's own (someone on a rotation onto it). Omitted, the
+            membership's own team.
+          example: americas
         role:
           type: string
           enum: [lead, engineer, americas_team_lead, cre_head, cs_head]

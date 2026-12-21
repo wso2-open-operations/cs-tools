@@ -341,8 +341,9 @@ func (r *rotaAccessRepository) RemoveTeamMember(ctx context.Context, userID, tea
 	var out domain.TeamMemberRemoval
 	err := r.inTx(ctx, actorEmail, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT m.role, COALESCE(m.alert_tier, '')
+			SELECT m.role, COALESCE(m.alert_tier, ''), COALESCE(lt.key, '')
 			  FROM team_member m JOIN team t ON t.id = m.team_id
+			  LEFT JOIN team lt ON lt.id = m.alert_tier_team_id
 			 WHERE t.key = lower($2) AND m.user_id = $1::uuid
 			 ORDER BY m.id
 			   FOR UPDATE OF m`, userID, teamKey)
@@ -351,8 +352,8 @@ func (r *rotaAccessRepository) RemoveTeamMember(ctx context.Context, userID, tea
 		}
 		var lead bool
 		for rows.Next() {
-			var role, tier string
-			if err := rows.Scan(&role, &tier); err != nil {
+			var role, tier, tierTeam string
+			if err := rows.Scan(&role, &tier, &tierTeam); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan team membership: %w", err)
 			}
@@ -364,7 +365,7 @@ func (r *rotaAccessRepository) RemoveTeamMember(ctx context.Context, userID, tea
 				lead = true
 			}
 			if tier != "" {
-				out.AlertTier = tier
+				out.AlertTier, out.AlertTierTeam = tier, tierTeam
 			}
 		}
 		rows.Close()
@@ -424,7 +425,8 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 			return fmt.Errorf("lock team: %w", err)
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT id::text, role, COALESCE(alert_tier, '')
+			SELECT id::text, role, COALESCE(CASE WHEN alert_tier_team_id IS NULL THEN alert_tier END, ''),
+			       alert_tier_team_id IS NOT NULL
 			  FROM team_member
 			 WHERE team_id = $1::uuid AND user_id = $2::uuid
 			 ORDER BY id
@@ -433,10 +435,11 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 			return fmt.Errorf("lock team membership: %w", err)
 		}
 		var firstID, role, tier string
-		changed := false
+		changed, lent := false, false
 		for rows.Next() {
 			var id, rRole, rTier string
-			if err := rows.Scan(&id, &rRole, &rTier); err != nil {
+			var rLent bool
+			if err := rows.Scan(&id, &rRole, &rTier, &rLent); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan team membership: %w", err)
 			}
@@ -449,6 +452,7 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 				changed = true // duplicate rows that disagree are brought into line
 			}
 			out.Member = true
+			lent = lent || rLent
 			if rTier != "" {
 				if tier != "" && rTier != tier {
 					changed = true
@@ -475,10 +479,15 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 				tier, changed = want, true
 			}
 		}
+		// A person holds one responder slot: one held for another team on a
+		// rotation (migration 0391, the Case Paging tab) must be cleared first.
+		if tier != "" && lent {
+			return &apierror.ConflictError{Msg: "they are a responder for another team on a rotation; clear that on the Case Paging tab first"}
+		}
 		if tier != "" {
 			err := tx.QueryRow(ctx, `
 				SELECT user_id::text FROM team_member
-				 WHERE team_id = $1::uuid AND alert_tier = $2 AND user_id <> $3::uuid
+				 WHERE COALESCE(alert_tier_team_id, team_id) = $1::uuid AND alert_tier = $2 AND user_id <> $3::uuid
 				 LIMIT 1`, teamID, tier, userID).Scan(&out.TierHolder)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find the holder of the tier: %w", err)
@@ -490,7 +499,9 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 		if changed {
 			if _, err := tx.Exec(ctx, `
 				UPDATE team_member
-				   SET role = $3, alert_tier = CASE WHEN id = $4::uuid THEN NULLIF($5, '') ELSE NULL END,
+				   SET role = $3,
+				       alert_tier = CASE WHEN alert_tier_team_id IS NOT NULL THEN alert_tier
+				                         WHEN id = $4::uuid THEN NULLIF($5, '') ELSE NULL END,
 				       updated_on = NOW(), updated_by = $6
 				 WHERE team_id = $1::uuid AND user_id = $2::uuid`,
 				teamID, userID, role, firstID, tier, actorEmail); err != nil {
@@ -553,19 +564,21 @@ func (r *rotaAccessRepository) MoveTeamMember(ctx context.Context, userID, fromT
 		fromID, toID := ids[fromKey], ids[toKey]
 
 		mrows, err := tx.Query(ctx, `
-			SELECT team_id::text, role, COALESCE(alert_tier, '')
-			  FROM team_member
-			 WHERE user_id = $1::uuid AND team_id IN ($2::uuid, $3::uuid)
-			 ORDER BY team_id, id
-			   FOR UPDATE`, userID, fromID, toID)
+			SELECT m.team_id::text, m.role, COALESCE(m.alert_tier, ''), COALESCE(lt.key, '')
+			  FROM team_member m
+			  LEFT JOIN team lt ON lt.id = m.alert_tier_team_id
+			 WHERE m.user_id = $1::uuid AND m.team_id IN ($2::uuid, $3::uuid)
+			 ORDER BY m.team_id, m.id
+			   FOR UPDATE OF m`, userID, fromID, toID)
 		if err != nil {
 			return fmt.Errorf("lock team memberships: %w", err)
 		}
 		var toRole, toTier string
 		subLead := false
 		for mrows.Next() {
-			var teamID, role, tier string
-			if err := mrows.Scan(&teamID, &role, &tier); err != nil {
+			// lentTo is set when the tier is another team's slot (migration 0391).
+			var teamID, role, tier, lentTo string
+			if err := mrows.Scan(&teamID, &role, &tier, &lentTo); err != nil {
 				mrows.Close()
 				return fmt.Errorf("scan team membership: %w", err)
 			}
@@ -574,7 +587,7 @@ func (r *rotaAccessRepository) MoveTeamMember(ctx context.Context, userID, fromT
 					toRole = role
 				}
 				out.OnTarget = true
-				if tier != "" {
+				if tier != "" && lentTo == "" {
 					toTier = tier
 				}
 				continue
@@ -590,7 +603,7 @@ func (r *rotaAccessRepository) MoveTeamMember(ctx context.Context, userID, fromT
 				subLead = true
 			}
 			if tier != "" {
-				out.AlertTier = tier
+				out.AlertTier, out.AlertTierTeam = tier, lentTo
 			}
 		}
 		mrows.Close()
