@@ -74,5 +74,7 @@ export function productDiscussionSlaToRow(
     businessElapsedPercent: sla.percentage,
     startTime: sla.startOn ?? null,
     stopTime: sla.endOn ?? null,
+    schedule: null,
+    scheduleState: null,
   };
 }

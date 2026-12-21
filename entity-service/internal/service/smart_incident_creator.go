@@ -55,9 +55,9 @@ type SmartIncidentCreatorConfig struct {
 	Window time.Duration
 	// PollInterval is how often the worker assigns alerts and closes a due window.
 	PollInterval time.Duration
-	// Page lets a smart incident page like any other (ALERT_SMART_INCIDENT_PAGE); off, its incident.created says
-	// suppressPaging.
-	Page bool
+	// ByCall lets a smart incident place calls like any other incident (ALERT_SMART_INCIDENT_BY_CALL); off, its
+	// incident.created says suppressPaging.
+	ByCall bool
 	// CallerID and DefaultServiceID are the alert processor's.
 	CallerID         string
 	DefaultServiceID string
@@ -205,6 +205,29 @@ func smartGroupKey(service, environment string) string {
 	return s + "|" + e
 }
 
+// isDefaultService says whether service is the Default service's: a source's fill-in for an alert with no service,
+// or the service INCIDENT_DEFAULT_SERVICE_ID names (looked up once per pass in seen). A failed lookup fails the pass,
+// which the next poll runs again, rather than grouping an alert it could not place.
+func (w *SmartIncidentCreator) isDefaultService(ctx context.Context, service string, seen map[string]bool) (bool, error) {
+	if model.IsCatchAllService(service) {
+		return true, nil
+	}
+	if w.cfg.DefaultServiceID == "" {
+		return false, nil
+	}
+	name := strings.TrimSpace(service)
+	k := strings.ToLower(name)
+	if v, ok := seen[k]; ok {
+		return v, nil
+	}
+	id, found, err := w.repo.ServiceIDByName(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	seen[k] = found && strings.EqualFold(id, w.cfg.DefaultServiceID)
+	return seen[k], nil
+}
+
 func smartFingerprint(a domain.SmartAlert) string {
 	return model.Fingerprint(model.Alert{Source: a.Source, Service: a.Service, MetricName: a.MetricName,
 		Environment: a.Environment, UniqueIdentifier: a.AlertIdentifier})
@@ -221,7 +244,11 @@ func smartIsResolving(severity string) bool {
 //   - a firing alert joins the window of its service and environment that covers its time, else opens one there;
 //   - a resolving alert joins only such a window that already holds its alert type (it matters only for the
 //     auto-resolve rule); otherwise it is left alone;
-//   - an alert with no service or environment is never grouped (its default incident covers it).
+//   - an alert with no service or environment is never grouped (its default incident covers it), nor is one of the
+//     Default service: a service the source filled in because the alert named none (model.IsCatchAllService), or
+//     the service INCIDENT_DEFAULT_SERVICE_ID names. Unrelated systems share those, so they are no deployment. The
+//     query leaves them out before its batch limit (they are never assigned, so they would otherwise fill every
+//     batch); isDefaultService checks them again.
 func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 	since := w.now().Add(-2*w.cfg.Window - smartIncidentGrace)
 	floor := since.Add(-smartIncidentMaxLookback)
@@ -238,7 +265,8 @@ func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 				since = floor
 			}
 		}
-		alerts, err := tx.UnassignedAlerts(ctx, since, smartIncidentAssignBatch)
+		alerts, err := tx.UnassignedAlerts(ctx, since, smartIncidentAssignBatch,
+			repository.SmartAlertExclusions{CatchAllServices: model.CatchAllServices(), DefaultServiceID: w.cfg.DefaultServiceID})
 		if err != nil || len(alerts) == 0 {
 			return err
 		}
@@ -247,9 +275,15 @@ func (w *SmartIncidentCreator) AssignOnce(ctx context.Context) error {
 			return err
 		}
 		sort.SliceStable(alerts, func(i, j int) bool { return alerts[i].ReceivedOn.Before(alerts[j].ReceivedOn) })
+		defaultService := map[string]bool{} // this pass's answers, by lower-case service
 		for _, a := range alerts {
 			key := smartGroupKey(a.Service, a.Environment)
 			if key == "" {
+				continue
+			}
+			if isDefault, err := w.isDefaultService(ctx, a.Service, defaultService); err != nil {
+				return err
+			} else if isDefault {
 				continue
 			}
 			fp := smartFingerprint(a)
@@ -584,21 +618,16 @@ func (w *SmartIncidentCreator) complete(ctx context.Context, win domain.SmartWin
 }
 
 // analyse asks the AI service to group the window. A failure a retry can fix is retried (retry true) until the
-// window's last attempt; then, or at once for a permanent failure, the window falls back to one group of every
-// firing type, so the grouping is never lost. A failure because ctx was cancelled (a shutdown) is errSmartInterrupted:
-// neither retried nor a fallback.
+// window's last attempt; then, or at once for a permanent failure or a window too large to send, the analysis is
+// unavailable: no groups, analysis FALLBACK, so the window closes NO_GROUP and raises nothing. Every alert already has
+// the incident the processor raised for it, so that default flow covers the window; a guessed grouping would only add
+// an incident whose resolve cascades to unrelated ones. A failure because ctx was cancelled (a shutdown) is
+// errSmartInterrupted: neither retried nor closed.
 func (w *SmartIncidentCreator) analyse(ctx context.Context, win domain.SmartWindow, types, firing []*smartAlertType) ([]smartincident.Group, string, bool, error) {
-	fallback := func() ([]smartincident.Group, string, bool, error) {
-		ids := make([]string, len(firing))
-		for i, t := range firing {
-			ids[i] = t.first.ID
-		}
-		title := fmt.Sprintf("%s %s: %d alerts (analysis unavailable)", win.Service, win.Environment, len(firing))
-		return []smartincident.Group{{Title: title, AlertIDs: ids}}, domain.SmartAnalysisFallback, false, nil
-	}
 	if len(types) > smartIncidentMaxTypes {
-		slog.WarnContext(ctx, "smart incident: too many alert types for one analysis, falling back", "windowId", win.ID, "alertTypes", len(types))
-		return fallback()
+		slog.WarnContext(ctx, "smart incident: too many alert types for one analysis, left to the default incident flow",
+			"windowId", win.ID, "alertTypes", len(types), "firingTypes", len(firing))
+		return nil, domain.SmartAnalysisFallback, false, nil
 	}
 	req := smartincident.Request{Service: win.Service, Environment: win.Environment, WindowStart: win.OpenedOn, WindowEnd: win.ClosesOn}
 	for _, t := range types {
@@ -624,8 +653,9 @@ func (w *SmartIncidentCreator) analyse(ctx context.Context, win domain.SmartWind
 	if !permanent && win.Attempts < w.cfg.MaxAttempts {
 		return nil, "", true, err
 	}
-	slog.WarnContext(ctx, "smart incident: analysis unavailable, one smart incident for the window", "windowId", win.ID, "err", err)
-	return fallback()
+	slog.WarnContext(ctx, "smart incident: analysis unavailable, left to the default incident flow", "windowId", win.ID,
+		"attempt", win.Attempts, "permanent", permanent, "firingTypes", len(firing), "err", err)
+	return nil, domain.SmartAnalysisFallback, false, nil
 }
 
 // createIncident raises the smart incident, or finds the one an earlier attempt raised by its correlation tag. Its
@@ -677,7 +707,7 @@ func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.Sm
 		ContactType:    alertContactType(types[0].first.Source),
 		CorrelationID:  &tag,
 		Environment:    &env,
-		SuppressPaging: !w.cfg.Page,
+		SuppressPaging: !w.cfg.ByCall,
 	}
 	createCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: smartIncidentActor})
 	resp, err := w.incidents.CreateIncident(createCtx, req)
@@ -688,7 +718,7 @@ func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.Sm
 		return "", errors.New("create smart incident: no incident id in the response")
 	}
 	slog.InfoContext(ctx, "smart incident: created", "windowId", win.ID, "group", rec.GroupIndex,
-		"incidentId", resp.Incident.ID, "incidentNumber", resp.Incident.Number, "alertTypes", len(types), "paging", w.cfg.Page)
+		"incidentId", resp.Incident.ID, "incidentNumber", resp.Incident.Number, "alertTypes", len(types), "byCall", w.cfg.ByCall)
 	return resp.Incident.ID, nil
 }
 

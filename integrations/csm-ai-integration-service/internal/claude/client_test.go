@@ -89,6 +89,53 @@ func TestNewClient_CallsTheGatewayWithOnlyTheKey(t *testing.T) {
 	}
 }
 
+// TestNewClient_SendsTheKeyInTheGatewaysHeader: with APIKeyHeader set, the key
+// goes in that header only, never also as x-api-key, so it reaches no further
+// than the gateway that reads it.
+func TestNewClient_SendsTheKeyInTheGatewaysHeader(t *testing.T) {
+	var got *http.Request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Clone(context.Background())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, fakeMessage)
+	}))
+	defer srv.Close()
+
+	client := NewClient(Config{APIKey: "test-key", APIKeyHeader: "API-Key", BaseURL: srv.URL, Timeout: 5 * time.Second})
+	if _, err := sendOne(t, client); err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if k := got.Header.Get("API-Key"); k != "test-key" {
+		t.Errorf("API-Key = %q, want the configured key", k)
+	}
+	if k := got.Header.Values("X-Api-Key"); len(k) != 0 {
+		t.Errorf("x-api-key = %q, want none when another header carries the key", k)
+	}
+	if a := got.Header.Get("Authorization"); a != "" {
+		t.Errorf("Authorization = %q, want none", a)
+	}
+}
+
+// TestNewClient_XAPIKeyHeaderIsTheDefault: naming the default header, in any
+// case, sends the key as x-api-key exactly once.
+func TestNewClient_XAPIKeyHeaderIsTheDefault(t *testing.T) {
+	for _, header := range []string{"", "x-api-key", "X-API-KEY"} {
+		var got *http.Request
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Clone(context.Background())
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, fakeMessage)
+		}))
+		if _, err := sendOne(t, NewClient(Config{APIKey: "k", APIKeyHeader: header, BaseURL: srv.URL, Timeout: 5 * time.Second})); err != nil {
+			t.Fatalf("%q: call: %v", header, err)
+		}
+		srv.Close()
+		if k := got.Header.Values("X-Api-Key"); len(k) != 1 || k[0] != "k" {
+			t.Errorf("%q: x-api-key = %q, want the key once", header, k)
+		}
+	}
+}
+
 func TestNewClient_RetriesOnceThenGivesUp(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

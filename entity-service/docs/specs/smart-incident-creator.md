@@ -7,8 +7,8 @@ WindowManager, WindowFlusher, IncidentCreator and PromptBuilder), ported into CS
 
 One incident for a group of alerts with one root cause, raised beside the default flow, which it never changes: every
 alert still gets its own incident (or note) from the processor. Code: `service/smart_incident_creator.go`,
-`repository/smart_incident_creator_repo.go`, `smartincident/creator_client.go` (the AI client), migrations 0323 (tables), 0324 (the
-stored plan, `FAILED`, retention indexes) and 100031 (RLS, internal only). Wired in `server/alert_pipeline.go`,
+`repository/smart_incident_creator_repo.go`, `smartincident/creator_client.go` (the AI client), migrations 0387 (tables), 0388 (the
+stored plan, `FAILED`, retention indexes) and 100038 (RLS, internal only). Wired in `server/alert_pipeline.go`,
 stopped with the pipeline. Assigning and closing run in two loops, so a slow analysis never holds up assignment.
 
 - **Mode** (`ALERT_SMART_INCIDENT_MODE`): `off` (default) starts nothing; `shadow` (needs `hybrid` or `v2`) closes
@@ -19,7 +19,16 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   two windows before the last assignment instead, at most an hour further back: alerts received in a longer stop are
   never windowed (their default incidents still cover them). A firing alert joins the open window covering its
   time or opens one of `ALERT_SMART_GROUP_WINDOW`; a resolving alert joins only a window that already holds its alert
-  type; an alert with no service or environment is never grouped. A window that opens right after the last one of
+  type; an alert with no service or environment is never grouped, nor is one of the **Default service**: a service the
+  source transform filled in because the alert named none (`managed_services`, `Managed Services`;
+  `alertsource/model.IsCatchAllService`, pinned against every source's sample) or the service
+  `INCIDENT_DEFAULT_SERVICE_ID` names (looked up once per pass; a failed lookup fails the pass). Unrelated systems
+  share those, so they name no deployment; each alert keeps its own incident. They are never assigned, so the
+  unassigned-alerts query leaves them out before its batch limit (`SmartAlertExclusions`, the same rules in SQL,
+  trimming every character Go's `unicode.IsSpace` counts, as the creator's `strings.TrimSpace` does; `btrim` alone
+  trims only spaces); otherwise they would come back every pass and could fill the batch, keeping later alerts out of
+  their windows until those left the look-back. A service that is merely unknown to
+  the CMDB is still grouped under its own name. A window that opens right after the last one of
   its deployment points to it, and its incident's note names the earlier smart incidents.
 - **Alert type = fingerprint** (the processor's identity). A type's last alert decides whether it is still firing.
 - **Closing** (30s after `closes_on`, claimed with a 5 min lease, so two replicas never close one window):
@@ -38,8 +47,10 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   body, the alert identifier, the gateway's delivery id or any incident data (`client_test.go` pins the 10 keys).
 - **AI failure.** A retryable failure (5xx, 429, timeout) releases the window to be tried again (a minute, doubling
   per attempt, at most 30), 3 attempts; then, or at once for a refusal (400, 422, not configured) or more than 50
-  types, the window falls back to one smart incident of every firing type (`analysis_status` `FALLBACK`, not marked
-  AI generated). A failure because the service is stopping is neither: the window is given back, claimable at once,
+  types, the window is left to the default flow: it closes `NO_GROUP` with `analysis_status` `FALLBACK` and raises no
+  smart incident, since every alert already has its own incident from the processor. (It used to raise one
+  "analysis unavailable" incident of every firing type; its resolve cascaded to unrelated incidents. Such incidents
+  and stored plans from before still read and raise as they are.) A failure because the service is stopping is neither: the window is given back, claimable at once,
   and the attempt is not counted.
 - **Create failure.** A create that fails is tried again on the same wait, against the same attempts; on the
   window's last attempt the window is closed `FAILED` with its error (`last_error`), each group recorded with the
@@ -52,18 +63,19 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   alerts (linked like the processor's notes) and their incidents, and says when the grouping is AI generated; it
   carries none of the model's text. The AI's title, summary, reasoning and root causes are kept in `smart_incident`
   and shown by the portal.
-- **Paging** (`ALERT_SMART_INCIDENT_PAGE`, default false): off, `incident.created` carries `suppressPaging: true`, so
+- **Calls** (`ALERT_SMART_INCIDENT_BY_CALL`: `on` or `off`, `true`/`false` accepted, default off; it replaced
+  `ALERT_SMART_INCIDENT_PAGE`, which is no longer read): off, `incident.created` carries `suppressPaging: true`, so
   csm-notification-service posts the Chat card and starts the SLA clocks but places no call and starts no ladder. A
   later priority raise pages as usual. **Deploy csm-notification-service first**: it decodes the payload strictly.
 - **Resolving a smart incident resolves its linked incidents**: the open incidents its alerts raised are resolved in
   the same update as its own, through the child-incident cascade (same code, notes and `resolved_with_parent`),
-  each with the comment "Resolved with smart incident <number>.". A database without 0323 skips this
+  each with the comment "Resolved with smart incident <number>.". A database without 0387 skips this
   (`to_regclass`). Not mirrored to ServiceNow under dual-write. The portal warns first, naming them.
 - **Read API:** `GET /incidents/{id}/smart-incident` (internal only) returns `smartIncident` (the analysis, ranked root
   causes, the grouped alerts with their incidents and states) or `partOf` (the smart incidents an incident's alerts
   were grouped into). `POST /incidents/search` takes `filters.smartOnly` and returns `smart` on each row, both decided
   by a `smart_incident` row naming the incident, never by its correlation id, which any creator can set (PostgreSQL
-  data sources; the ServiceNow one refuses `smartOnly`; a database without 0323 reads every incident as not smart).
+  data sources; the ServiceNow one refuses `smartOnly`; a database without 0387 reads every incident as not smart).
 - **Retention.** Once an hour the creator deletes the alert assignments of windows closed over 30 days ago (only
   assigning and closing read them) and those windows themselves when they raised no incident; a window that raised an
   incident is kept with its groups as that incident's record, so those rows grow with the smart incidents.
@@ -86,4 +98,16 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
 | csm-portal backend | `internal/handler/sre_alerts.go` (`GetIncidentSmartIncident`), `internal/entity/customer.go` | proxy of the read API |
 | csm-portal webapp | `features/csm-operations/api/useSmartIncidents.ts`, `components/SmartIncidentPanel.tsx`, `components/SmartIncidentCascadeWarning.tsx`, `utils/smartIncidents.ts` | the incident page's panel and the resolve warning |
 
-Tests sit beside each file (`*_test.go`, `*.test.tsx`).
+Tests sit beside each file (`*_test.go`, `*.test.tsx`). End to end with the real model: scenarios S16 (group), S17 (recover),
+S18 (continue) and S19 (the Default service is never grouped) (`internal/server/alert_e2e_smart_test.go`, `scripts/csm-compose/alert-e2e.sh smart`, see `sre-alerts-v2-e2e.md`).
+
+## Deploying it
+
+Each hop holds only its own credential. The model key and base URL (`ANTHROPIC_API_KEY`, `CLAUDE_BASE_URL`) are set on
+csm-ai-integration-service, and on nothing else; behind an Agent Manager AI gateway also `CLAUDE_API_KEY_HEADER` (the
+header its provider's Security tab names, `API-Key` by default), or every call is a 401. entity-service needs the AI service's URL
+(`ALERT_SMART_INCIDENT_AI_URL`) and, through the Choreo connection to it, `_TOKEN_URL`, `_CLIENT_ID` and
+`_CLIENT_SECRET`; `ALERTING_VERSION=v2`; migrations 0387, 0388 and 100038; then `ALERT_SMART_INCIDENT_MODE=on`.
+Deploy an AI service build that has `POST /ai/smart-incidents/analyse` first: against one without it every window
+fails its analysis (404, permanent) and falls back at once, so each window of two or more firing types raises one smart
+incident of all of them with no AI grouping or root causes (`analysis_status` `FALLBACK`).

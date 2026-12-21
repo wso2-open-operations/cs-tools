@@ -36,6 +36,7 @@ import (
 const (
 	itSmartIncident       = "22222222-0000-4000-8000-0000000000c1"
 	itSmartMemberIncident = "22222222-0000-4000-8000-0000000000c2"
+	itSmartDefaultService = "22222222-0000-4000-8000-0000000000c3"
 )
 
 var itSmartAt = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
@@ -105,7 +106,7 @@ func TestSmartIncidentRepositoryIntegration_AssignsAlertsToAWindow(t *testing.T)
 
 	var windowID string
 	locked, err := repo.WithAssignLock(ctx, func(tx SmartAssignTx) error {
-		got, err := tx.UnassignedAlerts(ctx, itSmartAt.Add(-time.Minute), 500)
+		got, err := tx.UnassignedAlerts(ctx, itSmartAt.Add(-time.Minute), 500, SmartAlertExclusions{})
 		if err != nil {
 			return err
 		}
@@ -131,7 +132,7 @@ func TestSmartIncidentRepositoryIntegration_AssignsAlertsToAWindow(t *testing.T)
 	}
 
 	locked, err = repo.WithAssignLock(ctx, func(tx SmartAssignTx) error {
-		if got, err := tx.UnassignedAlerts(ctx, itSmartAt.Add(-time.Minute), 500); err != nil || len(ours(got)) != 0 {
+		if got, err := tx.UnassignedAlerts(ctx, itSmartAt.Add(-time.Minute), 500, SmartAlertExclusions{}); err != nil || len(ours(got)) != 0 {
 			return fmt.Errorf("unassigned after assigning = %+v, %v; want none", ours(got), err)
 		}
 		windows, err := tx.RecentWindows(ctx, itSmartAt)
@@ -151,6 +152,51 @@ func TestSmartIncidentRepositoryIntegration_AssignsAlertsToAWindow(t *testing.T)
 	})
 	if err != nil || !locked {
 		t.Fatalf("second pass = %v, %v", locked, err)
+	}
+}
+
+// The Default service's alerts are never assigned, so they must not come back on every pass: left in the batch, they
+// would fill it and keep later alerts out of their windows.
+func TestSmartIncidentRepositoryIntegration_DefaultServiceAlertsTakeNoBatchSlot(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	if _, err := db.Exec(ctx, `INSERT INTO service (id, created_on, updated_on, created_by, updated_by, name, number)
+		VALUES ($1, now(), now(), 'it', 'it', 'It-Smart-Default', 'SVC-IT-SMART-1')`, itSmartDefaultService); err != nil {
+		t.Fatalf("insert service: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(ctx, `DELETE FROM service WHERE id = $1`, itSmartDefaultService) })
+	storeSmartAlert(t, ctx, db, "catchall1", "managed_services", "prod", itSmartAt)
+	storeSmartAlert(t, ctx, db, "catchall2", " Managed  Services ", "prod", itSmartAt)
+	storeSmartAlert(t, ctx, db, "default", "it-smart-default ", "prod", itSmartAt)
+	// Spaces Go trims (strings.TrimSpace, strings.Fields) but btrim and an ASCII class would not: tab, no-break
+	// space, ideographic space, and an environment of spaces alone.
+	storeSmartAlert(t, ctx, db, "default-tab", "\tIt-Smart-Default\u00a0", "prod", itSmartAt)
+	storeSmartAlert(t, ctx, db, "catchall3", "managed\u3000services\n", "prod", itSmartAt)
+	storeSmartAlert(t, ctx, db, "no-env", "it-smart-orders", "\u00a0\t", itSmartAt)
+	ok := storeSmartAlert(t, ctx, db, "ok", "it-smart-orders", "prod", itSmartAt.Add(time.Second))
+
+	skip := SmartAlertExclusions{CatchAllServices: []string{"managed services"}, DefaultServiceID: itSmartDefaultService}
+	locked, err := NewSmartIncidentCreatorRepository(db).WithAssignLock(ctx, func(tx SmartAssignTx) error {
+		got, err := tx.UnassignedAlerts(ctx, itSmartAt.Add(-time.Minute), 1, skip)
+		if err != nil {
+			return err
+		}
+		if len(got) != 1 || got[0].ID != ok {
+			return fmt.Errorf("unassigned = %+v, want only the it-smart-orders alert", got)
+		}
+		// With nothing to skip, the oldest alert takes the slot again.
+		got, err = tx.UnassignedAlerts(ctx, itSmartAt.Add(-time.Minute), 1, SmartAlertExclusions{})
+		if err != nil {
+			return err
+		}
+		if len(got) != 1 || got[0].ID == ok {
+			return fmt.Errorf("unassigned without exclusions = %+v, want an excluded alert first", got)
+		}
+		return nil
+	})
+	if err != nil || !locked {
+		t.Fatalf("WithAssignLock = %v, %v", locked, err)
 	}
 }
 

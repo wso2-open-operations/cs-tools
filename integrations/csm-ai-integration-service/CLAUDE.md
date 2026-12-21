@@ -115,24 +115,35 @@ alerts by root cause (one smart incident per group) instead of describing the wi
   The service and environment are inside the `<alert_data>` block with the alerts (they come from the alert source's
   payload), never in the instructions around it. The alerts' own ids are not sent: the model sees `alert-1` to `alert-N` in the
   request's order (`promptID`), because cleaning could leave two ids the same (two addresses both read `[ip]`).
+- **Grouping rules** (from the Claude tooling POC, where rules in the prompt took the answer from wrong 0/6 to
+  right 3/3): a group needs at least two firing alerts, and a firing alert nothing else explains goes in
+  `ungrouped`, never a group of its own or an empty one; alerts group only when one failure explains both (a
+  dependency read from the sources and metric names, the cause first, its symptoms within 15 minutes); an alert
+  that looks recurring with its own pattern stays ungrouped; the root cause names the failing component, and a
+  change only when the alerts show one (this service has no change records, by decision).
 - **Answer** `{groups: [{title, summary, reasoning, alertIds, rootCauses: [{rank, description, confidenceScore,
-  evidence}], leftover}], usage}`. The model answers in a JSON schema (structured output), then `readReply` checks
-  it: ids must be ones the model was given, mapped back to the request's ids, and each alert is in at most one group (the first kept group that names it); a group with no firing alert
-  is dropped (its monitors have recovered), so a resolving alert placed nowhere is not returned; evidence is
+  evidence}], leftover}], usage}`. The model answers in a JSON schema (structured output: `groups` and
+  `ungrouped`), then `readReply` checks
+  it: ids must be ones the model was given, mapped back to the request's ids, and each alert is in at most one group (the first kept group that names it); a group with fewer than two
+  firing alerts is dropped (its monitors have recovered, or its one firing alert stands alone; entity-service's
+  `smartWindowPlan` drops such a group too), so a resolving alert placed nowhere is not returned; evidence is
   limited to the group's own alerts, and a root cause none of them backs is dropped; confidence is clamped to 0-100; text loses control characters, markup, links
   and the boundary tags and is capped (title 160 characters); at most 50 groups and 20 root causes each. **Root
   causes are ranked in code**, not by the model: confidence, then evidence count, then the earliest evidence alert
   (an alert with no first-received time is left out of that; a cause with none ranks after one with a time)
-  (rank 1 is the most likely). Firing alerts the model placed nowhere go in one group with `leftover: true` and no
-  root causes, so no alert is lost. A reply in which no group names a known alert is `unusable`; the caller then
-  falls back to one group for the window.
+  (rank 1 is the most likely). Firing alerts the model placed nowhere (neither in a kept group, nor in `ungrouped`
+  or a one-alert group) go in one group with `leftover: true` and no root causes, so no alert is lost; an alert
+  judged alone is not leftover, and keeps the incident entity-service gave it. No group at all is a valid answer
+  (`groups: []`) when the model judged the firing alerts alone. A reply that names no known alert anywhere is
+  `unusable`.
 - **Errors** as for dashboards: 400 `invalid_request`, 503 `not_configured`, then the model's. entity-service
-  retries a failed window and falls back after its last attempt; this service makes one call (with the SDK's one
-  retry) per request.
+  retries a failed window and falls back after its last attempt; this service makes one call per request, with
+  two SDK retries of its own (the shared client's one is for the interactive calls), so two gateway 503s in a row
+  still end in an answer. The timeout bounds the whole call, retries included.
 - **Timeout** `SMART_INCIDENT_TIMEOUT`, default 90s, its own (each attempt and the whole call), not `CLAUDE_TIMEOUT`:
   this call is the longest. Keep it under entity-service's smart incident client timeout (120s).
-- **Model** `SMART_INCIDENT_MODEL`, default `claude-opus-5-5` (accuracy matters most here), up to 8192 output
-  tokens, the system prompt cached.
+- **Model** `SMART_INCIDENT_MODEL`, default `claude-haiku-5-5` (chosen for its cost per window, 2026-12-15; set
+  `claude-opus-5-5` for the most capable grouping), up to 8192 output tokens, the system prompt cached.
 - **Logs** hold counts only (alerts, groups, tokens, outcome, duration), never an alert field or the model's text.
 
 ### `POST /ai/email-domains/classify`
@@ -183,7 +194,10 @@ of `REGISTERED_EMAIL_CLASSIFICATION`, decided in this order (`source`):
 
 `ANTHROPIC_API_KEY` (a secret) and `CLAUDE_BASE_URL` go together: the key is the CSM AI gateway's, so
 **`CLAUDE_BASE_URL` is required whenever the key is set**, and a key without it fails the start
-(`loadConfig`). There is deliberately no fallback to the Anthropic API's own address: with the gateway's
+(`loadConfig`). `CLAUDE_API_KEY_HEADER` names the header the gateway reads the key from (default `x-api-key`,
+the SDK's): an Agent Manager AI gateway reads the one its provider's Security tab names, `API-Key` by default,
+and answers 401 "Valid API key required" to a key in `x-api-key`. When it is set, `x-api-key` is not sent
+(`claude.NewClient`), so the key goes no further than the gateway. There is deliberately no fallback to the Anthropic API's own address: with the gateway's
 key it would start looking healthy and fail every call. Without a key the service still starts with model
 calls off (the AI routes answer 503 `not_configured`), so a local stack needs no secrets. In Choreo both
 are set per environment in Configs & Secrets (the key as a secret).
@@ -218,6 +232,7 @@ its outcome, since every reply spends tokens:
 | `cacheCreationInputTokens`, `cacheReadInputTokens` | input written to / read from the prompt cache: the system prompt, on a call that found no cache / within its lifetime |
 | `outputTokens` | the reply's |
 | `durationMs` | the model call alone, the SDK's retry included |
+| `estimatedCostUSD` | smart incident line only: the call's cost at list price, from the four token counts and `modelPrices` in `internal/smartincidents/creator.go` (Haiku 5.5's higher price over a 100K-token prompt included). An estimate for the log, not a bill: a gateway may charge differently. A model not in the table logs `costEstimate: unknown model` instead; add its price there |
 
 The line goes to the service's log (stderr), like every other line, so in Choreo it is under the
 component's Observability -> Logs; search for `token usage`, or a `userID`. No file is written: a
@@ -287,7 +302,11 @@ of its own beyond an example; the backend checks every code the model writes aga
   plus a minute, never under two minutes
   (`writeTimeout` in `cmd/server/main.go`), because a generate call waits for the model. The backend's own
   client timeout (`CSM_AI_INTEGRATION_SERVICE_TIMEOUT`, 55 s) must stay above `CLAUDE_TIMEOUT` (45 s).
-- Update `openapi.yaml` with every route change.
+- Update `openapi.yaml` with every route change: Choreo's gateway publishes it and answers 404 for an operation it
+  does not list, before the request reaches the service (the smart incident analysis was unreachable on dev that way
+  until 2026-12-19). Routes live in one list, `routes()` in `cmd/server/routes.go`; `TestRoutesInOpenAPI` fails when
+  that list and `openapi.yaml` disagree, and `TestSmartIncidentSchemasMatchTheCode` when the smart incident schemas
+  and the Go types' JSON fields do (the handler rejects unknown request fields, so a field only the spec lists is a 400).
 
 ## Commands
 

@@ -44,6 +44,18 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 }
 
+// TestTheSmartIncidentModelDefaultsToHaiku pins the smart incident analysis to Claude Haiku 5.5 when
+// SMART_INCIDENT_MODEL is unset (the user's choice, 2026-12-15: cost per window over the most capable model).
+func TestTheSmartIncidentModelDefaultsToHaiku(t *testing.T) {
+	c, err := loadConfig(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SmartIncidentModel != "claude-haiku-5-5" {
+		t.Errorf("SmartIncidentModel = %q, want claude-haiku-5-5", c.SmartIncidentModel)
+	}
+}
+
 // TestLoadConfigReadsAndTrimsEveryVariable checks that every variable is read
 // and trimmed.
 func TestLoadConfigReadsAndTrimsEveryVariable(t *testing.T) {
@@ -55,13 +67,14 @@ func TestLoadConfigReadsAndTrimsEveryVariable(t *testing.T) {
 		"EMAIL_DOMAIN_MODEL":     " claude-sonnet-5-5 ",
 		"SMART_INCIDENT_MODEL":   " claude-sonnet-5-5 ",
 		"SMART_INCIDENT_TIMEOUT": " 3m ",
+		"CLAUDE_API_KEY_HEADER":  " API-Key ",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := config{APIKey: "key", Model: "claude-opus-5-5", Timeout: 90 * time.Second,
 		BaseURL: "https://gateway.example.test/v1/anthropic?x=1", EmailDomainModel: "claude-sonnet-5-5",
-		SmartIncidentModel: "claude-sonnet-5-5", SmartIncidentTimeout: 3 * time.Minute}
+		SmartIncidentModel: "claude-sonnet-5-5", SmartIncidentTimeout: 3 * time.Minute, APIKeyHeader: "API-Key"}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("config = %+v, want %+v", c, want)
 	}
@@ -103,6 +116,9 @@ func TestLoadConfigRejectsBadValues(t *testing.T) {
 		"base url relative":      {"CLAUDE_BASE_URL": "/v1"},
 		"base url other scheme":  {"CLAUDE_BASE_URL": "ftp://gateway.example.test"},
 		"base url no host":       {"CLAUDE_BASE_URL": "https://"},
+		"header with a space":    {"CLAUDE_API_KEY_HEADER": "API Key"},
+		"header with a colon":    {"CLAUDE_API_KEY_HEADER": "API-Key:"},
+		"header with a newline":  {"CLAUDE_API_KEY_HEADER": "API-Key\r\nX-Other"},
 	} {
 		if _, err := loadConfig(env(vars)); err == nil {
 			t.Errorf("%s: no error", name)
@@ -175,5 +191,21 @@ func TestWriteTimeoutLeavesRoomForTheModelCall(t *testing.T) {
 		if got := writeTimeout(model); got != want {
 			t.Errorf("writeTimeout(%v) = %v, want %v", model, got, want)
 		}
+	}
+}
+
+// TestTheKeyHeaderDefaultsToXAPIKey: with CLAUDE_API_KEY_HEADER unset the key
+// goes as x-api-key, the Anthropic API's header, so a deployment that never
+// sets it behaves as before.
+func TestTheKeyHeaderDefaultsToXAPIKey(t *testing.T) {
+	c, err := loadConfig(env(map[string]string{"CLAUDE_API_KEY_HEADER": "  "}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.KeyHeader() != "x-api-key" {
+		t.Errorf("KeyHeader() = %q, want x-api-key", c.KeyHeader())
+	}
+	if c, _ := loadConfig(env(map[string]string{"CLAUDE_API_KEY_HEADER": "API-Key"})); c.KeyHeader() != "API-Key" {
+		t.Errorf("KeyHeader() = %q, want the configured header", c.KeyHeader())
 	}
 }
