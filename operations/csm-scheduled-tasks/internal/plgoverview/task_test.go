@@ -335,3 +335,19 @@ func TestEmptyCampaignCardsLeaveRoomForTheirMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestTheTrendEndsOnTheReportsLastDay(t *testing.T) {
+	d := sampleSource().dash
+	d.RegistrationsOverTime = TimeSeries{
+		Buckets: []string{"2026-12-19", "2026-12-20", "2026-12-21"},
+		Series:  []Series{{Label: "Choreo Cloud Registrations", Counts: []int{4, 9, 7}}},
+	}
+	// The report ends on the 20th; the read, sent `to` the 21st, also returned that day's bucket.
+	report, _, err := buildReport(d, "2026-12-13", "2026-12-20", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Registration trends: 2026-12-19 4, 2026-12-20 9"; !strings.Contains(report.Trend.Alt, want) || strings.Contains(report.Trend.Alt, "2026-12-21") {
+		t.Errorf("trend alt = %q, want it to end on the 20th (%q)", report.Trend.Alt, want)
+	}
+}

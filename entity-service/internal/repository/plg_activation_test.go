@@ -346,3 +346,39 @@ func TestTheSignupCountryIsKept(t *testing.T) {
 		t.Errorf("country = %v, want the first one kept (India)", c)
 	}
 }
+
+// A named event (the adoption of a Cloud signup, and a repeat of the named upsert) keeps the
+// signup country too.
+func TestTheSignupCountryIsKeptByNamedEvents(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	tag := runTag()
+	company, name := "country-named-"+tag, "Country Named "+tag
+	if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "api-platform", CountryName: "India"}, nil); err != nil {
+		t.Fatalf("cloud signup: %v", err)
+	}
+	named := func(country string) {
+		t.Helper()
+		if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatedPlatform: "IAM",
+			OrganizationName: name, RegisteredEmail: "named-" + tag + "@example.com", CountryName: country}, nil); err != nil {
+			t.Fatalf("named event: %v", err)
+		}
+	}
+	country := func() string {
+		t.Helper()
+		var c *string
+		if err := pool.QueryRow(ctx, `SELECT country_name FROM plg_organization WHERE moesif_company_id = $1`, company).Scan(&c); err != nil || c == nil {
+			t.Fatalf("country: %v %v", c, err)
+		}
+		return *c
+	}
+	named("Germany") // adopts the Cloud signup's row
+	if got := country(); got != "India" {
+		t.Errorf("after the adoption country = %q, want India", got)
+	}
+	named("France") // the named upsert on the now-named row
+	if got := country(); got != "India" {
+		t.Errorf("after a repeat named event country = %q, want India", got)
+	}
+}

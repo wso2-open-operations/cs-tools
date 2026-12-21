@@ -282,6 +282,11 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 	if len(d.RegistrationsOverTime.Series) > 0 {
 		all := d.RegistrationsOverTime.Series[0]
 		for i, bucket := range d.RegistrationsOverTime.Buckets {
+			// entity-service includes the day of the `to` it was sent (the day after a claimed
+			// period), so the report's own last day is where the trend ends.
+			if bucket > to {
+				continue
+			}
 			if i < len(all.Counts) {
 				trend = append(trend, Slice{Label: bucket, Count: all.Counts[i]})
 			}

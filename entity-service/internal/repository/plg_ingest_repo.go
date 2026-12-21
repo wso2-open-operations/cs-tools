@@ -397,7 +397,7 @@ func upsertOrganization(ctx context.Context, tx pgx.Tx, in domain.Registration,
 		VALUES ($1, $2, $3::UUID,
 		        NULLIF(BTRIM($4), ''), NULLIF(BTRIM($5), ''), NULLIF(BTRIM($6), ''), NULLIF($7, '')::UUID)
 		ON CONFLICT (organization_name) DO UPDATE
-		SET country_name             = COALESCE(EXCLUDED.country_name,             plg_organization.country_name),
+		SET country_name             = COALESCE(plg_organization.country_name,    EXCLUDED.country_name),
 		    owner_user_id            = COALESCE(plg_organization.owner_user_id,    EXCLUDED.owner_user_id),
 		    company_name_from_domain = COALESCE(EXCLUDED.company_name_from_domain, plg_organization.company_name_from_domain),
 		    moesif_company_id        = COALESCE(EXCLUDED.moesif_company_id,        plg_organization.moesif_company_id),
@@ -436,7 +436,7 @@ func adoptCloudOrganization(ctx context.Context, tx pgx.Tx, in domain.Registrati
 		UPDATE plg_organization
 		SET    organization_name        = $1,
 		       registered_user          = COALESCE(registered_user, $3::UUID),
-		       country_name             = COALESCE(NULLIF(BTRIM($4), ''), country_name),
+		       country_name             = COALESCE(country_name, NULLIF(BTRIM($4), '')),
 		       company_name_from_domain = COALESCE(NULLIF(BTRIM($5), ''), company_name_from_domain),
 		       owner_user_id            = COALESCE(owner_user_id, NULLIF($7, '')::UUID),
 		       created_on               = LEAST(created_on, $2),
