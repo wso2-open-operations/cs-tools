@@ -161,6 +161,8 @@ export interface CreateCaseRequestDto {
   description: string;
   issueTypeKey: number;
   severityKey: number;
+  /** The chat the case is raised from: the backend links it and marks the chat converted. */
+  conversationId?: string;
 }
 
 export interface CreateCaseResponseDto {

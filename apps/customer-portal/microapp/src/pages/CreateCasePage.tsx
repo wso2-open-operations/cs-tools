@@ -64,6 +64,8 @@ export default function CreateCasePage() {
   const messages = location.state?.messages || [];
   const classifications: CaseClassificationResponseDto = location.state?.classifications;
   const relatedCase: Case | undefined = location.state?.case;
+  // The chat the case is raised from, if any: sent with the case, as the webapp does.
+  const conversationId: string | undefined = location.state?.conversationId;
   const queryClient = useQueryClient();
   const { projectId, projectName, type } = useProject();
   const notify = useNotify();
@@ -95,6 +97,7 @@ export default function CreateCasePage() {
         issueTypeKey: Number(values.type),
         severityKey: Number(values.severity),
         relatedCaseId: relatedCase?.id,
+        ...(conversationId && { conversationId }),
       });
 
       await Promise.all(

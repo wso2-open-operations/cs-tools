@@ -62,7 +62,7 @@ export default function ChatDetailPage() {
 
   const { format } = useDateTime();
   const { id } = useParams();
-  const { data, isFetching: isChatFetching } = useQuery(chats.get(id!));
+  const { data, isSuccess: isChatLoaded, isError: isChatError, isFetching: isChatFetching } = useQuery(chats.get(id!));
   const {
     data: comments,
     isLoading: isCommentsLoading,
@@ -133,45 +133,60 @@ export default function ChatDetailPage() {
   const productsLoading = productQueries.some((query) => query.isLoading);
 
   // The whole conversation is loaded, not being refetched, and no message is being
-  // sent, and the chat's state is settled and still resumable (a reply can resolve
-  // it): only then is the history complete enough to classify.
+  // sent, and the chat's state was read successfully, is settled and is still
+  // resumable (a reply can resolve it): only then is the history complete enough to classify.
   const isHistoryReady =
-    isCommentsLoaded && !isCommentsFetching && !mutation.isPending && !isChatFetching && !isReadOnly;
+    isCommentsLoaded && !isCommentsFetching && !mutation.isPending && isChatLoaded && !isChatFetching && !isReadOnly;
 
   // The history is taken once, when classification starts, and the same snapshot
   // goes to the form, so a message arriving meanwhile cannot make them differ.
+  // The result is handled by the callbacks given to mutate(): they belong to this
+  // page, so a result arriving after the page is left, or after the preparation is
+  // stopped (reset), opens nothing.
   const classify = useMutation({
-    mutationFn: ({
-      body,
-    }: {
-      body: Omit<CaseClassificationRequestDto, "region" | "tier">;
-      history: (ChatMessage & { id: string })[];
-    }) => cases.classify.mutationFn!(body, { client: queryClient, meta: undefined }),
-    onSuccess: (response, { history }) =>
-      navigate("/create", { state: { messages: history, classifications: response } }),
-    onError: () => notify.error("Failed to prepare the case. Please try again."),
+    mutationFn: (body: Omit<CaseClassificationRequestDto, "region" | "tier">) =>
+      cases.classify.mutationFn!(body, { client: queryClient, meta: undefined }),
     onSettled: () => setIsAwaitingCreateCase(false),
   });
 
-  // Waiting for Create Case ends, rather than staying on the loading backdrop, if the
-  // history cannot be read again or the chat stops being resumable meanwhile.
+  // Stops a Create Case preparation: the wait ends and a classification in flight is discarded.
+  const stopCreateCase = () => {
+    setIsAwaitingCreateCase(false);
+    classify.reset();
+  };
+
+  // A preparation belongs to the chat it was started on: another chat drops it.
   useEffect(() => {
-    if (!isAwaitingCreateCase) return;
-    if (isCommentsError && !isCommentsFetching) {
-      setIsAwaitingCreateCase(false);
+    stopCreateCase();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  // A preparation stops, rather than staying on the loading backdrop, if the history
+  // or the chat's state cannot be read again, or the chat stops being resumable.
+  useEffect(() => {
+    if (!isAwaitingCreateCase && !classify.isPending) return;
+    if ((isCommentsError && !isCommentsFetching) || (isChatError && !isChatFetching)) {
+      stopCreateCase();
       notify.error("Failed to load the conversation. Please try again.");
     } else if (isReadOnly && !isChatFetching) {
-      setIsAwaitingCreateCase(false);
+      stopCreateCase();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAwaitingCreateCase, isCommentsError, isCommentsFetching, isReadOnly, isChatFetching]);
+  }, [
+    isAwaitingCreateCase,
+    classify.isPending,
+    isCommentsError,
+    isCommentsFetching,
+    isChatError,
+    isChatFetching,
+    isReadOnly,
+  ]);
 
   useEffect(() => {
     if (!isAwaitingCreateCase || !isHistoryReady || deploymentsLoading || productsLoading || classify.isPending) return;
     const history = toChatMessages(comments);
-    classify.mutate({
-      history,
-      body: {
+    classify.mutate(
+      {
         projectTypeId,
         chatHistory: chatHistoryText(history),
         envProducts: deployments.reduce(
@@ -182,7 +197,14 @@ export default function ChatDetailPage() {
           {},
         ),
       },
-    });
+      {
+        // As the webapp: the form gets the chat's id, so the case is linked to it
+        // and the backend marks the chat converted.
+        onSuccess: (response) =>
+          navigate("/create", { state: { messages: history, classifications: response, conversationId: id } }),
+        onError: () => notify.error("Failed to prepare the case. Please try again."),
+      },
+    );
     // Runs when one of the readiness values changes; classify.isPending guards a second start.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAwaitingCreateCase, isHistoryReady, deploymentsLoading, productsLoading]);
