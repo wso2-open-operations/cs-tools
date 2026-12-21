@@ -34,6 +34,9 @@ import { useAnnouncementDryRun } from "@features/csm-announcements/api/useAnnoun
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
 
+// The recipients picker searches users, which these tests do not exercise.
+vi.mock("@features/csm-approvals/components/ApprovalRecipientsField", () => ({ default: () => null }));
+
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class BackendApiError extends Error {},
   useBackendApi: () => ({ post: vi.fn(), postEmpty: vi.fn() }),
@@ -342,7 +345,7 @@ describe("AnnouncementRequestDialog — draft", () => {
 
     expect(handleRunDryRun).toHaveBeenCalled();
     await vi.waitFor(() => expect(recordDryRunMutateAsync).toHaveBeenCalledWith({ id: "req-1", caseId: "case-123" }));
-    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1" }));
+    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", extraRecipients: [] }));
   });
 
   it("submits a draft whose description is only an inline image", async () => {
@@ -361,7 +364,7 @@ describe("AnnouncementRequestDialog — draft", () => {
     fireEvent.click(submitBtn);
 
     expect(handleRunDryRun).toHaveBeenCalled();
-    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1" }));
+    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", extraRecipients: [] }));
   });
 
   it("does not record or submit anything when the dry run itself fails", async () => {

@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import {
   AdapterDateFns,
@@ -169,6 +170,10 @@ export default function AnnouncementRequestDialog({
   // the real creator on every open, until the token finishes decoding.
   const claimsReady = claims !== undefined;
   const isRequestCreator = !!request && !!claims?.userid && claims.userid === request.createdBy;
+  // Whoever wrote it or sent it for approval cannot approve it (the backend
+  // refuses both), so Approve is disabled for either.
+  const isRequestSubmitter = !!request && !!claims?.userid && claims.userid === request.submittedBy;
+  const cannotApproveOwn = isRequestCreator || isRequestSubmitter;
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [confirmGiveUpOpen, setConfirmGiveUpOpen] = useState(false);
   const [givingUp, setGivingUp] = useState(false);
@@ -417,6 +422,7 @@ export default function AnnouncementRequestDialog({
     });
   };
 
+  const [extraRecipients, setExtraRecipients] = useState<string[]>([]);
   const submittingForApproval = dryRun.runningDryRun || recordDryRun.isPending || submit.isPending;
 
   // "Submit for approval" runs the dry run, records it, and submits in one
@@ -430,7 +436,7 @@ export default function AnnouncementRequestDialog({
     if (!result) return;
     try {
       await recordDryRun.mutateAsync({ id: request.id, caseId: result.caseId });
-      await submit.mutateAsync({ id: request.id });
+      await submit.mutateAsync({ id: request.id, extraRecipients });
     } catch {
       /* surfaced inline via recordDryRun.isError / submit.isError below */
     }
@@ -734,7 +740,7 @@ export default function AnnouncementRequestDialog({
                   variant="contained"
                   size="small"
                   onClick={() => approve.mutate({ id: request.id })}
-                  disabled={approve.isPending || !canApproveRequests || isRequestCreator}
+                  disabled={approve.isPending || !canApproveRequests || cannotApproveOwn}
                 >
                   {approve.isPending ? "Approving…" : "Approve"}
                 </Button>
@@ -750,9 +756,9 @@ export default function AnnouncementRequestDialog({
                   <Typography variant="caption" color="text.secondary">
                     Waiting for an approver.
                   </Typography>
-                ) : isRequestCreator ? (
+                ) : cannotApproveOwn ? (
                   <Typography variant="caption" color="text.secondary">
-                    Someone else has to approve a request you created.
+                    Someone else has to approve a request you created or sent for approval.
                   </Typography>
                 ) : null}
                 {approve.isError && (
@@ -760,6 +766,12 @@ export default function AnnouncementRequestDialog({
                     {approve.error instanceof Error ? approve.error.message : "Could not approve."}
                   </Typography>
                 )}
+              </Box>
+            )}
+
+            {request.state === "draft" && (
+              <Box sx={{ maxWidth: 560 }}>
+                <ApprovalRecipientsField value={extraRecipients} onChange={setExtraRecipients} disabled={submittingForApproval} />
               </Box>
             )}
 

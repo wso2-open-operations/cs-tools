@@ -843,6 +843,19 @@ func (h *AnnouncementRequestHandler) SubmitAnnouncementRequest(w http.ResponseWr
 		return
 	}
 
+	// The body is optional: it may name more people to email beyond the approvers.
+	var submitReq struct {
+		ExtraRecipients []string `json:"extraRecipients"`
+	}
+	if !bodyIsEmpty(r) && !readStrictJSON(w, r, &submitReq) {
+		return
+	}
+	extraRecipients, extraErr := cleanExtraRecipients(submitReq.ExtraRecipients)
+	if extraErr != "" {
+		writeError(w, http.StatusBadRequest, extraErr)
+		return
+	}
+
 	currentRaw, err := h.entity.GetAnnouncementRequest(r.Context(), id)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetAnnouncementRequest failed", "userID", user.UserID, "id", id, "err", err)
@@ -901,7 +914,7 @@ func (h *AnnouncementRequestHandler) SubmitAnnouncementRequest(w http.ResponseWr
 		NotifyEmails       []string `json:"notifyEmails"`
 	}{
 		ResolvedProjectIDs: projectIDs, ActorID: user.UserID, ActorEmail: user.Email,
-		NotifyEmails: notifyEmailsOrEmpty(h.approvers.Resolve(r.Context(), user.Email)),
+		NotifyEmails: notifyEmailsOrEmpty(mergeRecipients(h.approvers.Resolve(r.Context(), user.Email), extraRecipients, user.Email)),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)

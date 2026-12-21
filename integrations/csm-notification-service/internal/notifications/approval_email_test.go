@@ -38,7 +38,7 @@ func TestRenderApprovalEmails_EscapeEveryValue(t *testing.T) {
 				t.Errorf("%s: body carries %q unescaped", name, bad)
 			}
 		}
-		for _, want := range []string{"&lt;script&gt;", "Fish &amp; chips", "&amp;b=&#34;2&#34;", "<!DOCTYPE html>", wso2LogoURL} {
+		for _, want := range []string{"&lt;script&gt;", "&amp;b=&#34;2&#34;", "<!DOCTYPE html>", choreoLogoLightURL, "Choreo Labs Team"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: body does not contain %q", name, want)
 			}
@@ -51,13 +51,13 @@ func TestRenderApprovalEmails_EscapeEveryValue(t *testing.T) {
 
 func TestRenderApprovalEmails_OptionalRowsDropWhenEmpty(t *testing.T) {
 	body := RenderApprovalRequestedEmail(ApprovalEmailData{TypeLabel: "Banner", Title: "T", Requester: "Sam", Link: "https://csm.example/approvals/1"})
-	for _, gone := range []string{"Details:", "Note:", "Expected sent to"} {
+	for _, gone := range []string{">Details<", ">Note<", ">Created by<", "Expected sent to"} {
 		if strings.Contains(body, gone) {
 			t.Errorf("an empty row still shows %q", gone)
 		}
 	}
 	with := RenderApprovalDecidedEmail(ApprovalEmailData{TypeLabel: "Banner", Title: "T", Note: "Please fix", Decision: "rejected", DecidedBy: "Alex", IntendedFor: "a@example.com"})
-	for _, want := range []string{"Note: Please fix", "Expected sent to: a@example.com", "rejected"} {
+	for _, want := range []string{"Please fix", "Expected sent to: a@example.com", "Rejected", "was not approved"} {
 		if !strings.Contains(with, want) {
 			t.Errorf("body does not contain %q", want)
 		}

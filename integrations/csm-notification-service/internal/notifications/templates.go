@@ -104,6 +104,11 @@ const wso2LogoURL = "https://wso2.cachefly.net/wso2/sites/all/image_resources/lo
 // service controls.
 const wso2LogoLightURL = "https://wso2.cachefly.net/wso2/sites/all/image_resources/logos/WSO2-Logo-White.png"
 
+// choreoLogoLightURL is the Choreo Labs logo for a dark header band (the one
+// csm-scheduled-tasks' reports use). The approval emails carry it; the
+// EMAIL_LOGO_LIGHT_URL override replaces it like the onboarding emails' logo.
+const choreoLogoLightURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-light-400px.png"
+
 // bakeLogo substitutes wso2LogoURL into raw's <!-- [LOGO_SRC] --> placeholder.
 // Done once per template at package init rather than on every Render* call,
 // since the logo never varies between emails.
@@ -159,6 +164,7 @@ func SetLogoURLs(logo, logoLight string) {
 		}
 		if logoLight != "" {
 			*t = strings.ReplaceAll(*t, wso2LogoLightURL, html.EscapeString(logoLight))
+			*t = strings.ReplaceAll(*t, choreoLogoLightURL, html.EscapeString(logoLight))
 		}
 	}
 }

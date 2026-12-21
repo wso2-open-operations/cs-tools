@@ -212,7 +212,7 @@ func (s *approvalRequestService) decide(ctx context.Context, id, action, note st
 		return domain.ApprovalRequest{}, err
 	}
 	if action != repository.ApprovalActionCancel {
-		s.notifier.decided(ctx, row)
+		s.notifier.decided(ctx, row, approvalCreatorEmail(ctx, s.repo, row))
 	}
 	return row, nil
 }
@@ -321,14 +321,29 @@ func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalReq
 	}
 	if banner != nil {
 		payload.VisibleInCustomerPortal, payload.VisibleInCsmPortal = banner.VisibleInCustomerPortal, banner.VisibleInCsmPortal
+		payload.CreatedBy = banner.CreatedBy
 	}
 	if announcement != nil {
 		payload.SampleCaseID = announcement.DryRunCaseID
+		payload.CreatedBy = announcement.CreatedBy
 	}
 	n.publish(ctx, events.TypeApprovalRequested, row.ID, payload)
 }
 
-func (n *approvalNotifier) decided(ctx context.Context, row domain.ApprovalRequest) {
+// approvalCreatorEmail is who created the thing the request is about, read for
+// the decision email's copy. A failed read leaves it empty.
+func approvalCreatorEmail(ctx context.Context, repo repository.ApprovalRequestRepository, row domain.ApprovalRequest) string {
+	banner, announcement := approvalPreviewForEmail(ctx, repo, row)
+	switch {
+	case banner != nil:
+		return banner.CreatedBy
+	case announcement != nil:
+		return announcement.CreatedBy
+	}
+	return ""
+}
+
+func (n *approvalNotifier) decided(ctx context.Context, row domain.ApprovalRequest, createdBy string) {
 	if n == nil || n.publisher == nil {
 		return
 	}
@@ -344,6 +359,7 @@ func (n *approvalNotifier) decided(ctx context.Context, row domain.ApprovalReque
 		ApprovalID: row.ID, EntityType: row.EntityType, EntityID: row.EntityID, Title: row.Title,
 		Decision: decision, DecidedBy: by, DecidedOn: decidedOn, Note: deref(row.DecisionNote),
 		Recipients: cleanApprovalRecipients([]string{row.RequestedBy}, ""),
+		CreatedBy:  strings.TrimSpace(createdBy),
 	})
 }
 

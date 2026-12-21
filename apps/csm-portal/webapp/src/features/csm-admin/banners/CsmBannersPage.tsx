@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
 import {
   Accordion,
   AccordionDetails,
@@ -381,6 +382,7 @@ export default function CsmBannersPage(): JSX.Element {
   const location = useLocation();
   const requestApproval = useRequestBannerApproval();
   const [approvalFor, setApprovalFor] = useState<Banner | null>(null);
+  const [approvalRecipients, setApprovalRecipients] = useState<string[]>([]);
   const [approvalError, setApprovalError] = useState("");
   const [approvalNotice, setApprovalNotice] = useState("");
   const banners = useMemo(() => (bannersQuery.data ?? []).map(toPageBanner), [bannersQuery.data]);
@@ -667,6 +669,7 @@ export default function CsmBannersPage(): JSX.Element {
                   variant="outlined"
                   onClick={() => {
                     setApprovalError("");
+                    setApprovalRecipients([]);
                     setApprovalFor(banner);
                   }}
                 >
@@ -714,13 +717,14 @@ export default function CsmBannersPage(): JSX.Element {
           {approvalNotice}
         </Alert>
       )}
-      <Dialog open={approvalFor !== null} onClose={() => setApprovalFor(null)} maxWidth="xs" fullWidth>
+      <Dialog open={approvalFor !== null} onClose={() => setApprovalFor(null)} maxWidth="sm" fullWidth>
         <DialogTitle>Request approval</DialogTitle>
         <DialogContent>
-          <Typography variant="body2">
+          <Typography variant="body2" sx={{ mb: 2 }}>
             Approvers are emailed and can approve it from the portal. The banner can be published once it is approved,
             and needs approval again if you change it afterwards.
           </Typography>
+          <ApprovalRecipientsField value={approvalRecipients} onChange={setApprovalRecipients} disabled={requestApproval.isPending} />
           {approvalError && (
             <Alert severity="error" sx={{ mt: 2 }}>
               {approvalError}
@@ -735,10 +739,11 @@ export default function CsmBannersPage(): JSX.Element {
             onClick={() => {
               if (!approvalFor) return;
               requestApproval.mutate(
-                { bannerId: approvalFor.id },
+                { bannerId: approvalFor.id, extraRecipients: approvalRecipients },
                 {
                   onSuccess: () => {
                     setApprovalFor(null);
+                    setApprovalRecipients([]);
                     setApprovalNotice("Approval requested. Approvers have been notified.");
                   },
                   onError: (err) =>

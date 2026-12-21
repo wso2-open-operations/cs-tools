@@ -24,6 +24,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -169,8 +170,16 @@ func (h *ApprovalRequestHandler) CreateApprovalRequest(w http.ResponseWriter, r 
 		EntityID   string `json:"entityId"`
 		Title      string `json:"title"`
 		Summary    string `json:"summary"`
+		// ExtraRecipients are people the requester also wants emailed, beyond the
+		// approvers: company addresses only.
+		ExtraRecipients []string `json:"extraRecipients"`
 	}
 	if !readStrictJSON(w, r, &req) {
+		return
+	}
+	extra, extraErr := cleanExtraRecipients(req.ExtraRecipients)
+	if extraErr != "" {
+		writeError(w, http.StatusBadRequest, extraErr)
 		return
 	}
 	if req.EntityType != approvalTypeBanner {
@@ -194,7 +203,7 @@ func (h *ApprovalRequestHandler) CreateApprovalRequest(w http.ResponseWriter, r 
 		Title        string   `json:"title,omitempty"`
 		Summary      string   `json:"summary,omitempty"`
 		NotifyEmails []string `json:"notifyEmails"`
-	}{req.EntityType, req.EntityID, req.Title, req.Summary, notifyEmailsOrEmpty(h.approvers.Resolve(r.Context(), user.Email))})
+	}{req.EntityType, req.EntityID, req.Title, req.Summary, notifyEmailsOrEmpty(mergeRecipients(h.approvers.Resolve(r.Context(), user.Email), extra, user.Email))})
 
 	result, err := h.entity.CreateApprovalRequest(r.Context(), body)
 	if err != nil {
@@ -288,6 +297,63 @@ func (h *ApprovalRequestHandler) callerAndID(w http.ResponseWriter, r *http.Requ
 		return nil, "", false
 	}
 	return user, id, true
+}
+
+// maxExtraRecipients bounds the people a requester can add beyond the approvers.
+const maxExtraRecipients = 20
+
+// companyEmailDomains are the only domains an added recipient may have.
+var companyEmailDomains = []string{"@wso2.com", "@choreolabs.com"}
+
+// cleanExtraRecipients checks the addresses a requester added: plain addresses
+// in a company domain, each once, at most maxExtraRecipients. The second value
+// is the message to show when one is refused, empty when all are fine.
+func cleanExtraRecipients(in []string) ([]string, string) {
+	if len(in) > maxExtraRecipients {
+		return nil, "You can add at most " + strconv.Itoa(maxExtraRecipients) + " more people."
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, raw := range in {
+		a := strings.TrimSpace(raw)
+		addr, err := mail.ParseAddress(a)
+		if err != nil || addr.Address != a || addr.Name != "" {
+			return nil, "\"" + a + "\" is not a valid email address."
+		}
+		lower := strings.ToLower(a)
+		ok := false
+		for _, d := range companyEmailDomains {
+			if strings.HasSuffix(lower, d) {
+				ok = true
+			}
+		}
+		if !ok {
+			return nil, "Only @wso2.com and @choreolabs.com addresses can be added."
+		}
+		if !seen[lower] {
+			seen[lower] = true
+			out = append(out, a)
+		}
+	}
+	return out, ""
+}
+
+// mergeRecipients adds the extra recipients after the resolved approvers, each
+// address once (ignoring case) and never the requester.
+func mergeRecipients(resolved, extra []string, requester string) []string {
+	seen := map[string]bool{strings.ToLower(strings.TrimSpace(requester)): true}
+	out := make([]string, 0, len(resolved)+len(extra))
+	for _, list := range [][]string{resolved, extra} {
+		for _, e := range list {
+			k := strings.ToLower(strings.TrimSpace(e))
+			if k == "" || seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // notifyEmailsOrEmpty makes the list a JSON array even when nobody was found.

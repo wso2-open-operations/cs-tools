@@ -283,13 +283,17 @@ func (s *announcementRequestService) announceApproval(ctx context.Context, annou
 	if s.approvals == nil || s.notifier == nil {
 		return
 	}
+	// The approval has already committed: a caller that has gone away must not
+	// stop the notice, so it runs on a detached, bounded context.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalPublishTimeout)
+	defer cancel()
 	row, err := s.approvals.LatestForEntity(ctx, domain.ApprovalEntityAnnouncement, announcementID)
 	if err != nil || row == nil {
 		slog.ErrorContext(ctx, "announcement approval: could not read the approval request to announce", "announcementId", announcementID)
 		return
 	}
 	if decided {
-		s.notifier.decided(ctx, *row)
+		s.notifier.decided(ctx, *row, approvalCreatorEmail(ctx, s.approvals, *row))
 		return
 	}
 	banner, announcement := approvalPreviewForEmail(ctx, s.approvals, *row)

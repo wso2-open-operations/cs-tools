@@ -494,7 +494,7 @@ func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, 
 			audience_definition = CASE WHEN $5::boolean THEN $6 ELSE audience_definition END,
 			resolved_project_ids = NULL, resolved_project_count = NULL,
 			dry_run_case_id = NULL, dry_run_on = NULL, dry_run_by = NULL,
-			submitted_by = NULL, submitted_on = NULL,
+			submitted_by = NULL, submitted_by_email = NULL, submitted_on = NULL,
 			updated_on = NOW()
 		WHERE id = $1 AND state = 'pending_approval'
 		RETURNING ` + announcementRequestColumns

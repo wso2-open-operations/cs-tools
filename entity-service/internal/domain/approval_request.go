@@ -96,6 +96,8 @@ type ApprovalBannerPreview struct {
 	VisibleInCsmPortal      bool       `json:"visibleInCsmPortal"`
 	StartsAt                *time.Time `json:"startsAt"`
 	ExpiresAt               *time.Time `json:"expiresAt"`
+	// CreatedBy is the email of whoever created the banner.
+	CreatedBy string `json:"createdBy,omitempty"`
 }
 
 // ApprovalAnnouncementPreview is the announcement as the approver is shown it.
@@ -106,6 +108,8 @@ type ApprovalAnnouncementPreview struct {
 	// DryRunCaseID is the sample case the dry run created, the one the
 	// approver can open to see how the announcement will look. Empty when none.
 	DryRunCaseID string `json:"dryRunCaseId,omitempty"`
+	// CreatedBy is the email of whoever wrote the announcement.
+	CreatedBy string `json:"createdBy,omitempty"`
 }
 
 // ApprovalBannerSummary is a banner's latest approval request, carried on the

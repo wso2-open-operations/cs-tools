@@ -5089,9 +5089,10 @@ paths:
         POST /announcements/audience/search resolution — and freezes it as
         the request's resolvedProjectIds snapshot. Rejected unless the
         request is currently a draft and a dry run has already been
-        recorded (see .../dry-run above). Takes no body — everything this
-        needs is already stored on the request itself, plus the
-        authenticated caller as actorId. Submitting also opens an approval
+        recorded (see .../dry-run above). The body is optional and may name
+        more people to email (extraRecipients); everything else this needs is
+        already stored on the request itself, plus the authenticated caller as
+        actorId. Submitting also opens an approval
         request (see /approval-requests) and the members of the approver role
         are emailed.
       operationId: submitAnnouncementRequest
@@ -5102,6 +5103,21 @@ paths:
           schema:
             type: string
             format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                extraRecipients:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                    format: email
+                  description: More people to email, beyond the approvers. Only @wso2.com and @choreolabs.com addresses.
       responses:
         "200":
           description: Ok
@@ -24857,6 +24873,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: errorCode approval_required. A banner is saved as a draft first and published once an approval request for its current content is approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
           content:
@@ -24963,6 +24985,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: No banner with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: errorCode approval_required. Publishing needs an approved approval request whose recorded content matches what is saved.
           content:
             application/json:
               schema:
@@ -40906,6 +40934,13 @@ components:
         summary:
           type: string
           maxLength: 2000
+        extraRecipients:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: email
+          description: More people to email, beyond the approvers. Only @wso2.com and @choreolabs.com addresses.
     ApprovalDecisionBody:
       type: object
       additionalProperties: false

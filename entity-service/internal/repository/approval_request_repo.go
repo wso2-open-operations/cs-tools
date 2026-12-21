@@ -197,9 +197,9 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 	switch req.EntityType {
 	case domain.ApprovalEntityBanner:
 		var p domain.ApprovalBannerPreview
-		err := r.db.QueryRow(ctx, `SELECT html, visible_in_customer_portal, visible_in_csm_portal, starts_on, expires_on
+		err := r.db.QueryRow(ctx, `SELECT html, visible_in_customer_portal, visible_in_csm_portal, starts_on, expires_on, created_by
 			FROM portal_banner WHERE id = $1::uuid`, req.EntityID).
-			Scan(&p.HTML, &p.VisibleInCustomerPortal, &p.VisibleInCsmPortal, &p.StartsAt, &p.ExpiresAt)
+			Scan(&p.HTML, &p.VisibleInCustomerPortal, &p.VisibleInCsmPortal, &p.StartsAt, &p.ExpiresAt, &p.CreatedBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil
 		}
@@ -209,10 +209,10 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 		return &p, nil, nil
 	case domain.ApprovalEntityAnnouncement:
 		var p domain.ApprovalAnnouncementPreview
-		var dryRunCaseID *string
-		err := r.db.QueryRow(ctx, `SELECT subject, description, announcement_type::TEXT = 'SECURITY', dry_run_case_id::TEXT
+		var dryRunCaseID, createdBy *string
+		err := r.db.QueryRow(ctx, `SELECT subject, description, announcement_type::TEXT = 'SECURITY', dry_run_case_id::TEXT, created_by_email
 			FROM announcement_requests WHERE id = $1::uuid`, req.EntityID).
-			Scan(&p.Subject, &p.Description, &p.IsSecurityAnnouncement, &dryRunCaseID)
+			Scan(&p.Subject, &p.Description, &p.IsSecurityAnnouncement, &dryRunCaseID, &createdBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil
 		}
@@ -221,6 +221,9 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 		}
 		if dryRunCaseID != nil {
 			p.DryRunCaseID = *dryRunCaseID
+		}
+		if createdBy != nil {
+			p.CreatedBy = *createdBy
 		}
 		return nil, &p, nil
 	}
@@ -326,6 +329,13 @@ func withTx(ctx context.Context, db *pgxpool.Pool, op string, fn func(tx pgx.Tx)
 	return nil
 }
 
+// isApprovalRequester is whether the person deciding is the one who asked. A
+// request opened with no email on file stores the actor's id as its requester,
+// so the id is compared too.
+func isApprovalRequester(requestedBy string, d ApprovalDecision) bool {
+	return sameApprovalActor(requestedBy, d.ActorEmail) || sameApprovalActor(requestedBy, d.ActorID)
+}
+
 func sameApprovalActor(a, b string) bool {
 	return a != "" && strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
@@ -368,11 +378,11 @@ func decideApprovalTx(ctx context.Context, tx pgx.Tx, id string, d ApprovalDecis
 	}
 	switch d.Action {
 	case ApprovalActionCancel:
-		if !sameApprovalActor(cur.RequestedBy, d.ActorEmail) {
+		if !isApprovalRequester(cur.RequestedBy, d) {
 			return domain.ApprovalRequest{}, &apierror.ForbiddenError{Msg: "only the person who asked can cancel the request", Code: domain.ApprovalCodeRequesterOnly}
 		}
 	case ApprovalActionApprove, ApprovalActionReject:
-		if sameApprovalActor(cur.RequestedBy, d.ActorEmail) {
+		if isApprovalRequester(cur.RequestedBy, d) {
 			return domain.ApprovalRequest{}, &apierror.ForbiddenError{Msg: "the person who asked cannot approve or reject their own request", Code: domain.ApprovalCodeSelfDecision}
 		}
 	default:
@@ -468,7 +478,7 @@ func applyAnnouncementDecision(ctx context.Context, tx pgx.Tx, req domain.Approv
 	_, err = tx.Exec(ctx, `UPDATE announcement_requests SET state = 'draft',
 			resolved_project_ids = NULL, resolved_project_count = NULL,
 			dry_run_case_id = NULL, dry_run_on = NULL, dry_run_by = NULL,
-			submitted_by = NULL, submitted_on = NULL, updated_on = NOW()
+			submitted_by = NULL, submitted_by_email = NULL, submitted_on = NULL, updated_on = NOW()
 		WHERE id = $1::uuid AND state = 'pending_approval'`, req.EntityID)
 	return err
 }

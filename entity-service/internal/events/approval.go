@@ -48,6 +48,9 @@ type ApprovalRequestedPayload struct {
 	// SampleCaseID is, for an announcement, the dry-run case the approver can
 	// open to see how it will look; empty otherwise.
 	SampleCaseID string `json:"sampleCaseId"`
+	// CreatedBy is the email of whoever created the banner or wrote the
+	// announcement, who is copied on the email.
+	CreatedBy string `json:"createdBy"`
 	// VisibleInCustomerPortal and VisibleInCsmPortal are, for a banner, the
 	// portals it shows on, so the email can link to each.
 	VisibleInCustomerPortal bool `json:"visibleInCustomerPortal"`
@@ -67,4 +70,7 @@ type ApprovalDecidedPayload struct {
 	DecidedOn     string   `json:"decidedOn"`
 	Note          string   `json:"note"`
 	Recipients    []string `json:"recipients"`
+	// CreatedBy is the email of whoever created the banner or wrote the
+	// announcement, who is copied on the email.
+	CreatedBy string `json:"createdBy"`
 }

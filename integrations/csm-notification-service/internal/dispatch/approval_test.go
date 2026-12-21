@@ -79,7 +79,7 @@ func TestDispatcher_ApprovalDecided_EmailsTheRequester(t *testing.T) {
 			t.Fatalf("%s: calls = %+v", decision, email.calls)
 		}
 		body := email.calls[0].htmlBody
-		for _, want := range []string{decision, "Alex Approver", "Announcement", "Looks good", "https://csm.example/approvals/" + approvalTestID} {
+		for _, want := range []string{strings.ToUpper(decision[:1]) + decision[1:], "Alex Approver", "Announcement", "Looks good", "https://csm.example/approvals/" + approvalTestID} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: body does not contain %q", decision, want)
 			}
@@ -158,10 +158,10 @@ func TestDispatcher_ApprovalRequested_LinksTheSampleAndThePortals(t *testing.T) 
 			t.Fatal(err)
 		}
 		body := email.calls[0].htmlBody
-		if !strings.Contains(body, "https://csm.example/cases/5a5a5a5a-0000-4000-8000-000000000003") || !strings.Contains(body, "View a sample of the announcement") {
+		if !strings.Contains(body, "https://csm.example/cases/5a5a5a5a-0000-4000-8000-000000000003") || !strings.Contains(body, "Open the sample announcement") {
 			t.Errorf("no sample link in %q", body)
 		}
-		if strings.Contains(body, "View the banner") {
+		if strings.Contains(body, "this banner will appear") {
 			t.Errorf("an announcement email carries a banner link: %q", body)
 		}
 	})
@@ -176,11 +176,46 @@ func TestDispatcher_ApprovalRequested_LinksTheSampleAndThePortals(t *testing.T) 
 			t.Fatal(err)
 		}
 		body := email.calls[0].htmlBody
-		if !strings.Contains(body, `href="https://customer.example"`) || !strings.Contains(body, "View the banner in the Customer portal") {
+		if !strings.Contains(body, `href="https://customer.example"`) || !strings.Contains(body, "Customer portal</a>") {
 			t.Errorf("no customer portal link in %q", body)
 		}
-		if strings.Contains(body, "View the banner in the CSM portal") || strings.Contains(body, "View a sample") {
+		if strings.Contains(body, "CSM portal</a>") || strings.Contains(body, "sample announcement") {
 			t.Errorf("unexpected link in %q", body)
+		}
+	})
+}
+
+func TestDispatcher_ApprovalRequested_CopiesTheCreatorAndAcceptsCompanyDomains(t *testing.T) {
+	record := func(recipients, createdBy string) eventbus.Record {
+		return eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+			`"approvalId":"` + approvalTestID + `","entityType":"banner","entityId":"c0ffee00-0000-4000-8000-000000000001",` +
+			`"title":"Maintenance","requestedBy":"req@example.com","requestedOn":"2026-12-01T09:00:00Z",` +
+			`"recipients":` + recipients + `,"createdBy":"` + createdBy + `"}}`)}
+	}
+	t.Run("the creator is copied, once", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+		if err := d.Handle(context.Background(), record(`["a1@example.com","extra@choreolabs.com","other@wso2.com"]`, "maker@example.com")); err != nil {
+			t.Fatal(err)
+		}
+		got := email.calls[0]
+		if !reflect.DeepEqual(got.to, []string{"a1@example.com", "extra@choreolabs.com", "other@wso2.com"}) {
+			t.Errorf("to = %v: company domains are accepted whatever is configured", got.to)
+		}
+		if !reflect.DeepEqual(got.cc, []string{"maker@example.com"}) {
+			t.Errorf("cc = %v", got.cc)
+		}
+	})
+	t.Run("a creator who is already a recipient or external is not copied", func(t *testing.T) {
+		for _, createdBy := range []string{"a1@example.com", "someone@elsewhere.org"} {
+			email := &mockEmailSender{}
+			d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+			if err := d.Handle(context.Background(), record(`["a1@example.com"]`, createdBy)); err != nil {
+				t.Fatal(err)
+			}
+			if len(email.calls[0].cc) != 0 {
+				t.Errorf("createdBy %q: cc = %v", createdBy, email.calls[0].cc)
+			}
 		}
 	})
 }

@@ -211,7 +211,11 @@ func (d *Dispatcher) reactivationRecipients(ctx context.Context, recipients []st
 // internalRecipients is reactivationRecipients for any event type: the
 // well-formed addresses in an internal domain, each once.
 func (d *Dispatcher) internalRecipients(ctx context.Context, eventType string, recipients []string, logAttrs []any) []string {
-	domains := internalDomainSuffixes(d.acpInternalDomains)
+	return d.internalRecipientsIn(ctx, eventType, recipients, internalDomainSuffixes(d.acpInternalDomains), logAttrs)
+}
+
+// internalRecipientsIn is internalRecipients against an explicit domain list.
+func (d *Dispatcher) internalRecipientsIn(ctx context.Context, eventType string, recipients, domains []string, logAttrs []any) []string {
 	var out []string
 	invalid, external := 0, 0
 	seen := map[string]bool{}

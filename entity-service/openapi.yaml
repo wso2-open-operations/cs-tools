@@ -18075,6 +18075,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: errorCode approval_required. A banner is saved as a draft first and published once an approval request for its current content is approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Unexpected error.
           content:
@@ -18164,6 +18170,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: No banner with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: errorCode approval_required. Publishing needs an approved approval request whose recorded content matches what is saved.
           content:
             application/json:
               schema:
