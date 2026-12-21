@@ -23,6 +23,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -520,5 +521,28 @@ func TestLimitsMapsEntityErrors(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "Failed to read the attachment limits.") {
 		t.Errorf("body = %s", rec.Body.String())
+	}
+}
+
+// downloadName drops every control character and still yields a header that
+// mime.FormatMediaType can encode, so a hostile name cannot empty the header.
+func TestDownloadName(t *testing.T) {
+	for in, want := range map[string]string{
+		"report.pdf":        "report.pdf",
+		"a\r\nb.pdf":        "ab.pdf",
+		"tab\there.pdf":     "tabhere.pdf",
+		"nul\x00del\x7f.go": "nuldel.go",
+		`q"uote/slash\.txt`: "q'uote_slash_.txt",
+		"\x00\t":            "attachment",
+		"":                  "attachment",
+		"bad\xffutf8.txt":   "bad_utf8.txt",
+	} {
+		got := downloadName(in)
+		if got != want {
+			t.Errorf("downloadName(%q) = %q, want %q", in, got, want)
+		}
+		if mime.FormatMediaType("attachment", map[string]string{"filename": got}) == "" {
+			t.Errorf("downloadName(%q) = %q gives an empty Content-Disposition", in, got)
+		}
 	}
 }

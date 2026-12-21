@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/entity"
@@ -409,7 +410,16 @@ func (h *BlobAttachmentHandler) DeleteAttachment(w http.ResponseWriter, r *http.
 // downloadName is the name a file is saved under: no path, and nothing that
 // could break out of the header.
 func downloadName(name string) string {
-	name = strings.NewReplacer("\r", "", "\n", "", "\"", "'", "/", "_", "\\", "_").Replace(name)
+	name = strings.NewReplacer("\"", "'", "/", "_", "\\", "_").Replace(name)
+	// Every control character goes (line breaks, NUL, tab, DEL): mime.FormatMediaType
+	// refuses a value it cannot encode and returns an empty header.
+	name = strings.ToValidUTF8(name, "_")
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
 	if strings.TrimSpace(name) == "" {
 		return "attachment"
 	}
