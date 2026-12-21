@@ -37,10 +37,14 @@ interface UseInfiniteProjectsParams {
   searchQuery?: string;
   pageSize?: number;
   enabled?: boolean;
+  /** Apply the staff "My projects / All projects" pick. Only the Project Hub does. */
+  applyProjectsView?: boolean;
 }
 
 /**
  * Custom hook to fetch projects with infinite scroll/pagination support.
+ * Inside a project the list is never narrowed by the Project Hub view, so the
+ * switcher offers every project the user can open.
  *
  * @param {UseInfiniteProjectsParams} params - Search query and page size.
  * @returns {UseInfiniteQueryResult} The infinite query result object with projects data.
@@ -49,6 +53,7 @@ export default function useInfiniteProjects({
   searchQuery,
   pageSize = 20,
   enabled = true,
+  applyProjectsView = false,
 }: UseInfiniteProjectsParams = {}): UseInfiniteQueryResult<
   InfiniteData<SearchProjectsResponse>,
   Error
@@ -58,7 +63,8 @@ export default function useInfiniteProjects({
   const authFetch = useAuthApiClient();
   // /users/me completes a first sign-in's registration, so projects load after it.
   const { isSuccess: isUserLoaded } = useGetUserDetails();
-  const { scope } = useProjectsView();
+  const { scope: viewScope } = useProjectsView();
+  const scope = applyProjectsView ? viewScope : undefined;
 
   const normalizedSearchQuery = searchQuery?.trim() || undefined;
 
