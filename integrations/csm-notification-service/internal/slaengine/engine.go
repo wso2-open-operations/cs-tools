@@ -98,13 +98,14 @@ func withRedisRetry(ctx context.Context, fn func() error) error {
 // store abstracts Store for testability.
 type store interface {
 	AddWake(ctx context.Context, member string, at time.Time) error
+	SetFence(ctx context.Context, caseID, clockType string, incarnation time.Time) error
 	RemoveWake(ctx context.Context, member string) error
 	DueMembers(ctx context.Context, now time.Time) ([]string, error)
 	SetClock(ctx context.Context, caseID, clockType string, meta ClockMeta) error
 	GetClock(ctx context.Context, caseID, clockType string) (ClockMeta, bool, error)
 	SetPaused(ctx context.Context, caseID, clockType string, paused bool, slaID string) (applied bool, err error)
-	ShiftWake(ctx context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64) error
-	SetWakeAbsolute(ctx context.Context, caseID, clockType string, wakes map[int]time.Time, oldBaselineSeconds, newBaselineSeconds int64) error
+	ShiftWake(ctx context.Context, caseID, clockType string, deltaSeconds, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error
+	SetWakeAbsolute(ctx context.Context, caseID, clockType string, wakes map[int]time.Time, oldBaselineSeconds, newBaselineSeconds int64, incarnation time.Time) error
 	SetShiftedPauseSeconds(ctx context.Context, caseID, clockType string, seconds int64) error
 	SetState(ctx context.Context, caseID, clockType, state string) error
 	AdvanceAlertedTier(ctx context.Context, caseID, clockType string, tier int, incarnation time.Time) (applied bool, err error)
@@ -540,6 +541,12 @@ func avoidWeekend(due time.Time) time.Time {
 	}
 }
 
+// resolutionAvoidsWeekend reports whether a clock's registration rolls its due
+// date off a weekend (avoidWeekend): MEDIUM/S3 resolution clocks only.
+func resolutionAvoidsWeekend(clockType, priority string) bool {
+	return clockType == ClockResolution && strings.EqualFold(priority, "MEDIUM")
+}
+
 // slaScheduleWSO2BusinessDays mirrors entity-service's own
 // repository.slaScheduleWSO2BusinessDays (unexported there, kept as a
 // separate literal here, same as sla_policy_resolver.go's own
@@ -749,7 +756,7 @@ func (e *Engine) registerClocks(ctx context.Context, caseID string, createdAt ti
 			startedAt = *state.StartedOn
 		}
 		duration := time.Duration(state.DurationSeconds) * time.Second
-		resolutionAvoidWeekend := clockType == ClockResolution && strings.EqualFold(base.Priority, "MEDIUM")
+		resolutionAvoidWeekend := resolutionAvoidsWeekend(clockType, base.Priority)
 		dueAt, tierDuration := dueAtAndTierDuration(startedAt, duration, state.Schedule, resolutionAvoidWeekend)
 
 		meta := base
@@ -771,6 +778,21 @@ func (e *Engine) registerClocks(ctx context.Context, caseID string, createdAt ti
 					meta.CaseNumber = stored.CaseNumber
 				}
 			}
+		}
+		// The fence goes first, before the clock hash and the wake entries (see
+		// Store.SetFence). If it fails before Redis applied the write nothing
+		// is replaced and the previous incarnation's hash, fence and wakes stay
+		// consistent. If the outcome is unknown (a lost reply) the replacement
+		// fence may already be installed, leaving the old hash and wakes under
+		// it, with their score updates refused until the next reconciliation or
+		// a manual recalculation; nothing here schedules a repair. The
+		// other order left a new hash under the old fence, which refuses every
+		// score write for it with nothing scheduled to repair that. If the
+		// hash write fails after the fence, only the previous incarnation,
+		// already replaced in entity-service, has its writes refused.
+		if err := e.store.SetFence(ctx, caseID, clockType, startedAt); err != nil {
+			slog.ErrorContext(ctx, "slaengine: failed to fence sla clock wake entries, leaving the clock as it was", "caseId", caseID, "clockType", clockType, "err", err)
+			continue
 		}
 		if err := e.store.SetClock(ctx, caseID, clockType, meta); err != nil {
 			slog.ErrorContext(ctx, "slaengine: failed to register sla clock", "caseId", caseID, "clockType", clockType, "err", err)
@@ -964,38 +986,66 @@ func (e *Engine) setPaused(ctx context.Context, caseID, clockType string, paused
 // best-effort posture already tolerates elsewhere, where an incorrect
 // shift could push a tier's due time arbitrarily far into the future.
 func (e *Engine) resumeShift(ctx context.Context, caseID, clockType string) {
+	for attempt := 1; e.resumeShiftOnce(ctx, caseID, clockType) && attempt < resumeShiftBusyAttempts; attempt++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(resumeShiftBusyDelay):
+		}
+	}
+}
+
+// resumeShiftBusyAttempts and resumeShiftBusyDelay bound how long a resume
+// waits out a realignment that holds the clock's claim (errClockBusy) or
+// finds the baseline moved under it (errBaselineMoved): the
+// claim covers one script call, so a short wait is enough. Every attempt
+// re-reads the clock and entity-service, never reusing an earlier delta.
+// Vars so a test can shorten the wait.
+var (
+	resumeShiftBusyAttempts = 4
+	resumeShiftBusyDelay    = 250 * time.Millisecond
+)
+
+// resumeShiftOnce is one read-and-shift pass of resumeShift. It reports true
+// only when the store refused the shift as busy, which is worth another pass.
+func (e *Engine) resumeShiftOnce(ctx context.Context, caseID, clockType string) (busy bool) {
 	if e.entity == nil {
-		return
+		return false
 	}
 	meta, found, err := e.store.GetClock(ctx, caseID, clockType)
 	if err != nil {
 		slog.ErrorContext(ctx, "slaengine: failed to read clock before computing resume shift", "caseId", caseID, "clockType", clockType, "err", err)
-		return
+		return false
 	}
 	if !found {
-		return
+		return false
 	}
 	state, err := e.entity.GetClockState(ctx, caseID, clockType, meta.SLAID)
 	if err != nil {
 		slog.WarnContext(ctx, "slaengine: failed to fetch pause duration from entity-service, wake schedule not shifted for this resume", "caseId", caseID, "clockType", clockType, "err", err)
-		return
+		return false
 	}
 	if !state.Found {
-		return
+		return false
 	}
 	if meta.Schedule == slaScheduleWSO2BusinessDays {
-		e.resumeShiftBusinessDays(ctx, caseID, clockType, meta, state)
-		return
+		return e.resumeShiftBusinessDays(ctx, caseID, clockType, meta, state)
 	}
 	delta := state.PauseDurationSeconds - meta.ShiftedPauseSeconds
 	if delta <= 0 {
-		return
+		return false
 	}
 	// The baseline is claimed before the entries move — see
 	// Store.ShiftWake's own doc comment for why that order.
-	if err := e.store.ShiftWake(ctx, caseID, clockType, delta, meta.ShiftedPauseSeconds, state.PauseDurationSeconds); err != nil {
+	if err := e.store.ShiftWake(ctx, caseID, clockType, delta, meta.ShiftedPauseSeconds, state.PauseDurationSeconds, meta.StartedAt); err != nil {
+		if errors.Is(err, errBaselineMoved) {
+			slog.InfoContext(ctx, "slaengine: clock baseline moved during this resume, re-reading", "caseId", caseID, "clockType", clockType)
+			return true
+		}
 		slog.ErrorContext(ctx, "slaengine: failed to shift wake entries after resume", "caseId", caseID, "clockType", clockType, "deltaSeconds", delta, "err", err)
+		return errors.Is(err, errClockBusy) || errors.Is(err, errBaselineMoved)
 	}
+	return false
 }
 
 // businessPauseFromEntity reads a clock's completed business pause from
@@ -1028,9 +1078,9 @@ func (e *Engine) businessPauseFromEntity(ctx context.Context, c activeSLAClock) 
 // detection, so this engine's wake schedule and entity-service's own
 // verdict agree. SetWakeAbsolute only touches a tier whose wake entry still
 // exists, so an already-alerted-and-removed tier is never resurrected.
-func (e *Engine) resumeShiftBusinessDays(ctx context.Context, caseID, clockType string, meta ClockMeta, state clockState) {
+func (e *Engine) resumeShiftBusinessDays(ctx context.Context, caseID, clockType string, meta ClockMeta, state clockState) (busy bool) {
 	if state.DurationSeconds <= 0 {
-		return
+		return false
 	}
 	duration := time.Duration(state.DurationSeconds) * time.Second
 	businessPause := time.Duration(state.BusinessPauseDurationSeconds) * time.Second
@@ -1043,12 +1093,18 @@ func (e *Engine) resumeShiftBusinessDays(ctx context.Context, caseID, clockType 
 		wakes[tier] = businessdays.AddBusinessDuration(meta.StartedAt, tierFraction(duration, tier)+businessPause)
 	}
 	if len(wakes) == 0 {
-		return
+		return false
 	}
 	// Same baseline-first order as ShiftWake.
-	if err := e.store.SetWakeAbsolute(ctx, caseID, clockType, wakes, meta.ShiftedPauseSeconds, state.BusinessPauseDurationSeconds); err != nil {
+	if err := e.store.SetWakeAbsolute(ctx, caseID, clockType, wakes, meta.ShiftedPauseSeconds, state.BusinessPauseDurationSeconds, meta.StartedAt); err != nil {
+		if errors.Is(err, errBaselineMoved) {
+			slog.InfoContext(ctx, "slaengine: clock baseline moved during this resume, re-reading", "caseId", caseID, "clockType", clockType)
+			return true
+		}
 		slog.ErrorContext(ctx, "slaengine: failed to recompute business-day wake entries after resume", "caseId", caseID, "clockType", clockType, "err", err)
+		return errors.Is(err, errClockBusy) || errors.Is(err, errBaselineMoved)
 	}
+	return false
 }
 
 // CompleteResponseClock force-completes the response clock — called from
@@ -1164,6 +1220,12 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) error {
 // expires or the clock resumes, since checking AlertedTier reaches the same
 // RemoveWake outcome immediately and doesn't depend on pause state at all.
 func (e *Engine) processDueMember(ctx context.Context, member string) error {
+	if isBookkeepingMember(member) {
+		// A fence or base member is never due (its score is far above any
+		// instant) and is not a wake; leave it alone rather than drop it as
+		// malformed.
+		return nil
+	}
 	caseID, clockType, tier, ok := parseWakeMember(member)
 	if !ok {
 		slog.ErrorContext(ctx, "slaengine: malformed wake member, dropping", "member", member)
@@ -1492,15 +1554,84 @@ func (e *Engine) verifyTierStillDue(ctx context.Context, caseID, clockType strin
 	case state.HasBreached:
 		return tierDue, state
 	}
-	dueAt, ok := tierDueAt(state, tier)
+	dueAt, ok := tierDueAt(state, tier, resolutionAvoidsWeekend(clockType, meta.Priority))
 	if !ok || !e.clock().Before(dueAt) {
 		return tierDue, state
 	}
 	slog.WarnContext(ctx, "slaengine: entity-service's own clock duration/pause timing puts this tier's real due instant still in the future, this engine's own wake schedule was stale — this tier was not genuinely reached, rescheduling", "caseId", caseID, "clockType", clockType, "tier", tier, "dueAt", dueAt)
-	if err := e.store.AddWake(ctx, wakeMember(caseID, clockType, tier), dueAt); err != nil {
-		slog.ErrorContext(ctx, "slaengine: failed to reschedule a not-yet-due tier's wake entry to its real due instant", "caseId", caseID, "clockType", clockType, "tier", tier, "err", err)
+	if meta.SLAID == "" {
+		// Without an SLAID the lookup above returned whichever policy's row
+		// started most recently, which may be a sibling's. Rebuilding every
+		// pending tier from that row could move this clock's later alerts to
+		// the sibling's schedule, so leave the wake entries as they are; the
+		// tier stays due and is checked again once reconciliation has
+		// recorded the clock's own SLAID.
+		slog.InfoContext(ctx, "slaengine: not realigning wake entries from an unqualified clock lookup, the tracked clock's SLAID is not known yet", "caseId", caseID, "clockType", clockType, "tier", tier)
+		return tierNotYetDue, state
 	}
+	e.realignWakes(ctx, caseID, clockType, meta, state)
 	return tierNotYetDue, state
+}
+
+// realignWakes rewrites every still-pending wake entry of one clock to the
+// due instant entity-service's own state gives it (tierDueAt) and records
+// that state's pause total as the clock's shifted-pause baseline, in one
+// baseline-claimed write (SetWakeAbsolute, the call resumeShiftBusinessDays
+// makes). verifyTierStillDue calls it once a due wake turns out to be early.
+//
+// It replaces a plain AddWake of the one early tier. That left the baseline
+// where it was while the new score already carried the whole pause total
+// entity-service reported, so the next resume -- diffing the then-current
+// total against the stale baseline (resumeShift) -- pushed the tier forward
+// by a pause segment its score already included. A real production case: a
+// 24x7 workaround clock whose 50% wake was realigned this way and resumed
+// once more alerted about nine and a half hours late, and its 75% wake
+// ended up past the instant the workaround was provided, so it never fired.
+// Writing the baseline with the scores keeps resumeShift's diff to the
+// segments this write has not seen, and bringing the other pending tiers
+// along (SetWakeAbsolute touches only members still in the index, so an
+// alerted-and-removed tier is never resurrected) leaves the whole clock
+// agreeing with entity-service rather than one tier of it.
+//
+// The baseline is claimed against meta.ShiftedPauseSeconds, read at the
+// start of this tick: a resume that moved it in between shifted every
+// pending member itself, this write is then skipped, and the next tick
+// re-examines the still-due member against the then-current state. The claim
+// also carries meta.StartedAt, so a clock replaced since this tick read it
+// (its wake members keep their names) is never overwritten, and it is refused
+// while a resume's baseline move still awaits its wake-index shift
+// (errClockBusy): that baseline already counts a pause the scores do not.
+// Either way the member stays due and the next tick tries again. For a
+// 'WSO2 Business days' clock the baseline is the business pause, the unit
+// resumeShiftBusinessDays and reconcileClock record and read back.
+func (e *Engine) realignWakes(ctx context.Context, caseID, clockType string, meta ClockMeta, state clockState) {
+	rollWeekend := resolutionAvoidsWeekend(clockType, meta.Priority)
+	wakes := make(map[int]time.Time, len(tierSequence))
+	for _, t := range tierSequence {
+		if t <= meta.AlertedTier {
+			continue
+		}
+		at, ok := tierDueAt(state, t, rollWeekend)
+		if !ok {
+			return
+		}
+		wakes[t] = at
+	}
+	baseline := state.PauseDurationSeconds
+	if state.Schedule == slaScheduleWSO2BusinessDays {
+		baseline = state.BusinessPauseDurationSeconds
+	}
+	if err := e.store.SetWakeAbsolute(ctx, caseID, clockType, wakes, meta.ShiftedPauseSeconds, baseline, meta.StartedAt); err != nil {
+		if errors.Is(err, errBaselineMoved) {
+			slog.InfoContext(ctx, "slaengine: another write moved this clock's baseline since this tick read it, leaving its wake entries for the next tick to realign", "caseId", caseID, "clockType", clockType)
+			return
+		}
+		if errors.Is(err, errClockBusy) {
+			slog.InfoContext(ctx, "slaengine: a resume is mid-shift on this clock, leaving its wake entries for the next tick to realign", "caseId", caseID, "clockType", clockType)
+			return
+		}
+		slog.ErrorContext(ctx, "slaengine: failed to realign a not-yet-due clock's wake entries to their real due instants", "caseId", caseID, "clockType", clockType, "err", err)
+	}
 }
 
 // tierDueAt computes the real instant entity-service's own clock state says
@@ -1515,17 +1646,24 @@ func (e *Engine) verifyTierStillDue(ctx context.Context, caseID, clockType strin
 // branch first), so only the clock's own completed pause segments
 // (PauseDurationSeconds/BusinessPauseDurationSeconds) ever apply here — no
 // open pause segment to fold in.
-func tierDueAt(state clockState, tier int) (time.Time, bool) {
+//
+// rollWeekend must be what registration used (resolutionAvoidsWeekend): a
+// flat MEDIUM resolution clock registers its tiers over a span rolled off a
+// weekend (dueAtAndTierDuration), and the due instant computed here has to
+// start from the same span or it realigns a wake to a different instant than
+// the one it was scheduled for.
+func tierDueAt(state clockState, tier int, rollWeekend bool) (time.Time, bool) {
 	if state.StartedOn == nil || state.DurationSeconds <= 0 {
 		return time.Time{}, false
 	}
 	duration := time.Duration(state.DurationSeconds) * time.Second
+	_, tierDuration := dueAtAndTierDuration(*state.StartedOn, duration, state.Schedule, rollWeekend)
 	if state.Schedule == slaScheduleWSO2BusinessDays {
 		pause := time.Duration(state.BusinessPauseDurationSeconds) * time.Second
-		return businessdays.AddBusinessDuration(*state.StartedOn, tierFraction(duration, tier)+pause), true
+		return businessdays.AddBusinessDuration(*state.StartedOn, tierFraction(tierDuration, tier)+pause), true
 	}
 	pause := time.Duration(state.PauseDurationSeconds) * time.Second
-	return state.StartedOn.Add(tierFraction(duration, tier) + pause), true
+	return state.StartedOn.Add(tierFraction(tierDuration, tier) + pause), true
 }
 
 // processDueMemberFallback handles one due wake-index member when this
@@ -2605,7 +2743,7 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 	}
 	startedAt := *c.StartedOn
 
-	resolutionAvoidWeekend := c.ClockType == ClockResolution && strings.EqualFold(c.Priority, "MEDIUM")
+	resolutionAvoidWeekend := resolutionAvoidsWeekend(c.ClockType, c.Priority)
 	_, tierDuration := dueAtAndTierDuration(startedAt, duration, c.Schedule, resolutionAvoidWeekend)
 
 	// pauseOffset is every bit of time this clock has spent paused, start to
@@ -2674,6 +2812,12 @@ func (e *Engine) reconcileClock(ctx context.Context, c activeSLAClock, now time.
 		StartedAt:      startedAt,
 		Schedule:       c.Schedule,
 		SLAID:          c.ID,
+	}
+	// Fence first, as in registerClocks: a failure leaves the previous
+	// incarnation untouched and the repair pass retries this clock.
+	if err := e.store.SetFence(ctx, c.CaseID, c.ClockType, startedAt); err != nil {
+		slog.ErrorContext(ctx, "slaengine: reconcile: failed to fence sla clock wake entries, leaving the clock as it was", "caseId", c.CaseID, "clockType", c.ClockType, "err", err)
+		return false
 	}
 	if err := e.store.SetClock(ctx, c.CaseID, c.ClockType, meta); err != nil {
 		slog.ErrorContext(ctx, "slaengine: reconcile: failed to rebuild clock metadata", "caseId", c.CaseID, "clockType", c.ClockType, "err", err)

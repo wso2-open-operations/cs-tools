@@ -279,3 +279,24 @@ func TestSubjectAndStageLine_OlderStagesReadAsTheNotice(t *testing.T) {
 		}
 	}
 }
+
+// TestRun_TryoutRecordsNothing pins that a tryout sends to its redirect list
+// and records no stage, so the real audience still gets that reminder later.
+func TestRun_TryoutRecordsNothing(t *testing.T) {
+	c := &fakeClient{due: []teamschedule.DueHolidayReminder{
+		reminder(teamschedule.HolidayRecipient{Name: "Lead One", Email: "lead@example.com", Role: "lead"}),
+	}}
+	s := &fakeSender{}
+	anchor := time.Date(2026, 11, 16, 3, 30, 0, 0, time.UTC)
+	err := Run(c, s, Config{EmailsEnabled: true, Zone: colombo, Anchor: func() time.Time { return anchor },
+		RedirectTo: []string{"debug@example.com"}, Tryout: true})(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.mails) != 1 || s.mails[0].to[0] != "debug@example.com" {
+		t.Fatalf("mails %+v; want one, to the debug list", s.mails)
+	}
+	if len(c.recorded) != 0 {
+		t.Errorf("recorded %v; a tryout must not consume the stage", c.recorded)
+	}
+}

@@ -28,6 +28,7 @@ import {
 import { X } from "@wso2/oxygen-ui-icons-react";
 import { type JSX } from "react";
 import { useThemePreference } from "@context/theme/ThemePreferenceContext";
+import { useHost } from "@context/host/HostContext";
 import { isThemeKey } from "@config/themeConfig";
 import {
   useCaseTabsBehavior,
@@ -61,7 +62,8 @@ export default function PreferencesDialog({
   open,
   onClose,
 }: PreferencesDialogProps): JSX.Element {
-  const { themeKey, setThemeKey, options: themeOptions } = useThemePreference();
+  const { themeKey, setThemeKey, options: themeOptions, hostControlsTheme } = useThemePreference();
+  const host = useHost();
   const {
     enabled,
     setEnabled,
@@ -110,6 +112,9 @@ export default function PreferencesDialog({
             size="small"
             fullWidth
             aria-label="Select theme"
+            // Inside a host that sets the theme, a choice here would not apply.
+            disabled={hostControlsTheme}
+            aria-describedby={hostControlsTheme ? "csm-theme-host-note" : undefined}
           >
             {themeOptions.map((o) => (
               <MenuItem key={o.key} value={o.key}>
@@ -117,6 +122,11 @@ export default function PreferencesDialog({
               </MenuItem>
             ))}
           </Select>
+          {hostControlsTheme && (
+            <Typography id="csm-theme-host-note" variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+              {host?.name ?? "The application you opened this in"} sets the theme. Change it there.
+            </Typography>
+          )}
         </Box>
         <Box>
           <Typography

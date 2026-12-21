@@ -333,6 +333,51 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("invite an integration user: err = %v, want ValidationError", err)
 	}
 
+	// Two users can share an email; the one whose user_name is the address is who is invited.
+	const sharedEmail = "internal-member-shared@example.com"
+	var loginID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, $2, $2, TRUE),
+		       (gen_random_uuid(), now(), now(), $1, $1, 'internal-member-shared-other', $2, TRUE)
+		RETURNING id::text`, creator, sharedEmail).Scan(&loginID); err != nil {
+		t.Fatalf("seed users sharing an email: %v", err)
+	}
+	if shared, err := invite(sharedEmail); err != nil || shared.UserID != loginID {
+		t.Errorf("invite an address two users share: user %q, err %v, want the one named by it (%s)", shared.UserID, err, loginID)
+	}
+
+	// With no user named by the address, the one user holding it as an email is invited
+	// and left as it is, whatever name was typed.
+	const emailOnly = "internal-member-emailonly@example.com"
+	var emailOnlyID, emailOnlyFirst string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, first_name)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, 'internal-member-emailonly-login', $2, TRUE, 'Stored')
+		RETURNING id::text, first_name`, creator, emailOnly).Scan(&emailOnlyID, &emailOnlyFirst); err != nil {
+		t.Fatalf("seed email-only user: %v", err)
+	}
+	if got, err := invite(emailOnly); err != nil || got.UserID != emailOnlyID {
+		t.Errorf("invite by stored email: user %q, err %v, want %s", got.UserID, err, emailOnlyID)
+	}
+	if err := pool.QueryRow(ctx, `SELECT first_name FROM "user" WHERE id = $1`, emailOnlyID).Scan(&emailOnlyFirst); err != nil || emailOnlyFirst != "Stored" {
+		t.Errorf("email-matched user's first_name = %q, %v, want it left as Stored", emailOnlyFirst, err)
+	}
+
+	// An integration user found only by email is refused and not changed.
+	const systemByEmail = "internal-member-sysemail@example.com"
+	if _, err := pool.Exec(ctx, `INSERT INTO "user" (id, created_on, updated_on, created_by, updated_by, user_name, email, is_active, is_system_user)
+		VALUES (gen_random_uuid(), now(), now(), $1, $1, 'internal-member-sysemail-login', $2, TRUE, TRUE)`, creator, systemByEmail); err != nil {
+		t.Fatalf("seed system user: %v", err)
+	}
+	if _, err := invite(systemByEmail); !errors.As(err, &invalid) {
+		t.Errorf("invite an integration user by email: err = %v, want ValidationError", err)
+	}
+	var stillSystem bool
+	if err := pool.QueryRow(ctx, `SELECT is_system_user FROM "user" WHERE email = $1`, systemByEmail).Scan(&stillSystem); err != nil || !stillSystem {
+		t.Errorf("integration user's flag = %v, %v, want it unchanged", stillSystem, err)
+	}
+
 	var conflict *apierror.ConflictError
 	if _, err := invite(newEmail); !errors.As(err, &conflict) {
 		t.Errorf("second invite: err = %v, want ConflictError", err)
@@ -360,7 +405,7 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 		t.Errorf("re-add = %+v, %v, want the same contact REGISTERED", again, err)
 	}
 
-	// Groups can be replaced; Admin carries the account-level admin role.
+	// Groups can be replaced; Admin is the project's ADMIN role and never an account-level role.
 	roleHeld := func(role string) bool {
 		var held bool
 		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_role ur JOIN role r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.name = $2)`,
@@ -372,11 +417,20 @@ func TestInviteInternalMemberIntegration(t *testing.T) {
 	if _, err := members.SetInternalMemberGroups(ctx, project.ID, newEmail, []string{"General Access", "Admin"}, creator); err != nil {
 		t.Fatalf("SetInternalMemberGroups: %v", err)
 	}
-	if !roleHeld("customer_admin") {
-		t.Error("an Admin member should hold customer_admin")
+	if admin, err := members.IsProjectAdmin(ctx, project.ID, strings.ToUpper(newEmail)); err != nil || !admin {
+		t.Errorf("an Admin member: IsProjectAdmin = %v, %v, want true", admin, err)
 	}
-	if _, err := members.SetInternalMemberGroups(ctx, project.ID, newEmail, []string{"General Access"}, creator); err != nil || roleHeld("customer_admin") {
-		t.Errorf("dropping Admin: err = %v, customer_admin still held = %v", err, roleHeld("customer_admin"))
+	if roleHeld("customer_admin") || roleHeld("partner_admin") {
+		t.Error("an Admin member of an internal project must not hold an account-level admin role")
+	}
+	if _, err := members.SetInternalMemberGroups(ctx, project.ID, newEmail, []string{"General Access"}, creator); err != nil {
+		t.Fatalf("dropping Admin: %v", err)
+	}
+	if admin, err := members.IsProjectAdmin(ctx, project.ID, newEmail); err != nil || admin {
+		t.Errorf("after dropping Admin: IsProjectAdmin = %v, %v, want false", admin, err)
+	}
+	if roleHeld("customer_admin") || roleHeld("partner_admin") {
+		t.Error("account-level admin roles must stay unchanged")
 	}
 	var notFound *apierror.NotFoundError
 	if _, err := members.SetInternalMemberGroups(ctx, project.ID, "nobody@example.com", nil, creator); !errors.As(err, &notFound) {

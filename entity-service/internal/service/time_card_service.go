@@ -55,6 +55,29 @@ func validateApproverIDsExcludeSubmitter(approverIDs []string, submitterID strin
 	return nil
 }
 
+// dedupeApproverIDs drops repeated approver ids (compared case-insensitively,
+// first occurrence wins, order kept). A time card may list several approvers,
+// and time_card_approver is unique on (time_card_id, approver_id), so a
+// repeated id would otherwise fail the insert with a unique violation and
+// surface as a 500. A nil input stays nil: on an edit, nil means "leave the
+// approver list unchanged", while an empty non-nil list clears it.
+func dedupeApproverIDs(approverIDs []string) []string {
+	if approverIDs == nil {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(approverIDs))
+	out := make([]string, 0, len(approverIDs))
+	for _, id := range approverIDs {
+		key := strings.ToLower(id)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
 var validTimeCardState = map[domain.TimeCardState]bool{
 	domain.TimeCardStatePending:   true,
 	domain.TimeCardStateSubmitted: true,
@@ -420,6 +443,8 @@ func (s *timeCardService) CreateTimeCard(ctx context.Context, req domain.CreateT
 		return domain.TimeCardMutationResponse{}, err
 	}
 
+	req.ApproverIDs = dedupeApproverIDs(req.ApproverIDs)
+
 	view, err := s.repo.CreateTimeCard(ctx, req, userID)
 	if err != nil {
 		return domain.TimeCardMutationResponse{}, err
@@ -472,6 +497,8 @@ func (s *timeCardService) UpdateTimeCard(ctx context.Context, req domain.UpdateT
 	if err := validateApproverIDsExcludeSubmitter(req.ApproverIDs, actorID); err != nil {
 		return domain.TimeCardMutationResponse{}, err
 	}
+
+	req.ApproverIDs = dedupeApproverIDs(req.ApproverIDs)
 
 	view, err := s.repo.UpdateTimeCardFields(ctx, req, actorID)
 	if err != nil {

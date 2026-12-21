@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -46,5 +47,56 @@ func TestReadOnlyOwner_RefusedOnWritesServedOutsideEntityService(t *testing.T) {
 	newUsageMux(product, entityClient).ServeHTTP(rec, usage)
 	if rec.Code != http.StatusForbidden || product.importCalls != 0 {
 		t.Errorf("usage: status=%d importCalls=%d, want 403 and 0", rec.Code, product.importCalls)
+	}
+}
+
+// TestReadOnlyOwner_ActsAsCustomerOnAContactProject: the same owner who is
+// refused on every other project can write on one they are a contact of.
+func TestReadOnlyOwner_ActsAsCustomerOnAContactProject(t *testing.T) {
+	product := &fakeLicenseProductConsumptionClient{}
+	entityClient := &fakeProjectAccessChecker{contacts: []entity.ProjectContact{{Email: "customer@example.com", RegistrationState: "REGISTERED", Roles: []string{"USER"}}}}
+
+	license := authedRequest(http.MethodPost, "/projects/"+testLicenseProjectID+"/deployments/"+testLicenseDeploymentID+"/license", "")
+	license = license.WithContext(entity.WithViewAllReadOnly(license.Context()))
+	rec := httptest.NewRecorder()
+	newLicenseMux(product, entityClient).ServeHTTP(rec, license)
+	if rec.Code == http.StatusForbidden || product.calls != 1 {
+		t.Errorf("contact project: status=%d calls=%d, want not 403 and 1", rec.Code, product.calls)
+	}
+}
+
+func TestRefuseReadOnlyOwnerUnlessContact(t *testing.T) {
+	member := &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "me@example.com", RegistrationState: "REGISTERED"}}}
+	stranger := &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "other@example.com"}}}
+	cases := []struct {
+		name     string
+		viewAll  bool
+		lister   projectContactLister
+		wantRefs bool
+	}{
+		{"not a read-only owner", false, stranger, false},
+		{"read-only owner, contact", true, member, false},
+		{"read-only owner, not a contact", true, stranger, true},
+		{"read-only owner, invited only", true, &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "me@example.com", RegistrationState: "INVITED"}}}, true},
+		{"read-only owner, deactivated", true, &fakeRegistryEntity{contacts: []entity.ProjectContact{{Email: "me@example.com", RegistrationState: "DEACTIVATED"}}}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			if tc.viewAll {
+				req = req.WithContext(entity.WithViewAllReadOnly(req.Context()))
+			}
+			rec := httptest.NewRecorder()
+			got := refuseReadOnlyOwnerUnlessContact(rec, req, tc.lister, "p1", "me@example.com")
+			if got != tc.wantRefs || (got && rec.Code != http.StatusForbidden) {
+				t.Fatalf("refused=%v code=%d; want refused=%v", got, rec.Code, tc.wantRefs)
+			}
+		})
+	}
+	failing := &fakeRegistryEntity{err: errors.New("boom")}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req = req.WithContext(entity.WithViewAllReadOnly(req.Context()))
+	if !refuseReadOnlyOwnerUnlessContact(httptest.NewRecorder(), req, failing, "p1", "me@example.com") {
+		t.Fatal("an unreadable contact list must refuse")
 	}
 }

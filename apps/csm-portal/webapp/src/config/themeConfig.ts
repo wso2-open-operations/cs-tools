@@ -137,6 +137,17 @@ export const THEME_OPTIONS: { key: ThemeKey; label: string }[] =
     .map(({ key, label }) => ({ key, label }));
 
 /** True when `value` is a known theme key. */
+/**
+ * This portal's key for a theme named as Oxygen UI exports it
+ * ("AcrylicOrangeTheme" → "acrylicOrange"), or undefined when it has none.
+ * How a host names its theme, since the host's own keys are its own.
+ */
+export function themeKeyForLibraryName(name: string | undefined): ThemeKey | undefined {
+  if (!name) return undefined;
+  const { key } = deriveThemeMeta(name);
+  return isThemeKey(key) ? key : undefined;
+}
+
 export function isThemeKey(value: unknown): value is ThemeKey {
   return typeof value === "string" && value in THEMES;
 }
