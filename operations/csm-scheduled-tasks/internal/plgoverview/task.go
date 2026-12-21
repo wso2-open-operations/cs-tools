@@ -259,6 +259,17 @@ func emailClasses(rows []CountByLabel) []Slice {
 // chartID is the Content-ID of a chart's image; every one is unique within the email.
 func chartID(name string) string { return "plg-overview-" + name + "@report" }
 
+// windowDays is the number of days from `from` to `to` (both YYYY-MM-DD), so the note does not
+// depend on how many trend buckets happened to carry a point.
+func windowDays(from, to string) int {
+	f, err1 := time.Parse("2006-01-02", from)
+	t, err2 := time.Parse("2006-01-02", to)
+	if err1 != nil || err2 != nil || t.Before(f) {
+		return 0
+	}
+	return int(t.Sub(f).Hours()/24 + 0.5)
+}
+
 // buildReport draws the dashboard's charts as images, returned as the inline attachments that carry
 // them, and as the report that refers to them, with the three headline figures above them.
 func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOverviewReport, []notify.Attachment, error) {
@@ -298,7 +309,7 @@ func buildReport(d *Dashboard, from, to string, eligibleTotal int) (notify.PlgOv
 	// Two headline figures. Activations have no total here: they say which product's console each organisation
 	// used, so the chart shows them per product.
 	r.Stats = []notify.PlgOverviewStat{
-		{Label: "Registrations", Value: fmt.Sprintf("%d", headline), Note: fmt.Sprintf("over %d days", len(trend))},
+		{Label: "Registrations", Value: fmt.Sprintf("%d", headline), Note: fmt.Sprintf("over %d days", windowDays(from, to))},
 		{Label: "Corporate Registrations", Value: fmt.Sprintf("%d", eligibleTotal), Note: "in the period"},
 	}
 

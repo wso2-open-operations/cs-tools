@@ -17,8 +17,8 @@
 -- PLG: when an organisation first opened a product's console, per pairing. Set by the
 -- activation task from Moesif console events, only inside the organisation's trial, and
 -- only ever moved earlier. NULL means no console event has been seen. The Overview's
--- "Organisations by Activated Product" chart counts it, and a backfill fills it for
--- earlier organisations.
+-- "Organisations by Activated Product" chart counts it. Existing organisations stay NULL
+-- until the activation task's backfill (PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM) is run once.
 BEGIN;
 
 ALTER TABLE plg_org_platform ADD COLUMN IF NOT EXISTS activated_on TIMESTAMPTZ;

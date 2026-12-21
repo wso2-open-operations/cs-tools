@@ -351,3 +351,12 @@ func TestTheTrendEndsOnTheReportsLastDay(t *testing.T) {
 		t.Errorf("trend alt = %q, want it to end on the 20th (%q)", report.Trend.Alt, want)
 	}
 }
+
+func TestTheWindowNoteCountsDaysBetweenTheDates(t *testing.T) {
+	if got := windowDays("2026-12-14", "2026-12-21"); got != 7 {
+		t.Fatalf("windowDays = %d, want 7", got)
+	}
+	if got := windowDays("bad", "2026-12-21"); got != 0 {
+		t.Fatalf("windowDays on a bad date = %d, want 0", got)
+	}
+}
