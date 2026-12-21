@@ -54,6 +54,42 @@ describe("resolveInlineImages", () => {
       IMAGE_REMOVED_MESSAGE,
     );
   });
+
+  it("never reads a src inside another attribute's value, so no attribute can be added", () => {
+    // A src written inside alt: the image's own src is an ordinary path and is left alone.
+    const attack = `<img alt=" src='/${SN}' onerror=alert(1) " src="/missing">`;
+    expect(extractInlineImageIds(attack)).toEqual([]);
+    for (const state of [undefined, "data:image/png;base64,AAA"] as InlineImageState[]) {
+      expect(resolveInlineImages(attack, new Map([[SN, state]]))).toBe(attack);
+    }
+    // A real reference with such an alt: the alt stays one attribute value.
+    const tricky = `<img alt="x&quot; onerror=&quot;alert(1)" src="/${SN}">`;
+    expect(resolveInlineImages(tricky, new Map())).toBe(
+      `<img alt="x&quot; onerror=&quot;alert(1)" style="visibility:hidden">`,
+    );
+    expect(resolveInlineImages(tricky, new Map([[SN, "data:x"]]))).toBe(
+      `<img src="data:x" alt="x&quot; onerror=&quot;alert(1)">`,
+    );
+    // A single-quoted value holding a double quote is re-quoted with it escaped.
+    expect(resolveInlineImages(`<img alt='a" onerror="b' src="/${SN}">`, new Map([[SN, "data:x"]]))).toBe(
+      `<img src="data:x" alt="a&quot; onerror=&quot;b">`,
+    );
+  });
+
+  it("adds the loading style to the image's own style", () => {
+    const styled = `<img src="/${SN}" style="max-width: 100%; display: block;">`;
+    expect(resolveInlineImages(styled, new Map())).toBe(
+      `<img style="max-width: 100%; display: block;visibility:hidden">`,
+    );
+    expect(resolveInlineImages(styled, new Map([[SN, "data:x"]]))).toBe(
+      `<img src="data:x" style="max-width: 100%; display: block">`,
+    );
+  });
+
+  it("gives one id for upper- and lowercase forms of the same image", () => {
+    const upper = SN.toUpperCase();
+    expect(extractInlineImageIds(`<img src="/${upper}.iix"><img src="/${SN}.iix"><img src="${upper}">`)).toEqual([SN]);
+  });
 });
 
 const HEX = "0123456789abcdef0123456789abcdef";

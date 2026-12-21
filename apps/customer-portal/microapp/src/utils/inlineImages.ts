@@ -48,7 +48,7 @@ export function isInlineImageRefSrc(src: string): boolean {
 export function extractInlineImageRefId(src: string): string {
   const s = src.trim();
   const fromPath = s.match(/\/([a-f0-9]{32})\.iix(?:\?|#|$)/i);
-  if (fromPath) return fromPath[1];
+  if (fromPath) return fromPath[1].toLowerCase();
   const fromServiceNow = s.match(SN_ATTACHMENT_SRC);
   if (fromServiceNow) return fromServiceNow[1].toLowerCase();
   const bare = s.match(BARE_ATTACHMENT_SRC);
@@ -59,7 +59,7 @@ export function extractInlineImageRefId(src: string): string {
       .split("/")
       .pop()
       ?.trim() ?? "";
-  if (/^[a-f0-9]{32}$/i.test(tail)) return tail;
+  if (/^[a-f0-9]{32}$/i.test(tail)) return tail.toLowerCase();
   return s
     .replace(/^\//, "")
     .replace(/\.iix$/i, "")
@@ -81,13 +81,37 @@ export function toHyphenatedUuid(id: string): string {
 export const IMAGE_REMOVED_MESSAGE = "This image was removed.";
 export const IMAGE_UNAVAILABLE_MESSAGE = "This image is not available.";
 
-const IMG_TAG = /<img([^>]*?)\s+src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))([^>]*)>/gi;
+// An <img> tag read attribute by attribute: a quoted value is consumed whole, so
+// text inside one attribute (`alt=" src='…' "`) can never be taken for another.
+const IMG_TAG = /<img\b((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/gi;
+const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+type Attribute = { name: string; value?: string };
+
+function parseAttributes(text: string): Attribute[] {
+  return Array.from(text.matchAll(ATTRIBUTE), (m) => ({ name: m[1], value: m[2] ?? m[3] ?? m[4] }));
+}
+
+function srcOf(attributes: Attribute[]): string {
+  return attributes.find((a) => a.name.toLowerCase() === "src")?.value ?? "";
+}
+
+/**
+ * An <img> tag rebuilt from its attributes, each value double-quoted with any
+ * double quote in it escaped, so no value can end early and add an attribute.
+ */
+function imgTag(attributes: Attribute[]): string {
+  const text = attributes
+    .map(({ name, value }) => (value === undefined ? ` ${name}` : ` ${name}="${value.replace(/"/g, "&quot;")}"`))
+    .join("");
+  return `<img${text}>`;
+}
 
 /** The attachment ids of the inline images in an HTML string, each once. As the webapp's extractIixAttachmentIds. */
 export function extractInlineImageIds(html: string): string[] {
   const ids: string[] = [];
   for (const match of html.matchAll(IMG_TAG)) {
-    const src = match[2] ?? match[3] ?? match[4] ?? "";
+    const src = srcOf(parseAttributes(match[1]));
     if (!isInlineImageRefSrc(src)) continue;
     const id = extractInlineImageRefId(src);
     if (id && !ids.includes(id)) ids.push(id);
@@ -113,13 +137,23 @@ export type InlineImageState = string | null | "removed" | undefined;
  * hidden. Ordinary image URLs are left as they are.
  */
 export function resolveInlineImages(html: string, states: ReadonlyMap<string, InlineImageState>): string {
-  return html.replace(IMG_TAG, (match, before: string, doubleSrc, singleSrc, bareSrc, after: string) => {
-    const src = (doubleSrc ?? singleSrc ?? bareSrc ?? "") as string;
+  return html.replace(IMG_TAG, (match, attributeText: string) => {
+    const attributes = parseAttributes(attributeText);
+    const src = srcOf(attributes);
     if (!isInlineImageRefSrc(src)) return match;
     const refId = extractInlineImageRefId(src);
     const state = states.get(refId);
-    if (state === undefined) return `<img${before} style="visibility:hidden"${after}>`;
     if (state === null || state === "removed") return unavailableImageHtml(refId, state === "removed");
-    return `<img${before} src="${state}"${after}>`;
+    const others = attributes.filter((a) => !["src", "style"].includes(a.name.toLowerCase()));
+    const style = attributes
+      .find((a) => a.name.toLowerCase() === "style")
+      ?.value?.trim()
+      .replace(/;$/, "");
+    if (state === undefined) {
+      // Still loading: no src (nothing is fetched from the unusable original), and
+      // hidden, added to the image's own style.
+      return imgTag([...others, { name: "style", value: style ? `${style};visibility:hidden` : "visibility:hidden" }]);
+    }
+    return imgTag([{ name: "src", value: state }, ...others, ...(style ? [{ name: "style", value: style }] : [])]);
   });
 }
