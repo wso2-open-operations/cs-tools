@@ -20,8 +20,9 @@ Time is always logged from a case, not from the Time cards page:
      locked to non-billable for the most severe cases and can't be changed
      on those.
    - **Work log comment**: a short note on what was worked on. Required.
-   - **Approver**: the team lead who will review the card. Search by name
-     or email; you can't pick yourself.
+   - **Approvers**: one or more team leads who can review the card. Search
+     by name or email and select each one; you can't pick yourself. At least
+     one is required.
 4. Select **Submit for review**.
 
 A card is created already in the **Submitted** state; there's no draft or
@@ -34,9 +35,9 @@ deleted.
 
 ## Approval
 
-A submitted card is reviewed by the approver chosen when it was logged. A
-lead can never approve or reject their own time card, even if they are also
-an approver.
+A submitted card is reviewed by one or more approvers chosen when it was
+logged, and any one of them can approve or reject it. A lead can never
+approve or reject their own time card, even if they are also an approver.
 
 To decide a card, the lead opens **Review** (from the case's Time tracking
 tab, or from the **Approvals** tab on the Time cards page) and selects

@@ -30,7 +30,7 @@ import (
 // portal no longer writes Salesforce itself through a second service.
 //
 // NOTE: entity-service registers these routes only when it is deployed with
-// CSM_MIGRATION_PORTAL_WRITES_ENABLED=true, DATA_SOURCE=postgres, a database
+// CSM_MIGRATION_PORTAL_WRITES_ENABLED=true, a database
 // and a complete SALES_ENTITY_* connection. Any other deployment 404s, which
 // is deliberate: a portal built against them fails loudly rather than writing
 // one system and not the other. The caller keeps the pre-cutover path behind

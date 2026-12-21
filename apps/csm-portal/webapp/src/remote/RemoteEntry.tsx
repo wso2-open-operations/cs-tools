@@ -16,6 +16,7 @@
 
 import { type JSX, lazy, Suspense } from "react";
 import type { Host } from "@context/host/HostContext";
+import { loadPortalConfig } from "./portalConfig";
 
 /** What a host passes when it renders the portal. */
 export interface CsmRemoteProps {
@@ -25,40 +26,12 @@ export interface CsmRemoteProps {
   host: Host;
 }
 
-// This file is what a host application loads (see `exposes` in
-// vite.config.ts). It is fetched from this portal's own deployment, so its URL
-// tells us where that is without the address being built in.
-const remoteBase = new URL(import.meta.env.BASE_URL, new URL(import.meta.url).origin);
-
-let configLoaded: Promise<void> | undefined;
-
 /**
- * Loads this portal's own /config.js into the host's page.
- *
- * The portal reads `window.config` while its modules are evaluated, and inside
- * a host that object is the host's. config.js assigns `window.config` outright,
- * so the host's object is put back on top of the portal's keys afterwards: the
- * host keeps everything it had and the portal's keys are added alongside.
- *
- * The file is brought in with `import()`, the same way the host brought in this
- * portal's code and from the same deployment, so the page gets no script
- * element of the portal's making. A plain `window.config = {...}` file runs
- * unchanged as a module.
+ * Which version of `HostShell` this build understands. A host reads it before
+ * keeping its own top bar and side menu around the portal: a build without it
+ * draws its own header and sidebar, and must be given the whole page.
  */
-function loadPortalConfig(): Promise<void> {
-  configLoaded ??= (async () => {
-    const hostConfig = window.config;
-    const url = new URL("config.js", remoteBase).href;
-    try {
-      await import(/* @vite-ignore */ url);
-      window.config = { ...window.config, ...hostConfig };
-    } catch {
-      window.config = hostConfig;
-      throw new Error(`Could not load ${url}`);
-    }
-  })();
-  return configLoaded;
-}
+export const hostShellVersion = 1;
 
 // Imported only once the config is in place, because the portal's config
 // modules read it as soon as they are evaluated.

@@ -53,7 +53,7 @@ describe("timeCardTotals", () => {
       date: "2026-06-27",
       breakdown: { ...emptyBreakdown(), analysisDebugging: 60 },
       workLogComment: "Investigated root cause.",
-      approverId: "lead-1",
+      approverIds: ["lead-1"],
     };
 
     it("passes a complete draft", () => {
@@ -65,7 +65,7 @@ describe("timeCardTotals", () => {
         date: "",
         breakdown: emptyBreakdown(),
         workLogComment: "   ",
-        approverId: undefined,
+        approverIds: undefined,
       });
       expect(errors.date).toBeDefined();
       expect(errors.minutes).toBeDefined();
@@ -79,15 +79,20 @@ describe("timeCardTotals", () => {
     it("does not require an approver when requireApprover is false", () => {
       const errors = timeCardDraftErrors({
         ...valid,
-        approverId: undefined,
+        approverIds: undefined,
         requireApprover: false,
       });
       expect(errors.approver).toBeUndefined();
       expect(errors).toEqual({});
     });
 
+    it("rejects an empty approver list but accepts several", () => {
+      expect(timeCardDraftErrors({ ...valid, approverIds: [] }).approver).toBeDefined();
+      expect(timeCardDraftErrors({ ...valid, approverIds: ["lead-1", "lead-2"] })).toEqual({});
+    });
+
     it("still requires an approver by default", () => {
-      const errors = timeCardDraftErrors({ ...valid, approverId: undefined });
+      const errors = timeCardDraftErrors({ ...valid, approverIds: undefined });
       expect(errors.approver).toBeDefined();
     });
 

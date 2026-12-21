@@ -56,7 +56,7 @@ func MapCommentCreate(r entity.CreateCommentResponse) CommentCreateResponse {
 	return CommentCreateResponse{
 		ID:        r.Comment.ID,
 		CreatedOn: r.Comment.CreatedOn,
-		CreatedBy: userRefDisplayName(r.Comment.CreatedBy),
+		CreatedBy: r.Comment.CreatedBy,
 	}
 }
 

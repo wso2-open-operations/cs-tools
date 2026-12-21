@@ -13,22 +13,22 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-package main
 
-import "testing"
+import { describe, expect, it } from "vitest";
+import { deployedProductProjectKind } from "@features/csm-projects/utils/deployments";
 
-func TestIsLoopbackEndpoint(t *testing.T) {
-	for endpoint, want := range map[string]bool{
-		"http://127.0.0.1:10000/devstoreaccount1": true,
-		"http://localhost:10000":                  true,
-		"http://[::1]:10000":                      true,
-		"":                                        false,
-		"https://acct.blob.core.windows.net":      false,
-		"http://10.0.0.5:10000":                   false,
-		"not a url":                               false,
-	} {
-		if got := isLoopbackEndpoint(endpoint); got != want {
-			t.Errorf("isLoopbackEndpoint(%q) = %v, want %v", endpoint, got, want)
-		}
-	}
-}
+describe("deployedProductProjectKind", () => {
+  it.each([
+    ["Internal App Support", "internal"],
+    ["Cloud Support", "cloud"],
+    ["Cloud Evaluation Support", "cloud"],
+    ["Subscription", "software"],
+    ["Managed Cloud Subscription", "software"],
+    ["Cloud Support - Platformer", "software"],
+    [undefined, undefined],
+    [null, undefined],
+    ["", undefined],
+  ])("%s -> %s", (name, kind) => {
+    expect(deployedProductProjectKind(name)).toBe(kind);
+  });
+});

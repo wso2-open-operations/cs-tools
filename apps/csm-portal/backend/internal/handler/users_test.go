@@ -1859,10 +1859,43 @@ func TestListSavedFilterViews(t *testing.T) {
 		if gotKey != "cases" {
 			t.Errorf("listKey = %q, want cases", gotKey)
 		}
+		if got := w.Body.String(); got != `{"views":[{"name":"Open","qs":"states=open"}]}` {
+			t.Errorf("body = %q, want the upstream body unchanged", got)
+		}
+	})
+
+	t.Run("upstream 404 (caller has no user row) returns an empty list", func(t *testing.T) {
+		entityClient := &mockEntityUserClient{
+			listSavedFilterViewsFn: func(_ context.Context, _ string) ([]byte, error) {
+				return nil, &apierror.Error{
+					StatusCode: http.StatusNotFound,
+					Body:       `{"code":404,"message":"no user found with that email"}`,
+				}
+			},
+		}
+		h := NewUsersHandler(&mockSCIMClient{}, entityClient, testDirectory(t), nil)
+		r := withUser(httptest.NewRequest(http.MethodGet, "/users/me/saved-filter-views?listKey=cases", nil))
+		w := httptest.NewRecorder()
+		h.ListSavedFilterViews(w, r)
+		assertStatus(t, w, http.StatusOK)
+		var got struct {
+			Views []json.RawMessage `json:"views"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode body %q: %v", w.Body.String(), err)
+		}
+		if got.Views == nil || len(got.Views) != 0 {
+			t.Errorf("views = %v, want a non-nil empty array (body %q)", got.Views, w.Body.String())
+		}
 	})
 
 	t.Run("upstream errors are mapped correctly", func(t *testing.T) {
 		for _, tc := range upstreamErrorsGeneric("Failed to list saved filter views.") {
+			// "apierror 404" is excluded: ListSavedFilterViews deliberately
+			// maps a 404 to an empty list (covered above).
+			if tc.name == "apierror 404" {
+				continue
+			}
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				entityClient := &mockEntityUserClient{

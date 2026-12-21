@@ -18,12 +18,14 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
 )
 
 type mockInternalAccountClient struct {
@@ -200,4 +202,93 @@ func TestInternalAccountHandler(t *testing.T) {
 			t.Errorf("body %q does not carry the upstream reason", w.Body.String())
 		}
 	})
+}
+
+type stubIdentity struct {
+	info  *scim.UserInfo
+	err   error
+	calls int
+}
+
+func (s *stubIdentity) SearchUser(context.Context, string) (*scim.UserInfo, error) {
+	s.calls++
+	return s.info, s.err
+}
+
+func TestInviteProjectContact_NameFromIdentityProvider(t *testing.T) {
+	const id = "123e4567-e89b-12d3-a456-426614174000"
+	invite := func(m *mockInternalAccountClient, idp *stubIdentity, body string) *httptest.ResponseRecorder {
+		r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(body)))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		NewInternalAccountHandler(m).WithIdentityLookup(idp).InviteProjectContact(w, r)
+		return w
+	}
+	const emailOnly = `{"email":"jane@wso2.com","roles":["Portal user"]}`
+
+	t.Run("fills the name on an internal project", func(t *testing.T) {
+		m, idp := &mockInternalAccountClient{}, &stubIdentity{info: &scim.UserInfo{FirstName: " Jane ", LastName: "Doe"}}
+		assertStatus(t, invite(m, idp, emailOnly), http.StatusCreated)
+		for _, want := range []string{`"firstName":"Jane"`, `"lastName":"Doe"`, `"email":"jane@wso2.com"`, `"roles":["Portal user"]`} {
+			if !strings.Contains(m.gotBody, want) {
+				t.Errorf("forwarded body %s lacks %s", m.gotBody, want)
+			}
+		}
+	})
+
+	t.Run("keeps a name the caller sent", func(t *testing.T) {
+		m, idp := &mockInternalAccountClient{}, &stubIdentity{info: &scim.UserInfo{FirstName: "Jane", LastName: "Doe"}}
+		body := `{"email":"jane@wso2.com","firstName":"Sent","roles":["Portal user"]}`
+		assertStatus(t, invite(m, idp, body), http.StatusCreated)
+		if m.gotBody != body || idp.calls != 0 {
+			t.Errorf("body = %s, lookups = %d, want the body unchanged and no lookup", m.gotBody, idp.calls)
+		}
+	})
+
+	t.Run("replaces every spelling of a blank name key", func(t *testing.T) {
+		m, idp := &mockInternalAccountClient{}, &stubIdentity{info: &scim.UserInfo{FirstName: "Jane", LastName: "Doe"}}
+		assertStatus(t, invite(m, idp, `{"Email":"jane@wso2.com","firstname":"","LASTNAME":" ","roles":["Portal user"]}`), http.StatusCreated)
+		if strings.Contains(strings.ToLower(m.gotBody), `"firstname":""`) || strings.Count(strings.ToLower(m.gotBody), "firstname") != 1 {
+			t.Errorf("forwarded body %s still carries a caller spelling of the name", m.gotBody)
+		}
+		if !strings.Contains(m.gotBody, `"firstName":"Jane"`) || !strings.Contains(m.gotBody, `"lastName":"Doe"`) {
+			t.Errorf("forwarded body %s lacks the identity provider's name", m.gotBody)
+		}
+	})
+
+	t.Run("leaves a project with a Salesforce record alone", func(t *testing.T) {
+		m, idp := &mockInternalAccountClient{external: true}, &stubIdentity{info: &scim.UserInfo{FirstName: "Jane"}}
+		assertStatus(t, invite(m, idp, emailOnly), http.StatusCreated)
+		if m.gotBody != emailOnly || idp.calls != 0 {
+			t.Errorf("body = %s, lookups = %d, want the body unchanged and no lookup", m.gotBody, idp.calls)
+		}
+	})
+
+	for name, raw := range map[string]string{
+		"a name that is not text":   `{"email":"jane@wso2.com","firstName":5}`,
+		"two spellings of email":    `{"email":"a@wso2.com","Email":"b@wso2.com"}`,
+		"an email that is not text": `{"email":["a@wso2.com"]}`,
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			m, idp := &mockInternalAccountClient{}, &stubIdentity{info: &scim.UserInfo{FirstName: "Jane", LastName: "Doe"}}
+			assertStatus(t, invite(m, idp, raw), http.StatusBadRequest)
+			if m.gotBody != "" || idp.calls != 0 {
+				t.Errorf("entity called with %q, lookups = %d, want neither", m.gotBody, idp.calls)
+			}
+		})
+	}
+
+	for name, idp := range map[string]*stubIdentity{
+		"not in the identity provider": {},
+		"no name on file":              {info: &scim.UserInfo{}},
+		"lookup failed":                {err: errors.New("boom")},
+	} {
+		t.Run("refuses when "+name, func(t *testing.T) {
+			m := &mockInternalAccountClient{}
+			assertStatus(t, invite(m, idp, emailOnly), http.StatusBadRequest)
+			if m.gotBody != "" {
+				t.Errorf("entity service was called with %s", m.gotBody)
+			}
+		})
+	}
 }

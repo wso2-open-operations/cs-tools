@@ -14,7 +14,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { inlineImageMaxBytes } from "@config/attachmentLimitsConfig";
 import {
   inlineImageRefusal,
   rememberInlineImageSize,
@@ -75,7 +74,7 @@ function dataUriToFile(src: string): File | null {
  * content would embed the whole image in the comment, so each one is handed to
  * the editor's uploader like a pasted picture file (its `src` becomes the local
  * preview), or removed with its refusal reason when it cannot be taken: no
- * uploader, an unsupported type, over the size limit or the draft's room.
+ * uploader, an unsupported type, over the size limit (`maxBytes`) or the draft's room.
  * Other images (https, stored, blob) are left as they are. Mutates `dom`;
  * returns the room left.
  */
@@ -84,6 +83,7 @@ export function uploadPastedDataImages(
   room: InlineImageRoom,
   upload: ImageUploadHandler | undefined,
   onRefused: (reason: ImagePasteRefusal) => void,
+  maxBytes: number,
 ): InlineImageRoom {
   let left = room;
   for (const img of Array.from(dom.querySelectorAll("img"))) {
@@ -100,7 +100,7 @@ export function uploadPastedDataImages(
     // Reject by decoded length first (whitespace in the payload does not count):
     // a huge image is not worth decoding.
     const estimate = dataImageBytes(src);
-    if (estimate && estimate.bytes > inlineImageMaxBytes()) {
+    if (estimate && estimate.bytes > maxBytes) {
       refuse("size");
       continue;
     }
@@ -114,11 +114,11 @@ export function uploadPastedDataImages(
       refuse("type");
       continue;
     }
-    if (file.size > inlineImageMaxBytes()) {
+    if (file.size > maxBytes) {
       refuse("size");
       continue;
     }
-    const refusal = inlineImageRefusal(left, file.size);
+    const refusal = inlineImageRefusal(left, file.size, maxBytes);
     if (refusal) {
       refuse(refusal);
       continue;

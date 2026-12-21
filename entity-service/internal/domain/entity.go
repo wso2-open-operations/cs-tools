@@ -776,6 +776,13 @@ type CreatedProject struct {
 // portal gets.
 const InternalProjectTypeName = "Internal App Support"
 
+// CloudProjectTypeNames are the project_type.name values of the cloud project
+// types, matched exactly: "Cloud Support" and "Cloud Evaluation Support". A
+// SERVICE product (a cloud product) is deployed without a version in them.
+// Other types with "Cloud" in the name ("Managed Cloud Subscription", "Cloud
+// Support - Platformer") are not in this set.
+var CloudProjectTypeNames = []string{"Cloud Support", "Cloud Evaluation Support"}
+
 // InternalProjectDeploymentName names the PRIMARY_PRODUCTION deployment every
 // such project is created with.
 const InternalProjectDeploymentName = "Production"
@@ -2520,10 +2527,14 @@ type Product struct {
 // SearchQuery is matched case-insensitively against name. Class optionally
 // restricts results to a single product class; the set of accepted values
 // and the default applied when it is empty are set by the product service.
+// Classes optionally restricts results to any of several product classes; it
+// is applied in the query before pagination, so Total counts the filtered
+// set. When both Class and Classes are set a product must satisfy both.
 type SearchProductsRequest struct {
 	Pagination  Pagination `json:"pagination"`
 	SearchQuery string     `json:"searchQuery"`
 	Class       string     `json:"class"`
+	Classes     []string   `json:"classes,omitempty"`
 }
 
 // SearchProductsResponse is the paginated result of a product search.
@@ -2964,7 +2975,10 @@ type SearchProjectsByProductVersionResponse struct {
 }
 
 // CreateDeployedProductRequest is the input for POST /deployed-products.
-// ProjectID, DeploymentID, ProductID, and VersionID are required.
+// ProjectID, DeploymentID and ProductID are required. VersionID is required
+// except for an INTERNAL_APP product (empty) and a SERVICE product in a Cloud
+// Support or Cloud Evaluation Support project (optional: empty, or a version of
+// the product).
 type CreateDeployedProductRequest struct {
 	ProjectID    string   `json:"projectId"`
 	DeploymentID string   `json:"deploymentId"`
@@ -4849,6 +4863,10 @@ const (
 	// when the CSM portal backend asks for deleted rows (see
 	// SearchAttachmentsRequest.DeletedOnly); it has no file and no link.
 	AttachmentStatusDeleted AttachmentStatus = "deleted"
+	// AttachmentStatusExpired marks a row whose file was removed because its work
+	// item stayed closed past the retention period. Listed like a deleted one, and
+	// told apart from it so a client can say why the file is gone.
+	AttachmentStatusExpired AttachmentStatus = "expired"
 )
 
 // Attachment represents a file attachment linked to a reference entity.
@@ -6601,6 +6619,10 @@ type Team struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// HasAccounts is true when an account names the team as its CRE or SRE team
+	// (account.cre_team_id / sre_team_id), which is what tells an account-based
+	// team from a rota-only one of the same type.
+	HasAccounts bool `json:"hasAccounts"`
 }
 
 // SearchTeamsFilters are the optional filters of POST /teams/search.

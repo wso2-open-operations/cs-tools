@@ -31,6 +31,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/usermanagement"
 )
 
@@ -83,6 +84,9 @@ const invitationStatusProcessing = "PROCESSING"
 // anything, compared case-insensitively against the contact list's status.
 const membershipStateDeactivated = "DEACTIVATED"
 
+// membershipStateRegistered is the state entity-service scopes a caller to.
+const membershipStateRegistered = "REGISTERED"
+
 // entityProjectResolver is the subset of the entity client ContactHandler
 // needs — just enough to resolve a project's Salesforce ID for the
 // downstream project-contact onboarding service, which is keyed on it.
@@ -118,6 +122,11 @@ type contactsClient interface {
 	ValidateProjectContact(ctx context.Context, req usermanagement.ValidationPayload) (contact *usermanagement.Contact, conflict bool, err error)
 }
 
+// identityLookup finds a person in the identity provider (SCIM).
+type identityLookup interface {
+	SearchUserWithName(ctx context.Context, email string) (*scim.UserInfo, error)
+}
+
 // ContactHandler handles HTTP requests for project contact/membership
 // management, backed by a separate microservice (not entity-service, not
 // SCIM) keyed on the project's Salesforce ID.
@@ -125,6 +134,9 @@ type ContactHandler struct {
 	entity      entityProjectResolver
 	contacts    contactsClient
 	memberships membershipsClient
+	// identity supplies the name of a person added to an Internal App Support
+	// project, so the admin does not type it. Nil leaves those names as sent.
+	identity identityLookup
 	// portalContactsEnabled is CSM_MIGRATION_PORTAL_CONTACTS_ENABLED. On, the
 	// contact list, the admin check and every write below go to
 	// entity-service and the CSM database; off, they go to the pre-cutover
@@ -143,6 +155,13 @@ func NewContactHandler(entityClient entityProjectResolver, contactsClient contac
 		memberships:           memberships,
 		portalContactsEnabled: portalContacts && memberships != nil,
 	}
+}
+
+// WithIdentityLookup makes adds to an Internal App Support project take the
+// person's name from the identity provider.
+func (h *ContactHandler) WithIdentityLookup(identity identityLookup) *ContactHandler {
+	h.identity = identity
+	return h
 }
 
 // PortalContactsEnabled reports the handler's effective mode: true only when
@@ -226,9 +245,18 @@ func (h *ContactHandler) CreateProjectContact(w http.ResponseWriter, r *http.Req
 		if !h.requireProjectAdmin(w, r, user, projectID) {
 			return
 		}
+		membershipReq := dto.BuildCreateProjectMembershipRequest(req, user.Email)
+		if h.isInternalAppProject(r.Context(), user, projectID) {
+			// The name comes from the identity provider, never from the browser.
+			first, last, ok := h.lookupInviteeName(w, r, user, req.ContactEmail)
+			if !ok {
+				return
+			}
+			membershipReq.FirstName, membershipReq.LastName = first, last
+		}
 		wctx, cancel := entityWriteContext(r)
 		defer cancel()
-		membership, err := h.memberships.CreateProjectMembership(wctx, projectID, dto.BuildCreateProjectMembershipRequest(req, user.Email))
+		membership, err := h.memberships.CreateProjectMembership(wctx, projectID, membershipReq)
 		if invitationOutcomeUnknown(err) {
 			// The answer was lost, not refused: entity-service keeps going
 			// and commits, so reporting a failure here would tell the admin
@@ -431,6 +459,9 @@ func (h *ContactHandler) ValidateProjectContact(w http.ResponseWriter, r *http.R
 			mapUpstreamError(w, err, "Failed to validate project contact.")
 			return
 		}
+		if result.Valid && h.writeInternalAppInvitee(w, r, user, projectID, email) {
+			return
+		}
 		writeEntityContactValidation(w, r, user, projectID, result)
 		return
 	}
@@ -471,6 +502,63 @@ func (h *ContactHandler) ValidateProjectContact(w http.ResponseWriter, r *http.R
 		IsContactValid: true,
 		Message:        dto.ContactValidationMsgNewContact,
 	})
+}
+
+// isInternalAppProject reports whether the project is an Internal App Support
+// project. It is false, without a read, when no identity lookup is wired. A
+// failed read is logged and counts as "no", so the add keeps the flow every
+// other project type has and is never blocked by this check.
+func (h *ContactHandler) isInternalAppProject(ctx context.Context, user *middleware.UserInfo, projectID string) bool {
+	if h.identity == nil {
+		return false
+	}
+	project, err := h.entity.GetProject(ctx, projectID)
+	if err != nil {
+		slog.WarnContext(ctx, "entity GetProject failed; adding the contact without the identity provider's name", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
+		return false
+	}
+	return isInternalAppSupportType(project.SubscriptionType)
+}
+
+// lookupInviteeName returns the first and last name the identity provider
+// holds for email. When it cannot, it writes the 400 and reports ok=false.
+func (h *ContactHandler) lookupInviteeName(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, email string) (first, last string, ok bool) {
+	info, err := h.identity.SearchUserWithName(r.Context(), email)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "scim SearchUser failed", "userID", user.UserID, "err", summarizeErr(err))
+		writeError(w, http.StatusBadRequest, "Could not look up this email in the identity provider. Please try again.")
+		return "", "", false
+	}
+	if info == nil {
+		writeError(w, http.StatusBadRequest, "No matching user was found in the identity provider for this email. Please verify the email address.")
+		return "", "", false
+	}
+	first, last = strings.TrimSpace(info.FirstName), strings.TrimSpace(info.LastName)
+	if first == "" || last == "" {
+		writeError(w, http.StatusBadRequest, "The identity provider has no full name on file for this email.")
+		return "", "", false
+	}
+	return first, last, true
+}
+
+// writeInternalAppInvitee answers a valid validation of an Internal App
+// Support project with the person's name, so the form shows it read-only. It
+// reports true when it wrote a response, which is also the case for a failed
+// lookup. For any other project type it writes nothing and reports false.
+func (h *ContactHandler) writeInternalAppInvitee(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID, email string) bool {
+	if !h.isInternalAppProject(r.Context(), user, projectID) {
+		return false
+	}
+	first, last, ok := h.lookupInviteeName(w, r, user, email)
+	if !ok {
+		return true
+	}
+	writeJSONValue(w, http.StatusOK, dto.ContactValidationResponse{
+		IsContactValid: true,
+		Message:        dto.ContactValidationMsgNewContact,
+		ContactDetails: &dto.Contact{Email: email, FirstName: &first, LastName: last},
+	})
+	return true
 }
 
 // writeEntityContactValidation answers ValidateProjectContact from
@@ -581,6 +669,9 @@ func (h *ContactHandler) ResendProjectContactInvitation(w http.ResponseWriter, r
 //     (dto.AccountAdminRoles, from GET /users/me), which the migration
 //     carries into user_role and the Salesforce ingest keeps derived from
 //     there, or the project's own ADMIN role on the caller's membership.
+//     On an Internal App Support project the account admin role does not
+//     count (it is account-wide, so it would make the holder an admin of a
+//     project they do not administer): only the project's own ADMIN does.
 //   - The caller has an active membership on this project. user_role has no
 //     account or project column, so without this an admin of one customer
 //     could manage the contacts of any project whose id they know.
@@ -595,6 +686,17 @@ func (h *ContactHandler) requireProjectAdmin(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	accountAdmin := hasAccountAdminRole(me.Roles)
+	if accountAdmin {
+		project, err := h.entity.GetProject(r.Context(), projectID)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
+			mapUpstreamError(w, err, "Failed to retrieve project details.")
+			return false
+		}
+		if isInternalAppSupportType(project.SubscriptionType) {
+			accountAdmin = false
+		}
+	}
 
 	contacts, err := h.memberships.ListProjectContacts(r.Context(), projectID)
 	if err != nil {
@@ -613,6 +715,35 @@ func (h *ContactHandler) requireProjectAdmin(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	return true
+}
+
+// projectContactLister is the one membership read the Internal App Support
+// admin check needs.
+type projectContactLister interface {
+	ListProjectContacts(ctx context.Context, projectID string) ([]entity.ProjectContact, error)
+}
+
+// internalAppProjectAdmin reports whether project is an Internal App Support
+// project and, if so, whether email holds that project's own Admin role. An
+// account-wide customer_admin/partner_admin does not count there: on that
+// project type every admin-only action belongs to the project's Admin group.
+// For any other project type it returns (false, false, nil) without reading
+// the contacts, and the caller keeps its existing role-based decision.
+func internalAppProjectAdmin(ctx context.Context, lister projectContactLister, project entity.ProjectDetailsView, email string) (internalApp, projectAdmin bool, err error) {
+	if !isInternalAppSupportType(project.SubscriptionType) {
+		return false, false, nil
+	}
+	contacts, err := lister.ListProjectContacts(ctx, project.ID)
+	if err != nil {
+		return true, false, err
+	}
+	return true, hasProjectAdminRole(contacts, email), nil
+}
+
+// isInternalAppSupportType reports whether the entity-service subscription type
+// is Internal App Support (stored lowercase with underscores).
+func isInternalAppSupportType(subscriptionType string) bool {
+	return strings.EqualFold(strings.TrimSpace(subscriptionType), "internal_app_support")
 }
 
 // hasAccountAdminRole reports whether roles include one of dto.AccountAdminRoles.

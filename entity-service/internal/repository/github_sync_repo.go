@@ -69,6 +69,11 @@ type GithubSyncRepository interface {
 	// a nil mapping and no error: a repository we do not map is one we do not
 	// handle, which is ordinary rather than exceptional.
 	RepoMapping(ctx context.Context, owner, repository string) (*RepoMapping, error)
+	// IsSMETeamRepository reports whether owner/repository is the repository of
+	// an SME team (sme_git_issue_team), compared case-insensitively. Such a
+	// repository sends webhooks only for the SME Git issue state recorder and
+	// is never a service-request sync repository.
+	IsSMETeamRepository(ctx context.Context, owner, repository string) (bool, error)
 	// RepoForAccount is RepoMapping's other direction: which repository an
 	// account's issues are filed in. Needed when the caller has a case rather
 	// than a webhook -- filing an issue starts from the account, not the repo.
@@ -143,6 +148,19 @@ func (r *githubSyncRepository) RepoMapping(ctx context.Context, owner, repositor
 		return nil, fmt.Errorf("github: repo mapping for %s/%s: %w", owner, repository, err)
 	}
 	return &m, nil
+}
+
+// IsSMETeamRepository implements GithubSyncRepository. A plain query on the
+// unique lower(repository) index: cheap enough to run per delivery.
+func (r *githubSyncRepository) IsSMETeamRepository(ctx context.Context, owner, repo string) (bool, error) {
+	ctx = withGithubSystemIdentity(ctx)
+	var found bool
+	if err := r.db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sme_git_issue_team WHERE lower(repository) = lower($1))`,
+		owner+"/"+repo).Scan(&found); err != nil {
+		return false, fmt.Errorf("github: SME team check for %s/%s: %w", owner, repo, err)
+	}
+	return found, nil
 }
 
 // AccountProject implements GithubSyncRepository.

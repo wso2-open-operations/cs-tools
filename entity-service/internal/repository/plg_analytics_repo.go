@@ -14,6 +14,7 @@ import (
 // AnalyticsRepository serves the dashboard and the work queue.
 type AnalyticsRepository interface {
 	Dashboard(ctx context.Context, rng domain.AnalyticsRange) (*domain.DashboardAnalytics, error)
+	DashboardDrilldown(ctx context.Context, req domain.DashboardDrilldownRequest, rng domain.AnalyticsRange) ([]domain.DrilldownRegistration, int, error)
 	WorkQueue(ctx context.Context, f domain.WorkQueueFilters) (*domain.WorkQueueResponse, error)
 }
 

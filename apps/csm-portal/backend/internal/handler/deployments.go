@@ -23,8 +23,17 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
+)
+
+// duplicateInternalAppUpstreamMsg is the entity service's refusal for an internal app
+// the deployment already holds; the portal answers it with its own fixed text.
+const (
+	duplicateInternalAppUpstreamMsg  = "already deployed in this deployment"
+	ErrMsgInternalAppAlreadyDeployed = "This internal app is already deployed in this deployment."
 )
 
 // injectDeploymentID merges a deployment ID into a JSON request body as deploymentIds: [id].
@@ -379,6 +388,12 @@ func (h *DeploymentHandler) PostDeployedProduct(w http.ResponseWriter, r *http.R
 	result, err := h.entity.PostDeployedProduct(r.Context(), entityBody)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity PostDeployedProduct failed", "userID", user.UserID, "deploymentID", deploymentID, "err", err)
+		var apiErr *apierror.Error
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict &&
+			strings.Contains(upstreamErrorMessage(apiErr.Body, ""), duplicateInternalAppUpstreamMsg) {
+			writeError(w, http.StatusConflict, ErrMsgInternalAppAlreadyDeployed)
+			return
+		}
 		mapUpstreamErrorGeneric(w, err, "Failed to create deployed product.")
 		return
 	}
