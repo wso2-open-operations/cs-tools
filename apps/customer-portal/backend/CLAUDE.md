@@ -69,9 +69,9 @@ the separate, earlier entity-service that `apps/customer-portal/backend` (the or
 calls. The two are different services with overlapping but not identical APIs — before porting an
 endpoint, verify it actually exists on `cs-tools/entity-service` (check
 `entity-service/internal/server/routes.go` and `entity-service/openapi.yaml`), and note that many
-of its routes are **ServiceNow-only** (registered only when the service runs with
-`DATA_SOURCE=servicenow`; see `entity-service/internal/config/config.go`) — a Postgres-mode
-deployment will 404 on those. If the existing backend has an endpoint with no `cs-tools/entity-service`
+of its routes are only registered under particular settings (see
+`entity-service/internal/config/config.go`) — a deployment without them will 404. If the existing
+backend has an endpoint with no `cs-tools/entity-service`
 equivalent at all (e.g. `GET /metadata` — entity-service has no metadata endpoint), do not invent
 one; add a code comment at the call site noting the gap and flag it instead of fabricating a
 response.
@@ -91,6 +91,24 @@ similar-looking URL). Before implementing anything new, grep
 `apps/customer-portal/backend/modules/entity/entity.bal` (or the relevant sibling module) for the
 function that would call it, and check what it actually resolves to — a route only earns
 a place in this backend once both checks pass.
+
+## Product catalogue visibility
+
+`GET /products` and `POST /products/search` share `ProductHandler.writeCustomerProducts`: it asks
+entity-service for one page with `classes` set to the customer-visible classes (`software` only; the portal's `product_model` hint
+means software), so `service` and `internal_app` never reach a customer. Customers do not add
+cloud (service) products themselves, the support team does, so they stay out of the add-product list
+and `totalRecords`/`hasMore` describe the filtered set. The class filter runs in entity-service
+before pagination; never paginate upstream and filter afterwards, that is what left the add-product
+dropdown with short pages. The client's `class` is a hint (`product_model` or `software`, both meaning software); POST
+rejects any other value (`service` and `internal_app` included) with 400, GET returns an empty page
+for it without an upstream call. Deploy entity-service first. Today's entity-service decodes strictly, so one without
+`classes` rejects the field with a 400, which the portal forwards (400 with entity-service's message)
+on both routes until entity-service is deployed. For an entity-service that ignores the field instead,
+the handler checks every returned item against the customer-visible classes and answers 500 (logging
+only a count) if any is not. That check is a deploy-order safety net, not a filter: it never trims or
+re-pages. `POST /products/search` was unregistered once as an unscoped route and is registered
+again with these rules. There is no rate limiting on these routes.
 
 ## Other upstream services
 
@@ -726,14 +744,13 @@ When you add a new endpoint, add the equivalent trimming — read the field care
 including it; when in doubt whether a field is customer-appropriate, leave it out and note why in
 a comment on the DTO struct (see `internal/dto/case.go` for examples).
 
-**Data-source normalization is a second job of the DTO layer.** Unlike projects and cases,
-entity-service's account endpoints (`GET /accounts/{id}`, `POST /accounts/search`) return a
-genuinely different wire shape depending on whether it's deployed with `DATA_SOURCE=postgres` or
-`DATA_SOURCE=servicenow` — see `internal/entity/types.go`'s `AccountDetail`/`AccountSummary`
-comments for how the two shapes are unioned into one Go struct (their JSON keys never collide) and
-`internal/dto/account.go` for how the DTO mapper picks whichever fields the active data source
-populated (e.g. `Tier` prefers entity-service's `tier`, falling back to `classification`) to
-produce one consistent contract for the frontend regardless of which data source is live. This is
+**Shape normalization is a second job of the DTO layer.** Unlike projects and cases,
+entity-service's account endpoints (`GET /accounts/{id}`, `POST /accounts/search`) have structs
+that carry both the PostgreSQL shape and the earlier ServiceNow-era one — see
+`internal/entity/types.go`'s `AccountDetail`/`AccountSummary` comments for how the two shapes are
+unioned into one Go struct (their JSON keys never collide) and `internal/dto/account.go` for how
+the DTO mapper picks whichever fields entity-service populated (e.g. `Tier` prefers entity-service's
+`tier`, falling back to `classification`) to produce one consistent contract for the frontend. This is
 a genuine advantage of the DTO-mapping convention over raw passthrough — `apps/csm-portal/backend`
 has to model this as an OpenAPI `oneOf` in its spec and pass the ambiguity on to the frontend;
 here, it's resolved once in the mapper. Also deliberately excluded from account DTOs: `ArrToday`
@@ -1149,7 +1166,9 @@ The portal deliberately does **not** write to Salesforce itself for this. entity
 `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` (`ContactHandler`) — moves project contacts off the pre-cutover onboarding service: the contact list and the admin check read the CSM database, and the writes go to entity-service, which updates Postgres and Salesforce in one transaction. It is one flag on purpose: the admin check behind every write reads the same list, so the list and the writes must never point at different sources. The invite pre-check (`POST /projects/{id}/contacts/validate`) follows it too: on, it calls entity-service's dry run `POST /projects/{id}/contacts/validate` (same `InvitationValidator` as the invite, no writes) after `requireProjectAdmin`, and maps the verdict onto the unchanged webapp contract (200 + `isContactValid`, 409 with the fixed conflict message, 403/400 with entity-service's user-facing message; a failed check gets a generic message via `mapUpstreamError`).
 
 - **Invite, role change and remove** each have both paths. Off, they take the pre-cutover path unchanged, so the rollback is this flag. The flag is ANDed with the entity client being non-nil, so a misconfiguration cannot select a path with no client behind it.
-- **The portal authorizes every write itself.** entity-service only checks that the caller is an allow-listed internal client, so `requireProjectAdmin` refuses with `403` unless the caller is an admin by either signal and also has an active membership on the project being changed. The signals are the global account admin role (`customer_admin` or `partner_admin`, from `GET /users/me`) or the project-level `ADMIN` role on the caller's own, non-deactivated contact row in that project's list. The membership check is required in every case and is what ties an admin to a project, since `user_role` has no project column. The contact list keeps two separate flags: `isCsAdmin` is the project `ADMIN` role only and is the editable one (the webapp sends it back on edit), while `isAccountAdmin` is read-only and true when the contact row's `accountRoles` has an account admin role; it is never read on the write path. The Admin badge, `isCsAdmin || isAccountAdmin`, is for the UI to compose. Never add a write on this path without it. When this path is on, the route middleware for the five contact write routes (`middleware.RequireRolesOrDefer`, chosen in `registerContactRoutes` from `ContactHandler.PortalContactsEnabled()`) defers to that check, so a project-only admin reaches the handler; the internal-write-role gate still applies first. On the legacy path the routes keep `middleware.RequireRoles` and still require the account-level role.
+- **An INTERNAL-type user's own Admin contact has the customer-admin privileges on that project, whatever their global role; external users are unchanged.** `PATCH /projects/{id}` (AI and verification settings; `PatchProject`) and the registry-token admin powers (`RegistryHandler.isAdminFor`: service tokens, other users' tokens, all-token search/delete/regenerate) accept a global `customer_admin` (registry: also `partner_admin`) or, only when `GET /users/me` says `userType` is INTERNAL, the caller's own non-deactivated `ADMIN` contact row on that project (which also ties them to it). An external user without the global role is refused there, as before. A read-only account owner is an admin only through that Admin contact, never through a global role. Contact writes (`requireProjectAdmin`) are unchanged. The `PATCH` route uses `middleware.RequirePermissionOrDefer`: a caller holding `projects:update` is let through with the granted action recorded (`GrantedActionFromContext`), any other caller is let through unrecorded and `PatchProject` then requires the project Admin contact, so a route that defers must keep its handler check unconditional. On an Internal App Support project the global role never counts: only the project's own `ADMIN` does (the configured WSO2 `adminRole` still counts for the registry). If the project-contact read fails, `isAdminFor` falls back to non-admin (logged) so an owner can still list, delete or regenerate their own token; it never grants admin on an unknown answer.
+- **Adding a user to an Internal App Support project takes the name from SCIM, not the form.** With portal contacts on, `POST /projects/{id}/contacts/validate` and `POST /projects/{id}/contacts` read the project's `subscriptionType` (one `GetProject`) after `requireProjectAdmin`, and only for `internal_app_support` call SCIM `SearchUserWithName` for the email. Validate answers `contactDetails` with the SCIM first and last name, so the webapp shows them read-only; create overwrites the body's names with the SCIM ones (never trusts the browser). No SCIM user, a missing first or last name (the webapp needs both), or a SCIM failure is a 400 with a fixed message, as in the CSM portal's Add User. entity-service then adds the person as REGISTERED at once, creating the user only if missing and keeping an existing user's stored name, and sends the same "added to the project" email as the CSM portal. Other project types are untouched and never call SCIM; if the project read fails it is logged and the add takes that same flow, so this check never blocks an add. `ContactHandler.WithIdentityLookup` wires it; unset, nothing changes. Only `SearchUserWithName` requests the SCIM `name` attribute; the plain `SearchUser` (profile and phone) is unchanged.
+- **The portal authorizes every write itself.** entity-service only checks that the caller is an allow-listed internal client, so `requireProjectAdmin` refuses with `403` unless the caller is an admin by either signal and also has an active membership on the project being changed. The signals are the global account admin role (`customer_admin` or `partner_admin`, from `GET /users/me`) or the project-level `ADMIN` role on the caller's own, non-deactivated contact row in that project's list. On an Internal App Support project the global role does not count (one `GetProject` read of `subscriptionType`, made only when the caller holds it): only the project's own `ADMIN` does. The membership check is required in every case and is what ties an admin to a project, since `user_role` has no project column. The contact list keeps two separate flags: `isCsAdmin` is the project `ADMIN` role only and is the editable one (the webapp sends it back on edit), while `isAccountAdmin` is read-only and true when the contact row's `accountRoles` has an account admin role; it is never read on the write path. The Admin badge, `isCsAdmin || isAccountAdmin`, is for the UI to compose. Never add a write on this path without it. When this path is on, the route middleware for the five contact write routes (`middleware.RequireRolesOrDefer`, chosen in `registerContactRoutes` from `ContactHandler.PortalContactsEnabled()`) defers to that check, so a project-only admin reaches the handler; the internal-write-role gate still applies first. On the legacy path the routes keep `middleware.RequireRoles` and still require the account-level role.
 - **Writes outlive the request.** Each entity-service write runs on `entityWriteContext`: the request's values without its cancellation, bounded by `entityWriteTimeout`. A closed tab or dropped connection must not abandon a write that has already reached Salesforce. When the invite outlasts the entity client's 25-second timeout, `CreateProjectContact` answers `202` with `status: PROCESSING` instead of an error, because entity-service keeps going and commits; the webapp keeps the row pending and refreshes the list. Role change, remove and resend still report a timeout as an error.
 - **Resend invitation** (`POST /projects/{id}/contacts/{email}/resend-invitation`) exists only on the new path, so with the flag off it answers `404` rather than pretending to have resent anything.
 - **Roles change vocabulary at the boundary.** The portal's wire contract is four booleans; entity-service takes the raw Salesforce `Role__c` labels. `internal/dto/membership_roles.go` is the only place the two meet, and its labels must equal entity-service's own constants exactly, because Salesforce matches the picklist by literal string.
@@ -1167,4 +1186,4 @@ The portal deliberately does **not** write to Salesforce itself for this. entity
   do not add a second exception without the same browser-level justification.
 - **Run gosec on every change** — `gosec -fmt=text ./...` must report 0 issues before opening a PR.
 
-**An account owner's read-only session is refused here for writes entity-service never sees.** `entity.ViewAllReadOnly(ctx)` is set for an owner outside the staff groups; entity-service refuses their writes itself, but the registry token routes (create, delete, regenerate) and the product-consumption routes (license, usage import) are served by other upstreams, so those handlers call `refuseReadOnlyOwner` first (403). A new write handler that does not end in an entity-service write must do the same. Their first-access registration (`RegisterInvitedMemberships`) drops the marker, as it is the caller's own record.
+**An account owner's read-only session is refused here for writes entity-service never sees.** `entity.ViewAllReadOnly(ctx)` is set for an owner outside the staff groups; entity-service refuses their writes itself, but the registry token routes (create, delete, regenerate) and the product-consumption routes (license, usage import) are served by other upstreams, so those handlers call `refuseReadOnlyOwner` first (403). A new write handler that does not end in an entity-service write must do the same. An owner is read only only where they are not a contact: on a project they are an active contact of they act as a customer (and as that project's admin if they hold its `ADMIN` role), so the project-scoped writes (registry token create/delete/regenerate, license) use `refuseReadOnlyOwnerUnlessContact` with the project id, and contact writes already reach entity-service, which resolves them as a customer on their contact projects. `ImportDeploymentUsage` has no project id in the request, so it stays refused for every read-only owner. Their first-access registration (`RegisterInvitedMemberships`) drops the marker, as it is the caller's own record.

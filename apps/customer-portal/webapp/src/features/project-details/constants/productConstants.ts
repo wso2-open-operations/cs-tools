@@ -50,3 +50,8 @@ export const DEFAULT_DEPLOYMENT_PROFILES: ReadonlySet<string> = new Set([
   "all in one",
   "standard",
 ]);
+/** Debounce for the product-name search input (ms). */
+export const PRODUCT_SEARCH_DEBOUNCE_MS = 300;
+
+/** Longest search term the backend accepts. */
+export const PRODUCT_SEARCH_QUERY_MAX_LENGTH = 200;

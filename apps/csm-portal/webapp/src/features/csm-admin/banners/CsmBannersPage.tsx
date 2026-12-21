@@ -783,6 +783,7 @@ export default function CsmBannersPage(): JSX.Element {
                         value={draft.message}
                         onChange={(html) => setDraft((current) => ({ ...current, message: html }))}
                         toolbarVariant="describeIssue"
+                        allowLinkNewTab
                         minHeight={88}
                         maxHeight={180}
                         placeholder="Write the banner text"

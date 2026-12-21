@@ -295,7 +295,7 @@ The authoritative contract is `openapi.yaml`; the CSM Cloud Status API's,
 | Incidents | `POST /incidents`, `PATCH /incidents/{id}`, `POST /incidents/search`, `POST /services/search` (IT service search) |
 | Alert mappings | `POST /alert-incident-mappings`, `POST /alert-incident-mappings/lookup` |
 | Commercial | `GET /opportunities/{id}`, `POST /opportunities/search`, `GET /invoices/{id}`, `POST /invoices/search`, `POST /project-opportunity-links/search` (no by-id fetch upstream) |
-| Outages | `POST /outages/search`, `GET /outages/{id}` (read-only; create/patch/communications are not exposed) |
+| Outages | `POST /outages/search`, `GET /outages/{id}` (read-only; a tenant-safe allow-listed view, not entity-service's raw body) |
 | Vulnerabilities | `POST /vulnerabilities/sync` (full replace: submit the complete current set every call, not a delta) |
 | Cloud status | `GET /cloud-status/monitors`, `/incidents`, `/availabilities`, `/availability-history`, `/incidents/{id}`, each with a `cloud` query parameter |
 

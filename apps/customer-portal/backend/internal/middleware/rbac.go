@@ -511,6 +511,27 @@ func RequirePermission(resolver RoleResolver, module Module, action Action) func
 	}
 }
 
+// RequirePermissionOrDefer is RequirePermission for a route whose handler makes
+// the real authorization decision itself. A caller holding the permission is
+// let through with the action recorded (GrantedActionFromContext); a caller
+// without it is let through unrecorded instead of refused, and the handler
+// must refuse anyone it does not accept. Use it only when the handler's own
+// check is unconditional on that path.
+func RequirePermissionOrDefer(resolver RoleResolver, module Module, action Action) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			roles, ok := resolveRolesForRequest(w, r, resolver)
+			if !ok {
+				return
+			}
+			if HasPermission(roles, module, action) {
+				r = r.WithContext(WithGrantedAction(r.Context(), action))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // CheckPermission is RequirePermission's check for a handler that only learns
 // which module applies after reading the request body (a route that serves more
 // than one resource type). It reports whether the caller may go on; when it

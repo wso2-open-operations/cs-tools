@@ -130,6 +130,10 @@ stays for internal admins managing users in the Customer Portal.
 hold the ADMIN project role there. The account-level admin role, which anyone who administers
 some other project holds, shall not be returned for an internal project's contacts.
 
+**USR-219** Adding or changing an internal project's member shall never grant or revoke the account-level
+admin role, and an admin there shall not count toward that role anywhere else: admin on an internal
+project is its Admin group alone.
+
 ## 6. Inviting someone
 
 **USR-220** The service shall invite a person to a project given their email, optional

@@ -393,6 +393,14 @@ func (c *Client) Dashboard(ctx context.Context, rng domain.AnalyticsRange) (*dom
 	return &out, nil
 }
 
+func (c *Client) DashboardDrilldown(ctx context.Context, req domain.DashboardDrilldownRequest) (*domain.DashboardDrilldownResponse, error) {
+	var out domain.DashboardDrilldownResponse
+	if err := c.post(ctx, "/plg/analytics/dashboard/registrations", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *Client) WorkQueue(ctx context.Context, f domain.WorkQueueFilters) (*domain.WorkQueueResponse, error) {
 	body := domain.SearchWorkQueueRequest{Filters: domain.WorkQueueSearchFilters{
 		HealthStates: f.HealthStates,

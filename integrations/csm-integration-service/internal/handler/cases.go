@@ -42,10 +42,10 @@ type CaseHandler struct {
 	// umtActorEmail is this service's own trusted M2M actor identity, asserted
 	// on CreateCaseComment as entity-service's
 	// CreateCaseCommentRequest.ActorEmail, and on AddCaseTag as
-	// entity-service's AddCaseTagRequest.ActorEmail. It must match an entry
-	// in entity-service's M2M_TRUSTED_ACTOR_EMAILS allowlist or every call
-	// 403s. Never accepted from the caller — that would defeat the point of
-	// the allowlist being server-configured rather than client-asserted. An
+	// entity-service's AddCaseTagRequest.ActorEmail. entity-service honors it
+	// only when this service's client id is in its M2M_CLIENT_IDS, or every
+	// call 403s. Never accepted from the caller — that would let any caller
+	// claim to be any user. An
 	// empty value here is a deploy-time misconfiguration, not something this
 	// handler special-cases; the resulting entity-service 403 surfaces
 	// normally. Despite the name (a holdover from this field's original,
@@ -200,13 +200,10 @@ func (h *CaseHandler) attributeMarkFixIssued(r *http.Request, body []byte) []byt
 // first (stripCallerActorEmail) and, for a markFixIssued update,
 // attributeMarkFixIssued may then add back its own server-resolved one (see
 // that method's own doc comment). The entity service enforces its own
-// field-combination rules and
-// 400s otherwise, so this handler does not re-validate that. A state/
-// severity/workState-only update succeeds for this M2M-only service on a
-// Postgres data source; every other field this shape accepts is
-// ServiceNow-data-source-only and requires a forwarded end-user identity
-// token this service cannot supply, so those calls receive a mapped 401 from
-// upstream.
+// field-combination rules and 400s otherwise, so this handler does not
+// re-validate that. Actions that need a real end-user identity token (e.g.
+// watch list, assignee, acknowledge) receive a mapped 401 from upstream, as
+// this service cannot supply one.
 func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" || !uuidRe.MatchString(id) {
@@ -270,9 +267,9 @@ type createCaseCommentUpstreamRequest struct {
 // actorEmail field itself, from this service's own configured trusted M2M
 // identity (CaseHandler.umtActorEmail) -- it is never taken from the caller,
 // the same way AddCaseTag injects it. If
-// umtActorEmail is unset or not on entity-service's
-// M2M_TRUSTED_ACTOR_EMAILS allowlist, entity-service rejects the call with
-// 403, which is surfaced normally rather than special-cased here.
+// umtActorEmail is unset or this service's client id is not in
+// entity-service's M2M_CLIENT_IDS, entity-service rejects the call with 403,
+// which is surfaced normally rather than special-cased here.
 //
 // Before entity-service grew its own actorEmail allowlist path for this
 // operation, this endpoint always received a mapped 401 (comment-author
@@ -385,9 +382,9 @@ type addCaseTagUpstreamRequest struct {
 // this handler supplies entity-service's actorEmail field itself, from this
 // service's own configured trusted M2M identity (CaseHandler.umtActorEmail)
 // -- it is never taken from the caller, the same way CreateCaseComment
-// injects it. If umtActorEmail is unset or not on entity-service's
-// M2M_TRUSTED_ACTOR_EMAILS allowlist, entity-service rejects the call with
-// 403, which is surfaced normally rather than special-cased here.
+// injects it. If umtActorEmail is unset or this service's client id is not in
+// entity-service's M2M_CLIENT_IDS, entity-service rejects the call with 403,
+// which is surfaced normally rather than special-cased here.
 func (h *CaseHandler) AddCaseTag(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" || !uuidRe.MatchString(id) {

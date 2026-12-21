@@ -1179,6 +1179,64 @@ type AnalyticsRange struct {
 	To   *time.Time
 }
 
+// Dashboard drill-down dimensions: one per clickable overview chart. The
+// values are the wire names of the request's Dimension.
+const (
+	DrilldownRegion         = "region"
+	DrilldownEntryProduct   = "entryProduct"
+	DrilldownUTMSource      = "utmSource"
+	DrilldownEmailClass     = "emailClassification"
+	DrilldownQualification  = "qualification"
+	DrilldownQualifiedByUTM = "qualifiedByUtm"
+	DrilldownTrend          = "registrationTrend"
+)
+
+// DashboardDrilldownRequest is the body of POST /plg/analytics/dashboard/registrations:
+// the registrations behind one chart segment, over the same cohort the chart
+// counted (each organisation's entry registration inside From..To), so the row
+// total equals the number on the chart.
+//
+// Label is the segment's raw label as the dashboard returned it (a lower-cased
+// region or UTM source, NOT_RECORDED, OTHER, a product name, an email class,
+// an outcome, or for the trend a YYYY-MM-DD day). Outcome narrows
+// qualifiedByUtm to one outcome. Series narrows the trend to one region line
+// and is empty for the total line.
+type DashboardDrilldownRequest struct {
+	Dimension  string     `json:"dimension"`
+	Label      string     `json:"label"`
+	Outcome    string     `json:"outcome"`
+	Series     string     `json:"series"`
+	From       string     `json:"from"`
+	To         string     `json:"to"`
+	Pagination Pagination `json:"pagination"`
+}
+
+// DrilldownRegistration is one row of a drill-down table.
+type DrilldownRegistration struct {
+	OrgPlatformID  string `json:"orgPlatformId"`
+	OrganizationID string `json:"organizationId"`
+	// No name or email, by design: the registrations list masks them and
+	// reveals them only through the audited Cloud lookup, and a drill-down must
+	// not be a way around that. MoesifCompanyID is what the list shows instead.
+	MoesifCompanyID     *string        `json:"moesifCompanyId"`
+	Product             PlgProductRef  `json:"product"`
+	RegisteredOn        time.Time      `json:"registeredOn"`
+	LifecycleStage      LifecycleStage `json:"lifecycleStage"`
+	StageName           string         `json:"stageName"`
+	Region              *string        `json:"region"`
+	UTMSource           *string        `json:"utmSource"`
+	EmailClassification *string        `json:"emailClassification"`
+	EligibilityOutcome  *string        `json:"eligibilityOutcome"`
+}
+
+// DashboardDrilldownResponse is one page of a drill-down.
+type DashboardDrilldownResponse struct {
+	Registrations []DrilldownRegistration `json:"registrations"`
+	Total         int                     `json:"total"`
+	Limit         int                     `json:"limit"`
+	Offset        int                     `json:"offset"`
+}
+
 // CountByLabel is a generic labelled count used by every breakdown chart.
 type CountByLabel struct {
 	Label string `json:"label"`

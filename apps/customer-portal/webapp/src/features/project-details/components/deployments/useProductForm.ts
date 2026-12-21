@@ -18,11 +18,14 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type UIEvent,
 } from "react";
+import { PRODUCT_SEARCH_DEBOUNCE_MS } from "@features/project-details/constants/productConstants";
+import { normalizeProductSearchQuery } from "@features/project-details/utils/productSearch";
 import { useGetProducts } from "@features/project-details/api/useGetProducts";
 import { useSearchProductVersions } from "@features/project-details/api/useSearchProductVersions";
 import { usePostDeploymentProduct } from "@features/project-details/api/usePostDeploymentProduct";
@@ -47,6 +50,10 @@ export type AddedProductSummary = {
 export type UseProductFormResult = {
   form: AddProductModalFormState;
   products: ProductItem[];
+  /** The picked product, kept as the same object while its id is unchanged. */
+  selectedProduct: ProductItem | null;
+  /** True when the current term's search failed (options are then not matches). */
+  productsSearchFailed: boolean;
   versions: ProductVersionItem[];
   isLoadingProducts: boolean;
   isFetchingProducts: boolean;
@@ -58,7 +65,12 @@ export type UseProductFormResult = {
   isFetchingMoreVersions: boolean;
   handleProductsScroll: (event: UIEvent<HTMLElement>) => void;
   handleVersionsScroll: (event: UIEvent<HTMLElement>) => void;
-  handleProductChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  /** Updates the product-name search term (debounced before it reaches the server). */
+  handleProductSearchChange: (value: string) => void;
+  /** Drops the search term at once, restoring the unfiltered list. */
+  clearProductSearch: () => void;
+  /** Selects a product by id ("" clears the selection). */
+  handleProductSelect: (productId: string) => void;
   handleVersionChange: (event: ChangeEvent<HTMLInputElement>) => void;
   handleTextChange: (
     field: "cores" | "tps" | "description",
@@ -95,6 +107,16 @@ export function useProductForm(
     ...ADD_PRODUCT_MODAL_INITIAL_FORM,
   }));
   const [productOffset, setProductOffset] = useState(0);
+  const [productSearchQuery, setProductSearchQuery] = useState("");
+  const productSearchQueryRef = useRef("");
+  const productSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  // The product the user picked, kept apart from the searched list so it stays
+  // an option (and its label stays known for submit) while a search hides it.
+  const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(
+    null,
+  );
   const [versionOffset, setVersionOffset] = useState(0);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [versions, setVersions] = useState<ProductVersionItem[]>([]);
@@ -124,6 +146,51 @@ export function useProductForm(
     accumulatedVersionsLengthRef.current = versions.length;
   }, [versions]);
 
+  // A new term starts a new list: offset and cached total reset in one batch,
+  // so the request key is never (new term, old offset). The query key carries
+  // the term, so a slower response for an older term belongs to a different
+  // cache entry and never reaches `productsPage`.
+  const applyProductSearchQuery = useCallback((next: string) => {
+    if (productSearchQueryRef.current === next) return;
+    productSearchQueryRef.current = next;
+    setProductSearchQuery(next);
+    setProductOffset(0);
+    setCachedProductsTotalRecords(null);
+    setProductsLoadMorePending(false);
+    // `products` is deliberately kept: the previous rows stay on screen until
+    // the first page for the new term replaces them (offset 0 replaces, it
+    // never merges), so the list does not blank out while typing.
+  }, []);
+
+  const cancelProductSearchTimer = useCallback(() => {
+    if (productSearchTimerRef.current) {
+      clearTimeout(productSearchTimerRef.current);
+      productSearchTimerRef.current = null;
+    }
+  }, []);
+
+  // The term is applied from the debounce timer itself, so there is no second
+  // "debounced" copy that could be stale: typing restarts the timer, and
+  // clearing cancels it and applies "" at once.
+  const handleProductSearchChange = useCallback(
+    (value: string) => {
+      cancelProductSearchTimer();
+      const next = normalizeProductSearchQuery(value);
+      productSearchTimerRef.current = setTimeout(() => {
+        productSearchTimerRef.current = null;
+        applyProductSearchQuery(next);
+      }, PRODUCT_SEARCH_DEBOUNCE_MS);
+    },
+    [applyProductSearchQuery, cancelProductSearchTimer],
+  );
+
+  const clearProductSearch = useCallback(() => {
+    cancelProductSearchTimer();
+    applyProductSearchQuery("");
+  }, [applyProductSearchQuery, cancelProductSearchTimer]);
+
+  useEffect(() => cancelProductSearchTimer, [cancelProductSearchTimer]);
+
   // Only clears form values and version state (versions genuinely depend on
   // which product is selected, so they're stale once the form resets). The
   // product catalog itself (products/productOffset/its cached total) is NOT
@@ -135,20 +202,24 @@ export function useProductForm(
   // list, because the catalog got wiped without a matching refetch).
   const resetForm = useCallback(() => {
     setForm({ ...ADD_PRODUCT_MODAL_INITIAL_FORM });
+    setSelectedProduct(null);
+    clearProductSearch();
     setVersionOffset(0);
     setVersions([]);
     previousProductIdRef.current = "";
     setVersionsLoadMorePending(false);
     setCachedVersionsTotalRecords(null);
-  }, []);
+  }, [clearProductSearch]);
 
   const {
     data: productsPage,
     isLoading: isLoadingProducts,
     isFetching: isFetchingProducts,
+    isError: isErrorProducts,
   } = useGetProducts({
     offset: productOffset,
     limit: 10,
+    searchQuery: productSearchQuery,
   });
 
   /* eslint-disable react-hooks/set-state-in-effect -- paginated Select: load-more flags + merged list rows */
@@ -405,17 +476,16 @@ export function useProductForm(
     !!projectId &&
     deploymentId.length > 0;
 
-  const handleProductChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const productId = event.target.value;
-      setForm((prev) => ({
-        ...prev,
-        productId,
-        versionId: "",
-      }));
-    },
-    [],
-  );
+  const handleProductSelect = useCallback((productId: string) => {
+    setSelectedProduct(
+      productsRef.current.find((p) => p.id === productId) ?? null,
+    );
+    setForm((prev) => ({
+      ...prev,
+      productId,
+      versionId: "",
+    }));
+  }, []);
 
   const handleVersionChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -437,7 +507,10 @@ export function useProductForm(
       throw new Error("Product and version are required.");
     }
 
-    const selectedProduct = products.find((p) => p.id === form.productId);
+    const pickedProduct =
+      selectedProduct?.id === form.productId
+        ? selectedProduct
+        : products.find((p) => p.id === form.productId);
     const selectedVersion = versions.find((v) => v.id === form.versionId);
 
     await postProduct.mutateAsync({
@@ -455,7 +528,7 @@ export function useProductForm(
     return {
       productId: form.productId,
       productLabel:
-        selectedProduct?.label ?? selectedProduct?.name ?? form.productId,
+        pickedProduct?.label ?? pickedProduct?.name ?? form.productId,
       versionId: form.versionId,
       versionLabel: selectedVersion
         ? formatVersionWithProfile(
@@ -464,11 +537,45 @@ export function useProductForm(
           )
         : form.versionId,
     };
-  }, [isValid, products, versions, form, postProduct, deploymentId, projectId]);
+  }, [
+    isValid,
+    products,
+    selectedProduct,
+    versions,
+    form,
+    postProduct,
+    deploymentId,
+    projectId,
+  ]);
+
+  // The first page for the current term failed: the rows still held are for an
+  // older term, so they must not be offered as matches. A failed load-more
+  // (offset > 0) keeps its rows, which do match the current term.
+  const productsSearchFailed = isErrorProducts && productOffset === 0;
+
+  // While a search narrows the list, keep the chosen product selectable.
+  const productOptions = useMemo(() => {
+    if (productsSearchFailed) {
+      return selectedProduct && selectedProduct.id === form.productId
+        ? [selectedProduct]
+        : [];
+    }
+    if (
+      !selectedProduct ||
+      !form.productId ||
+      selectedProduct.id !== form.productId ||
+      products.some((p) => p.id === selectedProduct.id)
+    ) {
+      return products;
+    }
+    return [selectedProduct, ...products];
+  }, [products, selectedProduct, form.productId, productsSearchFailed]);
 
   return {
     form,
-    products,
+    products: productOptions,
+    selectedProduct,
+    productsSearchFailed,
     versions,
     isLoadingProducts,
     isFetchingProducts,
@@ -480,7 +587,9 @@ export function useProductForm(
     isFetchingMoreVersions,
     handleProductsScroll,
     handleVersionsScroll,
-    handleProductChange,
+    handleProductSearchChange,
+    clearProductSearch,
+    handleProductSelect,
     handleVersionChange,
     handleTextChange,
     isValid,
