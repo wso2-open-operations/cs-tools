@@ -62,7 +62,8 @@ func newTestSR(teamID, teamName string) repository.ServiceRequest {
 	return repository.ServiceRequest{
 		ID: srTestCaseID, Number: "CS-PORTAL-000042", WSO2CaseID: "ACME-12", Subject: "Rotate the API key",
 		Description: "please", State: "OPEN", ProjectName: "ACME", SRETeamID: teamID, SRETeamName: teamName,
-		CreatedBy: "jane@acme.test", CreatedOn: time.Date(2026, 10, 7, 9, 0, 0, 0, time.UTC),
+		SRETeamKey: "mspc_sre_group",
+		CreatedBy:  "jane@acme.test", CreatedOn: time.Date(2026, 10, 7, 9, 0, 0, 0, time.UTC),
 		Tags: []string{"devops-sm"},
 	}
 }
@@ -97,7 +98,7 @@ func TestSRNoticeService_OnCreated_AutomatedTeam(t *testing.T) {
 		t.Fatal(err)
 	}
 	if created.AssignmentGroupName != "MS/PC SRE Group" || created.State != "Open" || created.SRETeamName != "MS/PC SRE Group" ||
-		created.Number != "CS-PORTAL-000042" || created.CreatedOn != "2026-10-07T09:00:00Z" {
+		created.SRETeamKey != "mspc_sre_group" || created.Number != "CS-PORTAL-000042" || created.CreatedOn != "2026-10-07T09:00:00Z" {
 		t.Errorf("sr.created payload = %+v", created)
 	}
 	var ack events.SRAcknowledgedPayload
@@ -236,13 +237,6 @@ type recordingSRNotifier struct {
 	comments []domain.CommentType
 }
 
-// OnCreatedMirrored records the call and hands mirror the acknowledgement,
-// as SRNoticeService does once it has written it.
-func (r *recordingSRNotifier) OnCreatedMirrored(ctx context.Context, caseID string, mirror srAckMirror) {
-	r.mirrored = append(r.mirrored, caseID)
-	mirror(ctx, srAcknowledgement)
-}
-
 func (r *recordingSRNotifier) OnCreated(_ context.Context, caseID string) {
 	r.created = append(r.created, caseID)
 }
@@ -276,14 +270,5 @@ func TestCaseService_CreateCaseComment_NotifiesSRWithoutRecipients(t *testing.T)
 	}
 	if len(rec.comments) != 1 || rec.comments[0] != domain.CommentTypeComment {
 		t.Errorf("OnComment calls = %v, want one for the comment", rec.comments)
-	}
-}
-
-// TestWithSRNotices_IgnoresOtherCaseServices: the ServiceNow-backed case
-// service has no Postgres SR to automate.
-func TestWithSRNotices_IgnoresOtherCaseServices(t *testing.T) {
-	sn := &snCaseService{}
-	if got := WithSRNotices(sn, NewSRNoticeService(&fakeSRNoticeRepo{}, nil, nil)); got != CaseService(sn) {
-		t.Errorf("WithSRNotices changed a non-Postgres case service")
 	}
 }

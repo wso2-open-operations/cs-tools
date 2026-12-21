@@ -21,12 +21,15 @@ const NONE = {
   canEscalate: false,
   canDownloadAttachment: false,
   canUseOperations: false,
+  canViewIncidents: false,
+  canAssignIncidentToSelf: false,
   canUseTimeCardsAndUpdates: false,
   canViewUpdates: false,
   canWrite: false,
   canAddWorkNotes: false,
   canCreateUser: false,
   canMakeUserInternal: false,
+  canSetUserActive: false,
   canUpdateProjectClosureState: false,
   canUpdateProjectSuspensionOverride: false,
   canEditProjectOnboarding: false,
@@ -34,6 +37,7 @@ const NONE = {
   canUseSecurityCenter: false,
   canViewSecurityReportCases: false,
   canUsePlg: false,
+  canViewPlgOverview: false,
   canManagePlaybooks: false,
   canCreateAnnouncement: false,
   canUpdateDeleteAnyComment: false,
@@ -79,6 +83,8 @@ describe("getPortalAccess", () => {
       // PermViewSecurityReportCases (access.go) holds viewer too, unlike
       // canUseSecurityCenter above -- see that flag's own doc comment.
       canViewSecurityReportCases: true,
+      // Every PermView holder may read the PLG Overview.
+      canViewPlgOverview: true,
       // A viewer who is not also a CS engineer/admin finds Customer Health
       // under Customers in the sidebar.
       showCustomerHealthUnderCustomers: true,
@@ -121,22 +127,24 @@ describe("getPortalAccess", () => {
   });
 
   it("each specialised role adds only its own ability", () => {
-    expect(getPortalAccess(["escalator"])).toEqual({ ...NONE, hasAnyRole: true, canEscalate: true });
+    expect(getPortalAccess(["escalator"])).toEqual({ ...NONE, hasAnyRole: true, canEscalate: true, canViewPlgOverview: true });
     expect(getPortalAccess(["attachment_downloader"])).toEqual({
       ...NONE,
       hasAnyRole: true,
       canDownloadAttachment: true,
+      canViewPlgOverview: true,
     });
   });
 
   it("the feature roles are view-only for these controls", () => {
-    expect(getPortalAccess(["dashboard_designer"])).toEqual({ ...NONE, hasAnyRole: true });
+    expect(getPortalAccess(["dashboard_designer"])).toEqual({ ...NONE, hasAnyRole: true, canViewPlgOverview: true });
     // usage_metrics_viewer is view-only for everything EXCEPT the one section
     // it names -- see the dedicated canViewUsageMetrics describe block below.
     expect(getPortalAccess(["usage_metrics_viewer"])).toEqual({
       ...NONE,
       hasAnyRole: true,
       canViewUsageMetrics: true,
+      canViewPlgOverview: true,
     });
   });
 
@@ -147,6 +155,7 @@ describe("getPortalAccess", () => {
       canUseTimeCardsAndUpdates: true,
       canViewUpdates: true,
       canViewWorkItemsStaffView: true,
+      canViewPlgOverview: true,
     });
   });
 
@@ -155,6 +164,8 @@ describe("getPortalAccess", () => {
       hasAnyRole: true,
       canDownloadAttachment: true,
       canUseOperations: true,
+      canViewIncidents: true,
+      canAssignIncidentToSelf: true,
       canUseTimeCardsAndUpdates: true,
       canViewUpdates: true,
       canWrite: true,
@@ -162,6 +173,7 @@ describe("getPortalAccess", () => {
       canUseSecurityCenter: true,
       canViewSecurityReportCases: true,
       canUsePlg: true,
+      canViewPlgOverview: true,
       // Full access grants canViewCustomerHealth and canViewUsageMetrics too,
       // but neither role holds the viewer role itself, so isSplAudience stays
       // false for both.
@@ -191,6 +203,7 @@ describe("getPortalAccess", () => {
       ...all,
       canCreateUser: false,
       canMakeUserInternal: false,
+      canSetUserActive: false,
       canUpdateProjectClosureState: false,
       canUpdateProjectSuspensionOverride: false,
       canEditProjectOnboarding: false,
@@ -205,6 +218,7 @@ describe("getPortalAccess", () => {
       ...all,
       canCreateUser: true,
       canMakeUserInternal: true,
+      canSetUserActive: true,
       canUpdateProjectClosureState: true,
       canUpdateProjectSuspensionOverride: true,
       canEditProjectOnboarding: true,
@@ -217,7 +231,7 @@ describe("getPortalAccess", () => {
     });
   });
 
-  it("PLG is narrower than view -- the view-only roles are shut out entirely", () => {
+  it("PLG is narrower than view -- the view-only roles get the Overview and nothing else of PLG", () => {
     for (const role of [
       "viewer",
       "escalator",
@@ -225,10 +239,17 @@ describe("getPortalAccess", () => {
       "usage_metrics_viewer",
       "timecard_approver",
       "dashboard_designer",
+      "security_team",
     ]) {
+      expect(getPortalAccess([role]).canViewPlgOverview).toBe(true);
       expect(getPortalAccess([role]).canUsePlg).toBe(false);
       expect(getPortalAccess([role]).canManagePlaybooks).toBe(false);
     }
+    // Roles that grant no read access at all (a narrow write, a catalogue or onboarding role) see nothing of PLG.
+    for (const role of ["worknote_creator", "announcement_creator", "comment_updater", "onboarding_lead", "product_catalog_manager", "project_state_manager"]) {
+      expect(getPortalAccess([role]).canViewPlgOverview).toBe(false);
+    }
+    expect(getPortalAccess(undefined).canViewPlgOverview).toBe(false);
     expect(getPortalAccess(["cs_engineer"]).canUsePlg).toBe(true);
     expect(getPortalAccess(["admin"]).canUsePlg).toBe(true);
   });
@@ -255,6 +276,13 @@ describe("getPortalAccess", () => {
     }
   });
 
+  it("only admin can activate or deactivate a user -- CS engineer does not share this one", () => {
+    expect(getPortalAccess(["admin"]).canSetUserActive).toBe(true);
+    for (const role of ["cs_engineer", "viewer", "escalator", "timecard_approver", "dashboard_designer"]) {
+      expect(getPortalAccess([role]).canSetUserActive).toBe(false);
+    }
+  });
+
   it("only admin can make a user internal -- CS engineer does not share this one", () => {
     expect(getPortalAccess(["admin"]).canMakeUserInternal).toBe(true);
     for (const role of [
@@ -270,8 +298,9 @@ describe("getPortalAccess", () => {
     }
   });
 
-  it("only admin can directly override a project's closure state -- CS engineer does not share this one", () => {
+  it("only admin and project_state_manager can directly override a project's closure state -- CS engineer does not share this one", () => {
     expect(getPortalAccess(["admin"]).canUpdateProjectClosureState).toBe(true);
+    expect(getPortalAccess(["project_state_manager"]).canUpdateProjectClosureState).toBe(true);
     for (const role of [
       "cs_engineer",
       "viewer",
@@ -285,8 +314,18 @@ describe("getPortalAccess", () => {
     }
   });
 
-  it("only admin can exclude a project from automatic closure -- CS engineer does not share this one", () => {
+  it("project_state_manager alone grants no portal access and only the closure-state edit and automatic-closure switch", () => {
+    const access = getPortalAccess(["project_state_manager"]);
+    expect(access.hasAnyRole).toBe(false);
+    expect(access.canUpdateProjectClosureState).toBe(true);
+    expect(access.canUpdateProjectSuspensionOverride).toBe(true);
+    expect(access.canWrite).toBe(false);
+    expect(access.canViewPlgOverview).toBe(false);
+  });
+
+  it("only admin and project_state_manager can exclude a project from automatic closure -- CS engineer does not share this one", () => {
     expect(getPortalAccess(["admin"]).canUpdateProjectSuspensionOverride).toBe(true);
+    expect(getPortalAccess(["project_state_manager"]).canUpdateProjectSuspensionOverride).toBe(true);
     for (const role of [
       "cs_engineer",
       "viewer",
@@ -472,6 +511,7 @@ describe("getPortalAccess", () => {
       canViewCustomerHealth: true,
       showCustomerHealthUnderCustomers: true,
       canViewSecurityReportCases: true,
+      canViewPlgOverview: true,
     });
   });
 
@@ -679,7 +719,7 @@ describe("getPortalAccess", () => {
 
   // Requires full access or the dedicated usage_metrics_viewer role.
   // Reported live: a plain viewer-only account must NOT see this section,
-  // unlike User Scan (isSplAudience-gated) -- holding viewer grants nothing
+  // unlike the isSplAudience-gated sections -- holding viewer grants nothing
   // here on its own.
   describe("canViewUsageMetrics", () => {
     it("usage_metrics_viewer, cs_engineer and admin all hold it", () => {
@@ -898,9 +938,11 @@ describe("getPortalAccess", () => {
         ...NONE,
         hasAnyRole: true,
         canUseOperations: true,
+        canViewIncidents: true,
         canUseSecurityCenter: true,
         canViewSecurityReportCases: true,
         canViewSlaTab: true,
+        canViewPlgOverview: true,
       });
     });
 
@@ -920,6 +962,52 @@ describe("getPortalAccess", () => {
     it("is false while roles are not loaded, so the controls fail closed", () => {
       expect(getPortalAccess(undefined).canUseOperations).toBe(false);
       expect(getPortalAccess(undefined).canUseSecurityCenter).toBe(false);
+    });
+  });
+
+  // The dedicated incident-only role: grants canViewIncidents (not the wider
+  // canUseOperations) and nothing else -- it sees only the Incidents tab, and
+  // never canWrite, so the comment-restriction decision stays entirely the
+  // backend's. Mirrors the backend's AccessConfig.ProductTeam.
+  describe("product_team", () => {
+    it("on its own grants exactly canViewIncidents, nothing wider", () => {
+      // Deliberately no canViewPlgOverview: the backend's PermViewPlgOverview
+      // is every PermView holder, and product_team does not hold plain
+      // PermView (view/view_incidents are two distinct permissions there).
+      expect(getPortalAccess(["product_team"])).toEqual({
+        ...NONE,
+        hasAnyRole: true,
+        canViewIncidents: true,
+        canAssignIncidentToSelf: true,
+      });
+    });
+
+    it("grants canAssignIncidentToSelf without canWrite; the other roles keep it via write", () => {
+      expect(getPortalAccess(["product_team"]).canAssignIncidentToSelf).toBe(true);
+      expect(getPortalAccess(["security_team"]).canAssignIncidentToSelf).toBe(false);
+      expect(getPortalAccess(["cs_engineer"]).canAssignIncidentToSelf).toBe(true);
+      expect(getPortalAccess(undefined).canAssignIncidentToSelf).toBe(false);
+    });
+
+    it("does not grant canUseOperations or write access of any kind", () => {
+      expect(getPortalAccess(["product_team"]).canUseOperations).toBe(false);
+      expect(getPortalAccess(["product_team"]).canWrite).toBe(false);
+      expect(getPortalAccess(["product_team"]).canEscalate).toBe(false);
+      expect(getPortalAccess(["product_team"]).canAddWorkNotes).toBe(false);
+    });
+
+    it("matches the role key case-insensitively, like every other role", () => {
+      expect(getPortalAccess(["Product_Team"]).canViewIncidents).toBe(true);
+    });
+
+    it("is false while roles are not loaded, so the controls fail closed", () => {
+      expect(getPortalAccess(undefined).canViewIncidents).toBe(false);
+    });
+
+    it("cs_engineer/admin/security_team already hold canViewIncidents without this role", () => {
+      for (const roles of [["cs_engineer"], ["admin"], ["security_team"]]) {
+        expect(getPortalAccess(roles).canViewIncidents).toBe(true);
+      }
     });
   });
 

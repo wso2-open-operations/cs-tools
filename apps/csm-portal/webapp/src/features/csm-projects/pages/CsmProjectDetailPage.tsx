@@ -44,6 +44,7 @@ import ProjectOnboardingOwnerValue from "@features/csm-projects/components/Proje
 import ProjectClosureTab from "@features/csm-projects/components/ProjectClosureTab";
 import ProjectOnboardingTab from "@features/csm-projects/components/ProjectOnboardingTab";
 import ProjectContactsTab from "@features/csm-projects/components/ProjectContactsTab";
+import { formatUsdAmount } from "@features/csm-projects/utils/formatUsdAmount";
 import { isOnboardingEnabled } from "@features/csm-projects/utils/projectOnboardingEnabled";
 import ProjectOnboardingStatusChip from "@features/csm-projects/components/ProjectOnboardingStatusChip";
 import WorkItemsTab from "@features/csm-projects/components/WorkItemsTab";
@@ -52,6 +53,7 @@ import {
   startDateLabel,
 } from "@features/csm-projects/utils/projectLifecycle";
 import { canRaiseServiceRequests } from "@features/csm-projects/utils/subscriptionType";
+import SalesforceIdLink from "@components/SalesforceIdLink";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useQueryParamTabs } from "@hooks/useSectionTabs";
 
@@ -437,7 +439,7 @@ export default function CsmProjectDetailPage(): JSX.Element {
               )}
             </ProjectMetaCell>
             <ProjectMetaCell label="Salesforce ID">
-              <Mono>{p.sfId || "—"}</Mono>
+              <SalesforceIdLink sfId={p.sfId} salesforceUrl={p.salesforceUrl} mono />
             </ProjectMetaCell>
             <ProjectMetaCell label="Updated on">
               <Typography variant="body2">{formatDate(p.updatedOn)}</Typography>
@@ -459,6 +461,13 @@ export default function CsmProjectDetailPage(): JSX.Element {
             {onboardingEnabled && p.onboardingOwner && (
               <ProjectMetaCell label="Onboarding Owner">
                 <ProjectOnboardingOwnerValue owner={p.onboardingOwner} />
+              </ProjectMetaCell>
+            )}
+            {onboardingEnabled && (
+              <ProjectMetaCell label="Onboarding Package Price">
+                <Typography variant="body2">
+                  {formatUsdAmount(p.onboardingPackagePrice)}
+                </Typography>
               </ProjectMetaCell>
             )}
           </Box>

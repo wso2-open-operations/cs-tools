@@ -83,7 +83,7 @@ validation boundary. Types and their reaction, from `dispatch.Dispatcher.Handle`
 | `outage.status_page_due` | One status-page webhook attempt, reported back to the entity service. |
 | `project_contact.invited` | Onboarding: IDENTITY step (create user via SCIM) then EMAIL step (invitation), each recorded on the entity service's ledger as SUCCEEDED, FAILED or SKIPPED. A resend sends a short reminder and bypasses the duplicate-invitation check. |
 | `project_contact.registered` | Welcome email after first sign-in, once per membership. |
-| `sr.created`, `sr.acknowledged`, `sr.comment_added` | Chat alert to the owning SRE team's audience, threaded per service request. |
+| `sr.created`, `sr.acknowledged`, `sr.comment_added` | Chat alert to the owning SRE team (by the payload's `sreTeamKey`, see `SRE_EVENTS_WEBHOOK`). `sr.created`/`sr.acknowledged` go to the team's SR space, threaded per service request. A customer comment on a `devops-sm` SR goes to the team's separate customer-comments space as a new top-level message every time. |
 | `paging.test_call_requested` | Places a test call to a paging number (needs Redis and the entity service). |
 | `sla.tier_reached` | Published by the SLA engine; ignored by the dispatcher. |
 
@@ -94,6 +94,12 @@ Recipient links: the dispatcher asks the entity service for each recipient's rol
 builds a customer-portal or CSM-portal case link per recipient. Roles in `CUSTOMER_ROLES`
 mean customer, then roles in `CSM_ROLES` mean CSM, otherwise the email domain decides (the
 operator's own domain, hard-coded in `internal/recipientlinks`, gets the CSM link).
+The five `case.*` email events (created, comment added, status changed, assigned, severity
+changed) are the exception: they carry `customerRecipients`, the recipients entity-service
+found to be registered contacts of the case's project, and the dispatcher sends those the
+customer-portal link and everyone else the CSM-portal link with no role lookup. An event
+without the field (an older publisher) is classified by role as above, which every other
+event type still uses.
 
 ### Delivery semantics
 
@@ -324,10 +330,11 @@ and service-request alerts, routed by event type. Off unless `SRE_EVENT_HUB_TOPI
 
 | Variable | Default | Description | Example |
 |---|---|---|---|
-| `GOOGLE_CHAT_SPACES` | unset (Chat alerts unavailable) | JSON array of `{"audience","webhookUrl"}`, one per space. Audience matching ignores whitespace but is case-sensitive. Meant now only for the standing, non-team audiences: `Incident Monitor`, `Onboarding`, `Americas`, `Evaluation` — a real team's own space should come from entity-service's `team.chat_webhook_url` instead (see `TEAM_CHAT_SPACES_REFRESH_INTERVAL` below); a team still listed here during migration still works, and wins over a same-named entity-service entry. A malformed value (or unknown JSON keys, such as the legacy product-keyed shape) logs an error and disables Chat. An audience with no entry is skipped. | `[{"audience":"Incident Monitor","webhookUrl":"<webhook-url>"}]` |
+| `GOOGLE_CHAT_SPACES` | unset (Chat alerts unavailable) | JSON array of `{"audience","webhookUrl"}`, one per space. Audience matching ignores whitespace but is case-sensitive. Meant now only for the standing, non-team audiences: `Incident Monitor`, `Onboarding`, `Americas`, `Evaluation` — a real team's own space should come from entity-service's `team.chat_webhook_url` instead (see `TEAM_CHAT_SPACES_REFRESH_INTERVAL` below); a team still listed here during migration still works, and wins over a same-named entity-service entry. The `Americas` audience needs no entry: its space is the `chat_webhook_url` of the team keyed `americas_cre_team` in entity-service, found by key (so the team's display name does not matter); an `Americas` entry here still wins over it. A malformed value (or unknown JSON keys, such as the legacy product-keyed shape) logs an error and disables Chat. An audience with no entry is skipped. | `[{"audience":"Incident Monitor","webhookUrl":"<webhook-url>"}]` |
 | `INCIDENT_CHAT_SPACES` | unset (no incident cards) | JSON object, assignment group (matched case-insensitively) to webhook URL. | `{"Example SRE Group":"<webhook-url>"}` |
+| `SRE_EVENTS_WEBHOOK` | unset (SR cards use the team-name space; no customer comment alerts) | JSON object, SRE team key (`team.key`, case-insensitive) to `{"sr","comments"}` webhook URLs. `sr` gets the new-SR and acknowledged cards (one thread per SR); `comments` gets each devops-sm customer comment as a new message. Either may be omitted. Unknown fields or invalid JSON disable it. Secret. | `{"apollo_sre_group":{"sr":"<webhook-url>","comments":"<webhook-url>"}}` |
 | `INCIDENT_CHAT_FANOUT` | unset | JSON object, assignment group to the list of groups whose `INCIDENT_CHAT_SPACES` spaces get its cards. Names only. The call is placed once; a card that fails in one space is not retried. | `{"Default Group":["Group A","Group B"]}` |
-| `TEAM_CHAT_SPACES_REFRESH_INTERVAL` | `5m` | How often a team's own Chat webhook URL (entity-service's `GET /teams/chat-webhooks`) is re-fetched and merged into the routing table — the same tick also refreshes the SLA engine's team group-email lookup (`GET /teams/group-emails`) when Redis is configured, used for the fixed Americas overnight-coverage team email (see "SLA breach-alerting engine" in `CLAUDE.md`). Only read when `CUSTOMER_ENTITY_BASE_URL` is set; a failed refresh logs and keeps the previous set. | `1m` |
+| `TEAM_CHAT_SPACES_REFRESH_INTERVAL` | `5m` | How often a team's own Chat webhook URL (entity-service's `GET /teams/chat-webhooks`) is re-fetched and merged into the routing table — the same tick also refreshes the Americas team's Chat space (`GET /teams/chat-webhooks`, by team key) and the SLA engine's team group-email lookup (`GET /teams/group-emails`) when Redis is configured, used for the fixed Americas overnight-coverage team email (see "SLA breach-alerting engine" in `CLAUDE.md`). Only read when `CUSTOMER_ENTITY_BASE_URL` is set; a failed refresh logs and keeps the previous set. | `1m` |
 | `GOOGLE_CHAT_AUDIENCE_SPACES` | n/a | Removed; if set, a warning is logged and it is ignored. Use `GOOGLE_CHAT_SPACES`. | |
 
 ### Voice calls and SMS (Twilio)

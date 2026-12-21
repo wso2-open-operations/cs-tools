@@ -41,18 +41,6 @@ type escalationService struct {
 	userRepo repository.UserRepository
 	caseRepo repository.CaseRepository
 	access   AccessService
-	// snWriteback/snMirror back CreateEscalation's best-effort, asynchronous
-	// ServiceNow mirror write under DATA_SOURCE=postgres-servicenow-dual-write
-	// -- both nil in every other mode. Set only via
-	// NewEscalationServiceWithSNWriteback. Unlike call_request/deployment,
-	// there is no id-mapping concern afterward: each escalate/de-escalate is
-	// its own new, read-only-after-creation row (no later "update this
-	// escalation by id" operation exists anywhere in this codebase), so the
-	// mirror is dispatched the same simple way
-	// deploymentService.UpdateDeployment's mirror is, just applied to a
-	// CREATE instead of an UPDATE.
-	snWriteback *SNWritebackDispatcher
-	snMirror    EscalationService
 	// publisher sends case.escalated after CreateEscalation commits, so
 	// csm-notification-service emails the escalation's notification list.
 	// nil unless wired via WithEscalationNotices.
@@ -61,8 +49,7 @@ type escalationService struct {
 
 // WithEscalationNotices attaches the case.escalated publisher to an
 // already-constructed EscalationService, the same post-construction wiring as
-// WithSRNotices. A no-op if svc is not the Postgres *escalationService (the
-// ServiceNow data source sends its own notifications) or publisher is nil.
+// WithSRNotices. A no-op if svc is not the Postgres *escalationService or publisher is nil.
 func WithEscalationNotices(svc EscalationService, publisher EventPublisherService) EscalationService {
 	if es, ok := svc.(*escalationService); ok && publisher != nil {
 		es.publisher = publisher
@@ -80,15 +67,6 @@ func WithEscalationNotices(svc EscalationService, publisher EventPublisherServic
 // nothing upstream checking the caller may act on it at all).
 func NewEscalationService(repo repository.EscalationRepository, userRepo repository.UserRepository, caseRepo repository.CaseRepository, access AccessService) EscalationService {
 	return &escalationService{repo: repo, userRepo: userRepo, caseRepo: caseRepo, access: access}
-}
-
-// NewEscalationServiceWithSNWriteback is NewEscalationService plus the wiring
-// DATA_SOURCE=postgres-servicenow-dual-write needs: CreateEscalation
-// dispatches a best-effort, asynchronous ServiceNow mirror write onto mirror
-// after the Postgres write commits -- see escalationService's own
-// snWriteback/snMirror doc comment.
-func NewEscalationServiceWithSNWriteback(repo repository.EscalationRepository, userRepo repository.UserRepository, caseRepo repository.CaseRepository, access AccessService, dispatcher *SNWritebackDispatcher, mirror EscalationService) EscalationService {
-	return &escalationService{repo: repo, userRepo: userRepo, caseRepo: caseRepo, access: access, snWriteback: dispatcher, snMirror: mirror}
 }
 
 // SearchEscalations implements EscalationService.
@@ -133,11 +111,9 @@ func (s *escalationService) SearchEscalations(ctx context.Context, req domain.Se
 	}, nil
 }
 
-// CreateEscalation implements EscalationService. Mirrors
-// snEscalationService.CreateEscalation's own request validation (action
-// default/normalize, reason required when escalating) so the two data
-// sources reject the same malformed input the same way -- the actual
-// level-transition/notification-recipient rule lives in
+// CreateEscalation implements EscalationService. Validates the
+// request (action default/normalize, reason required when escalating); the
+// actual level-transition/notification-recipient rule lives in
 // EscalationRepository.CreateEscalation's own doc comment.
 //
 // req.CaseID is authorized against the caller's AccessScope before
@@ -219,21 +195,6 @@ func (s *escalationService) CreateEscalation(ctx context.Context, req domain.Cre
 	escalation, err := s.repo.CreateEscalation(ctx, req.CaseID, action, req.Reason, actor.Email)
 	if err != nil {
 		return domain.CreateEscalationResponse{}, err
-	}
-
-	// Best-effort ServiceNow mirror write, DATA_SOURCE=postgres-servicenow-dual-write
-	// only (snWriteback/snMirror are both nil otherwise -- see
-	// escalationService's own doc comment). Postgres has already committed by
-	// this point. req is forwarded verbatim: snEscalationService.CreateEscalation
-	// does its own CaseID-to-sys_id conversion and action/reason normalization,
-	// so no translation is needed here.
-	if s.snWriteback != nil {
-		s.snWriteback.Dispatch(ctx, "escalation", escalation.ID, "create", req,
-			func(writeCtx context.Context) error {
-				_, err := s.snMirror.CreateEscalation(writeCtx, req)
-				return err
-			},
-		)
 	}
 
 	// ServiceNow's "Internal Escalation notification" flow mails only rows

@@ -108,6 +108,37 @@ describe("uploadEntityAttachment", () => {
     expect(progress[progress.length - 1]).toBe(100);
   });
 
+  it("tells the user a chunk that fails with a network error was likely blocked, and to retry on the VPN", async () => {
+    vi.useFakeTimers();
+    try {
+      const post = vi.fn().mockResolvedValueOnce(start);
+      const putBinary = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+      const result = expect(uploadEntityAttachment(apiWith(putBinary, post), args)).rejects.toThrow(
+        /likely blocked.*company VPN/,
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      await result;
+      expect(putBinary.mock.calls.length).toBeGreaterThan(1); // retried first
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the interrupted message for a chunk failure that is not a network error", async () => {
+    vi.useFakeTimers();
+    try {
+      const post = vi.fn().mockResolvedValueOnce(start);
+      const putBinary = vi.fn().mockRejectedValue(new Error("Unable to retrieve access token"));
+      const result = expect(uploadEntityAttachment(apiWith(putBinary, post), args)).rejects.toThrow(
+        "The upload was interrupted.",
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      await result;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends projectId instead of parentId for a draft image, and the chunk and confirm by id", async () => {
     const post = vi.fn().mockResolvedValueOnce(start).mockResolvedValueOnce(confirmed);
     const putBinary = vi.fn().mockResolvedValue(undefined);

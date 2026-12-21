@@ -58,12 +58,8 @@ type entitySearchUsersRequest struct {
 }
 
 // entityScanUserView is the subset of entity-service's user-search result
-// this handler needs. LockedOut is populated only when entity-service's own
-// CUSTOMER_ENTITY_DATA_SOURCE is "servicenow" (its own first-party
-// ServiceNow integration, domain.SNUser) -- the "postgres" data source
-// (domain.User) has no such column, so LockedOut silently reads false
-// there. "servicenow" is this file's documented default (see
-// CUSTOMER_ENTITY_DATA_SOURCE's own .env.example comment).
+// this handler needs. LockedOut is read from the result as-is; entity-service's
+// user table has no such column, so it reads false.
 type entityScanUserView struct {
 	Email     string `json:"email"`
 	LockedOut bool   `json:"lockedOut"`

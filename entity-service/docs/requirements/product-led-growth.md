@@ -35,7 +35,7 @@ which is the only caller. Every PLG route starts with `/plg/`.
   be commercial on one platform and just registered on another.
 - **Life cycle stage**: Registration, PLG CS eligible, First value achieved, Activated, Commercial,
   or **Abandoned**.
-- **Health**: Healthy or At risk, set by an engineer, independent of the stage.
+- **Health**: None (the default until an engineer marks it), Healthy or At risk, set by an engineer, independent of the stage.
 - **Subscription tier**: Free, Trial, Trial extended, or Pay as you go.
 - **Playbook**: a template of tasks. A **run** is a copy of a playbook attached to a pairing.
 
@@ -201,6 +201,41 @@ with the whole record kept so it can be recovered; it is never lost.
 **CUS-783** The service shall let the feed record a failure on its own (a reason is required; the event id,
 type and time are optional) and the dashboard shall count the unresolved ones.
 
+**CUS-784** The Moesif registration sync shall send the **registration** event only. The service keeps
+one pairing per organisation under its **entry product**; a later registration for another platform
+adds a pairing, and an organisation is counted once, under its earliest one.
+A product activation, the first time an existing organisation opens another product's console during
+its trial (30 days, then access is read-only), adds that product's pairing too, at the time of the
+first visit; it never creates an organisation, and a product already marked is left untouched. A visit
+that appears to precede the organisation's registration is moved forward, so it never moves the
+organisation's registration back. If the organisation already has a pairing, the visit is placed just
+after the earliest one (the entry product's, which can be later than the organisation's own
+registration), so the activated product is never the entry product. If it has no pairing yet (it
+registered with no platform), the activation is its first pairing, so that product becomes its entry
+product, registered at the organisation's registration.
+
+**CUS-785** A pairing's registration shall be validated against all four platforms. The job posts an
+**eligibility outcome** and the supporting values; a value an engineer set is never overwritten, and
+the pairing is abandoned only when the job's own outcome is EXCLUDED (and the run is still open).
+An ELIGIBLE outcome closes the run and moves the pairing to the PLG CS Eligible stage (so it leaves
+the registration queue), unless an engineer set the outcome or the close, or the classification
+excludes. The job reads the owner's email from the Cloud of the organisation's signup region (US or
+EU; US when there is none), and the reveal does the same.
+
+**CUS-786** A Cloud signup's UTM parameters and referrer are stored with the registration. The
+dashboard counts entry registrations by utm_source (case-insensitive, NOT_RECORDED when none) and breaks
+eligibility outcomes down by source.
+
+**CUS-787** The Overview's registration trend shall be a **daily** "Choreo Cloud Registrations" total
+over the chosen period, zeros included, counting each organisation once, and only those with a signup region, with a line for each of the
+5 busiest signup regions (the rest as one "OTHER (region)" line); the period is the 7, 14 or 30
+days the portal asks for as the dashboard's from/to.
+
+**CUS-788** The service shall list the registrations behind any one segment of an Overview chart (a region,
+entry product, UTM source, email class, eligibility outcome, outcome per source, or a day of the trend).
+The list uses the dashboard's own counting rules, so its total equals the number on the chart, including
+the "Other" remainders. It carries no name or email.
+
 **CUS-790** Every change in this feature shall be attributed to a **person** whose id (a valid user id) is
 sent with the request. A change with a missing or invalid person is refused, so nothing is written with
 nobody behind it. This applies to owner changes, acknowledging, pairing changes, attaching and detaching
@@ -211,10 +246,11 @@ done for, using ids and codes only: never names, emails or note text.
 
 ## 12. Open questions
 
-1. **No access control in this service.** The PLG routes check neither that the caller is the portal
-   backend nor that the person is internal. The person who a change is attributed to is taken from the
-   request, not verified against the caller. Everything depends on the gateway and the portal backend.
-   Is that intended, or should these routes trust only the portal backend, as portal banners do?
+1. **Little access control in this service.** Only the ingest, ingest-failure and registration-validation
+   routes are service-only, and `identities` is internal-only; the other PLG routes check neither that the
+   caller is the portal backend nor that the person is internal. The person who a change is attributed to
+   is taken from the request, not verified against the caller. Is that intended, or should these routes
+   trust only the portal backend, as portal banners do?
 2. **An organisation can be left without an owner.** The service stores an empty owner if asked. The
    portal backend is meant to refuse it. If another caller appears, the work queue would show orphans.
 3. **Page sizes are clamped silently** (to 100) here, while elsewhere in the service an oversized limit is

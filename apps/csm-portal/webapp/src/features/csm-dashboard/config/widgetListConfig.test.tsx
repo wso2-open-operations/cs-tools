@@ -16,7 +16,7 @@
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
 const postMock = vi.fn();
@@ -32,11 +32,18 @@ vi.mock("@config/apiConfig", () => ({
 }));
 // CaseWidgetList's own "Customise columns" wiring needs both of these --
 // neither provider is set up by `renderRenderer` below.
+// `mockUserRoles` lets a test sign in with a role (the project list's Usage
+// column needs one that may open Usage Metrics); every other test has none.
+let mockUserRoles: string[] | undefined;
 vi.mock("@context/current-user/CurrentUserContext", () => ({
-  useCurrentUser: () => ({ user: { id: "user-1" }, isLoading: false, isError: false }),
+  useCurrentUser: () => ({ user: { id: "user-1", roles: mockUserRoles }, isLoading: false, isError: false }),
 }));
 vi.mock("@hooks/useIdTokenClaims", () => ({
   useIdTokenClaims: () => ({ email: "agent@example.test" }),
+}));
+// The PLG rows mask the name and email; nothing is revealed here.
+vi.mock("@features/plg/api/hooks", () => ({
+  useCompanyReveal: () => ({ identity: undefined }),
 }));
 
 import { WIDGET_LIST_RENDERERS } from "@features/csm-dashboard/config/widgetListConfig";
@@ -44,7 +51,11 @@ import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 
 function LocationProbe() {
   const location = useLocation();
-  return <div data-testid="location-probe">{location.pathname}</div>;
+  return (
+    <div data-testid="location-probe" data-search={location.search}>
+      {location.pathname}
+    </div>
+  );
 }
 
 /** Renders one renderer at `/dashboard`, with a matching destination route so
@@ -173,6 +184,86 @@ describe("widgetListConfig — quick-preview icon per resourceType", () => {
     fireEvent.click(screen.getByRole("button", { name: /quick preview support platform/i }));
     expect(screen.getAllByText("Support Platform").length).toBeGreaterThan(0);
     expect(screen.queryByTestId("location-probe")).not.toBeInTheDocument();
+  });
+
+  describe("project: License downloaded column", () => {
+    const Renderer = WIDGET_LIST_RENDERERS.project;
+    const items = [
+      { id: "p-1", name: "Support Platform", key: "SPT", closureState: "open", licenseDownloadedOn: "2026-10-01T10:20:27Z" },
+      { id: "p-2", name: "Other Project", key: "OTH", closureState: "open" },
+    ];
+    const renderProjects = (filters: Record<string, unknown> | undefined) =>
+      renderRenderer(<Renderer resourceType="project" items={items} isLoading={false} filters={filters} />, "/x");
+
+    it("shows when each project downloaded its license, with a dash for one with no date", () => {
+      renderProjects({ licenseDownloaded: true });
+
+      expect(screen.getByText("License downloaded")).toBeInTheDocument();
+      const when = formatBackendTimestampForDisplay("2026-10-01T10:20:27Z", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      expect(screen.getByText(when!)).toBeInTheDocument();
+      expect(screen.getByText("—")).toBeInTheDocument();
+    });
+
+    it("shows for a download window alone, and not for the rest", () => {
+      const { unmount } = renderProjects({ licenseDownloadedFrom: "2026-09-01" });
+      expect(screen.getByText("License downloaded")).toBeInTheDocument();
+      unmount();
+
+      for (const filters of [undefined, {}, { licenseDownloaded: false }, { usagePublished: true }]) {
+        const { unmount: done } = renderProjects(filters);
+        expect(screen.queryByText("License downloaded")).not.toBeInTheDocument();
+        done();
+      }
+    });
+  });
+
+  describe("project: Usage column", () => {
+    const Renderer = WIDGET_LIST_RENDERERS.project;
+    const items = [{ id: "6a0e1b52-0000-4000-8000-000000000001", name: "Support Platform", key: "SPT", closureState: "open" }];
+    const renderProjects = (filters: Record<string, unknown> | undefined) =>
+      renderRenderer(<Renderer resourceType="project" items={items} isLoading={false} filters={filters} />, "/usage-metrics");
+    const usageButton = () => screen.queryByRole("button", { name: /open usage metrics for support platform/i });
+
+    afterEach(() => {
+      mockUserRoles = undefined;
+    });
+
+    it("opens that project's Usage Metrics page from a list of projects that published usage", () => {
+      mockUserRoles = ["usage_metrics_viewer"];
+      renderProjects({ usagePublished: true, usagePublishedFrom: "2026-11-09", usagePublishedTo: "2026-12-08" });
+
+      expect(screen.getByText("Usage")).toBeInTheDocument();
+      fireEvent.click(usageButton()!);
+
+      const probe = screen.getByTestId("location-probe");
+      expect(probe).toHaveTextContent("/usage-metrics");
+      const params = new URLSearchParams(probe.getAttribute("data-search") ?? "");
+      expect(params.get("projectId")).toBe("6a0e1b52-0000-4000-8000-000000000001");
+      expect(params.get("projectName")).toBe("SPT – Support Platform");
+    });
+
+    it("has no Usage column without a usage filter, or for projects with no usage", () => {
+      mockUserRoles = ["usage_metrics_viewer"];
+      for (const filters of [undefined, {}, { licenseDownloaded: true }, { usagePublished: false, usagePublishedFrom: "2026-11-09" }]) {
+        const { unmount } = renderProjects(filters);
+        expect(usageButton()).not.toBeInTheDocument();
+        expect(screen.queryByText("Usage")).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it("has no Usage column for a role that may not open Usage Metrics", () => {
+      mockUserRoles = ["viewer"];
+      renderProjects({ usagePublished: true });
+      expect(usageButton()).not.toBeInTheDocument();
+      expect(screen.queryByText("Usage")).not.toBeInTheDocument();
+    });
   });
 
   it("user: renders the preview icon and opens the drawer without navigating", () => {
@@ -491,6 +582,7 @@ describe("plg_organization list", () => {
   const acme = {
     id: "org-1",
     organizationName: "Acme",
+    moesifCompanyId: "01a1ba70-b841-718f-86f2-56d0de00d195",
     registeredEmail: "a@acme.test",
     registeredName: null,
     registeredOn: "2026-02-03T10:00:00Z",
@@ -534,8 +626,10 @@ describe("plg_organization list", () => {
 
   it("shows each product with its lifecycle stage, the owner and the registration date", () => {
     renderAt([acme]);
-    expect(screen.getByText("Acme")).toBeInTheDocument();
-    expect(screen.getByText("a@acme.test")).toBeInTheDocument();
+    expect(screen.getByText("01a1ba70-b841-718f-86f2-56d0de00d195")).toBeInTheDocument();
+    expect(screen.getByLabelText("Email hidden")).toBeInTheDocument();
+    expect(screen.queryByText("Acme")).not.toBeInTheDocument();
+    expect(screen.queryByText("a@acme.test")).not.toBeInTheDocument();
     expect(screen.getByText("Identity")).toBeInTheDocument();
     expect(screen.getByText("API Platform")).toBeInTheDocument();
     expect(screen.getByText("Registration")).toBeInTheDocument();
@@ -559,7 +653,7 @@ describe("plg_organization list", () => {
 
   it("opens the organisation's PLG page, passing the page's own state as parentState", () => {
     renderAt([acme]);
-    fireEvent.click(screen.getByText("Acme"));
+    fireEvent.click(screen.getByText("01a1ba70-b841-718f-86f2-56d0de00d195"));
     expect(screen.getByTestId("state-probe").textContent).toBe(
       `/plg/organizations/org-1 ${JSON.stringify({
         from: "/dashboard/preview/plg-organizations?w=w-1",
@@ -588,6 +682,7 @@ describe("plg_registration list", () => {
     orgPlatformId: "op-1",
     organizationId: "org-1",
     organizationName: "Acme",
+    moesifCompanyId: "01a1ba70-b841-718f-86f2-56d0de00d195",
     product: { id: "p-1", code: "IAM", name: "Identity" },
     registeredEmail: "a@acme.test",
     registeredName: null,
@@ -618,7 +713,8 @@ describe("plg_registration list", () => {
 
   it("shows the organisation, product, stage and owner", () => {
     renderAt([registration]);
-    expect(screen.getByText("Acme")).toBeInTheDocument();
+    expect(screen.getByText("01a1ba70-b841-718f-86f2-56d0de00d195")).toBeInTheDocument();
+    expect(screen.queryByText("Acme")).not.toBeInTheDocument();
     expect(screen.getByText("Identity")).toBeInTheDocument();
     expect(screen.getByText("Activated")).toBeInTheDocument();
     expect(screen.getByText("Unassigned")).toBeInTheDocument();
@@ -626,7 +722,7 @@ describe("plg_registration list", () => {
 
   it("opens the product's tab on the organisation's PLG page, passing the page's own state as parentState", () => {
     renderAt([registration]);
-    fireEvent.click(screen.getByText("Acme"));
+    fireEvent.click(screen.getByText("01a1ba70-b841-718f-86f2-56d0de00d195"));
     expect(screen.getByTestId("state-probe").textContent).toBe(
       `/plg/organizations/org-1/IAM ${JSON.stringify({
         from: "/dashboard/preview/plg-registrations?w=w-1",

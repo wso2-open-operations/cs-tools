@@ -34,7 +34,9 @@ import { ArrowLeft, Pencil } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type JSX, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
-import { usePortalAccess } from "@context/current-user/usePortalAccess";
+import CopyableValue from "@components/CopyableValue";
+import SalesforceIdLink from "@components/SalesforceIdLink";
+import { usePortalAccess, useSafeCurrentUserId } from "@context/current-user/usePortalAccess";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
@@ -46,8 +48,9 @@ import {
   projectContactRoleChipSx,
 } from "@features/csm-projects/utils/projectContactRoles";
 import { grantableRoleLabel } from "@features/csm-users/utils/grantableRoleLabels";
-import GrantUserRoleDialog from "@features/csm-users/components/GrantUserRoleDialog";
+import EditUserRolesDialog from "@features/csm-users/components/EditUserRolesDialog";
 import MakeUserInternalDialog from "@features/csm-users/components/MakeUserInternalDialog";
+import SetUserActiveDialog from "@features/csm-users/components/SetUserActiveDialog";
 import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
 import {
   INTERNAL_USER_ROLES,
@@ -341,7 +344,7 @@ function PlainChipCluster({
  * `GetUser`'s `csmPlatformRoles` field.
  */
 function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element {
-  const [grantDialogOpen, setGrantDialogOpen] = useState(false);
+  const [rolesDialogOpen, setRolesDialogOpen] = useState(false);
   const [makeInternalDialogOpen, setMakeInternalDialogOpen] = useState(false);
   const access = usePortalAccess();
   const { data: rolesData } = useSearchRoles({ pagination: { limit: BE_MAX_PAGE_LIMIT } });
@@ -413,9 +416,9 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
               </Typography>
               <IconButton
                 size="small"
-                aria-label="Grant role"
+                aria-label="Edit roles"
                 className="csm-print-hide"
-                onClick={() => setGrantDialogOpen(true)}
+                onClick={() => setRolesDialogOpen(true)}
               >
                 <Pencil size={14} />
               </IconButton>
@@ -424,9 +427,9 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
               labels={csmPlatformRoleLabels}
               emptyMessage={csmPlatformRolesAvailable ? "No CSM Platform roles assigned." : "Unavailable"}
             />
-            <GrantUserRoleDialog
-              open={grantDialogOpen}
-              onClose={() => setGrantDialogOpen(false)}
+            <EditUserRolesDialog
+              open={rolesDialogOpen}
+              onClose={() => setRolesDialogOpen(false)}
               userId={user.id}
               currentRoles={user.csmPlatformRoles ?? []}
             />
@@ -442,6 +445,52 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
         )}
       </Box>
     </Card>
+  );
+}
+
+/**
+ * The admin-only "Deactivate user" / "Activate user" button and its confirm
+ * dialog. Not offered on the signed-in admin's own profile: deactivating
+ * yourself would lock you out with no way to undo it from here (the backend
+ * refuses it regardless). Rendered keyed by `user.id` by the page, which stays
+ * mounted across a profile change, so one user's dialog state never carries
+ * over to the next.
+ */
+function ActiveToggle({ user }: { user: NormalizedUserDetail }): JSX.Element | null {
+  const [open, setOpen] = useState(false);
+  // The action the admin chose, fixed when the dialog opens. The profile
+  // refreshes after a successful change, so deriving it from `user.active`
+  // while the dialog is open would flip it and report the opposite result.
+  const [activate, setActivate] = useState(false);
+  const access = usePortalAccess();
+  const currentUserId = useSafeCurrentUserId();
+
+  if (!access.canSetUserActive || user.active === undefined || user.id === currentUserId) return null;
+  const nextActivate = !user.active;
+
+  return (
+    <>
+      <Button
+        size="small"
+        variant="outlined"
+        color={nextActivate ? "primary" : "error"}
+        className="csm-print-hide"
+        sx={{ ml: "auto" }}
+        onClick={() => {
+          setActivate(nextActivate);
+          setOpen(true);
+        }}
+      >
+        {nextActivate ? "Activate user" : "Deactivate user"}
+      </Button>
+      <SetUserActiveDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        userId={user.id}
+        userEmail={user.email}
+        activate={activate}
+      />
+    </>
   );
 }
 
@@ -686,6 +735,7 @@ export default function UserProfilePage(): JSX.Element {
               />
             )
           )}
+          <ActiveToggle key={user.id} user={user} />
         </Box>
         <Typography variant="body2" color="text.secondary">
           {user.email}
@@ -751,6 +801,20 @@ export default function UserProfilePage(): JSX.Element {
           </MetaCell>
           {!internal && !isWso2Email(user.email) && (
             <ExternalAccountMetaCell status={user.externalAccount} />
+          )}
+          <MetaCell label="Asgardeo ID">
+            {/* Keyed by the user: this page stays mounted across a profile change, and the copied tick must not carry over. */}
+            <CopyableValue key={user.id} label="Asgardeo ID" value={user.asgardeoUserId} />
+          </MetaCell>
+          {/* A customer contact's record in the external CRM; staff have none. */}
+          {!internal && (
+            <MetaCell label="Salesforce ID">
+              <SalesforceIdLink
+                sfId={user.sfId}
+                salesforceUrl={user.salesforceUrl}
+                mono
+              />
+            </MetaCell>
           )}
           <MetaCell label="Created on">
             <Typography variant="body2">{formatDateTime(user.createdOn)}</Typography>

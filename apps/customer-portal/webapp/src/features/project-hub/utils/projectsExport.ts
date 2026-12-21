@@ -111,6 +111,7 @@ function mapProjectsToRows(projects: ProjectExportRow[]): string[][] {
 export async function fetchAllProjectsForExport(
   authFetch: AuthFetchFn,
   searchQuery?: string,
+  scope?: "mine",
 ): Promise<ProjectExportRow[]> {
   const baseUrl = window.config?.CUSTOMER_PORTAL_BACKEND_BASE_URL;
   if (!baseUrl) throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
@@ -123,6 +124,7 @@ export async function fetchAllProjectsForExport(
       filters: {
         types: ["projects"],
         ...(searchQuery?.trim() ? { searchQuery: searchQuery.trim() } : {}),
+        ...(scope ? { scope } : {}),
       },
       projectsPagination: { offset, limit: EXPORT_ALL_PAGE_SIZE },
     };

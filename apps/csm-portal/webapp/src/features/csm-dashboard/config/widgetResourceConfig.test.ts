@@ -27,6 +27,7 @@ import {
   callRequestWidgetFiltersToQuery,
   DEFAULT_CALL_REQUEST_WIDGET_FILTERS,
   translateCallRequestDashboardFilters,
+  translateCaseDashboardFiltersChecked,
   WIDGET_RESOURCE_CONFIG,
 } from "@features/csm-dashboard/config/widgetResourceConfig";
 import {
@@ -195,32 +196,22 @@ describe("WIDGET_RESOURCE_CONFIG.case — previously-dropped fields", () => {
     expect(parsed.states).toEqual(["open", "work_in_progress"]);
   });
 
-  // Regression: reported live against `abt_overall_open_incident`'s
-  // `projectOnboardingStatus notIn ["In-Progress"]` -- the click-through
-  // landed on the Cases list with an "Onboarding: In-progress" INCLUDE chip
-  // (the exact opposite of the widget's own filter), because the values were
-  // read op-blind and dumped into the same field an `in` filter would use.
-  // `state` has the identical backend-supported notIn and was audited to
-  // have the same latent bug, fixed alongside onboarding status.
-  //
-  // Unlike `state`/`tag`, `projectOnboardingStatus` doesn't get its own
-  // second `exclude...` field: its domain is the 7 real values in
-  // `onboardingStatus.ts` (ALL_ONBOARDING_STATUSES, matching entity-service's
-  // own onboarding_status_enum), so `notIn(X)` decodes to `onboardingStatuses`
-  // holding `in`(every other known value) — the complement — rather than a
-  // separate field that could collide with (or be conflated with) the plain
-  // `onboardingStatuses` one the bar's own control edits.
-  it("projectOnboardingStatus notIn decodes to onboardingStatuses' complement, never an inclusion of the excluded value", () => {
-    const href = WIDGET_RESOURCE_CONFIG.case.buildHref({
-      filters: [
-        { field: "projectOnboardingStatus", op: "notIn", values: ["In-Progress"] },
-      ],
-    });
-    const parsed = readCasesFiltersFromUrl(hrefParams(href));
+  // Regression: `projectOnboardingStatus notIn` used to decode to
+  // `onboardingStatuses` holding every other known value, which dropped cases
+  // whose project has no onboarding status at all (the backend's `notIn` keeps
+  // them, its `in` does not): a tile counted such a case and the list it
+  // opened was empty. It has no list field, so it is not translated and the
+  // click-through opens the exact-filter preview instead.
+  it("projectOnboardingStatus notIn is not folded into onboardingStatuses", () => {
+    const filters = {
+      filters: [{ field: "projectOnboardingStatus", op: "notIn", values: ["In-Progress"] }],
+    };
+    expect(translateCaseDashboardFiltersChecked(filters).filters.onboardingStatuses).toBeUndefined();
+    expect(translateCaseDashboardFiltersChecked(filters).lossless).toBe(false);
 
-    expect(parsed.onboardingStatuses.sort()).toEqual(
-      ["Not-Started", "Completed", "Not-Applicable", "On-Hold", "Expired", "Cancelled"].sort(),
-    );
+    const href = WIDGET_RESOURCE_CONFIG.case.buildHref(filters);
+    expect(href.startsWith("/dashboard/preview/cases?")).toBe(true);
+    expect(parseWidgetPreviewFilters(hrefParams(href)).filters).toEqual(filters);
   });
 
   it("state notIn decodes to excludeStates, never states", () => {
@@ -246,76 +237,14 @@ describe("WIDGET_RESOURCE_CONFIG.case — previously-dropped fields", () => {
     expect(parsed.excludeStates).toEqual(["closed"]);
   });
 
-  it("projectOnboardingStatus in and notIn on the same widget intersect into onboardingStatuses' complement", () => {
-    const href = WIDGET_RESOURCE_CONFIG.case.buildHref({
+  it("projectOnboardingStatus in beside a notIn is not translated either", () => {
+    const filters = {
       filters: [
         { field: "projectOnboardingStatus", op: "in", values: ["Completed"] },
         { field: "projectOnboardingStatus", op: "notIn", values: ["In-Progress"] },
       ],
-    });
-    const parsed = readCasesFiltersFromUrl(hrefParams(href));
-
-    // "Completed" is in the `in` list and isn't excluded, so it survives the
-    // intersection with the notIn complement.
-    expect(parsed.onboardingStatuses).toEqual(["Completed"]);
-  });
-
-  // Regression (CodeRabbit): a `notIn` excluding every one of the 7 known
-  // values leaves the complement genuinely empty. The naive fix (`if
-  // (onboardingStatuses.length > 0) out.onboardingStatuses = ...`) would
-  // then leave the field unset entirely -- which this app's convention
-  // reads as "unfiltered" -- silently showing every case instead of the
-  // zero the widget's own filter actually calls for. The exact same
-  // sign-flip failure mode this field's whole design exists to prevent, just
-  // reached via the one degenerate input the complement conversion itself
-  // introduced.
-  it("projectOnboardingStatus notIn excluding all 7 known values resolves to a no-match filter, never an unfiltered one", () => {
-    const href = WIDGET_RESOURCE_CONFIG.case.buildHref({
-      filters: [
-        {
-          field: "projectOnboardingStatus",
-          op: "notIn",
-          values: [
-            "In-Progress",
-            "Not-Started",
-            "Completed",
-            "Not-Applicable",
-            "On-Hold",
-            "Expired",
-            "Cancelled",
-          ],
-        },
-      ],
-    });
-    const parsed = readCasesFiltersFromUrl(hrefParams(href));
-
-    // Whatever the exact sentinel is, the field must be actively filtered
-    // (non-empty) and must not equal any real onboarding-status choice.
-    expect(parsed.onboardingStatuses.length).toBeGreaterThan(0);
-    expect(parsed.onboardingStatuses).not.toEqual(
-      expect.arrayContaining([
-        "In-Progress",
-        "Not-Started",
-        "Completed",
-        "Not-Applicable",
-        "On-Hold",
-        "Expired",
-        "Cancelled",
-      ]),
-    );
-  });
-
-  it("a disjoint projectOnboardingStatus in/notIn pair (in minus notIn's complement is empty) also resolves to a no-match filter", () => {
-    const href = WIDGET_RESOURCE_CONFIG.case.buildHref({
-      filters: [
-        { field: "projectOnboardingStatus", op: "in", values: ["Completed"] },
-        { field: "projectOnboardingStatus", op: "notIn", values: ["Completed"] },
-      ],
-    });
-    const parsed = readCasesFiltersFromUrl(hrefParams(href));
-
-    expect(parsed.onboardingStatuses.length).toBeGreaterThan(0);
-    expect(parsed.onboardingStatuses).not.toContain("Completed");
+    };
+    expect(translateCaseDashboardFiltersChecked(filters).lossless).toBe(false);
   });
 
   it("hasEscalation:false (isEmpty) round-trips distinctly from isNotEmpty", () => {
@@ -730,9 +659,87 @@ describe("WIDGET_RESOURCE_CONFIG.project.buildSearchRequestBody", () => {
 
     expect(body.pagination).toEqual({ offset: 0, limit: 5 });
   });
+
+  it("sends the licence download and usage filters flat, the flags as JSON booleans", () => {
+    const body = build({
+      filters: {
+        licenseDownloaded: true,
+        usagePublished: false,
+        usagePublishedFrom: "2026-09-21",
+        usagePublishedTo: "2026-10-21",
+        usageSource: "API_CALL",
+      },
+      offset: 0,
+      limit: 10,
+    });
+
+    expect(body).toEqual({
+      licenseDownloaded: true,
+      usagePublished: false,
+      usagePublishedFrom: "2026-09-21",
+      usagePublishedTo: "2026-10-21",
+      usageSource: "API_CALL",
+      pagination: { offset: 0, limit: 10 },
+    });
+  });
+
+  it("turns the preview URL round trip's string lists back into scalars and booleans", () => {
+    const body = build({
+      filters: {
+        licenseDownloaded: ["false"],
+        usagePublished: ["true"],
+        licenseDownloadedFrom: ["2026-01-01"],
+        licenseDownloadedTo: ["2026-06-30"],
+        usageSource: ["FILE_UPLOAD"],
+      },
+      offset: 0,
+      limit: 10,
+    });
+
+    expect(body).toEqual({
+      licenseDownloaded: false,
+      usagePublished: true,
+      licenseDownloadedFrom: "2026-01-01",
+      licenseDownloadedTo: "2026-06-30",
+      usageSource: "FILE_UPLOAD",
+      pagination: { offset: 0, limit: 10 },
+    });
+  });
+
+  it("drops a consumption flag that reads as neither true nor false rather than sending it to be rejected", () => {
+    const body = build({ filters: { licenseDownloaded: "maybe", usagePublished: [] }, offset: 0, limit: 10 });
+
+    expect(body).toEqual({ pagination: { offset: 0, limit: 10 } });
+  });
+
+  it("sends the same flat filters, flags included, under `filters` for the aggregate", () => {
+    const aggregate = WIDGET_RESOURCE_CONFIG.project.buildGroupByBody!;
+
+    expect(aggregate({ usagePublished: ["true"], usagePublishedFrom: ["2026-09-21"] })).toEqual({
+      filters: { usagePublished: true, usagePublishedFrom: "2026-09-21" },
+    });
+  });
 });
 
 describe("WIDGET_RESOURCE_CONFIG.project.buildHref", () => {
+  // The projects list has no control for the licence download and usage
+  // filters, so a tile that sets one must open the preview page: the list
+  // would otherwise show every project, not the ones the tile counted.
+  it("sends a licence download or usage filter to the preview page, false and a window included", () => {
+    for (const filters of [
+      { licenseDownloaded: true },
+      { licenseDownloaded: false },
+      { usagePublished: false },
+      { usagePublishedFrom: "2026-09-21" },
+      { licenseDownloadedTo: "2026-06-30" },
+      { usageSource: "API_CALL" },
+      { onboardingStatus: ["In-Progress"], usagePublished: true },
+    ]) {
+      const href = WIDGET_RESOURCE_CONFIG.project.buildHref(filters as Record<string, unknown>);
+      expect(href.startsWith("/customers/projects")).toBe(false);
+    }
+  });
+
   // Used to unconditionally return the bare path and ignore `filters`
   // entirely — reported live: clicking a tile like "Active Onboarding"
   // (`query: {onboardingStatus: ["In-Progress"]}`) landed on the plain,

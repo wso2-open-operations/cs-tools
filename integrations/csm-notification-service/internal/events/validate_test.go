@@ -35,12 +35,15 @@ func TestValidate_Valid(t *testing.T) {
 	}{
 		"case.created": {"CASE-1", TypeCaseCreated, `{"reporterName":"n","projectName":"p","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseType":"Incident","priority":"P3","createdAt":"2026-01-01","description":"d","recipients":["r@x.com"]}`},
 		"case.created omits priority (e.g. security_report_analysis, which has no severity)": {"CASE-1", TypeCaseCreated, `{"reporterName":"n","projectName":"p","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseType":"SECURITY_REPORT_ANALYSIS","createdAt":"2026-01-01","description":"d","recipients":["r@x.com"]}`},
-		"case.comment_added":                   {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
-		"case.status_changed":                  {"CASE-1", TypeStatusChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","newStatus":"Open","recipients":["r@x.com"]}`},
-		"case.assigned":                        {"CASE-1", TypeCaseAssigned, `{"assigneeName":"n","assigneeEmail":"e@x.com","projectId":"PROJ-1","caseId":"CASE-1","recipients":["r@x.com"]}`},
-		"case.acknowledged":                    {"CASE-1", TypeCaseAcknowledged, `{"caseId":"CASE-1","acknowledgerName":"n"}`},
-		"case.severity_changed":                {"CASE-1", TypeSeverityChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"LOW","recipients":["r@x.com"]}`},
-		"case.severity_changed with changedAt": {"CASE-1", TypeSeverityChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"LOW","recipients":["r@x.com"],"changedAt":"2026-11-03T08:17:55.1Z"}`},
+		"case.comment_added":                                      {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
+		"case.status_changed":                                     {"CASE-1", TypeStatusChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","newStatus":"Open","recipients":["r@x.com"]}`},
+		"case.assigned":                                           {"CASE-1", TypeCaseAssigned, `{"assigneeName":"n","assigneeEmail":"e@x.com","projectId":"PROJ-1","caseId":"CASE-1","recipients":["r@x.com"]}`},
+		"case.acknowledged":                                       {"CASE-1", TypeCaseAcknowledged, `{"caseId":"CASE-1","acknowledgerName":"n"}`},
+		"case.severity_changed":                                   {"CASE-1", TypeSeverityChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"LOW","recipients":["r@x.com"]}`},
+		"case.severity_changed with changedAt":                    {"CASE-1", TypeSeverityChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"LOW","recipients":["r@x.com"],"changedAt":"2026-11-03T08:17:55.1Z"}`},
+		"case.comment_added with empty name":                      {"CASE-1", TypeCommentAdded, `{"name":"","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
+		"case.comment_added with whitespace-only name":            {"CASE-1", TypeCommentAdded, `{"name":"  \t ","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
+		"case.comment_added without a name field":                 {"CASE-1", TypeCommentAdded, `{"projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
 		"case.comment_added with createdOn and an unchecked role": {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"supportEngineerUnknown":true,"createdOn":"2026-11-03T08:20:15.6Z"}`},
 		"case.workaround_provided":                                {"CASE-1", TypeWorkaroundProvided, `{"caseId":"CASE-1"}`},
 		"incident.created":                                        {"INC-1", TypeIncidentCreated, `{"product":"api-manager","title":"P1 outage","shortDescription":"Everything is down","callTo":"+15551234567"}`},
@@ -91,6 +94,8 @@ func TestValidate_RequiresFields(t *testing.T) {
 		"comment_added missing caseComment":                        {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","commentId":"C-1","recipients":["r@x.com"]}`},
 		"comment_added missing commentId":                          {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","recipients":["r@x.com"]}`},
 		"comment_added missing recipients":                         {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1"}`},
+		"comment_added blank name and missing commentId":           {"CASE-1", TypeCommentAdded, `{"name":"","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","recipients":["r@x.com"]}`},
+		"comment_added blank name and missing caseId":              {"CASE-1", TypeCommentAdded, `{"name":"","projectId":"PROJ-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
 		"comment_added missing caseId":                             {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
 		"comment_added caseId/entityId mismatch":                   {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-2","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
 		"status_changed missing newStatus":                         {"CASE-1", TypeStatusChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","recipients":["r@x.com"]}`},
@@ -245,6 +250,7 @@ func TestValidate_ServiceRequest(t *testing.T) {
 
 		{"comment_added comment", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"commentType":"comment","tags":["devops-sm"]}`, false},
 		{"comment_added work note, no tags", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"commentType":"work_note","tags":[]}`, false},
+		{"comment_added with sreTeamKey", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"sreTeamKey":"apollo_sre_group","commentType":"comment","tags":["devops-sm"]}`, false},
 		{"comment_added null tags", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"commentType":"comment","tags":null}`, false},
 		{"comment_added unknown commentType", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"commentType":"note","tags":[]}`, true},
 		{"comment_added missing commentType", "SR-1", TypeSRCommentAdded, `{` + commentBase + `,"tags":[]}`, true},
@@ -394,6 +400,25 @@ func TestValidate_OutageStatusPageDue_CloudSlug(t *testing.T) {
 		err := Validate("O-1", TypeOutageStatusPageDue, build(c.cloud))
 		if (err != nil) != c.wantErr {
 			t.Errorf("%s: err = %v, wantErr %v", c.name, err, c.wantErr)
+		}
+	}
+}
+
+// Every case.* email payload accepts customerRecipients, empty or not, and
+// still validates without it (an older publisher).
+func TestValidate_CustomerRecipients(t *testing.T) {
+	for name, c := range map[string]struct {
+		typ     Type
+		payload string
+	}{
+		"case.created":          {TypeCaseCreated, `{"reporterName":"n","projectName":"p","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseType":"Incident","priority":"P3","createdAt":"2026-01-01","description":"d","recipients":["r@x.com"],"customerRecipients":["r@x.com"],"recipientUserIds":{"r@x.com":"u1"}}`},
+		"case.comment_added":    {TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"customerRecipients":[]}`},
+		"case.status_changed":   {TypeStatusChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","newStatus":"Open","recipients":["r@x.com"],"customerRecipients":["r@x.com"]}`},
+		"case.assigned":         {TypeCaseAssigned, `{"assigneeName":"n","assigneeEmail":"e@x.com","projectId":"PROJ-1","caseId":"CASE-1","recipients":["r@x.com"],"customerRecipients":[]}`},
+		"case.severity_changed": {TypeSeverityChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"CRITICAL","recipients":["r@x.com"],"customerRecipients":["r@x.com"]}`},
+	} {
+		if err := Validate("CASE-1", c.typ, rawJSON(t, c.payload)); err != nil {
+			t.Errorf("%s: Validate() = %v, want nil", name, err)
 		}
 	}
 }

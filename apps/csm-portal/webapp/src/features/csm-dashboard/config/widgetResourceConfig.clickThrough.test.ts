@@ -484,6 +484,9 @@ describe("translateCaseDashboardFiltersChecked — `lossless`", () => {
     }],
     ["a severity the list has no code for", { filters: [entry("severity", "in", "catastrophic", "unheard-of")] }],
     ["an `slaBreached` that is not a boolean", { filters: [entry("slaBreached", "eq", "maybe")] }],
+    ["an onboarding status exclusion, which keeps projects with no status", {
+      filters: [entry("projectOnboardingStatus", "notIn", "In-Progress")],
+    }],
     ["an OR group", { filters: [], anyOf: [{ filters: [entry("state", "in", "open")] }] }],
     ["a flat legacy key beside the entries", { filters: [], states: ["open"] }],
     ["entries that are not an array", { filters: "state=open" }],

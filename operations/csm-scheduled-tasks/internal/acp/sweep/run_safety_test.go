@@ -121,7 +121,7 @@ func TestProcessProject_RecordRefusedSendsNothingUntilFixed(t *testing.T) {
 		return &apierror.Error{StatusCode: 400}
 	}}
 	for day := 0; day < 3; day++ {
-		_, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, now.AddDate(0, 0, day), proj)
+		_, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, now.AddDate(0, 0, day), proj, nil)
 		var bad *dataError
 		if !errors.As(err, &bad) {
 			t.Fatalf("day %d: err = %v, want a dataError (skipped)", day, err)
@@ -135,7 +135,7 @@ func TestProcessProject_RecordRefusedSendsNothingUntilFixed(t *testing.T) {
 	}
 
 	updater.checkFn = nil
-	if _, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, now.AddDate(0, 0, 3), proj); err != nil {
+	if _, err := processProject(context.Background(), &mockEntityReader{}, updater, ntf, now.AddDate(0, 0, 3), proj, nil); err != nil {
 		t.Fatalf("after the fix: %v", err)
 	}
 	if len(ntf.sent) == 0 || len(updater.calls) != 1 {

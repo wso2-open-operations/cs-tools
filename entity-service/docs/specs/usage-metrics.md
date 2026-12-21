@@ -10,26 +10,17 @@ tables themselves and how a reader should interpret them.
 This describes the default operating mode. In that mode, all of the data
 described here is read directly from the application's own Postgres
 database, with no live external call involved in producing any of the
-responses described below. One alternate operating mode (used in a small
-number of deployments, and not covered by this document) still reads this
-same data from a different source instead.
-
-The environment variable `PRODUCT_CONSUMPTION_DATA_READ_MODE` selects the read routing under the
-dual-write data source: `postgres` (the default, as described here) or
-`legacy`, which restores the previous routing in which these reads are served
-from the other system the dual-write mode mirrors to. It exists while some
-deployments are not yet ready for the Postgres-only read path. It has no
-effect under the other data sources, and an invalid value fails startup.
+responses described below.
 
 ## The five tables
 
 | Table | What one row represents |
 |---|---|
-| `deployment_node` | One running instance ("node") of a deployed product. Carries its own node identifier, which project and deployment it was reported under, and which product version it is running. |
+| `deployment_node` | One running instance ("node") of a deployed product. Carries its own node identifier, which project and deployment it was reported under, which product version it is running, and the product and version it reported (`reported_product`, `reported_version`, with `unresolved_since` when they match no catalogue entry). |
 | `deployment_information` | One point-in-time snapshot of a node's runtime facts: core count, JDK version, and a raw metadata payload. A node can have many of these over time — one per reporting cycle. |
 | `hourly_usage_summary` | One usage count for one node, for one hour, for one usage type (for example, how many transactions or how many users were recorded in that hour). |
 | `daily_usage_summary` | The same shape as `hourly_usage_summary`, but rolled up to a day, and additionally tagged with how the data for that day was supplied (two possible tags — see below). |
-| `monthly_usage_summary` | A further roll-up to a calendar month. Not currently read by any of the endpoints below; kept for completeness. |
+| `monthly_usage_summary` | A further roll-up to a calendar month, rebuilt from the daily table by the monthly rollup. Not read by any of the endpoints below. |
 
 A sixth table, `product_usage_map`, holds a lookup of product subscription
 codes to their entitlement unit and limit (for example, a given subscription
@@ -168,8 +159,22 @@ in a plain, unscoped instance listing — it simply contributes nothing to any
 view that is scoped to a specific deployed product, or to any aggregate
 figure.
 
-## No personal data
+## Personal data
 
-None of the tables described here store any end-user personal information.
-They describe infrastructure (nodes, deployments, product versions) and
-aggregate usage counts, not individual people or their activity.
+The usage counts and node facts are infrastructure data, not about individual
+people. The exception is the audit columns: `created_by` / `updated_by` hold the
+address of the person who uploaded an offline report (`FILE_UPLOAD` rows) or a
+service name. No response may return them.
+
+## Which projects have published usage
+
+The project search and counts (`licenseDownloaded`, `usagePublished`, see
+`projects.md` PRJ-106) ask a project-level question the sections above do not:
+did any node report usage under this project's key, in a window. That uses
+`deployment_node.project_key` and `daily_usage_summary` only, so a node that
+matches a project but no deployment, or a deployment with no product reference,
+still counts. The daily table is used because it is the only one that also holds
+uploaded days; the hourly table has no rows for them. The key match is exact (the ingest
+trims the key but keeps its case), so a node reporting a key in another case, or one that no
+project has, counts for no project and the project reads as having published no usage. The days
+are the usage days (`summary_date`), not the days the data was uploaded.

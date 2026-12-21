@@ -123,6 +123,10 @@ type gap struct {
 	day        time.Time
 	base       string
 	have, need int
+	// teams are the names of the teams that take the rotation and have
+	// nobody on it that day (teamsNotMarked, the weekday Evening only);
+	// empty when not known.
+	teams []string
 }
 
 // missingSlots is every required weekend shift, on every day, marked by fewer
@@ -172,7 +176,7 @@ func weekend(ctx context.Context, rota RotaReader, store ReminderStore, sender E
 	if err != nil || !on {
 		return err
 	}
-	sat, sun := ComingWeekend(dayOf(cfg.anchor(), cfg.Zone))
+	sat, sun := ComingWeekend(dayOf(cfg.anchor(ctx), cfg.Zone))
 	days := []time.Time{sat, sun}
 	period := sat.Format(dateLayout)
 

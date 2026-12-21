@@ -200,10 +200,13 @@ func TestSendSRCustomerCommentAlert_SendsExpectedCard(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SendSRCustomerCommentAlert: %v", err)
 	}
-	msg, _, replyOption := got()
-	assertSRThread(t, msg, replyOption)
+	msg, raw, replyOption := got()
+	// Every comment is a new top-level message: no thread, no reply option.
+	if msg.Thread != nil || strings.Contains(raw, `"thread"`) || replyOption != "" {
+		t.Errorf("Thread = %+v, messageReplyOption = %q; want a top-level message", msg.Thread, replyOption)
+	}
 	card := msg.CardsV2[0].Card
-	if card.Header == nil || card.Header.Title != "💬 Customer comment · SR0001001 · WSO2-77" || card.Header.Subtitle != "Open port 443" {
+	if card.Header == nil || card.Header.Title != "💬 Customer comment on SR0001001 (WSO2-77)" || card.Header.Subtitle != "Open port 443" {
 		t.Errorf("Header = %+v", card.Header)
 	}
 	want := "<b>Jane &lt;Doe&gt;</b><br>" + strings.Repeat("a", 300) + `...<br><a href="https://csm.example/cases/SR-1#C-2">View comment</a>`
@@ -222,7 +225,7 @@ func TestSendSRCustomerCommentAlert_EmailWhenNoName(t *testing.T) {
 	}
 	msg, _, _ := got()
 	card := msg.CardsV2[0].Card
-	if card.Header.Title != "💬 Customer comment · SR0001001" {
+	if card.Header.Title != "💬 Customer comment on SR0001001" {
 		t.Errorf("Title = %q", card.Header.Title)
 	}
 	if want := `<b>jane@acme.com</b><br>hi<br><a href="https://csm.example/cases/SR-1#C-2">View comment</a>`; sectionText(card.Sections[0]) != want {
@@ -280,5 +283,14 @@ func TestSRThreadKey(t *testing.T) {
 	}
 	if got := srThreadKey("", "CS-PORTAL-000003"); got != chatThreadKey("CS-PORTAL-000003") {
 		t.Errorf("srThreadKey without an id = %q, want the number-based key", got)
+	}
+}
+
+func TestSREventsAudiences(t *testing.T) {
+	if got := SRSpaceAudience(" Apollo_SRE_Group "); got != "sre-events/sr/apollo_sre_group" {
+		t.Errorf("SRSpaceAudience = %q", got)
+	}
+	if got := SRCommentsAudience(" Apollo_SRE_Group "); got != "sre-events/comments/apollo_sre_group" {
+		t.Errorf("SRCommentsAudience = %q", got)
 	}
 }

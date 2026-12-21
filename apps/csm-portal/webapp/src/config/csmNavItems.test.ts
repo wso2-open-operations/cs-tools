@@ -90,7 +90,6 @@ describe("top-level nav order", () => {
       "skills",
       "customer-health",
       "usage-metrics",
-      "user-scan",
       "admin",
       "help",
     ]);
@@ -108,13 +107,17 @@ describe("product catalogue in Settings", () => {
       "admin.dashboards",
       "admin.banners",
       "admin.sla-engine",
+      "admin.audit-log",
+      "admin.internal-accounts",
       "admin.product-catalog",
     ]);
   });
 
-  it("has the Products and Release lines tabs", () => {
+  it("has the Products, Services, Apps and Release lines tabs", () => {
     expect(navNodeById("admin.product-catalog")?.children?.map((tab) => [tab.id, tab.label])).toEqual([
       ["admin.product-catalog.products", "Products"],
+      ["admin.product-catalog.services", "Services"],
+      ["admin.product-catalog.apps", "Apps"],
       ["admin.product-catalog.release-lines", "Release lines"],
     ]);
   });
@@ -244,10 +247,10 @@ describe("navNodeMatchForPath", () => {
     expect(navNodeMatchForPath("/nothing-here")).toBeUndefined();
   });
 
-  it("prefers a child over its parent on an equal-length prefix tie (plg's href aliases plg.dashboard's)", () => {
-    expect(navNodeMatchForPath("/plg/dashboard")).toMatchObject({
-      node: { id: "plg.dashboard" },
-      prefix: "/plg/dashboard",
+  it("prefers a child over its parent on an equal-length prefix tie (plg's href aliases plg.overview's)", () => {
+    expect(navNodeMatchForPath("/plg/overview")).toMatchObject({
+      node: { id: "plg.overview" },
+      prefix: "/plg/overview",
     });
   });
 });

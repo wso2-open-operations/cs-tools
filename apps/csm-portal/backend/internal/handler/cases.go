@@ -49,6 +49,17 @@ func stripField(body []byte, field string) ([]byte, error) {
 // matching the shape the entity service's reference-generic comment/attachment
 // endpoints expect. Used by non-case reference types (e.g. change request, incident)
 // whose BFF routes are scoped by URL path rather than by request body.
+//
+// Every caller-supplied spelling of either key is dropped first, not just the
+// exact one: entity-service decodes with encoding/json, which matches a key to
+// a struct field without regard to case and lets the LAST matching key win,
+// and Go marshals a map's keys in sorted byte order -- so a caller-sent
+// "referenceid" (lowercase) sorts after the injected "referenceId" and would
+// override it upstream. A caller could thereby post to the incident the URL
+// names while the comment actually lands on another one, walking around a
+// route-level check made against the URL's own id. The URL-derived values
+// must be the only ones that reach the entity service, whatever the body
+// spelled.
 func injectReferenceFields(body []byte, referenceID, referenceType string) ([]byte, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -56,6 +67,11 @@ func injectReferenceFields(body []byte, referenceID, referenceType string) ([]by
 	}
 	if m == nil {
 		m = map[string]json.RawMessage{}
+	}
+	for key := range m {
+		if strings.EqualFold(key, "referenceId") || strings.EqualFold(key, "referenceType") {
+			delete(m, key)
+		}
 	}
 	idJSON, err := json.Marshal(referenceID)
 	if err != nil {
@@ -101,6 +117,9 @@ type entityCaseClient interface {
 	CreateCaseGithubIssue(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	AddCaseTag(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	RemoveCaseTag(ctx context.Context, caseID, tagID string) ([]byte, error)
+	// GetCatalogItemVariables lists a catalog item's questions; a Component
+	// Log Request's answers are matched to them by name.
+	GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string) ([]byte, error)
 	SearchTags(ctx context.Context, body []byte) ([]byte, error)
 	// GetUserMe resolves the caller's own platform user record — the same
 	// call that backs GET /users/me. Needed by the public-comment ownership
@@ -120,6 +139,8 @@ type CaseHandler struct {
 	// engineering, when non-nil, files GitHub issues from a case instead of
 	// the entity service — see WithEngineeringClient.
 	engineering engineeringGitIssueClient
+	// logCollection is nil unless WithLogCollection was called.
+	logCollection *logCollection
 	// access backs the security-report type check in SearchCases -- see
 	// WithAccessGuard. nil fails that check closed (denied), never open:
 	// unlike UsersHandler's own optional use of this field (a display-only
@@ -410,6 +431,7 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(result, &created); err == nil && created.ID != "" {
 		w.Header().Set("Location", "/cases/"+created.ID)
 	}
+	h.startLogCollection(r.Context(), user, body, result)
 	writeJSON(w, http.StatusCreated, result)
 }
 
@@ -1280,7 +1302,8 @@ func (h *CaseHandler) forwardTagSearch(w http.ResponseWriter, r *http.Request, u
 }
 
 // PatchCase handles PATCH /cases/{id}.
-// Accepts state, severity, workState, watchList, assigneeEmail, or acknowledge and forwards
+// Accepts state, severity, workState, watchList, addWatchers/removeWatchers (the
+// stale-safe way to edit the watch list), assigneeEmail, or acknowledge and forwards
 // to the entity service. The body is forwarded verbatim, so fields with no local guard (like
 // acknowledge, whose first-write-wins semantics and role gate both live upstream) need no
 // handling here — only state and workState are pre-validated, because their guards depend on
@@ -1338,6 +1361,7 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isAdminReopen := false
+	var closingLogRequest bool
 	if patch.State != nil || patch.WorkState != nil {
 		current, err := h.entity.GetCase(r.Context(), caseID)
 		if err != nil {
@@ -1347,12 +1371,14 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 		}
 		var currentCase struct {
 			State string `json:"state"`
+			caseTags
 		}
 		if err := json.Unmarshal(current, &currentCase); err != nil {
 			slog.ErrorContext(r.Context(), "failed to parse current case state", "userID", user.UserID, "caseID", caseID, "err", err)
 			writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 			return
 		}
+		closingLogRequest = patch.State != nil && *patch.State == caseStateClosed && currentCase.has(logRequestTag)
 		// Closed is terminal for the normal state machine (nextStates(closed)
 		// is empty) -- the one exception is a portal admin, who may move a
 		// closed case to any other state. Checked here, not left to
@@ -1445,6 +1471,10 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 			defer cancel()
 			h.recordFixEtaWorkNote(ctx, user, caseID, result, fieldsPatched)
 		}()
+	}
+
+	if closingLogRequest {
+		h.startLogPurge(r.Context(), user, caseID)
 	}
 
 	writeJSON(w, http.StatusOK, result)

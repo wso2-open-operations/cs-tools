@@ -36,11 +36,14 @@ describe("isCloudSupportSubscription", () => {
 });
 
 describe("canRaiseServiceRequests", () => {
-  it.each(["managed_cloud_subscription", "cloud_support"])("is true for %s", (type) => {
-    expect(canRaiseServiceRequests(type)).toBe(true);
-  });
+  it.each(["managed_cloud_subscription", "cloud_support", "cloud_evaluation_support", "subscription"])(
+    "is true for %s",
+    (type) => {
+      expect(canRaiseServiceRequests(type)).toBe(true);
+    },
+  );
 
-  it.each(["subscription", "cloud_evaluation_support"])("is false for %s", (type) => {
+  it.each(["evaluation_subscription", "platformer_subscription"])("is false for %s", (type) => {
     expect(canRaiseServiceRequests(type)).toBe(false);
   });
 

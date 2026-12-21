@@ -40,9 +40,8 @@ import (
 // ProjectRepository defines the persistence operations for the project
 // table (migration 0014). domain.Project.SubscriptionType is populated
 // from project.project_type_id's linked project_type.name (migrations
-// 0031/0032) -- the same ServiceNow project "type" reference field
-// sn_project_service.go's own snTypeNameToSubscriptionType converts, mirrored
-// here as projectTypeNameToSubscriptionType for this data source (see that
+// 0031/0032) -- the same ServiceNow project "type" reference field,
+// converted by projectTypeNameToSubscriptionType (see that
 // function's own doc comment). ClosureStatus still has no corresponding
 // column anywhere in the migrations (it is ServiceNow vocabulary -- e.g.
 // "read_only" -- that doesn't match any of project's several different
@@ -127,6 +126,7 @@ var projectSearchSortColumns = map[string]string{
 	"goLiveDate":                        "p.onboarding_go_live_date",
 	"onboardingExpiryDate":              "p.onboarding_expiry_date",
 	"productionReadinessCompletionDate": "p.onboarding_production_readiness_completion_date",
+	"licenseDownloadedOn":               "p.consumption_tracking_file_generated_on",
 }
 
 // projectSearchOrderBy builds ORDER BY from a whitelist; the service has already
@@ -210,7 +210,7 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 	// project_type.name (migrations 0031/0032, LEFT JOINed below via
 	// p.project_type_id) holds the raw ServiceNow project "type" label (e.g.
 	// "Cloud Support") -- normalized in SQL the same way
-	// snTypeNameToSubscriptionType normalizes it in Go
+	// projectTypeNameToSubscriptionType normalizes it in Go
 	// (lower-cased, spaces to underscores) so it can be compared directly
 	// against the caller's already-lowercase-underscore SubscriptionType
 	// values without needing a reverse mapping back to ServiceNow's display
@@ -220,7 +220,7 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 	// "Regular", "Cloud Support - Platformer" -- both real project_type rows
 	// with no SubscriptionType match) simply never equals any requested
 	// value either, so it's never excluded by this filter -- consistent with
-	// snTypeNameToSubscriptionType's own "never fails" resilience.
+	// projectTypeNameToSubscriptionType's own "never fails" resilience.
 	if len(req.ExcludeSubscriptionTypes) > 0 {
 		types := make([]string, len(req.ExcludeSubscriptionTypes))
 		for i, t := range req.ExcludeSubscriptionTypes {
@@ -231,11 +231,9 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 		argIdx++
 	}
 
-	// AccountID was previously documented "ServiceNow data source only" even
-	// though project.account_id (migration 000009) is a plain FK already
-	// selected/returned by this same query below -- this is what actually
-	// applies it as a filter for the Postgres data source too. The service
-	// layer validates it's a UUID before this point (project_service.go).
+	// AccountID filters on project.account_id (migration 000009), a plain FK
+	// already selected by this query below. The service layer validates it's a
+	// UUID before this point (project_service.go).
 	if req.AccountID != "" {
 		where += fmt.Sprintf(" AND p.account_id = $%d::uuid", argIdx)
 		filterArgs = append(filterArgs, req.AccountID)
@@ -271,6 +269,14 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 		}
 		where += fmt.Sprintf(" AND p.wso2_closure_state::text = ANY($%d::text[])", argIdx)
 		filterArgs = append(filterArgs, upper)
+		argIdx++
+	}
+
+	// suspensionProcessOverridden: the column is NOT NULL, so true and false
+	// partition the projects; nil applies no filter.
+	if req.SuspensionProcessOverridden != nil {
+		where += fmt.Sprintf(" AND p.suspension_process_overridden = $%d::boolean", argIdx)
+		filterArgs = append(filterArgs, *req.SuspensionProcessOverridden)
 		argIdx++
 	}
 
@@ -355,6 +361,10 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 		argIdx++
 	}
 
+	// Licence download and published usage (internal callers; the service has
+	// already refused anyone else).
+	where, filterArgs, argIdx = appendProjectConsumptionFilters(where, filterArgs, argIdx, req)
+
 	return where, filterArgs, argIdx, nil
 }
 
@@ -385,6 +395,7 @@ func (r *projectRepo) SearchProjects(ctx context.Context, req domain.SearchProje
 		        onb.id,
 		        COALESCE(onb.name, NULLIF(TRIM(CONCAT_WS(' ', onb.first_name, onb.last_name)), '')),
 		        onb.email,
+		        p.consumption_tracking_file_generated_on,
 		        (SELECT COUNT(*) FROM work_item wi
 		           LEFT JOIN "case" c ON c.id = wi.id`+caseLikeJoins+`
 		          WHERE wi.project_id = p.id
@@ -471,6 +482,7 @@ func (r *projectRepo) SearchProjects(ctx context.Context, req domain.SearchProje
 				&p.ProductionReadinessCompletionDate,
 				&aID, &aName, &acct.Region, &acct.SubRegion, &acct.IsPartner,
 				&ownerID, &ownerName, &ownerEmail,
+				&p.LicenseDownloadedOn,
 				&p.ActiveCasesCount,
 			); err != nil {
 				return fmt.Errorf("scan project: %w", err)
@@ -627,8 +639,8 @@ func (r *projectRepo) GetProjectByID(ctx context.Context, id string, scope Searc
 		 -- mapped to ProjectAccountRef.OwnerEmail ("the account owner") purely from field
 		 -- naming. account also has customer_success_manager_id/technical_owner_id/
 		 -- secondary_technical_owner_id/renewal_account_manager_id, any of which could
-		 -- plausibly be "owner" -- sn_project_service.go's own OwnerEmail is a bare
-		 -- passthrough of Ballerina's snProjectAccount.OwnerEmail with no further
+		 -- plausibly be "owner" -- the legacy ServiceNow OwnerEmail was a bare
+		 -- passthrough with no further
 		 -- ServiceNow field name recorded in this codebase to confirm the mapping
 		 -- against. Verify against a real payload before trusting it further.
 		 LEFT JOIN "user" tou ON tou.id = a.technical_owner_id
@@ -689,6 +701,26 @@ func (r *projectRepo) GetProjectByID(ctx context.Context, id string, scope Searc
 		v.HasSr = srAccessForProject(*projectTypeName, hasSr != nil && *hasSr, isPdpSubscription)
 	}
 	v.OnboardingOwner = onboardingOwnerRef(ownerID, ownerName, ownerEmail)
+	// What the customer paid for onboarding is commercial data: internal staff
+	// reading through an internal portal only. A customer, and WSO2 staff looking
+	// at the customer's view through the customer portal's backend, never get it.
+	// A failed read leaves it empty instead of failing the whole project, since
+	// every other field on this view is still correct.
+	if scope.Unrestricted && !scope.ViaCustomerPortal {
+		price, priceErr := readOnboardingPackagePrice(ctx, r.db, id)
+		if priceErr != nil {
+			slog.WarnContext(ctx, "get project by id: onboarding package price unavailable", "projectId", id, "error", priceErr)
+		}
+		v.OnboardingPackagePrice = price
+		// The account's AI tool setting is internal-only too. It is read apart from
+		// the main query, so a database without the column yet still serves the
+		// project, and a failed read leaves the field out.
+		aiUse, aiUseErr := readProjectAccountAIUseEnabled(ctx, r.db, id)
+		if aiUseErr != nil {
+			slog.WarnContext(ctx, "get project by id: account ai use setting unavailable", "projectId", id, "error", aiUseErr)
+		}
+		v.Account.IsAiUseEnabled = aiUse
+	}
 	// The backing data source stores a sign-inverted consumed balance for some
 	// projects; normalise at read, leaving the stored value untouched.
 	v.ConsumedQueryHours = absHours(v.ConsumedQueryHours)
@@ -1021,10 +1053,7 @@ func closureDisplayName(label string) string {
 // projectTypeNameToSubscriptionType converts a project_type.name label (e.g.
 // "Cloud Support", migrations 0031/0032) to the domain SubscriptionType
 // enum (e.g. "cloud_support") -- the same transform
-// sn_project_service.go's snTypeNameToSubscriptionType applies to the same
-// underlying ServiceNow field, duplicated here rather than shared because
-// the repository package cannot import the service package (the reverse
-// import already exists). Never fails, same as that function: an
+// applied to the underlying ServiceNow field. Never fails: an
 // unrecognized label (a real project_type row like "Regular" or "Cloud
 // Support - Platformer" with no SubscriptionType match, or a future label
 // added on the ServiceNow side) still returns a best-effort derived value

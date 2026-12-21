@@ -97,8 +97,8 @@ review catches it too.
       message, the opposite of what an alert needing attention is for (a real, reported bug fixed
       for the frustration-detection card specifically).
 - [ ] A new team-routable audience resolves its webhook through the same `webhookURLFor` precedence
-      (routed-incident spaces, then static `GOOGLE_CHAT_SPACES`/`INCIDENT_CHAT_SPACES`, then the
-      entity-service `team` table) — don't invent a second, parallel routing table for a new
+      (routed-incident spaces, then static `GOOGLE_CHAT_SPACES`/`INCIDENT_CHAT_SPACES`, then the Americas
+      team's space by key, then the entity-service `team` table by name) — don't invent a second, parallel routing table for a new
       feature.
 
 ## Config and killswitches
@@ -146,3 +146,47 @@ review catches it too.
       is content with being overwritten/raced only when that's actually safe — check whether the
       existing Lua-script compare-and-set pattern (`AdvanceAlertedTier`, `ClaimTier`) is the right
       model before adding a plain `SET`.
+- [ ] A Lua script, MULTI or multi-key command keeps every key it touches in one cluster slot (a
+      shared `{hash tag}`, as `{smegi}:…`) — prod Redis is sharded behind one endpoint and refuses a
+      call across slots (CROSSSLOT); the SME pager's untagged keys failed every P0 on prod while
+      miniredis and the local stack accepted them.
+- [ ] A value stored as a Redis set or sorted-set member (the mail ladder's step) keeps its exact
+      encoding between builds; extra data goes under its own key. Adding fields to the step made an
+      older and a newer replica write two members for one level during a rollout, so ZADD NX let
+      both schedule it and the rest of the ladder rang twice.
+- [ ] A stored cutoff or mark that a retried event can rewrite (a stop's time) is written only when
+      newer, compared atomically: the mail stop mark was a plain `SET`, so a dead-letter retry of an
+      older stop moved the cutoff back after a newer stop and the stopped ladder could ring again.
+- [ ] A switch that stops new work (a priority switched off, a flow disabled) returns only after the
+      work already running has been handed what it needs: a case event for a running P2 schedule whose
+      priority was switched off returned early and the case never got its notes. Everything it is handed
+      matches the ordinary path: the same adoption without the case's product leads kept calling the
+      all-products lead.
+- [ ] Spoken or written text that names a value of the event (a priority, a level) is built from it, not
+      fixed: every P1-P3 call said "A P zero GitHub issue".
+- [ ] A manual stop (`paging.stop_requested`) ends only what is running and leaves nothing behind that
+      blocks a later chain, and its log lines carry no reason, name or email (only "Stopped manually").
+- [ ] A correction sent after a chain ended is stamped no later than the end (the time the running state was read), and the receiver merges it rather than taking it whole: a correction stamped after the stop made the ended chain look running again (found in review on the call alert chains).
+- [ ] A start that finds state already stored under its key (`Create` false) reuses it only when it is
+      the same live run: an SME press reused a ladder a stop had already covered, whose next call then
+      deleted it, leaving the new page open with nobody called.
+- [ ] Work that retires state under a key a newer run reuses (same key, same wake members) is
+      serialised with that newer run, or checks it still holds the run it read before each write: an
+      SME stop already under way deleted the replacement ladder and its calls.
+- [ ] A case event that can arrive again for a case already answered (a type change re-sends
+      `case.created`, a redelivery repeats it) checks what this ladder already knows about the case
+      before starting a chain: an acknowledged case converted to a security report got a new chain
+      timed from its creation and rang every level up to the heads. What this ladder knows is not
+      enough on its own: a case answered while no chain ran (stopped by hand, ran out) has no record,
+      so the case's response SLA is checked too.
+- [ ] A new early return in an event handler still reaches the repair a redelivery is there for:
+      the "already answered" checks on `case.created` returned before `resumeRunning`, so a chain
+      whose wake writes failed part way stayed short of calls once the case was answered.
+- [ ] A rung that selects people by a value entity-service filters on (team type, role) still
+      resolves when entity-service matches it differently from this service — the ABT lead pool
+      asked for `cre-abt` by type, an entity-service that compared type case-sensitively missed
+      the synced `CRE-ABT`, and every "Team leads" rung went straight to the heads while `isABT`
+      (an `EqualFold` in Go) still routed the case as on an ABT.
+- [ ] A rung that calls N people out of a pool builds that pool one entry per person: the members
+      read returns a row per membership, so a lead of two ABT teams filled two of the "Team leads"
+      rung's three slots and another lead went uncalled.

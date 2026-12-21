@@ -42,13 +42,9 @@ type CaseTypeTransferRepository interface {
 	// are re-marked billable or not (the same rule a severity change applies).
 	//
 	// remote, when non-nil, is called inside that transaction after every
-	// Postgres statement has succeeded and before it commits -- the dual-write
-	// service uses it to perform the ServiceNow transfer. An error from it rolls
-	// the whole transfer back, so ServiceNow rejecting a transfer (a missing
-	// catalog answer, a type it will not accept) leaves Postgres untouched, and
-	// a Postgres failure (a constraint, a missing row) is found before
-	// ServiceNow is ever asked. Only a failed COMMIT after a successful remote
-	// call can leave the two stores apart, which is logged by the caller.
+	// Postgres statement has succeeded and before it commits. An error from it
+	// rolls the whole transfer back, so a remote refusal leaves Postgres
+	// untouched.
 	TransferCaseType(ctx context.Context, plan CaseTypeTransfer, remote CaseTypeTransferRemote) (CaseTypeTransferResult, error)
 }
 

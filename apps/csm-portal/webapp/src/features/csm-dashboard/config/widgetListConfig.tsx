@@ -17,7 +17,7 @@
 /* eslint-disable react-refresh/only-export-components -- this is a config module of per-resourceType render helpers (like widgetResourceConfig.ts), not a component module; none of the individual XxxWidgetList functions are exported (fast-refresh DX only) */
 
 import { Box, Chip, IconButton, Tooltip, Typography } from "@wso2/oxygen-ui";
-import { Eye } from "@wso2/oxygen-ui-icons-react";
+import { BarChart3, Eye } from "@wso2/oxygen-ui-icons-react";
 import { useEffect, useMemo, useState, type JSX, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import type {
@@ -33,6 +33,12 @@ import type {
 } from "@api/backend/types";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
+import { usePortalAccess } from "@context/current-user/usePortalAccess";
+import { buildUsageMetricsHref } from "@features/csm-usage-metrics/utils/usageMetricsLink";
+import {
+  projectFiltersAskForLicense,
+  projectFiltersAskForUsage,
+} from "@features/csm-dashboard/utils/projectUsageFilters";
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import { useNavTransition } from "@hooks/useNavTransition";
 import {
@@ -75,6 +81,7 @@ import {
 import { resolveAccountTier, type Account } from "@features/csm-accounts/types/csmAccounts";
 import AccountPreviewDrawer from "@features/csm-accounts/components/AccountPreviewDrawer";
 import { StatusChip } from "@features/plg/components/common";
+import { CompanyName, MaskedEmail } from "@features/plg/components/CompanyIdentity";
 import type { OrganizationSummary, RegistrationItem } from "@features/plg/api/types";
 import type { Project } from "@features/csm-projects/types/csmProjects";
 import ClosureStateChip from "@features/csm-projects/components/ClosureStateChip";
@@ -203,6 +210,11 @@ export interface WidgetListRendererProps {
    * button in-place, exactly as before this prop existed.
    */
   onColumnCustomizerChange?: (node: ReactNode | null) => void;
+  /** The widget's own filters, for a renderer whose columns depend on what the
+   * widget asked for. Only `ProjectWidgetList` reads it (the Usage column);
+   * every other renderer ignores it, and a caller that does not pass it just
+   * gets the default columns. */
+  filters?: Record<string, unknown>;
 }
 
 /**
@@ -670,11 +682,17 @@ function AccountWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.E
   );
 }
 
-function ProjectWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
+function ProjectWidgetList({ items, isLoading, filters }: WidgetListRendererProps): JSX.Element {
   const projects = items as unknown as Project[];
   const dashboardReturnState = useDashboardReturnState();
   const navigate = useNavTransition();
   const [previewProject, setPreviewProject] = useState<Project | null>(null);
+  // A list of projects that published usage gets a column that opens each one's
+  // Usage Metrics page, for the roles that may see that page.
+  const { canViewUsageMetrics } = usePortalAccess();
+  const showUsage = canViewUsageMetrics && projectFiltersAskForUsage(filters);
+  // A list of projects that downloaded their license shows when, down to the time.
+  const showDownloaded = projectFiltersAskForLicense(filters);
   return (
     <>
       <DashboardMiniTable
@@ -685,6 +703,8 @@ function ProjectWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.E
           { label: "Name", width: "minmax(140px, 2fr)" },
           { label: "Project key", width: "minmax(90px, 1fr)" },
           { label: "State", width: "minmax(100px, 1fr)" },
+          ...(showDownloaded ? [{ label: "License downloaded", width: "minmax(130px, 1fr)" }] : []),
+          ...(showUsage ? [{ label: "Usage", width: "auto" }] : []),
         ]}
         rows={projects.map((p) => ({
           key: p.id,
@@ -698,6 +718,29 @@ function ProjectWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.E
               {p.key}
             </Typography>,
             <ClosureStateChip key="state" closureState={p.closureState} emptyFallback="—" />,
+            ...(showDownloaded
+              ? [
+                  <Typography key="downloaded" variant="body2" noWrap>
+                    {formatDateTime(p.licenseDownloadedOn)}
+                  </Typography>,
+                ]
+              : []),
+            ...(showUsage
+              ? [
+                  <Tooltip key="usage" title={`Open usage metrics for ${p.name}`}>
+                    <IconButton
+                      size="small"
+                      aria-label={`Open usage metrics for ${p.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(buildUsageMetricsHref(p), { state: dashboardReturnState });
+                      }}
+                    >
+                      <BarChart3 size={16} />
+                    </IconButton>
+                  </Tooltip>,
+                ]
+              : []),
           ],
         }))}
       />
@@ -776,13 +819,10 @@ function PlgOrganizationWidgetList({ items, isLoading }: WidgetListRendererProps
             state: dashboardReturnState,
           }),
         cells: [
-          <Box key="name" sx={{ minWidth: 0 }}>
-            <Typography variant="body2" noWrap title={org.organizationName}>
-              {org.organizationName}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" noWrap component="div">
-              {org.registeredEmail}
-            </Typography>
+          // Masked as on the PLG pages; the organisation page reveals them.
+          <Box key="name" sx={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <CompanyName organizationId={org.id} companyId={org.moesifCompanyId} />
+            <MaskedEmail organizationId={org.id} />
           </Box>,
           <Box key="products" sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
             {(org.platformStages ?? []).map((ps) => (
@@ -837,13 +877,10 @@ function PlgRegistrationWidgetList({ items, isLoading }: WidgetListRendererProps
             { state: dashboardReturnState },
           ),
         cells: [
-          <Box key="name" sx={{ minWidth: 0 }}>
-            <Typography variant="body2" noWrap title={r.organizationName}>
-              {r.organizationName}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" noWrap component="div">
-              {r.registeredEmail}
-            </Typography>
+          // Masked as on the PLG pages; the organisation page reveals them.
+          <Box key="name" sx={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <CompanyName organizationId={r.organizationId} companyId={r.moesifCompanyId} />
+            <MaskedEmail organizationId={r.organizationId} />
           </Box>,
           <Typography key="product" variant="body2" noWrap title={r.product.name}>
             {r.product.name}

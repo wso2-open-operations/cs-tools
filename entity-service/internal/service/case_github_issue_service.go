@@ -49,7 +49,7 @@ type caseGithubIssueRepo interface {
 }
 
 // caseGithubIssueService files a GitHub issue for a case natively, in place of
-// the ServiceNow scripted API that snCaseGithubIssueService proxies to.
+// the former ServiceNow scripted API.
 //
 // FILING THE ISSUE IS ALSO WHAT SWITCHES ON SYNC. The outbound triggers need
 // two things before they enqueue anything: an active account_github_repo row,
@@ -57,9 +57,8 @@ type caseGithubIssueRepo interface {
 // separate "enable sync for this case" step -- it falls out of the gate model
 // (see migration 0112).
 //
-// The validation and the state gate below are lifted unchanged from
-// snCaseGithubIssueService. Only the delivery mechanism differs, and a caller
-// must not be able to tell which implementation answered.
+// The validation and the state gate below are unchanged from the former
+// ServiceNow-backed implementation, so callers see the same behavior.
 type caseGithubIssueService struct {
 	gh      githubIssueCreator
 	repo    caseGithubIssueRepo

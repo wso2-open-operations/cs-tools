@@ -318,7 +318,7 @@ function CaseDetailContent({ id }: { id: string }) {
         setResolutionTarget(null);
         invalidateCase();
       })
-      .catch(() => setMutationError("Could not update the case. Please try again."))
+      .catch((error) => setMutationError(toApiError(error, "Could not update the case. Please try again.").message))
       .finally(() => setIsMutating(false));
   };
 
@@ -500,7 +500,6 @@ function CaseDetailContent({ id }: { id: string }) {
           caseNumber={caseDetail.number}
           caseSeverity={caseDetail.severity}
           caseType={caseDetail.type}
-          engagementPaymentType={caseDetail.engagementPaymentType}
           projectId={caseDetail.project?.id ?? ""}
           projectName={caseDetail.project?.name ?? ""}
         />
@@ -512,7 +511,11 @@ function CaseDetailContent({ id }: { id: string }) {
         <ResolutionDialog
           kind={resolutionTarget}
           isSubmitting={isMutating}
-          onClose={() => setResolutionTarget(null)}
+          error={mutationError}
+          onClose={() => {
+            setResolutionTarget(null);
+            setMutationError(null);
+          }}
           onSubmit={handleResolutionSubmit}
         />
       )}
@@ -538,7 +541,6 @@ function CaseDetailContent({ id }: { id: string }) {
           caseNumber={caseDetail.number}
           caseSeverity={caseDetail.severity}
           caseType={caseDetail.type}
-          engagementPaymentType={caseDetail.engagementPaymentType}
           projectId={caseDetail.project?.id ?? ""}
           projectName={caseDetail.project?.name ?? ""}
           isSubmitting={isLoggingTime}

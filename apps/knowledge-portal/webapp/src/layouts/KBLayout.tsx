@@ -123,7 +123,7 @@ export default function KBLayout(): JSX.Element {
                 component="img"
                 key={logoSrc}
                 src={logoSrc}
-                alt="WSO2"
+                alt="Choreo Labs"
                 sx={{ height: BRAND_LOGO_HEIGHT, width: "auto", display: "block" }}
               />
             </HeaderUI.BrandLogo>

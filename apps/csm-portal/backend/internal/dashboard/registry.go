@@ -540,7 +540,7 @@ func resolvablePresets(dir string, sharedPresets map[string]map[string]any) (map
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		raw, err := os.ReadFile(path) //nolint:gosec // path is deployment configuration, not user input
+		raw, err := os.ReadFile(path) // #nosec G304 -- path is deployment configuration, not user input
 		if err != nil {
 			return nil, fmt.Errorf("dashboard definitions: read %q: %w", path, err)
 		}
@@ -1044,6 +1044,19 @@ func validateWidgets(d Dashboard, source string) error {
 			if w.Shape == ShapeBar && (w.GroupBy == nil || w.GroupBy.Bucket != "severity") {
 				return fmt.Errorf("dashboard definitions: %s (id %q): widget %q: resourceType %q groups only by \"groupBy.bucket\" \"severity\"",
 					source, d.ID, w.ID, ResourceMTTR)
+			}
+		}
+		// A project widget's licence download and usage keys, in hand-authored
+		// definitions too: the generated path's own rule is never consulted from
+		// here, and a bucket click on such a widget would open a 400.
+		if w.ResourceType == ResourceProject {
+			if why := projectConsumptionConflict(w.Query, nil, w.GroupBy); why != "" {
+				return fmt.Errorf("dashboard definitions: %s (id %q): widget %q: %s", source, d.ID, w.ID, why)
+			}
+			for j, sl := range w.Slices {
+				if why := projectConsumptionConflict(w.Query, sl.Query, nil); why != "" {
+					return fmt.Errorf("dashboard definitions: %s (id %q): widget %q: slices[%d]: %s", source, d.ID, w.ID, j, why)
+				}
 			}
 		}
 		if w.GridWidth < 1 || w.GridWidth > 12 {

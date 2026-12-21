@@ -109,6 +109,9 @@ vi.mock("@hooks/useIdTokenClaims", () => ({
 
 // The bulk edit dialog's other lookups: nothing to find, and no provider of theirs to set up.
 const noResults = vi.hoisted(() => () => ({ data: [], isFetching: false, isError: false }));
+vi.mock("@features/csm-projects/api/useProjectNames", () => ({
+  useProjectNames: () => new Map<string, string>(),
+}));
 vi.mock("@api/useSearchItServices", () => ({ useSearchItServices: noResults }));
 vi.mock("@api/useSearchServiceOfferings", () => ({ useSearchServiceOfferings: noResults }));
 vi.mock("@features/csm-operations/api/useSearchServiceRequestsForSelect", () => ({

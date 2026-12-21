@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,7 +35,9 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/flows"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/dispatch"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/escalation"
@@ -48,6 +51,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/recipientlinks"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/slaengine"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/smegitissue"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/statuspage"
 )
 
@@ -103,8 +107,8 @@ func main() {
 	// once the paging configuration is loaded (applyIncidentRoutes).
 	incidentRoutes := &notifications.IncidentRoutes{}
 	googleChatClient := notifications.NewGoogleChatClient(notifications.GoogleChatConfig{
-		AudienceSpaces: append(parseGoogleChatAudienceSpaces(os.Getenv("GOOGLE_CHAT_SPACES")),
-			incidentChatSpaces...),
+		AudienceSpaces: append(append(parseGoogleChatAudienceSpaces(os.Getenv("GOOGLE_CHAT_SPACES")),
+			incidentChatSpaces...), parseSREventsWebhook(os.Getenv("SRE_EVENTS_WEBHOOK"))...),
 	})
 
 	// Twilio (the call channel, used by incident.created) is likewise
@@ -818,32 +822,35 @@ func main() {
 					slaEngine.SetTeamGroupEmails(groupEmails)
 					incidentLookups.groupEmailsLoaded()
 				}
+			}
 
-				// The SRE teams' incident SLA spaces: the same
-				// team.chat_webhook_url, keyed by team key (an incident's
-				// assignment group resolves to a key). Its own fetch, so the
-				// case spaces above are untouched by it. Only with incident
-				// SLA alerts on: off, nothing reads these spaces, so the
-				// request (and its 30 s budget on the initial load) is skipped.
-				if incidentSLAAlertsEnabled {
-					slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
-					byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
-					cancelSLASpaces()
-					if byKeyErr != nil {
-						slog.Error("slaengine: failed to refresh SRE team incident SLA chat spaces from entity-service; keeping the previous set", "err", byKeyErr)
-					} else {
-						googleChatClient.SetIncidentSLATeamSpaces(byKey)
-						incidentLookups.slaSpacesLoaded()
-					}
+			// team.chat_webhook_url keyed by team key, in its own fetch so
+			// the name-keyed spaces above are untouched by it. Two readers:
+			// the Americas audience's space (the team keyed
+			// chataudience.AmericasTeamKey, so a rename of that team cannot
+			// break it), and, with incident SLA alerts on, the SRE teams'
+			// incident SLA spaces (an incident's assignment group resolves
+			// to a key). A failure keeps the previous set of both.
+			slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
+			byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
+			cancelSLASpaces()
+			if byKeyErr != nil {
+				slog.Error("notifications: failed to refresh team chat webhooks by key from entity-service (Americas space, SRE incident SLA spaces); keeping the previous set", "err", byKeyErr)
+			} else {
+				googleChatClient.SetAmericasTeamSpace(byKey[chataudience.AmericasTeamKey])
+				if slaEngine != nil && incidentSLAAlertsEnabled {
+					googleChatClient.SetIncidentSLATeamSpaces(byKey)
+					incidentLookups.slaSpacesLoaded()
 				}
 			}
 
-			// The startup retry loop below only cares about the webhook
-			// fetch's own success (same contract as before this change) --
-			// team-routed Chat is the one dependency that gates it; a
-			// group-email hiccup is logged above and simply retried on the
-			// next ordinary ticker interval, same as any other refresh here.
-			return webhooksErr
+			// The startup retry loop below gates on the two Chat-space
+			// fetches (by name, and by key for the Americas space): either
+			// failing leaves some team-routed card with no space, which is
+			// dropped and never retried. A group-email hiccup is logged above
+			// and simply retried on the next ordinary ticker interval, same
+			// as any other refresh here.
+			return errors.Join(webhooksErr, byKeyErr)
 		}
 		// Retry the initial fetch, with backoff, before consumers start --
 		// not just one attempt. googlechat.go's own sendCardToAudience
@@ -954,10 +961,54 @@ func main() {
 				Scopes:       splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
 			})
 			mailPaging = mailpaging.NewEngine(mailCfg, mailpaging.NewRedisStore(redisClient), phones, twilioClient, callSendingEnabled)
-			dispatcher = dispatcher.WithMailAlertPaging(mailPaging)
+			dispatcher = dispatcher.WithMailAlertPaging(mailPaging).WithMailRuleStops(mailPaging)
 			go mailPaging.RunTicker(ctx, envDuration("MAIL_ESCALATION_TICK_INTERVAL", 5*time.Second))
 			slog.Info("mail alert paging is enabled", "rules", len(mailCfg.Rules), "sending", callSendingEnabled)
 		}
+	}
+
+	// SME calls for a P0 Git issue opened from a case (case.github_issue_opened,
+	// sre-events): rules from flows/sme.flow.yaml, teams, leads and saved
+	// settings from entity-service's Alert Settings SME tab. Needs Redis and
+	// CUSTOMER_ENTITY_BASE_URL; otherwise the event is logged and acknowledged.
+	// The stop check reads entity-service. Wired before the consumers start,
+	// like mail paging.
+	if redisClient != nil && os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
+		if flow, err := flows.LoadCaseGitIssues(); err != nil {
+			slog.Error("invalid flows/sme.flow.yaml; SME calls for case Git issues are off", "err", err)
+		} else {
+			smeEntity := paging.NewEntityClient(paging.EntityConfig{
+				BaseURL:        os.Getenv("CUSTOMER_ENTITY_BASE_URL"),
+				TokenURL:       os.Getenv("OAUTH2_TOKEN_URL"),
+				ClientID:       os.Getenv("OAUTH2_CLIENT_ID"),
+				ClientSecret:   os.Getenv("OAUTH2_CLIENT_SECRET"),
+				Scopes:         splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
+				NoteActorEmail: os.Getenv("INCIDENT_ESCALATION_NOTE_ACTOR"),
+			})
+			// The stop check: entity-service, which keeps what GitHub's
+			// webhooks said about the issue (each SME repository's webhook
+			// sends Issues; the organization webhook sends Projects v2
+			// items). No GitHub token is read any more.
+			if os.Getenv("SME_GIT_ISSUE_GITHUB_TOKEN") != "" {
+				slog.Warn("SME_GIT_ISSUE_GITHUB_TOKEN is no longer read; the SME stop check reads entity-service")
+			}
+			checker := smegitissue.NewEntityIssueChecker(smeEntity)
+			// Channel "both" posts a Chat card per round to the SME team's own
+			// space (its team.chat_webhook_url, refreshed with the other team
+			// spaces); the case check stops the calls on a closed or solved case.
+			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled).
+				WithChat(googleChatClient, linkResolver.CSMLink).
+				WithCaseState(smeEntity).
+				WithStopLink(func(id string) string {
+					return paging.PortalLinks{CSMBaseURL: csmPortalBaseURL}.StopLink(events.StopTargetGitIssue, id)
+				})
+			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager).WithGitIssueStops(gitIssuePager)
+			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
+			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",
+				"sending", callSendingEnabled)
+		}
+	} else {
+		slog.Warn("SME calls for case Git issues need Redis and CUSTOMER_ENTITY_BASE_URL; case.github_issue_opened will be ignored")
 	}
 
 	// incident.special_ops_alert (sre-events) pages the SME through the SRE
@@ -1273,6 +1324,14 @@ func main() {
 				{paging.LadderSRE, "escalation-sre", sreCfg, sreRunning,
 					envOrDefault("INCIDENT_ESCALATION_SRE_CONSUMER_GROUP", "csm-notification-service-escalation-sre")},
 			}
+			// The portal's Call alerts tab: every case and incident chain change
+			// is reported to entity-service, from one goroutine shared by both
+			// ladders. Needs the entity-service client the notes use.
+			var chainReporter *paging.ChainReporter
+			if escalationNotes != nil {
+				chainReporter = paging.NewChainReporter(escalationNotes)
+				go chainReporter.Run(ctx)
+			}
 			for _, l := range ladders {
 				if !l.running {
 					slog.Warn("incident call escalation ladder is disabled by configuration", "ladder", l.name)
@@ -1328,6 +1387,9 @@ func main() {
 					},
 				)
 				escalationEngine.WithCallOutcomeWatcher(callOutcomes)
+				if chainReporter != nil {
+					escalationEngine.WithChainReporter(chainReporter)
+				}
 
 				if l.kind == paging.LadderSRE && escalationCfg.SME.Enabled {
 					// The SME page runs on the dispatcher's sre-events
@@ -1819,6 +1881,98 @@ func parseIncidentChatSpaces(raw string) []notifications.GoogleChatAudienceSpace
 		spaces = append(spaces, notifications.GoogleChatAudienceSpace{Audience: notifications.IncidentAudience(group), WebhookURL: webhookURL})
 	}
 	return spaces
+}
+
+// sreEventsWebhooks is one SRE team's SRE_EVENTS_WEBHOOK entry.
+type sreEventsWebhooks struct {
+	// SR is the space of the SR cards (new SR, acknowledged).
+	SR string `json:"sr"`
+	// Comments is the space of the customer-comment alerts.
+	Comments string `json:"comments"`
+}
+
+// parseSREventsWebhook decodes SRE_EVENTS_WEBHOOK, {"<team key>": {"sr":
+// "<webhook URL>", "comments": "<webhook URL>"}}, keyed by team.key (e.g.
+// "apollo_sre_group", matched case-insensitively), so onboarding a team is
+// one more entry. Either URL may be left empty; an entry with neither, a
+// blank key or a key spelled twice is skipped, and an unreadable value (an
+// unknown field such as "comment", or trailing data) disables all of it.
+func parseSREventsWebhook(raw string) []notifications.GoogleChatAudienceSpace {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	entries, err := decodeSREventsWebhook(raw)
+	if err != nil {
+		// Not the decoder's error: it can quote a misplaced webhook URL.
+		slog.Error("failed to parse SRE_EVENTS_WEBHOOK; it must be a JSON object of team key to {\"sr\",\"comments\"} webhook URLs; SR and customer comment Chat alerts will use no SRE_EVENTS_WEBHOOK space")
+		return nil
+	}
+	seen := make(map[string]int, len(entries))
+	for _, e := range entries {
+		seen[strings.ToLower(strings.TrimSpace(e.key))]++
+	}
+	// Skips log the entry's index, never its key: a misplaced webhook URL
+	// would sit in the key.
+	var spaces []notifications.GoogleChatAudienceSpace
+	for i, e := range entries {
+		norm := strings.ToLower(strings.TrimSpace(e.key))
+		sr, comments := strings.TrimSpace(e.hooks.SR), strings.TrimSpace(e.hooks.Comments)
+		switch {
+		case norm == "":
+			slog.Error("SRE_EVENTS_WEBHOOK entry has an empty team key and will be skipped", "index", i)
+			continue
+		case seen[norm] > 1:
+			slog.Error("SRE_EVENTS_WEBHOOK team key is listed more than once and will be skipped", "index", i)
+			continue
+		case sr == "" && comments == "":
+			slog.Error("SRE_EVENTS_WEBHOOK entry has neither an sr nor a comments webhook URL and will be skipped", "index", i)
+			continue
+		}
+		if sr != "" {
+			spaces = append(spaces, notifications.GoogleChatAudienceSpace{Audience: notifications.SRSpaceAudience(norm), WebhookURL: sr})
+		}
+		if comments != "" {
+			spaces = append(spaces, notifications.GoogleChatAudienceSpace{Audience: notifications.SRCommentsAudience(norm), WebhookURL: comments})
+		}
+	}
+	return spaces
+}
+
+// sreEventsWebhookEntry is one team key and its webhooks, in input order.
+type sreEventsWebhookEntry struct {
+	key   string
+	hooks sreEventsWebhooks
+}
+
+// decodeSREventsWebhook reads SRE_EVENTS_WEBHOOK's object entry by entry
+// rather than into a map, so a key spelled exactly twice is still seen twice
+// (a map keeps only the last), and requires nothing but whitespace after it.
+func decodeSREventsWebhook(raw string) ([]sreEventsWebhookEntry, error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("not a JSON object")
+	}
+	var entries []sreEventsWebhookEntry
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, _ := tok.(string)
+		var hooks sreEventsWebhooks
+		if err := dec.Decode(&hooks); err != nil {
+			return nil, err
+		}
+		entries = append(entries, sreEventsWebhookEntry{key: key, hooks: hooks})
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("trailing data after the JSON object")
+	}
+	return entries, nil
 }
 
 // parseIncidentChatFanout decodes INCIDENT_CHAT_FANOUT, {"<assignment group>":

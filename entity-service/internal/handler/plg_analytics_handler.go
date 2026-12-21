@@ -80,3 +80,18 @@ func parseAnalyticsRange(r *http.Request) (domain.AnalyticsRange, error) {
 	}
 	return rng, nil
 }
+
+// DashboardDrilldown serves POST /plg/analytics/dashboard/registrations: the
+// registrations behind one clickable chart segment.
+func (h *PlgAnalyticsHandler) DashboardDrilldown(w http.ResponseWriter, r *http.Request) {
+	var req domain.DashboardDrilldownRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	result, err := h.svc.DashboardDrilldown(r.Context(), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeOK(w, result)
+}

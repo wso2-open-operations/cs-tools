@@ -87,6 +87,7 @@ func TestUpdateAccountFromSalesforceQuery_ColumnSet(t *testing.T) {
 		{"support_timezone", ""},
 		{"suspension_process_state", ""},
 		{"ai_gen_response_enabled", ""},
+		{"ai_tool_use_enabled", ""},
 		{"smart_knowledge_base_suggestions_enabled", ""},
 		{"drive_location", ""},
 		{"created_on", ""},
@@ -144,7 +145,7 @@ func TestUpdateAccountFromSalesforceQuery_ColumnSet(t *testing.T) {
 func TestInsertAccountFromSalesforceQuery_ColumnSet(t *testing.T) {
 	cols := insertColumns(t)
 	for _, c := range []string{"cre_team_id", "sre_team_id", "support_tier", "support_timezone", "suspension_process_state",
-		"ai_gen_response_enabled", "smart_knowledge_base_suggestions_enabled", "drive_location", "deleted_on"} {
+		"ai_gen_response_enabled", "ai_tool_use_enabled", "smart_knowledge_base_suggestions_enabled", "drive_location", "deleted_on"} {
 		if cols[c] {
 			t.Errorf("insert writes %s", c)
 		}
@@ -257,15 +258,16 @@ func TestUpsertAccountFromSalesforce_ResolutionAndLedger(t *testing.T) {
 		wantUpdates   int
 		wantInsert    bool
 	}{
-		{name: "existing sf_id is updated", updateResults: []int64{1}, wantUpdates: 1},
-		{name: "duplicate sf_id: one row updated, every copy restored", updateResults: []int64{2, 2}, wantUpdates: 2},
-		{name: "ServiceNow row is linked by number", updateResults: []int64{0, 1}, wantUpdates: 2},
-		{name: "unknown account is inserted", updateResults: []int64{0, 0}, wantUpdates: 2, wantInsert: true},
+		{name: "existing sf_id is updated", updateResults: []int64{1}, wantUpdates: 2},
+		{name: "duplicate sf_id: one row updated, every copy restored", updateResults: []int64{2, 2}, wantUpdates: 3},
+		{name: "ServiceNow row is linked by number", updateResults: []int64{0, 1}, wantUpdates: 3},
+		{name: "unknown account is inserted", updateResults: []int64{0, 0}, wantUpdates: 3, wantInsert: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			q := &accountTxQuerier{updateResults: tc.updateResults}
-			row := domain.SalesforceAccountUpsert{SfID: "001xx", Name: "Acme", Number: "001xx"}
+			arr := 125000.5
+			row := domain.SalesforceAccountUpsert{SfID: "001xx", Name: "Acme", Number: "001xx", ArrToday: &arr}
 			if err := upsertAccountFromSalesforce(context.Background(), q, row, sampleAccountState(domain.SalesforceEventUpdated)); err != nil {
 				t.Fatalf("upsert: %v", err)
 			}
@@ -274,6 +276,14 @@ func TestUpsertAccountFromSalesforce_ResolutionAndLedger(t *testing.T) {
 			}
 			if got := len(q.statements("UPDATE account")); got != tc.wantUpdates {
 				t.Errorf("updates = %d, want %d", got, tc.wantUpdates)
+			}
+			// The ARR write is its own statement, after the upsert, keyed by sf_id.
+			arrWrites := q.statements("SET arr_today = $2")
+			if len(arrWrites) != 1 {
+				t.Fatalf("arr writes = %d, want 1", len(arrWrites))
+			}
+			if got, ok := arrWrites[0].args[1].(*float64); !ok || got == nil || *got != arr {
+				t.Errorf("arr write args = %v, want %v", arrWrites[0].args, arr)
 			}
 			inserts := q.statements("INSERT INTO account")
 			if (len(inserts) == 1) != tc.wantInsert {

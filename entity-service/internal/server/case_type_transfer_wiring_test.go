@@ -23,16 +23,14 @@ import (
 )
 
 // The case type transfer only exists where routes.go wires it
-// (service.WithCaseTypeTransfer): the Postgres and dual-write branches. Left
-// out, a type change is refused with the old "only supported for the ServiceNow
-// data source" 400, which is how it failed for every case. This fails if either
-// branch loses the call.
-func TestRoutes_CaseTypeTransferIsWiredForBothPostgresBranches(t *testing.T) {
+// (service.WithCaseTypeTransfer). Left out, every case type change fails.
+// This fails if routes.go loses the call.
+func TestRoutes_CaseTypeTransferIsWired(t *testing.T) {
 	src, err := os.ReadFile("routes.go")
 	if err != nil {
 		t.Fatalf("read routes.go: %v", err)
 	}
-	if got := strings.Count(string(src), "service.WithCaseTypeTransfer(activeCaseSvc, caseRepo)"); got != 2 {
-		t.Errorf("routes.go wires the case type transfer %d time(s), want 2 (dual-write and plain Postgres)", got)
+	if got := strings.Count(string(src), "service.WithCaseTypeTransfer(activeCaseSvc, caseRepo)"); got != 1 {
+		t.Errorf("routes.go wires the case type transfer %d time(s), want 1", got)
 	}
 }

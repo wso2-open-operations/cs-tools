@@ -43,6 +43,15 @@ var validProjectGroupBy = map[string]bool{
 	domain.ProjectGroupByOnboardingOwner:  true,
 	domain.ProjectGroupByOnboardingStatus: true,
 	domain.ProjectGroupByRegion:           true,
+	// The two consumption groupings are internal callers only, checked below.
+	domain.ProjectGroupByLicenseDownloaded: true,
+	domain.ProjectGroupByUsagePublished:    true,
+}
+
+// projectGroupByNames lists validProjectGroupBy for the invalid groupBy error.
+var projectGroupByNames = []string{
+	domain.ProjectGroupByOnboardingOwner, domain.ProjectGroupByOnboardingStatus, domain.ProjectGroupByRegion,
+	domain.ProjectGroupByLicenseDownloaded, domain.ProjectGroupByUsagePublished,
 }
 
 type projectAggregateService struct {
@@ -64,8 +73,7 @@ func (s *projectAggregateService) AggregateProjects(ctx context.Context, req dom
 		return domain.AggregateResponse{}, &apierror.ValidationError{Msg: "groupBy is required"}
 	}
 	if !validProjectGroupBy[req.GroupBy] {
-		return domain.AggregateResponse{}, apierror.InvalidValue("groupBy", req.GroupBy, "grouping",
-			[]string{domain.ProjectGroupByOnboardingOwner, domain.ProjectGroupByOnboardingStatus, domain.ProjectGroupByRegion})
+		return domain.AggregateResponse{}, apierror.InvalidValue("groupBy", req.GroupBy, "grouping", projectGroupByNames)
 	}
 	if req.MaxGroups < 0 || req.MaxGroups > maxProjectAggregateGroups {
 		return domain.AggregateResponse{}, &apierror.ValidationError{Msg: fmt.Sprintf("maxGroups must be between 0 and %d", maxProjectAggregateGroups)}
@@ -75,6 +83,9 @@ func (s *projectAggregateService) AggregateProjects(ctx context.Context, req dom
 		return domain.AggregateResponse{}, err
 	}
 	if err := validateProjectSearchFilters(f); err != nil {
+		return domain.AggregateResponse{}, err
+	}
+	if err := validateProjectConsumptionGrouping(req.GroupBy, f); err != nil {
 		return domain.AggregateResponse{}, err
 	}
 	if f.ArrTodayGte != "" {
@@ -88,6 +99,10 @@ func (s *projectAggregateService) AggregateProjects(ctx context.Context, req dom
 	scope, err := s.access.ResolveScope(ctx)
 	if err != nil {
 		return domain.AggregateResponse{}, err
+	}
+	groupsByConsumption := req.GroupBy == domain.ProjectGroupByLicenseDownloaded || req.GroupBy == domain.ProjectGroupByUsagePublished
+	if (groupsByConsumption || usesProjectConsumptionFilters(f)) && !scope.Unrestricted {
+		return domain.AggregateResponse{}, &apierror.ForbiddenError{Msg: errProjectConsumptionInternalOnly}
 	}
 	buckets, keyless, err := s.repo.AggregateProjects(ctx, req, scope)
 	if err != nil {

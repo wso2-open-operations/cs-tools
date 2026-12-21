@@ -54,6 +54,10 @@ type SRRef struct {
 	// flow routes on. Empty when the account has none.
 	SRETeamID   string `json:"sreTeamId,omitempty"`
 	SRETeamName string `json:"sreTeamName,omitempty"`
+	// SRETeamKey is that SRE team's team.key (team.id is the group's id),
+	// e.g. "apollo_sre_group": the consumer's per-team Chat space key. Empty
+	// when the account has no SRE team or the group has no team row.
+	SRETeamKey string `json:"sreTeamKey,omitempty"`
 	// AssignmentGroupName is the SR's assignment group as it stands when the
 	// event is published.
 	AssignmentGroupName string `json:"assignmentGroupName,omitempty"`

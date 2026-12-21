@@ -46,10 +46,6 @@ import {
 } from "@features/csm-cases/utils/casesFiltersUrl";
 import type { AdvancedFilterRow } from "@features/csm-cases/utils/advancedFilters";
 import type { CasesFilters } from "@features/csm-cases/components/CasesFilterBar";
-import {
-  ALL_ONBOARDING_STATUSES,
-  ONBOARDING_STATUS_NO_MATCH,
-} from "@features/csm-cases/utils/onboardingStatus";
 import type { Severity } from "@features/csm-dashboard/types/abtDashboard";
 import {
   DEFAULT_INCIDENT_FILTERS,
@@ -329,12 +325,11 @@ export interface CaseDashboardFilterTranslation {
  * `excludeStates`). Several `notIn` entries on one field are merged into one
  * exclusion list — a widget that excludes the `patch` tag in one entry and
  * the `s_dip` tag in another means "neither", and keeping only the first
- * showed the cases carrying the second. `projectOnboardingStatus` is the
- * exception: its domain is the 4 fixed values in `onboardingStatus.ts`, so
- * instead of a third `excludeOnboardingStatuses` field, a `notIn` filter is
- * folded into `onboardingStatuses`' own complement (every known value except
- * the excluded ones) — `notIn(X)` and `in(all-but-X)` are equivalent over a
- * closed, fixed set, and this keeps the field (and its URL param) singular.
+ * showed the cases carrying the second. `projectOnboardingStatus` `notIn` is
+ * the exception: it has no list field, and folding it into the complement of
+ * `onboardingStatuses` is wrong (a project with no onboarding status passes
+ * `notIn` but fails `in`), so it is left untranslated and the translation is
+ * not lossless.
  * Likewise `escalation`'s value-less `isEmpty`/`isNotEmpty` map to the
  * explicit tri-state `hasEscalation` (`false`/`true`).
  *
@@ -392,33 +387,14 @@ export function translateCaseDashboardFiltersChecked(
   const excludeTags = read.merged("tag", "notIn");
   if (excludeTags && excludeTags.length > 0) out.excludeTags = excludeTags;
 
-  // `projectOnboardingStatus` in vs. notIn -> both fold into the single
-  // `onboardingStatuses` field: `notIn(X)` decodes to `in(all-but-X)`, its
-  // complement over that closed set, rather than a second field/URL param
-  // that could collide with this one. A widget's `notIn` used to decode as
-  // an inclusion of exactly the statuses it meant to exclude; reading it
-  // op-aware and complementing is what keeps that from recurring.
-  const includedOnboardingStatuses = read.first("projectOnboardingStatus", "in")?.values;
-  const excludedOnboardingStatuses = read.merged("projectOnboardingStatus", "notIn");
-  let onboardingStatuses = includedOnboardingStatuses;
-  let excludedAllStatuses = false;
-  if (excludedOnboardingStatuses && excludedOnboardingStatuses.length > 0) {
-    const complement: string[] = ALL_ONBOARDING_STATUSES.filter(
-      (v) => !excludedOnboardingStatuses.includes(v),
-    );
-    onboardingStatuses = onboardingStatuses
-      ? onboardingStatuses.filter((v) => complement.includes(v))
-      : complement;
-    excludedAllStatuses = onboardingStatuses.length === 0;
-  }
-  if (excludedAllStatuses) {
-    // `notIn` excluded every known value (or intersected down to none with
-    // an `in` list) -- the widget's own filter can never match any case.
-    // Dropping `onboardingStatuses` would read as "unfiltered" and show every
-    // case instead of none: the sign-flip this field's design exists to
-    // prevent. See `ONBOARDING_STATUS_NO_MATCH`.
-    out.onboardingStatuses = [ONBOARDING_STATUS_NO_MATCH];
-  } else if (onboardingStatuses && onboardingStatuses.length > 0) {
+  // `projectOnboardingStatus` `in` maps to `onboardingStatuses`. `notIn` is
+  // deliberately NOT read: the backend keeps a case whose project has no
+  // onboarding status at all (NULL) under `notIn`, but drops it under `in`, so
+  // "in(every other known value)" is not the same set and the list would show
+  // fewer cases than the tile counted. Left untaken, the entry makes the
+  // translation lossy and the click-through opens the exact-filter preview.
+  const onboardingStatuses = read.first("projectOnboardingStatus", "in")?.values;
+  if (onboardingStatuses && onboardingStatuses.length > 0) {
     out.onboardingStatuses = onboardingStatuses;
   }
 
@@ -674,6 +650,20 @@ const PROJECT_SORT_FIELDS: readonly string[] = [
   "productionReadinessCompletionDate",
 ];
 
+/** The product consumption filters of a `project` widget (licence downloaded,
+ * usage published): the projects list has no control for them, so a widget that
+ * sets one opens the preview page instead of the list. Single-valued strings. */
+const PROJECT_CONSUMPTION_SCALAR_KEYS = [
+  "licenseDownloadedFrom",
+  "licenseDownloadedTo",
+  "usagePublishedFrom",
+  "usagePublishedTo",
+  "usageSource",
+] as const;
+
+/** The consumption filters that are JSON booleans. */
+const PROJECT_CONSUMPTION_BOOLEAN_KEYS = ["licenseDownloaded", "usagePublished"] as const;
+
 /** The free-text list keys the projects list reads back verbatim. */
 const PROJECT_FREE_LIST_KEYS = ["regions", "onboardingOwnerIds", "onboardingOwnerEmails"] as const;
 
@@ -710,9 +700,19 @@ function projectSearchFilters(filters: Record<string, unknown>): Record<string, 
     "arrTodayGte",
     "subRegion",
     ...PROJECT_DATE_FILTER_KEYS.flatMap((k) => [`${k}From`, `${k}To`]),
+    ...PROJECT_CONSUMPTION_SCALAR_KEYS,
   ]) {
     const v = body[key];
     if (Array.isArray(v)) body[key] = v[0];
+  }
+  // The licence download and usage flags are JSON booleans; the preview page's
+  // URL round trip hands them back as the string "true" / "false" in a list.
+  // One that reads as neither is dropped rather than sent to be rejected.
+  for (const key of PROJECT_CONSUMPTION_BOOLEAN_KEYS) {
+    if (!(key in body)) continue;
+    const value = plgBoolean(body[key]);
+    if (value === undefined) delete body[key];
+    else body[key] = value;
   }
   return body;
 }

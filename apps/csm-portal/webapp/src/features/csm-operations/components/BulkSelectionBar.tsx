@@ -22,7 +22,8 @@ interface BulkSelectionBarProps {
   count: number;
   /** What a selected row is called, e.g. "incident" / "change request" (singular). */
   noun: string;
-  onEdit: () => void;
+  /** Omitted for a caller who may only assign to themselves: the Edit button is then not shown. */
+  onEdit?: () => void;
   onAssignToMe: () => void;
   onClear: () => void;
   /** True while a bulk update runs: every action waits for it. */
@@ -97,9 +98,11 @@ export default function BulkSelectionBar({
           <Typography variant="body2" sx={{ mr: 1, fontWeight: 600 }} aria-hidden>
             {summary}
           </Typography>
-          <Button size="small" variant="contained" startIcon={<Pencil size={14} />} onClick={onEdit} disabled={busy}>
-            Edit ({count})
-          </Button>
+          {onEdit && (
+            <Button size="small" variant="contained" startIcon={<Pencil size={14} />} onClick={onEdit} disabled={busy}>
+              Edit ({count})
+            </Button>
+          )}
           {assignToMeDisabledReason ? (
             <Tooltip title={assignToMeDisabledReason}>
               <span>{assign}</span>

@@ -18,6 +18,7 @@ package entity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -285,7 +286,7 @@ func (c *CustomerEntityClient) SearchAccountContacts(ctx context.Context, accoun
 }
 
 // UpdateAccountTeams calls PATCH /accounts/{id} on the entity service to update an
-// account's CRE team and/or SRE team assignment.
+// account's CRE team and/or SRE team assignment, or its AI tool setting.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) UpdateAccountTeams(ctx context.Context, id string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/accounts/%s", url.PathEscape(id)), body)
@@ -464,6 +465,79 @@ func (c *CustomerEntityClient) UpdateIncidentTask(ctx context.Context, id string
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/incident-tasks/%s", url.PathEscape(id)), body)
 }
 
+// CreateAccount calls POST /accounts on the entity service to create an account with no Salesforce record.
+func (c *CustomerEntityClient) CreateAccount(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/accounts", body)
+}
+
+// CreateAccountProject calls POST /accounts/{id}/projects on the entity service to create an
+// Internal App Support project under an account made by CreateAccount.
+func (c *CustomerEntityClient) CreateAccountProject(ctx context.Context, accountID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/accounts/%s/projects", url.PathEscape(accountID)), body)
+}
+
+// InviteProjectContact calls POST /projects/{id}/internal-contacts on the entity service,
+// which adds a person to an internal project only.
+func (c *CustomerEntityClient) InviteProjectContact(ctx context.Context, projectID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/internal-contacts", url.PathEscape(projectID)), body)
+}
+
+// ProjectIsInternal reports whether the project's account is internal (no Salesforce
+// record): it reads the project for its account id, then the account's isInternal flag.
+func (c *CustomerEntityClient) ProjectIsInternal(ctx context.Context, projectID string) (bool, error) {
+	raw, err := c.GetProject(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	var project struct {
+		Account struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(raw, &project); err != nil {
+		return false, fmt.Errorf("decode project: %w", err)
+	}
+	if project.Account.ID == "" {
+		return false, nil
+	}
+	raw, err = c.GetAccount(ctx, project.Account.ID)
+	if err != nil {
+		return false, err
+	}
+	var account struct {
+		IsInternal bool `json:"isInternal"`
+	}
+	if err := json.Unmarshal(raw, &account); err != nil {
+		return false, fmt.Errorf("decode account: %w", err)
+	}
+	return account.IsInternal, nil
+}
+
+// RemoveProjectContact calls POST /projects/{id}/internal-contacts/remove on the entity service,
+// which deactivates the person. The email goes in the body so it stays out of URLs
+// and access logs. Returns 204 No Content on success.
+func (c *CustomerEntityClient) RemoveProjectContact(ctx context.Context, projectID, email string) error {
+	body, err := json.Marshal(map[string]string{"email": email})
+	if err != nil {
+		return fmt.Errorf("encode remove contact request: %w", err)
+	}
+	_, err = c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/internal-contacts/remove", url.PathEscape(projectID)), body)
+	return err
+}
+
+// UpdateProjectContactRoles calls POST /projects/{id}/internal-contacts/roles on the entity
+// service, which replaces the roles of a contact of an internal project in its own database
+// only. The email goes in the body so it stays out of URLs and access logs. The returned
+// membership is not needed here.
+func (c *CustomerEntityClient) UpdateProjectContactRoles(ctx context.Context, projectID, email string, roles []string) error {
+	body, err := json.Marshal(map[string]any{"email": email, "roles": roles})
+	if err != nil {
+		return fmt.Errorf("encode update contact roles request: %w", err)
+	}
+	_, err = c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/internal-contacts/roles", url.PathEscape(projectID)), body)
+	return err
+}
+
 // PostDeployment calls POST /deployments on the entity service to create a new deployment.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) PostDeployment(ctx context.Context, body []byte) ([]byte, error) {
@@ -477,8 +551,7 @@ func (c *CustomerEntityClient) PatchDeployment(ctx context.Context, deploymentID
 }
 
 // SetDeploymentAirGapped calls PUT /deployments/{id}/air-gapped on the entity service.
-// The route is internal-only and Postgres-only there (absent under DATA_SOURCE=servicenow,
-// so a 404 means either an unknown deployment or a ServiceNow-backed entity service).
+// The route is internal-only there; a 404 means an unknown deployment.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) SetDeploymentAirGapped(ctx context.Context, deploymentID string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPut, fmt.Sprintf("/deployments/%s/air-gapped", url.PathEscape(deploymentID)), body)
@@ -956,6 +1029,23 @@ func (c *CustomerEntityClient) RemoveCaseTag(ctx context.Context, caseID, tagID 
 	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/cases/%s/tags/%s", url.PathEscape(caseID), url.PathEscape(tagID)), nil)
 }
 
+// StartLogCollection calls POST /cases/{id}/log-collection on the entity
+// service, which starts the log collection pipeline for a Component Log
+// Request. It does not retry: after a timeout the pipeline may already have
+// started, so retrying is the caller's decision.
+func (c *CustomerEntityClient) StartLogCollection(ctx context.Context, caseID string, body []byte) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/cases/%s/log-collection", url.PathEscape(caseID)), body)
+	return err
+}
+
+// PurgeLogCollection calls DELETE /cases/{id}/log-collection on the entity
+// service, which asks the log collection pipeline to delete a closed
+// Component Log Request's logs after its grace period.
+func (c *CustomerEntityClient) PurgeLogCollection(ctx context.Context, caseID string) error {
+	_, err := c.do(ctx, http.MethodDelete, fmt.Sprintf("/cases/%s/log-collection", url.PathEscape(caseID)), nil)
+	return err
+}
+
 // SearchTags calls POST /tags/search on the entity service.
 // The request body is forwarded verbatim; the response is returned as raw JSON.
 func (c *CustomerEntityClient) SearchTags(ctx context.Context, body []byte) ([]byte, error) {
@@ -1236,6 +1326,56 @@ func (c *CustomerEntityClient) UpdatePagingMember(ctx context.Context, id string
 	return c.do(ctx, http.MethodPatch, "/team-schedule/paging-chain/members/"+url.PathEscape(id), body)
 }
 
+// RecordCaseGitIssue calls POST /cases/{caseId}/github-issue-records: records
+// a Git issue just filed from the case, with the engineer's token.
+func (c *CustomerEntityClient) RecordCaseGitIssue(ctx context.Context, caseID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/cases/"+url.PathEscape(caseID)+"/github-issue-records", body)
+}
+
+// GetSMEGitIssueAlerts calls GET /team-schedule/sme-git-issue-alerts: the
+// product SME teams a P0 Git issue from a CRE case calls, their leads, the
+// settings, and whether the caller may change them.
+func (c *CustomerEntityClient) GetSMEGitIssueAlerts(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/team-schedule/sme-git-issue-alerts", nil)
+}
+
+// PutSMEGitIssueLead calls PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}.
+func (c *CustomerEntityClient) PutSMEGitIssueLead(ctx context.Context, teamKey, userID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/leads/"+url.PathEscape(userID), body)
+}
+
+// DeleteSMEGitIssueLead calls DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}.
+func (c *CustomerEntityClient) DeleteSMEGitIssueLead(ctx context.Context, teamKey, userID string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/leads/"+url.PathEscape(userID), nil)
+	return err
+}
+
+// CreateSMEGitIssueTeam calls POST /team-schedule/sme-git-issue-alerts/teams.
+func (c *CustomerEntityClient) CreateSMEGitIssueTeam(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/team-schedule/sme-git-issue-alerts/teams", body)
+}
+
+// PatchSMEGitIssueTeam calls PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}.
+func (c *CustomerEntityClient) PatchSMEGitIssueTeam(ctx context.Context, teamKey string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPatch, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey), body)
+}
+
+// PutSMEGitIssueMember calls PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}.
+func (c *CustomerEntityClient) PutSMEGitIssueMember(ctx context.Context, teamKey, userID string) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/members/"+url.PathEscape(userID), nil)
+}
+
+// DeleteSMEGitIssueMember calls DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}.
+func (c *CustomerEntityClient) DeleteSMEGitIssueMember(ctx context.Context, teamKey, userID string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/team-schedule/sme-git-issue-alerts/teams/"+url.PathEscape(teamKey)+"/members/"+url.PathEscape(userID), nil)
+	return err
+}
+
+// PutSMEGitIssueSettings calls PUT /team-schedule/sme-git-issue-alerts/settings.
+func (c *CustomerEntityClient) PutSMEGitIssueSettings(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPut, "/team-schedule/sme-git-issue-alerts/settings", body)
+}
+
 // PutPagingContact calls PUT /team-schedule/paging-contacts/{userId}: set the
 // paging-only phone number entity-service keeps for a person.
 func (c *CustomerEntityClient) PutPagingContact(ctx context.Context, userID string, body []byte) ([]byte, error) {
@@ -1251,6 +1391,31 @@ func (c *CustomerEntityClient) DeletePagingContact(ctx context.Context, userID s
 // a test call to the person's paging number.
 func (c *CustomerEntityClient) TestPagingContact(ctx context.Context, userID string) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/team-schedule/paging-contacts/"+url.PathEscape(userID)+"/test", nil)
+}
+
+// GetCallAlertStopPermission calls GET /call-alert-stops/permission: whether
+// the caller may stop a running call chain of targetType by hand (any, when
+// empty).
+func (c *CustomerEntityClient) GetCallAlertStopPermission(ctx context.Context, targetType string) ([]byte, error) {
+	path := "/call-alert-stops/permission"
+	if targetType != "" {
+		path += "?targetType=" + url.QueryEscape(targetType)
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// StopCallAlerts calls POST /call-alert-stops: stop one running call chain.
+func (c *CustomerEntityClient) StopCallAlerts(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/call-alert-stops", body)
+}
+
+// ListCallAlertChains calls GET /call-alert-chains: a case's or an
+// incident's call chains, newest first.
+func (c *CustomerEntityClient) ListCallAlertChains(ctx context.Context, targetType, targetID string) ([]byte, error) {
+	q := url.Values{}
+	q.Set("targetType", targetType)
+	q.Set("targetId", targetID)
+	return c.do(ctx, http.MethodGet, "/call-alert-chains?"+q.Encode(), nil)
 }
 
 // GetPagingReadiness calls GET /team-schedule/paging-readiness: whether each
@@ -1283,6 +1448,43 @@ func (c *CustomerEntityClient) PutCaseDeescalator(ctx context.Context, userID st
 // DeleteCaseDeescalator calls DELETE /case-escalation-access/deescalators/{userId}.
 func (c *CustomerEntityClient) DeleteCaseDeescalator(ctx context.Context, userID string) ([]byte, error) {
 	return c.do(ctx, http.MethodDelete, "/case-escalation-access/deescalators/"+url.PathEscape(userID), nil)
+}
+
+// SearchAuditLog calls POST /audit-log/search on the entity service: one page of the
+// audit log. The body (filters and cursor) is forwarded as is.
+func (c *CustomerEntityClient) SearchAuditLog(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/search", body)
+}
+
+// ListAuditTables calls GET /audit-log/tables: every table with its audit state.
+func (c *CustomerEntityClient) ListAuditTables(ctx context.Context) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/audit-log/tables", nil)
+}
+
+// ListAuditTableColumns calls GET /audit-log/tables/{table}/columns.
+func (c *CustomerEntityClient) ListAuditTableColumns(ctx context.Context, table string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, "/audit-log/tables/"+url.PathEscape(table)+"/columns", nil)
+}
+
+// CreateAuditChangeRequest calls POST /audit-log/requests: ask for a change to what is
+// audited. Nothing changes until another admin approves it.
+func (c *CustomerEntityClient) CreateAuditChangeRequest(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/requests", body)
+}
+
+// ListAuditChangeRequests calls GET /audit-log/requests; an empty status is every state.
+func (c *CustomerEntityClient) ListAuditChangeRequests(ctx context.Context, status string) ([]byte, error) {
+	path := "/audit-log/requests"
+	if status != "" {
+		path += "?status=" + url.QueryEscape(status)
+	}
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// DecideAuditChangeRequest calls POST /audit-log/requests/{id}/{decision}, where decision
+// is approve, reject or cancel.
+func (c *CustomerEntityClient) DecideAuditChangeRequest(ctx context.Context, id, decision string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/audit-log/requests/"+url.PathEscape(id)+"/"+url.PathEscape(decision), body)
 }
 
 // PutRotaAdmin calls PUT /team-schedule/rota-access/admins/{family}/{userId}.

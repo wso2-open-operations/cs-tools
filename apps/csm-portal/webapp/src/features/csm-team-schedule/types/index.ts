@@ -44,6 +44,10 @@ export interface ScheduleRota {
   escalationMinutes?: number;
   sourceSheet?: string;
   sortOrder: number;
+  /** Special rotation (Day/Night every day, as at a weekend): its first day,
+   *  absent when off, and its last, absent until switched off. */
+  specialStartsOn?: string;
+  specialEndsOn?: string;
 }
 
 /**
@@ -508,7 +512,7 @@ export interface PagingReadinessResponse {
 }
 
 /**
- * The Rota access tab: who may change the rotas beyond the team leads.
+ * The Rota Settings tab: who may change the rotas beyond the team leads.
  *
  * A rota admin edits every team in one family. A rota marker edits one team's
  * rota -- rotations, leave and allocations -- and nothing else. canManage is
@@ -526,6 +530,10 @@ export interface RotaAccess {
     /** The families whose teams' members the reader may add and remove (the
      *  same rule as markerFamilies). Absent from an older server. */
     memberFamilies?: RotaFamily[];
+    /** The teams whose members the reader may add and remove as their lead
+     *  (the SME teams they lead), beyond memberFamilies. Absent from an older
+     *  server. */
+    memberTeams?: string[];
   };
   rotaAdmins: RotaAdminGrant[];
   markers: RotaMarkerGrant[];
@@ -809,6 +817,12 @@ export type SaveRotaReminderSettings = {
    * before it existed.
    */
   inviteCopyTo?: string[];
+  /**
+   * Copied (Cc) on the rota-mark warning only: the "weekday rota is not
+   * complete" email to the rota admins. Absent on settings saved before it
+   * existed.
+   */
+  markCheckCopyTo?: string[];
 };
 
 /** The saved settings of one group, with who last changed them. */
@@ -852,54 +866,3 @@ export type RotaReminderRequest = {
  * recorded as a real reminder.
  */
 export type SendRotaReminder = { kind: RotaReminderKind; test: boolean };
-
-/** A CRE member a Public holiday tag was placed for, on that day. */
-export interface HolidayAvailabilityMember {
-  userId: string;
-  name: string;
-  email?: string;
-  /** TAGGED: off for the holiday. AVAILABLE: the tag was removed; works.
-   *  AWAY: another tag (leave) that day. */
-  status: "TAGGED" | "AVAILABLE" | "AWAY";
-  /** The Public holiday tag, while TAGGED. */
-  absenceId?: string;
-  awayKind?: string;
-}
-
-/** A rota turn that day with nobody available on it. */
-export interface HolidayAvailabilityTurn {
-  shiftCode: string;
-  shiftLabel: string;
-  userId: string;
-  name: string;
-}
-
-export type HolidayAvailabilityStatus =
-  | "NEEDS_MARKING"
-  | "AWAITING_CONFIRMATION"
-  | "CONFIRMED"
-  | "NEEDS_ATTENTION";
-
-/** One CRE team's availability on one public holiday. */
-export interface HolidayAvailability {
-  teamKey: string;
-  teamName: string;
-  date: string;
-  titles: string[];
-  countries: string[];
-  status: HolidayAvailabilityStatus;
-  /** Every turn covered and confirmed: the reminders stop. */
-  fullyMarked: boolean;
-  members: HolidayAvailabilityMember[];
-  turns: number;
-  uncovered: HolidayAvailabilityTurn[];
-  confirmedBy?: string;
-  confirmedOn?: string;
-  /** Whether the reader may confirm or withdraw (and make members available). */
-  canConfirm: boolean;
-}
-
-export interface HolidayAvailabilityResponse {
-  holidays: HolidayAvailability[];
-  count: number;
-}

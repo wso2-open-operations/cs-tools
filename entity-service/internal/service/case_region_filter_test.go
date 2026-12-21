@@ -19,7 +19,6 @@ package service
 import (
 	"context"
 	"errors"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -77,32 +76,6 @@ func TestParseCaseFieldFilters_Regions(t *testing.T) {
 	}
 }
 
-// TestSNCaseService_RefusesRegions: the other data source has no account
-// region on its case search, so it refuses a region filter before any call,
-// for a search and an aggregate, whichever op.
-func TestSNCaseService_RefusesRegions(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
-		t.Fatalf("the data source must not be called")
-	})
-	svc := NewServiceNowCaseService(newTestSNClient(t, mux), nil, nil, nil, nil, "", nil)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	const refused = `field "region" is not supported by this data source`
-
-	for _, op := range []string{"in", "notIn"} {
-		filters := domain.SearchCasesFilters{Filters: []domain.CaseFieldFilter{regionFilter(op, "APAC")}}
-		var ve *apierror.ValidationError
-		_, err := svc.SearchCases(ctx, domain.SearchCasesRequest{Filters: filters, Pagination: domain.Pagination{Limit: 10}})
-		if !errors.As(err, &ve) || ve.Msg != refused {
-			t.Errorf("search (%s): err = %v, want the region refusal", op, err)
-		}
-		_, err = svc.AggregateCases(ctx, domain.AggregateCasesRequest{GroupBy: "state", Filters: filters})
-		if !errors.As(err, &ve) || ve.Msg != refused {
-			t.Errorf("aggregate (%s): err = %v, want the region refusal", op, err)
-		}
-	}
-}
-
 // TestCaseService_AggregateCases_ByRegion: the relational service passes a
 // region grouping to the repository and returns its buckets as they are.
 func TestCaseService_AggregateCases_ByRegion(t *testing.T) {
@@ -121,22 +94,5 @@ func TestCaseService_AggregateCases_ByRegion(t *testing.T) {
 	}
 	if len(resp.Groups) != 2 || resp.Groups[0].Key != "apac" || resp.Groups[0].Label != "APAC" || resp.TotalRecords != 5 {
 		t.Errorf("got %+v, want the two region buckets and a total of 5", resp)
-	}
-}
-
-// TestSNCaseService_AggregateCases_RefusesRegion: the other data source has
-// no account region, so it refuses a region grouping before any call.
-func TestSNCaseService_AggregateCases_RefusesRegion(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
-		t.Fatalf("the data source must not be called")
-	})
-	svc := NewServiceNowCaseService(newTestSNClient(t, mux), nil, nil, nil, nil, "", nil)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-
-	_, err := svc.AggregateCases(ctx, domain.AggregateCasesRequest{GroupBy: "region"})
-	var ve *apierror.ValidationError
-	if !errors.As(err, &ve) || ve.Msg != `groupBy "region" is not supported by this data source` {
-		t.Errorf("err = %v, want the region grouping refusal", err)
 	}
 }

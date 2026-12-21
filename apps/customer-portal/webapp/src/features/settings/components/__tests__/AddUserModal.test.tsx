@@ -47,5 +47,76 @@ describe("AddUserModal", () => {
       expect.any(Object),
     );
   });
+  describe("Internal App Support project", () => {
+    const openRolesStep = (projectTypeLabel: string) => {
+      mutateMock.mockImplementation((_vars, opts) =>
+        opts.onSuccess({ isContactValid: true }),
+      );
+      render(
+        <AddUserModal
+          open
+          projectId="p-1"
+          projectTypeLabel={projectTypeLabel}
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText("Email Address *"), {
+        target: { value: "user@test.dev" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    };
+    const roleBox = (name: string) =>
+      screen.getByText(name).closest("label")!.querySelector("input")!;
+
+    it("accepts only Admin and Portal User, the rest are disabled", () => {
+      openRolesStep("Internal App Support");
+      expect(roleBox("Admin")).not.toBeDisabled();
+      expect(roleBox("Portal User")).not.toBeDisabled();
+      expect(roleBox("Lead")).toBeDisabled();
+      expect(roleBox("Security Contact")).toBeDisabled();
+      expect(roleBox("System User")).toBeDisabled();
+    });
+
+    it("shows the identity provider's name read-only and offers Add User", () => {
+      mutateMock.mockImplementation((_vars, opts) =>
+        opts.onSuccess({
+          isContactValid: true,
+          contactDetails: { email: "user@test.dev", firstName: "Jane", lastName: "Doe" },
+        }),
+      );
+      render(
+        <AddUserModal
+          open
+          projectId="p-1"
+          projectTypeLabel="Internal App Support"
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText("Email Address *"), {
+        target: { value: "user@test.dev" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(screen.getByLabelText(/First Name/)).toHaveValue("Jane");
+      expect(screen.getByLabelText(/First Name/)).toBeDisabled();
+      expect(screen.getByLabelText(/Last Name/)).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Add User" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: "Send Invitation" })).toBeNull();
+    });
+
+    it("keeps Send Invitation on other project types", () => {
+      openRolesStep("Subscription");
+      expect(screen.getByRole("button", { name: "Send Invitation" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add User" })).toBeNull();
+    });
+
+    it("keeps every role selectable on other project types", () => {
+      openRolesStep("Subscription");
+      expect(roleBox("Lead")).not.toBeDisabled();
+      expect(roleBox("Security Contact")).not.toBeDisabled();
+      expect(roleBox("System User")).not.toBeDisabled();
+    });
+  });
 });
 

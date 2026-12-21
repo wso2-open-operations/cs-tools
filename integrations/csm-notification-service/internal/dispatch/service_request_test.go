@@ -25,14 +25,19 @@ import (
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/eventbus"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/notifications"
 )
 
-const srTestTeam = "MS/PC SRE Group"
+const (
+	srTestTeam    = "MS/PC SRE Group"
+	srTestTeamKey = "mspc_sre_group"
+)
 
-// srRecord builds an sr.* record for SR-1 / SR0001001; team is the payload's
-// sreTeamName and extra is appended to the payload's fields.
-func srRecord(typ, team, extra string) eventbus.Record {
-	payload := `"caseId":"SR-1","number":"SR0001001","wso2CaseId":"WSO2-77","subject":"Open port 443","sreTeamId":"T-1","sreTeamName":"` + team + `","assignmentGroupName":"MS/PC SRE Group"`
+// srRecord builds an sr.* record for SR-1 / SR0001001; team and key are the
+// payload's sreTeamName and sreTeamKey, and extra is appended to the
+// payload's fields.
+func srRecord(typ, team, key, extra string) eventbus.Record {
+	payload := `"caseId":"SR-1","number":"SR0001001","wso2CaseId":"WSO2-77","subject":"Open port 443","sreTeamId":"T-1","sreTeamName":"` + team + `","sreTeamKey":"` + key + `","assignmentGroupName":"MS/PC SRE Group"`
 	if extra != "" {
 		payload += "," + extra
 	}
@@ -48,24 +53,29 @@ func srCommentExtra(commentType, tags string) string {
 	return `"commentId":"C-2","commentType":"` + commentType + `","content":"Any update?","authorEmail":"jane@acme.com","authorName":"Jane Doe","tags":` + tags + `,"createdOn":"2026-10-07T10:05:00Z"`
 }
 
+// newSRTestDispatcher's default spaces: the test team's team-name space and
+// both of its SRE_EVENTS_WEBHOOK spaces.
 func newSRTestDispatcher(chat *mockGoogleChatSender, links *mockLinkResolver) *Dispatcher {
 	if chat.hasAudienceSpace == nil {
-		chat.hasAudienceSpace = func(a string) bool { return a == srTestTeam }
+		chat.hasAudienceSpace = func(a string) bool {
+			return a == srTestTeam || a == notifications.SRSpaceAudience(srTestTeamKey) || a == notifications.SRCommentsAudience(srTestTeamKey)
+		}
 	}
 	return NewDispatcher(&mockEmailSender{}, chat, &mockCallSender{}, links, true, false, nil, true, "", nil)
 }
 
 // TestDispatcher_HandleShared_SR_PostsToSRETeam: each sr.* type, arriving on
-// sre-events through HandleShared, posts its card to the SR's SRE team
-// audience with the SR's own number (which keys the shared thread) and the
-// CSM portal link.
+// sre-events through HandleShared, posts its card to the SR's SRE team with
+// the SR's own number and the CSM portal link -- the SR cards to the team's
+// SR space, the customer comment to its separate customer-comments space.
 func TestDispatcher_HandleShared_SR_PostsToSRETeam(t *testing.T) {
 	cases := []struct {
-		name   string
-		record eventbus.Record
-		check  func(t *testing.T, got sentSRAlert)
+		name         string
+		record       eventbus.Record
+		wantAudience string
+		check        func(t *testing.T, got sentSRAlert)
 	}{
-		{"sr.created", srRecord("sr.created", srTestTeam, srCreatedExtra), func(t *testing.T, got sentSRAlert) {
+		{"sr.created", srRecord("sr.created", srTestTeam, srTestTeamKey, srCreatedExtra), notifications.SRSpaceAudience(srTestTeamKey), func(t *testing.T, got sentSRAlert) {
 			a := got.created
 			if got.kind != "created" || a.Number != "SR0001001" || a.WSO2CaseID != "WSO2-77" || a.Subject != "Open port 443" ||
 				a.AssignmentGroupName != "MS/PC SRE Group" || a.State != "Open" || a.Description != "<p>Please open <b>443</b></p>" ||
@@ -73,14 +83,14 @@ func TestDispatcher_HandleShared_SR_PostsToSRETeam(t *testing.T) {
 				t.Errorf("unexpected created alert: %+v", got)
 			}
 		}},
-		{"sr.acknowledged", srRecord("sr.acknowledged", srTestTeam, srAckExtra), func(t *testing.T, got sentSRAlert) {
+		{"sr.acknowledged", srRecord("sr.acknowledged", srTestTeam, srTestTeamKey, srAckExtra), notifications.SRSpaceAudience(srTestTeamKey), func(t *testing.T, got sentSRAlert) {
 			a := got.acked
 			if got.kind != "acknowledged" || a.Number != "SR0001001" || a.WSO2CaseID != "WSO2-77" ||
 				a.AssignmentGroupName != "MS/PC SRE Group" || a.SRETeamName != srTestTeam || a.CaseLink != "https://csm.example/operations/service-requests/SR-1" {
 				t.Errorf("unexpected acknowledged alert: %+v", got)
 			}
 		}},
-		{"sr.comment_added", srRecord("sr.comment_added", srTestTeam, srCommentExtra("comment", `["devops-sm"]`)), func(t *testing.T, got sentSRAlert) {
+		{"sr.comment_added", srRecord("sr.comment_added", srTestTeam, srTestTeamKey, srCommentExtra("comment", `["devops-sm"]`)), notifications.SRCommentsAudience(srTestTeamKey), func(t *testing.T, got sentSRAlert) {
 			a := got.comment
 			if got.kind != "comment" || a.Number != "SR0001001" || a.WSO2CaseID != "WSO2-77" || a.Subject != "Open port 443" ||
 				a.AuthorName != "Jane Doe" || a.AuthorEmail != "jane@acme.com" || a.Content != "Any update?" ||
@@ -99,8 +109,8 @@ func TestDispatcher_HandleShared_SR_PostsToSRETeam(t *testing.T) {
 			if len(chat.srCalls) != 1 {
 				t.Fatalf("SR chat sends = %d, want 1", len(chat.srCalls))
 			}
-			if chat.srCalls[0].audience != srTestTeam {
-				t.Errorf("audience = %q, want %q", chat.srCalls[0].audience, srTestTeam)
+			if chat.srCalls[0].audience != c.wantAudience {
+				t.Errorf("audience = %q, want %q", chat.srCalls[0].audience, c.wantAudience)
 			}
 			c.check(t, chat.srCalls[0])
 			if len(d.done) != 0 {
@@ -120,11 +130,11 @@ func TestDispatcher_Handle_SR_NoSpaceIsANoOp(t *testing.T) {
 		"sr.comment_added": srCommentExtra("comment", `["devops-sm"]`),
 	}
 	for typ, extra := range types {
-		for _, team := range []string{"", "  ", "Unconfigured SRE Group"} {
-			t.Run(fmt.Sprintf("%s team=%q", typ, team), func(t *testing.T) {
+		for _, team := range []struct{ name, key string }{{"", ""}, {"  ", "  "}, {"Unconfigured SRE Group", "unconfigured_sre_group"}} {
+			t.Run(fmt.Sprintf("%s team=%q", typ, team.name), func(t *testing.T) {
 				chat := &mockGoogleChatSender{}
 				d := newSRTestDispatcher(chat, &mockLinkResolver{isCustomer: true})
-				if err := d.Handle(context.Background(), srRecord(typ, team, extra)); err != nil {
+				if err := d.Handle(context.Background(), srRecord(typ, team.name, team.key, extra)); err != nil {
 					t.Fatalf("Handle() error = %v, want nil", err)
 				}
 				if chat.srStarted.Load() != 0 {
@@ -132,6 +142,56 @@ func TestDispatcher_Handle_SR_NoSpaceIsANoOp(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestDispatcher_Handle_SR_FallsBackToTeamNameSpace: a team with no
+// SRE_EVENTS_WEBHOOK SR space (not onboarded, or an event without a team key)
+// still gets its SR cards in its team-name space, as before.
+func TestDispatcher_Handle_SR_FallsBackToTeamNameSpace(t *testing.T) {
+	for _, typ := range []string{"sr.created", "sr.acknowledged"} {
+		extra := map[string]string{"sr.created": srCreatedExtra, "sr.acknowledged": srAckExtra}[typ]
+		for _, key := range []string{"", "not_onboarded"} {
+			t.Run(fmt.Sprintf("%s key=%q", typ, key), func(t *testing.T) {
+				chat := &mockGoogleChatSender{}
+				d := newSRTestDispatcher(chat, &mockLinkResolver{})
+				if err := d.Handle(context.Background(), srRecord(typ, srTestTeam, key, extra)); err != nil {
+					t.Fatalf("Handle() error = %v", err)
+				}
+				if len(chat.srCalls) != 1 || chat.srCalls[0].audience != srTestTeam {
+					t.Errorf("SR chat sends = %+v, want one to %q", chat.srCalls, srTestTeam)
+				}
+			})
+		}
+	}
+}
+
+// TestDispatcher_Handle_SRCommentAdded_NeedsCommentsSpace: a customer comment
+// goes only to the team's customer-comments space -- never back into its SR
+// space or team-name space -- so a team without one, or an event without a
+// team key, posts nothing.
+func TestDispatcher_Handle_SRCommentAdded_NeedsCommentsSpace(t *testing.T) {
+	cases := []struct {
+		name   string
+		key    string
+		spaces func(string) bool
+	}{
+		{"no team key", "", nil},
+		{"key with only an SR space", srTestTeamKey, func(a string) bool {
+			return a == srTestTeam || a == notifications.SRSpaceAudience(srTestTeamKey)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			chat := &mockGoogleChatSender{hasAudienceSpace: c.spaces}
+			d := newSRTestDispatcher(chat, &mockLinkResolver{isCustomer: true})
+			if err := d.Handle(context.Background(), srRecord("sr.comment_added", srTestTeam, c.key, srCommentExtra("comment", `["devops-sm"]`))); err != nil {
+				t.Fatalf("Handle() error = %v, want nil", err)
+			}
+			if chat.srStarted.Load() != 0 {
+				t.Errorf("SR chat sends = %d, want 0", chat.srStarted.Load())
+			}
+		})
 	}
 }
 
@@ -159,7 +219,7 @@ func TestDispatcher_Handle_SRCommentAdded_OnlyCustomerCommentsOnDevopsSM(t *test
 		t.Run(c.name, func(t *testing.T) {
 			chat := &mockGoogleChatSender{}
 			d := newSRTestDispatcher(chat, &mockLinkResolver{isCustomer: c.isCustomer})
-			if err := d.Handle(context.Background(), srRecord("sr.comment_added", srTestTeam, srCommentExtra(c.commentType, c.tags))); err != nil {
+			if err := d.Handle(context.Background(), srRecord("sr.comment_added", srTestTeam, srTestTeamKey, srCommentExtra(c.commentType, c.tags))); err != nil {
 				t.Fatalf("Handle() error = %v", err)
 			}
 			if len(chat.srCalls) != c.wantSends {
@@ -175,7 +235,7 @@ func TestDispatcher_Handle_SRCommentAdded_OnlyCustomerCommentsOnDevopsSM(t *test
 func TestDispatcher_Handle_SRCommentAdded_AuthorLookupFailureRetries(t *testing.T) {
 	chat := &mockGoogleChatSender{}
 	d := newSRTestDispatcher(chat, &mockLinkResolver{isCustomerErr: errors.New("entity-service down")})
-	err := d.Handle(context.Background(), srRecord("sr.comment_added", srTestTeam, srCommentExtra("comment", `["devops-sm"]`)))
+	err := d.Handle(context.Background(), srRecord("sr.comment_added", srTestTeam, srTestTeamKey, srCommentExtra("comment", `["devops-sm"]`)))
 	if err == nil {
 		t.Fatal("Handle() error = nil, want the author lookup failure")
 	}
@@ -192,7 +252,7 @@ func TestDispatcher_Handle_SRCommentAdded_AuthorLookupFailureRetries(t *testing.
 func TestDispatcher_Handle_SR_ChatFailureIsRetried(t *testing.T) {
 	chat := &mockGoogleChatSender{err: errors.New("chat 503")}
 	d := newSRTestDispatcher(chat, &mockLinkResolver{})
-	record := srRecord("sr.created", srTestTeam, srCreatedExtra)
+	record := srRecord("sr.created", srTestTeam, srTestTeamKey, srCreatedExtra)
 
 	if err := d.Handle(context.Background(), record); err == nil {
 		t.Fatal("first attempt: Handle() error = nil, want the chat failure")
@@ -228,7 +288,7 @@ func TestDispatcher_Handle_SR_RedeliveryDuringSendPostsOnce(t *testing.T) {
 			}[typ]
 			chat := &mockGoogleChatSender{srBlock: make(chan struct{})}
 			d := newSRTestDispatcher(chat, &mockLinkResolver{isCustomer: true})
-			record := srRecord(typ, srTestTeam, extra)
+			record := srRecord(typ, srTestTeam, srTestTeamKey, extra)
 
 			winnerDone := make(chan error, 1)
 			go func() { winnerDone <- d.Handle(context.Background(), record) }()

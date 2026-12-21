@@ -16,6 +16,7 @@
 
 import { type JSX } from "react";
 import { Box, Header as HeaderUI } from "@wso2/oxygen-ui";
+import BackToHost from "@components/header/BackToHost";
 import Brand from "@components/header/Brand";
 import Actions from "@components/header/Actions";
 import PinnedTabs from "@features/csm-recent/components/PinnedTabs";
@@ -34,6 +35,7 @@ export default function Header({
 }: HeaderProps): JSX.Element {
   return (
     <HeaderUI>
+      <BackToHost />
       {!hideProjectControls && (
         <HeaderUI.Toggle collapsed={collapsed} onToggle={onToggleSidebar} />
       )}

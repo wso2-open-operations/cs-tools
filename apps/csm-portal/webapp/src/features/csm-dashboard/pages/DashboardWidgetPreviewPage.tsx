@@ -983,6 +983,7 @@ function DashboardWidgetPreviewContent({
             items={data?.items ?? []}
             isLoading={isLoading}
             resourceType={resourceType}
+            filters={filters}
           />
           <TablePagination
             component="div"

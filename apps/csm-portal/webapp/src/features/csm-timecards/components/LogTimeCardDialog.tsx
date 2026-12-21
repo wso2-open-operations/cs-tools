@@ -58,7 +58,6 @@ import {
   ISSUE_COMPLEXITY_OPTIONS,
   NON_BILLABLE_SEVERITIES,
   TIMECARD_APPROVER_GROUP,
-  isFocPaymentType,
   WORK_LOG_MAX,
 } from "@features/csm-timecards/constants/timeCardConstants";
 import type {
@@ -104,10 +103,6 @@ interface LogTimeCardDialogProps {
    * rule above never applies to them. Optional for the same cross-case reason
    * as `caseSeverity`. */
   caseType?: BeCaseType;
-  /** The engagement's payment type display label, only meaningful when
-   * `caseType` is `"engagement"`. An FOC engagement locks the switch to
-   * non-billable — see {@link isFocPaymentType}. */
-  engagementPaymentType?: string;
   projectId: string;
   projectName: string;
   /** True while the create/edit mutation is in flight. */
@@ -251,7 +246,6 @@ export default function LogTimeCardDialog({
   caseNumber,
   caseSeverity,
   caseType,
-  engagementPaymentType,
   projectId,
   projectName,
   isSubmitting,
@@ -263,27 +257,22 @@ export default function LogTimeCardDialog({
   const isEditMode = !!editingCard;
 
   const isEngagement = caseType === "engagement";
-  // FOC engagements are locked off in edit mode too, unlike the severity rule
-  // below, which keeps an edited card's saved value.
-  const isFocEngagement = isEngagement && isFocPaymentType(engagementPaymentType);
   const isNonBillableSeverity =
     !!caseSeverity &&
     caseSeverity !== "unset" &&
     NON_BILLABLE_SEVERITIES.includes(caseSeverity);
-  const isAlwaysNonBillable = isNonBillableSeverity || isFocEngagement;
+  const isAlwaysNonBillable = isNonBillableSeverity;
 
   const [date, setDate] = useState(editingCard?.workDate ?? localTodayIso());
   const [issueComplexity, setIssueComplexity] = useState<IssueComplexity>(
     editingCard?.issueComplexity ?? DEFAULT_ISSUE_COMPLEXITY,
   );
   const [billable, setBillable] = useState<boolean>(
-    isFocEngagement
-      ? false
-      : editingCard
-        ? editingCard.billable
-        : isAlwaysNonBillable || isEngagement
-          ? false
-          : DEFAULT_BILLABLE,
+    editingCard
+      ? editingCard.billable
+      : isAlwaysNonBillable || isEngagement
+        ? false
+        : DEFAULT_BILLABLE,
   );
   const [breakdown, setBreakdown] = useState<ActivityBreakdown>(
     editingCard?.breakdown ?? emptyBreakdown(),
@@ -291,12 +280,21 @@ export default function LogTimeCardDialog({
   // workLogComment is rich-text HTML (see Editor below); an edited card's
   // existing comment is already HTML on the wire, so it loads straight in.
   const [workLogComment, setWorkLogComment] = useState(editingCard?.workLogComment ?? "");
-  // The approver is read-only once editing (see UpdateTimeCardInput's doc
-  // comment) — this state only exists to satisfy timeCardDraftErrors'
-  // approver-required check and is never sent on an edit submit.
-  const [approver, setApprover] = useState<TimeCardApprover | null>(
-    editingCard?.approvers?.[0] ?? null,
+  // The approvers are read-only once editing (see UpdateTimeCardInput's doc
+  // comment) — in edit mode this state only displays the card's own approvers
+  // and is never sent on an edit submit. In create mode it is the selection,
+  // in the order the engineer picked them.
+  const [approvers, setApprovers] = useState<TimeCardApprover[]>(
+    editingCard?.approvers ?? [],
   );
+  const addApprover = (picked: ApproverOption): void => {
+    setApprovers((prev) =>
+      prev.some((a) => a.id === picked.id) ? prev : [...prev, { id: picked.id, name: picked.name }],
+    );
+    setApproverInput("");
+  };
+  const removeApprover = (id: string): void =>
+    setApprovers((prev) => prev.filter((a) => a.id !== id));
   const [approverInput, setApproverInput] = useState("");
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const touch = (field: string): void =>
@@ -308,7 +306,7 @@ export default function LogTimeCardDialog({
     date,
     breakdown,
     workLogComment,
-    approverId: approver?.id,
+    approverIds: approvers.map((a) => a.id),
     // approvers is optional on a card, so an edited card may legitimately have
     // none. The field is read-only in edit mode and never sent, so requiring it
     // here would only make Save invalid and then disabled, blocking the edit
@@ -394,15 +392,19 @@ export default function LogTimeCardDialog({
   // candidates, deduped by id — a recent approver who still matches what was
   // typed should stay at the top rather than getting buried in whatever order
   // useSearchUsers's page happens to return.
+  // Already-selected approvers are not offered again.
   const approverCandidates: ApproverOption[] = useMemo(() => {
-    if (!hasApproverInput) return recentApprovers;
+    const selected = new Set(approvers.map((a) => a.id));
+    const unselected = (list: ApproverOption[]): ApproverOption[] =>
+      list.filter((a) => !selected.has(a.id));
+    if (!hasApproverInput) return unselected(recentApprovers);
     const typed = approverInput.trim().toLowerCase();
     const recentMatches = recentApprovers.filter((a) =>
       a.name.toLowerCase().includes(typed),
     );
     const recentIds = new Set(recentMatches.map((a) => a.id));
-    return [...recentMatches, ...candidates.filter((c) => !recentIds.has(c.id))];
-  }, [approverInput, candidates, hasApproverInput, recentApprovers]);
+    return unselected([...recentMatches, ...candidates.filter((c) => !recentIds.has(c.id))]);
+  }, [approverInput, approvers, candidates, hasApproverInput, recentApprovers]);
 
   const setActivity = (key: ActivityKey, next: number): void =>
     setBreakdown((prev) => ({ ...prev, [key]: next }));
@@ -424,9 +426,9 @@ export default function LogTimeCardDialog({
       });
       return;
     }
-    // Create only: an approver is mandatory here, and isValid already covers
-    // it (requireApprover is true outside edit mode). This narrows the type.
-    if (!approver) {
+    // Create only: at least one approver is mandatory here, and isValid already
+    // covers it (requireApprover is true outside edit mode).
+    if (approvers.length === 0) {
       setTouched(new Set(ALL_FIELDS));
       return;
     }
@@ -440,7 +442,7 @@ export default function LogTimeCardDialog({
       billable,
       workLogComment: workLogComment.trim(),
       issueComplexity,
-      approver,
+      approvers,
     });
   };
 
@@ -453,7 +455,10 @@ export default function LogTimeCardDialog({
       e.key === "Enter" &&
       !e.shiftKey &&
       target.tagName !== "TEXTAREA" &&
-      !target.isContentEditable
+      !target.isContentEditable &&
+      // A focused button (an approver candidate, a chip's remove icon, Cancel)
+      // activates itself on Enter; submitting here would skip that action.
+      !target.closest("button, [role='button']")
     ) {
       e.preventDefault();
       handleSubmit();
@@ -605,9 +610,7 @@ export default function LogTimeCardDialog({
               />
               {isAlwaysNonBillable && (
                 <Typography variant="caption" color="text.secondary">
-                  {isFocEngagement
-                    ? "Always non-billable for FOC engagements."
-                    : `Always non-billable for ${caseSeverity} cases.`}
+                  {`Always non-billable for ${caseSeverity} cases.`}
                 </Typography>
               )}
             </Box>
@@ -658,23 +661,34 @@ export default function LogTimeCardDialog({
             </Typography>
           </Box>
 
-          {/* Approver — read-only once editing: ServiceNow's own UX locks
-              this field after submit, and the portal follows that rather
-              than letting an edit silently reassign the approver even
-              though the backend would technically accept the change. */}
+          {/* Approvers — read-only once editing: the field is locked after
+              submit rather than letting an edit silently reassign the
+              approvers, even though the backend would technically accept
+              the change. */}
           <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-            <Typography variant="subtitle2">Approver (team lead)</Typography>
+            <Typography variant="subtitle2">Approvers (team leads)</Typography>
             {isEditMode ? (
-              <Chip label={approver?.name ?? "—"} sx={{ alignSelf: "flex-start" }} />
-            ) : approver ? (
-              <Chip
-                label={approver.name}
-                onDelete={() => setApprover(null)}
-                deleteIcon={<X size={14} />}
-                sx={{ alignSelf: "flex-start" }}
-              />
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                {approvers.length === 0 ? (
+                  <Chip label="—" />
+                ) : (
+                  approvers.map((a) => <Chip key={a.id} label={a.name} />)
+                )}
+              </Box>
             ) : (
               <>
+                {approvers.length > 0 && (
+                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                    {approvers.map((a) => (
+                      <Chip
+                        key={a.id}
+                        label={a.name}
+                        onDelete={() => removeApprover(a.id)}
+                        deleteIcon={<X size={14} aria-label={`Remove ${a.name}`} />}
+                      />
+                    ))}
+                  </Box>
+                )}
                 <TextField
                   size="small"
                   placeholder="Search engineers by name or email…"
@@ -682,7 +696,11 @@ export default function LogTimeCardDialog({
                   onChange={(e) => setApproverInput(e.target.value)}
                   onBlur={() => touch("approver")}
                   error={isTouched("approver") && !!errors.approver}
-                  helperText={isTouched("approver") ? errors.approver : undefined}
+                  helperText={
+                    isTouched("approver") && errors.approver
+                      ? errors.approver
+                      : "Any one of the approvers you pick can approve or reject this card."
+                  }
                   slotProps={{
                     input: {
                       startAdornment: (
@@ -711,7 +729,9 @@ export default function LogTimeCardDialog({
                         color="text.secondary"
                         sx={{ p: 1 }}
                       >
-                        Start typing to search for an approver.
+                        {approvers.length > 0
+                          ? "Start typing to add another approver."
+                          : "Start typing to search for an approver."}
                       </Typography>
                     ) : (
                       <>
@@ -726,10 +746,7 @@ export default function LogTimeCardDialog({
                           <ApproverCandidateButton
                             key={u.id}
                             option={u}
-                            onSelect={(picked) => {
-                              setApprover({ id: picked.id, name: picked.name });
-                              setApproverInput("");
-                            }}
+                            onSelect={addApprover}
                           />
                         ))}
                       </>
@@ -747,10 +764,7 @@ export default function LogTimeCardDialog({
                       <ApproverCandidateButton
                         key={u.id}
                         option={u}
-                        onSelect={(picked) => {
-                          setApprover({ id: picked.id, name: picked.name });
-                          setApproverInput("");
-                        }}
+                        onSelect={addApprover}
                       />
                     ))
                   )}

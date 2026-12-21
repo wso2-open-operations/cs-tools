@@ -83,8 +83,14 @@ func (fakeCatalogProductRepo) GetProduct(_ context.Context, id string) (*domain.
 	return &domain.Product{ID: id}, nil
 }
 
+const catalogEditor = "catalog.editor@example.com"
+
+// catalogCtx is a signed-in person calling through csm-portal-backend (its
+// client id), the one caller a catalogue write is accepted from.
 func catalogCtx(roles ...string) context.Context {
-	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "pm@wso2.com", Roles: roles})
+	return auth.WithIdentity(context.Background(), auth.Identity{
+		Validated: true, UserEmail: catalogEditor, ClientID: testCSMPortalBackendClientID, Roles: roles,
+	})
 }
 
 func newCatalogService(repo *fakeCatalogRepo) ProductCatalogService {
@@ -93,27 +99,65 @@ func newCatalogService(repo *fakeCatalogRepo) ProductCatalogService {
 
 func newCatalogServiceWith(repo *fakeCatalogRepo, versions *fakeVersionRepo) ProductCatalogService {
 	return NewProductCatalogService(repo, fakeCatalogProductRepo{}, versions, alwaysUnrestrictedAccess{},
-		[]string{"cs_product_catalog_manager", "cs_admin"})
+		testCSMPortalBackendClientID)
 }
 
 const manager = "cs_product_catalog_manager"
 
-func TestProductCatalogChangesNeedTheManagerRole(t *testing.T) {
+// noPersonCtx is csm-portal-backend's client with no person behind it, so a
+// write would have no actor.
+func noPersonCtx() context.Context {
+	return auth.WithIdentity(context.Background(), auth.Identity{Validated: true, ClientID: testCSMPortalBackendClientID})
+}
+
+// csm-portal-backend's PermManageProductCatalog is the one catalogue-manager
+// check: a write that comes through it, for a signed-in person, is accepted
+// without entity-service reading the token's roles again.
+func TestProductCatalogWriteThroughTheCSMPortalIsAccepted(t *testing.T) {
 	repo := &fakeCatalogRepo{exists: true}
-	_, err := newCatalogService(repo).UpdateProductVersion(catalogCtx("cs_engineer"), catalogVersionID, json.RawMessage(`{"description":"x"}`))
-	var forbidden *apierror.ForbiddenError
-	if !errors.As(err, &forbidden) {
-		t.Fatalf("err = %v", err)
-	}
-	if repo.applied != nil {
-		t.Fatal("repo was called")
+	_, err := newCatalogService(repo).UpdateProductVersion(catalogCtx(), catalogVersionID,
+		json.RawMessage(`{"earliestPossibleSupportEolDate":null}`))
+	if err != nil || repo.applied == nil || repo.actor != catalogEditor {
+		t.Fatalf("applied=%v actor=%s err=%v", repo.applied, repo.actor, err)
 	}
 }
 
-// A caller without the manager role is refused before the request is read,
-// so it learns nothing from validation messages (a bad id, a non-object body
-// or a productId in the body would otherwise answer 400).
-func TestCreateProductVersionsChecksTheRoleBeforeTheRequest(t *testing.T) {
+// Any caller other than csm-portal-backend acting for a person is refused,
+// whatever its token holds.
+func TestProductCatalogWriteRefusesOtherCallers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ctx              context.Context
+		configuredClient string
+	}{
+		"no signed-in person": {noPersonCtx(), testCSMPortalBackendClientID},
+		"an M2M service forwarding a staff token": {auth.WithIdentity(context.Background(), auth.Identity{
+			Validated: true, UserEmail: catalogEditor, ClientID: "internal-m2m-client", Roles: []string{manager},
+		}), testCSMPortalBackendClientID},
+		"a staff token with no client id": {auth.WithIdentity(context.Background(), auth.Identity{
+			Validated: true, UserEmail: catalogEditor, Roles: []string{manager},
+		}), testCSMPortalBackendClientID},
+		"no CSM portal client id configured": {catalogCtx(manager), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &fakeCatalogRepo{exists: true}
+			svc := NewProductCatalogService(repo, fakeCatalogProductRepo{}, &fakeVersionRepo{}, alwaysUnrestrictedAccess{},
+				tc.configuredClient)
+			_, err := svc.UpdateProductVersion(tc.ctx, catalogVersionID, json.RawMessage(`{"description":"x"}`))
+			var forbidden *apierror.ForbiddenError
+			if !errors.As(err, &forbidden) {
+				t.Fatalf("err = %v, want ForbiddenError", err)
+			}
+			if repo.applied != nil {
+				t.Fatal("repo was called")
+			}
+		})
+	}
+}
+
+// A caller that may not write is refused before the request is read, so it
+// learns nothing from validation messages (a bad id, a non-object body or a
+// productId in the body would otherwise answer 400).
+func TestCreateProductVersionsChecksTheCallerBeforeTheRequest(t *testing.T) {
 	for name, tc := range map[string]struct{ id, body string }{
 		"bad product id":     {"not-a-uuid", `{"version":"1.0.0"}`},
 		"body not an object": {catalogProductID, `[1]`},
@@ -121,7 +165,7 @@ func TestCreateProductVersionsChecksTheRoleBeforeTheRequest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := &fakeCatalogRepo{exists: true}
-			_, err := newCatalogService(repo).CreateProductVersions(catalogCtx("cs_engineer"), tc.id, json.RawMessage(tc.body))
+			_, err := newCatalogService(repo).CreateProductVersions(noPersonCtx(), tc.id, json.RawMessage(tc.body))
 			var forbidden *apierror.ForbiddenError
 			if !errors.As(err, &forbidden) {
 				t.Fatalf("err = %v, want ForbiddenError", err)
@@ -145,14 +189,6 @@ func TestCreateProductVersionsRefusesANullPublicID(t *testing.T) {
 	}
 	if repo.applied != nil {
 		t.Fatal("repo was called")
-	}
-}
-
-func TestProductCatalogAdminMayEdit(t *testing.T) {
-	repo := &fakeCatalogRepo{exists: true}
-	_, err := newCatalogService(repo).UpdateProductVersion(catalogCtx("cs_admin"), catalogVersionID, json.RawMessage(`{"description":"x"}`))
-	if err != nil || repo.applied == nil || repo.actor != "pm@wso2.com" {
-		t.Fatalf("applied=%v actor=%s err=%v", repo.applied, repo.actor, err)
 	}
 }
 

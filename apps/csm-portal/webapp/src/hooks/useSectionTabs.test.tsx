@@ -36,18 +36,28 @@ import {
   type CaseRouteOverrideValue,
 } from "@context/case-tabs/CaseRouteOverrideContext";
 
-// `useRouteTabs` reads `usePortalAccess`/the signed-in user's id, which
-// transitively load the real `@api/backend/client`/`@config/apiConfig` --
-// mocked up front per this repo's own convention, even though no test here
-// cares about their real values (no `CurrentUserProvider` is rendered, so
-// `usePortalAccess` resolves to "no access", which the sections exercised
-// here -- none of whose tabs carry a `requires` -- are unaffected by).
+// `useRouteTabs`/`usePathSectionTabs` read `usePortalAccess`/the signed-in
+// user's id, which transitively load the real `@api/backend/client`/
+// `@config/apiConfig` -- mocked up front per this repo's own convention.
 vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ get: vi.fn(), post: vi.fn() }),
 }));
 vi.mock("@config/apiConfig", () => ({
   apiConfig: { backendUrl: "https://example.test" },
 }));
+
+// Operations' child tabs carry `requires` (every one but Incidents names
+// `canUseOperations`), so the signed-in roles matter here: supplied through
+// the real `getPortalAccess` resolution, defaulting to a CS engineer, and
+// switched per test for the product_team cases below.
+const mockUser = vi.hoisted(() => ({ roles: ["cs_engineer"] as string[] }));
+vi.mock("@context/current-user/usePortalAccess", async () => {
+  const { getPortalAccess } = await import("@context/current-user/portalAccess");
+  return {
+    usePortalAccess: () => getPortalAccess(mockUser.roles),
+    useSafeCurrentUserId: () => undefined,
+  };
+});
 
 function setOverrides(value: unknown): void {
   window.config = {
@@ -59,6 +69,7 @@ function setOverrides(value: unknown): void {
 
 beforeEach(() => {
   setOverrides(undefined);
+  mockUser.roles = ["cs_engineer"];
 });
 
 afterEach(() => {
@@ -149,6 +160,18 @@ describe("usePathSectionTabs", () => {
       "/operations/change-requests",
     );
   });
+
+  // The hook reads the caller's own access: a product_team-only caller holds
+  // the Operations section but none of its canUseOperations tabs, so the strip
+  // offers Incidents alone and a path naming another tab resolves to it.
+  it("offers only the tabs the caller's roles unlock, and defaults onto one of them", () => {
+    mockUser.roles = ["product_team"];
+
+    renderPathTabsAt("/operations/service-requests");
+
+    expect(screen.getByTestId("tab-keys")).toHaveTextContent(/^incidents$/);
+    expect(screen.getByTestId("active-key")).toHaveTextContent("incidents");
+  });
 });
 
 // --- useRouteTabs -----------------------------------------------------------
@@ -235,6 +258,15 @@ describe("firstEnabledPathTab / enabledPathTabKeys", () => {
       "runbooks",
     ]);
     expect(firstEnabledPathTab("does-not-exist")).toBeUndefined();
+  });
+
+  it("skips the tabs a caller's roles do not unlock when given their access", () => {
+    const productTeam = getPortalAccess(["product_team"]);
+    const csEngineer = getPortalAccess(["cs_engineer"]);
+
+    expect(enabledPathTabKeys("operations", productTeam)).toEqual(["incidents"]);
+    expect(firstEnabledPathTab("operations", productTeam)).toBe("incidents");
+    expect(firstEnabledPathTab("operations", csEngineer)).toBe("service-requests");
   });
 });
 

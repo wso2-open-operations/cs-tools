@@ -25,8 +25,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
 
-// InvoiceHandler handles HTTP requests for the invoice resource, backed by the ServiceNow
-// data source only.
+// InvoiceHandler handles HTTP requests for the invoice resource.
 type InvoiceHandler struct {
 	svc service.InvoiceService
 }

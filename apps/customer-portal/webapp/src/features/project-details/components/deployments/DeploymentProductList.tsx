@@ -43,6 +43,7 @@ import {
 } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type JSX } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 import { usePostDeploymentProductsSearchAll } from "@features/project-details/api/usePostDeploymentProductsSearch";
 import { usePatchDeploymentProduct } from "@features/project-details/api/usePatchDeploymentProduct";
 import { ApiQueryKeys } from "@constants/apiConstants";
@@ -178,6 +179,8 @@ export default function DeploymentProductList({
   serviceRequestSelection,
 }: DeploymentProductListProps): JSX.Element {
   const queryClient = useQueryClient();
+  const { can } = useCustomerPermissions();
+  const canAddProduct = can("deployment_products", "create");
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
   const [addProductModalKey, setAddProductModalKey] = useState(0);
   const [editingProduct, setEditingProduct] =
@@ -255,18 +258,20 @@ export default function DeploymentProductList({
               </Typography>
             )}
           </Box>
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Plus />}
-            sx={{ height: 32, fontSize: "0.75rem" }}
-            onClick={() => {
-              setAddProductModalKey((k) => k + 1);
-              setIsAddProductModalOpen(true);
-            }}
-          >
-            Add Product
-          </Button>
+          {canAddProduct && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<Plus />}
+              sx={{ height: 32, fontSize: "0.75rem" }}
+              onClick={() => {
+                setAddProductModalKey((k) => k + 1);
+                setIsAddProductModalOpen(true);
+              }}
+            >
+              Add Product
+            </Button>
+          )}
         </Box>
         {isLoading ? (
           <ProductsSkeleton />

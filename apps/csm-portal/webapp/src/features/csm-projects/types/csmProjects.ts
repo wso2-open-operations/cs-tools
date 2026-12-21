@@ -101,6 +101,12 @@ export interface Project {
   onboardingExpiryDate?: string | null;
   /** Production readiness completion date; see {@link onboardingStartDate}. */
   productionReadinessCompletionDate?: string | null;
+  /** When the project's license (tracking) file was recorded as generated, as an
+   *  RFC 3339 instant: when it completed setup, or a secret key changed after. Present
+   *  only on a project search, for an internal caller, and only when recorded;
+   *  absent otherwise. Absence does not prove no download: a legacy completed
+   *  project can have none. */
+  licenseDownloadedOn?: string | null;
 }
 
 /**
@@ -129,6 +135,8 @@ export interface ProjectDetails {
   id: string;
   account: ProjectAccountRef;
   sfId: string;
+  /** Link to the project's Salesforce record; absent when not configured. */
+  salesforceUrl?: string | null;
   name: string;
   key: string;
   subscriptionType: SubscriptionType;
@@ -159,6 +167,11 @@ export interface ProjectDetails {
   /** See {@link ProjectOnboardingOwnerRef}. Only meaningful when
    *  {@link onboardingStatus} indicates onboarding is enabled. */
   onboardingOwner?: ProjectOnboardingOwnerRef | null;
+  /** What the customer paid for the project's onboarding, in USD. `null`/absent
+   *  when no priced onboarding line is linked, and for callers the backend
+   *  withholds it from. Only meaningful when {@link onboardingStatus} indicates
+   *  onboarding is enabled. Format with `formatUsdAmount`. */
+  onboardingPackagePrice?: number | null;
   /** Onboarding calendar dates. Each is a date with no time of day, returned
    *  as an RFC 3339 timestamp at midnight UTC (or `null`/absent when not set).
    *  Render and edit the UTC calendar day, never the viewer's local day -- see

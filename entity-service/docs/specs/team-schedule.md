@@ -337,7 +337,7 @@ they may edit, since the sign-in token does not carry these roles.
 
 **Granting is a deployment step, not a migration**: who runs each rota differs
 per environment. A CSM admin grants and removes it on the Team Schedule's
-**Rota access** tab (0225, see "Rota access" below). Without the portal, a
+**Rota Settings** tab (0225, see "Rota access" below). Without the portal, a
 grant is a row in `user_role`, given to someone who already holds `internal`
 or `admin`:
 
@@ -420,6 +420,8 @@ U2 and B-Central were added by migration 0217, data only, with the windows their
 Migration 0236 corrected both to Day 06:00–18:00 and Night 18:00–06:00 (from 0217's 10:00–22:00 / 22:00–10:00), for all time: those were never their hours. It changes the four windows in place (same codes, zones, labels and colours) and resolves every turn on them again, past turns included, in the same transaction -- the one case the used-shift guard (0153) allows a used window's hours to change, as 0154 did. The turns are first parked a minute apart far ahead, because the same engineers hold day and night and the row-by-row no-overlap check would otherwise trip mid-update. A turn whose new hours overlap the same engineer's turn on another rota keeps its old instants and is named in a NOTICE.
 
 Migration 0235 does the same for the other seven SME rotations' teams (keys `asgardeo`, `choreo-runtime`, `bijira`, `devant`, `cloud-agent`, `cloud-core`, `moesif`, with the names and types the local seed uses). They never arrive from the ServiceNow sync, so without them a deployed SME rota has nobody to roster and an escalation to Special Ops pages nobody (the SME page finds no team for SPECIALIST_HANDOFF_CONFIG's `smeTeam`). It also adds IaaS's team (key `iaas`, type `sre-iaas`, as production has it), which a database that did not get it from production lacks, leaving the IaaS rota with no team. A key already held by a team of another type is left alone and named in a NOTICE.
+
+Migration 0325 adds five Choreo Cloud SME teams (keys `choreo-cloud-core`, `choreo-cloud-agent-manager`, `choreo-cloud-integration`, `choreo-cloud-api-management`, `choreo-cloud-identity`, type `sme-<key>`), each with a weekly rota (`SME_CC_CORE`, `SME_CC_AGENT`, `SME_CC_INTEG`, `SME_CC_APIM`, `SME_CC_IDP`), a Day 06:00–18:00 and a Night 18:00–06:00 zone and window (LK time, 5 min between tiers), and five alert-integration services (`choreocloud-*-alert-integration`) whose support group is Artemis. The services have fixed ids so `SPECIALIST_HANDOFF_CONFIG` can name them, one product entry per service with its one team keyed by the team key (no `groupId`), which is also its `smeTeam`. Where no active group is named Artemis the services are skipped with a NOTICE. The teams start with no members, so each rota has nobody on duty until the roster is filled.
 
 **How it hangs together:**
 - **Teams join a rota by type.** A team is on the rota whose `team_type` matches
@@ -514,6 +516,87 @@ leave a lead marks does, and regenerating without that lieu joins the move up
 again. The portal's Generate month dialog no longer picks TZ3 people: it lists
 who is on the Night cover that month.
 
+## Special rotation (0322)
+
+A lead (or the SRE rota admin) can switch `SRE_SAAS` to a special rotation for a
+span of days: every day then runs like a weekend, on whichever weekend shape
+the catalogue serves: **Day** (`SRE_WE_DAY`, 06:00–18:00) and **Night**
+(`SRE_WE_NIGHT`, 18:00–06:00) once the Day/Night weekend is switched on, else
+TZ1+2 (`SRE_WE_TZ1`, 06:00–21:00) and TZ3 (`SRE_TZ3`) -- instead of TZ1, TZ2 and
+TZ3. The portal's Special rotation dialog names them and their hours from the
+catalogue.
+
+- **Stored on the rota**, no new table: `team_schedule_rota.special_starts_on` /
+  `special_ends_on` (a NULL end runs until switched off). Served on the
+  catalogue as `specialStartsOn` / `specialEndsOn`; set with
+  `PUT /team-schedule/rotas/{code}/special-rotation {startsOn, endsOn}` (null
+  `startsOn` switches it off).
+- **Days already over are not re-read.** A new `startsOn` before today is
+  refused (a running span keeps its stored start), as is an `endsOn` moved
+  before yesterday; ending a running span yesterday is allowed. A span that
+  ended before yesterday cannot be extended under its own start, which would
+  make the ordinary days since its end special after the fact. Dates must be
+  between 2000 and 2100. Switching the span off is always allowed: it is how a
+  span is stopped, and the turns already set on its past days stay as stored.
+- **A special day is a weekend for the rota's zoned windows**: `ApplyRange`
+  skips a WEEKDAY window on it and accepts a WEEKEND one, the move
+  materialisation uses `team_schedule_shift_works_on(shift, day)`, and paging
+  readiness reads it the same way.
+- **Generate month** gives a special weekday each team's Day L1/L2 on the
+  weekend's day window (`SRE_WE_DAY`, or `SRE_WE_TZ1`), the shared night crew on
+  its night window (`SRE_WE_NIGHT`, or `SRE_TZ3`) and the L3s; no TZ1/TZ2 turns, no regular
+  hours and no lieu leave. A TZ1 or TZ2 turn set by hand on a special weekday
+  is kept, like every hand-set turn, and fills its team's Day slot for its tier
+  (`saasClashesWithHand`), so nobody is generated on top of it. Not on a
+  weekend, special or not: the weekend crew and the lieu its on-call earns are
+  generated as usual.
+- **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
+  the Day and Night windows are paged as they are at a weekend.
+- Switching does not change turns already set: regenerate every coming month
+  the old span or the new one touches (moving a December-January span to
+  February needs all three; switching it off needs the months it covered).
+- **Generate month plans against the span it read.** The write carries that
+  span and is refused (409, "generate it again") if the stored span differs
+  once it holds the rota's lock, as an import is.
+- **Everything that asks "is this window worked today" agrees**: the rota
+  import's overlap check (`worksOn`) and its leave cutting
+  (`cutLeaveUnderAssignment`) read a special day as a weekend too, so an import
+  never cuts leave for a turn `ApplyRange` then skips. A move's rows are
+  removed from a day its window stops being worked.
+- **The span cannot move under an import.** Switching it takes the rota's
+  generator lock (`RotaGeneratorOwner`), which an import and Generate month
+  hold for their whole write; an import also carries the span its file was
+  checked against and is refused (409) if the stored one differs once it holds
+  the lock. A switch does the same: it carries the span its checks read and is
+  refused (409) if another switch replaced it first.
+- **The portal names a special day's zones as at a weekend**, by the weekend
+  crew the catalogue serves: "Day" / "Night" once the Day/Night weekend is on
+  (`SRE_WE_DAY` / `SRE_WE_NIGHT`), "TZ1+2" / "TZ3" before it (`zoneLabelOn`,
+  `saasWeekendCrews`). Only the special rota's own zones change: IaaS's zones
+  (`IAAS_D`, `IAAS_N`), shown on the same SRE roster, keep their weekday, as
+  on the server, where a day is special only for a zone of the rota that has
+  the span.
+  This Week edits a special day the same way: the weekend crew's tiers get
+  rows (kept in an empty week while editing) and nobody is added to a weekday
+  zone there, though a weekday turn set before the span can still be taken
+  off. Taking someone off sends `emptyOtherDays`, as the roster's Clear does,
+  so a special day is emptied instead of skipped.
+- **Clear in the roster is decided per day**: over a span, a day its standing
+  window is worked on goes back to it and a special day for a zoned window is
+  emptied. It is one `ApplyRange` with the standing window and
+  `emptyOtherDays`, which empties the special days the window is not worked
+  instead of skipping them, so the server writes the whole span in one
+  transaction, all or nothing. A plain weekend is still skipped, so a Clear
+  over Mon-Sun leaves the weekend turns as `main` did, and a span that starts
+  on a weekend is still emptied with `""`.
+- **The daily worklog report is not changed**: it narrows to the weekend crew
+  on Saturday and Sunday only, not on a special weekday. The special rotation
+  is one rota's shape (`SRE_SAAS`), while the daily covers every team, and on a
+  weekday it lists the whole roster anyway, so the SaaS crew is in it.
+- **Deploy**: migration 0322 must run before this entity-service is deployed.
+  The catalogue query reads `special_starts_on` / `special_ends_on`, and without
+  them the Team Schedule page, Generate month, import and paging fail.
+
 ## Who may read and change each family
 
 There are three rota admins, one per family: `cre_rota_admin`, `sre_rota_admin`
@@ -530,7 +613,7 @@ and `sme_rota_admin`. No schema change: the family of a team is read from
 
 - **The CRE head and the CS head** (team position `cre_head` / `cs_head` on
   any team, internal staff) count as CRE rota admins without holding the role:
-  every CRE team's rota, the CRE tags, CRE's rota managers on Rota access, and
+  every CRE team's rota, the CRE tags, CRE's rota managers on Rota Settings, and
   on Case Paging the responders and Team leads of every CRE team. Who holds a
   position -- the America lead, Americas Team leads, the CRE and CS heads --
   keeps its own rules (a CRE rota admin or the portal admin), so a head cannot
@@ -554,7 +637,7 @@ and `sme_rota_admin`. No schema change: the family of a team is read from
 
 ## Rota access (0225)
 
-The Team Schedule's **Rota access** tab, next to Case Paging, is where rota
+The Team Schedule's **Rota Settings** tab (called Rota access until the SME teams, reminders and holidays moved in), next to Alert Settings, is where rota
 admins and rota managers are granted and taken back.
 
 - **Rota admin** (`cre_rota_admin`, `sre_rota_admin`, `sme_rota_admin`, stored
@@ -569,6 +652,15 @@ admins and rota managers are granted and taken back.
   "rota marker", and only the name people read changed: the table, the API
   paths (`/team-schedule/rota-access/markers/...`) and the code still say
   marker.
+- **Team members** (`PUT`/`DELETE /team-schedule/teams/{teamKey}/members/{userId}`):
+  added and removed by a CSM admin for any team, by a family's rota admin for
+  that family's teams, and by the **lead or a Rota Manager (marker) of an SME
+  team** for their own team. A CRE or SRE lead or Rota Manager may not
+  (`memberLeadFamilies`); a Rota Manager who leads nothing gets the tab with
+  Team members only. Only an engineer is added; a
+  lead or a Case Alerts responder is not removed by a lead (nor by a rota
+  admin). `GET /team-schedule/rota-access` says which in `memberFamilies` and,
+  for a lead or Rota Manager, `memberTeams` (the SME teams they lead or mark).
 - **A CSM admin is the CSM Portal admin**: a caller whose token's `roles` claim
   holds one of `AUTH_ADMIN_ROLES`, matched exactly. It is the same variable,
   with the same value, that csm-portal-backend reads; entity-service reads it
@@ -653,9 +745,203 @@ such as `staging`), `CASE_ALERTS_RUNTIME_CLIENT_IDS` (narrows who may read the
 URLs), and `CASE_ALERTS_SECRET_KEY` / `_KEY_ID` (only to open a URL sealed
 before 0237).
 
-## Rota import (SRE)
+## SME leads for CRE case Git issues (0311)
 
-A whole SRE rota for a period, written from one JSON file:
+The Alert Settings SME tab: who is called when a CRE engineer opens a **P0** Git
+issue from a case (or a P1-P3 one, when switched on). Separate from the SRE -> SME incident page (which pages the
+SME rotas through `paging_ladder_value` / `SPECIALIST_HANDOFF_CONFIG`).
+
+- **Teams.** Integration, API Management and Identity & Access Management, keys
+  `integration`, `api-management`, `iam`, typed `sme-integration`, `sme-apim`,
+  `sme-iam`. They are CRE-flow teams: the Alert Settings route and room options
+  leave out every team in `sme_git_issue_team`.
+- **The SME roster (0321).** Each of these teams has its own SME rota
+  (`SMEG_<hash>`, family SME, one per team type) with two windows worked every
+  day, Day 09:30-18:30 and Night 18:30-09:30 Sri Lanka time, both escalation
+  windows with no fixed tier: a turn holds L1, L2 or L3. The rota makes the
+  team a rostered team, so it shows on the Roster; its people there are its
+  `sme_git_issue_member` rows of active internal users (a `sme_git_issue_lead`
+  is marked lead), and they count as on the team for the rota checks
+  (`UserInTeam`). Its leads lead it on the Team Schedule (`LeadsTeam`,
+  `LeadTeamsFor`, `LeadFamiliesFor`), and a member's Rota Manager grant is
+  active (`RotaMarkerTeamsFor`, `ListRotaMarkers`). The ordinary team member
+  writes (`PUT` / `POST .../teams/{teamKey}/members/...`) refuse these teams
+  (409, `sme_git_issue_team`): their people stay out of `team_member`. A turn
+  write (create, range, swap) holds the person's member row and is refused
+  (409, `sme_team_not_member`) when they are no longer an active member, so a
+  turn written while they are being removed is either refused or taken off by
+  the removal. The paging readiness
+  check reads the team like any SME rota team (a missing L1 is an error, a
+  missing L2 or L3 a warning). The worklog report leaves out every turn on these
+  teams (rostered, weekend crew and rotation turns), so an SME is never a
+  worklog person through this rota. `team_schedule_ensure_sme_git_issue_rota
+  (team, actor)` adds whatever of a team's rota, zones and windows is missing;
+  0321 runs it for the existing teams and `POST .../teams` for a new one, in the
+  same transaction. Codes are derived from the team id, and one held by another
+  rota's row stops it with an error. The zones are `G<5 hex>_D` / `_N` (8
+  characters at most): the Roster puts any zone ending `_D` / `_N` in its shared
+  Day and Night columns, so another suffix would get a column of its own per
+  team, headed by the code. csm-notification-service calls whoever holds
+  each level at that level's call time (L1 at the first wait, L2 and L3 an
+  interval apart) and falls back to the team's leads when nobody is rostered or
+  nobody holds L3. It calls only people the catalogue lists as the team's
+  members: a turn kept past a removal, or held by someone who left or became
+  external, is left out of selection as if the level were empty. So an empty
+  L1 or L2 is skipped as usual; the leads are called only under the fallback
+  rules above (nobody rostered, nobody holding L3, or the roster unreadable).
+- **Team by repository.** `sme_git_issue_team` maps each team to the one
+  repository it owns (`owner/repo`, unique ignoring case); its products are the
+  `product_repo_mapping` rows filed in that repository.
+- **Adding a team.** `POST .../teams` (`name`, `key`, `repository`) adds a team
+  of type `sme-<key>` and maps the repository; a key held by any team, a type
+  `sme-<key>` another team or rota already has (it would share that rota: key
+  `apim` next to the team typed `sme-apim`), or a repository another team owns
+  (all ignoring case), is a 409 (`sme_team_taken`). `PATCH .../teams/{teamKey}` renames it or re-points its
+  repository; the key never changes. Re-pointing is refused (409,
+  `sme_team_scoped_leads`, naming them) while a lead is called for a product
+  the new repository has not got. There is no delete yet.
+- **Members (0313).** `sme_git_issue_member` (team, user): the people who may be
+  made the team's lead. A table of its own, not `team_member`, which rotas,
+  timesheets, approvals, escalations and profiles read. `PUT` / `DELETE
+  .../teams/{teamKey}/members/{userId}`: only an active internal user; a repeat
+  add changes nothing; a lead is not taken off (409, `sme_member_is_lead`) until
+  removed as a lead. A removal also takes the member's upcoming turns on the
+  team's SME roster (`removeUpcomingTurns`, a DELETED activity row each).
+  0313 made every existing lead a member, then made each
+  lead row reference its member row, so the rule holds even when the two
+  writes race.
+- **Leads.** `sme_git_issue_lead` (team, user, `products`): empty `products` is
+  all of the team's products. Only a member of the team can be a lead (409,
+  `sme_lead_not_member`, otherwise), and only while they stay an active
+  internal user: the list (and so the calls) leaves out a lead who is no longer
+  active or internal, keeping the row for their return. A product must be one
+  of the team's; the write locks the team row (as a repository change does)
+  and checks the products again against the current repository (409,
+  `sme_team_repository_changed`). For an issue's product, the leads named for
+  it are called, else the all-products leads, else nobody.
+- **Settings.** One row, `sme_git_issue_setting`: `enabled` (default off),
+  `channel` (`call` / `both` / `log`; `both` also posts a Chat card at each
+  level in the team's own space, `team.chat_webhook_url`),
+  `initial_wait_minutes` (0-60, default 10),
+  `interval_minutes` (1-30, default 10), `rounds` (always 3: the roster's L1,
+  L2, L3; a value sent is ignored), `priorities` (0323, default `{P0}`: the Git
+  issue priorities that call; P0 always, P1-P3 when switched on on the Alert
+  Settings SME tab, with the same timing, roster and stop rule; a save without
+  it keeps the stored set). Kept out of
+  `paging_ladder_value` on purpose: csm-notification-service decodes those
+  values strictly, and an unknown key there would make it refuse every saved
+  setting. That P0 always calls, and what stops the calls, are rules, not
+  settings. Besides the issue's own state (below), a linked case that is
+  closed or has a solution proposed stops them: csm-notification-service reads
+  the case's `state` from `GET /cases/{id}`.
+- **API.** `GET /team-schedule/sme-git-issue-alerts` (internal staff: teams,
+  leads with `hasPhone`, settings, `canEdit`); `PUT .../settings` (every field
+  but `rounds` and `priorities` required); `PUT` / `DELETE .../teams/{teamKey}/leads/{userId}`. Changes are
+  for a portal admin (an admin role on the token is enough, as elsewhere), an
+  SME rota admin or the CS head, with a user token. A blank `teamKey` is a 400.
+  The settings `PUT` may carry `expectedUpdatedOn`, the `updatedOn` the edit was
+  based on: if someone saved since, nothing is written and the answer is a 409
+  (`sme_settings_changed`) naming who, so one admin's save never silently
+  overwrites another's. The portal sends it; without it the save always writes.
+  The four tables are audited.
+- **The Git issues (0312).** The CSM portal backend records each issue it
+  files from a case (a case-like work item; any other id is a 404) with
+  `POST /cases/{caseId}/github-issue-records` (the
+  engineer's own token; `case_github_issue`, one row per repository and number,
+  a repeat answers 200 and changes nothing). A new record is published as
+  `case.github_issue_opened` on the operations topic (`SRE_EVENT_HUB_TOPIC`).
+  The event is queued in `event_outbox` (entity type `case_github_issue_opened`,
+  keyed by the case, the payload as the snapshot) in the same transaction as the
+  record, then published at once; the engineer's answer never waits on a retry.
+  A failed publish stays queued: `CaseGitIssueOpenedDrainer` tries it again
+  every 30 seconds with the outbox backoff, and a repeat record of the issue
+  tries it at once, until it is published or parked after 10 tries (about two
+  hours, past which the call would come too late). Without the operations topic
+  nothing is queued. The consumer drops a repeat, so publishing twice is safe.
+  csm-notification-service reads the GET above and calls for a P0, or for a
+  P1-P3 switched on in the settings (its `flows/sme.flow.yaml` and `priorityOn`).
+- **Issues seen on GitHub.** An issue also calls when it was not filed
+  from a case: the GitHub webhook (`operations/csm-webhooks/github` ->
+  `POST /github/deliveries`) shows an issue opened with a priority label
+  (`Priority/Immediate(P0)` to `Priority/Low(P3)`; the highest of several), or
+  given one later, in a repository an SME team
+  owns, and the same event is queued, carrying the case if the portal recorded
+  the issue and none otherwise (`caseId` empty, `openedBy` `github:<login>`,
+  keyed by `md5("github-issue:<repo>#<n>")`). The calls are timed from when the
+  webhook came. Other labels, closed issues and comments start nothing. The
+  consumer calls each issue once, so an issue filed from a case (its record and
+  its webhooks) is called once; when the case's event comes after the GitHub
+  one, the calls adopt the case for their notes. With no case, the calls are
+  recorded in csm-notification-service's logs only. Each SME repository needs
+  the webhook (Issues events) set up, and entity-service the GitHub integration. Only the backend's engineering-service path
+  records issues; this service's own `POST /cases/{id}/github-issues` (customer
+  repository sync) does not.
+- **What stops the calls, from the webhook (0315).** The calls stop when the
+  issue is closed, or assigned and "In Progress" on a project board. Two
+  webhooks feed it, recorded by `WithSMEGitIssueStateRecorder` in front of the
+  P0 trigger: each SME repository's `issues` (and `issue_comment`) deliveries
+  give the issue's node id, state, author and assignees in
+  `sme_git_issue_state` (replaced by a delivery with a newer `updated_at`, so a
+  late one never puts back an old state; GitHub's timestamps are whole
+  seconds, so for an equal one only what both say is kept: the assignees both
+  name, and closed only when both say closed; a tie never adds a reason to
+  stop); the GitHub
+  organization webhook's `projects_v2_item` deliveries (GitHub sends board
+  events to no repository webhook) give the issue's items on project boards in
+  `sme_git_issue_board_item` (still on the board or not: deleted / archived
+  mark it removed, restored / created / converted put it back) and the
+  **Status** field's option name in `sme_git_issue_board_value` (the field
+  named "Status", ignoring case and leading or trailing spaces, so `Sta tus`
+  is another field; another field's edit records that field's name, so a
+  Status field renamed away stops counting at its next edit, and its value in
+  `updated_at` order: for a recorded issue it is stored like a Status edit, so
+  an older "In Progress" delivered after it cannot come back once the field is
+  named Status again; for an issue not recorded yet it only updates a value
+  already held, so the organization's other boards hold nothing new; an
+  edit with no field name is logged at WARN, ids only). A field's name is kept
+  per field in `sme_git_issue_board_field` (0324), ordered by `updated_at`: an
+  older delivery never renames it back, a Status edit older than a rename never
+  restores the name, and at one second it stays Status only when both say
+  Status, in either arrival order. A **draft** item's Status edits are held
+  under the item (`draft:<item id>`) and move to the issue when the draft is
+  `converted`, so a draft set In Progress keeps it as an issue; they expire
+  like other held rows. The conversion is kept for 3 days in
+  `sme_git_issue_board_conversion` (0324), so a draft edit delivered after the
+  conversion goes to the issue. A board
+  item names its issue by node id. An event for an issue not yet in
+  `sme_git_issue_state` is held in `sme_git_issue_board_pending` (0322) and
+  applied, in arrival order, when the issue's first delivery is recorded
+  (GitHub does not deliver in order); the organization's other boards are only
+  held, and a held row older than 3 days (GitHub's redelivery window) is
+  deleted, and never applied when its issue arrives later. Each is ordered by
+  the item's `updated_at`, and an edit never puts back a removed item. Two
+  events at the same second cannot be ordered, so the result does not depend
+  on their arrival order: the item stays removed if either says removed, and a
+  value stays only if both agree (else it is cleared, so not In Progress). A board edit with no value in `changes.field_value.to`
+  is logged at WARN (ids only) and records nothing. A failed write fails the
+  delivery before anything else runs, so GitHub shows it failed and a
+  redelivery records it. `GET /sme-git-issues/status?repository=&number=`
+  (service credential only) answers `{found, closed, inProgress, taken,
+  takenBy, assignees, updatedOn}`: `inProgress` = an item still on its board
+  with its Status field set to "In Progress" (any board, ignoring case and spaces),
+  `taken` = that and an assignee, `takenBy` = the first assignee.
+  csm-notification-service's stop check reads it. An issue with no delivery
+  is `found: false` and the calls go on.
+- **Why 0152–0156.** 0141–0150 are claimed by the open RLS work in #2094, and
+  upstream's 0151 already sits after that range, so these follow it. The
+  numbers have not been checked against `operations/csm-sync-service`, which
+  owns `team` and `role`; confirm 0152 and 0156 are free there before
+  production.
+- **The sync must never need to change `team.key`.** It cannot today, because
+  it does not know the column exists. If it ever writes `key`, that value wins
+  over the trigger.
+- **`team_schedule_audit.changed_at`** breaks the `_on` suffix convention.
+  entity-service reads the column by that name, so renaming it is a code
+  change as well as a migration.
+
+## Rota import (SRE and SME)
+
+A whole SRE or SME rota for a period, written from one JSON file:
 `POST /team-schedule/rotas/{code}/import` (and the same path on the CSM portal
 backend, `PermWrite`). `?dryRun=true` runs the import and rolls it back, so the
 answer is exactly what it would do. No schema change: every entry goes through
@@ -663,7 +949,7 @@ the picker's own rules (`applyRangeTx` / `applyAbsenceTx`, the transaction-takin
 cores of `ApplyRange` / `ApplyAbsence`), all inside one transaction, so the file
 lands whole or not at all.
 
-In the CSM portal, the roster of an SRE rota offers **Import rota** (next to
+In the CSM portal, the roster of an SRE or SME rota offers **Import rota** (next to
 Generate month) to anyone who may edit one of its teams: choose the file, Preview
 (a dry run), then Import. The dialog checks the file is for the rota on screen and
 offers a template as a download, built from the catalogue for that rota: next month
@@ -702,13 +988,13 @@ The standard structure, schema version 1:
 | Field | Rule |
 |---|---|
 | `schemaVersion` | `1` |
-| `family`, `rotaCode` | `SRE` and a rota of that family (`SRE_SAAS`, `SRE_IAAS`); `rotaCode` must equal the path's `{code}` |
+| `family`, `rotaCode` | `SRE` or `SME` and a rota of that family (`SRE_SAAS`, `SRE_IAAS`; `SME_ASGARDEO`, `SME_CHOREO`, `SME_BIJIRA`, `SME_DEVANT`, `SME_CLOUD_AGENT`, `SME_CLOUD_CORE`, `SME_MOESIF`, `SME_U2`, `SME_B_CENTRAL`); `rotaCode` must equal the path's `{code}`. CRE has no importable rota |
 | `period` | `YYYY-MM-DD`, both ends inclusive, at most a year |
 | `mode` | `replace`: first remove every assignment of the rota's teams dated inside the period, except the shifts a move derives (`source` MOVE, e.g. the SaaS Night cover), and cut the time away of each person in the file on the days their entries are worked (`leaveWrittenOver`); a move is never cut. `merge`: keep them; each entry replaces only what the picker would |
 | `email` | resolved against the team schedule's members (case-insensitive); unknown, or shared by two users, is refused |
-| `teamKey` | a team on that rota (`apollo`, `artemis`, `saas-night-cover`; `iaas`) |
+| `teamKey` | a team on that rota (`apollo`, `artemis`, `saas-night-cover`; `iaas`; each SME rota's own team, e.g. `moesif`) |
 | `shiftCode` | a window of one of the rota's zones; `SRE_WE_TZ2` is retired and refused |
-| `tier` | on an escalation window that does not fix one (`SRE_TZ1`, `SRE_TZ2`, `SRE_TZ3`, the weekend `SRE_WE_TZ1`, `SRE_IAAS_DAY`, `SRE_IAAS_NIGHT`), required; none on regular hours; `SRE_TZ1_L1` / `SRE_TZ2_L1` take only L1. TZ3 is one crew for the whole SaaS rota |
+| `tier` | on an escalation window that does not fix one (`SRE_TZ1`, `SRE_TZ2`, `SRE_TZ3`, the weekend `SRE_WE_TZ1`, `SRE_IAAS_DAY`, `SRE_IAAS_NIGHT`, and each SME rota's Day and Night, e.g. `SME_MOE_DAY` / `SME_MOE_NIGHT`), required; none on regular hours; `SRE_TZ1_L1` / `SRE_TZ2_L1` take only L1. TZ3 is one crew for the whole SaaS rota |
 | assignment `from`..`to` | inside the period; days the window is not worked are skipped and reported |
 | `kindCode` | a kind offered on the family (leave, `ALLO_INT`, `ALLO_EXT`, `ALLO_BR`, `RND`, `SRE_NIGHT_COVER`, `EXCLUDED`); retired kinds refused |
 | absence `from`..`to` | must overlap the period; may run past it (a Night cover move of three months) |
@@ -790,6 +1076,45 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **Catalogue says who is active (no migration).** Each catalogue `members` and
+  `heads` entry carries `isActive` (`"user".is_active`; no recorded state counts
+  as active). Nobody is dropped, so the roster still shows somebody who left;
+  csm-scheduled-tasks leaves inactive leads off the rota-not-complete emails.
+  Each team also carries `leads`: every `lead` and `americas_team_lead` holder,
+  with no management filter, because somebody who leads one team and holds a
+  management role on another is in neither its `members` nor its `heads`.
+- **Product SME roster: access and board ties (no migration).** Product SME
+  leads lead their team and members' Rota Manager grants work; only active
+  internal members are on the roster or called; turn writes hold the member
+  row against a removal; a new team's type may not be taken; the team member
+  writes refuse these teams. Board events at the same second fail toward the
+  calls going on, held events past 3 days are not applied, a renamed Status
+  field stops counting, and a draft's Status carries over on conversion.
+- **0322 SME Git issue board events held.** `sme_git_issue_board_pending` (one
+  row per board event whose issue is not recorded yet; deleted when applied or
+  after 3 days), written only by GitHub's webhooks, so not audited. Additive
+  and re-runnable; see "What stops the calls, from the webhook".
+- **0321 SME Git issue team rotas.** The function
+  `team_schedule_ensure_sme_git_issue_rota` and, for every team in
+  `sme_git_issue_team`, a rota with a Day and a Night window. Additive and
+  re-runnable; see "The SME roster" under "SME leads for CRE case Git issues".
+- **0315 SME Git issue state from the webhook.** `sme_git_issue_state` (one row
+  per lower-case repository and issue number, with its node id),
+  `sme_git_issue_board_item` (one row per board item of such an issue) and
+  `sme_git_issue_board_value` (one row per item and single-select field),
+  written only by GitHub's webhooks, so not audited. Additive and re-runnable; see "What stops the calls,
+  from the webhook".
+- **0313 SME team members.** `sme_git_issue_member` (team, user, unique
+  together, audited), with every existing lead added as a member. Additive and
+  re-runnable.
+- **0312 Git issues filed from a case.** `case_github_issue` (one row per
+  repository and number, audited), recorded by the CSM portal backend; a new
+  row publishes `case.github_issue_opened` on the operations topic, queued in
+  `event_outbox` so a failed publish is retried. Additive and re-runnable.
+- **0311 SME leads for CRE case Git issues.** Adds the three `sme-*` product teams (`sme-integration`, `sme-apim`, `sme-iam`)
+  (only when no team holds the key), `sme_git_issue_team` (seeded with the three
+  repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,
+  all audited. Re-runnable; see "SME leads for CRE case Git issues".
 - **Rota import: replace cuts leave, template from the catalogue (no migration).** A `replace` also cuts the time away of each person in the file on the days their entries are worked (never a move); the response counts it as `leaveWrittenOver` and lists each cut in `leaveCuts`. `merge` is unchanged. The downloadable template is built from the catalogue for the rota on screen. `cutAbsencesTx` is the absence-cutting core `ApplyAbsence` and the import share.
 - **Rota import (no migration).** `POST /team-schedule/rotas/{code}/import` writes a whole SRE rota for a period from one JSON file (schema version 1, people by email), all or nothing, `?dryRun=true` to preview; see "Rota import (SRE)". `ApplyRange` / `ApplyAbsence` were split into a transaction-taking core and a begin/commit wrapper so the import reuses their rules unchanged.
 - **0238 Case Alerts: SME ladder values.** `paging_ladder_value` takes ladder
@@ -814,10 +1139,11 @@ download the template from the environment you import into):
   removed. entity-service now also reads `AUTH_ADMIN_ROLES` (same value as
   csm-portal-backend's).
 - **Rota reminder bookkeeping (0242).** `team_schedule_reminder_sent` records what csm-scheduled-tasks last sent for one rota period (family, reminder kind, the period's first day): when, how often, and the calendar invites with their attendees. A run reads it to tell "already sent" from "not yet" (the weekend notice re-checks every evening until the rota is complete) and to cancel an invite for somebody taken off the rota since. `GET` / `PUT /team-schedule/reminders/{family}/{kind}/{periodStart}` and `GET /team-schedule/rota-admins/{family}` (the active rota admins to email when a rota is not complete) are for the scheduled tasks' service credential only: a user token is a 403. Additive: one new table, created only if missing, nothing else touched; safe to re-run.
-- **Rota reminder settings (0242).** `team_schedule_reminder_setting` holds one row per family for the rota reminders: weekday and weekend on/off, calendar invites on/off, how many people each weekend shift needs per day (`weekend_required`, JSONB by shift code), a rotation's hours on its own clock (`windows`, e.g. the Americas Weekend and Americas On-call at 08:00-18:00 America/Los_Angeles), and addresses copied on every reminder. Saved on the Rota Access tab and read by csm-scheduled-tasks at every run; a family with no row keeps the task's own configuration. `GET /team-schedule/reminder-settings/{family}` (any internal caller, 404 when none saved) and `PUT` (a CSM admin or the family's rota admin, with a user token; recorded in `team_schedule_audit`, which is why the table has an `id`). Additive: one new table, created only if missing; safe to re-run.
+- **Rota reminder settings (0242).** `team_schedule_reminder_setting` holds one row per family for the rota reminders: weekday and weekend on/off, calendar invites on/off, how many people each weekend shift needs per day (`weekend_required`, JSONB by shift code), a rotation's hours on its own clock (`windows`, e.g. the Americas Weekend and Americas On-call at 08:00-18:00 America/Los_Angeles), and addresses copied on every reminder. Saved on the Rota Settings tab and read by csm-scheduled-tasks at every run; a family with no row keeps the task's own configuration. `GET /team-schedule/reminder-settings/{family}` (any internal caller, 404 when none saved) and `PUT` (a CSM admin or the family's rota admin, with a user token; recorded in `team_schedule_audit`, which is why the table has an `id`). Additive: one new table, created only if missing; safe to re-run.
 - **Rota reminder invitation Cc (0284).** `team_schedule_reminder_setting.invite_copy_to` (TEXT[], default empty; `inviteCopyTo` on the wire) is copied (Cc) on the emails that carry a calendar invitation or its cancellation, and on no other, never as a guest. `copy_to` ("Cc on reminder emails") now covers the weekday reminders and the weekend summary only, without the invitation: a weekday reminder that carries one goes to its people with the invitation, and its `copy_to` addresses get a separate copy without it. `weekend_copy_to` is unchanged. A card that does not send `inviteCopyTo` keeps what is stored. Additive: one column, added only if missing; safe to re-run.
+- **Rota-mark warning Cc (0310).** `team_schedule_reminder_setting.mark_check_copy_to` (TEXT[], default empty; `markCheckCopyTo` on the wire, "Cc on rota-mark warnings only" on the Rota Settings tab) is copied (Cc) on the "weekday rota is not complete" email to the rota admins (csm-scheduled-tasks' `rota_weekday_mark_check`), and on no other email. `copy_to` is still copied on that email too. A card that does not send `markCheckCopyTo` keeps what is stored. Additive: one column, added only if missing; safe to re-run.
 - **One migration for the rota reminders, renamed before release.** All three reminder tables are in `0242_team_schedule_rota_reminders.sql`. They were written as separate files (0240, then 0241 and 0242/0243) and combined when `dev-app-csm-portal` took 0240 (`0240_team_chat_webhook_url`) and 0241 (`0241_runbook`); `first_sent_at` / `last_sent_at` became `first_sent_on` / `last_sent_on` (and `firstSentOn` / `lastSentOn` on the wire) to follow the `_on` convention. None had been released. A local database that applied an earlier name runs the combined file again harmlessly (every statement creates only what is missing); one that applied the `_at` text needs `DROP TABLE team_schedule_reminder_sent` first.
-- **Rota reminder "Send now" (0242).** `team_schedule_reminder_request` queues rota reminders asked for by hand on the Rota Access tab, for csm-scheduled-tasks (which has no address to call): `POST /team-schedule/reminder-requests/{family}` `{kind: morning|evening|weekend|weekday}` (`morning` / `evening` since 0270; `weekday`, both together, is what the card sent before) (a CSM admin or the family's rota admin; 409 while one that sends any of the same emails is waiting, 429 within 10 minutes of the last that did not fail -- `weekday` overlaps `morning` and `evening` since 0270; checked and written under one advisory lock), `GET` the latest 5 for the card, and, for the task's service credential only, `POST .../claim` (the oldest QUEUED, or a SENDING one not reported within 2 hours) and `PUT .../{id}/result` (`SENT` / `FAILED` with a short result). `test: true` ("Send a test to me") is a request sent only to the person asking: its own queue per person, 2 minutes apart, never held up by a real request. Audited through `team_schedule_audit` (hence the `id`). Additive: one new table and index, created only if missing; safe to re-run. 
+- **Rota reminder "Send now" (0242).** `team_schedule_reminder_request` queues rota reminders asked for by hand on the Rota Settings tab, for csm-scheduled-tasks (which has no address to call): `POST /team-schedule/reminder-requests/{family}` `{kind: morning|evening|weekend|weekday}` (`morning` / `evening` since 0270; `weekday`, both together, is what the card sent before) (a CSM admin or the family's rota admin; 409 while one that sends any of the same emails is waiting, 429 within 10 minutes of the last that did not fail -- `weekday` overlaps `morning` and `evening` since 0270; checked and written under one advisory lock), `GET` the latest 5 for the card, and, for the task's service credential only, `POST .../claim` (the oldest QUEUED, or a SENDING one not reported within 2 hours) and `PUT .../{id}/result` (`SENT` / `FAILED` with a short result). `test: true` ("Send a test to me") is a request sent only to the person asking: its own queue per person, 2 minutes apart, never held up by a real request. Audited through `team_schedule_audit` (hence the `id`). Additive: one new table and index, created only if missing; safe to re-run. 
 - **`excludeAbsent` on the rota search.** `POST /team-schedule/assignments/search` takes `excludeAbsent: true` to leave out anyone away on the assignment's rota day: leave, excluded from the rota, or an allocation that moves them to another team (a span that moves somebody to another team does not count against that team's shifts). An allocation that moves nobody (Allo-INT, Allo-EXT, ENG, ...) does not count, since it does not hide a turn on the same day (`reminderAbsenceOn` in `schedule_repo.go`). `/team-schedule/on-duty` (both its modes) still counts every allocation (`absenceOn`), so for a person with such an allocation on a turn day the reminder and the pager differ until the on-duty rule is changed too. Off by default: the rota views draw leave over the rota. No schema change. Its caller is csm-scheduled-tasks' rota reminders (`rota_weekday_reminder`, `rota_weekend_notice`); an entity-service without the field refuses it (unknown field, 400), so deploy entity-service first.
 
 - **0199–0200 rotas.** The SME family; `team_schedule_rota`; `zone.rota_id` (TZ1–TZ3 on `SRE_SAAS`); the zone-family check widened from SRE to SRE or SME; IaaS and seven SME rotas, each with a Day and a Night zone and window; the `sme_rota_admin` role. Nothing is removed, renamed or re-typed, but existing objects do change: 0199 adds a value to `team_schedule_shift_family_enum`; 0200 adds the nullable column `team_schedule_zone.rota_id` and sets it on the existing TZ1–TZ3 rows, and replaces the zone-family CHECK with a wider one (every existing row satisfies it). IaaS's two windows are seeded inactive until the new webapp is deployed.

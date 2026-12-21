@@ -31,8 +31,7 @@ import (
 var autoclosureMachineAccess = stubAccess{scope: AccessScope{Unrestricted: true}}
 
 func closeRequest() domain.UpdateCaseRequest {
-	closed := domain.CaseStateClosed
-	return domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &closed}
+	return closeWithResolution(domain.CaseStateClosed)
 }
 
 func TestUpdateCase_AwaitingInfoToClosedIsRefusedForOrdinaryCallers(t *testing.T) {

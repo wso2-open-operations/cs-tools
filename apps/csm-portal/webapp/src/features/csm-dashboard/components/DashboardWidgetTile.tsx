@@ -839,6 +839,7 @@ function DashboardWidgetTile({
                   items={data?.items ?? []}
                   isLoading={false}
                   resourceType={resourceType}
+                  filters={filters}
                   onColumnCustomizerChange={setInlineColumnCustomizer}
                 />
               )}

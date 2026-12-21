@@ -100,13 +100,16 @@ func (s *cachedUserService) PatchMe(ctx context.Context, req domain.PatchUserMeR
 // empty email (see its own doc comment: "either may be empty"), and clears
 // both the detail:{id} and me:{id} cache entries by id alone, which is
 // exactly what a later GET /users/{id}/GET /users/me-as-that-user needs.
+//
+// Invalidates on an error too, unlike PatchMe: UpdateUser can make up to three
+// separate writes (profile, role sync, active flag), so a failure in a later one
+// leaves an earlier one committed, and a cached profile would keep the old value
+// until its TTL. Over-invalidating after a refusal that wrote nothing costs one
+// cache miss.
 func (s *cachedUserService) UpdateUser(ctx context.Context, userID string, req domain.UpdateUserRequest) (domain.PatchUserMeResponse, error) {
 	resp, err := s.UserService.UpdateUser(ctx, userID, req)
-	if err != nil {
-		return resp, err
-	}
 	s.cache.InvalidateUser(ctx, userID, "")
-	return resp, nil
+	return resp, err
 }
 
 // CreateUser implements UserService.

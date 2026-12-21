@@ -25,7 +25,9 @@ const productRegressionReportTimezone = "Asia/Colombo"
 // reports here: the introduction the report has always carried, naming
 // the business unit and the month, then one table of the cases grouped by
 // product with a count per product and in total -- the layout of the
-// report it replaces. unitLabel names the business unit ("APIM").
+// report it replaces. A month with no cases gets a short good-news note
+// instead of the action items and an empty table. unitLabel names the
+// business unit ("APIM").
 // caseLinkBase is a case page prefix; when set, each row's case id links
 // to <caseLinkBase>/<case id>, else it is plain text. [YEAR] is
 // today's year, the footer-only detail every template here has.
@@ -34,6 +36,8 @@ func RenderProductRegressionReport(r regressionreport.Report, unitLabel, caseLin
 	if err != nil {
 		loc = time.UTC
 	}
+	tmpl := keepRegion(productRegressionReportTemplate, "CASES", r.TotalCases > 0)
+	tmpl = keepRegion(tmpl, "NONE", r.TotalCases == 0)
 	replacer := strings.NewReplacer(
 		"<!-- [UNIT] -->", escapeHTML(unitLabel),
 		"<!-- [MONTH] -->", escapeHTML(r.PeriodStart.In(loc).Format("January 2006")),
@@ -41,7 +45,24 @@ func RenderProductRegressionReport(r regressionreport.Report, unitLabel, caseLin
 		"<!-- [ROWS] -->", renderRegressionRows(r.Groups, caseLinkBase),
 		"<!-- [YEAR] -->", strconv.Itoa(time.Now().Year()),
 	)
-	return replacer.Replace(productRegressionReportTemplate)
+	return replacer.Replace(tmpl)
+}
+
+// keepRegion resolves the template's <!-- [IF_name] -->...<!-- [END_name] -->
+// region: the markers always go, and the content between them only stays
+// when keep is true.
+func keepRegion(tmpl, name string, keep bool) string {
+	start, end := "<!-- [IF_"+name+"] -->", "<!-- [END_"+name+"] -->"
+	i := strings.Index(tmpl, start)
+	j := strings.Index(tmpl, end)
+	if i < 0 || j < i {
+		return tmpl
+	}
+	inner := tmpl[i+len(start) : j]
+	if !keep {
+		inner = ""
+	}
+	return tmpl[:i] + inner + tmpl[j+len(end):]
 }
 
 // regressionRowColumns is how many columns the table has; a product's

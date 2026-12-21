@@ -83,7 +83,7 @@ func TestUserService_GetMe_ResolvesCallerFromToken(t *testing.T) {
 // GetUserByEmail's own already-resolved UserType -- a real, reported bug
 // had this field always left at its zero value on the Postgres data source
 // regardless of the caller's actual classification, which meant a caller
-// like apps/customer-portal/backend-v2's internal-write-group gate (keyed
+// like apps/customer-portal/backend's internal-write-group gate (keyed
 // on this exact field) could never recognize an INTERNAL-type user at all.
 func TestUserService_GetMe_PopulatesUserType(t *testing.T) {
 	for _, userType := range []domain.UserType{domain.UserTypeInternal, domain.UserTypeCustomer, ""} {
@@ -558,6 +558,32 @@ func TestUserService_SearchUsers_UserIDsGroupFilters_RejectsMalformedUUID(t *tes
 				t.Fatalf("err = %v, want ValidationError", err)
 			}
 		})
+	}
+}
+
+func TestUserService_SearchUsers_UserTypes(t *testing.T) {
+	var got domain.SearchUsersFilters
+	repo := stubUserRepo{
+		searchUsers: func(_ context.Context, req domain.SearchUsersRequest) ([]domain.User, int, error) {
+			got = req.Filters
+			return nil, 0, nil
+		},
+	}
+	svc := NewUserService(repo, nil, "")
+
+	req := domain.SearchUsersRequest{Filters: domain.SearchUsersFilters{UserTypes: []domain.UserType{domain.UserTypeInternal}}}
+	if _, err := svc.SearchUsers(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.UserTypes) != 1 || got.UserTypes[0] != domain.UserTypeInternal {
+		t.Fatalf("repo saw UserTypes = %v, want [internal]", got.UserTypes)
+	}
+
+	req.Filters.UserTypes = []domain.UserType{domain.UserTypeExternal}
+	_, err := svc.SearchUsers(context.Background(), req)
+	var ve *apierror.ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("err = %v, want ValidationError for a type Postgres users never have", err)
 	}
 }
 

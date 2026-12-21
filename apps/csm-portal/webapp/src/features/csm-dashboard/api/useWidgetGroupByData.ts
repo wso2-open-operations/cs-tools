@@ -90,6 +90,17 @@ const CASE_GROUP_BY_FILTER_FIELD: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * The incident search's filter field for an incident groupBy field whose
+ * bucket key it takes under another name: a business service bucket is keyed
+ * by the service's id, which incident search filters as `businessServiceId`
+ * (`incidentFilterFieldSet` in entity-service has no `businessService`), so
+ * the bucket's list would otherwise fail with "unsupported field".
+ */
+const INCIDENT_GROUP_BY_FILTER_FIELD: ReadonlyMap<string, string> = new Map([
+  ["businessService", "businessServiceId"],
+]);
+
+/**
  * Builds a named bucket's own click-through `query` — the same shape
  * `DashboardWidgetTile`'s slice navigation merges under the widget's base
  * `query` via `mergeWidgetFilters`. The entity-service's search contract for
@@ -129,7 +140,8 @@ function bucketQuery(
     return { filters: [{ field: CASE_GROUP_BY_FILTER_FIELD.get(field) ?? field, op: "in", values: [key] }] };
   }
   if (GROUP_BY_FILTER_ARRAY_RESOURCE_TYPES.has(resourceType)) {
-    return { filters: [{ field, op: "in", values: [key] }] };
+    const filterField = resourceType === "incident" ? (INCIDENT_GROUP_BY_FILTER_FIELD.get(field) ?? field) : field;
+    return { filters: [{ field: filterField, op: "in", values: [key] }] };
   }
   if (resourceType === "change_request" && field === "state") {
     return { states: [key] };
@@ -153,7 +165,8 @@ function bucketQuery(
   }
   // A project bucket opens the projects with that onboarding owner, status
   // or region (the search matches a region ignoring case, so the bucket's
-  // lower-cased key is enough).
+  // lower-cased key is enough), or that did or did not download their licence
+  // or publish usage.
   if (resourceType === "project") {
     switch (field) {
       case "onboardingOwner":
@@ -162,6 +175,13 @@ function bucketQuery(
         return { onboardingStatus: [key] };
       case "region":
         return { regions: [key] };
+      // The yes / no buckets of the consumption groupings, keys "true" / "false".
+      // The merge keeps the widget's own usage window and source, which the
+      // bucket's count used.
+      case "licenseDownloaded":
+        return { licenseDownloaded: key === "true" };
+      case "usagePublished":
+        return { usagePublished: key === "true" };
     }
   }
   // A PLG organisation owner bucket opens that owner's organisations; the
@@ -296,6 +316,12 @@ export function useWidgetGroupByData(
     // only calls the 2-arg form.
     retry: (failureCount, error) => shouldRetryWidgetFetch(failureCount, error, isTeamIndependent),
     staleTime: 300_000,
+    // Coming back to an idle tab: the portal turns window-focus refetch off
+    // globally, so a count older than `staleTime` stayed on screen while the
+    // list behind its click-through was fetched fresh (tile says 6, list shows
+    // 5, and the tile only catches up after leaving and returning). Refetch a
+    // stale tile on return; a fresh one is left alone.
+    refetchOnWindowFocus: true,
   });
 
   // Mirrors useWidgetPieData's own isLoading semantics: `!enabled` or a

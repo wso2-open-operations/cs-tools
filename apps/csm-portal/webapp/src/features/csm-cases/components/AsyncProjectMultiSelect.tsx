@@ -167,19 +167,28 @@ export default function AsyncProjectMultiSelect({
       onChange={(_event, next) => {
         setPickedNames((prev) => {
           const m = new Map(prev);
-          next.forEach((o) => m.set(o.id, o.name));
+          // A name that is still just the id is the fallback for a selected
+          // project whose name has not loaded: caching it would outrank the
+          // real name when `nameSeed` brings it in afterwards.
+          next.forEach((o) => {
+            if (o.name !== o.id) m.set(o.id, o.name);
+          });
           return m;
         });
+        setInput("");
         onChange(next.map((o) => o.id));
       }}
-      // Deliberately NOT a controlled `inputValue` (see SearchableMultiSelect,
-      // mirrored here) — letting Autocomplete own the input lets it reset
-      // itself after each pick same as any plain search box. A previous
-      // version controlled it to keep a typed term across picks, which
-      // caused the leftover text, the stray cursor, and Enter's unpredictable
-      // target all at once. `onInputChange` just observes the typed query
-      // for the debounced search below; it's never fed back as `inputValue`.
-      onInputChange={(_event, value) => setInput(value)}
+      // `inputValue` is held here only so that a selected project's name
+      // resolving (a new `value`) does not reset what the user is typing:
+      // Autocomplete reports that as "reset" and the text is kept. Picking or
+      // removing an option, clearing, and leaving the field still empty the
+      // box, as an uncontrolled search box does (`onChange` above, and the
+      // other reasons here). `onInputChange` also drives the debounced search.
+      inputValue={input}
+      onInputChange={(_event, value, reason) => {
+        if (reason === "reset") return;
+        setInput(value);
+      }}
       noOptionsText={
         isError
           ? "Couldn't load projects. Try again."

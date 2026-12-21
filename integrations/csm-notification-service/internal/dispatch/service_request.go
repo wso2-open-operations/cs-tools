@@ -35,13 +35,14 @@ const srCustomerCommentTag = "devops-sm"
 
 // handleSRCreated posts ServiceNow's new-SR card to the SR's SRE team space.
 //
-// All three sr.* handlers route the same way: the payload's sreTeamName is
-// the Chat audience, a GOOGLE_CHAT_SPACES key like any CRE team name. An SR
-// with no SRE team, or a team with no configured space, is a no-op (logged
-// at info) rather than an error -- no retry can conjure a space, and an
-// unconfigured team must not dead-letter every SR it owns. There is no
-// Incident Monitor fallback: ServiceNow's flow posted only to the team's own
-// space.
+// Each SRE team has two spaces, listed under its team key (the payload's
+// sreTeamKey) in SRE_EVENTS_WEBHOOK: "sr" for the SR cards (created,
+// acknowledged; srAudience) and "comments" for the customer-comment alerts
+// (srCommentsAudience). An SR with no SRE team, or a team with no configured
+// space, is a no-op (logged at info) rather than an error -- no retry can
+// conjure a space, and an unconfigured team must not dead-letter every SR it
+// owns. There is no Incident Monitor fallback: ServiceNow's flow posted only
+// to the team's own space.
 //
 // Chat is the only side effect, so these use handleCaseAcknowledged's
 // single-channel shape (sendChatOnly), not handleCaseCreated's multi-channel
@@ -95,8 +96,9 @@ func (d *Dispatcher) handleSRAcknowledged(ctx context.Context, record eventbus.R
 	})
 }
 
-// handleSRCommentAdded alerts the SRE team when a customer comments on a
-// devops-sm SR -- new behaviour, ServiceNow never had it. Fires only for a
+// handleSRCommentAdded alerts the SRE team's customer-comments space when a
+// customer comments on a devops-sm SR -- new behaviour, ServiceNow never had
+// it. Fires only for a
 // customer-visible comment (not a work note) on an SR tagged devops-sm whose
 // author IsCustomer classifies as a customer, the same author check
 // checkFrustration uses. Anything else is skipped silently.
@@ -116,7 +118,7 @@ func (d *Dispatcher) handleSRCommentAdded(ctx context.Context, record eventbus.R
 			"caseId", p.CaseID, "commentId", p.CommentID, "commentType", string(p.CommentType))
 		return nil
 	}
-	audience, ok := d.srAudience(ctx, events.TypeSRCommentAdded, p.SRRef)
+	audience, ok := d.srCommentsAudience(ctx, p.SRRef)
 	if !ok {
 		return nil
 	}
@@ -143,9 +145,16 @@ func (d *Dispatcher) handleSRCommentAdded(ctx context.Context, record eventbus.R
 	})
 }
 
-// srAudience resolves an SR event's Chat audience -- its SRE team's name --
-// or reports that there is nowhere to post, logging why (ids only).
+// srAudience resolves an SR card's Chat audience -- the SRE team's
+// SRE_EVENTS_WEBHOOK "sr" space, else (a team not onboarded there yet) its
+// team-name space -- or reports that there is nowhere to post, logging why
+// (ids only).
 func (d *Dispatcher) srAudience(ctx context.Context, t events.Type, ref events.SRRef) (string, bool) {
+	if key := strings.TrimSpace(ref.SRETeamKey); key != "" {
+		if audience := notifications.SRSpaceAudience(key); d.googleChat.HasAudienceSpace(audience) {
+			return audience, true
+		}
+	}
 	team := strings.TrimSpace(ref.SRETeamName)
 	if team == "" {
 		slog.InfoContext(ctx, "dispatch: SR has no SRE team, no chat alert",
@@ -158,6 +167,35 @@ func (d *Dispatcher) srAudience(ctx context.Context, t events.Type, ref events.S
 		return "", false
 	}
 	return team, true
+}
+
+// srCommentsAudience resolves a customer-comment alert's Chat audience: the
+// SRE team's SRE_EVENTS_WEBHOOK "comments" space. Deliberately no fallback to
+// the SR space, so comments never mix back in with the SR cards; a team with
+// no comments space gets no comment alerts (logged at info, ids only).
+//
+// A named SRE team with no key -- its group has no team row, so it cannot be
+// listed in SRE_EVENTS_WEBHOOK -- is logged at warning instead: unlike a team
+// simply not onboarded, that needs fixing in the data.
+func (d *Dispatcher) srCommentsAudience(ctx context.Context, ref events.SRRef) (string, bool) {
+	key := strings.TrimSpace(ref.SRETeamKey)
+	if key == "" {
+		if strings.TrimSpace(ref.SRETeamName) != "" {
+			slog.WarnContext(ctx, "dispatch: SRE team has no team key (no team row for its group), customer comment chat alert skipped",
+				"caseId", ref.CaseID, "number", ref.Number, "sreTeamId", ref.SRETeamID)
+		} else {
+			slog.InfoContext(ctx, "dispatch: SR has no SRE team, no customer comment chat alert",
+				"caseId", ref.CaseID, "number", ref.Number)
+		}
+		return "", false
+	}
+	audience := notifications.SRCommentsAudience(key)
+	if !d.googleChat.HasAudienceSpace(audience) {
+		slog.InfoContext(ctx, "dispatch: SRE team has no customer comments chat space, no chat alert",
+			"caseId", ref.CaseID, "number", ref.Number, "sreTeamKey", key)
+		return "", false
+	}
+	return audience, true
 }
 
 // sendChatOnly runs send under the record's single chat claim -- the same

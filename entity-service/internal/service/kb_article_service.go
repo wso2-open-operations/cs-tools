@@ -36,8 +36,7 @@ type kbArticleService struct {
 
 // NewKBArticleService constructs a KBArticleService backed by the given
 // repository. publisher fires TypeKBArticlePublished for Flow 2 (embedding
-// -> Pinecone) to consume, mirroring how sn_case_service.go publishes
-// case.status_changed.
+// -> Pinecone) to consume.
 func NewKBArticleService(repo repository.KBArticleRepository, publisher EventPublisherService) KBArticleService {
 	return &kbArticleService{repo: repo, publisher: publisher}
 }

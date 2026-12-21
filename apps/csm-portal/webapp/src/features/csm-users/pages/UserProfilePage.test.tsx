@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import type { ReactElement } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -53,8 +54,15 @@ vi.mock("@features/csm-users/api/useGetUserById", () => ({
 // mocks it for its own admin-only icons. Defaults to true so the existing
 // tests above, written before this gate existed, keep seeing the icon.
 let mockCanMakeUserInternal = true;
+// The "Deactivate user" button's admin gate and its own-profile exclusion.
+let mockCanSetUserActive = true;
+let mockCurrentUserId: string | undefined = "admin-1";
 vi.mock("@context/current-user/usePortalAccess", () => ({
-  usePortalAccess: () => ({ canMakeUserInternal: mockCanMakeUserInternal }),
+  usePortalAccess: () => ({
+    canMakeUserInternal: mockCanMakeUserInternal,
+    canSetUserActive: mockCanSetUserActive,
+  }),
+  useSafeCurrentUserId: () => mockCurrentUserId,
 }));
 
 // Imported after the mocks above so the module picks them up.
@@ -136,11 +144,11 @@ function LocationProbe() {
   );
 }
 
-function renderPage(
+function pageUi(
   routeState?: { from?: string; parentState?: unknown },
-): ReturnType<typeof render> {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  queryClient: QueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+): ReactElement {
+  return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[{ pathname: "/people/user-1", state: routeState ?? null }]}>
         <Routes>
@@ -149,8 +157,14 @@ function renderPage(
           <Route path="/dashboard" element={<LocationProbe />} />
         </Routes>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderPage(
+  routeState?: { from?: string; parentState?: unknown },
+): ReturnType<typeof render> {
+  return render(pageUi(routeState));
 }
 
 const ROLES_RESPONSE = {
@@ -173,6 +187,8 @@ describe("UserProfilePage", () => {
     backendPatchMock.mockReset();
     backendPatchMock.mockResolvedValue({ id: "user-2", userType: "internal" });
     mockCanMakeUserInternal = true;
+    mockCanSetUserActive = true;
+    mockCurrentUserId = "admin-1";
   });
 
   it("renders a loading skeleton while the query is pending", () => {
@@ -218,9 +234,9 @@ describe("UserProfilePage", () => {
     expect(screen.queryByText(/CSM Platform roles/i)).not.toBeInTheDocument();
     expect(await screen.findByText(/^Platform roles \(2\)/i)).toBeInTheDocument();
     expect(screen.queryByText(/Customer Portal roles/i)).not.toBeInTheDocument();
-    // "Grant role" rides along with the CSM Platform roles section, which a
+    // "Edit roles" rides along with the CSM Platform roles section, which a
     // non-wso2.com internal user doesn't have.
-    expect(screen.queryByRole("button", { name: /grant role/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /edit roles/i })).not.toBeInTheDocument();
   });
 
   it("renders a CSM Platform roles section, with resolved labels, for a wso2.com-email user", async () => {
@@ -233,16 +249,16 @@ describe("UserProfilePage", () => {
     expect(screen.getByText("Admin", { selector: ".MuiChip-label" })).toBeInTheDocument();
   });
 
-  it("opens the Grant role dialog, already showing held roles as granted, for a wso2.com-email user", async () => {
+  it("opens the Edit roles dialog, showing held roles as ticked, for a wso2.com-email user", async () => {
     mockQueryResult({
       data: { ...INTERNAL_USER, email: "jane.doe@wso2.com", csmPlatformRoles: ["cs_engineer"] },
     });
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: /grant role/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /edit roles/i }));
 
-    expect(await screen.findByRole("checkbox", { name: "CS Engineer (already granted)" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Escalator" })).toBeEnabled();
+    expect(await screen.findByRole("checkbox", { name: "CS Engineer" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Escalator" })).not.toBeChecked();
   });
 
   it("renders the CSM Platform roles section with an empty state for a wso2.com-email user holding none", () => {
@@ -324,6 +340,145 @@ describe("UserProfilePage", () => {
 
     expect(await screen.findByText(/is now internal/i)).toBeInTheDocument();
     expect(backendPatchMock).toHaveBeenCalledWith("/users/user-2", { makeInternal: true });
+  });
+
+  it("an admin deactivates an active user after confirming", async () => {
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate user" }));
+    expect(await screen.findByText(/will be refused by the services/i)).toBeInTheDocument();
+    expect(backendPatchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
+
+    expect(await screen.findByText(/is now inactive/i)).toBeInTheDocument();
+    expect(backendPatchMock).toHaveBeenCalledWith("/users/user-1", { active: false });
+  });
+
+  // The profile refetches after the PATCH and comes back with the new state;
+  // the open dialog must keep reporting the action that was confirmed, not flip
+  // to the opposite one.
+  it("keeps the confirmed action when the refreshed profile arrives with the dialog open", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mockQueryResult({ data: INTERNAL_USER });
+    const { rerender } = render(pageUi(undefined, queryClient));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate user" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate" }));
+    expect(await screen.findByText(/is now inactive/i)).toBeInTheDocument();
+
+    mockQueryResult({ data: { ...INTERNAL_USER, active: false } });
+    rerender(pageUi(undefined, queryClient));
+
+    expect(screen.getByText(/is now inactive/i)).toBeInTheDocument();
+    expect(screen.queryByText(/is now active/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Deactivate this user")).toBeInTheDocument();
+  });
+
+  it("offers Activate for an inactive user and sends active: true", async () => {
+    mockQueryResult({ data: { ...INTERNAL_USER, active: false } });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Activate user" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Activate" }));
+
+    expect(await screen.findByText(/is now active/i)).toBeInTheDocument();
+    expect(backendPatchMock).toHaveBeenCalledWith("/users/user-1", { active: true });
+  });
+
+  it("shows the backend's reason when the change is refused", async () => {
+    backendPatchMock.mockRejectedValueOnce(new Error("you cannot deactivate your own account"));
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate user" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate" }));
+
+    expect(await screen.findByText("you cannot deactivate your own account")).toBeInTheDocument();
+  });
+
+  it("hides the activate/deactivate button from a non-admin", () => {
+    mockCanSetUserActive = false;
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+    expect(screen.queryByRole("button", { name: /(de)?activate user/i })).not.toBeInTheDocument();
+  });
+
+  it("hides the activate/deactivate button on the signed-in admin's own profile", () => {
+    mockCurrentUserId = INTERNAL_USER.id;
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+    expect(screen.queryByRole("button", { name: /(de)?activate user/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the Asgardeo ID with a copy button for staff and external users, and Not available without one", () => {
+    const asgardeoUserId = "70aa5b28-c8ca-4fc7-9da4-6a9ebfaad99e";
+    mockQueryResult({ data: { ...INTERNAL_USER, asgardeoUserId } });
+    const first = renderPage();
+    expect(screen.getByText("Asgardeo ID")).toBeInTheDocument();
+    expect(screen.getByText(asgardeoUserId)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy Asgardeo ID" })).toBeInTheDocument();
+    first.unmount();
+
+    mockQueryResult({ data: { ...BLOCKED_EXTERNAL_USER, asgardeoUserId } });
+    const second = renderPage();
+    expect(screen.getByText(asgardeoUserId)).toBeInTheDocument();
+    second.unmount();
+
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+    expect(screen.getByText("Asgardeo ID")).toBeInTheDocument();
+    expect(screen.getAllByText("Not available").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /Asgardeo ID/ })).not.toBeInTheDocument();
+  });
+
+  it("does not carry the copied tick over to the next profile shown on the same route", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    });
+    mockQueryResult({ data: { ...INTERNAL_USER, asgardeoUserId: "first-id" } });
+    const { rerender } = renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Copy Asgardeo ID" }));
+    expect(await screen.findByRole("button", { name: "Copied Asgardeo ID" })).toBeInTheDocument();
+
+    mockQueryResult({ data: { ...BLOCKED_EXTERNAL_USER, asgardeoUserId: "second-id" } });
+    rerender(pageUi());
+
+    expect(screen.getByText("second-id")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy Asgardeo ID" })).toBeInTheDocument();
+  });
+
+  it("links an external user's Salesforce ID to its record when a URL is present", () => {
+    const url = "https://example.lightning.force.com/lightning/r/Contact/003000000000001AAA/view";
+    mockQueryResult({
+      data: { ...BLOCKED_EXTERNAL_USER, sfId: "003000000000001AAA", salesforceUrl: url },
+    });
+    renderPage();
+    expect(screen.getByText("Salesforce ID")).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /open salesforce record 003000000000001AAA/i });
+    expect(link).toHaveAttribute("href", url);
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("shows the Salesforce ID as plain text when there is no URL, and a dash when there is no id", () => {
+    mockQueryResult({ data: { ...BLOCKED_EXTERNAL_USER, sfId: "003000000000001AAA" } });
+    const { unmount } = renderPage();
+    expect(screen.getByText("003000000000001AAA")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /salesforce record/i })).not.toBeInTheDocument();
+    unmount();
+
+    mockQueryResult({ data: { ...BLOCKED_EXTERNAL_USER, sfId: null } });
+    renderPage();
+    expect(screen.getByText("Salesforce ID")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /salesforce record/i })).not.toBeInTheDocument();
+  });
+
+  it("does not show a Salesforce ID cell for an internal user", () => {
+    mockQueryResult({ data: INTERNAL_USER });
+    renderPage();
+    expect(screen.queryByText("Salesforce ID")).not.toBeInTheDocument();
   });
 
   it("shows an internal user's mobile number under a 'Mobile number' label", () => {

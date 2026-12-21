@@ -30,6 +30,8 @@ describe("ListFiltersPanel", () => {
         onFilterChange={() => {}}
       />,
     );
-    expect(screen.getByText("Status")).toBeInTheDocument();
+    // An outlined Select repeats its label in a hidden legend, so match the
+    // labelled control rather than the bare text.
+    expect(screen.getByRole("combobox", { name: "Status" })).toBeInTheDocument();
   });
 });

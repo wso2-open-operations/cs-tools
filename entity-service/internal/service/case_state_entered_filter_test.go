@@ -18,7 +18,6 @@ package service
 
 import (
 	"errors"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -118,32 +117,5 @@ func TestParseCaseFieldFilterGroups_RejectsStateEntered(t *testing.T) {
 		if !errors.As(err, &ve) || ve.Msg != `anyOf: fields "stateEntered" and "stateEnteredOn" are not supported inside an OR group` {
 			t.Errorf("%+v: err = %v, want the OR group refusal", branch, err)
 		}
-	}
-}
-
-// TestSNCaseService_RefusesStateEntered: the ServiceNow data source keeps no
-// state history, so the search and the aggregate refuse the filters before
-// any call rather than widening the result.
-func TestSNCaseService_RefusesStateEntered(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
-		t.Fatalf("ServiceNow must not be called")
-	})
-	svc := NewServiceNowCaseService(newTestSNClient(t, mux), nil, nil, nil, nil, "", nil)
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	filters := domain.SearchCasesFilters{Filters: []domain.CaseFieldFilter{
-		{Field: "stateEntered", Op: "in", Values: []string{"waiting_on_wso2"}},
-		{Field: "stateEnteredOn", Op: "gte", Values: []string{"__today__"}},
-	}}
-	const want = `fields "stateEntered" and "stateEnteredOn" are not supported by this data source`
-
-	_, err := svc.SearchCases(ctx, domain.SearchCasesRequest{Filters: filters})
-	var ve *apierror.ValidationError
-	if !errors.As(err, &ve) || ve.Msg != want {
-		t.Errorf("SearchCases err = %v, want %q", err, want)
-	}
-	_, err = svc.AggregateCases(ctx, domain.AggregateCasesRequest{Filters: filters, GroupBy: "account"})
-	if !errors.As(err, &ve) || ve.Msg != want {
-		t.Errorf("AggregateCases err = %v, want %q", err, want)
 	}
 }

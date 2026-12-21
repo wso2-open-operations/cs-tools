@@ -40,13 +40,25 @@ describe("settings utils", () => {
     ]);
   });
 
-  it("returns default portal badge when no explicit end-user role exists", () => {
-    const badges = getRoleBadges({
-      isCsIntegrationUser: false,
-      isPortalUser: false,
-      isSecurityContact: false,
-    } as never);
-    expect(badges[0]?.label).toBe("Portal User");
+  describe("role badges reflect only the roles a contact holds", () => {
+    const none = { isCsIntegrationUser: false, isPortalUser: false, isSecurityContact: false };
+    const labels = (c: object) => getRoleBadges({ ...none, ...c } as never).map((b) => b.label);
+
+    it("returns no badges when the contact holds no role", () => {
+      expect(getRoleBadges(none as never)).toEqual([]);
+    });
+    it("returns only Portal User for a portal-only contact", () => {
+      expect(labels({ isPortalUser: true })).toEqual(["Portal User"]);
+    });
+    it("returns only Security User for a security-only contact", () => {
+      expect(labels({ isSecurityContact: true })).toEqual(["Security User"]);
+    });
+    it("returns only System User for an integration user", () => {
+      expect(labels({ isCsIntegrationUser: true })).toEqual(["System User"]);
+    });
+    it("returns only Admin for an admin without a portal role", () => {
+      expect(labels({ isCsAdmin: true })).toEqual(["Admin"]);
+    });
   });
 
   describe("Admin badge", () => {

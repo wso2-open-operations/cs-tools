@@ -16,13 +16,13 @@
 
 /**
  * HTTP header used to carry a request's correlation ID end-to-end. The FE
- * originates the value on every backend call; customer-portal-backend-v2
+ * originates the value on every backend call; customer-portal-backend
  * honours the inbound header (only generating its own when absent) and
  * stamps it onto every log line, so a single ID ties the FE action to its
  * backend + entity-service log trail.
  *
  * Must match `correlationIDHeader` in
- * `apps/customer-portal/backend-v2/internal/middleware/correlation.go`.
+ * `apps/customer-portal/backend/internal/middleware/correlation.go`.
  */
 export const CORRELATION_ID_HEADER = "X-CSM-Correlation-ID";
 

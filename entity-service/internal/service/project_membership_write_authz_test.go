@@ -172,3 +172,26 @@ func TestMembershipWriteAuthz_UnrestrictedCallerKeepsBodyInviter(t *testing.T) {
 		t.Errorf("validator inviter = %v, want the body's inviter", iv.inviters)
 	}
 }
+
+func TestMembershipWriteAuthz_InternalProjectNeedsItsOwnAdminGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name                                         string
+		internal, globalAdmin, projectAdmin, allowed bool
+	}{
+		{"internal, project admin", true, false, true, true},
+		{"internal, global admin only", true, true, false, false},
+		{"internal, neither", true, false, false, false},
+		{"other type, global admin", false, true, false, true},
+		{"other type, project admin only", false, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := customerHarness(t, []string{writeProjectID}, &fakeAccountAdmins{admin: tc.globalAdmin})
+			svc := h.svc.(*projectMembershipWriteService)
+			svc.deps.InternalMembers = &fakeInternalMembers{internal: tc.internal, projectAdmin: tc.projectAdmin}
+			_, err := svc.authorizeMembershipWrite(context.Background(), writeProjectID)
+			if (err == nil) != tc.allowed {
+				t.Errorf("err = %v, want allowed=%v", err, tc.allowed)
+			}
+		})
+	}
+}

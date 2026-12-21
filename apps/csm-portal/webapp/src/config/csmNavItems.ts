@@ -35,6 +35,7 @@ import {
   GitPullRequest,
   Headset,
   HeartPulse,
+  History,
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
@@ -45,7 +46,6 @@ import {
   Shield,
   UserCheck,
   UserCog,
-  UserSearch,
   Users,
   UsersRound,
 } from "@wso2/oxygen-ui-icons-react";
@@ -176,7 +176,12 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     id: "operations",
     label: "Operations",
     href: "/operations",
-    requires: "canUseOperations",
+    // Widened from "canUseOperations" so a product_team-only caller
+    // can reach the section at all -- every child below except Incidents
+    // names its own narrower "canUseOperations" so it doesn't inherit this
+    // wider gate (see each child's own `requires`). Incidents itself has no
+    // override and inherits this section-level "canViewIncidents".
+    requires: "canViewIncidents",
     icon: Cog,
     children: [
       {
@@ -185,6 +190,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=service_requests",
         tab: "service_requests",
         routes: ["/operations/service-requests"],
+        requires: "canUseOperations",
         icon: ClipboardList,
       },
       {
@@ -193,6 +199,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=change_requests",
         tab: "change_requests",
         routes: ["/operations/change-requests"],
+        requires: "canUseOperations",
         icon: GitPullRequest,
       },
       {
@@ -209,6 +216,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=problems",
         tab: "problems",
         routes: ["/operations/problems"],
+        requires: "canUseOperations",
         icon: AlertOctagon,
       },
       {
@@ -217,6 +225,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=outages",
         tab: "outages",
         routes: ["/operations/outages"],
+        requires: "canUseOperations",
         icon: Megaphone,
       },
       {
@@ -224,6 +233,11 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         label: "Runbooks",
         href: "/operations?tab=runbooks",
         tab: "runbooks",
+        // Without this, `/operations/runbooks` matched only the parent
+        // section, whose wider `canViewIncidents` gate let a product_team
+        // caller straight onto a tab this node's own `requires` denies.
+        routes: ["/operations/runbooks"],
+        requires: "canUseOperations",
         icon: ScrollText,
       },
     ],
@@ -399,7 +413,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     // Ex-Support Portal Lite section with no modern/entity-service-backed
     // equivalent. Its audience is the viewer role plus cs_engineer and admin
     // (PermViewCustomerHealth server-side) -- see canViewCustomerHealth's own
-    // doc comment. Like Usage Metrics below, it sits just above User Scan and
+    // doc comment. Like Usage Metrics below, it sits just above Settings and
     // Help at the end of the sidebar -- except for a viewer, who gets it under
     // Customers instead (the "customers.customer-health" shortcut). This node
     // still owns the page and its routes for every role.
@@ -416,13 +430,6 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     // doc comment.
     requires: "canViewUsageMetrics",
     icon: BarChart3,
-  },
-  {
-    id: "user-scan",
-    label: "User Scan",
-    href: "/user-scan",
-    requires: "isSplAudience",
-    icon: UserSearch,
   },
   {
     id: "admin",
@@ -520,6 +527,25 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         label: "SLA Engine",
         href: "/admin/sla-engine",
         icon: RefreshCw,
+        requires: "isAdmin",
+      },
+      // Admin only: the log holds old and new values of everything audited, and
+      // the screen changes which tables are audited. PermAdmin on every route,
+      // here and in entity-service (see apps/csm-portal/backend's own CLAUDE.md).
+      {
+        id: "admin.audit-log",
+        label: "Audit log",
+        href: "/admin/audit-log",
+        icon: History,
+        requires: "isAdmin",
+      },
+      // Admin only: creates accounts and projects with no Salesforce record and
+      // invites people to them (PermAdmin on every route).
+      {
+        id: "admin.internal-accounts",
+        label: "Internal accounts",
+        href: "/admin/internal-accounts",
+        icon: Building2,
         requires: "isAdmin",
       },
       // The product catalogue behind the public Support Matrix and Release
@@ -684,8 +710,8 @@ export interface CsmNavMatch {
  *
  * On a length tie, the later match wins (`>=`, not `>`) — `flattenNavNodes`
  * yields parents before their children, and a section whose `href` is just an
- * alias for its own landing child (e.g. "plg"'s href and "plg.dashboard"'s
- * href are both "/plg/dashboard", since the section has no dedicated landing
+ * alias for its own landing child (e.g. "plg"'s href and "plg.overview"'s
+ * href are both "/plg/overview", since the section has no dedicated landing
  * page of its own) would otherwise have the parent win a same-length tie
  * against the more specific child it's aliasing — surfacing as the child
  * never being the one reported active for its own path.

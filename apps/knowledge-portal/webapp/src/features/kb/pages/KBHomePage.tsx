@@ -78,7 +78,7 @@ export default function KBHomePage(): JSX.Element {
                 maxWidth: 800,
               }}
             >
-              WSO2 Knowledge Hub
+              Choreo Labs Knowledge Hub
             </Typography>
             <Typography variant="h6" component="p" color="text.secondary" sx={{ fontWeight: 400, maxWidth: 660 }}>
               Search all knowledge bases or browse a specific one. Find troubleshooting guides,

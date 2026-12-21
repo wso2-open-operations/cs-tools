@@ -100,7 +100,7 @@ describe("KBArticlePage errors", () => {
     expect(screen.queryByText("Article not found")).toBeNull();
     fireEvent.click(retry);
     expect(await screen.findByRole("heading", { level: 1, name: "Recovered article" })).toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe("Recovered article - WSO2 Knowledge Base"));
+    await waitFor(() => expect(document.title).toBe("Recovered article - Choreo Labs Knowledge Base"));
   });
 });
 

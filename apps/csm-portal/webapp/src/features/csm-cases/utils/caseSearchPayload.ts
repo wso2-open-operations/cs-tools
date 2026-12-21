@@ -182,11 +182,10 @@ export function buildCaseSearchFilters(
   if (filters.excludeTags.length > 0) {
     fieldFilters.push({ field: "tag", op: "notIn", values: filters.excludeTags });
   }
-  // No `notIn` counterpart here (unlike `tags`/`excludeTags`): the domain is
-  // the 4 fixed values in `onboardingStatus.ts`, so a dashboard widget's
-  // `projectOnboardingStatus notIn` filter is folded into this same `in`
-  // list as its complement at the translation boundary
-  // (`translateCaseDashboardFilters`), never carried through as a second op.
+  // No `notIn` counterpart here (unlike `tags`/`excludeTags`). A dashboard
+  // widget's `projectOnboardingStatus notIn` is not translated into this list
+  // (it would drop projects with no onboarding status, which `notIn` keeps),
+  // so that click-through opens the exact-filter preview instead.
   if (filters.onboardingStatuses.length > 0) {
     fieldFilters.push({
       field: "projectOnboardingStatus",

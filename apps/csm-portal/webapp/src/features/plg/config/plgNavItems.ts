@@ -31,7 +31,6 @@
  */
 import {
   Building2,
-  ChartColumn,
   Gauge,
   LayoutDashboard,
   Rocket,
@@ -47,23 +46,24 @@ export const PLG_BASE = "/plg";
 export const PLG_NAV_SECTION: CsmNavSection = {
   id: "plg",
   label: "PLG",
-  href: `${PLG_BASE}/dashboard`,
+  href: `${PLG_BASE}/overview`,
   icon: Rocket,
-  // CS engineer and admin only, mirroring the backend's PermUsePlg. Set on the
-  // section so every page inherits it — `requirements()` walks down from here,
-  // so a page added later is covered without being listed.
+  // The section is offered to everyone who may read the Overview (the backend's
+  // PermViewPlgOverview, every PermView holder), and every page below inherits
+  // it — except that each page other than the Overview asks for the narrower
+  // canUsePlg (CS engineer and admin, PermUsePlg) itself. `requirements()` walks
+  // down from here, so a page added later is covered without being listed: it
+  // would be visible to the wide audience unless it names canUsePlg, so name it.
   //
-  // Narrower than canWrite/canUseOperations elsewhere in the portal by intent:
-  // a view-only role holds PermView and could open PLG's pages, but every PLG
-  // route would answer 403. A section that cannot be used is worse offered than
-  // withheld. Manage Playbooks is the one page with a second, narrower rule —
-  // it stays visible here and renders read-only; see PlaybooksPage.
-  requires: "canUsePlg",
+  // Intentional: a view-only role holds PermView and could open PLG's pages, but
+  // every PLG route except the dashboard would answer 403. A section that cannot
+  // be used is worse offered than withheld, so those roles get the Overview alone.
+  // Manage Playbooks is the one page with a second, narrower rule — it stays
+  // visible to CS engineers and renders read-only; see PlaybooksPage.
+  requires: "canViewPlgOverview",
   children: [
     {
-      // Labelled Overview, but this is the leadership view — see
-      // LeadershipDashboardPage. The label is what leadership calls the page;
-      // the component name is what it shows.
+      // The PLG landing page (LeadershipDashboardPage); /plg/dashboard redirects here.
       id: "plg.overview",
       tab: "overview",
       label: "Overview",
@@ -72,20 +72,8 @@ export const PLG_NAV_SECTION: CsmNavSection = {
       icon: Gauge,
     },
     {
-      // Standalone this was Workspace > Dashboard, and PLG's landing page. It
-      // carries two tiles the leadership view above does not — the queue
-      // counts, which belong to whoever works the queue. The two were one
-      // component until the variant flag proved too fragile; they now share
-      // only their charts.
-      id: "plg.dashboard",
-      tab: "dashboard",
-      label: "Dashboard",
-      href: `${PLG_BASE}/dashboard`,
-      routes: [`${PLG_BASE}/dashboard`],
-      icon: ChartColumn,
-    },
-    {
       id: "plg.work-queue",
+      requires: "canUsePlg",
       tab: "work_queue",
       label: "My Work",
       href: `${PLG_BASE}/work-queue`,
@@ -94,6 +82,7 @@ export const PLG_NAV_SECTION: CsmNavSection = {
     },
     {
       id: "plg.organizations",
+      requires: "canUsePlg",
       tab: "organizations",
       label: "Organisations",
       href: `${PLG_BASE}/organizations`,
@@ -104,6 +93,7 @@ export const PLG_NAV_SECTION: CsmNavSection = {
     },
     {
       id: "plg.new-registrations",
+      requires: "canUsePlg",
       tab: "new_registrations",
       label: "New Registrations",
       href: `${PLG_BASE}/new-registrations`,
@@ -112,6 +102,7 @@ export const PLG_NAV_SECTION: CsmNavSection = {
     },
     {
       id: "plg.playbooks",
+      requires: "canUsePlg",
       tab: "playbooks",
       label: "Manage Playbooks",
       href: `${PLG_BASE}/playbooks`,

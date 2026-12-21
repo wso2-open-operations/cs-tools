@@ -58,9 +58,7 @@ type ConversationRepository interface {
 }
 
 // CreateConversationInput is CreateConversation's input. ID and Number are
-// empty for a natively created conversation (both generated here), and set
-// to ServiceNow's values when ServiceNow created it first
-// (DATA_SOURCE=postgres-servicenow-dual-write).
+// empty for a natively created conversation (both generated here).
 type CreateConversationInput struct {
 	ID             string
 	Number         string

@@ -14,10 +14,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import type { JSX } from "react";
+import { useState, type JSX } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type InitialEntry } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -30,7 +30,11 @@ import LoggerProvider from "@context/logger/LoggerProvider";
 const navigateMock = vi.fn();
 const useGetIncidentMock = vi.fn();
 const patchMutateMock = vi.fn();
+// The outages still open under the incident; none unless a test says so.
+const fetchOpenOutagesMock = vi.fn().mockResolvedValue([]);
 const showErrorMock = vi.fn();
+// Mutable so a test can render the page as a caller without full write access.
+const accessMock = { canWrite: true, canAssignIncidentToSelf: true };
 
 // The backend client reads runtime config (`CSM_PORTAL_BACKEND_BASE_URL`) at
 // module load, which isn't present under vitest. The page imports
@@ -45,7 +49,30 @@ vi.mock("@api/backend/client", () => ({
       this.status = status;
     }
   },
-  useBackendApi: () => ({ get: vi.fn(), patch: vi.fn() }),
+  useBackendApi: () => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn() }),
+}));
+
+// Who may see the Call alerts tab: the same answer as "may stop this kind of
+// record's calls" (askedFor records the kind asked about). The tab itself has
+// its own tests (CallAlertsTab.test.tsx); here it is a probe.
+const { callAlertPermission, askedFor, probeMounts } = vi.hoisted(() => ({
+  probeMounts: { n: 0 },
+  callAlertPermission: { data: false as boolean | undefined, isSuccess: true, isError: false, refetch: vi.fn() },
+  askedFor: [] as (string | undefined)[],
+}));
+vi.mock("@features/csm-operations/api/useCallAlertStops", async (orig) => ({
+  ...(await orig<typeof import("@features/csm-operations/api/useCallAlertStops")>()),
+  useCallAlertStopPermission: (targetType?: string) => {
+    askedFor.push(targetType);
+    return callAlertPermission;
+  },
+}));
+vi.mock("@features/csm-operations/components/CallAlertsTab", () => ({
+  default: function Probe({ targetType, targetId }: { targetType: string; targetId: string }) {
+    // The mount number shows when the tab was remounted (its open dialog would close with it).
+    const [mount] = useState(() => ++probeMounts.n);
+    return <div data-testid="call-alerts-tab-probe" data-mount={mount}>{`${targetType}:${targetId}`}</div>;
+  },
 }));
 
 vi.mock("@hooks/useNavTransition", () => ({
@@ -53,6 +80,9 @@ vi.mock("@hooks/useNavTransition", () => ({
 }));
 vi.mock("@features/csm-operations/api/useGetIncident", () => ({
   useGetIncident: () => useGetIncidentMock(),
+}));
+vi.mock("@features/csm-operations/api/fetchOpenIncidentOutages", () => ({
+  fetchOpenIncidentOutages: (...args: unknown[]) => fetchOpenOutagesMock(...args),
 }));
 vi.mock("@features/csm-operations/api/usePatchIncident", () => ({
   usePatchIncident: () => ({ isPending: false, mutate: patchMutateMock }),
@@ -66,6 +96,14 @@ vi.mock("@context/current-user/CurrentUserContext", () => ({
     isLoading: false,
     isError: false,
     error: null,
+  }),
+}));
+vi.mock("@context/current-user/usePortalAccess", () => ({
+  usePortalAccess: () => ({
+    canWrite: accessMock.canWrite,
+    canAssignIncidentToSelf: accessMock.canAssignIncidentToSelf,
+    canDownloadAttachment: false,
+    isAdmin: false,
   }),
 }));
 vi.mock("@hooks/useIdTokenClaims", () => ({
@@ -96,8 +134,8 @@ vi.mock("@features/csm-cases/components/CaseActivitiesFeed", () => ({
 }));
 // The real WatchersWidget's list arithmetic and its case-vs-incident rules are
 // covered in CaseDetailWidgets.test.tsx. Here it's a probe: it reports the
-// props the page hands it and gives a test two buttons to fire `onReplace`
-// with, so these tests assert what the *page* does with the finished list.
+// props the page hands it and gives a test two buttons to fire `onChange`
+// with, so these tests assert what the *page* does with the one-user change.
 vi.mock("@features/csm-cases/components/CaseDetailWidgets", () => ({
   // A probe, not a stub: whether the page hands this a real onDownload or
   // leaves it undefined is exactly what regressed once before (the page
@@ -113,12 +151,12 @@ vi.mock("@features/csm-cases/components/CaseDetailWidgets", () => ({
   WatchersWidget: ({
     entityKind,
     watchers,
-    onReplace,
+    onChange,
     isSaving,
   }: {
     entityKind: string;
     watchers: Array<{ id: string; name: string }>;
-    onReplace?: (nextWatcherIds: string[], action: "add" | "remove") => void;
+    onChange?: (change: { userId: string; action: "add" | "remove" }) => void;
     isSaving?: boolean;
   }) => (
     <div data-testid="watchers-widget" data-entity-kind={entityKind}>
@@ -128,18 +166,16 @@ vi.mock("@features/csm-cases/components/CaseDetailWidgets", () => ({
       <button
         type="button"
         disabled={isSaving}
-        onClick={() =>
-          onReplace?.([...watchers.map((w) => w.id), NEW_WATCHER_ID], "add")
-        }
+        onClick={() => onChange?.({ userId: NEW_WATCHER_ID, action: "add" })}
       >
         stub add watcher
       </button>
       <button
         type="button"
         disabled={isSaving}
-        onClick={() => onReplace?.([], "remove")}
+        onClick={() => onChange?.({ userId: watchers[0].id, action: "remove" })}
       >
-        stub clear watch list
+        stub remove last watcher
       </button>
     </div>
   ),
@@ -501,6 +537,78 @@ describe("CsmIncidentDetailPage — tabs", () => {
   });
 });
 
+describe("CsmIncidentDetailPage — Call alerts tab", () => {
+  afterEach(() => {
+    callAlertPermission.data = false;
+    callAlertPermission.isSuccess = true;
+    callAlertPermission.isError = false;
+    callAlertPermission.refetch.mockReset();
+    askedFor.length = 0;
+  });
+
+  it("asks only about an incident's (SRE) calls, and the header has no Stop call alerts button", () => {
+    callAlertPermission.data = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1");
+    expect(askedFor.length).toBeGreaterThan(0);
+    expect(new Set(askedFor)).toEqual(new Set(["incident"]));
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /stop call alerts/i })).not.toBeInTheDocument();
+  });
+
+  it("is shown to someone who may stop calls, and opens from ?tab=call-alerts", () => {
+    callAlertPermission.data = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("incident:inc-1");
+  });
+
+  it("is hidden from everyone else, and a ?tab=call-alerts link falls back to Activities", async () => {
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    expect(screen.queryByRole("tab", { name: /call alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /activities/i })).toHaveAttribute("aria-selected", "true"),
+    );
+  });
+
+  it("when the permission check errors: shows the tab with a retryable error, keeps the ?tab link", () => {
+    callAlertPermission.data = undefined;
+    callAlertPermission.isSuccess = false;
+    callAlertPermission.isError = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage("/operations/incidents/inc-1?tab=call-alerts");
+    expect(screen.getByRole("tab", { name: /call alerts/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("We couldn't check whether you may see call alerts.")).toBeInTheDocument();
+    expect(screen.queryByTestId("call-alerts-tab-probe")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(callAlertPermission.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("remounts the Call alerts tab when the page shows another incident", () => {
+    callAlertPermission.data = true;
+    mockQueryResult({ data: BASE_INCIDENT });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/operations/incidents/inc-1?tab=call-alerts"]}>
+          <Routes>
+            <Route path="/operations/incidents/:id" element={<CsmIncidentDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    const mount = screen.getByTestId("call-alerts-tab-probe").getAttribute("data-mount");
+    mockQueryResult({ data: { ...BASE_INCIDENT, id: "inc-2" } });
+    view.rerender(tree());
+    expect(screen.getByTestId("call-alerts-tab-probe")).toHaveTextContent("incident:inc-2");
+    expect(screen.getByTestId("call-alerts-tab-probe").getAttribute("data-mount")).not.toBe(mount);
+  });
+});
+
 describe("CsmIncidentDetailPage — Watchers tab is editable", () => {
   const WATCHING: BeIncidentDetail = {
     ...BASE_INCIDENT,
@@ -523,24 +631,24 @@ describe("CsmIncidentDetailPage — Watchers tab is editable", () => {
     );
   });
 
-  it("PATCHes the whole replacement list on an add, keeping the existing watcher", () => {
+  it("PATCHes only the added user, never a whole list that could drop a concurrent watcher", () => {
     openWatchers();
     fireEvent.click(screen.getByRole("button", { name: /stub add watcher/i }));
 
     expect(patchMutateMock).toHaveBeenCalledWith(
-      { id: "inc-1", patch: { watchList: [WATCHER_ID, NEW_WATCHER_ID] } },
+      { id: "inc-1", patch: { addWatchers: [NEW_WATCHER_ID] } },
       expect.anything(),
     );
   });
 
-  it("sends an explicitly empty list to clear an incident's watch list", () => {
+  it("PATCHes only the removed user, which can be the incident's last watcher", () => {
     openWatchers();
     fireEvent.click(
-      screen.getByRole("button", { name: /stub clear watch list/i }),
+      screen.getByRole("button", { name: /stub remove last watcher/i }),
     );
 
     expect(patchMutateMock).toHaveBeenCalledWith(
-      { id: "inc-1", patch: { watchList: [] } },
+      { id: "inc-1", patch: { removeWatchers: [WATCHER_ID] } },
       expect.anything(),
     );
   });
@@ -647,7 +755,7 @@ describe("CsmIncidentDetailPage — state-transition action bar", () => {
     expect(screen.getByRole("heading", { name: /move to resolved/i })).toBeInTheDocument();
   });
 
-  it("submits the resolution dialog with state + resolutionCode + resolutionNotes", () => {
+  it("submits the resolution dialog with state + resolutionCode + resolutionNotes", async () => {
     mockQueryResult({ data: { ...BASE_INCIDENT, state: "IN_PROGRESS" } });
     renderPage();
     openChangeState();
@@ -664,19 +772,21 @@ describe("CsmIncidentDetailPage — state-transition action bar", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /^move to resolved$/i }));
 
-    expect(patchMutateMock).toHaveBeenCalledWith(
-      {
-        id: "inc-1",
-        patch: {
-          state: "RESOLVED",
-          resolutionCode: "SOLVED_PERMANENTLY",
-          resolutionNotes: "Restarted the service.",
+    await waitFor(() =>
+      expect(patchMutateMock).toHaveBeenCalledWith(
+        {
+          id: "inc-1",
+          patch: {
+            state: "RESOLVED",
+            resolutionCode: "SOLVED_PERMANENTLY",
+            resolutionNotes: "Restarted the service.",
+          },
         },
-      },
-      expect.objectContaining({
-        onSuccess: expect.any(Function),
-        onError: expect.any(Function),
-      }),
+        expect.objectContaining({
+          onSuccess: expect.any(Function),
+          onError: expect.any(Function),
+        }),
+      ),
     );
   });
 
@@ -714,7 +824,7 @@ describe("CsmIncidentDetailPage — state-transition action bar", () => {
     );
   });
 
-  it("asks for confirmation before cancelling, and PATCHes only on confirm", () => {
+  it("asks for confirmation before cancelling, and PATCHes only on confirm", async () => {
     mockQueryResult({ data: { ...BASE_INCIDENT, state: "IN_PROGRESS" } });
     renderPage();
     openChangeState();
@@ -727,13 +837,86 @@ describe("CsmIncidentDetailPage — state-transition action bar", () => {
     openChangeState();
     fireEvent.click(screen.getByRole("menuitem", { name: /cancelled/i }));
     fireEvent.click(screen.getByRole("button", { name: /^cancel incident$/i }));
-    expect(patchMutateMock).toHaveBeenCalledWith(
-      { id: "inc-1", patch: { state: "CANCELLED" } },
-      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+    await waitFor(() =>
+      expect(patchMutateMock).toHaveBeenCalledWith(
+        { id: "inc-1", patch: { state: "CANCELLED" } },
+        expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+      ),
     );
   });
 
-  it("keeps the confirmation open and shows the backend's words when the cancel PATCH is refused", () => {
+  describe("an open outage under the incident", () => {
+    const OPEN_OUTAGE = {
+      id: "55555555-5555-5555-5555-555555555555",
+      number: "OUT0010001",
+      shortDescription: "Gateway down",
+      begin: "2026-12-01 08:00:00",
+      end: null,
+    };
+
+    it("holds the resolve back until the outage is ticked, then closes it in the same request", async () => {
+      fetchOpenOutagesMock.mockResolvedValueOnce([OPEN_OUTAGE]);
+      mockQueryResult({ data: { ...BASE_INCIDENT, state: "IN_PROGRESS" } });
+      renderPage();
+      openChangeState();
+      fireEvent.click(screen.getByRole("menuitem", { name: /resolved/i }));
+      fireEvent.mouseDown(
+        document
+          .getElementById("incident-resolution-code-label")!
+          .parentElement!.querySelector('[role="combobox"]')!,
+      );
+      fireEvent.click(within(screen.getByRole("listbox")).getByText(/^solved \(permanently\)$/i));
+      fireEvent.change(screen.getByLabelText(/resolution notes/i), { target: { value: "Restarted." } });
+      fireEvent.click(screen.getByRole("button", { name: /^move to resolved$/i }));
+
+      const dialog = await screen.findByRole("dialog", { name: /close this outage too\?/i });
+      expect(patchMutateMock).not.toHaveBeenCalled();
+      expect(within(dialog).getByText(/close outage OUT0010001 before resolving this incident/i)).toBeInTheDocument();
+      const move = within(dialog).getByRole("button", { name: /^move to resolved$/i });
+      expect(move).toBeDisabled();
+
+      fireEvent.click(within(dialog).getByRole("checkbox"));
+      expect(within(dialog).getAllByText(/outage end/i).length).toBeGreaterThan(0);
+      expect(move).toBeEnabled();
+      fireEvent.click(move);
+
+      expect(patchMutateMock).toHaveBeenCalledTimes(1);
+      const [vars] = patchMutateMock.mock.calls[0] as [{ id: string; patch: Record<string, unknown> }];
+      expect(vars.id).toBe("inc-1");
+      expect(vars.patch).toMatchObject({ state: "RESOLVED", resolutionCode: "SOLVED_PERMANENTLY" });
+      expect(vars.patch.closeOutages).toEqual([
+        { outageId: OPEN_OUTAGE.id, end: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/) },
+      ]);
+    });
+
+    it("asks the same when cancelling, and going back sends nothing", async () => {
+      fetchOpenOutagesMock.mockResolvedValueOnce([OPEN_OUTAGE]);
+      mockQueryResult({ data: { ...BASE_INCIDENT, state: "IN_PROGRESS" } });
+      renderPage();
+      openChangeState();
+      fireEvent.click(screen.getByRole("menuitem", { name: /cancelled/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^cancel incident$/i }));
+
+      const dialog = await screen.findByRole("dialog", { name: /close this outage too\?/i });
+      expect(within(dialog).getByText(/before cancelling this incident/i)).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: /go back/i }));
+      expect(screen.queryByRole("dialog", { name: /close this outage too\?/i })).not.toBeInTheDocument();
+      expect(patchMutateMock).not.toHaveBeenCalled();
+    });
+
+    it("sends the patch as it is when the outage lookup fails: the backend still refuses it", async () => {
+      fetchOpenOutagesMock.mockRejectedValueOnce(new Error("down"));
+      mockQueryResult({ data: { ...BASE_INCIDENT, state: "IN_PROGRESS" } });
+      renderPage();
+      openChangeState();
+      fireEvent.click(screen.getByRole("menuitem", { name: /cancelled/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^cancel incident$/i }));
+      await waitFor(() => expect(patchMutateMock).toHaveBeenCalledTimes(1));
+      expect(patchMutateMock.mock.calls[0][0]).toEqual({ id: "inc-1", patch: { state: "CANCELLED" } });
+    });
+  });
+
+  it("keeps the confirmation open and shows the backend's words when the cancel PATCH is refused", async () => {
     patchMutateMock.mockImplementationOnce(
       (_vars: unknown, opts: { onError: (err: unknown) => void }) =>
         opts.onError(new BackendApiError(400, "Invalid state transition.")),
@@ -744,12 +927,14 @@ describe("CsmIncidentDetailPage — state-transition action bar", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /cancelled/i }));
     fireEvent.click(screen.getByRole("button", { name: /^cancel incident$/i }));
 
-    expect(showErrorMock).toHaveBeenCalledWith("Invalid state transition.", expect.any(BackendApiError));
+    await waitFor(() =>
+      expect(showErrorMock).toHaveBeenCalledWith("Invalid state transition.", expect.any(BackendApiError)),
+    );
     // Still open, so a refused cancellation never looks finished.
     expect(screen.getByRole("dialog", { name: /cancel this incident\?/i })).toBeInTheDocument();
   });
 
-  it("asks for the same confirmation when the Edit dialog sets Cancelled, keeping its other edits", () => {
+  it("asks for the same confirmation when the Edit dialog sets Cancelled, keeping its other edits", async () => {
     // Every field the Edit dialog requires before Save is enabled.
     mockQueryResult({
       data: {
@@ -777,7 +962,7 @@ describe("CsmIncidentDetailPage — state-transition action bar", () => {
 
     fireEvent.click(within(edit).getByRole("button", { name: /^save$/i }));
     fireEvent.click(screen.getByRole("button", { name: /^cancel incident$/i }));
-    expect(patchMutateMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(patchMutateMock).toHaveBeenCalledTimes(1));
     expect(patchMutateMock).toHaveBeenCalledWith(
       {
         id: "inc-1",
@@ -883,6 +1068,67 @@ describe("CsmIncidentDetailPage — Escalate to specialist team", () => {
     expect(
       screen.getByLabelText(`Escalate to specialist team: ${HANDOFF_NEEDS_ASSIGNEE_REASON}`),
     ).toBeInTheDocument();
+  });
+});
+
+describe("CsmIncidentDetailPage — caller without write access (own incidents only)", () => {
+  beforeEach(() => {
+    accessMock.canWrite = false;
+    accessMock.canAssignIncidentToSelf = true;
+  });
+  afterEach(() => {
+    accessMock.canWrite = true;
+    accessMock.canAssignIncidentToSelf = true;
+  });
+
+  it("hides the escalate, Create and Edit controls", () => {
+    mockQueryResult({ data: BASE_INCIDENT });
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: /escalate to specialist team/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^create$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
+  });
+
+  it("offers In Progress on a new, unassigned incident, and it claims the incident", () => {
+    mockQueryResult({ data: { ...BASE_INCIDENT, state: "NEW", assignedTo: null } });
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: "Assign to me" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /in progress/i }));
+    expect(patchMutateMock).toHaveBeenCalledWith(
+      {
+        id: "inc-1",
+        patch: { state: "IN_PROGRESS", assignedEngineerId: "00000000-0000-0000-0000-00000000000c" },
+      },
+      expect.any(Object),
+    );
+  });
+
+  it("offers Change state on an incident assigned to the caller", () => {
+    mockQueryResult({
+      data: {
+        ...BASE_INCIDENT,
+        state: "IN_PROGRESS",
+        assignedTo: { id: "00000000-0000-0000-0000-00000000000c", name: "Me" },
+      },
+    });
+    renderPage();
+
+    expect(screen.getByRole("button", { name: /change state/i })).toBeInTheDocument();
+    // Still no Create, Edit or escalation for this caller.
+    expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^create$/i })).not.toBeInTheDocument();
+  });
+
+  it("offers no lifecycle button on an incident assigned to someone else", () => {
+    mockQueryResult({
+      data: { ...BASE_INCIDENT, state: "IN_PROGRESS", assignedTo: { id: "someone-else", name: "Someone Else" } },
+    });
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: /change state/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /in progress/i })).not.toBeInTheDocument();
   });
 });
 
@@ -995,7 +1241,7 @@ describe("CsmIncidentDetailPage — Channel through the incident lifecycle", () 
     return (calls[calls.length - 1][0] as { patch: Record<string, unknown> }).patch;
   };
 
-  it("labels the field Channel and keeps its value at every stage, New -> In Progress -> Resolved -> Closed", () => {
+  it("labels the field Channel and keeps its value at every stage, New -> In Progress -> Resolved -> Closed", async () => {
     // New: start work (claims the unassigned incident).
     mockQueryResult({ data: atStage("NEW") });
     const newStage = renderPage();
@@ -1010,7 +1256,7 @@ describe("CsmIncidentDetailPage — Channel through the incident lifecycle", () 
     expectChannelShown("IN_PROGRESS");
     chooseFromMenu(/resolved/i);
     submitResolutionDialog(/^move to resolved$/i);
-    expect(lastPatch()).toEqual({ state: "RESOLVED", ...RESOLUTION });
+    await waitFor(() => expect(lastPatch()).toEqual({ state: "RESOLVED", ...RESOLUTION }));
     inProgress.unmount();
 
     // Resolved: close, which also goes through the resolution dialog.
@@ -1019,7 +1265,7 @@ describe("CsmIncidentDetailPage — Channel through the incident lifecycle", () 
     expectChannelShown("RESOLVED");
     chooseFromMenu(/closed/i);
     submitResolutionDialog(/^move to closed$/i);
-    expect(lastPatch()).toMatchObject({ state: "CLOSED" });
+    await waitFor(() => expect(lastPatch()).toMatchObject({ state: "CLOSED" }));
     resolved.unmount();
 
     // Closed: terminal, and Channel is still shown.
@@ -1034,7 +1280,11 @@ describe("CsmIncidentDetailPage — Channel through the incident lifecycle", () 
       expect(patch).not.toHaveProperty("contactType");
       expect(patch).not.toHaveProperty("subcategory");
     }
-  });
+  // Four full page renders plus two resolution dialogs in one test: about 1s
+  // alone, but several times that when the whole suite runs in parallel on a
+  // shared runner, which overran the 5s default ("Test timed out"). The
+  // assertions are unchanged; only the wall-clock allowance is.
+  }, 30_000);
 });
 
 describe("CsmIncidentDetailPage — Back restores the list's own way back", () => {
