@@ -83,14 +83,32 @@ const getAllChats = async (id: string, body: GetChatsRequestDto = {}): Promise<P
   return result;
 };
 
+/** Messages asked for per page: the most the backend returns at once. */
+const CHAT_MESSAGES_PAGE_SIZE = 100;
+/** Pages read at most, so a backend that never reports the end cannot loop forever. */
+const CHAT_MESSAGES_MAX_PAGES = 50;
+
 /**
- * A conversation's messages, oldest first, as the webapp's ConversationDetailsPage
- * reads them. A chat message is not a case comment (it has no inline attachments),
- * so it has its own mapper.
+ * Every message of a conversation, oldest first, as the webapp's ConversationDetailsPage
+ * reads them. The backend pages them (20 by default), so all pages are read: the page
+ * shows the whole conversation and Create Case classifies all of it. A chat message is
+ * not a case comment (it has no inline attachments), so it has its own mapper.
  */
 const getComments = async (id: string): Promise<ChatComment[]> => {
-  const response = (await apiClient.get<ChatMessagesDto>(CHAT_COMMENTS_ENDPOINT(id))).data;
-  return (response.comments ?? [])
+  const all: ChatMessageDto[] = [];
+  for (let page = 0, offset = 0; page < CHAT_MESSAGES_MAX_PAGES; page++) {
+    const response = (
+      await apiClient.get<ChatMessagesDto>(CHAT_COMMENTS_ENDPOINT(id), {
+        params: { limit: CHAT_MESSAGES_PAGE_SIZE, offset },
+      })
+    ).data;
+    const comments = response.comments ?? [];
+    all.push(...comments);
+    // As the webapp's getNextPageParam: the end is reached once offset + limit covers totalRecords.
+    offset = response.offset + response.limit;
+    if (comments.length === 0 || offset >= response.totalRecords) break;
+  }
+  return all
     .map(toChatComment)
     .sort((a, b) => a.createdOn.getTime() - b.createdOn.getTime() || (a.isBot === b.isBot ? 0 : a.isBot ? 1 : -1));
 };

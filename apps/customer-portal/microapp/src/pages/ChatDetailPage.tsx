@@ -48,6 +48,8 @@ import { projects } from "@src/services/projects";
 import { useDateTime } from "../utils/useDateTime";
 import { isConversationResumable } from "@utils/conversations";
 import { chatHistoryText } from "@utils/chatHistory";
+import type { CaseClassificationRequestDto } from "@src/types";
+import type { ChatComment } from "@src/types/chat.model";
 
 export default function ChatDetailPage() {
   const layout = useLayout();
@@ -61,7 +63,12 @@ export default function ChatDetailPage() {
   const { format } = useDateTime();
   const { id } = useParams();
   const { data } = useQuery(chats.get(id!));
-  const { data: comments, isLoading: isCommentsLoading } = useQuery(chats.comments(id!));
+  const {
+    data: comments,
+    isLoading: isCommentsLoading,
+    isSuccess: isCommentsLoaded,
+    isFetching: isCommentsFetching,
+  } = useQuery(chats.comments(id!));
 
   // As the webapp: only an open or active chat is resumed (messages and Create Case);
   // any other state, and a chat still loading, is view-only.
@@ -92,17 +99,19 @@ export default function ChatDetailPage() {
 
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const toChatMessages = (list: ChatComment[] | undefined): (ChatMessage & { id: string })[] =>
+    list?.map((comment) => ({
+      id: comment.id,
+      author: comment.isBot ? "assistant" : "you",
+      blocks: [{ type: "text", value: comment.content }],
+      timestamp: format(comment.createdOn),
+    })) || [];
+
   useEffect(() => {
-    setMessages(
-      comments?.map((comment) => ({
-        id: comment.id,
-        author: comment.isBot ? "assistant" : "you",
-        blocks: [{ type: "text", value: comment.content }],
-        timestamp: format(comment.createdOn),
-      })) || [],
-    );
+    setMessages(toChatMessages(comments));
 
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [comments, format]);
 
   // Create Case, as on the webapp's resumed chat: the conversation so far is
@@ -120,28 +129,45 @@ export default function ChatDetailPage() {
   });
   const productsLoading = productQueries.some((query) => query.isLoading);
 
+  // The whole conversation is loaded, not being refetched, and no message is being
+  // sent: only then is the history complete enough to classify.
+  const isHistoryReady = isCommentsLoaded && !isCommentsFetching && !mutation.isPending;
+
+  // The history is taken once, when classification starts, and the same snapshot
+  // goes to the form, so a message arriving meanwhile cannot make them differ.
   const classify = useMutation({
-    ...cases.classify,
-    onSuccess: (response) => navigate("/create", { state: { messages, classifications: response } }),
+    mutationFn: ({
+      body,
+    }: {
+      body: Omit<CaseClassificationRequestDto, "region" | "tier">;
+      history: (ChatMessage & { id: string })[];
+    }) => cases.classify.mutationFn!(body, { client: queryClient, meta: undefined }),
+    onSuccess: (response, { history }) =>
+      navigate("/create", { state: { messages: history, classifications: response } }),
     onError: () => notify.error("Failed to prepare the case. Please try again."),
     onSettled: () => setIsAwaitingCreateCase(false),
   });
 
   useEffect(() => {
-    if (!isAwaitingCreateCase || deploymentsLoading || productsLoading || classify.isPending) return;
+    if (!isAwaitingCreateCase || !isHistoryReady || deploymentsLoading || productsLoading || classify.isPending) return;
+    const history = toChatMessages(comments);
     classify.mutate({
-      projectTypeId,
-      chatHistory: chatHistoryText(messages),
-      envProducts: deployments.reduce(
-        (acc, deployment, index) => ({
-          ...acc,
-          [deployment.name]: (productQueries[index]?.data ?? []).map((product) => product.name),
-        }),
-        {},
-      ),
+      history,
+      body: {
+        projectTypeId,
+        chatHistory: chatHistoryText(history),
+        envProducts: deployments.reduce(
+          (acc, deployment, index) => ({
+            ...acc,
+            [deployment.name]: (productQueries[index]?.data ?? []).map((product) => product.name),
+          }),
+          {},
+        ),
+      },
     });
+    // Runs when one of the readiness values changes; classify.isPending guards a second start.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAwaitingCreateCase, deploymentsLoading, productsLoading]);
+  }, [isAwaitingCreateCase, isHistoryReady, deploymentsLoading, productsLoading]);
 
   const isCreateCaseLoading = isAwaitingCreateCase || classify.isPending;
 
@@ -252,7 +278,8 @@ export default function ChatDetailPage() {
             >
               <Button
                 onClick={() => setIsAwaitingCreateCase(true)}
-                disabled={isCreateCaseLoading}
+                // Not while the history is incomplete (loading, refetching, a message being sent).
+                disabled={isCreateCaseLoading || !isHistoryReady}
                 variant="outlined"
                 size="small"
                 color="warning"
