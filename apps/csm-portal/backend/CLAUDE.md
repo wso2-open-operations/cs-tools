@@ -793,7 +793,12 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   `errorCode: wso2_cloud_refused` and WSO2 Cloud's own reason when it refused (usage over the plan's limits, a
   linked product (its plan follows the org's other products, as `wso2cloud` does on Dev: upgrade the product it follows), a change that has to wait for the period end), and 409 for `ErrSubscriptionGone` and
   `ErrBillingAccountUnclear` (above); 502 when it did not authorize the CSM backend (`ErrNotAuthorized`: a missing
-  scope, a configuration problem) or for anything else.
+  scope, a configuration problem) or for anything else. **A write with no clear answer is not a failure:** a POST or
+  PATCH that may have reached billing and then failed (the connection broke after sending, the answer was cut
+  short, a 5xx other than 503) is `ErrOutcomeUnknown`. The change may have been made, so the claim is **kept**
+  (it lapses in 5 minutes), the `wso2_cloud_approval_not_recorded` alert is logged, and the approver gets a 503
+  to approve again then, which is safe. A token failure, a connection never opened, a 4xx and a 503 are clear
+  and release the claim as before.
 - **`WSO2_CLOUD_APPLY_MODE`** (`wso2cloud.FromEnv`): empty (default) is `NotConnected`, which refuses every
   approval and every subscription lookup; `dry_run` records approvals without changing anything (nor
   Salesforce: a customer upgrade is not linked, and the link retry is a 409) and gives every organization two
@@ -815,7 +820,9 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   approval is a 409 and the request stays pending. Keep the real URLs out of the repo (`.env.example` has
   placeholders). The token is the platform IdP's `CSM_PORTAL` app's `client_credentials` token for the
   billing resource (`resource=urn:wso2:cloud:billing`, an endpoint param; all of it is in `NewBillingClient`),
-  cached until it expires. The client never logs the token or secret. The Admin API sits behind a VPN-only WAF,
+  cached until it expires (fetched before each call, under one deadline with the call, and waited for in a way
+  that stops when the caller's context ends; sent by Basic auth, so a refused token is one exchange, not two).
+  The client never logs the token or secret. The Admin API sits behind a VPN-only WAF,
   so each environment's outbound IPs must be allowed by WSO2 Cloud.
 - **Names are never stored; they are read from WSO2 Cloud's Directory API.** Its terms say not to store names,
   handles or emails, so a request keeps only `targetId` (entity-service migration 0314 dropped `target_label`). The
@@ -833,7 +840,8 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   `POST /wso2-cloud/organizations/lookup` and `GET /wso2-cloud/users/{userId}` share one per-user budget,
   `WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE` (default 30) and `_PER_DAY` (default 2000), whole numbers > 0 (startup fails
   otherwise). Over it is a 429 with `Retry-After` and `errorCode: wso2_cloud_directory_rate_limited`, and WSO2 Cloud is
-  not called; a request refused for bad input does not count. The limits are per backend instance (in memory). The
+  not called; a request refused for bad input does not count (a `?region=` this deployment does not reach is
+  such input: it is refused before the budget is touched). The limits are per backend instance (in memory). The
   Salesforce link's handle read after an approval is not counted (it is not a person's lookup).
 - **Every billing call names the person it is made for** (`X-Acting-User`, WSO2 Cloud's audit log): the handler
   puts the caller's identity provider user id (the token's `UserID`, never the email, which WSO2 Cloud refuses)

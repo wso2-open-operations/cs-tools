@@ -1085,6 +1085,22 @@ func TestWso2CloudRequestHandler_DirectoryRateLimit(t *testing.T) {
 			if w := getOrg(h, testCsEngineerUser, "not-a-uuid"); w.Code != http.StatusBadRequest {
 				t.Fatalf("bad id: %d", w.Code)
 			}
+			// A region this deployment does not reach, on both kinds of lookup.
+			r := wcrRequest(http.MethodGet, "", testCsEngineerUser)
+			r.SetPathValue("orgId", wcrOrgID)
+			r.URL.RawQuery = "region=bogus"
+			w := httptest.NewRecorder()
+			h.GetOrganization(w, r)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "BOGUS region is not available") {
+				t.Fatalf("bad region on GET: %d %s", w.Code, w.Body)
+			}
+			r = wcrRequest(http.MethodPost, `{"handle":"acme"}`, testCsEngineerUser)
+			r.URL.RawQuery = "region=bogus"
+			w = httptest.NewRecorder()
+			h.LookupOrganization(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("bad region on lookup: %d", w.Code)
+			}
 		}
 		if w := lookup(h, testCsEngineerUser, `{"handle":"acme"}`); w.Code != http.StatusOK {
 			t.Fatalf("a good lookup after bad ones: %d", w.Code)

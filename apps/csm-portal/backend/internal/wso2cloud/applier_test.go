@@ -346,6 +346,17 @@ func TestBillingApplier_UnrecognisedAccountListIsAnError(t *testing.T) {
 	}
 }
 
+func TestBillingApplier_ANullAccountListCreatesNoAccount(t *testing.T) {
+	f := newFakeBilling(t)
+	f.accountsBody = `{"data":null}`
+	if err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{}); err == nil {
+		t.Fatal("want an error for an unreadable account list")
+	}
+	if f.created != 0 || len(f.updates) != 0 {
+		t.Fatalf("created %d, updates %d: a malformed answer must stop the approval", f.created, len(f.updates))
+	}
+}
+
 func TestUnwrapList(t *testing.T) {
 	for body, want := range map[string]int{`[]`: 0, `{"data":[]}`: 0, `{"items":[{}]}`: 1, `{"entitlement_overrides":[{},{}]}`: 2} {
 		var rows []map[string]any
@@ -353,7 +364,7 @@ func TestUnwrapList(t *testing.T) {
 			t.Fatalf("%s: %d rows, %v", body, len(rows), err)
 		}
 	}
-	for _, body := range []string{`{}`, `{"result":[]}`, `null`} {
+	for _, body := range []string{`{}`, `{"result":[]}`, `null`, `{"data":null}`, `{"billing_accounts": null}`, `{"data":{}}`} {
 		var rows []map[string]any
 		if err := unwrapList(json.RawMessage(body), &rows); err == nil {
 			t.Fatalf("%s: no error", body)

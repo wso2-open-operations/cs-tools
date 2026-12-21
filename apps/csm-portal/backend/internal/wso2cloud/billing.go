@@ -81,6 +81,36 @@ type BillingConfig struct {
 type BillingClient struct {
 	baseURL string
 	http    *http.Client
+	tokens  *billingTokens
+}
+
+// billingTokens hands out the client_credentials token, fetching a new one only
+// when the cached one has expired. Callers queue for a refresh on a channel, not a
+// mutex, so a caller whose context ends stops waiting; the refresh itself runs on
+// the caller's context, so it is inside that caller's deadline too.
+type billingTokens struct {
+	cfg    clientcredentials.Config
+	client *http.Client
+	sem    chan struct{}
+	tok    *oauth2.Token
+}
+
+func (t *billingTokens) token(ctx context.Context) (*oauth2.Token, error) {
+	select {
+	case t.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-t.sem }()
+	if t.tok.Valid() {
+		return t.tok, nil
+	}
+	tok, err := t.cfg.Token(context.WithValue(ctx, oauth2.HTTPClient, t.client))
+	if err != nil {
+		return nil, err
+	}
+	t.tok = tok
+	return tok, nil
 }
 
 // NewBillingClient checks cfg and returns a client. The token is fetched on the
@@ -126,14 +156,20 @@ func NewBillingClient(cfg BillingConfig) (*BillingClient, error) {
 		TokenURL:       cfg.TokenURL,
 		Scopes:         scopes,
 		EndpointParams: url.Values{"resource": {resource}},
+		// Basic auth, as WSO2 Cloud's token endpoint takes it. Left to auto-detect, a refused first try
+		// would make oauth2 try again with the secret in the body: two exchanges for one token.
+		AuthStyle: oauth2.AuthStyleInHeader,
 	}
-	tokenCtx := context.WithValue(context.Background(), oauth2.HTTPClient, plain)
-	authed := oauth2.NewClient(tokenCtx, cc.TokenSource(tokenCtx))
-	authed.Timeout = billingTimeout
-	// The OAuth2 transport adds the token to every request it sends, redirects included, so a redirect is never
-	// followed: the token must not reach wherever a redirect points.
-	authed.CheckRedirect = noRedirects
-	return &BillingClient{baseURL: base.String(), http: authed}, nil
+	// The token is set on each request by call, so a redirect is never followed: it must not reach
+	// wherever a redirect points.
+	api := &http.Client{Timeout: billingTimeout}
+	if cfg.HTTPClient != nil {
+		copied := *cfg.HTTPClient
+		api = &copied
+	}
+	api.CheckRedirect = noRedirects
+	tokens := &billingTokens{cfg: cc, client: plain, sem: make(chan struct{}, 1)}
+	return &BillingClient{baseURL: base.String(), http: api, tokens: tokens}, nil
 }
 
 // noRedirects stops a client at the first redirect and hands back that response.
@@ -179,6 +215,25 @@ var ErrNotAuthorized = errors.New("WSO2 Cloud did not authorize the CSM backend 
 // ErrBillingUnavailable is a 503 from the billing admin API: it could not
 // write its audit row, so it did nothing. Trying again later is safe.
 var ErrBillingUnavailable = errors.New("WSO2 Cloud billing is unavailable")
+
+// ErrOutcomeUnknown is returned when a write (POST, PATCH) may have reached WSO2
+// Cloud but no clear answer came back: the connection broke after sending, the
+// answer was cut short, or a 5xx other than 503. The change may have been made, so
+// it must not be treated as refused; repeating it is safe (an upgrade reuses the
+// billing account and a plan already set is not changed again).
+var ErrOutcomeUnknown = errors.New("WSO2 Cloud may have made the change, but its answer was lost")
+
+// neverSent reports a transport error that happened before the request could
+// reach WSO2 Cloud: the address could not be resolved or the connection was not
+// opened.
+func neverSent(err error) bool {
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return true
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
 
 // Subscription is one product subscription of an organization, as the CSM
 // portal shows it.
@@ -288,6 +343,9 @@ func (c *BillingClient) UpdateContract(ctx context.Context, orgID, subscriptionI
 }
 
 func (c *BillingClient) call(ctx context.Context, method, path string, body, out any) error {
+	// One deadline for the token and the call together.
+	ctx, cancel := context.WithTimeout(ctx, billingTimeout)
+	defer cancel()
 	actor, err := ActingUser(ctx)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, path, err)
@@ -304,20 +362,37 @@ func (c *BillingClient) call(ctx context.Context, method, path string, body, out
 	if err != nil {
 		return fmt.Errorf("build %s %s: %w", method, path, err)
 	}
+	// The token is fetched first, so a token failure means nothing was sent. Its
+	// error never carries the secret.
+	tok, err := c.tokens.token(ctx)
+	if err != nil {
+		return fmt.Errorf("%s %s: get a token: %w", method, path, err)
+	}
+	tok.SetAuthHeader(req)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Acting-User", actor)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// A write that may have reached WSO2 Cloud and then failed may have been made:
+	// it is reported as ErrOutcomeUnknown, never as a refusal, so the caller keeps
+	// its claim instead of treating the change as not made.
+	write := method != http.MethodGet
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// The token request's own failure ends up here too; its error never
-		// carries the secret.
+		if write && !neverSent(err) {
+			return fmt.Errorf("%s %s: %w: %w", method, path, ErrOutcomeUnknown, err)
+		}
 		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
+		// A refusal is a refusal even when its body is cut short; any other answer to a write is not known.
+		refused := resp.StatusCode >= 400 && resp.StatusCode < 500 || resp.StatusCode == http.StatusServiceUnavailable
+		if write && !refused {
+			return fmt.Errorf("read %s %s: %w: %w", method, path, ErrOutcomeUnknown, err)
+		}
 		return fmt.Errorf("read %s %s: %w", method, path, err)
 	}
 	switch {
@@ -327,6 +402,10 @@ func (c *BillingClient) call(ctx context.Context, method, path string, body, out
 		return fmt.Errorf("%s %s: %w", method, path, ErrBillingUnavailable)
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return &APIError{Status: resp.StatusCode, Message: errorMessage(data, resp.StatusCode)}
+	case resp.StatusCode >= 500 && write:
+		// 503 (above) is billing saying it did nothing; any other 5xx (a gateway timeout, an error
+		// after the change) does not say whether the change was made.
+		return fmt.Errorf("%s %s: WSO2 Cloud answered %d: %w", method, path, resp.StatusCode, ErrOutcomeUnknown)
 	case resp.StatusCode >= 300:
 		return fmt.Errorf("%s %s: WSO2 Cloud answered %d", method, path, resp.StatusCode)
 	}

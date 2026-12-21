@@ -27,6 +27,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -166,6 +167,25 @@ func regionMessage(err error, regions []string) string {
 			strings.ToUpper(unknown.Region), strings.ToUpper(strings.Join(regions, ", ")))
 	}
 	return errMsgWso2CloudRegionRequired
+}
+
+// lookupRegionOK refuses (400) a lookup whose ?region= this deployment does not
+// reach, before it is counted against the person's Directory budget: a request
+// refused for bad input must not use it up. No region is fine (every region is asked).
+func (h *Wso2CloudRequestHandler) lookupRegionOK(w http.ResponseWriter, r *http.Request) bool {
+	region := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("region")))
+	if region == "" {
+		return true
+	}
+	regions := h.regions
+	if len(regions) == 0 {
+		regions = wso2cloud.KnownRegions
+	}
+	if slices.Contains(regions, region) {
+		return true
+	}
+	writeError(w, http.StatusBadRequest, regionMessage(&wso2cloud.RegionError{Region: region, Regions: regions}, regions))
+	return false
 }
 
 // WithDirectory lets the handler read org handles and user emails from WSO2
@@ -465,6 +485,14 @@ func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request
 	// WSO2 Cloud records every billing call against the person who made it:
 	// the approver, or the requester of a customer upgrade.
 	if err := h.applier.Apply(wso2cloud.WithActingUser(r.Context(), callerID), stored.Request, rec); err != nil {
+		if errors.Is(err, wso2cloud.ErrOutcomeUnknown) {
+			// WSO2 Cloud may have made the change: keep the claim (it lapses in 5 minutes, and until
+			// then nobody can reject or cancel the request), raise the same alert as an applied but
+			// unrecorded change, and ask for the approval again, which is safe to repeat.
+			alertApprovalNotRecorded(r.Context(), callerID, stored, err)
+			writeError(w, http.StatusServiceUnavailable, wso2CloudOutcomeUnknownMessage)
+			return
+		}
 		slog.ErrorContext(r.Context(), "wso2 cloud: approved change not applied", "userID", callerID, "requestId", stored.ID, "type", stored.Type, "err", err)
 		h.releaseClaim(r.Context(), callerID, path)
 		writeApplyError(w, err)
@@ -651,7 +679,7 @@ func (h *Wso2CloudRequestHandler) LookupOrganization(w http.ResponseWriter, r *h
 		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirNotConnected)
 		return
 	}
-	if !h.allowDirectoryCall(w, r, user) {
+	if !h.lookupRegionOK(w, r) || !h.allowDirectoryCall(w, r, user) {
 		return
 	}
 	region := strings.TrimSpace(r.URL.Query().Get("region"))
@@ -701,7 +729,7 @@ func (h *Wso2CloudRequestHandler) directoryLookup(w http.ResponseWriter, r *http
 		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudDirNotConnected)
 		return
 	}
-	if !h.allowDirectoryCall(w, r, user) {
+	if !h.lookupRegionOK(w, r) || !h.allowDirectoryCall(w, r, user) {
 		return
 	}
 	region := strings.TrimSpace(r.URL.Query().Get("region"))

@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,6 +84,27 @@ func TestWso2CloudRequestHandler_ApprovalHoldsAClaim(t *testing.T) {
 		NewWso2CloudRequestHandler(fake, applier).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
 		if len(applier.applied) != 1 || fake.released() {
 			t.Fatalf("applied %d, calls %+v; the claim must stay so nobody rejects an applied change", len(applier.applied), fake.calls)
+		}
+	})
+	t.Run("an approval WSO2 Cloud may have applied keeps its claim and records nothing", func(t *testing.T) {
+		fake := &fakeWso2CloudRequestClient{stored: pendingWcr("engineer@wso2.com")}
+		applier := &fakeApplier{err: fmt.Errorf("PATCH /x: %w", wso2cloud.ErrOutcomeUnknown)}
+		w := httptest.NewRecorder()
+		NewWso2CloudRequestHandler(fake, applier).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
+		if w.Code != http.StatusServiceUnavailable || fake.released() || fake.resolved() {
+			t.Fatalf("status %d, calls %+v; want 503 with the claim kept and nothing recorded", w.Code, fake.calls)
+		}
+		if !strings.Contains(w.Body.String(), "approve the request again") {
+			t.Errorf("body = %s, want the approver told to approve again", w.Body)
+		}
+	})
+	t.Run("an approval WSO2 Cloud refused releases its claim", func(t *testing.T) {
+		fake := &fakeWso2CloudRequestClient{stored: pendingWcr("engineer@wso2.com")}
+		applier := &fakeApplier{err: &wso2cloud.APIError{Status: http.StatusBadRequest, Message: "usage is over the plan's limits"}}
+		w := httptest.NewRecorder()
+		NewWso2CloudRequestHandler(fake, applier).ResolveRequest(w, wcrRequest(http.MethodPost, `{"status":"approved"}`, wcrApprover))
+		if w.Code != http.StatusConflict || !fake.released() {
+			t.Fatalf("status %d, calls %+v; a refusal must release the claim", w.Code, fake.calls)
 		}
 	})
 }

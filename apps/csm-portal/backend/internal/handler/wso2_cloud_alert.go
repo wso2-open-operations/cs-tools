@@ -32,9 +32,15 @@ const wso2CloudAlertNotRecorded = "wso2_cloud_approval_not_recorded"
 const wso2CloudNotRecordedMessage = "The change was made in WSO2 Cloud, but its approval could not be saved. " +
 	"In 5 minutes, approve the request again; repeating it is safe."
 
+// wso2CloudOutcomeUnknownMessage answers an approval whose change WSO2 Cloud may
+// have made without a clear answer (wso2cloud.ErrOutcomeUnknown). The claim is kept.
+const wso2CloudOutcomeUnknownMessage = "WSO2 Cloud may have made the change, but its answer was lost. " +
+	"In 5 minutes, approve the request again; repeating it is safe."
+
 // alertApprovalNotRecorded logs, at ERROR and under a fixed alert key, an
-// approval whose change was applied in WSO2 Cloud but not recorded, even after
-// retries. The request still reads pending, so a person must approve it again
+// approval whose change was (or may have been) applied in WSO2 Cloud but not
+// recorded: entity-service could not record it even after retries, or WSO2
+// Cloud's answer to the change was lost. The request still reads pending, so a person must approve it again
 // once its claim lapses; that is safe (a plan change is not repeated, the billing
 // account is reused, an AI credit override is replaced). Ids only: never a
 // name, handle or email.

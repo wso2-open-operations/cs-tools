@@ -132,6 +132,11 @@ func unwrapList(raw json.RawMessage, rows any) error {
 	}
 	for _, key := range listKeys {
 		if list, ok := wrapped[key]; ok {
+			// Only an array is a list: {"data":null} decodes without error into an empty
+			// one, which would read as "no billing accounts" and create another.
+			if list = bytes.TrimSpace(list); len(list) == 0 || list[0] != '[' {
+				return fmt.Errorf("%s: not a list", key)
+			}
 			if err := json.Unmarshal(list, rows); err != nil {
 				return fmt.Errorf("%s: %w", key, err)
 			}
