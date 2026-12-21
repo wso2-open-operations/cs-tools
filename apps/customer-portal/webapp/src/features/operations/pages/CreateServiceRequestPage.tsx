@@ -58,7 +58,7 @@ import {
   isDateTimeField,
 } from "@features/operations/utils/serviceRequestValidation";
 import { datetimeLocalWallTimeToUtcMs } from "@features/support/utils/support";
-import { isRegisteredContact } from "@features/support/utils/watchList";
+import { isEligibleWatcher, isRegisteredContact } from "@features/support/utils/watchList";
 import { resolveDisplayTimeZone } from "@utils/dateTime";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import useGetProjectContacts from "@features/settings/api/useGetProjectContacts";
@@ -233,7 +233,9 @@ export default function CreateServiceRequestPage(): JSX.Element {
   const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
   const [isNavigatingAfterCreate, setIsNavigatingAfterCreate] = useState(false);
   const [isUploadingAttachments, setIsUploadingAttachments] = useState(false);
-  const [watchList, setWatchList] = useState<string[]>([]);
+  // The user's own edits to the watch list; null until they change it, so the
+  // pre-filled default below applies (and follows contacts that load late).
+  const [watchListEdit, setWatchList] = useState<string[] | null>(null);
 
   const { data: projectDetails, isLoading: isProjectLoading } =
     useGetProjectDetails(projectId || "");
@@ -401,6 +403,19 @@ export default function CreateServiceRequestPage(): JSX.Element {
       })),
     [contactsData],
   );
+
+  // Pre-fill the watch list the way the create-case form does: the creator and
+  // the project's eligible (registered) contacts, so the customer team is
+  // notified without having to add themselves. The user can still edit it.
+  const defaultWatchList = useMemo(() => {
+    const eligible = (contactsData ?? []).filter(isEligibleWatcher).map((c) => c.email);
+    const registered = new Set(contactOptions.map((o) => o.value));
+    const creator = userDetails?.email;
+    return Array.from(
+      new Set([...(creator && registered.has(creator) ? [creator] : []), ...eligible]),
+    );
+  }, [contactsData, contactOptions, userDetails?.email]);
+  const watchList = watchListEdit ?? defaultWatchList;
 
   const { mutateAsync: postCase, isPending: isCreatePending } = usePostCase();
   // Images in the description stay local previews until submit, when they are
@@ -744,6 +759,8 @@ export default function CreateServiceRequestPage(): JSX.Element {
     isCreatePending:
       isCreatePending ||
       isNavigatingAfterCreate ||
+      // Hold submit until the contacts load so the pre-filled watchers are not dropped.
+      (!!projectId && isContactsLoading) ||
       inlineImages.isUploadingImages,
   });
 
