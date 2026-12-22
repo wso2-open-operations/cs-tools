@@ -529,21 +529,59 @@ describe("ChangeCaseTypeDialog — S0 is Managed Cloud only", () => {
     });
   });
 
-  it("does not carry an S0 over on a project that is not Managed Cloud", () => {
-    render(
+  function renderCarriedOverS0(isManagedCloud: boolean, onSubmit = vi.fn()) {
+    return render(
       <ChangeCaseTypeDialog
         currentType="engagement"
         currentSeverity="S0"
-        isManagedCloud={false}
+        isManagedCloud={isManagedCloud}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
-        onSubmit={() => {}}
+        onSubmit={onSubmit}
+      />,
+    );
+  }
+
+  function pickIssueType(): void {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /issue type/i }));
+    fireEvent.click(screen.getByRole("option", { name: /^error$/i }));
+  }
+
+  it("does not carry an S0 over on a project that is not Managed Cloud", () => {
+    renderCarriedOverS0(false);
+    pickTargetAndAdvanceToFields(/^case$/i);
+    expect(screen.getByRole("combobox", { name: /^severity$/i })).not.toHaveTextContent(/s0/i);
+    // With the issue type picked, only the missing severity can block confirm.
+    pickIssueType();
+    advanceToReview();
+    expect(screen.getByRole("button", { name: /transfer to case/i })).toBeDisabled();
+  });
+
+  it("gives a carried-over S0 back once the project loads as Managed Cloud", () => {
+    const onSubmit = vi.fn();
+    const { rerender } = renderCarriedOverS0(false, onSubmit);
+    rerender(
+      <ChangeCaseTypeDialog
+        currentType="engagement"
+        currentSeverity="S0"
+        isManagedCloud
+        hasAttachments
+        isSubmitting={false}
+        onClose={() => {}}
+        onSubmit={onSubmit}
       />,
     );
     pickTargetAndAdvanceToFields(/^case$/i);
+    expect(screen.getByRole("combobox", { name: /^severity$/i })).toHaveTextContent(/s0/i);
+    pickIssueType();
     advanceToReview();
-    expect(screen.getByRole("button", { name: /transfer to case/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /transfer to case/i }));
+    expect(onSubmit).toHaveBeenCalledWith({
+      targetType: "case",
+      severity: "S0",
+      issueType: "error",
+    });
   });
 });
 
