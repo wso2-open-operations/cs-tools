@@ -18,8 +18,8 @@ import { Box, Skeleton, Typography, alpha, useTheme } from "@wso2/oxygen-ui";
 import { Inbox } from "@wso2/oxygen-ui-icons-react";
 import { Cell, Pie, PieChart } from "@wso2/oxygen-ui-charts-react";
 import { useState, type JSX, type KeyboardEvent, type SyntheticEvent } from "react";
-import type { BeWidgetPaletteColor } from "@api/backend/types";
 import type { PieSliceResult } from "@features/csm-dashboard/api/useWidgetPieData";
+import { distinctSliceColors } from "@features/csm-dashboard/utils/distinctSliceColors";
 import { useDarkMode } from "@utils/useDarkMode";
 
 const CHART_SIZE_PX = 180;
@@ -39,16 +39,6 @@ const LABEL_LEADER_ELBOW_PX = 14;
 /** Extra horizontal offset from the elbow to the text itself (a short flat
  * run, same shape as the reference design's own leader lines). */
 const LABEL_LEADER_RUN_PX = 10;
-
-/** Used in order when a slice's own config omits `color`. */
-const DEFAULT_COLOR_ROTATION: BeWidgetPaletteColor[] = [
-  "primary",
-  "warning",
-  "secondary",
-  "info",
-  "success",
-  "error",
-];
 
 interface DashboardPieChartProps {
   slices: PieSliceResult[];
@@ -117,10 +107,8 @@ export default function DashboardPieChart({
   const innerRadius = inlineLabels ? INLINE_LABELS_INNER_RADIUS_PX : INNER_RADIUS_PX;
   const outerRadius = inlineLabels ? INLINE_LABELS_OUTER_RADIUS_PX : OUTER_RADIUS_PX;
 
-  const colorFor = (slice: PieSliceResult, i: number): string => {
-    const key = slice.color ?? DEFAULT_COLOR_ROTATION[i % DEFAULT_COLOR_ROTATION.length];
-    return theme.palette[key].main;
-  };
+  // One colour per slice, never repeated while the palette has a spare.
+  const sliceColors = distinctSliceColors(slices, theme.palette);
 
   if (isLoading) {
     return (
@@ -217,7 +205,7 @@ export default function DashboardPieChart({
     const isRightHalf = cos >= 0;
     const endX = elbowX + (isRightHalf ? LABEL_LEADER_RUN_PX : -LABEL_LEADER_RUN_PX);
     const pct = total > 0 ? Math.round((slice.value / total) * 100) : 0;
-    const color = colorFor(slice, index);
+    const color = sliceColors[index];
     return (
       <g key={slice.label}>
         <path
@@ -341,8 +329,8 @@ export default function DashboardPieChart({
             {slices.map((slice, i) => (
               <Cell
                 key={slice.label}
-                fill={colorFor(slice, i)}
-                stroke={activeIndex === i ? colorFor(slice, i) : "none"}
+                fill={sliceColors[i]}
+                stroke={activeIndex === i ? sliceColors[i] : "none"}
                 strokeWidth={activeIndex === i ? 3 : 0}
               />
             ))}
@@ -411,7 +399,7 @@ export default function DashboardPieChart({
                   width: 10,
                   height: 10,
                   borderRadius: "50%",
-                  bgcolor: colorFor(slice, i),
+                  bgcolor: sliceColors[i],
                   flexShrink: 0,
                 }}
               />
