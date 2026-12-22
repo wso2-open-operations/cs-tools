@@ -19,6 +19,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import ProjectHub from "@features/project-hub/pages/ProjectHub";
 import { TestProviders } from "@utils/test-utils/TestProviders";
+import { ApiError } from "@utils/ApiError";
 
 vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router")>();
@@ -70,6 +71,19 @@ vi.mock("@api/useGetProjects", () => ({
   getTotalRecords: () => 1,
 }));
 
+const userDetailsState = vi.hoisted(() => ({
+  value: { data: undefined, isLoading: false, isError: false, error: null } as {
+    data: undefined;
+    isLoading: boolean;
+    isError: boolean;
+    error: unknown;
+  },
+}));
+
+vi.mock("@features/settings/api/useGetUserDetails", () => ({
+  default: () => userDetailsState.value,
+}));
+
 vi.mock("@hooks/useDebouncedValue", () => ({
   useDebouncedValue: (value: string) => value,
 }));
@@ -82,5 +96,29 @@ describe("ProjectHub", () => {
       </MemoryRouter></TestProviders>,
     );
     expect(screen.getByText("Your Projects (1)")).toBeInTheDocument();
+  });
+
+  it("shows the server error state, not the empty state, when user details fail", () => {
+    userDetailsState.value = {
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new ApiError(500, "Internal Server Error", "boom", "corr-1"),
+    };
+    render(
+      <TestProviders><MemoryRouter>
+        <ProjectHub />
+      </MemoryRouter></TestProviders>,
+    );
+    expect(screen.queryByText("No Projects Yet")).not.toBeInTheDocument();
+    expect(
+      screen.getByAltText("500 server error illustration"),
+    ).toBeInTheDocument();
+    userDetailsState.value = {
+      data: undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+    };
   });
 });

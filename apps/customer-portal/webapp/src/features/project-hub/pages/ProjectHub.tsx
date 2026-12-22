@@ -98,7 +98,12 @@ function ProjectHubContent(): JSX.Element {
   const { showLoader, hideLoader } = useLoader();
   const { isLoading: isAuthLoading } = useAsgardeo();
   useGetMetadata();
-  const { data: userDetails, isLoading: isLoadingUserDetails } = useGetUserDetails();
+  const {
+    data: userDetails,
+    isLoading: isLoadingUserDetails,
+    isError: isUserDetailsError,
+    error: userDetailsError,
+  } = useGetUserDetails();
   const { canChoose: canChooseView } = useProjectsView();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const debouncedSearchQuery = useDebouncedValue(
@@ -108,9 +113,9 @@ function ProjectHubContent(): JSX.Element {
 
   const {
     data,
-    error,
+    error: projectsError,
     isLoading,
-    isError,
+    isError: isProjectsError,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -119,6 +124,11 @@ function ProjectHubContent(): JSX.Element {
     pageSize: PROJECT_HUB_PROJECTS_PAGE_SIZE,
     applyProjectsView: true,
   });
+
+  // The projects query is disabled until /users/me succeeds, so a failed
+  // /users/me would otherwise look like an empty project list.
+  const isError = isProjectsError || isUserDetailsError;
+  const error = userDetailsError ?? projectsError;
 
   const projects = useMemo(() => flattenProjectPages(data), [data]);
   const totalRecords = getTotalRecords(data);
