@@ -54,6 +54,11 @@ describe("distinctSliceColors", () => {
     expect(got[1]).not.toBe("#1111AA");
   });
 
+  it("falls back to the rotation for a colour the palette doesn't have", () => {
+    const slices = [{ color: "purple" as unknown as "info" }, {}];
+    expect(distinctSliceColors(slices, palette)).toEqual(["#1111aa", "#ffaa00"]);
+  });
+
   it("moves to shades once every main colour is used", () => {
     const got = distinctSliceColors(Array.from({ length: 8 }, () => ({})), palette);
     expect(new Set(got).size).toBe(8);

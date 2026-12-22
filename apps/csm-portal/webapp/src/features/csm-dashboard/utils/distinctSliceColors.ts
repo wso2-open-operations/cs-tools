@@ -51,10 +51,13 @@ export function distinctSliceColors(
   slices: ReadonlyArray<{ color?: BeWidgetPaletteColor }>,
   palette: SlicePalette,
 ): string[] {
-  const preferred = slices.map(
-    (slice, i) =>
-      palette[slice.color ?? DEFAULT_SLICE_COLOR_ROTATION[i % DEFAULT_SLICE_COLOR_ROTATION.length]].main,
-  );
+  // A slice's colour comes from the dashboard config unchecked, so a key the
+  // palette doesn't have falls back to the rotation instead of crashing.
+  const lookup: Partial<Record<string, PaletteEntry>> = palette;
+  const preferred = slices.map((slice, i) => {
+    const rotation = palette[DEFAULT_SLICE_COLOR_ROTATION[i % DEFAULT_SLICE_COLOR_ROTATION.length]];
+    return ((slice.color && lookup[slice.color]) || rotation).main;
+  });
   const used = new Set<string>();
   const result: (string | undefined)[] = preferred.map((color) => {
     const key = color.toLowerCase();
