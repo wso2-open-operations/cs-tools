@@ -55,6 +55,7 @@ const NONE = {
   // by default, true only for a qualifying role) -- see each flag's own doc
   // comment.
   canViewTeamSchedule: false,
+  isSmeScheduleOnly: false,
   canViewSettings: false,
   canViewSettingsSection: false,
   canViewWorkItemsStaffView: false,
@@ -186,6 +187,7 @@ describe("getPortalAccess", () => {
       canViewStaffSections: true,
       // Both are full access -- qualify for all three allow-list flags too.
       canViewTeamSchedule: true,
+      isSmeScheduleOnly: false,
       canViewSettings: true,
       canViewSettingsSection: true,
       canViewWorkItemsStaffView: true,
@@ -979,6 +981,36 @@ describe("getPortalAccess", () => {
         hasAnyRole: true,
         canViewIncidents: true,
         canAssignIncidentToSelf: true,
+        // Its own SME teams' Team Schedule, narrowed by the backend.
+        canViewTeamSchedule: true,
+        isSmeScheduleOnly: true,
+      });
+    });
+
+    describe("isSmeScheduleOnly", () => {
+      it("is the product_team role without any role that holds the backend's PermView", () => {
+        expect(getPortalAccess(["product_team"]).isSmeScheduleOnly).toBe(true);
+        expect(getPortalAccess(["Product_Team"]).isSmeScheduleOnly).toBe(true);
+        // comment_updater is not a PermView holder, so the backend narrows this caller too.
+        expect(getPortalAccess(["product_team", "comment_updater"]).isSmeScheduleOnly).toBe(true);
+      });
+
+      it.each(["viewer", "escalator", "attachment_downloader", "usage_metrics_viewer", "cs_engineer", "admin", "timecard_approver", "dashboard_designer", "security_team"])(
+        "is off when product_team is combined with %s, which the backend does not narrow",
+        (role) => {
+          expect(getPortalAccess(["product_team", role]).isSmeScheduleOnly).toBe(false);
+        },
+      );
+
+      it("is off without product_team, and while roles are not loaded", () => {
+        expect(getPortalAccess(["comment_updater"]).isSmeScheduleOnly).toBe(false);
+        expect(getPortalAccess([]).isSmeScheduleOnly).toBe(false);
+        expect(getPortalAccess(undefined).isSmeScheduleOnly).toBe(false);
+      });
+
+      it("still lets product_team see the Team Schedule section, with nothing else of the schedule's staff access", () => {
+        expect(getPortalAccess(["product_team"]).canViewTeamSchedule).toBe(true);
+        expect(getPortalAccess(["product_team"]).canWrite).toBe(false);
       });
     });
 

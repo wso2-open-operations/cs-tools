@@ -798,10 +798,11 @@ func main() {
 	route("GET /engagement-allocations/{id}/updates", handler.PermView, engagementAllocationHandler.ListEngagementAllocationUpdates)
 	route("POST /engagement-allocations/{id}/updates", handler.PermWrite, engagementAllocationHandler.CreateEngagementAllocationUpdate)
 
-	// Team Schedule. Reads only for now, so everything sits under view: any
-	// role that can see the portal can see who is on the rota. Editing the
-	// rota is a lead's job and will need a permission of its own when the
-	// write routes land -- see the plan's Phase 2b.
+	// Team Schedule. Most routes sit under view: any role that can see the
+	// portal can see who is on the rota. The six rota reads use
+	// PermViewSmeSchedule instead, which also admits product_team, narrowed
+	// to its own SME teams by ScheduleHandler.WithSmeScope. Editing the rota
+	// is a lead's job and has its own permissions.
 	// One SCIM phone cache for the Case Paging reads: the paging chain and the
 	// readiness strip ask about the same people.
 	// Case Paging reads a person's profile number from entity-service
@@ -810,13 +811,13 @@ func main() {
 	// PAGING_PHONE_SCIM_FALLBACK=false turns that off.
 	pagingPhones := handler.NewPagingPhoneChecker(scimClient).
 		WithSCIMFallback(strings.TrimSpace(os.Getenv("PAGING_PHONE_SCIM_FALLBACK")) != "false")
-	scheduleHandler := handler.NewScheduleHandler(customerEntityClient).WithPagingPhones(pagingPhones)
+	scheduleHandler := handler.NewScheduleHandler(customerEntityClient).WithPagingPhones(pagingPhones).WithSmeScope(accessGuard, customerEntityClient)
 	rotaGenerateHandler := handler.NewRotaGenerateHandler(customerEntityClient)
-	route("GET /team-schedule/catalogue", handler.PermView, scheduleHandler.GetScheduleCatalogue)
-	route("POST /team-schedule/assignments/search", handler.PermView, scheduleHandler.SearchScheduleAssignments)
-	route("POST /team-schedule/absences/search", handler.PermView, scheduleHandler.SearchScheduleAbsences)
-	route("POST /team-schedule/engagement-allocations/search", handler.PermView, scheduleHandler.SearchScheduleEngagementAllocations)
-	route("POST /team-schedule/public-holidays/search", handler.PermView, scheduleHandler.SearchSchedulePublicHolidays)
+	route("GET /team-schedule/catalogue", handler.PermViewSmeSchedule, scheduleHandler.GetScheduleCatalogue)
+	route("POST /team-schedule/assignments/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleAssignments)
+	route("POST /team-schedule/absences/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleAbsences)
+	route("POST /team-schedule/engagement-allocations/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleEngagementAllocations)
+	route("POST /team-schedule/public-holidays/search", handler.PermViewSmeSchedule, scheduleHandler.SearchSchedulePublicHolidays)
 	// The holiday editor: anyone may read it; adding and removing a day is for a
 	// portal or rota admin, which entity-service decides (403 with its reason).
 	route("GET /team-schedule/public-holidays", handler.PermView, scheduleHandler.ListPublicHolidays)
@@ -836,7 +837,7 @@ func main() {
 	route("PATCH /team-schedule/assignments/{id}", handler.PermWrite, scheduleHandler.UpdateScheduleAssignment)
 	route("DELETE /team-schedule/assignments/{id}", handler.PermWrite, scheduleHandler.DeleteScheduleAssignment)
 	route("GET /team-schedule/activity", handler.PermView, scheduleHandler.GetScheduleActivity)
-	route("GET /team-schedule/edit-markers", handler.PermView, scheduleHandler.GetScheduleEditMarkers)
+	route("GET /team-schedule/edit-markers", handler.PermViewSmeSchedule, scheduleHandler.GetScheduleEditMarkers)
 	route("GET /team-schedule/my-lead-teams", handler.PermView, scheduleHandler.GetMyLeadTeams)
 	// Case Paging tab: who is on each tier of the paging chain, one change to
 	// it, and whether every chain has someone to page over the coming days.
