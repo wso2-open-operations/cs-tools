@@ -52,6 +52,8 @@ type fakeWCRRepo struct {
 	claimArgs []string
 	claimNil  bool
 	released  []string
+	// claimedAt is when Claim grants the claim; zero is now.
+	claimedAt time.Time
 	// projectBooked is what ProjectBookedByOtherOrg answers; bookingArgs what it was asked.
 	projectBooked bool
 	bookingArgs   []string
@@ -75,7 +77,11 @@ func (f *fakeWCRRepo) Claim(_ context.Context, id, by string, ttl time.Duration)
 	if f.claimNil {
 		return nil, nil
 	}
-	until := time.Now().Add(ttl)
+	at := f.claimedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	until := at.Add(ttl)
 	f.stored.ApplyClaimedBy, f.stored.ApplyClaimedUntil = &by, &until
 	out := *f.stored
 	return &out, nil
@@ -496,6 +502,47 @@ func TestWSO2CloudDatesCheckedAtClaimTime(t *testing.T) {
 	if err := checkWSO2CloudDatesStillAhead(r, midnight.Add(time.Minute)); err == nil {
 		t.Fatal("checked after midnight: want the contract end refused")
 	}
+}
+
+// Through Claim and Resolve, with the clock either side of midnight (UTC) on the day the contract ends.
+func TestWSO2CloudRequestService_ApprovalAcrossMidnight(t *testing.T) {
+	midnight := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	before, after := midnight.Add(-time.Minute), midnight.Add(time.Minute)
+	setup := func(claimedAt time.Time) (*fakeWCRRepo, *wso2CloudRequestService) {
+		repo := &fakeWCRRepo{claimedAt: claimedAt, stored: &domain.WSO2CloudRequest{
+			ID: testWCRID, Type: domain.WSO2CloudRequestUpgradeOrganization, TargetID: testCloudOrgID,
+			RequestedBy: "requester@wso2.com", Status: domain.WSO2CloudRequestPending, ContractEnd: strp("2026-12-22"),
+		}}
+		svc := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).(*wso2CloudRequestService)
+		svc.now = func() time.Time { return before }
+		return repo, svc
+	}
+	ctx := wcrUserCtx("approver@wso2.com")
+
+	t.Run("claimed before midnight, recorded after it", func(t *testing.T) {
+		repo, svc := setup(before)
+		if _, err := svc.Claim(ctx, testWCRID); err != nil {
+			t.Fatal(err)
+		}
+		svc.now = func() time.Time { return after }
+		if _, err := svc.Resolve(ctx, testWCRID, domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved}); err != nil {
+			t.Fatalf("the change was applied under a claim taken in time, but its approval was refused: %v", err)
+		}
+		if repo.resolveArgs == nil {
+			t.Fatal("the approval was not recorded")
+		}
+	})
+	t.Run("midnight passes before the claim is granted", func(t *testing.T) {
+		repo, svc := setup(after)
+		_, err := svc.Claim(ctx, testWCRID)
+		var ce *apierror.ConflictError
+		if !errors.As(err, &ce) || !strings.Contains(ce.Msg, "contract end") {
+			t.Fatalf("got %v, want the contract end ConflictError", err)
+		}
+		if repo.claimArgs == nil || len(repo.released) != 1 {
+			t.Fatalf("claimed %v, released %v: want the claim taken and released", repo.claimArgs, repo.released)
+		}
+	})
 }
 
 func TestCheckWSO2CloudContractEnd(t *testing.T) {

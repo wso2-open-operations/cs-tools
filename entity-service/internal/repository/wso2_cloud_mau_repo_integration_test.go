@@ -208,6 +208,12 @@ func TestWSO2CloudMAURepository(t *testing.T) {
 	if got[1].Month != "2026-11" || got[1].ActiveUsers != 2 {
 		t.Fatalf("initech's November, written by the newer computation's first batch = %+v", got[1])
 	}
+	// Only that month: October's counts are older than the November computation and stay.
+	got, err = repo.OrgMonths(ctx, "acme", 12)
+	must(err)
+	if got[2].Month != "2026-10" || got[2].ActiveUsers != 7 {
+		t.Fatalf("acme's October after a November computation = %+v", got[2])
+	}
 
 	// The checks refuse what the service would never send.
 	if _, err := pool.Exec(ctx, `INSERT INTO wso2_cloud_org_mau VALUES ('ACME', '2026-09-01', 1, now())`); err == nil {

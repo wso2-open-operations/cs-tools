@@ -13391,7 +13391,8 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied
   in WSO2 Cloud cannot be rejected or cancelled half-way. A claim is also refused (409) when the request's dates
   have passed since it was raised (`checkWSO2CloudDatesStillAhead`: contract end no longer after today, AI credit
-  allowance ending before today, UTC), so nothing already over is sent to WSO2 Cloud.
+  allowance ending before today, UTC), checked before the Salesforce reads and again as of when the claim was granted
+  (released if midnight passed in between), so nothing already over is sent to WSO2 Cloud.
 - **The link call** gets at most 20s and always leaves 5s of the request's deadline; its outcome is stored on a
   detached context, so a slow Salesforce or a caller that gave up is recorded as a failed link (safe to retry), and
   a late failure never overwrites a recorded `linked`.

@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -86,12 +87,14 @@ type wso2CloudRequestService struct {
 	// (wso2_cloud_approver or admin) and the cancel rule, which this service has no role list to check. Empty refuses
 	// them all.
 	csmPortalBackendClientID string
+	// now is time.Now; tests replace it to put an approval either side of midnight (UTC).
+	now func() time.Time
 }
 
 // NewWSO2CloudRequestService constructs a WSO2CloudRequestService. salesforce may be nil (Sales Entity not
 // configured); every call that needs it is then a ServiceUnavailableError, and internal upgrades still work.
 func NewWSO2CloudRequestService(repo repository.WSO2CloudRequestRepository, access AccessService, salesforce WSO2CloudSalesforce, csmPortalBackendClientID string) WSO2CloudRequestService {
-	return &wso2CloudRequestService{repo: repo, access: access, salesforce: salesforce, csmPortalBackendClientID: csmPortalBackendClientID}
+	return &wso2CloudRequestService{repo: repo, access: access, salesforce: salesforce, csmPortalBackendClientID: csmPortalBackendClientID, now: time.Now}
 }
 
 // requireCSMPortalBackend admits an internal caller signed in as a person and calling through the CSM portal
@@ -242,7 +245,7 @@ func (s *wso2CloudRequestService) Resolve(ctx context.Context, id string, req do
 		// An approval is recorded only by the person whose claim is still live: the change was applied under it. A
 		// lapsed claim may have let someone else claim and apply the change again, so this one is refused and the
 		// approver approves again, which reapplies nothing that is already in place.
-		if !holdsLiveClaim(current, resolvedBy, time.Now()) {
+		if !holdsLiveClaim(current, resolvedBy, s.now()) {
 			return domain.WSO2CloudRequest{}, &apierror.ConflictError{Msg: "an approval is recorded only while the approver holds the request's claim, " +
 				"and this claim has lapsed or is someone else's; approve the request again"}
 		}
@@ -314,7 +317,7 @@ func (s *wso2CloudRequestService) notActionableNow(ctx context.Context, id, verb
 	if current.Status != domain.WSO2CloudRequestPending {
 		return &apierror.ConflictError{Msg: "this request has already been " + string(current.Status)}
 	}
-	if current.ApplyClaimedBy != nil && current.ApplyClaimedUntil != nil && current.ApplyClaimedUntil.After(time.Now()) {
+	if current.ApplyClaimedBy != nil && current.ApplyClaimedUntil != nil && current.ApplyClaimedUntil.After(s.now()) {
 		// Who is applying it is on the request (applyClaimedBy); it is not put in the message, which is logged.
 		return &apierror.ConflictError{Msg: "this request is being approved and the change is being applied in WSO2 Cloud, so it cannot be " +
 			verb + " now. Try again in a few minutes."}
@@ -342,7 +345,7 @@ func (s *wso2CloudRequestService) Claim(ctx context.Context, id string) (domain.
 	if err := checkMayDecide(current, domain.WSO2CloudRequestApproved, by); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
-	if err := checkWSO2CloudDatesStillAhead(current, time.Now().UTC()); err != nil {
+	if err := checkWSO2CloudDatesStillAhead(current, s.now().UTC()); err != nil {
 		return domain.WSO2CloudRequest{}, err
 	}
 	if isCustomerUpgrade(current) && current.SalesforceAccountID != nil && current.SalesforceProjectID != nil {
@@ -358,6 +361,18 @@ func (s *wso2CloudRequestService) Claim(ctx context.Context, id string) (domain.
 	}
 	if claimed == nil {
 		return domain.WSO2CloudRequest{}, s.notActionableNow(ctx, id, "claimed")
+	}
+	// The Salesforce reads above take time, so midnight (UTC) may have passed since the dates were checked. Resolve
+	// checks them as of when the claim was taken, so check that same moment here: otherwise WSO2 Cloud is changed
+	// under a claim whose approval is then refused.
+	if claimed.ApplyClaimedUntil != nil {
+		if err := checkWSO2CloudDatesStillAhead(*claimed, wso2CloudClaimTakenAt(*claimed)); err != nil {
+			if _, releaseErr := s.repo.ReleaseClaim(ctx, id, by); releaseErr != nil {
+				// The claim lapses by itself; until then the request cannot be rejected or cancelled.
+				slog.WarnContext(ctx, "wso2 cloud request: could not release a claim whose dates have passed", "requestId", id, "err", releaseErr)
+			}
+			return domain.WSO2CloudRequest{}, err
+		}
 	}
 	return *claimed, nil
 }
