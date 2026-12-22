@@ -81,9 +81,9 @@ func (f *fakePublicHolidaySvc) Add(_ context.Context, req domain.AddPublicHolida
 	return domain.AddPublicHolidaysResponse{Stored: len(req.Holidays)}, nil
 }
 
-// Remove records the country and date.
-func (f *fakePublicHolidaySvc) Remove(_ context.Context, country, date string) error {
-	f.gotRemove = country + "|" + date
+// Remove records the country, date and kind.
+func (f *fakePublicHolidaySvc) Remove(_ context.Context, country, date, kind string) error {
+	f.gotRemove = country + "|" + date + "|" + kind
 	return f.err
 }
 
@@ -128,8 +128,13 @@ func TestManualPublicHolidayRoutes(t *testing.T) {
 		if w.Code != http.StatusNoContent {
 			t.Fatalf("status %d: %s", w.Code, w.Body.String())
 		}
-		if svc.gotRemove != "Sri Lanka|2026-12-25" {
+		if svc.gotRemove != "Sri Lanka|2026-12-25|" {
 			t.Fatalf("path not passed through: %q", svc.gotRemove)
+		}
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete,
+			"/team-schedule/public-holidays/Sri%20Lanka/2026-12-24?kind=YEAR_END_VACATION", nil))
+		if svc.gotRemove != "Sri Lanka|2026-12-24|YEAR_END_VACATION" {
+			t.Fatalf("kind not passed through: %q", svc.gotRemove)
 		}
 	})
 	t.Run("a refusal keeps its status", func(t *testing.T) {
