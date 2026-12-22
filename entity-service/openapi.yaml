@@ -11942,8 +11942,9 @@ paths:
         Postgres: inserts a customer_call row. state defaults to pending_on_wso2
         (a customer-raised request). pending_on_customer is accepted when an agent
         raises the request from the CSM portal; the customer must approve before it
-        becomes pending_on_wso2. The call request's number is not generated on this
-        data source yet (returned as an empty string on read).
+        becomes pending_on_wso2. The case must be in Work in progress, Awaiting info,
+        Waiting on WSO2, Solution proposed or Reopened (announcements are not checked);
+        any other state is a 409 naming it. The number comes from the CSTASK series.
       operationId: createCallRequest
       requestBody:
         required: true
@@ -11972,6 +11973,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: Case not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The case is not in a state that accepts call requests.
           content:
             application/json:
               schema:
