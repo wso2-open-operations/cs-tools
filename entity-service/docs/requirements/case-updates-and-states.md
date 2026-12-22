@@ -173,8 +173,8 @@ changed the state sends the notification and the old-system update.
 **CAS-240** Severity can only be changed on a **case**. For the other four kinds the request
 shall be refused. Valid values are catastrophic, critical, high, medium and low.
 
-**CAS-240a** Raising a case to catastrophic (S0) follows CAS-022a: refused unless the case's
-project accepts S0. A case already at S0 may be sent S0 again.
+**CAS-240a** A severity change to catastrophic (S0) follows CAS-022a: refused unless the
+case's project accepts S0, even when the case is already S0.
 
 **CAS-241** A severity change shall: add a history entry; cancel the case's old SLA clocks and
 start new ones for the new severity, re-pausing them if the case is currently paused;
