@@ -29,7 +29,17 @@ export const PROJECT_HUB_SKELETON_CARD_COUNT = 3;
 export const PROJECT_HUB_REDIRECT_LOADER_MESSAGE =
   "Redirecting, this may take a moment…";
 
-export const PROJECT_HUB_ERROR_TITLE = "Something Went Wrong";
+export const PROJECT_HUB_ERROR_TITLE = "Something went wrong";
+
+export const PROJECT_HUB_ERROR_DETAIL =
+  "An internal server error prevented your projects from loading. Please refresh the page or try again shortly.";
+
+export const PROJECT_HUB_ERROR_SUPPORT_PREFIX =
+  "If the issue persists, please contact";
+
+export const PROJECT_HUB_ERROR_RETRY_LABEL = "Try again";
+
+export const PROJECT_HUB_ERROR_SUPPORT_EMAIL = "support@choreolabs.com";
 
 export const PROJECT_HUB_ERROR_SUBTITLE =
   "We couldn't load the data right now. Please try again or refresh the page.";

@@ -40,6 +40,7 @@ import ProjectViewTabs from "@features/project-hub/components/ProjectViewTabs";
 import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import ProjectCard from "@features/project-hub/components/ProjectCard";
 import ProjectCardSkeleton from "@features/project-hub/components/project-card/ProjectCardSkeleton";
+import ProjectHubLoadError from "@features/project-hub/components/ProjectHubLoadError";
 import PartnerGlobalSearch from "@features/project-hub/components/PartnerGlobalSearch";
 import UserGlobalSearch from "@features/project-hub/components/UserGlobalSearch";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
@@ -51,6 +52,7 @@ import { useAsgardeo } from "@asgardeo/react";
 import EmptyIcon from "@components/empty-state/EmptyIcon";
 import SearchNoResultsIcon from "@components/empty-state/SearchNoResultsIcon";
 import ApiErrorState from "@components/error/ApiErrorState";
+import { isForbiddenError, isUnauthorizedError } from "@utils/ApiError";
 import AccountSuspendedPage from "@/components/access-control/AccountSuspendedPage";
 import {
   PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE,
@@ -103,6 +105,7 @@ function ProjectHubContent(): JSX.Element {
     isLoading: isLoadingUserDetails,
     isError: isUserDetailsError,
     error: userDetailsError,
+    refetch: refetchUserDetails,
   } = useGetUserDetails();
   const { canChoose: canChooseView } = useProjectsView();
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -114,8 +117,9 @@ function ProjectHubContent(): JSX.Element {
   const {
     data,
     error: projectsError,
-    isLoading,
+    isLoading: isProjectsLoading,
     isError: isProjectsError,
+    refetch: refetchProjects,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -128,6 +132,9 @@ function ProjectHubContent(): JSX.Element {
   // The projects query is disabled until /users/me succeeds, so a failed
   // /users/me would otherwise look like an empty project list.
   const isError = isProjectsError || isUserDetailsError;
+  // Until /users/me settles (retries included) the projects query is disabled and
+  // reports not-loading, which would flash the empty state.
+  const isLoading = isProjectsLoading || isLoadingUserDetails;
   const error = userDetailsError ?? projectsError;
 
   const projects = useMemo(() => flattenProjectPages(data), [data]);
@@ -462,10 +469,19 @@ function ProjectHubContent(): JSX.Element {
               px: 2,
             }}
           >
-            <ApiErrorState
-              error={error}
-              fallbackMessage={`${PROJECT_HUB_ERROR_TITLE}\n${PROJECT_HUB_ERROR_SUBTITLE}`}
-            />
+            {isUnauthorizedError(error) || isForbiddenError(error) ? (
+              <ApiErrorState
+                error={error}
+                fallbackMessage={`${PROJECT_HUB_ERROR_TITLE}\n${PROJECT_HUB_ERROR_SUBTITLE}`}
+              />
+            ) : (
+              <ProjectHubLoadError
+                error={error}
+                onRetry={() => {
+                  void (isUserDetailsError ? refetchUserDetails() : refetchProjects());
+                }}
+              />
+            )}
           </Box>
         );
       case ProjectHubContentView.NO_GRID:
