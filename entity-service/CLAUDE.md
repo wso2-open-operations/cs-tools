@@ -5445,6 +5445,15 @@ The CSM portal's "Change case type" sends `{type, ...companions}`. Code:
 - **Internal callers only** (`RequireInternalCaller`, 403 otherwise). There is no
   role layer here, and a customer's session must
   not be able to re-type a case through whatever PATCH the customer portal forwards.
+- **S0 needs a project that accepts it.** `requireProjectAcceptsS0` (`case_service.go`) refuses
+  catastrophic with a 400 unless the project type's `accepted_severity_values` holds `S0`
+  (0130 and 0326: Managed Cloud Subscription and Internal App Support). It reads that list, not a
+  type name, because the customer portal offers S0 from the same list. It runs on a transfer into
+  `case` at S0 (before the transaction), on `CreateCase` at S0 for every type but a service
+  request, and on every severity change to S0, a case already at S0 included (its earlier read is
+  unlocked, so exempting it let a concurrent downgrade be undone unchecked). It is a service check,
+  not a trigger, read in the caller's scope; skipped when `referenceDataRepo` is not wired. The CSM
+  portal's dialogs offer S0 on Managed Cloud only (`subscriptionType`), stricter than this list.
 - **One transaction.** The Postgres statements run in a single transaction; a failure (a
   missing row, a constraint) rolls all of it back. The state of the new row is carried from the old one.
 - **A write picks its extension table from the row that exists, not from `work_item.type`.**
