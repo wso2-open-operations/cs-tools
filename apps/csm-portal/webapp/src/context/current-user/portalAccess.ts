@@ -368,23 +368,15 @@ export interface PortalAccess {
    * reported live, a `viewer` who also held `attachment_downloader` could
    * still see Team Schedule under the old exactly-`{viewer}` check.
    *
-   * `product_team` alone is not enough: the tab also needs the caller to be on
-   * at least one SME team (`smeMembership`, see {@link getPortalAccess}). It
-   * stays on until the membership is known to be empty, so a direct link is not
-   * bounced while the catalogue loads; the backend refuses the reads either way.
+   * `product_team` also needs at least one SME team (`smeMembership`). The tab
+   * stays on until membership is known to be empty, so a direct link is not
+   * bounced while the catalogue loads.
    */
   canViewTeamSchedule: boolean;
   /**
-   * The Team Schedule narrowed to the caller's own SME teams, read-only: the
-   * `product_team` role without `cs_engineer` or `admin` (the backend's
-   * `PermWrite` holders, who see every schedule). Holding `viewer` or another
-   * read role beside it does not lift it: those roles never offer Team
-   * Schedule themselves, so `product_team` is the only reason the caller is
-   * here. Mirrors the backend's `ScheduleHandler.smeLimited` exactly -- it
-   * narrows the very same callers -- so the page shows only the SME family
-   * and none of the edit, paging or access controls those callers' requests
-   * would be refused for. The backend's own narrowing is the real gate; this
-   * only keeps the page from offering what it would refuse.
+   * The Team Schedule narrowed to the caller's own SME teams, read-only:
+   * `product_team` without `cs_engineer` or `admin`. Mirrors the backend's
+   * `ScheduleHandler.smeLimited`; the backend narrowing is the real gate.
    */
   isSmeScheduleOnly: boolean;
   /**
