@@ -3637,6 +3637,8 @@ export default function CsmCaseDetailPage(): JSX.Element {
         <ChangeCaseTypeDialog
           currentType={c.caseType ?? "case"}
           currentSeverity={c.severity}
+          // S0 is reserved for Managed Cloud, same as ChangeSeverityDialog above.
+          isManagedCloud={caseProject?.subscriptionType === "managed_cloud_subscription"}
           hasAttachments={attachmentList.length > 0}
           currentProjectName={c.projectName}
           currentDeploymentName={c.productContext.deployment}
