@@ -247,3 +247,50 @@ func TestHandleRe(t *testing.T) {
 		}
 	}
 }
+
+// A failed Directory call's error is logged, so it must not carry the address,
+// the id looked up or the token endpoint's answer.
+func TestRegionalDirectory_ErrorsAreSafeToLog(t *testing.T) {
+	const userID = "6b1f0c2e-8f6b-4f0a-9d5c-5b1f2a3c4d5e"
+	lookup := func(t *testing.T, tokenURL, baseURL string) string {
+		t.Helper()
+		client, err := newDirectoryClient(directoryConfig{BaseURL: baseURL, TokenURL: tokenURL, ClientID: "id", ClientSecret: "test-value"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := regionalDirectory{regions: []string{"us"}, clients: map[string]directoryLookup{"us": client}}
+		_, err = d.User(context.Background(), "", userID)
+		if err == nil {
+			t.Fatal("no error")
+		}
+		for _, leaked := range []string{userID, "127.0.0.1", "http://", "private detail"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Errorf("the error carries %q: %v", leaked, err)
+			}
+		}
+		return err.Error()
+	}
+	token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer token.Close()
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"invalid_client","error_description":"private detail"}`, http.StatusUnauthorized)
+	}))
+	defer refusing.Close()
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	defer failing.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+
+	if got := lookup(t, token.URL, gone.URL); !strings.Contains(got, "could not be made") {
+		t.Errorf("unreachable: %s", got)
+	}
+	if got := lookup(t, refusing.URL, failing.URL); !strings.Contains(got, "refused with status 401") {
+		t.Errorf("token refused: %s", got)
+	}
+	if got := lookup(t, token.URL, failing.URL); !strings.Contains(got, "status 500") {
+		t.Errorf("a status is still named: %s", got)
+	}
+}

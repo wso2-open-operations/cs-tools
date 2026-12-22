@@ -20131,11 +20131,13 @@ paths:
         409 with errorCode wso2_cloud_billing_account_unclear when the
         organization has several wire accounts and none is clearly the one to use
         (nothing is created), 409 when the subscription is no longer in WSO2
-        Cloud; 502 when the CSM portal was
+        Cloud or is for another product than the request's; 502 when the CSM portal was
         not authorized or the change could not be applied for another reason.
-        403 for the request's own requester, except on a customer upgrade (it
-        needs no approval, so its requester may apply it), 409 when it is no
-        longer pending. A customer upgrade is checked first: when its Salesforce account no
+        403 without the approver role or admin, and for the request's own
+        requester, who is anyone with the same name before the @ of their email.
+        A customer upgrade is the exception to the second: its requester may
+        retry one left pending, but only if they also hold the approver role or
+        admin; otherwise an approver has to. 409 when it is no longer pending. A customer upgrade is checked first: when its Salesforce account no
         longer has an active subscription the answer is 409 with errorCode
         wso2_cloud_no_subscription and nothing is applied. Once approved, its
         organization is linked to the account in Salesforce; a failed link does
@@ -20541,6 +20543,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: You made too many WSO2 Cloud billing reads (WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_billing_rate_limited.
+          headers:
+            Retry-After:
+              description: Seconds until the next read is allowed.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
           content:
@@ -20606,6 +20618,16 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: AI credit usage is not available in that region yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: You made too many WSO2 Cloud billing reads (WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_billing_rate_limited.
+          headers:
+            Retry-After:
+              description: Seconds until the next read is allowed.
+              schema: {type: integer}
           content:
             application/json:
               schema:
@@ -20687,6 +20709,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: You made too many WSO2 Cloud billing reads (WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_billing_rate_limited.
+          headers:
+            Retry-After:
+              description: Seconds until the next read is allowed.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
           content:
@@ -20759,7 +20791,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "429":
-          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
+          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user; one that names no region counts once per region); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
           headers:
             Retry-After:
               description: Seconds until the next lookup is allowed.
@@ -20858,7 +20890,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "429":
-          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
+          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user; one that names no region counts once per region); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
           headers:
             Retry-After:
               description: Seconds until the next lookup is allowed.
@@ -20933,7 +20965,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "429":
-          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
+          description: You made too many WSO2 Cloud directory lookups (WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE / _PER_DAY, per user; one that names no region counts once per region); Retry-After says when to try again. errorCode wso2_cloud_directory_rate_limited.
           headers:
             Retry-After:
               description: Seconds until the next lookup is allowed.
@@ -21019,6 +21051,16 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: WSO2 Cloud has no such organization in that region (most likely the wrong region was chosen).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: You made too many WSO2 Cloud billing reads (WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE / _PER_DAY, per user); Retry-After says when to try again. errorCode wso2_cloud_billing_rate_limited.
+          headers:
+            Retry-After:
+              description: Seconds until the next read is allowed.
+              schema: {type: integer}
           content:
             application/json:
               schema:

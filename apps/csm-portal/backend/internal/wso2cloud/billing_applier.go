@@ -40,6 +40,12 @@ type billingClient interface {
 // no longer one of the organization's.
 var ErrSubscriptionGone = errors.New("the subscription is no longer in WSO2 Cloud")
 
+// ErrSubscriptionProduct is returned when the subscription an upgrade names is
+// for another product than the request says: the plan was checked against the
+// request's product, so it is not a plan of that subscription. Nothing is
+// changed; the request has to be raised again.
+var ErrSubscriptionProduct = errors.New("the subscription is for another product")
+
 // ErrBillingAccountUnclear is returned when the organization has several
 // active wire billing accounts and its subscriptions do not show which one to
 // use. Nothing is created, so no further wire account is added.
@@ -115,6 +121,9 @@ func (a BillingApplier) applyUpgrade(ctx context.Context, req Request, rec Recor
 	i := slices.IndexFunc(subs, func(s Subscription) bool { return s.ID == subscriptionID })
 	if i < 0 {
 		return ErrSubscriptionGone
+	}
+	if subs[i].Product != deref(req.Product) {
+		return ErrSubscriptionProduct
 	}
 	if subs[i].PlanCode == planCode {
 		// Already on the plan (a retry after the change went through, or a change made

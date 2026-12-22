@@ -216,7 +216,7 @@ func strp(s string) *string { return &s }
 
 func upgrade() Request {
 	return Request{ID: "r1", Number: "WCR0000007", Type: "upgrade_organization", TargetID: "org-1",
-		SubscriptionID: strp("sub-1"), PlanCode: strp("identity-enterprise"), Reason: strp("Customer email of 1 Dec"),
+		Product: strp("identity"), SubscriptionID: strp("sub-1"), PlanCode: strp("identity-enterprise"), Reason: strp("Customer email of 1 Dec"),
 		ContractEnd: strp("2027-11-30")}
 }
 
@@ -427,6 +427,17 @@ func TestBillingApplier_Refusals(t *testing.T) {
 		err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{})
 		if !errors.Is(err, ErrSubscriptionGone) || f.created != 0 {
 			t.Fatalf("got %v, created %d", err, f.created)
+		}
+	})
+	t.Run("a subscription of another product", func(t *testing.T) {
+		// Also when it is already on the plan: its contract end must not be changed either.
+		for _, plan := range []string{"integration-payg", "identity-enterprise"} {
+			f := newFakeBilling(t)
+			f.subsBody = `[{"id":"sub-1","product":"integration","plan_code":"` + plan + `","status":"active"}]`
+			err := (BillingApplier{Client: f.client(t)}).Apply(actx(), upgrade(), &recordedAccounts{})
+			if !errors.Is(err, ErrSubscriptionProduct) || f.created != 0 || len(f.updates) != 0 {
+				t.Fatalf("on %s: got %v, created %d, updates %d", plan, err, f.created, len(f.updates))
+			}
 		}
 	})
 	t.Run("an account that cannot be recorded stops before the update", func(t *testing.T) {

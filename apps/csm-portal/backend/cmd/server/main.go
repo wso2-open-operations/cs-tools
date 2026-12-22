@@ -150,6 +150,12 @@ func main() {
 		slog.Error("invalid WSO2 Cloud directory limit configuration", "err", err)
 		os.Exit(1)
 	}
+	// Per-user limits on WSO2 Cloud billing reads: each one writes a row to its audit log.
+	wso2CloudBillingLimits, err := loadWso2CloudBillingReadLimits(os.Getenv)
+	if err != nil {
+		slog.Error("invalid WSO2 Cloud billing read limit configuration", "err", err)
+		os.Exit(1)
+	}
 	if aiCfg.Enabled() && aiCfg.Timeout >= reqTimeouts.RESTWrite {
 		slog.Warn("CSM_AI_INTEGRATION_SERVICE_TIMEOUT should be shorter than REST_WRITE_TIMEOUT",
 			"aiTimeout", aiCfg.Timeout, "writeTimeout", reqTimeouts.RESTWrite)
@@ -1074,7 +1080,8 @@ func main() {
 	wso2CloudRequestHandler := handler.NewWso2CloudRequestHandler(customerEntityClient, wso2Cloud.Applier).
 		WithAccessGuard(accessGuard).WithSubscriptions(wso2Cloud.Subscriptions, wso2Cloud.Regions).WithPlans(wso2CloudPlans).
 		WithAICredits(wso2Cloud.AICredits).WithDirectory(wso2Cloud.Directory).
-		WithDirectoryRateLimit(handler.NewGenerateRateLimiter(wso2CloudDirectoryLimits.PerMinute, wso2CloudDirectoryLimits.PerDay))
+		WithDirectoryRateLimit(handler.NewGenerateRateLimiter(wso2CloudDirectoryLimits.PerMinute, wso2CloudDirectoryLimits.PerDay)).
+		WithBillingReadLimit(handler.NewGenerateRateLimiter(wso2CloudBillingLimits.PerMinute, wso2CloudBillingLimits.PerDay))
 	route("POST /wso2-cloud-requests", handler.PermWrite, wso2CloudRequestHandler.CreateRequest)
 	route("POST /wso2-cloud-requests/search", handler.PermViewOperations, wso2CloudRequestHandler.SearchRequests)
 	route("GET /wso2-cloud-requests/{id}", handler.PermViewOperations, wso2CloudRequestHandler.GetRequest)

@@ -57,16 +57,32 @@ func loadGenerateRateLimits(getenv func(string) string) (generateRateLimits, err
 // handler.DefaultWso2CloudDirectoryLimitPerMinute and ...PerDay. There is no
 // "off": the Directory API's limit is shared by every caller.
 func loadWso2CloudDirectoryLimits(getenv func(string) string) (generateRateLimits, error) {
-	perMinute, err := positiveIntEnv(getenv, "WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE", handler.DefaultWso2CloudDirectoryLimitPerMinute)
+	return loadUserLimits(getenv, "WSO2_CLOUD_DIRECTORY_LIMIT",
+		handler.DefaultWso2CloudDirectoryLimitPerMinute, handler.DefaultWso2CloudDirectoryLimitPerDay)
+}
+
+// loadWso2CloudBillingReadLimits reads WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE
+// and WSO2_CLOUD_BILLING_READ_LIMIT_PER_DAY, each user's cap on WSO2 Cloud
+// billing reads, by the same rules. There is no "off" either: every read writes
+// a row to WSO2 Cloud's audit log.
+func loadWso2CloudBillingReadLimits(getenv func(string) string) (generateRateLimits, error) {
+	return loadUserLimits(getenv, "WSO2_CLOUD_BILLING_READ_LIMIT",
+		handler.DefaultWso2CloudBillingReadLimitPerMinute, handler.DefaultWso2CloudBillingReadLimitPerDay)
+}
+
+// loadUserLimits reads <prefix>_PER_MINUTE and <prefix>_PER_DAY, whole numbers
+// > 0 with the day's not below the minute's.
+func loadUserLimits(getenv func(string) string, prefix string, defPerMinute, defPerDay int) (generateRateLimits, error) {
+	perMinute, err := positiveIntEnv(getenv, prefix+"_PER_MINUTE", defPerMinute)
 	if err != nil {
 		return generateRateLimits{}, err
 	}
-	perDay, err := positiveIntEnv(getenv, "WSO2_CLOUD_DIRECTORY_LIMIT_PER_DAY", handler.DefaultWso2CloudDirectoryLimitPerDay)
+	perDay, err := positiveIntEnv(getenv, prefix+"_PER_DAY", defPerDay)
 	if err != nil {
 		return generateRateLimits{}, err
 	}
 	if perDay < perMinute {
-		return generateRateLimits{}, fmt.Errorf("WSO2_CLOUD_DIRECTORY_LIMIT_PER_DAY (%d) must not be below WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE (%d)", perDay, perMinute)
+		return generateRateLimits{}, fmt.Errorf("%s_PER_DAY (%d) must not be below %s_PER_MINUTE (%d)", prefix, perDay, prefix, perMinute)
 	}
 	return generateRateLimits{PerMinute: perMinute, PerDay: perDay}, nil
 }

@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -220,13 +222,38 @@ func ask[T any](d regionalDirectory, region string, get func(directoryLookup) (T
 		case errors.Is(err, cloudclient.ErrAmbiguous):
 			return zero, "", ErrDirectoryAmbiguous
 		default:
-			failure = fmt.Errorf("wso2 cloud directory (%s): %w", r, err)
+			failure = fmt.Errorf("wso2 cloud directory (%s): %s", r, directoryCause(err))
 		}
 	}
 	if failure != nil {
 		return zero, "", failure
 	}
 	return zero, "", ErrDirectoryNotFound
+}
+
+// directoryCause is what may be logged about a failed Directory call. A
+// transport error's text carries the request URL (the gateway's address and the
+// id looked up), and a refused token's the token endpoint's answer, so those
+// are named by kind; the client's own errors (a status, an unreadable reply)
+// carry neither.
+func directoryCause(err error) string {
+	var token *oauth2.RetrieveError
+	if errors.As(err, &token) {
+		if token.Response != nil {
+			return fmt.Sprintf("the token request was refused with status %d", token.Response.StatusCode)
+		}
+		return "the token request was refused"
+	}
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "the request was cancelled"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "the request timed out"
+	case errors.As(err, new(*url.Error)), netErr != nil:
+		return "the request could not be made or its answer was lost"
+	}
+	return err.Error()
 }
 
 func (d regionalDirectory) Organization(ctx context.Context, region, orgID string) (DirectoryOrg, error) {

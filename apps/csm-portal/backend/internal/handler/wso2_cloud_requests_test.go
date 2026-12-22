@@ -310,6 +310,7 @@ func TestWso2CloudRequestHandler_Resolve(t *testing.T) {
 		{"refused by WSO2 Cloud", fmt.Errorf("update subscription: %w", &wso2cloud.APIError{Status: http.StatusConflict, Message: "the subscription is suspended"}),
 			http.StatusConflict, "WSO2 Cloud refused the change: the subscription is suspended The request stays pending.", errorCodeWso2CloudRefused},
 		{"billing unavailable", fmt.Errorf("update subscription: %w", wso2cloud.ErrBillingUnavailable), http.StatusServiceUnavailable, "Try again later", ""},
+		{"subscription of another product", wso2cloud.ErrSubscriptionProduct, http.StatusConflict, "for another product", ""},
 		{"subscription gone", wso2cloud.ErrSubscriptionGone, http.StatusConflict, "no longer in WSO2 Cloud", ""},
 		{"billing account unclear", wso2cloud.ErrBillingAccountUnclear, http.StatusConflict, "several wire billing accounts", errorCodeWso2CloudAccountUnclear},
 	}

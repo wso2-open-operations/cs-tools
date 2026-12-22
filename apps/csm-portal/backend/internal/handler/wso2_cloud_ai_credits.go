@@ -138,6 +138,9 @@ func (h *Wso2CloudRequestHandler) ListAICredits(w http.ResponseWriter, r *http.R
 		}
 		offset = n
 	}
+	if !h.allowBillingRead(w, r, user) {
+		return
+	}
 	page, err := h.aiCredits.ListAICredits(wso2cloud.WithActingUser(r.Context(), user.UserID), region, period, limit, offset)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "wso2 cloud: list AI credit usage failed", "userID", user.UserID, "region", region, "err", err)
@@ -170,6 +173,9 @@ func (h *Wso2CloudRequestHandler) GetAICreditStats(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
+	if !h.allowBillingRead(w, r, user) {
+		return
+	}
 	stats, err := h.aiCredits.AICreditStats(wso2cloud.WithActingUser(r.Context(), user.UserID), region, period)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "wso2 cloud: AI credit stats failed", "userID", user.UserID, "region", region, "err", err)
@@ -200,6 +206,9 @@ func (h *Wso2CloudRequestHandler) ListAICreditOverrides(w http.ResponseWriter, r
 	}
 	region, ok := h.aiCreditsRegion(w, r)
 	if !ok {
+		return
+	}
+	if !h.allowBillingRead(w, r, user) {
 		return
 	}
 	overrides, err := h.aiCredits.ListAICreditOverrides(wso2cloud.WithActingUser(r.Context(), user.UserID), region, strings.ToLower(orgID))

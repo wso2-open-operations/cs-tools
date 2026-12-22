@@ -69,6 +69,7 @@ const (
 	errMsgWso2CloudRemarkNUL        = "The remark must not contain a NUL character."
 	errMsgWso2CloudBillingDown      = "WSO2 Cloud billing could not take the change just now, so nothing was changed. Try again later. The request stays pending."
 	errMsgWso2CloudSubscriptionGone = "The subscription this request names is no longer in WSO2 Cloud, so nothing was changed. Cancel the request and raise it again."
+	errMsgWso2CloudWrongProduct     = "The subscription this request names is for another product, so nothing was changed. Cancel the request and raise it again."
 	errMsgWso2CloudAccountUnclear   = "This organization has several wire billing accounts in WSO2 Cloud and none is clearly the one to use, so nothing was changed. Ask the WSO2 Cloud billing team which account to use. The request stays pending."
 )
 
@@ -127,10 +128,22 @@ type Wso2CloudRequestHandler struct {
 	access  *AccessGuard
 	// dirLimiter caps each user's Directory API lookups (WithDirectoryRateLimit).
 	dirLimiter *GenerateRateLimiter
+	// billingLimiter caps each user's billing reads (WithBillingReadLimit).
+	billingLimiter *GenerateRateLimiter
 }
 
 // errCodeWso2CloudDirectoryRateLimited is the errorCode of the 429 a user over their Directory lookup limit gets.
 const errCodeWso2CloudDirectoryRateLimited = "wso2_cloud_directory_rate_limited"
+
+// errCodeWso2CloudBillingRateLimited is the errorCode of the 429 a user over their billing read limit gets.
+const errCodeWso2CloudBillingRateLimited = "wso2_cloud_billing_rate_limited"
+
+// Defaults for WithBillingReadLimit: opening the AI credits page is two reads
+// and each page of it one more, so a person browsing stays well below.
+const (
+	DefaultWso2CloudBillingReadLimitPerMinute = 60
+	DefaultWso2CloudBillingReadLimitPerDay    = 2000
+)
 
 // Defaults for WithDirectoryRateLimit. WSO2 Cloud's Directory API allows 600
 // calls a minute for all its callers together (PLG's reveal included), so one
@@ -205,24 +218,22 @@ func (h *Wso2CloudRequestHandler) WithDirectoryRateLimit(l *GenerateRateLimiter)
 	return h
 }
 
-// allowDirectoryCall records one Directory API lookup for the caller, or
-// writes the 429 and returns false when they are over their limit.
+// allowDirectoryCall records a Directory API lookup for the caller, or writes
+// the 429 and returns false when they are over their limit. A lookup that names
+// no region may ask every region, so it counts once for each.
 func (h *Wso2CloudRequestHandler) allowDirectoryCall(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo) bool {
 	if h.dirLimiter == nil {
 		return true
 	}
-	key := user.UserID
-	if key == "" {
-		key = strings.ToLower(user.Email)
+	calls := 1
+	if strings.TrimSpace(r.URL.Query().Get("region")) == "" {
+		calls = max(1, len(h.regions))
 	}
-	ok, retryAfter, daily := h.dirLimiter.Allow(key)
+	ok, retryAfter, daily := h.dirLimiter.AllowN(wso2CloudLimitKey(user), calls)
 	if ok {
 		return true
 	}
-	secs := int(math.Ceil(retryAfter.Seconds()))
-	if secs < 1 {
-		secs = 1
-	}
+	secs := retryAfterSeconds(retryAfter)
 	slog.InfoContext(r.Context(), "wso2 cloud: directory lookups rate limited", "daily", daily, "retryAfterSeconds", secs)
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	msg := fmt.Sprintf("You've looked up a lot of WSO2 Cloud organizations and users in a short time. Try again in %d seconds.", secs)
@@ -231,6 +242,48 @@ func (h *Wso2CloudRequestHandler) allowDirectoryCall(w http.ResponseWriter, r *h
 	}
 	writeErrorCode(w, http.StatusTooManyRequests, msg, errCodeWso2CloudDirectoryRateLimited)
 	return false
+}
+
+// WithBillingReadLimit caps how many billing reads (subscriptions, AI credit
+// usage, totals and overrides) one user can make: each one writes a row to WSO2
+// Cloud's audit log. A refused read is a 429 that never reaches WSO2 Cloud.
+// Without it there is no per-user cap. Approvals are not counted.
+func (h *Wso2CloudRequestHandler) WithBillingReadLimit(l *GenerateRateLimiter) *Wso2CloudRequestHandler {
+	h.billingLimiter = l
+	return h
+}
+
+// allowBillingRead records one billing read for the caller, or writes the 429
+// and returns false when they are over their limit.
+func (h *Wso2CloudRequestHandler) allowBillingRead(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo) bool {
+	if h.billingLimiter == nil {
+		return true
+	}
+	ok, retryAfter, daily := h.billingLimiter.Allow(wso2CloudLimitKey(user))
+	if ok {
+		return true
+	}
+	secs := retryAfterSeconds(retryAfter)
+	slog.InfoContext(r.Context(), "wso2 cloud: billing reads rate limited", "daily", daily, "retryAfterSeconds", secs)
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	msg := fmt.Sprintf("You've loaded a lot of WSO2 Cloud billing data in a short time. Try again in %d seconds.", secs)
+	if daily {
+		msg = "You've reached today's limit of WSO2 Cloud billing reads. Try again later."
+	}
+	writeErrorCode(w, http.StatusTooManyRequests, msg, errCodeWso2CloudBillingRateLimited)
+	return false
+}
+
+// wso2CloudLimitKey is who a per-user limit counts against.
+func wso2CloudLimitKey(user *middleware.UserInfo) string {
+	if user.UserID != "" {
+		return user.UserID
+	}
+	return strings.ToLower(user.Email)
+}
+
+func retryAfterSeconds(d time.Duration) int {
+	return max(1, int(math.Ceil(d.Seconds())))
 }
 
 // WithPlans sets the Enterprise plans an upgrade may ask for
@@ -411,7 +464,7 @@ func (h *Wso2CloudRequestHandler) ResolveRequest(w http.ResponseWriter, r *http.
 	}
 	// A customer upgrade needs no approval, so its requester may approve it
 	// (entity-service allows the same); everything else needs someone else.
-	if !stored.isCustomerUpgrade() && strings.EqualFold(strings.TrimSpace(stored.RequestedBy), strings.TrimSpace(user.Email)) {
+	if !stored.isCustomerUpgrade() && sameWso2CloudPerson(stored.RequestedBy, user.Email) {
 		writeError(w, http.StatusForbidden, errMsgWso2CloudOwnApproval)
 		return
 	}
@@ -524,7 +577,9 @@ func (h *Wso2CloudRequestHandler) approve(w http.ResponseWriter, r *http.Request
 // recordApproval sends the approval of an applied change to entity-service,
 // trying again on a 5xx or a transport error (a refusal, 4xx, is final). The
 // retries run on a context of their own, so a caller that gave up does not
-// leave an applied change unrecorded.
+// leave an applied change unrecorded. A retry refused with a 409 may mean an
+// earlier attempt was recorded and only its answer was lost, so the request is
+// read again: approved is the success it was.
 func (h *Wso2CloudRequestHandler) recordApproval(ctx context.Context, path string, body []byte) ([]byte, error) {
 	result, err := h.entity.Wso2CloudRequestCall(ctx, http.MethodPost, path+"/resolve", body)
 	if err == nil || !retryableUpstream(err) {
@@ -536,11 +591,39 @@ func (h *Wso2CloudRequestHandler) recordApproval(ctx context.Context, path strin
 		attemptCtx, cancel := context.WithTimeout(detached, wso2CloudReleaseTimeout)
 		result, err = h.entity.Wso2CloudRequestCall(attemptCtx, http.MethodPost, path+"/resolve", body)
 		cancel()
-		if err == nil || !retryableUpstream(err) {
+		if err == nil {
+			return result, nil
+		}
+		if isUpstreamConflict(err) {
+			if recorded, ok := h.readApproved(detached, path); ok {
+				return recorded, nil
+			}
+		}
+		if !retryableUpstream(err) {
 			return result, err
 		}
 	}
 	return result, err
+}
+
+// readApproved reads the request again and returns it when it is approved.
+func (h *Wso2CloudRequestHandler) readApproved(ctx context.Context, path string) ([]byte, bool) {
+	ctx, cancel := context.WithTimeout(ctx, wso2CloudReleaseTimeout)
+	defer cancel()
+	raw, err := h.entity.Wso2CloudRequestCall(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, false
+	}
+	var stored storedWso2CloudRequest
+	if err := json.Unmarshal(raw, &stored); err != nil || stored.Status != "approved" {
+		return nil, false
+	}
+	return raw, true
+}
+
+func isUpstreamConflict(err error) bool {
+	var apiErr *apierror.Error
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict
 }
 
 // wso2CloudRecordBackoff is the pause before each retry of recordApproval,
@@ -830,6 +913,8 @@ func writeApplyError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, errMsgWso2CloudBillingDown)
 	case errors.Is(err, wso2cloud.ErrSubscriptionGone):
 		writeError(w, http.StatusConflict, errMsgWso2CloudSubscriptionGone)
+	case errors.Is(err, wso2cloud.ErrSubscriptionProduct):
+		writeError(w, http.StatusConflict, errMsgWso2CloudWrongProduct)
 	case errors.Is(err, wso2cloud.ErrBillingAccountUnclear):
 		writeErrorCode(w, http.StatusConflict, errMsgWso2CloudAccountUnclear, errorCodeWso2CloudAccountUnclear)
 	case errors.Is(err, wso2cloud.ErrNotAuthorized):
@@ -889,6 +974,9 @@ func (h *Wso2CloudRequestHandler) ListSubscriptions(w http.ResponseWriter, r *ht
 			return
 		}
 		region = picked
+	}
+	if !h.allowBillingRead(w, r, user) {
+		return
 	}
 	subs, err := lister.ListSubscriptions(wso2cloud.WithActingUser(r.Context(), user.UserID), region, strings.ToLower(orgID))
 	if err != nil {
@@ -953,8 +1041,7 @@ func (h *Wso2CloudRequestHandler) CancelRequest(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusConflict, errMsgWso2CloudNotPending)
 		return
 	}
-	own := strings.EqualFold(strings.TrimSpace(stored.RequestedBy), strings.TrimSpace(user.Email))
-	if !own && (h.access == nil || !h.access.Permits(PermAdmin, user.Roles)) {
+	if !sameWso2CloudPerson(stored.RequestedBy, user.Email) && (h.access == nil || !h.access.Permits(PermAdmin, user.Roles)) {
 		writeError(w, http.StatusForbidden, errMsgWso2CloudCancelNotAllowed)
 		return
 	}
@@ -964,6 +1051,17 @@ func (h *Wso2CloudRequestHandler) CancelRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// sameWso2CloudPerson says whether two staff emails may be one person: staff
+// can hold an account on more than one of the company's email domains, so two
+// addresses with the same part before the @, case ignored, count as one person.
+// entity-service compares requesters and claim holders the same way.
+func sameWso2CloudPerson(a, b string) bool {
+	a, b = strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
+	la, _, _ := strings.Cut(a, "@")
+	lb, _, _ := strings.Cut(b, "@")
+	return la != "" && la == lb
 }
 
 // userAndID checks the caller is signed in and the {id} path value is a UUID.

@@ -60,6 +60,14 @@ const generateLimitSweepEvery = 1000
 // was hit (the 24-hour one, or the per-minute one). A refused call is not
 // recorded.
 func (l *GenerateRateLimiter) Allow(user string) (ok bool, retryAfter time.Duration, daily bool) {
+	return l.AllowN(user, 1)
+}
+
+// AllowN is Allow for one request that makes n calls: all n are recorded, or
+// none. An n above a limit counts as that limit, so it can still go ahead on an
+// unused budget.
+func (l *GenerateRateLimiter) AllowN(user string, n int) (ok bool, retryAfter time.Duration, daily bool) {
+	n = min(max(n, 1), l.perMinute, l.perDay)
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -81,16 +89,19 @@ func (l *GenerateRateLimiter) Allow(user string) (ok bool, retryAfter time.Durat
 	}
 	times = times[keep:]
 
-	if len(times) >= l.perDay {
-		return false, times[len(times)-l.perDay].Add(24 * time.Hour).Sub(now), true
+	if len(times)+n > l.perDay {
+		return false, times[len(times)+n-1-l.perDay].Add(24 * time.Hour).Sub(now), true
 	}
 	inMinute := 0
 	for i := len(times) - 1; i >= 0 && now.Sub(times[i]) < time.Minute; i-- {
 		inMinute++
 	}
-	if inMinute >= l.perMinute {
-		return false, times[len(times)-l.perMinute].Add(time.Minute).Sub(now), false
+	if inMinute+n > l.perMinute {
+		return false, times[len(times)+n-1-l.perMinute].Add(time.Minute).Sub(now), false
 	}
-	l.calls[user] = append(times, now)
+	for range n {
+		times = append(times, now)
+	}
+	l.calls[user] = times
 	return true, 0, false
 }

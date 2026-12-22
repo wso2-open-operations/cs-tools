@@ -137,3 +137,24 @@ func TestServiceGenerator_RefusesADraftOverTheCap(t *testing.T) {
 		t.Fatalf("a small draft: err %v, draft sent %s", err, ai.gotReq.Draft)
 	}
 }
+
+func TestGenerateRateLimiter_AllowN(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	l := NewGenerateRateLimiter(3, 5)
+	l.now = func() time.Time { return now }
+	allow := func(n int, want bool, wantRetry time.Duration, wantDaily bool) {
+		t.Helper()
+		ok, retry, daily := l.AllowN("jane", n)
+		if ok != want || retry != wantRetry || daily != wantDaily {
+			t.Fatalf("AllowN(%d) = %v, %v, %v; want %v, %v, %v", n, ok, retry, daily, want, wantRetry, wantDaily)
+		}
+	}
+	allow(2, true, 0, false)
+	now = now.Add(10 * time.Second)
+	allow(2, false, 50*time.Second, false) // nothing recorded
+	allow(1, true, 0, false)
+	now = now.Add(50 * time.Second) // the first two are a minute old
+	allow(2, true, 0, false)
+	now = now.Add(time.Minute)
+	allow(1, false, 24*time.Hour-2*time.Minute, true) // 5 today; the first leave 24 hours after they were made
+}
