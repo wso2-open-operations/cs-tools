@@ -23,6 +23,7 @@ let mockUser: { roles?: string[] } | undefined = { roles: ["admin"] };
 let mockIsLoading = false;
 let mockIsError = false;
 
+vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
 vi.mock("@context/current-user/CurrentUserContext", () => ({
   useCurrentUser: () => ({ user: mockUser, isLoading: mockIsLoading, isError: mockIsError }),
 }));
@@ -74,6 +75,9 @@ describe("DashboardBuilderRouteGuard", () => {
     mockIsLoading = true;
     mockIsError = true;
     renderGuard();
-    expect(screen.getByText(/admin role/i)).toBeInTheDocument();
+    expect(screen.queryByText("Dashboard builder content")).not.toBeInTheDocument();
+    // A failure that is not a confirmed 401/403 is an outage, not a refusal:
+    // it says so and offers a retry (see AdminRouteGuards.profileFailure.test).
+    expect(screen.getByText(/couldn't check your access/i)).toBeInTheDocument();
   });
 });
