@@ -140,7 +140,7 @@ func TestContactRouteGating(t *testing.T) {
 		{"on: project-only admin, no account role", true, []string{"external"}, "", member("PORTAL_USER", "ADMIN"), http.StatusOK, true},
 		{"on: member with neither signal", true, []string{"external"}, "", member("PORTAL_USER"), http.StatusForbidden, false},
 		{"on: account admin who is not a member", true, []string{"customer_admin"}, "", nil, http.StatusForbidden, false},
-		{"on: project-only admin in the blocked internal group", true, []string{"external"}, entity.UserTypeInternal, member("ADMIN"), http.StatusForbidden, false},
+		{"on: internal user who is a project admin is a customer there", true, []string{"external"}, entity.UserTypeInternal, member("ADMIN"), http.StatusOK, true},
 		{"on: project ADMIN on a deactivated membership", true, []string{"external"}, "",
 			[]entity.ProjectContact{{Email: contactTestCaller, RegistrationState: "DEACTIVATED", Roles: []string{"ADMIN"}}}, http.StatusForbidden, false},
 		{"on: account admin member", true, []string{"customer_admin"}, "", member("PORTAL_USER"), http.StatusOK, true},

@@ -52,9 +52,8 @@ const autoPublishClaimStaleAfter = 13 * time.Minute
 // for a security announcement, tag attach) AutoPublish runs at once. Mirrors
 // the CSM portal webapp's own ANNOUNCEMENT_CASE_CREATE_CONCURRENCY_LIMIT for
 // the manual Publish path (usePublishAnnouncementRequest.ts) — the same
-// conservative starting point already proven safe there against the same
-// downstream (ServiceNow, via the dual-write path CreateCase/AddCaseTagAs
-// both go through), not a number invented fresh for this path.
+// conservative starting point already proven safe there, not a number
+// invented fresh for this path.
 const autoPublishFanOutConcurrency = 5
 
 // autoPublishSecurityTagLabel must match the webapp's own
@@ -88,6 +87,23 @@ type announcementRequestService struct {
 	repo   repository.AnnouncementRequestRepository
 	cases  caseFanOutClient
 	access AccessService
+	// approvals and notifier are set by WithAnnouncementApprovals; without them
+	// no approval email is published (the approval request itself is still
+	// opened and decided by the repository).
+	approvals repository.ApprovalRequestRepository
+	notifier  *approvalNotifier
+}
+
+// WithAnnouncementApprovals attaches the approval request lookup and the
+// approval.requested / approval.decided publisher to an announcement request
+// service. publisher may be nil. A no-op if svc is not the Postgres
+// *announcementRequestService.
+func WithAnnouncementApprovals(svc AnnouncementRequestService, approvals repository.ApprovalRequestRepository, publisher EventPublisherService) AnnouncementRequestService {
+	if as, ok := svc.(*announcementRequestService); ok {
+		as.approvals = approvals
+		as.notifier = newApprovalNotifier(publisher)
+	}
+	return svc
 }
 
 // NewAnnouncementRequestService constructs an AnnouncementRequestService
@@ -252,14 +268,45 @@ func (s *announcementRequestService) Submit(ctx context.Context, id string, req 
 	if current.DryRunCaseID == nil {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "a dry run must be recorded before submitting for approval"}
 	}
-	return s.repo.Submit(ctx, id, req)
+	submitted, err := s.repo.Submit(ctx, id, req)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	s.announceApproval(ctx, submitted.ID, req.NotifyEmails, false)
+	return submitted, nil
+}
+
+// announceApproval publishes the approval event for the announcement's newest
+// approval request: requested after a submit, decided after an approval. It
+// never fails the call it follows.
+func (s *announcementRequestService) announceApproval(ctx context.Context, announcementID string, notifyEmails []string, decided bool) {
+	if s.approvals == nil || s.notifier == nil {
+		return
+	}
+	// The approval has already committed: a caller that has gone away must not
+	// stop the notice, so it runs on a detached, bounded context.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalPublishTimeout)
+	defer cancel()
+	row, err := s.approvals.LatestForEntity(ctx, domain.ApprovalEntityAnnouncement, announcementID)
+	if err != nil || row == nil {
+		slog.ErrorContext(ctx, "announcement approval: could not read the approval request to announce", "announcementId", announcementID)
+		return
+	}
+	if decided {
+		s.notifier.decided(ctx, *row, approvalCreatorEmail(ctx, s.approvals, *row))
+		return
+	}
+	banner, announcement := approvalPreviewForEmail(ctx, s.approvals, *row)
+	s.notifier.requested(ctx, *row, notifyEmails, banner, announcement)
 }
 
 // Approve implements AnnouncementRequestService. Rejects unless the current
-// state is pending_approval. There is deliberately no approver-role check
-// here — the real approval decision already happened over email, outside
-// this service; this call only records that whoever is working the
-// request says it's been approved.
+// state is pending_approval. There is no approver-role check here: whether the
+// caller may approve (the approver role or an admin) is csm-portal-backend's
+// route check, as for banners. The rule kept here is the second person: the
+// repository refuses (403 approval_self_decision) the person who wrote or
+// submitted the announcement, under the row lock, and decides the announcement's
+// approval request in the same transaction.
 func (s *announcementRequestService) Approve(ctx context.Context, id, actorID, actorEmail string) (domain.AnnouncementRequest, error) {
 	if strings.TrimSpace(actorID) == "" {
 		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "actorId is required"}
@@ -272,7 +319,12 @@ func (s *announcementRequestService) Approve(ctx context.Context, id, actorID, a
 	if current.State != domain.AnnouncementRequestStatePendingApproval {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only a request pending approval can be approved, not " + string(current.State)}
 	}
-	return s.repo.Approve(ctx, id, actorID, actorEmail)
+	approved, err := s.repo.Approve(ctx, id, actorID, actorEmail)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	s.announceApproval(ctx, approved.ID, nil, true)
+	return approved, nil
 }
 
 // MarkPublished implements AnnouncementRequestService. Rejects unless the
@@ -295,25 +347,17 @@ func (s *announcementRequestService) MarkPublished(ctx context.Context, id, acto
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be published, not " + string(current.State)}
 	}
-	// Publish sends real cases to real customers, so it's restricted to the
-	// request's own creator -- an approver's job is only to approve; per
-	// Danidu's explicit instruction, they must not also be able to trigger
-	// the send themselves. Self-approval (a creator approving their own
-	// request) is deliberately still allowed for now, unlike this -- there's
-	// no approver-role concept yet to enforce a "different person" rule at
-	// that step, and that's an intentional, temporary gap to revisit once
-	// one exists. This check has no such excuse: CreatedBy is always known
-	// and unambiguous.
-	if current.CreatedBy != actorID {
-		return domain.AnnouncementRequest{}, &apierror.ForbiddenError{Msg: "only the request's creator can publish it"}
-	}
+	// Anyone the CSM portal backend lets create announcements may send an
+	// approved one, not only its creator: the creator can be away when it is
+	// due, and the approval is what authorises the send. The route's own
+	// permission is the one check, and the cases are attributed to whoever
+	// sends them.
 	return s.repo.MarkPublished(ctx, id, actorID, actorEmail, caseIDs)
 }
 
 // Schedule implements AnnouncementRequestService. Sets or clears (nil)
-// scheduledFor for an approved request -- creator-only, same rule and same
-// reasoning as MarkPublished's own check: scheduling *is* choosing when
-// Publish happens, so it needs the identical restriction. A non-nil
+// scheduledFor for an approved request -- open to anyone who may publish it,
+// as scheduling is only choosing when Publish happens. A non-nil
 // scheduledFor must be strictly in the future; scheduling "now" or the past
 // makes no sense here -- use Publish directly instead.
 func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, actorEmail string, scheduledFor *time.Time) (domain.AnnouncementRequest, error) {
@@ -330,9 +374,6 @@ func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, 
 	}
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be scheduled, not " + string(current.State)}
-	}
-	if current.CreatedBy != actorID {
-		return domain.AnnouncementRequest{}, &apierror.ForbiddenError{Msg: "only the request's creator can schedule it"}
 	}
 	return s.repo.SetSchedule(ctx, id, scheduledFor)
 }
@@ -363,9 +404,8 @@ func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, 
 // (usePublishAnnouncementRequest.ts), which limits concurrency for the same
 // reason this now does too: a large announcement's audience (well into the
 // thousands of projects) makes one-at-a-time impractically slow, but
-// unbounded concurrency would throw an unbounded burst of real ServiceNow
-// round trips (CreateCase/AddCaseTagAs both go through the dual-write path)
-// at a shared downstream system all at once.
+// unbounded concurrency would throw an unbounded burst of CreateCase/
+// AddCaseTagAs calls at the database all at once.
 //
 // Every project's outcome is recorded to the delivery ledger the moment
 // it's known, not batched into one call at the end of the whole fan-out —
@@ -705,9 +745,6 @@ func (s *announcementRequestService) RecordDeliveries(ctx context.Context, id, a
 	}
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.SearchAnnouncementRequestDeliveriesResponse{}, &apierror.ConflictError{Msg: "deliveries can only be recorded while the request is approved, not " + string(current.State)}
-	}
-	if current.CreatedBy != actorID {
-		return domain.SearchAnnouncementRequestDeliveriesResponse{}, &apierror.ForbiddenError{Msg: "only the request's creator can record deliveries"}
 	}
 
 	resolved := make(map[string]bool, len(current.ResolvedProjectIDs))

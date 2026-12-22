@@ -45,6 +45,7 @@ var projectTypeDisplayLabels = map[string]string{
 	"subscription":               "Subscription",
 	"development_support":        "Development Support",
 	"professional_services":      "Professional Services",
+	"internal_app_support":       "Internal App Support",
 	// No frontend ProjectType entry exists for these two, so no behaviour keys
 	// off them; they are mapped anyway so the field is never blank.
 	"internal":                "Internal",

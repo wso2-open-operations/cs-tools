@@ -108,6 +108,7 @@ type pagingAuthority struct {
 	sreRotaAdmin bool
 	smeRotaAdmin bool
 	head         bool            // holds cre_head or cs_head somewhere
+	americasLead bool            // holds americas_team_lead somewhere
 	csHead       bool            // holds cs_head somewhere: above CRE, SRE and SME
 	leadOf       map[string]bool // a Team lead or the America lead of the team
 	headOf       map[string]bool // the America lead of the team
@@ -135,6 +136,7 @@ func authorityOf(c repository.PagingCaller) pagingAuthority {
 		case memberRoleAmerica:
 			a.leadOf[key] = true
 			a.headOf[key] = true
+			a.americasLead = true
 		case memberRoleCREHead:
 			a.head = true
 		case memberRoleCSHead:

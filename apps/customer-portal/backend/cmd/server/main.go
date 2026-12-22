@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Command server runs the customer-portal backend-v2 HTTP server.
+// Command server runs the customer-portal backend HTTP server.
 package main
 
 import (
@@ -182,13 +182,11 @@ func main() {
 	// grants admin privileges for registry-token and contact management.
 	adminRole := mustEnv("AUTH_ADMIN_ROLE")
 
-	// internalWriteGroups are the JWT "groups" claim values that let an
-	// INTERNAL-type caller (entity-service's own user_type) reach a write
-	// path in this portal -- optional, and deliberately so: unset/empty means
-	// the gate is off, so every INTERNAL caller keeps full write access, the
-	// same as before this gate existed. Set it only once the real
-	// write-access group is known; until then this must not block startup or
-	// change behavior. See middleware.CachedRoleResolver.IsInternalWriteBlocked.
+	// internalWriteGroups are the JWT "groups" claim values of the internal
+	// staff who see every project in this portal (AUTH_INTERNAL_WRITE_GROUPS).
+	// An INTERNAL-type caller outside them is scoped to their own contact
+	// projects and is a customer there. Optional: unset/empty treats every
+	// internal user as staff. See middleware.CachedRoleResolver.IsInternalNonStaff.
 	internalWriteGroups := splitComma(os.Getenv("AUTH_INTERNAL_WRITE_GROUPS"))
 
 	authCfg := middleware.Config{
@@ -220,7 +218,7 @@ func main() {
 		slog.Info("CSM_MIGRATION_PORTAL_CONTACTS_ENABLED=true; project contacts are read from the CSM database and written through the entity service")
 	}
 
-	userHandler := handler.NewUserHandler(entityClient, scimClient, csmMigrationFirstAccess, internalWriteGroups)
+	userHandler := handler.NewUserHandler(entityClient, scimClient, csmMigrationFirstAccess)
 	projectHandler := handler.NewProjectHandler(entityClient)
 	projectStatsHandler := handler.NewProjectStatsHandler(entityClient)
 	// With the agent attached: a case raised from a Novera chat is reported
@@ -243,18 +241,15 @@ func main() {
 	pendingVerificationHandler := handler.NewPendingVerificationHandler(entityClient)
 	instanceHandler := handler.NewInstanceHandler(entityClient)
 	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole)
-	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts)
-	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).WithInternalWriteGroups(internalWriteGroups)
+	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts).WithIdentityLookup(scimClient)
+	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
+		WithInternalWriteGroups(internalWriteGroups).
+		WithProjectSearcher(entityClient)
+	userHandler.WithContactProjects(roleResolver)
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(entityClient,
 		func(w http.ResponseWriter, r *http.Request, m middleware.Module, a middleware.Action) bool {
 			return middleware.CheckPermission(w, r, roleResolver, m, a)
 		})
-
-	attachmentStore, err := newAttachmentStore(os.Getenv)
-	if err != nil {
-		slog.Error("could not set up attachment storage", "err", err)
-		os.Exit(1)
-	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +262,7 @@ func main() {
 
 	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
 	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
-	mux.Handle("PATCH /projects/{id}", middleware.RequirePermission(roleResolver, middleware.ModuleProjects, middleware.ActionUpdate)(http.HandlerFunc(projectHandler.PatchProject)))
+	mux.Handle("PATCH /projects/{id}", middleware.RequirePermissionOrDefer(roleResolver, middleware.ModuleProjects, middleware.ActionUpdate)(http.HandlerFunc(projectHandler.PatchProject)))
 	mux.HandleFunc("GET /projects/{id}/filters", projectStatsHandler.GetProjectFilters)
 	mux.HandleFunc("GET /projects/{id}/features", projectStatsHandler.GetProjectFeatures)
 	mux.HandleFunc("GET /projects/{id}/stats", projectStatsHandler.GetProjectDashboardStats)
@@ -298,6 +293,7 @@ func main() {
 	mux.Handle("POST /projects/{id}/cases/search", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionRead)(http.HandlerFunc(caseHandler.SearchCases)))
 	mux.Handle("GET /cases/{id}", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionRead)(http.HandlerFunc(caseHandler.GetCase)))
 	mux.Handle("POST /cases", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionCreate)(http.HandlerFunc(caseHandler.CreateCase)))
+	// The handler lets a blocked staff caller close a case (see PatchCase).
 	mux.Handle("PATCH /cases/{id}", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionUpdate)(http.HandlerFunc(caseHandler.PatchCase)))
 	mux.Handle("POST /cases/{id}/comments", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionCreate)(http.HandlerFunc(caseHandler.CreateCaseComment)))
 	mux.Handle("POST /cases/{id}/activities/search", middleware.RequirePermission(roleResolver, middleware.ModuleCases, middleware.ActionRead)(http.HandlerFunc(caseHandler.SearchCaseActivities)))
@@ -344,9 +340,10 @@ func main() {
 
 	// Stored attachments (entity-service owns the access checks). The module
 	// permission depends on the attachment type, so the handler applies it.
-	registerBlobAttachmentRoutes(mux, storedAttachmentHandler, handler.NewBlobAttachmentHandler(storedAttachmentHandler, entityClient, attachmentStore))
+	registerBlobAttachmentRoutes(mux, storedAttachmentHandler, handler.NewBlobAttachmentHandler(storedAttachmentHandler, entityClient))
 
 	mux.HandleFunc("GET /products", productHandler.GetProducts)
+	mux.HandleFunc("POST /products/search", productHandler.SearchProducts)
 	mux.HandleFunc("POST /products/{id}/versions/search", productHandler.SearchProductVersions)
 
 	registerChangeRequestRoutes(mux, roleResolver, changeRequestHandler)
@@ -419,7 +416,9 @@ func main() {
 			middleware.SecurityHeaders(
 				middleware.CorrelationID(
 					middleware.AuthWithValidator(tokenValidator)(
-						middleware.Logger(middleware.NormalizeSysIDs(mux)),
+						middleware.ScopeInternalNonStaff(roleResolver)(
+							middleware.Logger(middleware.NormalizeSysIDs(mux)),
+						),
 					),
 				),
 			),

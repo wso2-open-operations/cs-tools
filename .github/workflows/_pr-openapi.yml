@@ -1,0 +1,146 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+
+# Reusable: checks every OpenAPI spec of a pull request for YAML that parses
+# but says something else. Called by pr-test-suite.yml.
+#
+# Two checkouts: suite/ is the suite's own ref (trusted, the ref this run was
+# dispatched from) and holds the checker script; pr/ is the code under test at
+# an exact commit sha (data only). The script from suite/ is run against the
+# spec files found in pr/. Nothing from pr/ is executed.
+name: PR OpenAPI specs
+
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: "Repository to test, owner/name"
+        required: true
+        type: string
+      ref:
+        description: "Exact 40-hex commit sha to test"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-openapi-${{ inputs.repository }}-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  openapi:
+    name: OpenAPI specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate inputs
+        env:
+          REF: ${{ inputs.ref }}
+          REPO: ${{ inputs.repository }}
+        run: |
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::ref must be a 40-hex commit sha"; exit 1; }
+          [[ "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$ ]] || { echo "::error::repository must be owner/name"; exit 1; }
+
+      - name: Checkout suite (trusted)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: suite
+          persist-credentials: false
+
+      - name: Checkout pull request (untrusted data)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: pr
+          persist-credentials: false
+
+      - name: Assert the checkout is the requested commit
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          actual="$(git -C pr rev-parse HEAD)"
+          [ "$actual" = "$REF" ] || { echo "::error::pr/ is at $actual, expected $REF"; exit 1; }
+
+      # A virtualenv, not --user: the runner's system Python refuses pip
+      # installs (PEP 668). Only the pinned package; no cache.
+      - name: Install PyYAML
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --no-cache-dir "pyyaml==6.0.2"
+
+      - name: Check every OpenAPI spec
+        id: check
+        run: |
+          set +e
+          cd pr
+          # Specs are listed from the PR tree as data; symlinks are skipped so
+          # a PR cannot point the checker at files outside it.
+          : > "$RUNNER_TEMP/specs.txt"
+          git ls-files -z '*openapi*.yaml' '*openapi*.yml' | while IFS= read -r -d '' f; do
+            [ -L "$f" ] || [ ! -f "$f" ] || printf '%s\0' "$f"
+          done > "$RUNNER_TEMP/specs.txt"
+          count="$(tr -cd '\0' < "$RUNNER_TEMP/specs.txt" | wc -c | tr -d ' ')"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" = "0" ]; then
+            echo "No OpenAPI specs found in the PR tree." | tee "$RUNNER_TEMP/openapi-check.log"
+            echo "rc=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The checker echoes PR-controlled file names and keys: stop the
+          # runner from interpreting workflow commands in that output.
+          stop="stop-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          echo "::stop-commands::$stop"
+          xargs -0 "$RUNNER_TEMP/venv/bin/python" "$GITHUB_WORKSPACE/suite/.github/scripts/check-openapi-specs.py" < "$RUNNER_TEMP/specs.txt" 2>&1 | tee "$RUNNER_TEMP/openapi-check.log"
+          rc=${PIPESTATUS[0]}
+          echo "::$stop::"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+      - name: Summary
+        if: always()
+        env:
+          RC: ${{ steps.check.outputs.rc }}
+          COUNT: ${{ steps.check.outputs.count }}
+          REF: ${{ inputs.ref }}
+        run: |
+          {
+            printf '## OpenAPI specs\n\n'
+            printf 'Commit `%s`\n\n' "$REF"
+            printf '| Check | Result | Detail |\n|---|---|---|\n'
+            if [ "${RC:-}" = "0" ]; then
+              printf '| Spec YAML (stray keys, duplicate keys, parse errors) | passed | %s spec files |\n' "${COUNT:-0}"
+            else
+              printf '| Spec YAML (stray keys, duplicate keys, parse errors) | **failed** | %s spec files, exit code %s |\n' "${COUNT:-?}" "${RC:-unknown}"
+              if [ -f "$RUNNER_TEMP/openapi-check.log" ]; then
+                printf '\n```\n'
+                head -n 40 "$RUNNER_TEMP/openapi-check.log" | tr -d '`'
+                printf '```\n'
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload check log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openapi-check-log
+          path: ${{ runner.temp }}/openapi-check.log
+          if-no-files-found: ignore
+          retention-days: 7

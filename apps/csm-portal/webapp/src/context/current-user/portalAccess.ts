@@ -30,6 +30,10 @@ export const PORTAL_ROLE = {
   csEngineer: "cs_engineer",
   usageMetricsViewer: "usage_metrics_viewer",
   timecardApprover: "timecard_approver",
+  // Grants PermApproveRequest on the backend (internal/handler/access.go) --
+  // approving or rejecting a banner or announcement approval request, ON TOP
+  // OF the access another role gives. See canApproveRequests below.
+  approver: "approver",
   dashboardDesigner: "dashboard_designer",
   admin: "admin",
   // Grants PermCreateWorkNote on the backend (internal/handler/access.go) --
@@ -66,6 +70,17 @@ export const PORTAL_ROLE = {
   // nothing else: it does not imply view access. See
   // canViewProductDiscussionDashboard.
   csLead: "cs_lead",
+  // Grants PermManageProjectClosureState on the backend
+  // (internal/handler/access.go) -- setting a project's closureState (the
+  // Open/Suspended/etc. override) via PATCH /projects/{id}, and nothing else.
+  // It grants no read access. See canUpdateProjectClosureState.
+  projectStateManager: "project_state_manager",
+  // Grants PermViewIncidents and PermCreateIncidentComment on the backend
+  // (internal/handler/access.go) -- viewing incidents specifically (not the
+  // rest of Operations) and commenting on them, except on a project whose
+  // subscription type the backend's PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES
+  // names. See canViewIncidents below.
+  productTeam: "product_team",
 } as const;
 
 // Roles that, held alone, let someone use the portal at all. announcement_creator
@@ -73,8 +88,12 @@ export const PORTAL_ROLE = {
 // write may send an announcement (see canCreateAnnouncement), so on its own it
 // grants nothing, and counting it would let a caller holding nothing else in
 // past the "no access" screen into a portal where every call is a 403.
+// approver is NOT excluded: the backend lets an approver who holds nothing else
+// open the approval requests waiting for them (PermViewApprovals), so they must
+// get past the no-access screen; every other flag stays off for them.
 // onboarding_lead is excluded too: the backend gives it no read permission,
-// only the one onboarding PATCH. product_catalog_manager likewise: catalogue
+// only the one onboarding PATCH. project_state_manager likewise: it holds only
+// the closure-state edit. product_catalog_manager likewise: catalogue
 // managers are staff who also hold a viewing role, and on its own it grants
 // only the catalogue write routes.
 // comment_updater is excluded for the identical reason: on its own it grants
@@ -85,6 +104,7 @@ const ROLES_THAT_GRANT_ACCESS: readonly string[] = Object.values(PORTAL_ROLE).fi
   (role) => role !== PORTAL_ROLE.announcementCreator &&
     role !== PORTAL_ROLE.commentUpdater &&
     role !== PORTAL_ROLE.onboardingLead &&
+    role !== PORTAL_ROLE.projectStateManager &&
     role !== PORTAL_ROLE.productCatalogManager &&
     // cs_lead only opens the lead dashboard route; it grants no read access.
     role !== PORTAL_ROLE.csLead,
@@ -110,6 +130,24 @@ export interface PortalAccess {
    * other role). Mirrors the backend's `PermViewOperations`.
    */
   canUseOperations: boolean;
+  /**
+   * Incidents specifically -- a narrower sibling of {@link canUseOperations}.
+   * Mirrors the backend's `PermViewIncidents`: the identical set
+   * `canUseOperations` grants, plus the dedicated `product_team` role,
+   * which sees only the Incidents tab and never the rest of Operations
+   * (change requests, problems, outages, service requests). Every
+   * `canUseOperations` holder also holds this -- it only ever widens who can
+   * reach the Incidents tab, never narrows it.
+   */
+  canViewIncidents: boolean;
+  /**
+   * "Assign to me" on an incident: {@link canWrite} holders, plus `product_team`.
+   * Mirrors the backend's `PermAssignIncident`, which widens
+   * `PATCH /incidents/{id}` to `product_team` but narrows it in the handler to a
+   * body of exactly `{ assignedEngineerId: <the caller's own user id> }` --
+   * nothing else on an incident is editable without {@link canWrite}.
+   */
+  canAssignIncidentToSelf: boolean;
   /**
    * The Time Cards and Updates sections, and every time-card and update-level
    * call behind them. Full-access roles have it, and so does the time-card
@@ -148,19 +186,34 @@ export interface PortalAccess {
    */
   canCreateUser: boolean;
   /**
+   * Flipping an existing @wso2.com user from external to internal
+   * (`POST /users/{id}/internalize`). `admin` only, same reasoning as
+   * {@link canCreateUser} — mirrors the backend's own `PermAdmin` gate on
+   * that route.
+   */
+  canMakeUserInternal: boolean;
+  /**
+   * Activating or deactivating a user (`PATCH /users/{id}`'s `active` field).
+   * `admin` only — mirrors the backend's own in-handler `PermAdmin` check on
+   * that field, so a `cs_engineer`, who reaches the route, is refused.
+   */
+  canSetUserActive: boolean;
+  /**
    * Directly overriding a project's overall closure state (OPEN/READ_ONLY/
    * CLOSED/RESTRICTED/SUSPENDED) via `PATCH /projects/{id}`'s `closureState`
-   * field. `admin` only, same reasoning as {@link canCreateUser} — mirrors
-   * the backend's in-handler `PermAdmin` narrowing on that one field (see
+   * field. `admin` or the dedicated `project_state_manager` role (which
+   * grants nothing else) — mirrors the backend's in-handler
+   * `PermManageProjectClosureState` narrowing on that one field (see
    * `apps/csm-portal/backend`'s own CLAUDE.md,
-   * "PATCH /projects/{id}: closureState requires PermAdmin").
+   * "PATCH /projects/{id}: closureState requires PermManageProjectClosureState").
    */
   canUpdateProjectClosureState: boolean;
   /**
    * Excluding a project from the automatic closure process via
-   * `PATCH /projects/{id}`'s `suspensionProcessOverridden` field. `admin`
-   * only, same shape as {@link canUpdateProjectClosureState} — mirrors the
-   * backend's in-handler `PermAdmin` narrowing on that field. Decides only
+   * `PATCH /projects/{id}`'s `suspensionProcessOverridden` field. `admin` or
+   * `project_state_manager`, same as {@link canUpdateProjectClosureState} —
+   * mirrors the backend's in-handler `PermManageProjectClosureState` check on
+   * that field. Decides only
    * whether the switch is editable; the backend's 403 is the real gate.
    */
   canUpdateProjectSuspensionOverride: boolean;
@@ -217,6 +270,15 @@ export interface PortalAccess {
    */
   canUsePlg: boolean;
   /**
+   * The PLG Overview dashboard, and only that page of PLG: read-only charts of
+   * registrations (counts, no organisation, name or email). Every role that
+   * holds the backend's `PermView` has it, so any internal portal role can see
+   * the Overview; the rest of PLG stays {@link canUsePlg}. Mirrors the
+   * backend's `PermViewPlgOverview`. The backend still refuses anyone who is
+   * not an active internal staff member.
+   */
+  canViewPlgOverview: boolean;
+  /**
    * Authoring a PLG playbook template: creating one, editing it, changing its
    * tasks, deleting it. `admin` only, mirroring the backend's
    * `PermManagePlaybooks`.
@@ -234,10 +296,17 @@ export interface PortalAccess {
    * backend's `PermCreateAnnouncement`, which is checked on top of `PermWrite`
    * rather than instead of it. A `cs_engineer` without the role does not get
    * it (that is the point of the role), and the role on its own does not make
-   * anyone a writer. Marking a request as approved is not gated by this: it
-   * stays under {@link canWrite}.
+   * anyone a writer. Approving a request is not gated by this: it is
+   * {@link canApproveRequests}.
    */
   canCreateAnnouncement: boolean;
+  /**
+   * Approving or rejecting a banner or announcement approval request, and
+   * opening the Approvals page: `admin` or the `approver` role, mirroring the
+   * backend's `PermApproveRequest`. A requester can never decide their own
+   * request (the backend refuses it, and the page hides the buttons).
+   */
+  canApproveRequests: boolean;
   /**
    * Editing or deleting a comment the caller did NOT author. `admin`, or the
    * `comment_updater` role — mirrors the backend's `PermUpdateDeleteAnyComment`
@@ -254,8 +323,8 @@ export interface PortalAccess {
   canUpdateDeleteAnyComment: boolean;
   /**
    * The small set of sections that used to live in the separate, now-removed
-   * "Support Portal Lite" app (the Time project report and the
-   * extra Account detail tabs they added): `viewer` only, regardless of what
+   * "Support Portal Lite" app (the Time project report and the extra
+   * Account detail sections it added): `viewer` only, regardless of what
    * other roles the caller also holds — mirrors the backend's
    * `PermViewerAccess` (`access.go`), which is built only from the viewer
    * role, not folded into the usual "full access" `cs_engineer`/`admin`
@@ -399,11 +468,15 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canEscalate: true,
       canDownloadAttachment: true,
       canUseOperations: true,
+      canViewIncidents: true,
+      canAssignIncidentToSelf: true,
       canUseTimeCardsAndUpdates: true,
       canViewUpdates: true,
       canWrite: true,
       canAddWorkNotes: true,
       canCreateUser: true,
+      canMakeUserInternal: true,
+      canSetUserActive: true,
       canUpdateProjectClosureState: true,
       canUpdateProjectSuspensionOverride: true,
       canEditProjectOnboarding: true,
@@ -411,8 +484,10 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canUseSecurityCenter: true,
       canViewSecurityReportCases: true,
       canUsePlg: true,
+      canViewPlgOverview: true,
       canManagePlaybooks: true,
       canCreateAnnouncement: true,
+      canApproveRequests: true,
       canUpdateDeleteAnyComment: true,
       isSplAudience: true,
       canViewCustomerHealth: true,
@@ -441,13 +516,17 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canEscalate: full || has(PORTAL_ROLE.escalator),
     canDownloadAttachment: full || has(PORTAL_ROLE.attachmentDownloader),
     canUseOperations: full || has(PORTAL_ROLE.securityTeam),
+    canViewIncidents: full || has(PORTAL_ROLE.securityTeam) || has(PORTAL_ROLE.productTeam),
     canUseTimeCardsAndUpdates: full || has(PORTAL_ROLE.timecardApprover),
     canViewUpdates: full || has(PORTAL_ROLE.timecardApprover) || has(PORTAL_ROLE.viewer),
+    canAssignIncidentToSelf: full || has(PORTAL_ROLE.productTeam),
     canWrite: full,
     canAddWorkNotes: full || has(PORTAL_ROLE.worknoteCreator),
     canCreateUser: isAdmin,
-    canUpdateProjectClosureState: isAdmin,
-    canUpdateProjectSuspensionOverride: isAdmin,
+    canMakeUserInternal: isAdmin,
+    canSetUserActive: isAdmin,
+    canUpdateProjectClosureState: isAdmin || has(PORTAL_ROLE.projectStateManager),
+    canUpdateProjectSuspensionOverride: isAdmin || has(PORTAL_ROLE.projectStateManager),
     canEditProjectOnboarding: isAdmin || has(PORTAL_ROLE.onboardingLead),
     canManageProductCatalog: isAdmin || has(PORTAL_ROLE.productCatalogManager),
     canUseSecurityCenter: full || has(PORTAL_ROLE.securityTeam),
@@ -457,8 +536,19 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       has(PORTAL_ROLE.commentUpdater) ||
       has(PORTAL_ROLE.viewer),
     canUsePlg: full,
+    // Every PermView holder (the backend's PermViewPlgOverview).
+    canViewPlgOverview:
+      full ||
+      has(PORTAL_ROLE.viewer) ||
+      has(PORTAL_ROLE.escalator) ||
+      has(PORTAL_ROLE.attachmentDownloader) ||
+      has(PORTAL_ROLE.usageMetricsViewer) ||
+      has(PORTAL_ROLE.timecardApprover) ||
+      has(PORTAL_ROLE.dashboardDesigner) ||
+      has(PORTAL_ROLE.securityTeam),
     canManagePlaybooks: isAdmin,
     canCreateAnnouncement: full && (isAdmin || has(PORTAL_ROLE.announcementCreator)),
+    canApproveRequests: isAdmin || has(PORTAL_ROLE.approver),
     canUpdateDeleteAnyComment: isAdmin || has(PORTAL_ROLE.commentUpdater),
     isSplAudience: has(PORTAL_ROLE.viewer),
     canViewCustomerHealth: full || has(PORTAL_ROLE.viewer),

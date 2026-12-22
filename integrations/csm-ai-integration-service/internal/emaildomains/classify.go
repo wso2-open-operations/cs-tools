@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"golang.org/x/net/idna"
 )
 
 // Classification is a portal option code of REGISTERED_EMAIL_CLASSIFICATION.
@@ -107,9 +108,15 @@ func NewClassifier(lists *Lists, resolver Resolver, mxTimeout time.Duration, cli
 		client: client, model: model, timeout: timeout}
 }
 
-// Normalize lower-cases and checks a domain.
+// Normalize lower-cases a domain, converts an internationalised one to its
+// punycode form, and checks it.
 func Normalize(raw string) (string, error) {
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	ascii, err := idna.Lookup.ToASCII(d)
+	if err != nil {
+		return "", ErrInvalidDomain
+	}
+	d = ascii
 	if len(d) > 253 || !domainRe.MatchString(d) {
 		return "", ErrInvalidDomain
 	}

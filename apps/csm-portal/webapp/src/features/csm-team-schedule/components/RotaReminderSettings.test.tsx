@@ -171,6 +171,9 @@ describe("RotaReminderSettings", () => {
     expect(screen.getByRole("checkbox", { name: "Send weekday reminders" })).toHaveAccessibleDescription(
       /one email at 09:00 IST the day before \(Sunday to Thursday; on Sunday for Monday\), with a calendar invitation unless invitations are turned off below/,
     );
+    expect(screen.getByRole("checkbox", { name: "Send weekday reminders" })).toHaveAccessibleDescription(
+      /Monday's people also get an advance notice on the Friday before, at 09:00 IST by default/,
+    );
     const weekend = screen.getByRole("checkbox", { name: "Send weekend reminders" });
     expect(weekend).toHaveAccessibleDescription(/Sent at 09:00 IST on Monday once the weekend is fully marked/);
     expect(weekend).toHaveAccessibleDescription(/On Friday at 09:00 IST a final reminder with any changes goes to everyone on the weekend, even if gaps remain/);
@@ -244,6 +247,7 @@ describe("RotaReminderSettings", () => {
       copyTo: ["a@x.test", "B@x.test"],
       weekendCopyTo: [],
       inviteCopyTo: [],
+      markCheckCopyTo: [],
     });
   });
 
@@ -261,20 +265,32 @@ describe("RotaReminderSettings", () => {
       copyTo: [],
       weekendCopyTo: [],
       inviteCopyTo: [],
+      markCheckCopyTo: [],
     });
   });
 
-  it("saves the three Cc lists apart: reminder emails, calendar invitations, weekend summary", () => {
+  it("saves the four Cc lists apart: reminder emails, calendar invitations, weekend summary, rota-mark warning", () => {
     settings.data = { ...LOADED, copyTo: ["a@x.test"] };
     render(<RotaReminderSettings />);
     pick("Cc on calendar invitations", "dee", /Dee Admin/);
     pick("Cc on weekend reminders only", "head", /Cy Head/);
+    pick("Cc on rota-mark warnings only", "dee", /Dee Admin/);
     fireEvent.click(saveButton());
     expect(lastBody()).toMatchObject({
       copyTo: ["a@x.test"],
       inviteCopyTo: ["admin@x.test"],
       weekendCopyTo: ["head@x.test"],
+      markCheckCopyTo: ["admin@x.test"],
     });
+  });
+
+  it("shows the saved rota-mark Cc, and keeps it on a save that does not touch it", () => {
+    settings.data = { ...LOADED, markCheckCopyTo: ["head@x.test"] };
+    render(<RotaReminderSettings />);
+    expect(screen.getByText("Cy Head")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send weekend reminders" }));
+    fireEvent.click(saveButton());
+    expect(lastBody()).toMatchObject({ markCheckCopyTo: ["head@x.test"] });
   });
 
   it("offers only active CRE members, team members, heads and rota admins, by name or email", () => {
@@ -328,6 +344,55 @@ describe("RotaReminderSettings", () => {
     fireEvent.click(saveButton());
     expect(lastBody()).toMatchObject({ weekendCopyTo: ["head@x.test"] });
   });
+
+  it.each(["Someone@WSO2.com", "someone@choreolabs.com"])(
+    "adds a typed whole %s address that is not a member, lower-cased and marked",
+    (typed) => {
+      settings.data = { ...LOADED, weekendCopyTo: ["head@x.test"] };
+      render(<RotaReminderSettings />);
+      pick("Cc on weekend reminders only", typed, `Add ${typed.toLowerCase()}`);
+      expect(screen.getByText(typed.toLowerCase())).toBeInTheDocument();
+      expect(screen.getByText("Not a CRE member")).toBeInTheDocument();
+      fireEvent.click(saveButton());
+      expect(lastBody()).toMatchObject({ weekendCopyTo: ["head@x.test", typed.toLowerCase()] });
+    },
+  );
+
+  it("adds a typed address with Enter, and never offers one already chosen", () => {
+    settings.data = { ...LOADED, weekendCopyTo: ["head@x.test"] };
+    render(<RotaReminderSettings />);
+    const input = screen.getByLabelText("Cc on weekend reminders only");
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "someone@wso2.com" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mutate).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "someone@wso2.com" } });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    fireEvent.click(saveButton());
+    expect(lastBody()).toMatchObject({ weekendCopyTo: ["head@x.test", "someone@wso2.com"] });
+  });
+
+  it.each([
+    "someone@example.com",
+    "someone@wso2.com.evil.test",
+    "someone@wso2",
+    "someone@",
+    // A comma separates list entries: offering one would save as two chips.
+    "first,last@wso2.com",
+    "one@wso2.com,two@wso2.com",
+  ])(
+    "does not offer %s: only a whole @wso2.com or @choreolabs.com address can be typed in",
+    (typed) => {
+      render(<RotaReminderSettings />);
+      const input = copyField();
+      act(() => input.focus());
+      fireEvent.change(input, { target: { value: typed } });
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "No CRE member matches “" + typed + "”. Type a whole @wso2.com or @choreolabs.com address to add someone else.",
+      );
+    },
+  );
 
   it("shows the saved invitation Cc, and refuses a saved address that is not an email", () => {
     settings.data = { ...LOADED, inviteCopyTo: ["admin@x.test", "not an address"] };

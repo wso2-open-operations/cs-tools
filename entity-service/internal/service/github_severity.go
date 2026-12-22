@@ -18,11 +18,15 @@ package service
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
+
+// severityParenthesisedRe matches a parenthesised note such as "(System Down)".
+var severityParenthesisedRe = regexp.MustCompile(`\s*\(.*?\)`)
 
 // githubTemplateSeverities maps the issue template's Priority dropdown to a service request severity.
 var githubTemplateSeverities = map[string]domain.CaseSeverity{
@@ -34,7 +38,7 @@ var githubTemplateSeverities = map[string]domain.CaseSeverity{
 
 // githubTemplateSeverity reads "Critical", "1 - Critical" or "Critical (System Down)"; anything else is "" (the default).
 func githubTemplateSeverity(raw string) domain.CaseSeverity {
-	v := strings.TrimSpace(snParenthesisedRe.ReplaceAllString(raw, ""))
+	v := strings.TrimSpace(severityParenthesisedRe.ReplaceAllString(raw, ""))
 	if _, rest, ok := strings.Cut(v, " - "); ok {
 		v = rest
 	}

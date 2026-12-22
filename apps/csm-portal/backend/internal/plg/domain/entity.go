@@ -389,6 +389,7 @@ type LifecycleCatalogue struct {
 // Product, stage and tier match an organisation when *any* of its pairings
 // match — the only coherent reading once the stage belongs to the pairing.
 type OrganizationSearchFilters struct {
+	// Query matches the Cloud organisation id only.
 	Query             string             `json:"query"`
 	OrganizationName  string             `json:"organizationName"`
 	RegisteredEmail   string             `json:"registeredEmail"`
@@ -570,6 +571,8 @@ type RegistrationMetadata struct {
 	InitialReferringDomain *string `json:"initialReferringDomain"`
 	SignInMethod           *string `json:"signInMethod"`
 	PreferredLanguage      *string `json:"preferredLanguage"`
+	// Region is the region the organisation was registered in, as the source sent it.
+	Region *string `json:"region"`
 }
 
 // ---------------------------------------------------------------------------
@@ -589,6 +592,8 @@ type OrganizationIdentity struct {
 	RegisteredEmail  *string `json:"registeredEmail"`
 	// OwnerUserID resolves a cloud organisation's email.
 	OwnerUserID *string `json:"ownerUserId"`
+	// Region is the signup region (us, eu), which picks the Cloud that answers; nil when none.
+	Region *string `json:"region"`
 }
 
 // OrganizationIdentitiesResponse lists the organisations that exist; unknown ids are absent.
@@ -989,6 +994,53 @@ type RegistrationPlatform struct {
 	IsNew          bool           `json:"isNew"`
 }
 
+// Dashboard drill-down dimensions: one per clickable overview chart.
+const (
+	DrilldownRegion         = "region"
+	DrilldownEntryProduct   = "entryProduct"
+	DrilldownUTMSource      = "utmSource"
+	DrilldownEmailClass     = "emailClassification"
+	DrilldownQualification  = "qualification"
+	DrilldownQualifiedByUTM = "qualifiedByUtm"
+	DrilldownTrend          = "registrationTrend"
+)
+
+// DashboardDrilldownRequest is the body of POST /analytics/dashboard/registrations:
+// the registrations behind one chart segment. Label is the segment's raw label
+// as the dashboard returned it, not the one shown on screen.
+type DashboardDrilldownRequest struct {
+	Dimension  string     `json:"dimension"`
+	Label      string     `json:"label"`
+	Outcome    string     `json:"outcome"`
+	Series     string     `json:"series"`
+	From       string     `json:"from"`
+	To         string     `json:"to"`
+	Pagination Pagination `json:"pagination"`
+}
+
+// DrilldownRegistration is one row of a drill-down table.
+type DrilldownRegistration struct {
+	OrgPlatformID       string         `json:"orgPlatformId"`
+	OrganizationID      string         `json:"organizationId"`
+	MoesifCompanyID     *string        `json:"moesifCompanyId"`
+	Product             ProductRef     `json:"product"`
+	RegisteredOn        time.Time      `json:"registeredOn"`
+	LifecycleStage      LifecycleStage `json:"lifecycleStage"`
+	StageName           string         `json:"stageName"`
+	Region              *string        `json:"region"`
+	UTMSource           *string        `json:"utmSource"`
+	EmailClassification *string        `json:"emailClassification"`
+	EligibilityOutcome  *string        `json:"eligibilityOutcome"`
+}
+
+// DashboardDrilldownResponse is one page of a drill-down.
+type DashboardDrilldownResponse struct {
+	Registrations []DrilldownRegistration `json:"registrations"`
+	Total         int                     `json:"total"`
+	Limit         int                     `json:"limit"`
+	Offset        int                     `json:"offset"`
+}
+
 // SearchRegistrationsRequest is the body of POST /registrations/search.
 type SearchRegistrationsRequest struct {
 	UnacknowledgedOnly bool                      `json:"unacknowledgedOnly"`
@@ -1253,6 +1305,8 @@ type DashboardAnalytics struct {
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
 	// UTMSources counts entry registrations by the utm_source of the landing URL.
 	UTMSources []CountByLabel `json:"utmSources"`
+	// RegistrationsByRegion counts entry registrations by the region they were registered in.
+	RegistrationsByRegion []CountByLabel `json:"registrationsByRegion"`
 	// EmailClassification counts entry registrations by the owner's email classification.
 	EmailClassification []CountByLabel `json:"emailClassification"`
 	// QualificationOverview counts entry registrations by eligibility outcome.

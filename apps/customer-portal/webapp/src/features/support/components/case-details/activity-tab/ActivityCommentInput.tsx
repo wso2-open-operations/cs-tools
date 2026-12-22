@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import useAttachmentLimits from "@api/useAttachmentLimits";
 import {
   COMMENT_MAX_ATTACHMENTS,
   CREATE_FORM_ATTACHMENT_LIMIT_MESSAGE,
@@ -60,6 +61,7 @@ import {
 import {
   ERROR_UNSUPPORTED_TYPE,
   imageCountExceededMessage,
+  INLINE_IMAGE_MAX_COUNT,
   imageSizeExceededMessage,
 } from "@constants/common";
 import { formatBytes } from "@features/project-details/utils/projectDetails";
@@ -83,6 +85,7 @@ export default function ActivityCommentInput({
     useCustomerPermissions();
   const { isSignedIn, isLoading: isAuthLoading } = useAsgardeo();
   const { showError } = useErrorBanner();
+  const { maxInlineImagesTotalBytes } = useAttachmentLimits();
   const piiGuard = usePiiGuard();
 
   // Attachment state
@@ -150,6 +153,12 @@ export default function ActivityCommentInput({
       )} — upload large images as attachments instead of embedding them inline.`
     : null;
 
+  // The editor refuses an image that would pass the limit, but pasted HTML can still
+  // bring more (pictures it links to rather than carries), so the draft is counted
+  // on send too.
+  const overImageLimit =
+    (value.match(/<img\b/gi)?.length ?? 0) > INLINE_IMAGE_MAX_COUNT;
+
   if (isCaseClosed) return null;
   // Posting a comment is POST /cases/{id}/comments, which the backend gates
   // on the same cases/create permission -- hide the composer rather than let
@@ -194,6 +203,7 @@ export default function ActivityCommentInput({
           parentId: caseId,
           file,
           name: file.name || "image",
+          maxBytes: maxInlineImagesTotalBytes,
         };
         let id: string;
         try {
@@ -327,6 +337,10 @@ export default function ActivityCommentInput({
     // only applies when there's text destined for the comment endpoint.
     if (hasText && overSizeLimit) {
       showError(sizeError as string);
+      return;
+    }
+    if ((currentValue.match(/<img\b/gi)?.length ?? 0) > INLINE_IMAGE_MAX_COUNT) {
+      showError(imageCountExceededMessage());
       return;
     }
 
@@ -476,7 +490,7 @@ export default function ActivityCommentInput({
                   ? ERROR_UNSUPPORTED_TYPE
                   : reason === "count"
                     ? imageCountExceededMessage()
-                    : imageSizeExceededMessage(),
+                    : imageSizeExceededMessage(maxInlineImagesTotalBytes),
               )
             }
             overlayElement={
@@ -484,7 +498,9 @@ export default function ActivityCommentInput({
                 title={
                   overSizeLimit && hasSubmittableEditorContent(value)
                     ? sizeError
-                    : pendingImages > 0
+                    : overImageLimit
+                      ? imageCountExceededMessage()
+                      : pendingImages > 0
                       ? "Uploading image..."
                       : "Send comment"
                 }
@@ -495,6 +511,7 @@ export default function ActivityCommentInput({
                       (!hasSubmittableEditorContent(value) &&
                         attachments.length === 0) ||
                       (overSizeLimit && hasSubmittableEditorContent(value)) ||
+                      overImageLimit ||
                       pendingImages > 0 ||
                       isDisabled
                     }

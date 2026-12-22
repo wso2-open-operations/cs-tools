@@ -47,8 +47,11 @@ func testAccessConfig() AccessConfig {
 		CommentUpdater:        []string{"test-comment-updater"},
 		OnboardingLead:        []string{"test-onboarding-lead"},
 		ProductCatalogManager: []string{"test-product-catalog-manager"},
-		CsLead:                []string{"test-cs-lead"},
 		SecurityTeam:          []string{"test-security-team"},
+		ProductTeam:           []string{"test-product-team"},
+		ProjectStateManager:   []string{"test-project-state-manager"},
+		CsLead:                []string{"test-cs-lead"},
+		Approver:              []string{"test-approver"},
 	}
 }
 
@@ -76,27 +79,30 @@ func TestAccessGuard_PermissionMatrix(t *testing.T) {
 	// PermAdmin and PermApproveTimeCard are deliberately excluded and tested
 	// separately below -- approving a time card is a dedicated responsibility
 	// cs_engineer does not share, the same way PermAdmin isn't.
-	csEngineerPerms := []Permission{PermView, PermViewOperations, PermTimeCardsAndUpdates, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermWrite, PermViewSecurityCenter, PermUsePlg, PermViewCustomerHealth, PermViewTimeCardTotals}
-	all := append(append([]Permission{}, csEngineerPerms...), PermAdmin, PermApproveTimeCard, PermManagePlaybooks, PermCreateAnnouncement, PermViewProductDiscussionDashboard)
+	csEngineerPerms := []Permission{PermView, PermViewOperations, PermTimeCardsAndUpdates, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermWrite, PermViewSecurityCenter, PermUsePlg, PermViewCustomerHealth, PermViewTimeCardTotals, PermViewIncidents, PermCreateIncidentComment, PermAssignIncident, PermUploadAttachment}
+	csEngineerPerms = append(csEngineerPerms, PermViewApprovals)
+	all := append(append([]Permission{}, csEngineerPerms...), PermAdmin, PermApproveTimeCard, PermManagePlaybooks, PermCreateAnnouncement, PermViewProductDiscussionDashboard, PermApproveRequest)
 	tests := []struct {
 		name  string
 		roles []string
 		allow []Permission
 	}{
-		{"viewer reads, plus the Customer Health dashboard", []string{"test-viewer"}, []Permission{PermView, PermViewUpdates, PermViewCustomerHealth}},
-		{"escalator can view and escalate", []string{"test-escalator"}, []Permission{PermView, PermEscalate}},
-		{"downloader can view and download", []string{"test-attachment-downloader"}, []Permission{PermView, PermDownloadAttachment}},
+		{"viewer reads, plus the Customer Health dashboard", []string{"test-viewer"}, []Permission{PermView, PermViewUpdates, PermViewCustomerHealth, PermViewApprovals}},
+		{"escalator can view and escalate", []string{"test-escalator"}, []Permission{PermView, PermEscalate, PermViewApprovals}},
+		{"downloader can view and download", []string{"test-attachment-downloader"}, []Permission{PermView, PermDownloadAttachment, PermViewApprovals}},
 		{"CS engineer can do every route permission except admin-only and approve-time-card ones", []string{"test-cs-engineer"}, csEngineerPerms},
 		{"admin can do every route permission, including admin-only ones", []string{"test-admin"}, all},
+		{"approver can read and decide approval requests -- nothing else, not even plain PermView", []string{"test-approver"}, []Permission{PermViewApprovals, PermApproveRequest}},
 		{"announcement creator alone holds only PermCreateAnnouncement -- not even view", []string{"test-announcement-creator"}, []Permission{PermCreateAnnouncement}},
 		{"CS engineer with announcement creator adds PermCreateAnnouncement and nothing else", []string{"test-cs-engineer", "test-announcement-creator"}, append(append([]Permission{}, csEngineerPerms...), PermCreateAnnouncement)},
-		{"usage metrics viewer can view only", []string{"test-usage-metrics-viewer"}, []Permission{PermView}},
-		{"timecard approver can view, use time cards and updates, and approve", []string{"test-timecard-approver"}, []Permission{PermView, PermTimeCardsAndUpdates, PermViewUpdates, PermApproveTimeCard}},
-		{"dashboard designer can view only", []string{"test-dashboard-designer"}, []Permission{PermView}},
+		{"usage metrics viewer can view only", []string{"test-usage-metrics-viewer"}, []Permission{PermView, PermViewApprovals}},
+		{"timecard approver can view, use time cards and updates, and approve", []string{"test-timecard-approver"}, []Permission{PermView, PermTimeCardsAndUpdates, PermViewUpdates, PermApproveTimeCard, PermViewApprovals}},
+		{"dashboard designer can view only", []string{"test-dashboard-designer"}, []Permission{PermView, PermViewApprovals}},
 		{"sales solutions role alone grants none of these -- it holds PermViewSharedEntity/PermViewerAccess instead, tested separately", []string{"test-sales-solutions"}, nil},
-		{"security team can view, view operations, and view security center -- but no write/escalate/approve permission of any kind", []string{"test-security-team"}, []Permission{PermView, PermViewOperations, PermViewSecurityCenter}},
+		{"security team can view, view operations, and view security center -- but no write/escalate/approve permission of any kind", []string{"test-security-team"}, []Permission{PermView, PermViewOperations, PermViewSecurityCenter, PermViewIncidents, PermViewApprovals}},
 		{"cs lead alone holds only the product discussion dashboard -- not even view", []string{"test-cs-lead"}, []Permission{PermViewProductDiscussionDashboard}},
-		{"roles combine", []string{"test-viewer", "test-escalator", "test-attachment-downloader"}, []Permission{PermView, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermViewCustomerHealth}},
+		{"incident commenter can view incidents and comment on them -- nothing else, not even plain PermView or the wider PermViewOperations/PermWrite", []string{"test-product-team"}, []Permission{PermViewIncidents, PermCreateIncidentComment, PermAssignIncident, PermUploadAttachment}},
+		{"roles combine", []string{"test-viewer", "test-escalator", "test-attachment-downloader"}, []Permission{PermView, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermViewCustomerHealth, PermViewApprovals}},
 		{"unrelated roles grant nothing", []string{"wso2-everyone", "admin", "agent", "customer"}, nil},
 		{"no roles", nil, nil},
 		{"role names are case sensitive", []string{"TEST-ADMIN"}, nil},
@@ -604,7 +610,7 @@ func TestAccessGuard_SecurityReportCasesAlsoAllowsViewer(t *testing.T) {
 // names none.
 func TestAccessGuard_UnconfiguredRolesAreHeldByNobody(t *testing.T) {
 	g := NewAccessGuard(AccessConfig{})
-	for _, perm := range []Permission{PermView, PermViewOperations, PermTimeCardsAndUpdates, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermWrite, PermAdmin, PermViewSecurityCenter, PermViewSecurityReportCases, PermApproveTimeCard, PermUsePlg, PermManagePlaybooks, PermCreateWorkNote, PermCreateAnnouncement, PermUpdateDeleteComment, PermManageOnboarding, PermUpdateProject, PermViewTimeCardTotals, PermManageProductCatalog, PermViewProductDiscussionDashboard} {
+	for _, perm := range []Permission{PermView, PermViewOperations, PermTimeCardsAndUpdates, PermViewUpdates, PermEscalate, PermDownloadAttachment, PermWrite, PermAdmin, PermViewSecurityCenter, PermViewSecurityReportCases, PermApproveTimeCard, PermUsePlg, PermManagePlaybooks, PermCreateWorkNote, PermCreateAnnouncement, PermUpdateDeleteComment, PermManageOnboarding, PermUpdateProject, PermViewTimeCardTotals, PermManageProductCatalog, PermViewProductDiscussionDashboard, PermApproveRequest, PermViewApprovals} {
 		if status, _ := serveWithRoles(g, perm, []string{"test-admin", "test-viewer", ""}); status != http.StatusForbidden {
 			t.Errorf("permission %d with no roles configured: status = %d, want 403", perm, status)
 		}
@@ -714,6 +720,46 @@ func TestAccessGuard_PlgIsForCsEngineersAndAdmins(t *testing.T) {
 		if status, _ := serveWithRoles(g, PermUsePlg, []string{role}); status != http.StatusForbidden {
 			t.Errorf("%s holds PermView but must not hold PermUsePlg: status = %d, want 403", role, status)
 		}
+	}
+}
+
+// TestAccessGuard_PlgOverviewIsOpenToEveryPermViewHolder pins PermViewPlgOverview
+// to exactly the roles that hold PermView: any internal portal role may read the
+// PLG Overview, and a role that grants no read access (a narrow write, a catalogue
+// or onboarding role, sales_solutions) may not. Every role in testAccessConfig is
+// checked, so a role added to PermView later fails here until it is decided.
+func TestAccessGuard_PlgOverviewIsOpenToEveryPermViewHolder(t *testing.T) {
+	cfg := testAccessConfig()
+	g := NewAccessGuard(cfg)
+	v := reflect.ValueOf(cfg)
+	holders, others := 0, 0
+	for i := range v.NumField() {
+		roles, ok := v.Field(i).Interface().([]string)
+		if !ok {
+			continue
+		}
+		for _, role := range roles {
+			viewStatus, _ := serveWithRoles(g, PermView, []string{role})
+			overviewStatus, _ := serveWithRoles(g, PermViewPlgOverview, []string{role})
+			if viewStatus == http.StatusNoContent {
+				holders++
+			} else {
+				others++
+			}
+			if viewStatus != overviewStatus {
+				t.Errorf("%s: PermView status %d but PermViewPlgOverview status %d; want the same audience", role, viewStatus, overviewStatus)
+			}
+		}
+	}
+	if holders == 0 || others == 0 {
+		t.Fatalf("holders %d, others %d: the check above ran on nothing", holders, others)
+	}
+	// The rest of PLG is still the narrower PermUsePlg.
+	if status, _ := serveWithRoles(g, PermUsePlg, []string{"test-viewer"}); status != http.StatusForbidden {
+		t.Errorf("viewer on PermUsePlg: status = %d, want 403", status)
+	}
+	if status, _ := serveWithRoles(g, PermViewPlgOverview, nil); status != http.StatusForbidden {
+		t.Errorf("no roles on PermViewPlgOverview: status = %d, want 403", status)
 	}
 }
 
@@ -851,6 +897,59 @@ func TestAccessGuard_CreateWorkNoteIsForWorknoteCreatorsCsEngineersAndAdmins(t *
 	// customer-visible reply (or any other write) needs.
 	if status, _ := serveWithRoles(g, PermWrite, []string{"test-worknote-creator"}); status != http.StatusForbidden {
 		t.Errorf("worknote_creator must not hold PermWrite: status = %d, want 403", status)
+	}
+}
+
+// TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndProductTeam
+// pins PermViewIncidents' own doc comment: the identical set PermViewOperations
+// already grants, plus product_team -- a plain viewer/escalator/
+// attachment_downloader/usage_metrics_viewer/timecard_approver/dashboard_designer
+// holds neither.
+func TestAccessGuard_ViewIncidentsIsForCsEngineersAdminsSecurityTeamAndProductTeam(t *testing.T) {
+	g := NewAccessGuard(testAccessConfig())
+	for _, role := range []string{"test-cs-engineer", "test-admin", "test-security-team", "test-product-team"} {
+		if status, _ := serveWithRoles(g, PermViewIncidents, []string{role}); status != http.StatusNoContent {
+			t.Errorf("%s: status = %d, want 204", role, status)
+		}
+	}
+	for _, role := range []string{
+		"test-viewer", "test-escalator", "test-attachment-downloader",
+		"test-usage-metrics-viewer", "test-timecard-approver", "test-dashboard-designer",
+	} {
+		if status, _ := serveWithRoles(g, PermViewIncidents, []string{role}); status != http.StatusForbidden {
+			t.Errorf("%s must not hold PermViewIncidents: status = %d, want 403", role, status)
+		}
+	}
+	// product_team holds ONLY the narrower incident-specific pair --
+	// not the broader PermViewOperations (change requests, problems,
+	// incident tasks, outages, alerts).
+	if status, _ := serveWithRoles(g, PermViewOperations, []string{"test-product-team"}); status != http.StatusForbidden {
+		t.Errorf("product_team must not hold PermViewOperations: status = %d, want 403", status)
+	}
+}
+
+// TestAccessGuard_CreateIncidentCommentIsForProductTeamCsEngineersAndAdmins
+// pins PermCreateIncidentComment's own doc comment -- the same
+// route-floor-widening shape as PermCreateWorkNote.
+func TestAccessGuard_CreateIncidentCommentIsForProductTeamCsEngineersAndAdmins(t *testing.T) {
+	g := NewAccessGuard(testAccessConfig())
+	for _, role := range []string{"test-product-team", "test-cs-engineer", "test-admin"} {
+		if status, _ := serveWithRoles(g, PermCreateIncidentComment, []string{role}); status != http.StatusNoContent {
+			t.Errorf("%s: status = %d, want 204", role, status)
+		}
+	}
+	for _, role := range []string{
+		"test-viewer", "test-escalator", "test-attachment-downloader",
+		"test-usage-metrics-viewer", "test-timecard-approver", "test-dashboard-designer", "test-security-team",
+	} {
+		if status, _ := serveWithRoles(g, PermCreateIncidentComment, []string{role}); status != http.StatusForbidden {
+			t.Errorf("%s must not hold PermCreateIncidentComment: status = %d, want 403", role, status)
+		}
+	}
+	// product_team holds ONLY this -- not the broader PermWrite that
+	// would also let it create/edit incidents.
+	if status, _ := serveWithRoles(g, PermWrite, []string{"test-product-team"}); status != http.StatusForbidden {
+		t.Errorf("product_team must not hold PermWrite: status = %d, want 403", status)
 	}
 }
 
@@ -1089,4 +1188,75 @@ func TestAccessGuard_RequireAll(t *testing.T) {
 			t.Errorf("status = %d, want 401", w.Code)
 		}
 	})
+}
+
+// TestAccessGuard_ProjectStatePermissions pins who holds
+// PermManageProjectClosureState (project_state_manager and admin only -- never
+// cs_engineer), that project_state_manager reaches PATCH /projects/{id} through
+// the PermUpdateProject floor, and that it grants no read, write or admin access.
+func TestAccessGuard_ProjectStatePermissions(t *testing.T) {
+	g := NewAccessGuard(testAccessConfig())
+	for _, role := range []string{"test-project-state-manager", "test-admin"} {
+		if status, _ := serveWithRoles(g, PermManageProjectClosureState, []string{role}); status != http.StatusNoContent {
+			t.Errorf("%s PermManageProjectClosureState: status = %d, want 204", role, status)
+		}
+	}
+	for _, role := range []string{
+		"test-cs-engineer", "test-viewer", "test-escalator", "test-onboarding-lead",
+		"test-product-team", "test-security-team", "test-comment-updater",
+	} {
+		if status, _ := serveWithRoles(g, PermManageProjectClosureState, []string{role}); status != http.StatusForbidden {
+			t.Errorf("%s must not hold PermManageProjectClosureState: status = %d, want 403", role, status)
+		}
+	}
+	if status, _ := serveWithRoles(g, PermUpdateProject, []string{"test-project-state-manager"}); status != http.StatusNoContent {
+		t.Errorf("project_state_manager PermUpdateProject: status = %d, want 204", status)
+	}
+	for _, perm := range []Permission{PermView, PermViewSharedEntity, PermWrite, PermAdmin, PermManageOnboarding} {
+		if status, _ := serveWithRoles(g, perm, []string{"test-project-state-manager"}); status != http.StatusForbidden {
+			t.Errorf("project_state_manager must not hold permission %d: status = %d, want 403", perm, status)
+		}
+	}
+	if got := g.RolesFor([]string{"test-project-state-manager"}); len(got) != 1 || got[0] != "project_state_manager" {
+		t.Errorf("RolesFor = %v, want [project_state_manager]", got)
+	}
+}
+
+// TestAccessGuard_ApproveRequestIsForApproversAndAdminsOnly: deciding an approval
+// request is a dedicated responsibility, so the CS engineer does not hold it,
+// while reading the requests is open to every PermView holder plus the approver.
+func TestAccessGuard_ApproveRequestIsForApproversAndAdminsOnly(t *testing.T) {
+	g := NewAccessGuard(testAccessConfig())
+	for _, role := range []string{"test-admin", "test-approver"} {
+		if status, _ := serveWithRoles(g, PermApproveRequest, []string{role}); status != http.StatusNoContent {
+			t.Errorf("%s on PermApproveRequest: status = %d, want 204", role, status)
+		}
+	}
+	for _, role := range []string{
+		"test-cs-engineer", "test-viewer", "test-escalator", "test-timecard-approver",
+		"test-announcement-creator", "test-security-team", "test-product-team",
+	} {
+		if status, _ := serveWithRoles(g, PermApproveRequest, []string{role}); status != http.StatusForbidden {
+			t.Errorf("%s on PermApproveRequest: status = %d, want 403", role, status)
+		}
+	}
+	// Reading: the approver gets it without holding PermView.
+	if status, _ := serveWithRoles(g, PermViewApprovals, []string{"test-approver"}); status != http.StatusNoContent {
+		t.Errorf("approver on PermViewApprovals: status = %d, want 204", status)
+	}
+	if status, _ := serveWithRoles(g, PermView, []string{"test-approver"}); status != http.StatusForbidden {
+		t.Errorf("approver on PermView: status = %d, want 403 (the role adds no other read access)", status)
+	}
+	if status, _ := serveWithRoles(g, PermViewApprovals, []string{"test-announcement-creator"}); status != http.StatusForbidden {
+		t.Errorf("announcement creator on PermViewApprovals: status = %d, want 403", status)
+	}
+}
+
+// TestAccessGuard_RolesForReportsApprover: GET /users/me tells the webapp who may
+// decide, from the same role set that gates the route.
+func TestAccessGuard_RolesForReportsApprover(t *testing.T) {
+	g := NewAccessGuard(testAccessConfig())
+	if got := g.RolesFor([]string{"test-approver"}); !slices.Equal(got, []string{"approver"}) {
+		t.Errorf("RolesFor = %v, want [approver]", got)
+	}
 }

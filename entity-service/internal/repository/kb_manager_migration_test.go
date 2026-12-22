@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Tests for migration 0251_knowledge_base_manager_tables.sql, which replaces
+// Tests for migration 0355_knowledge_base_manager_tables.sql, which replaces
 // the old-style 000020-000027 KB chain. The chain could not run on a database
 // built from these migrations, and its only lasting effect was the two
 // knowledge base manager tables. 0251 creates them where they are missing, with
@@ -50,7 +50,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-const kbManagerMigrationPath = "../../migrations/0251_knowledge_base_manager_tables.sql"
+const kbManagerMigrationPath = "../../migrations/0355_knowledge_base_manager_tables.sql"
 
 // kbManager000027DDL is what 000027_replace_kb_tables_with_real_schema.up.sql
 // created for the two manager tables, copied verbatim (the file is gone).
@@ -306,6 +306,11 @@ func TestKBLegacyStragglersAreGone(t *testing.T) {
 	}
 	for _, f := range all {
 		if filepath.Base(f) == filepath.Base(kbManagerMigrationPath) {
+			continue
+		}
+		// Already applied in production under this name, so it cannot be edited:
+		// it creates these tables and 0355 then leaves them alone.
+		if filepath.Base(f) == "0333_replace_kb_tables_with_real_schema.sql" {
 			continue
 		}
 		raw, err := os.ReadFile(f)
@@ -581,7 +586,7 @@ func TestKBManagerMigrationKeepsRowsThatNameNoUser(t *testing.T) {
 	for run := 1; run <= 2; run++ {
 		kbManagerExec(t, ctx, tx, "run migration", migration)
 		warnings.expectWarnings(t, fmt.Sprintf("run %d", run),
-			`knowledge_base_manager_user.user_id: 1 row(s) match no row of "user", so knowledge_base_manager_user_user_id_fkey stays NOT VALID until they are deleted or corrected (see 0251_knowledge_base_manager_tables.sql)`)
+			`knowledge_base_manager_user.user_id: 1 row(s) match no row of "user", so knowledge_base_manager_user_user_id_fkey stays NOT VALID until they are deleted or corrected (see 0355_knowledge_base_manager_tables.sql)`)
 		if got := kbManagerRows(t, ctx, tx); got != rowsBefore {
 			t.Fatalf("run %d changed rows.\nbefore: %s\nafter:  %s", run, rowsBefore, got)
 		}
@@ -648,7 +653,7 @@ func TestKBManagerMigrationWarnsWhenTheNameIsTaken(t *testing.T) {
 	for run := 1; run <= 2; run++ {
 		kbManagerExec(t, ctx, tx, "run migration", readKBManagerMigration(t))
 		warnings.expectWarnings(t, fmt.Sprintf("run %d", run),
-			`knowledge_base_manager_user.user_id: constraint knowledge_base_manager_user_user_id_fkey already exists and is not a foreign key from this column to "user", so no foreign key was added for it (see 0251_knowledge_base_manager_tables.sql)`)
+			`knowledge_base_manager_user.user_id: constraint knowledge_base_manager_user_user_id_fkey already exists and is not a foreign key from this column to "user", so no foreign key was added for it (see 0355_knowledge_base_manager_tables.sql)`)
 		if got := kbManagerCatalog(t, ctx, tx, "kb_manager_mig_name_taken"); got != before {
 			t.Errorf("run %d changed the tables.\nbefore:\n%s\n\nafter:\n%s", run, before, got)
 		}

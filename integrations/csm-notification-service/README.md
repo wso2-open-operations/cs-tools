@@ -79,6 +79,7 @@ validation boundary. Types and their reaction, from `dispatch.Dispatcher.Handle`
 | `incident.acknowledged`, `incident.comment_added` | Ignored here; owned by the call-escalation ladder. |
 | `incident.special_ops_alert` | Pages the subject-matter expert through the SRE ladder engine, if enabled. |
 | `change_request.approval_requested`, `change_request.plan_date_notice` | One email; the payload's audience (internal or customer) picks the portal link. |
+| `approval.requested`, `approval.decided` | One email each: the approvers are told a banner or announcement waits for their decision (link to the portal's `/approvals/<id>`), and the requester is told the outcome and the approver's note. Recipients are the payload's, limited to `ACP_INTERNAL_EMAIL_DOMAINS`. |
 | `outage.notification_due`, `outage.communication_due` | Outage email. |
 | `outage.status_page_due` | One status-page webhook attempt, reported back to the entity service. |
 | `project_contact.invited` | Onboarding: IDENTITY step (create user via SCIM) then EMAIL step (invitation), each recorded on the entity service's ledger as SUCCEEDED, FAILED or SKIPPED. A resend sends a short reminder and bypasses the duplicate-invitation check. |
@@ -94,6 +95,12 @@ Recipient links: the dispatcher asks the entity service for each recipient's rol
 builds a customer-portal or CSM-portal case link per recipient. Roles in `CUSTOMER_ROLES`
 mean customer, then roles in `CSM_ROLES` mean CSM, otherwise the email domain decides (the
 operator's own domain, hard-coded in `internal/recipientlinks`, gets the CSM link).
+The five `case.*` email events (created, comment added, status changed, assigned, severity
+changed) are the exception: they carry `customerRecipients`, the recipients entity-service
+found to be registered contacts of the case's project, and the dispatcher sends those the
+customer-portal link and everyone else the CSM-portal link with no role lookup. An event
+without the field (an older publisher) is classified by role as above, which every other
+event type still uses.
 
 ### Delivery semantics
 
@@ -317,21 +324,18 @@ and service-request alerts, routed by event type. Off unless `SRE_EVENT_HUB_TOPI
 | `EMAIL_DEBUG_MODE` | No | off (exact `true` to enable) | Redirect case.* email to `EMAIL_DEBUG_RECIPIENTS`. Links are still resolved from the real recipients. | `true` |
 | `EMAIL_DEBUG_RECIPIENTS` | No | none | Comma-separated test addresses. With debug on and this empty, the email is skipped. | `qa@example.com` |
 | `DEFAULT_CSM_EMAIL_CC` | No | none | Comma-separated CC added to the CSM-portal-link group of case.* email only, never to the customer group and never in debug mode. | `team@example.com` |
-| `AZURE_STORAGE_ACCOUNT` | No | none | Storage account holding the attachments. Together with `AZURE_STORAGE_CONTAINER` (and the three Entra settings) it turns on images in emails: a comment's or description's stored image is read and attached to the email. Unset (or unreachable) means emails show no stored image, as before. Read-only access is enough. | `wso2csmfiles` |
-| `AZURE_STORAGE_CONTAINER` | No | none | The one container the attachments live in. | `attachments` |
-| `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` | With the account | none | A Microsoft Entra app of this service's own, with the **Storage Blob Data Reader** role on that container only (never the portal backends' app). `AZURE_STORAGE_ENDPOINT`, `AZURE_STORAGE_CONNECTION_STRING` and `AZURE_STORAGE_KEY` exist for Azurite and local development only: the last two (shared-key, read-write access) are ignored unless the endpoint is on localhost. | `<tenant-id>` |
-| `ACP_INTERNAL_EMAIL_DOMAINS` | No | `@wso2.com` | Comma-separated domains the "Back to Open state" email (`project.reactivated`) may go to; recipients outside them are dropped (it is an internal notice). The leading `@` is optional; an entry that is not a domain stops startup. | `@wso2.com,@example.org` |
+| `ACP_INTERNAL_EMAIL_DOMAINS` | No | `@wso2.com` | Comma-separated domains the "Back to Open state" email (`project.reactivated`) and the approval emails (`approval.requested`, `approval.decided`) may go to; recipients outside them are dropped (it is an internal notice). The leading `@` is optional; an entry that is not a domain stops startup. | `@wso2.com,@example.org` |
 | `ACP_REACTIVATION_CC` | No | none | Comma-separated CC on the "Back to Open state" email (`project.reactivated`); never in debug mode. Every entry must be an email address, or the service refuses to start. When the email has no internal recipient, these addresses get it in To. Two deliveries of the same event arriving at once in one running service send one email even without Redis. Preventing a second email after a restart, a rebalance or a redelivery needs Redis (`REDIS_URL` / `REDIS_ADDR`); if Redis is unreachable the email is still sent (at worst one duplicate), and in `EMAIL_DEBUG_MODE` nothing is recorded. | `lifecycle@example.com,billing@example.com` |
 
 ### Google Chat
 
 | Variable | Default | Description | Example |
 |---|---|---|---|
-| `GOOGLE_CHAT_SPACES` | unset (Chat alerts unavailable) | JSON array of `{"audience","webhookUrl"}`, one per space. Audience matching ignores whitespace but is case-sensitive. Meant now only for the standing, non-team audiences: `Incident Monitor`, `Onboarding`, `Americas`, `Evaluation` — a real team's own space should come from entity-service's `team.chat_webhook_url` instead (see `TEAM_CHAT_SPACES_REFRESH_INTERVAL` below); a team still listed here during migration still works, and wins over a same-named entity-service entry. A malformed value (or unknown JSON keys, such as the legacy product-keyed shape) logs an error and disables Chat. An audience with no entry is skipped. | `[{"audience":"Incident Monitor","webhookUrl":"<webhook-url>"}]` |
+| `GOOGLE_CHAT_SPACES` | unset (Chat alerts unavailable) | JSON array of `{"audience","webhookUrl"}`, one per space. Audience matching ignores whitespace but is case-sensitive. Meant now only for the standing, non-team audiences: `Incident Monitor`, `Onboarding`, `Americas`, `Evaluation` — a real team's own space should come from entity-service's `team.chat_webhook_url` instead (see `TEAM_CHAT_SPACES_REFRESH_INTERVAL` below); a team still listed here during migration still works, and wins over a same-named entity-service entry. The `Americas` audience needs no entry: its space is the `chat_webhook_url` of the team keyed `americas_cre_team` in entity-service, found by key (so the team's display name does not matter); an `Americas` entry here still wins over it. A malformed value (or unknown JSON keys, such as the legacy product-keyed shape) logs an error and disables Chat. An audience with no entry is skipped. | `[{"audience":"Incident Monitor","webhookUrl":"<webhook-url>"}]` |
 | `INCIDENT_CHAT_SPACES` | unset (no incident cards) | JSON object, assignment group (matched case-insensitively) to webhook URL. | `{"Example SRE Group":"<webhook-url>"}` |
 | `SRE_EVENTS_WEBHOOK` | unset (SR cards use the team-name space; no customer comment alerts) | JSON object, SRE team key (`team.key`, case-insensitive) to `{"sr","comments"}` webhook URLs. `sr` gets the new-SR and acknowledged cards (one thread per SR); `comments` gets each devops-sm customer comment as a new message. Either may be omitted. Unknown fields or invalid JSON disable it. Secret. | `{"apollo_sre_group":{"sr":"<webhook-url>","comments":"<webhook-url>"}}` |
 | `INCIDENT_CHAT_FANOUT` | unset | JSON object, assignment group to the list of groups whose `INCIDENT_CHAT_SPACES` spaces get its cards. Names only. The call is placed once; a card that fails in one space is not retried. | `{"Default Group":["Group A","Group B"]}` |
-| `TEAM_CHAT_SPACES_REFRESH_INTERVAL` | `5m` | How often a team's own Chat webhook URL (entity-service's `GET /teams/chat-webhooks`) is re-fetched and merged into the routing table — the same tick also refreshes the SLA engine's team group-email lookup (`GET /teams/group-emails`) when Redis is configured, used for the fixed Americas overnight-coverage team email (see "SLA breach-alerting engine" in `CLAUDE.md`). Only read when `CUSTOMER_ENTITY_BASE_URL` is set; a failed refresh logs and keeps the previous set. | `1m` |
+| `TEAM_CHAT_SPACES_REFRESH_INTERVAL` | `5m` | How often a team's own Chat webhook URL (entity-service's `GET /teams/chat-webhooks`) is re-fetched and merged into the routing table — the same tick also refreshes the Americas team's Chat space (`GET /teams/chat-webhooks`, by team key) and the SLA engine's team group-email lookup (`GET /teams/group-emails`) when Redis is configured, used for the fixed Americas overnight-coverage team email (see "SLA breach-alerting engine" in `CLAUDE.md`). Only read when `CUSTOMER_ENTITY_BASE_URL` is set; a failed refresh logs and keeps the previous set. | `1m` |
 | `GOOGLE_CHAT_AUDIENCE_SPACES` | n/a | Removed; if set, a warning is logged and it is ignored. Use `GOOGLE_CHAT_SPACES`. | |
 
 ### Voice calls and SMS (Twilio)

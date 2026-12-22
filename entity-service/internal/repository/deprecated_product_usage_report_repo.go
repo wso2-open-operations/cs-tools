@@ -45,11 +45,22 @@ func NewDeprecatedProductUsageReportRepository(db *Scoped) DeprecatedProductUsag
 	return &deprecatedProductUsageReportRepository{db: db}
 }
 
-// listDeprecatedUsageSQL is the report. Notes:
+// listDeprecatedUsageSQL is the report. It is listEolUsageSQL
+// (eol_product_usage_report_repo.go) with only the version predicate changed;
+// change the customer, deployment and grouping rules in both together (see
+// CLAUDE.md, "Change the two report queries together"). Notes:
 //
 //   - A deployed product, deployment or project with no active flag (NULL)
 //     counts as active, as the deployment pages treat it.
-//   - Customers who have left are not listed: an account deleted in
+//   - Only customer accounts are listed: account.life_cycle (Salesforce's
+//     account status) must be exactly reportAccountLifeCycleCustomer
+//     ("Customer"), the rule Customer Health uses. Lost customers ("Lost
+//     Customer"), "Possibly Lost Customer", prospects, partners and accounts
+//     with no life cycle (e.g. internal ones) are left out even when their
+//     deployments are still marked active. account.lost_date and
+//     account.deactivation_date are not used: lost_date is unset on some
+//     lost accounts, and some customers have a deactivation date.
+//   - Customers who have left are not listed either: an account deleted in
 //     Salesforce (deleted_on), an inactive project, or a project WSO2 has
 //     closed (wso2_closure_state CLOSED). Read-only, restricted and suspended
 //     projects are still customers and are listed.
@@ -101,6 +112,7 @@ FROM (
       AND COALESCE(p.is_active, TRUE)
       AND p.wso2_closure_state IS DISTINCT FROM 'CLOSED'
       AND a.deleted_on IS NULL
+      AND a.life_cycle = $1
       AND pv.current_support_status = 'DEPRECATED'
     ORDER BY p.id, pv.id
 ) r
@@ -109,7 +121,7 @@ ORDER BY (region = ''), lower(region), lower(account_name), account_id, lower(pr
 
 // ListDeprecatedUsage implements DeprecatedProductUsageReportRepository.
 func (r *deprecatedProductUsageReportRepository) ListDeprecatedUsage(ctx context.Context) ([]domain.DeprecatedProductUsageRow, error) {
-	rows, err := r.db.Query(ctx, listDeprecatedUsageSQL)
+	rows, err := r.db.Query(ctx, listDeprecatedUsageSQL, reportAccountLifeCycleCustomer)
 	if err != nil {
 		return nil, fmt.Errorf("list deprecated product usage: %w", err)
 	}

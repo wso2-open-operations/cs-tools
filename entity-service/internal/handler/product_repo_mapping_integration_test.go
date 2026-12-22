@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// product_repo_mapping.board_project_number and is_internal (migration 0312_product_discussions.sql)
+// product_repo_mapping.board_project_number and is_internal (migration 0383_product_discussions.sql)
 // round-trip through the repository and GET /products/github-repo. Skipped
 // without ENTITY_TEST_DATABASE_URL.
 
@@ -68,7 +68,7 @@ func TestProductRepoMapping_BoardAndInternalFlagsRoundTrip(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	// Lead emails (migration 0312_product_discussions.sql) are set by SQL and must never reach this route's answer.
+	// Lead emails (migration 0383_product_discussions.sql) are set by SQL and must never reach this route's answer.
 	if _, err := pool.Exec(ctx, `UPDATE product_repo_mapping SET lead_emails = ARRAY['lead@example.com'] WHERE product_name = $1`, withBoard); err != nil {
 		t.Fatalf("set lead_emails: %v", err)
 	}

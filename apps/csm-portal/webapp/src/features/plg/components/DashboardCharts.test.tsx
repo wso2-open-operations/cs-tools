@@ -14,21 +14,65 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
 import type { DashboardAnalytics } from "@features/plg/api/types";
 
 // Recharts needs a layout jsdom lacks; the cards and their data are under test.
+// A chart that takes onSelect renders one extra button that clicks its first segment.
 vi.mock("@features/plg/components/charts", () => ({
-  DonutChart: ({ data, solid }: { data: { label: string; count: number }[]; solid?: boolean }) => (
-    <div>{solid ? "pie" : "donut"}:{data.map((d) => `${d.label}=${d.count}`).join(",")}</div>
+  DonutChart: ({
+    data,
+    solid,
+    onSelect,
+  }: {
+    data: { label: string; count: number }[];
+    solid?: boolean;
+    onSelect?: (row: { label: string; count: number }) => void;
+  }) => (
+    <div>
+      {solid ? "pie" : "donut"}:{data.map((d) => `${d.label}=${d.count}`).join(",")}
+      {onSelect ? <button aria-label={`click ${solid ? "pie" : "donut"}`} onClick={() => onSelect(data[0])} /> : null}
+    </div>
   ),
-  MultiLineChart: () => <div>lines</div>,
-  CountBarChart: ({ data }: { data: { label: string }[] }) => <div>bars:{data.map((d) => d.label).join(",")}</div>,
-  StackedBarChart: ({ rows }: { rows: { label: string }[] }) => <div>stack:{rows.map((r) => r.label).join(",")}</div>,
+  MultiLineChart: ({
+    data,
+    onSelect,
+  }: {
+    data: { series: { label: string }[] };
+    onSelect?: (bucket: string, series: string | null) => void;
+  }) => (
+    <div>
+      lines:{data.series.map((s) => s.label).join(",")}
+      {onSelect ? <button aria-label="click day" onClick={() => onSelect("2026-01-01", "sri lanka")} /> : null}
+    </div>
+  ),
+  CountBarChart: ({ data, onSelect }: { data: { label: string }[]; onSelect?: (row: { label: string }) => void }) => (
+    <div>
+      bars:{data.map((d) => d.label).join(",")}
+      {onSelect ? <button aria-label={`click bars ${data[0].label}`} onClick={() => onSelect(data[0])} /> : null}
+    </div>
+  ),
+  StackedBarChart: ({
+    rows,
+    onSelect,
+  }: {
+    rows: { label: string }[];
+    onSelect?: (row: { label: string }, segment: { key: string; label: string }) => void;
+  }) => (
+    <div>
+      stack:{rows.map((r) => r.label).join(",")}
+      {onSelect ? (
+        <button aria-label="click stack" onClick={() => onSelect(rows[0], { key: "notAssessed", label: "Not assessed" })} />
+      ) : null}
+    </div>
+  ),
 }));
+
+const navigated = vi.hoisted(() => [] as string[]);
+vi.mock("react-router", () => ({ useNavigate: () => (to: string) => navigated.push(to) }));
 
 import { DashboardCharts } from "./DashboardCharts";
 
@@ -45,11 +89,21 @@ const data: DashboardAnalytics = {
   registrationsByEntryProduct: [{ label: "API Platform", count: 2 }],
   registrationsByLifecycleStage: [],
   subscriptionMix: [],
-  registrationsOverTime: { buckets: [], series: [] },
+  registrationsOverTime: {
+    buckets: ["2026-01-01"],
+    series: [
+      { label: "Choreo Cloud Registrations", counts: [4] },
+      { label: "sri lanka", counts: [4] },
+    ],
+  },
   utmSources: [
     { label: "google", count: 2 },
     { label: "NOT_RECORDED", count: 1 },
     { label: "OTHER", count: 4 },
+  ],
+  registrationsByRegion: [
+    { label: "Sri Lanka", count: 3 },
+    { label: "OTHER", count: 1 },
   ],
   emailClassification: [
     { label: "CORPORATE", count: 3 },
@@ -60,10 +114,11 @@ const data: DashboardAnalytics = {
 };
 
 describe("DashboardCharts", () => {
-  it("draws the six overview cards", () => {
+  it("draws the seven overview cards", () => {
     render(<DashboardCharts data={data} />);
     for (const title of [
       "Registration Trends",
+      "Registrations by Region",
       "Registrations by Entry Product",
       "UTM Sources of the Registrations",
       "Email Classification by Registration",
@@ -82,7 +137,91 @@ describe("DashboardCharts", () => {
     expect(screen.queryByText(/UNKNOWN/)).not.toBeInTheDocument();
     // The entry product is a bar chart too, not a ring.
     expect(screen.getByText("bars:API Platform")).toBeInTheDocument();
-    expect(screen.queryByText(/Choreo Cloud/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Choreo Cloud(?! Registrations)/)).not.toBeInTheDocument();
     expect(screen.getByText("stack:google")).toBeInTheDocument();
+    // The trend is the total first, then a line per region.
+    expect(screen.getByText("lines:Choreo Cloud Registrations,sri lanka")).toBeInTheDocument();
+    // The region bars read the folded remainder as words.
+    expect(screen.getByText("bars:Sri Lanka,Other")).toBeInTheDocument();
+  });
+
+  describe("drill-down", () => {
+    const scope = { days: 30, from: "2026-11-01" };
+    const last = () => {
+      const url = navigated.at(-1) ?? "";
+      const [path, query] = url.split("?");
+      return { path, params: new URLSearchParams(query) };
+    };
+
+    beforeEach(() => {
+      navigated.length = 0;
+    });
+
+    it("makes nothing clickable without a scope", () => {
+      render(<DashboardCharts data={data} />);
+      expect(screen.queryByRole("button", { name: /^click / })).not.toBeInTheDocument();
+    });
+
+    it("opens the registrations page with the raw label, not the one on screen", () => {
+      render(<DashboardCharts data={data} drilldown={scope} />);
+      fireEvent.click(screen.getByRole("button", { name: "click bars Sri Lanka" }));
+      expect(last().path).toBe("/plg/overview/registrations");
+      expect(Object.fromEntries(last().params)).toEqual({
+        dimension: "region",
+        label: "Sri Lanka",
+        title: "Region: Sri Lanka",
+        days: "30",
+        from: "2026-11-01",
+      });
+    });
+
+    it("sends a placeholder segment by the label the API uses and shows it as words", () => {
+      render(<DashboardCharts data={data} drilldown={scope} />);
+      fireEvent.click(screen.getByRole("button", { name: "click pie" }));
+      expect(last().params.get("dimension")).toBe("utmSource");
+      expect(last().params.get("label")).toBe("google");
+    });
+
+    it("asks for the outcome of the clicked segment of Qualified by UTM", () => {
+      render(<DashboardCharts data={data} drilldown={scope} />);
+      fireEvent.click(screen.getByRole("button", { name: "click stack" }));
+      expect(Object.fromEntries(last().params)).toMatchObject({
+        dimension: "qualifiedByUtm",
+        label: "google",
+        outcome: "NOT_ASSESSED",
+      });
+    });
+
+    it("asks for the day and the line of a clicked trend point", () => {
+      render(<DashboardCharts data={data} drilldown={scope} />);
+      fireEvent.click(screen.getByRole("button", { name: "click day" }));
+      expect(Object.fromEntries(last().params)).toMatchObject({
+        dimension: "registrationTrend",
+        label: "2026-01-01",
+        series: "sri lanka",
+      });
+    });
+
+    it("stays on the overview: nothing is rendered under the charts", () => {
+      render(<DashboardCharts data={data} drilldown={scope} />);
+      fireEvent.click(screen.getByRole("button", { name: "click pie" }));
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    });
+  });
+
+  it("orders the cards: region after the trends, UTM sources after the entry product, qualification after email classification", () => {
+    render(<DashboardCharts data={data} />);
+    const order = [
+      "Registration Trends",
+      "Registrations by Region",
+      "Registrations by Entry Product",
+      "UTM Sources of the Registrations",
+      "Email Classification by Registration",
+      "Registration Qualification Overview",
+      "Qualified Registrations with UTM",
+    ].map((t) => screen.getByText(t));
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 });

@@ -48,8 +48,10 @@ import {
 } from "@features/csm-cases/utils/caseType";
 import { ISSUE_TYPE_LABEL } from "@features/csm-cases/utils/caseIssueType";
 import { effectiveWorkState } from "@features/csm-cases/utils/caseWorkState";
+import { withoutStaffNameMarker } from "@utils/staffNameMarker";
 import {
   CASE_OPTIONAL_COLUMNS,
+  defaultCaseOptionalColumns,
   type CaseOptionalColumnId,
 } from "@features/csm-cases/utils/caseListColumns";
 
@@ -165,14 +167,14 @@ function renderOptionalCell(id: CaseOptionalColumnId, c: CsmCaseRow): JSX.Elemen
       );
     case "assignee":
       return (
-        <Typography variant="body2" noWrap title={c.assignee || undefined}>
-          {c.assignee}
+        <Typography variant="body2" noWrap title={withoutStaffNameMarker(c.assignee) || undefined}>
+          {withoutStaffNameMarker(c.assignee)}
         </Typography>
       );
     case "createdBy":
       return (
-        <Typography variant="body2" noWrap title={c.createdBy || undefined}>
-          {c.createdBy || "—"}
+        <Typography variant="body2" noWrap title={withoutStaffNameMarker(c.createdBy) || undefined}>
+          {withoutStaffNameMarker(c.createdBy) || "—"}
         </Typography>
       );
     case "customer":
@@ -259,7 +261,7 @@ export default function CasesList({
   // behavior for every caller that doesn't pass `optionalColumns` explicitly
   // (dashboard widgets, mini tables, project work items, …).
   const effectiveOptionalColumns: CaseOptionalColumnId[] =
-    optionalColumns ?? (hideSeverityColumn ? ["product"] : ["product", "type", "severity"]);
+    optionalColumns ?? defaultCaseOptionalColumns(hideSeverityColumn);
 
   // Sortable headers only render as such when the caller wired up all four
   // sort props — a caller that passes none of them (dashboard widgets, mini

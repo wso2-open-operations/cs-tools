@@ -23,6 +23,7 @@ package claude
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -45,8 +46,14 @@ const maxRetryWait = 5 * time.Second
 // ANTHROPIC_CUSTOM_HEADERS, profiles, ...) are switched off, so a stray
 // variable in the container cannot redirect calls or add a credential.
 type Config struct {
-	// APIKey is sent as the x-api-key header. A secret: never log it.
+	// APIKey is sent as the x-api-key header, or as APIKeyHeader. A secret:
+	// never log it.
 	APIKey string
+	// APIKeyHeader is the header the gateway reads the key from, for a
+	// gateway that does not read x-api-key (an Agent Manager AI gateway reads
+	// the one its provider's Security tab names, API-Key by default). Empty
+	// means x-api-key. When set, x-api-key is not sent at all.
+	APIKeyHeader string
 	// BaseURL is an Anthropic-compatible gateway the calls go to instead of
 	// the Anthropic API; empty means the Anthropic API. Requests go to
 	// BaseURL + "/v1/messages".
@@ -63,6 +70,11 @@ func NewClient(cfg Config) anthropic.Client {
 		option.WithRequestTimeout(cfg.Timeout),
 		option.WithMaxRetries(maxRetries),
 		option.WithMiddleware(noLongRetryWait),
+	}
+	if h := strings.TrimSpace(cfg.APIKeyHeader); h != "" && !strings.EqualFold(h, "x-api-key") {
+		// WithAPIKey has just set x-api-key; take it off so the key goes to
+		// the gateway in its own header only.
+		opts = append(opts, option.WithHeaderDel("X-Api-Key"), option.WithHeader(h, cfg.APIKey))
 	}
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))

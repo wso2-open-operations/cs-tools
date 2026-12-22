@@ -30,7 +30,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// Run against a real Postgres with migrations 0312_product_discussions and 100030 applied; skipped
+// Run against a real Postgres with migrations 0383_product_discussions and 100030 applied; skipped
 // without ENTITY_TEST_DATABASE_URL. Each test makes its own product discussion and
 // deletes it (and, by cascade, its commands and comments) afterwards.
 

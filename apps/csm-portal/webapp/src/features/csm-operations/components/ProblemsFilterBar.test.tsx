@@ -34,6 +34,37 @@ const useTeamsMock = vi.fn(() => ({
 vi.mock("@features/csm-dashboard/api/useTeams", () => ({
   useTeams: () => useTeamsMock(),
 }));
+vi.mock("@api/useSearchItServices", () => ({
+  useSearchItServices: () => ({
+    data: [{ id: "svc-1", name: "Example Service" }],
+    isFetching: false,
+    isError: false,
+  }),
+}));
+const useServiceNamesMock = vi.fn(() => new Map<string, string>());
+vi.mock("@api/useServiceNames", () => ({
+  useServiceNames: () => useServiceNamesMock(),
+}));
+// The Assignee picker's directory search and name lookup; the search mock
+// records its scope argument so the internal-only scoping can be asserted.
+const useInfiniteUserSearchMock = vi.fn(
+  (...args: [query: string, enabled: boolean, scope?: { roleIds?: string[]; active?: boolean }]) => ({
+    args,
+    users: [{ id: "00000000-0000-0000-0000-0000000000a1", name: "Jane Doe" }],
+    isFetching: false,
+    isFetchingNextPage: false,
+    hasNextPage: false,
+    isError: false,
+    fetchNextPage: vi.fn(),
+  }),
+);
+vi.mock("@features/csm-cases/api/useUserSearch", () => ({
+  useInfiniteUserSearch: (query: string, enabled: boolean, scope?: { roleIds?: string[]; active?: boolean }) =>
+    useInfiniteUserSearchMock(query, enabled, scope),
+}));
+vi.mock("@features/csm-users/api/useUserNamesById", () => ({
+  useUserNamesById: () => new Map(),
+}));
 vi.mock("@features/saved-filter-views/useSavedFilterViews", () => ({
   useSavedFilterViews: () => ({
     views: [],
@@ -91,6 +122,72 @@ describe("ProblemsFilterBar", () => {
     });
   });
 
+  it("selecting an assignee sets its user id on the filter object", () => {
+    const { onChange } = renderFilterBar();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Assignee" }));
+    fireEvent.click(screen.getByRole("option", { name: "Jane Doe" }));
+
+    expect(onChange).toHaveBeenCalledWith({
+      ...DEFAULT_PROBLEM_FILTERS,
+      assigneeIds: ["00000000-0000-0000-0000-0000000000a1"],
+    });
+  });
+
+  it("scopes the Assignee picker to active internal users only", () => {
+    renderFilterBar();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Assignee" }));
+
+    expect(useInfiniteUserSearchMock).toHaveBeenCalledWith(
+      expect.any(String),
+      true,
+      { roleIds: ["internal", "agent", "admin"], active: true },
+    );
+  });
+
+  it("counts a selected assignee as an active filter", () => {
+    renderFilterBar({
+      filters: { ...DEFAULT_PROBLEM_FILTERS, assigneeIds: ["00000000-0000-0000-0000-0000000000a1"] },
+    });
+    expect(screen.getByRole("button", { name: /filters \(1\)/i })).toBeInTheDocument();
+  });
+
+  it("selecting a service sets its id on the filter object", () => {
+    const { onChange } = renderFilterBar();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Service" }));
+    fireEvent.click(screen.getByRole("option", { name: "Example Service" }));
+
+    expect(onChange).toHaveBeenCalledWith({
+      ...DEFAULT_PROBLEM_FILTERS,
+      serviceIds: ["svc-1"],
+    });
+  });
+
+  describe("a service restored from the URL or a saved view", () => {
+    const SERVICE_ID = "00000000-0000-0000-0000-00000000000a";
+    const restored = { ...DEFAULT_PROBLEM_FILTERS, serviceIds: [SERVICE_ID] };
+
+    it("shows its looked-up name, not its id", () => {
+      useServiceNamesMock.mockImplementation(() => new Map([[SERVICE_ID, "Acme Service"]]));
+      renderFilterBar({ filters: restored });
+      expect(screen.getByText("Acme Service")).toBeInTheDocument();
+      expect(screen.queryByText(SERVICE_ID)).not.toBeInTheDocument();
+    });
+
+    it("falls back to the id when no name is resolved", () => {
+      useServiceNamesMock.mockImplementation(() => new Map());
+      renderFilterBar({ filters: restored });
+      expect(screen.getByText(SERVICE_ID)).toBeInTheDocument();
+    });
+  });
+
+  it("counts a selected service as an active filter", () => {
+    renderFilterBar({ filters: { ...DEFAULT_PROBLEM_FILTERS, serviceIds: ["svc-1"] } });
+    expect(screen.getByRole("button", { name: /filters \(1\)/i })).toBeInTheDocument();
+  });
+
   it("shows the active-filter count and a Clear filters action once a filter is set", () => {
     renderFilterBar({ filters: { ...DEFAULT_PROBLEM_FILTERS, sreTeamIds: ["team-apollo"] } });
     expect(screen.getByRole("button", { name: /filters \(1\)/i })).toBeInTheDocument();
@@ -111,3 +208,18 @@ describe("ProblemsFilterBar", () => {
     expect(onReset).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ProblemsFilterBar search text", () => {
+  it("keeps the typed text while the URL-backed filters have not caught up", () => {
+    // `filters` is never updated here, as when the router applies the URL a
+    // render late: the box must still show what was typed, so the cursor stays put.
+    const { onChange } = renderFilterBar();
+    const box = screen.getByPlaceholderText("Search by number or subject…");
+
+    fireEvent.change(box, { target: { value: "abc" } });
+
+    expect(box).toHaveValue("abc");
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ search: "abc" }));
+  });
+});
+

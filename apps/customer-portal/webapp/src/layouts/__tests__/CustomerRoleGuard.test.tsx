@@ -18,9 +18,22 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import CustomerRoleGuard from "../CustomerRoleGuard";
-import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
+import {
+  hasCustomerPermission,
+  useCustomerPermissions,
+} from "@hooks/useCustomerPermissions";
+import { TestProviders } from "@utils/test-utils/TestProviders";
 
 vi.mock("@hooks/useCustomerPermissions");
+// The real error layout needs the app's logger provider, which is not under test.
+vi.mock("@layouts/ErrorLayout", () => ({
+  default: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
+vi.mock("@components/error/Error403Page", () => ({
+  default: () => <div>You don't have permission to access this page.</div>,
+}));
 
 // ErrorLayout (used for the 403 page) renders portal banners, which run a query.
 vi.mock("@components/portal-banners/PortalBanners", () => ({
@@ -41,15 +54,17 @@ describe("CustomerRoleGuard", () => {
     } as unknown as ReturnType<typeof useCustomerPermissions>);
 
     const { container } = render(
-      <MemoryRouter>
+      <TestProviders><MemoryRouter>
         <CustomerRoleGuard module="cases" action="read">
           <div data-testid="protected-content">Secret Content</div>
         </CustomerRoleGuard>
-      </MemoryRouter>,
+      </MemoryRouter></TestProviders>,
     );
 
     expect(screen.queryByTestId("protected-content")).not.toBeInTheDocument();
-    expect(container.querySelector(".MuiLinearProgress-root")).toBeInTheDocument();
+    expect(
+      container.querySelector(".MuiLinearProgress-root"),
+    ).toBeInTheDocument();
   });
 
   it("renders error message when permission check errors", () => {
@@ -61,11 +76,11 @@ describe("CustomerRoleGuard", () => {
     } as unknown as ReturnType<typeof useCustomerPermissions>);
 
     render(
-      <MemoryRouter>
+      <TestProviders><MemoryRouter>
         <CustomerRoleGuard module="cases" action="read">
           <div data-testid="protected-content">Secret Content</div>
         </CustomerRoleGuard>
-      </MemoryRouter>,
+      </MemoryRouter></TestProviders>,
     );
 
     expect(screen.queryByTestId("protected-content")).not.toBeInTheDocument();
@@ -83,11 +98,11 @@ describe("CustomerRoleGuard", () => {
     } as unknown as ReturnType<typeof useCustomerPermissions>);
 
     render(
-      <MemoryRouter>
+      <TestProviders><MemoryRouter>
         <CustomerRoleGuard module="cases" action="read">
           <div data-testid="protected-content">Secret Content</div>
         </CustomerRoleGuard>
-      </MemoryRouter>,
+      </MemoryRouter></TestProviders>,
     );
 
     expect(screen.queryByTestId("protected-content")).not.toBeInTheDocument();
@@ -105,11 +120,11 @@ describe("CustomerRoleGuard", () => {
     } as unknown as ReturnType<typeof useCustomerPermissions>);
 
     render(
-      <MemoryRouter>
+      <TestProviders><MemoryRouter>
         <CustomerRoleGuard module="cases" action="read">
           <div data-testid="protected-content">Secret Content</div>
         </CustomerRoleGuard>
-      </MemoryRouter>,
+      </MemoryRouter></TestProviders>,
     );
 
     expect(screen.getByTestId("protected-content")).toBeInTheDocument();
@@ -124,7 +139,7 @@ describe("CustomerRoleGuard", () => {
     } as unknown as ReturnType<typeof useCustomerPermissions>);
 
     const { unmount } = render(
-      <MemoryRouter initialEntries={["/projects/1/operations"]}>
+      <TestProviders><MemoryRouter initialEntries={["/projects/1/operations"]}>
         <Routes>
           <Route path="/projects/:projectId/operations">
             <Route
@@ -145,7 +160,7 @@ describe("CustomerRoleGuard", () => {
             />
           </Route>
         </Routes>
-      </MemoryRouter>,
+      </MemoryRouter></TestProviders>,
     );
 
     expect(screen.queryByTestId("operations-page")).not.toBeInTheDocument();
@@ -156,7 +171,7 @@ describe("CustomerRoleGuard", () => {
     unmount();
 
     render(
-      <MemoryRouter initialEntries={["/projects/1/operations/service-requests"]}>
+      <TestProviders><MemoryRouter initialEntries={["/projects/1/operations/service-requests"]}>
         <Routes>
           <Route path="/projects/:projectId/operations">
             <Route
@@ -177,9 +192,48 @@ describe("CustomerRoleGuard", () => {
             />
           </Route>
         </Routes>
-      </MemoryRouter>,
+      </MemoryRouter></TestProviders>,
     );
 
     expect(screen.getByTestId("service-requests-page")).toBeInTheDocument();
+  });
+
+  describe("a read-only account owner", () => {
+    const renderAt = (projectId: string, isContact: boolean) => {
+      vi.mocked(hasCustomerPermission).mockReturnValue(true);
+      vi.mocked(useCustomerPermissions).mockReturnValue({
+        isLoading: false,
+        isError: false,
+        isReadOnly: true,
+        roles: ["customer_admin"],
+        can: vi.fn().mockReturnValue(false),
+        hasAnyRole: vi.fn(),
+        isContactOfProject: () => isContact,
+      } as unknown as ReturnType<typeof useCustomerPermissions>);
+      render(
+        <MemoryRouter initialEntries={[`/projects/${projectId}/create`]}>
+          <Routes>
+            <Route
+              path="/projects/:projectId/create"
+              element={
+                <CustomerRoleGuard module="cases" action="create">
+                  <div data-testid="protected-content">Form</div>
+                </CustomerRoleGuard>
+              }
+            />
+          </Routes>
+        </MemoryRouter>,
+      );
+    };
+
+    it("may open a write page on a project they are a contact of", () => {
+      renderAt("p1", true);
+      expect(screen.getByTestId("protected-content")).toBeInTheDocument();
+    });
+
+    it("is refused on a project they are not a contact of", () => {
+      renderAt("p2", false);
+      expect(screen.queryByTestId("protected-content")).not.toBeInTheDocument();
+    });
   });
 });

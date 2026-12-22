@@ -90,6 +90,7 @@ describe("top-level nav order", () => {
       "engagements",
       "allocations",
       "announcements",
+      "approvals",
       "security-center",
       "customers",
       "kb-articles",
@@ -118,13 +119,16 @@ describe("product catalogue in Settings", () => {
       "admin.banners",
       "admin.sla-engine",
       "admin.audit-log",
+      "admin.internal-accounts",
       "admin.product-catalog",
     ]);
   });
 
-  it("has the Products and Release lines tabs", () => {
+  it("has the Products, Services, Apps and Release lines tabs", () => {
     expect(navNodeById("admin.product-catalog")?.children?.map((tab) => [tab.id, tab.label])).toEqual([
       ["admin.product-catalog.products", "Products"],
+      ["admin.product-catalog.services", "Services"],
+      ["admin.product-catalog.apps", "Apps"],
       ["admin.product-catalog.release-lines", "Release lines"],
     ]);
   });

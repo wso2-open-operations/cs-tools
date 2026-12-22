@@ -1,4 +1,4 @@
-# Customer Portal Backend
+# Customer Portal Backend (v2)
 
 A backend-for-frontend
 (BFF) for the customer portal: it authenticates callers, forwards requests to
@@ -40,8 +40,8 @@ Backend starts at `http://localhost:8080`.
 ## Prerequisites
 
 - Go `1.26+` — [install](https://go.dev/doc/install)
-- A running instance of `cs-tools/entity-service` (see its own README for `DATA_SOURCE` setup —
-  `GET`/`PATCH /users/me` require `DATA_SOURCE=servicenow`)
+- A running instance of `cs-tools/entity-service` (PostgreSQL is its only data source; a
+  leftover `DATA_SOURCE` setting is ignored)
 - A running instance of the WSO2 Updates service and the SCIM operations service (for the
   `/updates/*` routes and phone-number fields on `/users/me`)
 - A running instance of the AI chat agent (a separate Python service, not entity-service — for
@@ -186,7 +186,7 @@ A separate service (not entity-service, not SCIM) — see
 | `AUTH_AUDIENCE` | Comma-separated accepted `aud` values |
 | `AUTH_TOKEN_VALIDATOR_ENABLED` | `false` skips JWT signature verification — **local development only**; `.env.example` ships `false` for local convenience. Production **must** set this to `true` with a real `AUTH_JWKS_ENDPOINT`/`AUTH_ISSUER`/`AUTH_AUDIENCE` |
 | `AUTH_ADMIN_ROLE` | The role string (from entity-service's `GET /users/me` `roles`) that grants admin privileges for registry-token management. Project-contact writes under `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` instead require an active membership on the project plus either an account admin role (`customer_admin` or `partner_admin`) or the project-level `ADMIN` role (the contact list exposes these as `isAccountAdmin`, read-only, and `isCsAdmin`, the editable project role). The route middleware defers to that check when this path is on, and still requires the account-level role on the legacy path |
-| `AUTH_INTERNAL_WRITE_GROUPS` | Comma-separated JWT `groups` claim values (the caller's own token, not entity-service's business roles) that let an INTERNAL-type user (entity-service's own `user_type`) reach a write path in this portal. An INTERNAL classification alone grants much broader access on entity-service than a genuine customer/partner gets, so write access for such a caller additionally requires membership in one of these groups on their own token. Optional — unset/empty turns the gate off, so every INTERNAL caller keeps full write access (the behavior before this gate existed); set it once the real write-access group is known. Enforced both server-side (`middleware.CachedRoleResolver.IsInternalWriteBlocked`, every `RequirePermission`/`RequirePermissionOneOf`/`RequireRoles`-gated write route) and reported to the webapp as `GET /users/me`'s `isReadOnly` field, which hides write-path UI for such a user. Never affects a non-INTERNAL (genuine customer/partner) caller |
+| `AUTH_INTERNAL_WRITE_GROUPS` | Comma-separated JWT `groups` claim values (the caller's own token, not entity-service's business roles) of the internal staff (CS engineers, admins) who see every project in this portal. An INTERNAL-type user (entity-service's own `user_type`) outside these groups is scoped to the projects they are a registered contact of (the request carries `x-scope-to-memberships`) and is a customer there, with every customer feature and no more. A user in these groups is staff everywhere and is also treated as the customer on the projects they are a contact of. Optional — unset/empty treats every INTERNAL user as staff. Never affects a non-INTERNAL (genuine customer/partner) caller |
 
 ### ServiceNow-to-CSM cutover
 
@@ -195,7 +195,7 @@ Every flag for that cutover is named `CSM_MIGRATION_*`, is opt-in (on only when 
 | Variable | Description |
 |---|---|
 | `CSM_MIGRATION_FIRST_ACCESS_ENABLED` | After a profile load, ask entity-service (`POST /users/me/memberships/register`) to complete the caller's onboarding: clear their Salesforce lockout flag, set the membership to `REGISTERED`, refresh the CSM database. Runs after the response is written, on its own context; a failure is logged and dropped. entity-service only registers that route when its own `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` and membership-ingest flags are on |
-| `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` | Read the project contact list (`GET /projects/{id}/contacts`) and the admin check behind every contact write from the CSM database through entity-service, and send the writes (invite, role change, remove, and `POST /projects/{id}/contacts/{email}/resend-invitation`) to entity-service, which updates Postgres and Salesforce in one transaction. The invite pre-check `POST /projects/{id}/contacts/validate` asks entity-service's invitation dry run, which runs the same checks as the invite and writes nothing. Off, the list, validate, invite, role change and remove go to the pre-cutover onboarding service unchanged and resend answers `404`. entity-service only registers these routes when its own `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is on and its `DATA_SOURCE` is exactly `postgres` |
+| `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` | Read the project contact list (`GET /projects/{id}/contacts`) and the admin check behind every contact write from the CSM database through entity-service, and send the writes (invite, role change, remove, and `POST /projects/{id}/contacts/{email}/resend-invitation`) to entity-service, which updates Postgres and Salesforce in one transaction. The invite pre-check `POST /projects/{id}/contacts/validate` asks entity-service's invitation dry run, which runs the same checks as the invite and writes nothing. Off, the list, validate, invite, role change and remove go to the pre-cutover onboarding service unchanged and resend answers `404`. entity-service only registers these routes when its own `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is on |
 
 ### Server
 
@@ -326,8 +326,7 @@ backend/
 ## API Endpoints
 
 - `GET /health` — liveness check, no auth
-- `GET /users/me` — current user's profile; name/timezone/roles from entity-service (requires
-  `DATA_SOURCE=servicenow`), phone number from SCIM
+- `GET /users/me` — current user's profile; name/timezone/roles from entity-service, phone number from SCIM
 - `PATCH /users/me` — update phone number (SCIM) and/or timezone (entity-service); at least one required
 - `POST /accounts/search` — search accounts (normalizes entity-service's Postgres/ServiceNow shapes into one)
 - `GET /accounts/{id}` — get account by ID (same normalization)

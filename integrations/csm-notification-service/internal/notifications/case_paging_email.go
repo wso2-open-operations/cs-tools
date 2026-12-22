@@ -116,9 +116,17 @@ func CasePagingRungLine(severityCode string, rung int, audience string) string {
 // the rung callout's tint and text.
 type casePagingColours struct{ bar, text, tint, tintText string }
 
+// SecurityReportAnalysisLabel is what a security report analysis case's call
+// alerts show where a support case shows its severity. It has no severity;
+// its chain runs on the S1 timing (the same 1h response SLA), and showing S1
+// would read as a customer-raised critical case.
+const SecurityReportAnalysisLabel = "Security Report Analysis"
+
 var casePagingSeverityColours = map[string]casePagingColours{
 	"S0": {"#d92626", "#b91c1c", "#fdecec", "#7f1d1d"},
 	"S1": {"#e8590c", "#c2410c", "#fff4e6", "#7a2e04"},
+	// A security report runs on S1's timing, so it takes S1's colours.
+	strings.ToUpper(SecurityReportAnalysisLabel): {"#e8590c", "#c2410c", "#fff4e6", "#7a2e04"},
 	"S2": {"#f59f00", "#b45309", "#fff9db", "#7c4a03"},
 	"S3": {"#1c7ed6", "#1d4ed8", "#e7f5ff", "#0b3d91"},
 }

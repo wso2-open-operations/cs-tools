@@ -257,3 +257,7 @@ const CodeReconcileInProgress = "reconcile_in_progress"
 // CodeRedeliveryInProgress: another POST /product-work-items/webhook-redeliveries call
 // holds the redelivery lock; call again shortly. Nothing was done.
 const CodeRedeliveryInProgress = "redelivery_in_progress"
+
+// CodeAttachmentExpired is the 410 for an attachment whose file was removed because
+// its work item stayed closed past the retention period.
+const CodeAttachmentExpired = "attachment_expired"

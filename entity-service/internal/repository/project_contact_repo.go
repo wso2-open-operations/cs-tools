@@ -41,7 +41,7 @@ type ProjectContactRow struct {
 	Email             string
 	RegistrationState string
 	// ResolvedUserID/ResolvedName/ResolvedEmail come from the "user" row
-	// joined via account_contact.user_name, when one exists -- nil means
+	// joined via account_contact.user_id, when one exists -- nil means
 	// this row has no linked platform identity, the same "no contact
 	// record" case domain.ProjectContact's own doc comment describes.
 	ResolvedUserID *string
@@ -71,6 +71,21 @@ type ProjectContactRow struct {
 // on a staff account from ever appearing in a customer-facing contact list.
 const accountLevelRoleNames = `ARRAY['external','customer','partner','customer_admin','partner_admin']::text[]`
 
+// internalProjectHidesAdminRole drops the derived account-level admin roles from
+// a contact of an internal project (an internal account, and neither it nor the
+// project has a Salesforce id). customer_admin is granted to anyone who is an
+// admin on any one project, so on an internal project it made every member who
+// administers some other project look like an admin of this one. There the
+// admin shown is the project role only. Salesforce-linked projects are unchanged.
+const internalProjectHidesAdminRole = `
+		  AND NOT (r.name IN ('customer_admin', 'partner_admin') AND EXISTS (
+		      SELECT 1 FROM project ip
+		      JOIN account ia ON ia.id = ip.account_id
+		      WHERE ip.id = pc.project_id
+		        AND ia.is_internal
+		        AND NULLIF(BTRIM(ip.sf_id), '') IS NULL
+		        AND NULLIF(BTRIM(ia.sf_id), '') IS NULL))`
+
 // ProjectContactRepository defines the read operations for the
 // project_contact table and its associated group-role tables.
 type ProjectContactRepository interface {
@@ -84,7 +99,9 @@ type ProjectContactRepository interface {
 	// whose linked platform identity is userID -- domain.ProjectContact.ID
 	// is that user's id, not project_contact's own row id (see that
 	// field's own doc comment), so this queries by the resolved join,
-	// not project_contact.id. Returns a NotFoundError if no contact on
+	// not project_contact.id. A user can hold several rows on one project
+	// (one per account); the live one wins (REGISTERED first), so a stale
+	// DEACTIVATED row never hides it. Returns a NotFoundError if no contact on
 	// this project resolves to that user id.
 	GetProjectContactByUserID(ctx context.Context, projectID, userID, callerEmail string) (ProjectContactRow, error)
 }
@@ -113,16 +130,13 @@ const projectContactColumns = `
 		SELECT array_agg(r.name ORDER BY r.name)
 		FROM user_role ur
 		JOIN role r ON r.id = ur.role_id
-		WHERE ur.user_id = u.id AND r.name = ANY(` + accountLevelRoleNames + `)
+		WHERE ur.user_id = u.id AND r.name = ANY(` + accountLevelRoleNames + `)` + internalProjectHidesAdminRole + `
 	), ARRAY[]::text[])`
 
 const projectContactFromJoins = `
 	FROM project_contact pc
 	JOIN account_contact ac ON ac.id = pc.account_contact_id
-	LEFT JOIN LATERAL (
-		SELECT * FROM "user" WHERE LOWER(user_name) = LOWER(ac.user_name)
-		ORDER BY (is_active IS TRUE) DESC, created_on, id LIMIT 1
-	) u ON TRUE`
+	LEFT JOIN "user" u ON u.id = ac.user_id`
 
 func scanProjectContact(row interface{ Scan(...any) error }) (ProjectContactRow, error) {
 	var c ProjectContactRow
@@ -210,8 +224,11 @@ func (r *projectContactRepo) GetProjectContactByUserID(ctx context.Context, proj
 	query := "SELECT " + projectContactColumns + `
 	FROM project_contact pc
 	JOIN account_contact ac ON ac.id = pc.account_contact_id
-	JOIN "user" u ON u.id = $2 AND LOWER(u.user_name) = LOWER(ac.user_name)
-	WHERE pc.project_id = $1`
+	JOIN "user" u ON u.id = $2 AND u.id = ac.user_id
+	WHERE pc.project_id = $1
+	ORDER BY (pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)) DESC NULLS LAST,
+	         (pc.state = 'REGISTERED'::project_contact_state_enum) DESC NULLS LAST, pc.created_on DESC, pc.id
+	LIMIT 1`
 	c, err := scanProjectContact(r.db.QueryRow(ctx, query, projectID, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ProjectContactRow{}, &apierror.NotFoundError{Msg: "contact not found on this project"}

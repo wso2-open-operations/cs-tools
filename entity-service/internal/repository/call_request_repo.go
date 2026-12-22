@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -179,16 +180,6 @@ type CallRequestRepository interface {
 	// series. Returns a NotFoundError
 	// if req.CaseID is not an existing case-like work item.
 	CreateCallRequest(ctx context.Context, req domain.CreateCallRequestRequest, callerID, callerEmail string) (domain.CreateCallRequestResponse, error)
-	// CreateCallRequestFromServiceNow inserts a call request using id/createdBy/
-	// createdOn exactly as ServiceNow assigned them (DATA_SOURCE=postgres-servicenow-dual-write's
-	// ServiceNow-first CREATE path, callRequestService.createCallRequestSNFirst)
-	// rather than generating its own id -- see that method's own doc comment
-	// for why. callerID still attributes customer_call.opened_by_id to the
-	// resolved caller, matching CreateCallRequest's own attribution; number
-	// is left NULL (the source system's create response carries no
-	// number at all). Returns a NotFoundError if
-	// req.CaseID is not an existing case-like work item.
-	CreateCallRequestFromServiceNow(ctx context.Context, req domain.CreateCallRequestRequest, id, createdBy string, createdOn time.Time, callerID string) (domain.CreateCallRequestResponse, error)
 	// SearchCallRequests returns the call requests of one case, newest first,
 	// optionally narrowed to states, with the total before pagination.
 	SearchCallRequests(ctx context.Context, caseID string, states []domain.CallRequestStateType, pagination domain.Pagination) ([]domain.CallRequestView, int, error)
@@ -200,19 +191,6 @@ type CallRequestRepository interface {
 	// unchanged). Returns a NotFoundError if no call request matches (or, when
 	// req.CaseID is set, none belongs to that case).
 	UpdateCallRequest(ctx context.Context, req domain.UpdateCallRequestRequest, assigneeID *string, callerEmail string) (domain.UpdateCallRequestResponse, error)
-	// SetCallRequestSNSysID best-effort persists ServiceNow's own sys_id for
-	// the call request identified by id (migration 0135) -- called from
-	// CreateCallRequest's async ServiceNow mirror success path, never from
-	// the synchronous request path. A no-op (returns nil) if id does not
-	// exist: the row may have raced with a concurrent delete, and this is
-	// itself a best-effort follow-up to an already-succeeded mirror write,
-	// not something that should surface as a dispatcher failure.
-	SetCallRequestSNSysID(ctx context.Context, id, snSysID string) error
-	// GetCallRequestSNSysID returns the ServiceNow sys_id previously stored
-	// for id by SetCallRequestSNSysID, or nil if none is stored yet (the
-	// CREATE mirror hasn't run, hasn't finished, or failed -- see
-	// sn_writeback_failures). Returns a NotFoundError if id does not exist.
-	GetCallRequestSNSysID(ctx context.Context, id string) (*string, error)
 }
 
 type callRequestRepo struct {
@@ -454,6 +432,52 @@ func createCallRequestStateEnum(state *domain.CallRequestStateType) string {
 	return callRequestStateToEnum(*state)
 }
 
+// callRequestOpenCaseStates are the case states a call can be requested in, as
+// the case-like extension tables store them. The legacy system's
+// CallRequestUtils.scheduleCall refused every other state; the CSM portal still
+// shows the same list (callRequestState.ts, CALL_REQUEST_ALLOWED_CASE_STATES)
+// and the two must change together. An announcement is not checked: its states
+// are only OPEN and CLOSE.
+var callRequestOpenCaseStates = []string{"WORK_IN_PROGRESS", "AWAITING_INFO", "WAITING_ON_WSO2", "SOLUTION_PROPOSED", "REOPENED"}
+
+// callRequestOpenCaseStateLocked is true when the work item's own extension row
+// is in one of callRequestOpenCaseStates ($8). Each branch locks that row FOR
+// SHARE: a state change committed while the INSERT runs makes it wait and then
+// re-check the row as committed, so a case closed at that moment is refused.
+// FOR SHARE cannot be used on the nullable side of the LEFT JOINs, hence one
+// EXISTS per type. It also applies each table's UPDATE policy, which admits the
+// same callers as its SELECT policy (internal, or a member of the project).
+const callRequestOpenCaseStateLocked = `(
+	(wi.type = 'CASE' AND EXISTS (SELECT 1 FROM "case" x WHERE x.id = wi.id AND x.state::text = ANY($8::text[]) FOR SHARE))
+	OR (wi.type = 'ENGAGEMENT' AND EXISTS (SELECT 1 FROM engagement x WHERE x.id = wi.id AND x.state::text = ANY($8::text[]) FOR SHARE))
+	OR (wi.type = 'SERVICE_REQUEST' AND EXISTS (SELECT 1 FROM service_request x WHERE x.id = wi.id AND x.state::text = ANY($8::text[]) FOR SHARE))
+	OR (wi.type = 'SECURITY_REPORT_ANALYSIS' AND EXISTS (SELECT 1 FROM security_report_analysis x WHERE x.id = wi.id AND x.state::text = ANY($8::text[]) FOR SHARE))
+)`
+
+// caseStateLabels names a stored case state in the refusal message.
+var caseStateLabels = map[string]string{
+	"OPEN":              "Open",
+	"WORK_IN_PROGRESS":  "Work in progress",
+	"AWAITING_INFO":     "Awaiting info",
+	"WAITING_ON_WSO2":   "Waiting on WSO2",
+	"SOLUTION_PROPOSED": "Solution proposed",
+	"REOPENED":          "Reopened",
+	"CLOSED":            "Closed",
+}
+
+// callRequestCaseStateMessage is the refusal for a case in any other state.
+func callRequestCaseStateMessage(state *string) string {
+	current := "in an unknown state"
+	if state != nil {
+		if label, ok := caseStateLabels[*state]; ok {
+			current = label
+		} else {
+			current = *state
+		}
+	}
+	return "a call can only be requested while the case is Work in progress, Awaiting info, Waiting on WSO2, Solution proposed or Reopened (this one is " + current + ")"
+}
+
 // CreateCallRequest implements CallRequestRepository.
 func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.CreateCallRequestRequest, callerID, callerEmail string) (domain.CreateCallRequestResponse, error) {
 	// preferred times land in final_times as a JSON array, the shape
@@ -472,6 +496,11 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 	// work item yields zero rows -> NotFoundError, instead of a bare
 	// foreign-key violation.
 	//
+	// The case must be in one of callRequestOpenCaseStates, read from its own
+	// type's table under a row lock (callRequestOpenCaseStateLocked), so a state
+	// change cannot slip in between. A refused state also yields zero rows; the
+	// lookup below tells it apart from a missing case.
+	//
 	// number comes from the CSTASK series (migration 0180), drawn only for a
 	// row that is actually inserted. The series must be seeded past the
 	// highest existing call request number at cutover
@@ -489,6 +518,7 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 		FROM work_item wi
 		WHERE wi.id = $6::text::uuid AND wi.type = ANY(` + caseLikeWorkItemTypes + `)
 		  AND ` + announcementVisibilityLeakGuard + `
+		  AND (wi.type = 'ANNOUNCEMENT' OR ` + callRequestOpenCaseStateLocked + `)
 		RETURNING id, created_on`
 
 	stateEnum := createCallRequestStateEnum(req.State)
@@ -496,8 +526,34 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 	var createdOn time.Time
 	err = r.db.QueryRow(ctx, query,
 		callerEmail, callerID, req.DurationMinutes, req.Reason, string(times), req.CaseID, stateEnum,
+		callRequestOpenCaseStates,
 	).Scan(&id, &createdOn)
-	if errors.Is(err, pgx.ErrNoRows) || IsRLSPolicyViolation(err) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Either the case is not there (or not visible), or its state refused
+		// the call: look it up to tell which.
+		var state *string
+		lookup := r.db.QueryRow(ctx, `
+			SELECT `+caseLikeOwnStateColumn+`
+			FROM work_item wi
+			LEFT JOIN "case" c ON c.id = wi.id`+caseLikeJoins+`
+			WHERE wi.id = $1::text::uuid AND wi.type = ANY(`+caseLikeWorkItemTypes+`)
+			  AND wi.type <> 'ANNOUNCEMENT'
+			  AND `+announcementVisibilityLeakGuard,
+			req.CaseID).Scan(&state)
+		switch {
+		case lookup == nil:
+			if state != nil && slices.Contains(callRequestOpenCaseStates, *state) {
+				// It moved into an allowed state after the INSERT ran.
+				return domain.CreateCallRequestResponse{}, &apierror.ConflictError{Msg: "the case changed while this was being applied; please try again"}
+			}
+			return domain.CreateCallRequestResponse{}, &apierror.ConflictError{Msg: callRequestCaseStateMessage(state)}
+		case errors.Is(lookup, pgx.ErrNoRows), IsRLSPolicyViolation(lookup):
+			return domain.CreateCallRequestResponse{}, &apierror.NotFoundError{Msg: "case not found"}
+		default:
+			return domain.CreateCallRequestResponse{}, fmt.Errorf("look up case after refused call request: %w", lookup)
+		}
+	}
+	if IsRLSPolicyViolation(err) {
 		return domain.CreateCallRequestResponse{}, &apierror.NotFoundError{Msg: "case not found"}
 	}
 	if err != nil {
@@ -509,56 +565,6 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 	resp.CallRequest.ID = id
 	resp.CallRequest.CreatedOn = createdOn.UTC().Format(time.RFC3339)
 	resp.CallRequest.CreatedBy = callerEmail
-	resp.CallRequest.State = CallRequestStateFromEnum(stateEnum)
-	return resp, nil
-}
-
-// CreateCallRequestFromServiceNow implements CallRequestRepository. Same
-// shape as CreateCallRequest's own INSERT ... SELECT ... FROM work_item
-// (so a nonexistent, or non-case-like, req.CaseID still yields a
-// NotFoundError rather than a bare foreign-key violation, and the
-// announcement visibility leak guard still applies) -- the only difference
-// is id/created_on/created_by/updated_by come from the already-SUCCESSFUL
-// ServiceNow create (id, createdBy, createdOn) rather than being generated
-// here.
-func (r *callRequestRepo) CreateCallRequestFromServiceNow(ctx context.Context, req domain.CreateCallRequestRequest, id, createdBy string, createdOn time.Time, callerID string) (domain.CreateCallRequestResponse, error) {
-	times, err := json.Marshal(req.UTCTimes)
-	if err != nil {
-		return domain.CreateCallRequestResponse{}, fmt.Errorf("encode utcTimes: %w", err)
-	}
-
-	query := `
-		INSERT INTO customer_call (
-			id, created_on, updated_on, created_by, updated_by,
-			work_item_id, opened_by_id, opened_on, is_active, state,
-			duration, reason, final_times
-		)
-		SELECT $1::text::uuid, $2, $2, $3, $3,
-		       wi.id, $4::text::uuid, $2, TRUE, $9::text::customer_call_state_enum,
-		       make_interval(mins => $5::int), $6::text, $7::text::jsonb
-		FROM work_item wi
-		WHERE wi.id = $8::text::uuid AND wi.type = ANY(` + caseLikeWorkItemTypes + `)
-		  AND ` + announcementVisibilityLeakGuard + `
-		RETURNING id, created_on`
-
-	stateEnum := createCallRequestStateEnum(req.State)
-	var gotID string
-	var gotCreatedOn time.Time
-	err = r.db.QueryRow(ctx, query,
-		id, createdOn, createdBy, callerID, req.DurationMinutes, req.Reason, string(times), req.CaseID, stateEnum,
-	).Scan(&gotID, &gotCreatedOn)
-	if errors.Is(err, pgx.ErrNoRows) || IsRLSPolicyViolation(err) {
-		return domain.CreateCallRequestResponse{}, &apierror.NotFoundError{Msg: "case not found"}
-	}
-	if err != nil {
-		return domain.CreateCallRequestResponse{}, fmt.Errorf("create call request from servicenow: %w", err)
-	}
-
-	var resp domain.CreateCallRequestResponse
-	resp.Message = "Call request created successfully."
-	resp.CallRequest.ID = gotID
-	resp.CallRequest.CreatedOn = gotCreatedOn.UTC().Format(time.RFC3339)
-	resp.CallRequest.CreatedBy = createdBy
 	resp.CallRequest.State = CallRequestStateFromEnum(stateEnum)
 	return resp, nil
 }
@@ -626,7 +632,7 @@ func (r *callRequestRepo) UpdateCallRequest(ctx context.Context, req domain.Upda
 	if req.State == domain.CallRequestStateConcluded && (req.Notes == nil || strings.TrimSpace(*req.Notes) == "") {
 		scope, ok := CallerIdentityFromContext(ctx)
 		if !ok || !scope.Unrestricted {
-			return domain.UpdateCallRequestResponse{}, &apierror.ForbiddenError{Msg: "only WSO2 staff can mark a call request as completed"}
+			return domain.UpdateCallRequestResponse{}, &apierror.ForbiddenError{Msg: "only Choreo Labs staff can mark a call request as completed"}
 		}
 		notes = nil
 		onlyFromStates = completableFrom
@@ -704,26 +710,4 @@ func (r *callRequestRepo) UpdateCallRequest(ctx context.Context, req domain.Upda
 	resp.CallRequest.UpdatedOn = updatedOn.UTC().Format(time.RFC3339)
 	resp.CallRequest.UpdatedBy = callerEmail
 	return resp, nil
-}
-
-// SetCallRequestSNSysID implements CallRequestRepository.
-func (r *callRequestRepo) SetCallRequestSNSysID(ctx context.Context, id, snSysID string) error {
-	_, err := r.db.Exec(ctx, `UPDATE customer_call SET sn_sys_id = $1 WHERE id = $2::text::uuid`, snSysID, id)
-	if err != nil {
-		return fmt.Errorf("set call request sn sys id: %w", err)
-	}
-	return nil
-}
-
-// GetCallRequestSNSysID implements CallRequestRepository.
-func (r *callRequestRepo) GetCallRequestSNSysID(ctx context.Context, id string) (*string, error) {
-	var snSysID *string
-	err := r.db.QueryRow(ctx, `SELECT sn_sys_id FROM customer_call WHERE id = $1::text::uuid`, id).Scan(&snSysID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, &apierror.NotFoundError{Msg: "call request not found"}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get call request sn sys id: %w", err)
-	}
-	return snSysID, nil
 }

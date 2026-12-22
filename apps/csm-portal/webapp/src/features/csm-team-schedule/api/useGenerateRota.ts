@@ -99,6 +99,9 @@ export function useSetSpecialRotation(): UseMutationResult<unknown, Error, Speci
       api.put<SpecialRotationPayload, unknown>(`/team-schedule/rotas/${GENERATED_ROTA}/special-rotation`, payload),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["team-schedule", "catalogue"] });
+      // Case Alerts' readiness reads which windows are worked each day, so a
+      // new span changes its gaps.
+      void qc.invalidateQueries({ queryKey: ["team-schedule", "paging-readiness"] });
     },
   });
 }

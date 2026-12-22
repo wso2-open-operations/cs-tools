@@ -115,7 +115,7 @@ func (s *incidentTaskService) SearchIncidentTasks(ctx context.Context, req domai
 
 // AggregateIncidentTasks implements IncidentTaskService.
 //
-// validIncidentTaskAggregateField (sn_incident_task_service.go) is the wire
+// validIncidentTaskAggregateField is the wire
 // contract's full groupBy allow-list ("state"/"assignmentGroup", matching
 // openapi.yaml); this only checks the value is a legal groupBy at all. The
 // repository rejects "assignmentGroup" specifically with its own,

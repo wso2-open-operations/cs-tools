@@ -30,6 +30,8 @@ import (
 type fakeAccessRepo struct {
 	users    []repository.AccessUser
 	projects []string
+	owner    bool
+	ownerErr error
 	// userLookups/projectCalls count calls, so tests can prove the internal
 	// path never touches the database at all.
 	userLookups  int
@@ -43,6 +45,10 @@ func (f *fakeAccessRepo) UsersByEmail(context.Context, string) ([]repository.Acc
 func (f *fakeAccessRepo) RegisteredProjectIDs(context.Context, string) ([]string, error) {
 	f.projectCalls++
 	return f.projects, nil
+}
+
+func (f *fakeAccessRepo) OwnsAccount(context.Context, string) (bool, error) {
+	return f.owner, f.ownerErr
 }
 
 func idCtx(id auth.Identity) context.Context { return auth.WithIdentity(context.Background(), id) }
@@ -363,6 +369,36 @@ func TestAccessService_CSMPortalBackendClientID_OverlapWithM2M(t *testing.T) {
 // ViaCustomerPortal marks where a request came from, and nothing else: it is set for every
 // caller the customer portal's backend forwards (a customer and WSO2 staff alike), the data
 // scope is still the user's, and no other client sets it.
+// ContactProjectIDs is filled for a customer portal request only: staff keep their full data
+// scope but the projects they are a registered contact of are read separately.
+func TestAccessService_ResolveScope_ContactProjectIDs(t *testing.T) {
+	tests := []struct {
+		name  string
+		id    auth.Identity
+		users []repository.AccessUser
+		want  []string
+	}{
+		{"staff who is a contact, through the customer portal", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com"},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, []string{"p1"}},
+		{"a customer, through the customer portal", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "c@example.com"},
+			[]repository.AccessUser{userOf("EXTERNAL", true)}, []string{"p1"}},
+		{"staff through the CSM portal", auth.Identity{Validated: true, ClientID: "csm-portal", UserEmail: "s@wso2.com"}, nil, nil},
+		{"a user token with no client", auth.Identity{Validated: true, UserEmail: "s@wso2.com"},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, nil},
+	}
+	for _, tt := range tests {
+		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}}
+		scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(tt.id))
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+			continue
+		}
+		if !slices.Equal(scope.ContactProjectIDs, tt.want) {
+			t.Errorf("%s: ContactProjectIDs = %v, want %v", tt.name, scope.ContactProjectIDs, tt.want)
+		}
+	}
+}
+
 func TestAccessService_ResolveScope_ViaCustomerPortal(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -394,5 +430,99 @@ func TestAccessService_ResolveScope_ViaCustomerPortal(t *testing.T) {
 		if scope.Unrestricted != tt.wantAll {
 			t.Errorf("%s: Unrestricted = %v, want %v -- the data scope must not change", tt.name, scope.Unrestricted, tt.wantAll)
 		}
+	}
+}
+
+func TestAccessService_ResolveScope_ScopeToMemberships(t *testing.T) {
+	tests := []struct {
+		name         string
+		id           auth.Identity
+		users        []repository.AccessUser
+		wantAll      bool
+		wantProjects []string
+	}{
+		{"customer portal + header + staff is scoped to their projects", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ScopeToMemberships: true},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, false, []string{"p1"}},
+		{"customer portal, no header, staff stays unrestricted", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com"},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, true, nil},
+		{"header on the CSM portal client is ignored", auth.Identity{Validated: true, ClientID: "csm-portal", UserEmail: "s@wso2.com", ScopeToMemberships: true},
+			nil, true, nil},
+		{"header on a machine client is ignored", auth.Identity{Validated: true, ClientID: "csm-backend", UserEmail: "s@wso2.com", ScopeToMemberships: true},
+			nil, true, nil},
+		{"header with no client is ignored", auth.Identity{Validated: true, UserEmail: "s@wso2.com", ScopeToMemberships: true},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, true, nil},
+		{"header on a customer changes nothing", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "c@example.com", ScopeToMemberships: true},
+			[]repository.AccessUser{userOf("EXTERNAL", true)}, false, []string{"p1"}},
+		{"a mixed identity still follows the external rule", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "m@wso2.com", ScopeToMemberships: true},
+			[]repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", true)}, false, []string{"p1"}},
+	}
+	for _, tt := range tests {
+		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}}
+		scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(tt.id))
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+			continue
+		}
+		if scope.Unrestricted != tt.wantAll {
+			t.Errorf("%s: Unrestricted = %v, want %v", tt.name, scope.Unrestricted, tt.wantAll)
+		}
+		if !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
+			t.Errorf("%s: ProjectIDs = %v, want %v", tt.name, scope.ProjectIDs, tt.wantProjects)
+		}
+		if tt.id.ScopeToMemberships && tt.id.ClientID == "customer-portal" && tt.users[0].UserType == "INTERNAL" && len(tt.users) == 1 && scope.HasInternalAccess {
+			t.Errorf("%s: a staff user scoped to their projects is a customer there, so HasInternalAccess must be false", tt.name)
+		}
+	}
+}
+
+func TestAccessService_ResolveScope_ViewAllReadOnly(t *testing.T) {
+	portal := func(mod func(*auth.Identity)) auth.Identity {
+		id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ViewAllReadOnly: true}
+		if mod != nil {
+			mod(&id)
+		}
+		return id
+	}
+	tests := []struct {
+		name         string
+		id           auth.Identity
+		users        []repository.AccessUser
+		owner        bool
+		wantAll      bool
+		wantReadOnly bool
+		wantProjects []string
+	}{
+		{"an account owner sees every project, read only", portal(nil), []repository.AccessUser{userOf("INTERNAL", true)}, true, true, true, nil},
+		{"a non-owner stays a customer on their contact projects", portal(nil), []repository.AccessUser{userOf("INTERNAL", true)}, false, false, false, []string{"p1"}},
+		{"the memberships header wins, so the My projects filter still narrows an owner", portal(func(i *auth.Identity) { i.ScopeToMemberships = true }),
+			[]repository.AccessUser{userOf("INTERNAL", true)}, true, false, false, []string{"p1"}},
+		{"the header on another client is ignored", portal(func(i *auth.Identity) { i.ClientID = "csm-portal" }), nil, true, true, false, nil},
+		{"a customer is not widened", portal(nil), []repository.AccessUser{userOf("EXTERNAL", true)}, true, false, false, []string{"p1"}},
+		{"a mixed identity follows the external rule", portal(nil), []repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", true)}, true, false, false, []string{"p1"}},
+	}
+	for _, tt := range tests {
+		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}, owner: tt.owner}
+		scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(tt.id))
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+			continue
+		}
+		if scope.Unrestricted != tt.wantAll || scope.ReadOnly != tt.wantReadOnly || !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
+			t.Errorf("%s: Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want %v %v %v", tt.name, scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs, tt.wantAll, tt.wantReadOnly, tt.wantProjects)
+		}
+	}
+}
+
+// TestAccessService_ResolveScope_OwnerLookupFailureNarrows pins that a failed
+// ownership read grants nothing: the caller keeps their contact projects.
+func TestAccessService_ResolveScope_OwnerLookupFailureNarrows(t *testing.T) {
+	id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ViewAllReadOnly: true}
+	repo := &fakeAccessRepo{users: []repository.AccessUser{userOf("INTERNAL", true)}, projects: []string{"p1"}, owner: true, ownerErr: errors.New("boom")}
+	scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(id))
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if scope.Unrestricted || scope.ReadOnly || !slices.Equal(scope.ProjectIDs, []string{"p1"}) {
+		t.Errorf("Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want contact projects only", scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs)
 	}
 }

@@ -41,7 +41,8 @@ export function canManageRotaAccess(access: RotaAccess | undefined): boolean {
     access &&
       (access.canManage.rotaAdmins ||
         access.canManage.markerFamilies.length > 0 ||
-        (access.canManage.markerTeams ?? []).length > 0),
+        (access.canManage.markerTeams ?? []).length > 0 ||
+        (access.canManage.memberTeams ?? []).length > 0),
   );
 }
 

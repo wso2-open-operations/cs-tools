@@ -97,8 +97,8 @@ func TestRunWritesEachPairing(t *testing.T) {
 		t.Fatalf("queries = %+v, want one ending with the window", src.queries)
 	}
 	active := ent.applied["p-active"]
-	if got := value(active, codeOutcome); got != OutcomeEligible || active.Abandon {
-		t.Errorf("active: outcome %q abandon %v", got, active.Abandon)
+	if got := value(active, codeOutcome); got != OutcomeEligible || active.Abandon || !active.Promote {
+		t.Errorf("active: outcome %q abandon %v promote %v; want eligible and promoted", got, active.Abandon, active.Promote)
 	}
 	if got := value(active, codeLevel); got != LevelHigh || active.Summary.EventCount != 20 {
 		t.Errorf("active: level %q events %d", got, active.Summary.EventCount)
@@ -107,11 +107,14 @@ func TestRunWritesEachPairing(t *testing.T) {
 	if got := value(quiet, codeOutcome); got != OutcomeMonitor || value(quiet, codeLevel) != LevelNone || quiet.Summary.EventCount != 1 {
 		t.Errorf("quiet: outcome %q level %q events %d", got, value(quiet, codeLevel), quiet.Summary.EventCount)
 	}
+	if quiet.Promote {
+		t.Error("quiet: a MONITOR pairing must not be promoted")
+	}
 	if v := find(quiet, codeSession); v.NumberValue != nil {
 		t.Errorf("quiet: session %v, want cleared", *v.NumberValue)
 	}
-	if d := ent.applied["p-disposable"]; value(d, codeOutcome) != OutcomeExcluded || !d.Abandon {
-		t.Errorf("disposable: outcome %q abandon %v", value(d, codeOutcome), d.Abandon)
+	if d := ent.applied["p-disposable"]; value(d, codeOutcome) != OutcomeExcluded || !d.Abandon || d.Promote {
+		t.Errorf("disposable: outcome %q abandon %v promote %v", value(d, codeOutcome), d.Abandon, d.Promote)
 	}
 }
 
@@ -186,7 +189,7 @@ func value(req ApplyRequest, code string) string {
 
 type fakeDirectory map[string]string
 
-func (f fakeDirectory) UserEmail(_ context.Context, userID string) (string, error) {
+func (f fakeDirectory) UserEmail(_ context.Context, _, userID string) (string, error) {
 	if email, ok := f[userID]; ok {
 		return email, nil
 	}
@@ -214,7 +217,7 @@ func TestRunClassifiesTheOwnersDomain(t *testing.T) {
 			{OrgPlatformID: "p-corp", CompanyID: "c1", OwnerUserID: user("u-corp"), RegisteredOn: now},
 			{OrgPlatformID: "p-role", CompanyID: "c2", OwnerUserID: user("u-role"), RegisteredOn: now},
 			{OrgPlatformID: "p-known", CompanyID: "c3", OwnerUserID: user("u-corp"), RegisteredOn: now, EmailClassification: &personal},
-			{OrgPlatformID: "p-retry", CompanyID: "c4", OwnerUserID: user("u-corp"), RegisteredOn: now, EmailClassification: &unknown},
+			{OrgPlatformID: "p-unknown", CompanyID: "c4", OwnerUserID: user("u-corp"), RegisteredOn: now, EmailClassification: &unknown},
 			{OrgPlatformID: "p-lost", CompanyID: "c5", OwnerUserID: user("u-missing"), RegisteredOn: now},
 		},
 		applied: map[string]ApplyRequest{},
@@ -230,11 +233,11 @@ func TestRunClassifiesTheOwnersDomain(t *testing.T) {
 	}
 
 	for id, want := range map[string]struct{ class, outcome string }{
-		"p-corp":  {"CORPORATE", OutcomeEligible},
-		"p-role":  {"DISPOSABLE", OutcomeExcluded},
-		"p-known": {"", OutcomeMonitor}, // already classified: not asked, not rewritten
-		"p-retry": {"CORPORATE", OutcomeEligible},
-		"p-lost":  {"", OutcomeMonitor}, // lookup failed: left for the next run
+		"p-corp":    {"CORPORATE", OutcomeEligible},
+		"p-role":    {"DISPOSABLE", OutcomeExcluded},
+		"p-known":   {"", OutcomeMonitor}, // already classified: not asked, not rewritten
+		"p-unknown": {"", OutcomeMonitor}, // UNKNOWN is final: not asked again, not rewritten
+		"p-lost":    {"", OutcomeMonitor}, // lookup failed: left for the next run
 	} {
 		req := ent.applied[id]
 		if got := value(req, codeClass); got != want.class || value(req, codeOutcome) != want.outcome {
@@ -249,8 +252,8 @@ func TestRunClassifiesTheOwnersDomain(t *testing.T) {
 			t.Errorf("classifier asked %q: only the lower-cased domain may be sent", d)
 		}
 	}
-	if len(cls.asked) != 3 {
-		t.Errorf("classifier asked %d times, want 3", len(cls.asked))
+	if len(cls.asked) != 2 {
+		t.Errorf("classifier asked %d times, want 2 (corporate and role mailbox; UNKNOWN is not asked again)", len(cls.asked))
 	}
 }
 
@@ -395,5 +398,257 @@ func TestCloudRegistrationIsReadAgainstEveryPlatform(t *testing.T) {
 	}
 	if !KnownProduct(CloudProduct) || KnownProduct("ENG_PLATFORM") {
 		t.Error("only the four platform products and the Cloud product can be validated")
+	}
+}
+
+// overflowMoesif reports "more" for any query naming more than maxIDs companies,
+// or any query naming a company in always.
+type overflowMoesif struct {
+	maxIDs  int
+	always  map[string]bool
+	hits    []moesif.Hit
+	queries [][]string
+}
+
+func queryIDs(q moesif.Query) []string {
+	must := q.Filter["bool"].(map[string]any)["must"].([]map[string]any)
+	return must[1]["terms"].(map[string]any)["company_id.raw"].([]string)
+}
+
+func (f *overflowMoesif) SearchEvents(_ context.Context, q moesif.Query) ([]moesif.Hit, bool, error) {
+	ids := queryIDs(q)
+	f.queries = append(f.queries, ids)
+	if len(ids) > f.maxIDs {
+		return nil, true, nil
+	}
+	var out []moesif.Hit
+	more := false
+	for _, id := range ids {
+		if f.always[id] {
+			if len(ids) > 1 {
+				return nil, true, nil
+			}
+			more = true // a single company: the partial hits come with more
+		}
+		for _, h := range f.hits {
+			if moesif.Text(h.Source, "company_id") == id {
+				out = append(out, h)
+			}
+		}
+	}
+	return out, more, nil
+}
+
+func TestAnOverflowingBatchIsSplitAndRead(t *testing.T) {
+	var items []QueueItem
+	var hits []moesif.Hit
+	for i := range 5 {
+		c := fmt.Sprintf("c%d", i)
+		items = append(items, QueueItem{OrgPlatformID: "p" + c, CompanyID: c, RegisteredOn: now.Add(-6 * time.Hour)})
+		hits = append(hits, hit(c, now.Add(-5*time.Hour), "created-agent"))
+	}
+	src := &overflowMoesif{maxIDs: 2, hits: hits}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	opts := Options{Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour}
+	if err := Run(src, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(ent.applied) != 5 {
+		t.Fatalf("applied %d pairings, want all 5", len(ent.applied))
+	}
+	for id, req := range ent.applied {
+		if req.Summary.EventCount != 1 {
+			t.Errorf("%s: %d events, want 1 (no loss, no double counting)", id, req.Summary.EventCount)
+		}
+	}
+	if len(src.queries[0]) != 5 || len(src.queries) < 3 {
+		t.Errorf("queries = %v, want the full batch first and then smaller ones", src.queries)
+	}
+}
+
+func TestASingleOverflowingCompanyIsWrittenFromThePartialRead(t *testing.T) {
+	items := []QueueItem{
+		{OrgPlatformID: "p-big", CompanyID: "big", RegisteredOn: now.Add(-6 * time.Hour)},
+		{OrgPlatformID: "p-ok", CompanyID: "ok", RegisteredOn: now.Add(-6 * time.Hour)},
+	}
+	src := &overflowMoesif{maxIDs: 10, always: map[string]bool{"big": true}, hits: []moesif.Hit{
+		hit("ok", now.Add(-5*time.Hour), "created-agent"),
+		hit("big", now.Add(-5*time.Hour), "created-agent"),
+		hit("big", now.Add(-4*time.Hour), "created-agent"),
+	}}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	opts := Options{Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour}
+	if err := Run(src, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v, want no failure for an overflowing company", err)
+	}
+	if got := ent.applied["p-big"].Summary.EventCount; got != 2 {
+		t.Errorf("p-big: %d events, want the 2 of the partial read written", got)
+	}
+	if ent.applied["p-ok"].Summary.EventCount != 1 {
+		t.Errorf("p-ok: %d events, want 1", ent.applied["p-ok"].Summary.EventCount)
+	}
+}
+
+// Dry run reads no Directory, makes no AI call and spends none of the cap.
+func TestRunDryRunDoesNotClassify(t *testing.T) {
+	user := "u"
+	ent := &fakeEntity{items: []QueueItem{{OrgPlatformID: "p", CompanyID: "c", OwnerUserID: &user, RegisteredOn: now}}, applied: map[string]ApplyRequest{}}
+	dir := &countingDirectory{}
+	cls := &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE"}}
+	opts := Options{Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour, DryRun: true, Directory: dir, Classifier: cls}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if dir.calls != 0 || len(cls.asked) != 0 || len(ent.applied) != 0 {
+		t.Errorf("directory %d, classifier %d, applied %d; want none in dry run", dir.calls, len(cls.asked), len(ent.applied))
+	}
+}
+
+type countingDirectory struct{ calls int }
+
+func (d *countingDirectory) UserEmail(context.Context, string, string) (string, error) {
+	d.calls++
+	return "a@acme.example", nil
+}
+
+// throttleClassifier answers 429 from its nth call on.
+type throttleClassifier struct{ calls, from int }
+
+func (c *throttleClassifier) Classify(context.Context, string) (string, error) {
+	c.calls++
+	if c.calls >= c.from {
+		return "", fmt.Errorf("csm ai service: status 429: %w", ErrThrottled)
+	}
+	return "CORPORATE", nil
+}
+
+func TestThrottledClassificationStopsForTheRun(t *testing.T) {
+	user := "u"
+	var items []QueueItem
+	for i := range 5 {
+		items = append(items, QueueItem{OrgPlatformID: fmt.Sprintf("p%d", i), CompanyID: fmt.Sprintf("c%d", i), OwnerUserID: &user, RegisteredOn: now})
+	}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	cls := &throttleClassifier{from: 2}
+	dir := &countingDirectory{}
+	opts := Options{Products: []string{"AGENT_PLATFORM", "IAM"}, Window: 12 * time.Hour, Directory: dir, Classifier: cls}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v, want a throttled classification not to fail the run", err)
+	}
+	if cls.calls != 2 || dir.calls != 2 {
+		t.Errorf("classifier %d, directory %d calls, want 2 each (none after the 429, across products)", cls.calls, dir.calls)
+	}
+	if len(ent.applied) != 5 {
+		t.Errorf("applied %d, want every validation still written", len(ent.applied))
+	}
+}
+
+func TestClassificationIsCappedPerRunAcrossProducts(t *testing.T) {
+	user := "u"
+	var items []QueueItem
+	for i := range 3 {
+		items = append(items, QueueItem{OrgPlatformID: fmt.Sprintf("p%d", i), CompanyID: fmt.Sprintf("c%d", i), OwnerUserID: &user, RegisteredOn: now})
+	}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	cls := &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE"}}
+	opts := Options{
+		Products: []string{"AGENT_PLATFORM", "IAM"}, Window: 12 * time.Hour, ClassifyMaxPerRun: 4,
+		Directory: fakeDirectory{"u": "a@acme.example"}, Classifier: cls,
+	}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	// 6 pairings across the two products, 4 attempts allowed; the rest are still written.
+	if len(cls.asked) != 4 {
+		t.Errorf("classifier asked %d times, want the cap of 4", len(cls.asked))
+	}
+	if len(ent.applied) != 3 {
+		t.Errorf("applied %d, want all pairings written", len(ent.applied))
+	}
+}
+
+func TestClassificationCapDefaults(t *testing.T) {
+	user := "u"
+	var items []QueueItem
+	for i := range DefaultClassifyMaxPerRun + 5 {
+		items = append(items, QueueItem{OrgPlatformID: fmt.Sprintf("p%d", i), CompanyID: "c", OwnerUserID: &user, RegisteredOn: now})
+	}
+	ent := &fakeEntity{items: items, applied: map[string]ApplyRequest{}}
+	cls := &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE"}}
+	opts := Options{Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour, Directory: fakeDirectory{"u": "a@acme.example"}, Classifier: cls}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(cls.asked) != DefaultClassifyMaxPerRun {
+		t.Errorf("asked %d, want default cap %d", len(cls.asked), DefaultClassifyMaxPerRun)
+	}
+}
+
+// regionDirectory records the region each lookup was sent for.
+type regionDirectory struct{ regions []string }
+
+func (d *regionDirectory) UserEmail(_ context.Context, region, _ string) (string, error) {
+	d.regions = append(d.regions, region)
+	return "a@acme.example", nil
+}
+
+func TestRunSendsTheOrganisationsRegionToTheDirectory(t *testing.T) {
+	user, eu := "u-1", "eu"
+	ent := &fakeEntity{
+		items: []QueueItem{
+			{OrgPlatformID: "p-eu", CompanyID: "c1", OwnerUserID: &user, RegisteredOn: now, Region: &eu},
+			{OrgPlatformID: "p-none", CompanyID: "c2", OwnerUserID: &user, RegisteredOn: now},
+		},
+		applied: map[string]ApplyRequest{},
+	}
+	dir := &regionDirectory{}
+	opts := Options{
+		Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour, Directory: dir,
+		Classifier: &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE"}},
+	}
+	if err := Run(&fakeMoesif{}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(dir.regions) != 2 || dir.regions[0] != "eu" || dir.regions[1] != "" {
+		t.Errorf("regions sent = %q, want [eu and none]", dir.regions)
+	}
+}
+
+// An eligible pairing whose owner's email is still to be classified is not promoted:
+// a promoted pairing leaves the queue, so an internal or disposable one would never be excluded.
+func TestEligibleIsPromotedOnlyOnceTheClassificationIsKnown(t *testing.T) {
+	user := func(id string) *string { return &id }
+	reg := now.Add(-24 * time.Hour)
+	ent := &fakeEntity{
+		items: []QueueItem{
+			{OrgPlatformID: "p-corp", CompanyID: "c1", OwnerUserID: user("u-corp"), RegisteredOn: reg},
+			{OrgPlatformID: "p-lost", CompanyID: "c2", OwnerUserID: user("u-missing"), RegisteredOn: reg},
+			{OrgPlatformID: "p-internal", CompanyID: "c3", OwnerUserID: user("u-staff"), RegisteredOn: reg},
+		},
+		applied: map[string]ApplyRequest{},
+	}
+	// Every company is busy, so each is eligible by activity alone.
+	var hits []moesif.Hit
+	for _, c := range []string{"c1", "c2", "c3"} {
+		for i := range 20 {
+			hits = append(hits, hit(c, reg.Add(time.Duration(i)*time.Minute), "created-agent"))
+		}
+	}
+	opts := Options{
+		Products: []string{"AGENT_PLATFORM"}, Window: 12 * time.Hour,
+		Directory:  fakeDirectory{"u-corp": "jane@acme.example", "u-staff": "dev@choreolabs.com"},
+		Classifier: &fakeClassifier{answers: map[string]string{"acme.example": "CORPORATE", "choreolabs.com": "INTERNAL"}},
+	}
+	if err := Run(&fakeMoesif{hits: hits}, ent, opts, func() time.Time { return now })(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if r := ent.applied["p-corp"]; value(r, codeOutcome) != OutcomeEligible || !r.Promote {
+		t.Errorf("p-corp: outcome %q promote %v; want eligible and promoted", value(r, codeOutcome), r.Promote)
+	}
+	if r := ent.applied["p-lost"]; value(r, codeOutcome) != OutcomeEligible || r.Promote {
+		t.Errorf("p-lost: outcome %q promote %v; want eligible but waiting for its classification", value(r, codeOutcome), r.Promote)
+	}
+	if r := ent.applied["p-internal"]; value(r, codeOutcome) != OutcomeExcluded || !r.Abandon || r.Promote {
+		t.Errorf("p-internal: outcome %q abandon %v promote %v; want excluded and abandoned", value(r, codeOutcome), r.Abandon, r.Promote)
 	}
 }

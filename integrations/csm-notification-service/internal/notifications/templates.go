@@ -66,11 +66,20 @@ var projectContactInvitedExistingTemplateRaw string
 //go:embed templates/project_contact_invited_reminder.html
 var projectContactInvitedReminderTemplateRaw string
 
+//go:embed templates/project_contact_added_internal.html
+var projectContactAddedInternalTemplateRaw string
+
 //go:embed templates/project_contact_registered.html
 var projectContactRegisteredTemplate string
 
 //go:embed templates/project_reactivated.html
 var projectReactivatedTemplateRaw string
+
+//go:embed templates/approval_requested.html
+var approvalRequestedTemplateRaw string
+
+//go:embed templates/approval_decided.html
+var approvalDecidedTemplateRaw string
 
 // wso2LogoURL is WSO2's own official logo asset, served from wso2.cachefly.net
 // (WSO2's public CDN for site assets — not third-party hosting). An earlier
@@ -95,6 +104,11 @@ const wso2LogoURL = "https://wso2.cachefly.net/wso2/sites/all/image_resources/lo
 // service controls.
 const wso2LogoLightURL = "https://wso2.cachefly.net/wso2/sites/all/image_resources/logos/WSO2-Logo-White.png"
 
+// choreoLogoLightURL is the Choreo Labs logo for a dark header band (the one
+// csm-scheduled-tasks' reports use). The approval emails carry it; the
+// EMAIL_LOGO_LIGHT_URL override replaces it like the onboarding emails' logo.
+const choreoLogoLightURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-light-400px.png"
+
 // bakeLogo substitutes wso2LogoURL into raw's <!-- [LOGO_SRC] --> placeholder.
 // Done once per template at package init rather than on every Render* call,
 // since the logo never varies between emails.
@@ -115,8 +129,12 @@ var (
 	projectContactInvitedNewTemplate      = bakeLogo(projectContactInvitedNewTemplateRaw)
 	projectContactInvitedExistingTemplate = bakeLogo(projectContactInvitedExistingTemplateRaw)
 	projectContactInvitedReminderTemplate = bakeLogo(projectContactInvitedReminderTemplateRaw)
+	projectContactAddedInternalTemplate   = bakeLogo(projectContactAddedInternalTemplateRaw)
 
 	projectReactivatedTemplate = bakeLogo(projectReactivatedTemplateRaw)
+
+	approvalRequestedTemplate = bakeLogo(approvalRequestedTemplateRaw)
+	approvalDecidedTemplate   = bakeLogo(approvalDecidedTemplateRaw)
 )
 
 // logoTemplates lists every template that carries a logo URL.
@@ -126,10 +144,10 @@ func logoTemplates() []*string {
 		&crPlanDateNoticeTemplate, &caseAssignedTemplate, &caseCreatedTemplate,
 		&internalNoteTemplate, &severityChangedTemplate,
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&projectReactivatedTemplate, &slaBreachTeamTemplate, &slaBreachAssigneeTemplate,
 		&caseEscalatedTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
-		&casePagingTemplate,
+		&casePagingTemplate, &approvalRequestedTemplate, &approvalDecidedTemplate,
 	}
 }
 
@@ -146,15 +164,16 @@ func SetLogoURLs(logo, logoLight string) {
 		}
 		if logoLight != "" {
 			*t = strings.ReplaceAll(*t, wso2LogoLightURL, html.EscapeString(logoLight))
+			*t = strings.ReplaceAll(*t, choreoLogoLightURL, html.EscapeString(logoLight))
 		}
 	}
 }
 
-// onboardingTemplates lists the four onboarding email templates.
+// onboardingTemplates lists the five onboarding email templates.
 func onboardingTemplates() []*string {
 	return []*string{
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 	}
 }
 
@@ -334,8 +353,9 @@ func companyNameTemplates() []*string {
 		&severityChangedTemplate, &projectReactivatedTemplate, &slaBreachTeamTemplate,
 		&slaBreachAssigneeTemplate, &statusChangedTemplate,
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&casePagingTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
+		&approvalRequestedTemplate, &approvalDecidedTemplate,
 	}
 }
 
@@ -1495,6 +1515,9 @@ type ProjectContactInvitedEmailData struct {
 	ProjectKey  string
 	Roles       []string
 	PortalURL   string
+	// ProjectURL is the project's page in the Customer Portal, the target of
+	// the "added to a project" email's button.
+	ProjectURL string
 	// AccountCreated is true only when the identity step ran for this
 	// record and created the account. The "new" template then says so;
 	// otherwise it only explains how to sign in, making no claim about
@@ -1555,8 +1578,16 @@ func renderProjectContactInvited(tmpl string, d ProjectContactInvitedEmailData) 
 		"<!-- [PROJECT_KEY] -->", escapeHTML(d.ProjectKey),
 		"<!-- [ROLES] -->", escapeHTML(roles),
 		"<!-- [PORTAL_URL] -->", escapeHTML(d.PortalURL),
+		"<!-- [PROJECT_URL] -->", escapeHTML(d.ProjectURL),
 	)
 	return replacer.Replace(tmpl)
+}
+
+// RenderProjectContactAddedInternalEmail fills in the notice sent to an
+// internal person added as a contact of an internal project: they already have
+// an account, so it says only that they were added and links to the project.
+func RenderProjectContactAddedInternalEmail(d ProjectContactInvitedEmailData) string {
+	return renderProjectContactInvited(projectContactAddedInternalTemplate, d)
 }
 
 // ProjectContactRegisteredEmailData fills the Welcome email sent after a

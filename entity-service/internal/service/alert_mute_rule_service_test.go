@@ -255,20 +255,6 @@ func TestAlertMuteRuleSearch_RefusesUnknownState(t *testing.T) {
 	}
 }
 
-func TestSNAlertMuteRuleService_RefusesWith400(t *testing.T) {
-	svc := NewSNAlertMuteRuleService()
-	ctx := context.Background()
-	if _, err := svc.Active(ctx); !isValidation(err) {
-		t.Errorf("Active: got %v, want ValidationError", err)
-	}
-	if _, err := svc.Create(ctx, validAlertMuteRuleRequest()); !isValidation(err) {
-		t.Errorf("Create: got %v, want ValidationError", err)
-	}
-	if err := svc.Delete(ctx, alertMuteRuleTestID); !isValidation(err) {
-		t.Errorf("Delete: got %v, want ValidationError", err)
-	}
-}
-
 func TestAlertMuteRuleUpdate_MergesAPartialPatchOntoTheStoredRule(t *testing.T) {
 	stored := &domain.AlertMuteRule{
 		ID: alertMuteRuleTestID, Name: "Gateway upgrade", Description: "CR-1", TimeZone: "Asia/Colombo",

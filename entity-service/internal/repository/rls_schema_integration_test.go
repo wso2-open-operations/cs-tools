@@ -84,6 +84,7 @@ var rlsProtectedTables = []string{
 	"product_discussion_sync_state",
 	"product_discussion_sla_snapshot",
 	"github_command",
+	"pending_verification", // migration 100025
 }
 
 // TestRLSSchemaIntegration_EveryProtectedTableHasForceRowLevelSecurity is the

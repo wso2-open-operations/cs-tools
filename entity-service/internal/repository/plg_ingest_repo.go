@@ -82,6 +82,38 @@ func (r *ingestRepository) Register(ctx context.Context, in domain.Registration,
 		res        *domain.IngestResult
 	)
 	if idOnly {
+		if in.ExistingOrganizationOnly {
+			act, err := lookupActivation(ctx, tx, in.CompanyID, platform)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case act.orgID == "":
+				return &domain.IngestResult{Status: "skipped", Message: "organisation has not registered yet"}, nil
+			case act.pairingID != "":
+				// Already marked: nothing is written, not even a timestamp.
+				return &domain.IngestResult{Status: "unchanged", OrganizationID: act.orgID, OrgPlatformID: &act.pairingID,
+					Message: "product is already marked as activated"}, nil
+			case in.ActivationTrialDays > 0 && registeredOn.After(act.registeredOn.AddDate(0, 0, in.ActivationTrialDays)):
+				// The trial gives access to every product for a while, then turns read-only: a console
+				// event after that is not an activation.
+				return &domain.IngestResult{Status: "expired", OrganizationID: act.orgID,
+					Message: "the organisation's trial had ended"}, nil
+			}
+			// A console event cannot come before the organisation registered: if it appears to
+			// (clock skew, or the event reached us before the registration did), the product is
+			// active from just after the entry registration. Left as it is, the new pairing would
+			// sort before the entry product and make the console product the organisation's entry.
+			if entry := act.entryOn; !entry.IsZero() {
+				if !registeredOn.After(entry) {
+					registeredOn = entry.Add(time.Millisecond)
+				}
+			} else if registeredOn.Before(act.registeredOn) {
+				// An organisation registered with no platform has no entry pairing to follow;
+				// the activation becomes its first, and must still not predate the organisation.
+				registeredOn = act.registeredOn
+			}
+		}
 		orgID, orgCreated, err = upsertCloudOrganization(ctx, tx, in, registeredOn)
 		if err != nil {
 			return nil, err
@@ -178,6 +210,49 @@ func isCloudPlatform(ctx context.Context, tx pgx.Tx, platform string) (bool, err
 		return false, fmt.Errorf("read identity source: %w", err)
 	}
 	return cloud, nil
+}
+
+// activationState is what is stored for a company's activation of one platform.
+type activationState struct {
+	orgID, pairingID string    // "" when absent
+	registeredOn     time.Time // when the organisation registered (its earliest registration)
+	// entryOn is when its earliest pairing registered (the entry product's); the zero time when it has none.
+	entryOn time.Time
+}
+
+// lookupActivation finds the Cloud organisation stored under companyID, when it
+// registered and, when it has one, its pairing for the platform.
+func lookupActivation(ctx context.Context, tx pgx.Tx, companyID, platform string) (activationState, error) {
+	var out activationState
+	companyID = strings.TrimSpace(companyID)
+	if companyID == "" {
+		return out, &apierror.ValidationError{Msg: "companyId is required for a registration with no organisation name and email"}
+	}
+	var (
+		pairing *string
+		entryOn *time.Time
+	)
+	err := tx.QueryRow(ctx, `
+		SELECT o.id::TEXT, op.id::TEXT, o.created_on,
+		       (SELECT MIN(e.registered_on) FROM plg_org_platform e WHERE e.organization_id = o.id)
+		FROM   plg_organization o
+		LEFT   JOIN plg_org_platform op
+		       ON op.organization_id = o.id
+		      AND op.product_id = (SELECT p.id FROM plg_product p WHERE p.code = $2)
+		WHERE  o.moesif_company_id = $1`, companyID, platform).Scan(&out.orgID, &pairing, &out.registeredOn, &entryOn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return activationState{}, nil
+	}
+	if err != nil {
+		return activationState{}, fmt.Errorf("look up activation: %w", err)
+	}
+	if pairing != nil {
+		out.pairingID = *pairing
+	}
+	if entryOn != nil {
+		out.entryOn = *entryOn
+	}
+	return out, nil
 }
 
 // upsertCloudOrganization lands a registration keyed on the company id. No name,
@@ -278,7 +353,7 @@ func upsertOrganization(ctx context.Context, tx pgx.Tx, in domain.Registration,
 		if isUniqueViolation(err) {
 			// The only other unique key here is the company id: two organisation
 			// names claiming one company means the source contradicted itself.
-			return "", false, &apierror.ValidationError{Msg: "company id " + in.CompanyID + " is already registered under a different organisation name"}
+			return "", false, &apierror.ValidationError{Msg: "company id is already registered under a different organisation name"}
 		}
 		return "", false, fmt.Errorf("upsert organization: %w", err)
 	}
@@ -315,7 +390,7 @@ func adoptCloudOrganization(ctx context.Context, tx pgx.Tx, in domain.Registrati
 	}
 	if err != nil {
 		if isUniqueViolation(err) {
-			return "", false, &apierror.ValidationError{Msg: "organisation name " + name + " is already registered under a different company id"}
+			return "", false, &apierror.ValidationError{Msg: "organisation name is already registered under a different company id"}
 		}
 		return "", false, fmt.Errorf("adopt cloud organization: %w", err)
 	}
@@ -386,7 +461,7 @@ func upsertRegistrationMetadata(ctx context.Context, tx pgx.Tx, pairingID string
 	v := []string{
 		m.UTMSource, m.UTMMedium, m.UTMCampaign,
 		m.InitialUTMSource, m.InitialUTMMedium, m.InitialUTMCampaign,
-		m.ReferringDomain, m.InitialReferringDomain, m.SignInMethod, m.PreferredLanguage,
+		m.ReferringDomain, m.InitialReferringDomain, m.SignInMethod, m.PreferredLanguage, m.Region,
 	}
 	hasValue := false
 	for i := range v {
@@ -403,9 +478,9 @@ func upsertRegistrationMetadata(ctx context.Context, tx pgx.Tx, pairingID string
 		INSERT INTO plg_registration_metadata (
 		    org_platform_id, utm_source, utm_medium, utm_campaign,
 		    initial_utm_source, initial_utm_medium, initial_utm_campaign,
-		    referring_domain, initial_referring_domain, sign_in_method, preferred_language)
+		    referring_domain, initial_referring_domain, sign_in_method, preferred_language, region)
 		VALUES ($1::UUID, NULLIF($2, ''), NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), NULLIF($6, ''),
-		        NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''))
+		        NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''))
 		ON CONFLICT (org_platform_id) DO UPDATE
 		SET utm_source               = COALESCE(plg_registration_metadata.utm_source,               EXCLUDED.utm_source),
 		    utm_medium               = COALESCE(plg_registration_metadata.utm_medium,               EXCLUDED.utm_medium),
@@ -417,6 +492,7 @@ func upsertRegistrationMetadata(ctx context.Context, tx pgx.Tx, pairingID string
 		    initial_referring_domain = COALESCE(plg_registration_metadata.initial_referring_domain, EXCLUDED.initial_referring_domain),
 		    sign_in_method           = COALESCE(plg_registration_metadata.sign_in_method,           EXCLUDED.sign_in_method),
 		    preferred_language       = COALESCE(plg_registration_metadata.preferred_language,       EXCLUDED.preferred_language),
+		    region                   = COALESCE(plg_registration_metadata.region,                   EXCLUDED.region),
 		    updated_on               = NOW()
 		WHERE  (plg_registration_metadata.utm_source IS NULL AND EXCLUDED.utm_source IS NOT NULL) OR
 		   (plg_registration_metadata.utm_medium IS NULL AND EXCLUDED.utm_medium IS NOT NULL) OR
@@ -427,8 +503,9 @@ func upsertRegistrationMetadata(ctx context.Context, tx pgx.Tx, pairingID string
 		   (plg_registration_metadata.referring_domain IS NULL AND EXCLUDED.referring_domain IS NOT NULL) OR
 		   (plg_registration_metadata.initial_referring_domain IS NULL AND EXCLUDED.initial_referring_domain IS NOT NULL) OR
 		   (plg_registration_metadata.sign_in_method IS NULL AND EXCLUDED.sign_in_method IS NOT NULL) OR
-		   (plg_registration_metadata.preferred_language IS NULL AND EXCLUDED.preferred_language IS NOT NULL)`
-	if _, err := tx.Exec(ctx, q, pairingID, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]); err != nil {
+		   (plg_registration_metadata.preferred_language IS NULL AND EXCLUDED.preferred_language IS NOT NULL) OR
+		   (plg_registration_metadata.region IS NULL AND EXCLUDED.region IS NOT NULL)`
+	if _, err := tx.Exec(ctx, q, pairingID, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10]); err != nil {
 		return fmt.Errorf("upsert registration metadata: %w", err)
 	}
 	return nil

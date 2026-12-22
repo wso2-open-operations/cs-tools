@@ -21,6 +21,10 @@ import { useDarkMode } from "@utils/useDarkMode";
 // Exercise the real hook; undo the global mock from vitest.setup.ts.
 vi.unmock("@utils/useDarkMode");
 
+// vitest.setup.ts replaces this hook with a stub for component tests; this file
+// tests the real one.
+vi.unmock("@utils/useDarkMode");
+
 describe("useDarkMode", () => {
   it("reflects data-color-scheme changes", async () => {
     document.documentElement.setAttribute("data-color-scheme", "light");

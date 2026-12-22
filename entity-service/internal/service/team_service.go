@@ -27,11 +27,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
-// TeamService defines the operations available on the team entity. Postgres
-// only -- there is no ServiceNow-backed counterpart of this service in this
-// codebase; SPL's own ABT-team-members feature has always called ServiceNow
-// directly from csm-portal-backend rather than through entity-service, so
-// this is a new capability, not a migrated one.
+// TeamService defines the operations available on the team entity.
 type TeamService interface {
 	// GetTeamMembers returns the roster of the given team. A NotFoundError is
 	// returned when no team with that id exists; an empty roster on an

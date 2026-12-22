@@ -41,11 +41,10 @@ import (
 // IncidentView/SearchIncidentView render State/Priority/Category/Subcategory/
 // ContactType/ResolutionCode as plain, unvalidated strings (per those types'
 // own field comments), and the real enum column text is passed through --
-// except where a label differs from the value the API accepts and the
-// ServiceNow data source returns: state 'CANCELED', resolution code
-// 'SOLVED_WORK_AROUND'/'NOT_ACTIONABLE_ALERT' and contact type 'SITE_24_7'
-// are mapped back on read (incidentStateFromEnum and its siblings), so a
-// client sees the same values in both data sources. The SEARCH FILTER path
+// except where a label differs from the value the API accepts: state
+// 'CANCELED', resolution code 'SOLVED_WORK_AROUND'/'NOT_ACTIONABLE_ALERT' and
+// contact type 'SITE_24_7' are mapped back on read (incidentStateFromEnum and
+// its siblings), so a client sees the API's values. The SEARCH FILTER path
 // uses the strict domain enums (SearchIncidentsFilters.Priorities, the
 // generic Filters array's "state"), and three of them have real, easy-to-miss
 // mismatches against their Postgres enum's actual labels:
@@ -61,11 +60,6 @@ import (
 // The specialist handoff writes through ApplySpecialistHandoff, and
 // GetIncidentByID derives IncidentView.SpecialistHandoff from its work notes
 // and runbook task (specialistHandoffSummary).
-//
-// CreateIncidentFromServiceNow (below) is the exception, same as
-// CaseRepository.CreateCaseFromServiceNow: it backs
-// DATA_SOURCE=postgres-servicenow-dual-write's SN-first incident creation,
-// where identity comes from ServiceNow rather than being generated here.
 type IncidentRepository interface {
 	// SupportGroupOfService returns the service's name and support group
 	// (Found false when no service has the id, GroupID "" when it has no
@@ -95,8 +89,7 @@ type IncidentRepository interface {
 	// incident (comments + field changes), newest first.
 	SearchIncidentActivities(ctx context.Context, req domain.SearchIncidentActivitiesRequest) ([]domain.CaseActivity, int, error)
 	// CreateIncidentComment inserts a new comment row for the given incident
-	// -- WorkNotes/AdditionalComments side effect of UpdateIncident's
-	// DATA_SOURCE=postgres-servicenow-dual-write path (see
+	// -- WorkNotes/AdditionalComments side effect of UpdateIncident (see
 	// incidentService.UpdateIncident's own doc comment). Mirrors
 	// CaseRepository.CreateCaseComment's INSERT-with-existence-check shape,
 	// but scoped to the "incident" subtype table specifically rather than
@@ -128,45 +121,6 @@ type IncidentRepository interface {
 	// the 255-character columns are cut. No changes is a no-op. Callers treat a failure as
 	// best-effort: the update it describes has already committed.
 	RecordIncidentFieldChanges(ctx context.Context, incidentID string, changes []IncidentFieldChange, actorEmail string) error
-	// CreateIncidentFromServiceNow inserts a new incident row (both work_item
-	// and "incident"), for DATA_SOURCE=postgres-servicenow-dual-write's SN-first
-	// incident creation (see incidentService.createIncidentSNFirst's own doc
-	// comment). Unlike CaseRepository.CreateCaseFromServiceNow, no wso2ID
-	// parameter exists here: work_item.wso2_id is only required (by the
-	// work_item_wso2_id_required_by_type CHECK constraint, migration 0021)
-	// for CASE/SERVICE_REQUEST/ANNOUNCEMENT/ENGAGEMENT/
-	// SECURITY_REPORT_ANALYSIS -- INCIDENT is deliberately excluded from that
-	// list, and ServiceNow's own incident-create response
-	// (snCreateIncidentResponse) has no equivalent field to supply one from
-	// anyway. id/number/createdBy are exactly what ServiceNow already
-	// returned for the incident it just created. id must be a canonical UUID
-	// (sysidToUUID(sn sys_id), the same identity convention every
-	// DataSource=servicenow response already uses). Returns a
-	// ValidationError if id is not a valid UUID or if a row already exists
-	// for id/number (unique violation) -- the latter should not happen in
-	// practice since ServiceNow only just generated these, but is reported
-	// precisely rather than as an opaque infrastructure error if it ever
-	// does.
-	//
-	// Every field the plain CreateIncident writes is written here too, in the
-	// same transaction: the CSM database is the record of truth, so nothing
-	// the request carries is left for a later sync to fill in. That is the
-	// assignment group and assigned engineer, the subcategory
-	// (subcategoryValue: its incident_subcategory.value, ServiceNow's choice
-	// spelling, resolved under req.Category -- one of another category is a
-	// ValidationError), the configuration item (incident.cmdb_ci_id, migration
-	// 0185, deliberately not a foreign key), the watch list (ids or emails,
-	// resolveIncidentWatchers) and the work note / additional comment.
-	CreateIncidentFromServiceNow(ctx context.Context, req domain.CreateIncidentRequest, subcategoryValue *string, id, number, priority, createdBy string) (domain.CreateIncidentResponse, error)
-	// CheckIncidentFromServiceNow runs CreateIncidentFromServiceNow's insert
-	// under a placeholder id and number in a transaction that is always rolled
-	// back, and returns the error that insert would return (a ValidationError
-	// for a referenced id that does not exist, a subcategory of another
-	// category, an unknown watcher), or nil. The ServiceNow-first create calls
-	// it before ServiceNow creates anything: once ServiceNow has the incident,
-	// a refused Postgres insert leaves it there with no CSM row. Nothing is
-	// written; the rules are the insert's own, so the two cannot drift.
-	CheckIncidentFromServiceNow(ctx context.Context, req domain.CreateIncidentRequest, subcategoryValue *string, priority, createdBy string) error
 	// CreateIncident inserts a new incident row (both work_item and
 	// "incident") for the plain-Postgres data source (no ServiceNow at all)
 	// -- createIncidentPortalQuery's own doc comment has the full
@@ -325,6 +279,12 @@ type IncidentLifecycleUpdate struct {
 	WorkNotes          *string
 	AdditionalComments *string
 
+	// CloseOutages are the incident's open outages the caller chose to close
+	// with this change. Read only when the state moves to RESOLVED, CLOSED or
+	// CANCELED: every open outage of the incident must then be listed (or the
+	// update is refused), and the listed ones are closed in the same transaction.
+	CloseOutages []IncidentOutageEnd
+
 	// The record's own fields, the rest of what the portal's edit dialog
 	// sends -- the same set ServiceNow's incident update accepts. Enum fields
 	// carry their Postgres label. Nil leaves the column unchanged, as on the
@@ -348,6 +308,10 @@ type IncidentLifecycleUpdate struct {
 	IncidentReport      *string
 	Environment         **string  // non-nil outer, nil inner clears it
 	WatchList           *[]string // replaces the whole list, as ServiceNow does; empty clears it
+	// AddWatchers/RemoveWatchers (user ids) change the list by delta against
+	// what is stored when the transaction runs; never combined with WatchList.
+	AddWatchers    []string
+	RemoveWatchers []string
 
 	// PriorityFor is ServiceNow's priority lookup (impact x urgency). When
 	// Impact or Urgency is set, priority is recomputed from the new value and
@@ -365,6 +329,13 @@ type ResolvedChildIncident struct {
 	PreviousState          string
 	PreviousResolutionCode *string
 	ResolutionCode         *string
+}
+
+// IncidentOutageEnd is one outage to close with an incident's state change. End
+// nil means now (the moment the transaction runs).
+type IncidentOutageEnd struct {
+	OutageID string
+	End      *time.Time
 }
 
 type incidentRepo struct {
@@ -432,7 +403,9 @@ const incidentFromJoins = `
 	LEFT JOIN work_item caused_by_wi ON caused_by_wi.id = caused_by_cr.id
 	LEFT JOIN problem prob ON prob.id = inc.problem_id
 	LEFT JOIN work_item prob_wi ON prob_wi.id = prob.id
-	LEFT JOIN "user" rb ON rb.id = inc.resolved_by_id`
+	LEFT JOIN "user" rb ON rb.id = inc.resolved_by_id
+	LEFT JOIN project proj ON proj.id = wi.project_id
+	LEFT JOIN project_type proj_pt ON proj_pt.id = proj.project_type_id`
 
 func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, serviceIDs, assignedUserIDs []string, madeSla, slaViolated *bool, createdStartDate, createdEndDate *time.Time) (string, []any) {
 	where := "WHERE wi.type = 'INCIDENT'"
@@ -475,6 +448,12 @@ func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, se
 	}
 	if len(serviceIDs) > 0 {
 		add("inc.service_id = ANY($%d::uuid[])", serviceIDs)
+	}
+	if len(f.ProductNames) > 0 {
+		// An incident has no product of its own: it belongs to a service, and the
+		// Product filter lists service names. The service table is small, so
+		// matching by name here is cheap.
+		add("inc.service_id IN (SELECT s.id FROM service s WHERE LOWER(BTRIM(s.name)) = ANY($%d::text[]))", f.ProductNames)
 	}
 	if len(assignedUserIDs) > 0 {
 		add("wi.assigned_to_id = ANY($%d::uuid[])", assignedUserIDs)
@@ -547,11 +526,11 @@ func incidentWhereClause(f domain.SearchIncidentsFilters, priorities, states, se
 		}
 		where += " AND (" + strings.Join(branches, " OR ") + ")"
 	}
-	// productName has no confirmed product-to-incident mapping -- deliberately
-	// not applied here. businessServiceId IS applied above, mapped to
-	// inc.service_id -- "business service" is ServiceNow's own name for
-	// what this schema calls "service" (service_offering.parent_id in
-	// service_offering_repo.go already makes the same identification).
+	// businessServiceId is applied above, mapped to inc.service_id --
+	// "business service" is ServiceNow's own name for what this schema calls
+	// "service" (service_offering.parent_id in service_offering_repo.go already
+	// makes the same identification). productName is applied there too, by the
+	// service's name.
 
 	return where, args
 }
@@ -565,7 +544,8 @@ const incidentSelectColumns = `
 	ae.id, COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')),
 	wi.created_on, wi.created_by, wi.updated_on, wi.updated_by,
 	sag.id, sag.name,
-	` + incidentIsSmart
+	` + incidentIsSmart + `,
+	ssv.id, ssv.name`
 
 // incidentIsSmart decides a smart incident from the table that records them (smart_incident, migration 0323, served by
 // idx_smart_incident_incident), not from its correlation id, which other creators can set. Row-level security hides
@@ -587,9 +567,11 @@ func withoutSmartIncidentTables(ctx context.Context, q rowQuerier, sql ...*strin
 }
 
 // incidentSearchGroupJoin resolves the assignment group the search list shows
-// (its own alias: GetIncidentByID joins "group" as ag after incidentFromJoins).
+// (its own alias: GetIncidentByID joins "group" as ag after incidentFromJoins),
+// and the service beside it. Both are LEFT JOINs: an incident can have neither.
 const incidentSearchGroupJoin = `
-	LEFT JOIN "group" sag ON sag.id = wi.assignment_group_id`
+	LEFT JOIN "group" sag ON sag.id = wi.assignment_group_id
+	LEFT JOIN service ssv ON ssv.id = inc.service_id`
 
 func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchIncidentView, error) {
 	var (
@@ -604,6 +586,7 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 		createdBy, updatedBy         string
 		agID, agName                 *string
 		smart                        bool
+		svcID, svcName               *string
 	)
 	if err := row.Scan(
 		&id, &number, &subject, &openedOn,
@@ -615,6 +598,7 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 		&createdOn, &createdBy, &updatedOn, &updatedBy,
 		&agID, &agName,
 		&smart,
+		&svcID, &svcName,
 	); err != nil {
 		return domain.SearchIncidentView{}, err
 	}
@@ -642,6 +626,9 @@ func scanSearchIncidentView(row interface{ Scan(...any) error }) (domain.SearchI
 	}
 	if agID != nil {
 		v.AssignmentGroup = &domain.EntityRef{ID: *agID, Name: stringOrEmpty(agName)}
+	}
+	if svcID != nil {
+		v.Service = &domain.EntityRef{ID: *svcID, Name: stringOrEmpty(svcName)}
 	}
 	return v, nil
 }
@@ -734,6 +721,20 @@ var incidentAggregateColumns = map[string]string{
 	"businessService": "inc.service_id::TEXT",
 }
 
+// incidentAggregateBucket is one aggregate row as a bucket, labelled in lower
+// case. A state bucket keeps the domain state as its key (NEW, IN_PROGRESS,
+// ...): that is the value incident search's "state" filter takes, so a
+// dashboard slice opened with its own key finds its incidents. Every other key
+// is lower case like its label.
+func incidentAggregateBucket(groupBy, key string, count int) domain.AggregateBucket {
+	if groupBy == "state" {
+		key = *incidentStateFromEnum(&key)
+		return domain.AggregateBucket{Key: key, Label: strings.ToLower(key), Count: count}
+	}
+	lowerKey := strings.ToLower(key)
+	return domain.AggregateBucket{Key: lowerKey, Label: lowerKey, Count: count}
+}
+
 // AggregateIncidents implements IncidentRepository.
 //
 // crvis: internal callers only: /incidents routes are wrapped by internalOnly (server/routes.go); the change_request join only names the linked change request
@@ -768,11 +769,7 @@ func (r *incidentRepo) AggregateIncidents(ctx context.Context, req domain.Search
 		if err := rows.Scan(&key, &count); err != nil {
 			return domain.AggregateResponse{}, fmt.Errorf("scan incident bucket: %w", err)
 		}
-		if groupBy == "state" {
-			key = *incidentStateFromEnum(&key)
-		}
-		lowerKey := strings.ToLower(key)
-		buckets = append(buckets, domain.AggregateBucket{Key: lowerKey, Label: lowerKey, Count: count})
+		buckets = append(buckets, incidentAggregateBucket(groupBy, key, count))
 		totalRecords += count
 	}
 	if err := rows.Err(); err != nil {
@@ -815,7 +812,8 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 		       inc.resolved_on, inc.resolved_with_parent, inc.incident_report, wi.description,
 		       wi.created_on, wi.created_by, wi.updated_on, wi.updated_by,
 		       ag.id, ag.name,
-		       inc.closed_on, cb.id, COALESCE(cb.name, NULLIF(TRIM(CONCAT_WS(' ', cb.first_name, cb.last_name)), ''))
+		       inc.closed_on, cb.id, COALESCE(cb.name, NULLIF(TRIM(CONCAT_WS(' ', cb.first_name, cb.last_name)), '')),
+		       proj.id, proj.name, proj.key, proj_pt.name
 		` + incidentFromJoins + `
 		LEFT JOIN "group" ag ON ag.id = wi.assignment_group_id
 		LEFT JOIN "user" cb ON cb.id = inc.closed_by_id
@@ -845,6 +843,8 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 		agID, agName                       *string
 		closedOn                           *time.Time
 		cbID, cbName                       *string
+		projID, projName, projKey          *string
+		projTypeName                       *string
 	)
 	err := r.db.QueryRow(ctx, query, id).Scan(
 		&id2, &number, &subject, &openedOn,
@@ -864,6 +864,7 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 		&createdOn, &createdBy, &updatedOn, &updatedBy,
 		&agID, &agName,
 		&closedOn, &cbID, &cbName,
+		&projID, &projName, &projKey, &projTypeName,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.IncidentView{}, &apierror.NotFoundError{Msg: "incident not found"}
@@ -908,6 +909,13 @@ func (r *incidentRepo) GetIncidentByID(ctx context.Context, id string) (domain.I
 	}
 	if soID != nil {
 		v.ServiceOffering = &domain.EntityRef{ID: *soID, Name: stringOrEmpty(soName)}
+	}
+	if projID != nil {
+		v.Project = &domain.IncidentProjectRef{ID: *projID, Name: projName, Key: stringOrEmpty(projKey)}
+		if projTypeName != nil {
+			st := projectTypeNameToSubscriptionType(*projTypeName)
+			v.Project.SubscriptionType = &st
+		}
 	}
 	if crID != nil {
 		v.ChangeRequest = &domain.EntityRef{ID: *crID, Name: stringOrEmpty(crNumber)}
@@ -1370,8 +1378,7 @@ func incidentContactTypeFromEnum(label *string) *string {
 
 // incidentStateFromEnum is incidentStateToEnum's (incident_service.go)
 // inverse, for reads: the enum's 'CANCELED' goes back out as "CANCELLED",
-// the value the API accepts and the ServiceNow data source returns. Every
-// other label is passed through unchanged.
+// the value the API accepts. Every other label is passed through unchanged.
 func incidentStateFromEnum(label *string) *string {
 	if label != nil && *label == "CANCELED" {
 		v := string(domain.IncidentStateCancelled)
@@ -1899,6 +1906,19 @@ func (r *incidentRepo) updateIncidentLifecycleTx(ctx context.Context, tx pgx.Tx,
 		}
 	}
 
+	if len(u.CloseOutages) > 0 && !(u.State != nil && incidentStateEnds(*u.State)) {
+		return nil, &apierror.ValidationError{Msg: "closeOutages applies only when moving an incident to resolved, closed or cancelled"}
+	}
+	// A re-send of the state the incident is already in is not checked (an
+	// outage left open by an older version stays editable), but a list of
+	// outages to close is a request, not a re-send: it is acted on, never
+	// reported as saved and ignored.
+	if u.State != nil && incidentStateEnds(*u.State) && (*u.State != currentState || len(u.CloseOutages) > 0) {
+		if err := closeOutagesBeforeEnding(ctx, tx, id, *u.State, u.CloseOutages, actorEmail); err != nil {
+			return nil, err
+		}
+	}
+
 	wiSets := []string{"updated_on = NOW()", "updated_by = $1"}
 	wiArgs := []any{actorEmail}
 	addWI := func(assignment string, val *string) {
@@ -1979,6 +1999,11 @@ func (r *incidentRepo) updateIncidentLifecycleTx(ctx context.Context, tx pgx.Tx,
 			return nil, err
 		}
 	}
+	if len(u.AddWatchers) > 0 || len(u.RemoveWatchers) > 0 {
+		if err := changeIncidentWatchers(ctx, tx, id, u.AddWatchers, u.RemoveWatchers); err != nil {
+			return nil, err
+		}
+	}
 	// After the incident's own write, as ServiceNow's cascades are after rules.
 	if u.State == nil || *u.State == currentState {
 		return nil, nil
@@ -1990,6 +2015,124 @@ func (r *incidentRepo) updateIncidentLifecycleTx(ctx context.Context, tx pgx.Tx,
 		return nil, nil
 	}
 	return cascadeChildIncidentResolution(ctx, tx, id, actorEmail, map[string]bool{id: true}, 1)
+}
+
+// incidentStateEnds reports whether an incident in this state is over: no
+// outage may stay open under it. RESOLVED is included although the incident can
+// come back to IN_PROGRESS, because while it is resolved nobody is working it.
+func incidentStateEnds(state string) bool {
+	return state == "RESOLVED" || state == "CLOSED" || state == "CANCELED"
+}
+
+// incidentEndVerb is the word the refusal uses for the state being entered.
+func incidentEndVerb(state string) string {
+	switch state {
+	case "CLOSED":
+		return "closing"
+	case "CANCELED":
+		return "cancelling"
+	default:
+		return "resolving"
+	}
+}
+
+// closeOutagesBeforeEnding enforces "an open outage only ever exists under an
+// open incident" at the one place an incident's state is written. It runs
+// inside the incident's transaction, after the incident row is locked FOR
+// UPDATE, so it is serialized against an outage being created or reopened under
+// the same incident (outage writes lock the incident row first too, in
+// pinIncidentOpen, so the two paths never take the locks in opposite order).
+//
+// Every open outage of the incident must be named in closing, or the update is
+// refused with a 409 that names them. The named ones are closed here, each at
+// its own end time (now when none is given), with the duration set as an
+// outage's own update would. An id that is not an outage of this incident is a
+// 400; one that is already closed is skipped, so a dialog that went stale
+// because someone closed the outage meanwhile still saves.
+func closeOutagesBeforeEnding(ctx context.Context, tx pgx.Tx, incidentID, state string, closing []IncidentOutageEnd, actorEmail string) error {
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, COALESCE(number, id::text), start_on, end_on IS NULL
+		FROM outage
+		WHERE work_item_id = $1::uuid
+		ORDER BY number, id
+		FOR UPDATE`, incidentID)
+	if err != nil {
+		return fmt.Errorf("update incident: read outages: %w", err)
+	}
+	type outageRow struct {
+		id, number string
+		start      *time.Time
+		open       bool
+	}
+	byID := map[string]outageRow{}
+	var open []outageRow
+	for rows.Next() {
+		var o outageRow
+		if err := rows.Scan(&o.id, &o.number, &o.start, &o.open); err != nil {
+			rows.Close()
+			return fmt.Errorf("update incident: scan outage: %w", err)
+		}
+		byID[strings.ToLower(o.id)] = o
+		if o.open {
+			open = append(open, o)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("update incident: read outages: %w", err)
+	}
+
+	chosen := map[string]IncidentOutageEnd{}
+	for _, c := range closing {
+		key := strings.ToLower(c.OutageID)
+		if _, ok := byID[key]; !ok {
+			return &apierror.ValidationError{Msg: "outage " + c.OutageID + " does not belong to this incident"}
+		}
+		chosen[key] = c
+	}
+
+	var missing []string
+	for _, o := range open {
+		if _, ok := chosen[strings.ToLower(o.id)]; !ok {
+			missing = append(missing, o.number)
+		}
+	}
+	if len(missing) > 0 {
+		noun := "outage"
+		if len(missing) > 1 {
+			noun = "outages"
+		}
+		return &apierror.ConflictError{Msg: fmt.Sprintf("Close %s %s before %s this incident.",
+			noun, strings.Join(missing, ", "), incidentEndVerb(state))}
+	}
+
+	now := time.Now().UTC()
+	for _, o := range open {
+		c := chosen[strings.ToLower(o.id)]
+		// The end is settled here, before it is checked and stored, so the
+		// default (now) is held to the same rule as a given one: an open outage
+		// can start in the future, and an end before its start would store a
+		// negative duration.
+		end := now
+		if c.End != nil {
+			end = *c.End
+		}
+		if o.start != nil && end.Before(*o.start) {
+			return &apierror.ValidationError{Msg: "end must not be before begin for outage " + o.number}
+		}
+		// Same effect as the outage's own update: end_on, and the duration the
+		// resolution email reads. updated_* move so the outage change triggers
+		// (notice, outbox) fire exactly as for a close from the outage page.
+		if _, err := tx.Exec(ctx, `
+			UPDATE outage
+			SET end_on = $2::timestamptz,
+			    duration = $2::timestamptz - start_on,
+			    updated_by = $3, updated_on = NOW()
+			WHERE id = $1::uuid`, o.id, end, actorEmail); err != nil {
+			return fmt.Errorf("update incident: close outage %s: %w", o.number, err)
+		}
+	}
+	return nil
 }
 
 // addIncidentRecordFields adds the incident columns of the record's own
@@ -2116,6 +2259,45 @@ func replaceIncidentWatchers(ctx context.Context, tx pgx.Tx, incidentID string, 
 		); err != nil {
 			return fmt.Errorf("update incident: add watcher: %w", err)
 		}
+	}
+	return nil
+}
+
+// changeIncidentWatchers adds addIDs to and removes removeIDs from the
+// incident's watch list (user ids) without touching anyone else's row, so it is
+// safe against a concurrent change to the list, unlike replaceIncidentWatchers.
+// Re-adding a watcher and removing a non-watcher are no-ops; an added id that
+// is not a user is a validation error. The caller has checked the ids are UUIDs.
+func changeIncidentWatchers(ctx context.Context, tx pgx.Tx, incidentID string, addIDs, removeIDs []string) error {
+	if len(removeIDs) > 0 {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM work_item_watcher WHERE work_item_id = $1 AND user_id = ANY($2::uuid[])`,
+			incidentID, removeIDs,
+		); err != nil {
+			return fmt.Errorf("update incident: remove watchers: %w", err)
+		}
+	}
+	if len(addIDs) == 0 {
+		return nil
+	}
+	unique := make(map[string]struct{}, len(addIDs))
+	for _, id := range addIDs {
+		unique[strings.ToLower(id)] = struct{}{}
+	}
+	var known int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user" WHERE id = ANY($1::uuid[])`, addIDs).Scan(&known); err != nil {
+		return fmt.Errorf("update incident: check watchers: %w", err)
+	}
+	if known != len(unique) {
+		return &apierror.ValidationError{Msg: "addWatchers contains a user that does not exist"}
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO work_item_watcher (id, work_item_id, user_id)
+		SELECT gen_random_uuid(), $1, u.id FROM "user" u WHERE u.id = ANY($2::uuid[])
+		ON CONFLICT (work_item_id, user_id) DO NOTHING`,
+		incidentID, addIDs,
+	); err != nil {
+		return fmt.Errorf("update incident: add watchers: %w", err)
 	}
 	return nil
 }
@@ -2335,167 +2517,4 @@ func resolveIncidentWatchers(ctx context.Context, tx pgx.Tx, entries []string) (
 		}
 	}
 	return ids, nil
-}
-
-// createIncidentFromServiceNowQuery inserts both halves of an incident row
-// (work_item + incident, the same shared-primary-key pattern
-// createCaseFromServiceNowQuery documents) in one round trip via a CTE,
-// using caller-supplied identity (id/number/createdBy) rather than
-// generating any of it -- see CreateIncidentFromServiceNow's own doc comment
-// for why. It writes the same columns as createIncidentPortalQuery.
-// type is hardcoded to 'INCIDENT'::work_item_type_enum. incident.state is
-// left to its own column default ('NEW') -- reliably parsing ServiceNow's
-// raw create-response state label back into incident_state_enum would need
-// a label lookup this service doesn't have for incident (unlike case's
-// hardcoded 'OPEN', a freshly created ServiceNow incident's state is not
-// knowable as a single constant the way case's is), and the schema default
-// already matches the correct freshly-created value.
-//
-// Column/output order matches the trailing SELECT exactly.
-const createIncidentFromServiceNowQuery = `
-	WITH inserted_work_item AS (
-		INSERT INTO work_item (
-			id, created_on, updated_on, created_by, updated_by,
-			number, subject, type, parent_id, assignment_group_id, assigned_to_id
-		)
-		VALUES (
-			$1, NOW(), NOW(), $2, $2,
-			$3, $4, 'INCIDENT'::work_item_type_enum, $5::uuid, $6::uuid, $21::uuid
-		)
-		RETURNING id, number, subject, created_on, updated_on, created_by
-	),
-	inserted_incident AS (
-		INSERT INTO incident (
-			id, caller_id, category, impact, urgency,
-			service_id, service_offering_id, contact_type,
-			change_request_id, caused_by_id, parent_incident_id, problem_id,
-			opened_on, correlation_id, environment, priority,
-			subcategory_id, cmdb_ci_id
-		)
-		VALUES (
-			$1, $7::uuid, $8::incident_category_enum, $9::incident_impact_enum, $10::incident_urgency_enum,
-			$11::uuid, $12::uuid, $13::incident_contact_type_enum,
-			$14::uuid, $15::uuid, $16::uuid, $17::uuid,
-			NOW(), $18, $19, $20::incident_priority_enum,
-			$22::uuid, $23::uuid
-		)
-		RETURNING id
-	)
-	SELECT iwi.id, iwi.number, iwi.subject, iwi.created_on, iwi.updated_on, iwi.created_by
-	FROM inserted_work_item iwi
-	JOIN inserted_incident ii ON ii.id = iwi.id`
-
-// CreateIncidentFromServiceNow implements IncidentRepository.
-func (r *incidentRepo) CreateIncidentFromServiceNow(ctx context.Context, req domain.CreateIncidentRequest, subcategoryValue *string, id, number, priority, createdBy string) (domain.CreateIncidentResponse, error) {
-	// WithSystemIdentity: this insert never sets a project_id on the new
-	// work_item row at all (incidents have no project concept -- see this
-	// file's own package doc comment), so work_item's INSERT policy
-	// (migration 0147) can only be satisfied by is_internal, not
-	// is_project_member(NULL). Same reasoning as CreateChangeRequestFromServiceNow/
-	// CreateCaseFromServiceNow's own identical stamps: this insert only ever
-	// runs after ServiceNow's own workflow already accepted the create.
-	ctx = WithSystemIdentity(ctx)
-	resp, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (domain.CreateIncidentResponse, error) {
-		return insertIncidentFromServiceNowTx(ctx, tx, req, subcategoryValue, id, number, priority, createdBy)
-	})
-	if err != nil {
-		return domain.CreateIncidentResponse{}, createIncidentFromServiceNowError(err, id)
-	}
-	return resp, nil
-}
-
-// errIncidentCheckRollback ends CheckIncidentFromServiceNow's transaction once
-// its insert has gone through, so that nothing it wrote is ever committed.
-var errIncidentCheckRollback = errors.New("incident check: roll back")
-
-// CheckIncidentFromServiceNow implements IncidentRepository.
-func (r *incidentRepo) CheckIncidentFromServiceNow(ctx context.Context, req domain.CreateIncidentRequest, subcategoryValue *string, priority, createdBy string) error {
-	ctx = WithSystemIdentity(ctx)
-	var placeholderID string
-	_, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (struct{}, error) {
-		// A fresh id and a number no incident can hold: the insert's own
-		// rules are checked, never a clash with a real row.
-		if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&placeholderID); err != nil {
-			return struct{}{}, fmt.Errorf("incident check: placeholder id: %w", err)
-		}
-		if _, err := insertIncidentFromServiceNowTx(ctx, tx, req, subcategoryValue, placeholderID, "CHECK-"+placeholderID, priority, createdBy); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, errIncidentCheckRollback
-	})
-	if errors.Is(err, errIncidentCheckRollback) {
-		return nil
-	}
-	return createIncidentFromServiceNowError(err, placeholderID)
-}
-
-// insertIncidentFromServiceNowTx is CreateIncidentFromServiceNow's insert: the
-// row (createIncidentFromServiceNowQuery), its watchers and its journal.
-func insertIncidentFromServiceNowTx(ctx context.Context, tx pgx.Tx, req domain.CreateIncidentRequest, subcategoryValue *string, id, number, priority, createdBy string) (domain.CreateIncidentResponse, error) {
-	var contactType *string
-	if req.ContactType != nil {
-		v := incidentContactTypeToEnum(*req.ContactType)
-		contactType = &v
-	}
-	subcategoryID, err := incidentSubcategoryIDTx(ctx, tx, req, subcategoryValue)
-	if err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-	watcherIDs, err := resolveIncidentWatchers(ctx, tx, req.WatchList)
-	if err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-
-	var (
-		outID, outNumber, outSubject, outCreatedBy string
-		outCreatedOn, outUpdatedOn                 time.Time
-	)
-	if err := tx.QueryRow(ctx, createIncidentFromServiceNowQuery,
-		id, createdBy,
-		number, req.Subject, req.ParentID, req.AssignmentGroupID,
-		req.CallerID, string(req.Category), string(req.Impact), string(req.Urgency),
-		req.ServiceID, req.ServiceOfferingID, contactType,
-		req.ChangeRequestID, req.CausedByID, req.ParentIncidentID, req.ProblemID,
-		req.CorrelationID, req.Environment, priority,
-		req.AssignedEngineerID, subcategoryID, req.ConfigurationItemID,
-	).Scan(&outID, &outNumber, &outSubject, &outCreatedOn, &outUpdatedOn, &outCreatedBy); err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-	if err := insertIncidentWatcherRowsTx(ctx, tx, outID, watcherIDs); err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-	// The work note and additional comment sent with the create are stored with the record, as CreateIncident does.
-	if err := insertIncidentNotesTx(ctx, tx, outID, req.WorkNotes, req.AdditionalComments, createdBy); err != nil {
-		return domain.CreateIncidentResponse{}, err
-	}
-
-	resp := domain.CreateIncidentResponse{Message: "Incident created successfully."}
-	resp.Incident.ID = outID
-	resp.Incident.Number = outNumber
-	resp.Incident.CreatedOn = outCreatedOn.UTC().Format(time.RFC3339)
-	resp.Incident.CreatedBy = outCreatedBy
-	resp.Incident.Priority = priority
-	return resp, nil
-}
-
-// createIncidentFromServiceNowError maps a failed CreateIncidentFromServiceNow
-// insert (or its check) to the error the caller sees.
-func createIncidentFromServiceNowError(err error, id string) error {
-	var ve *apierror.ValidationError
-	if errors.As(err, &ve) {
-		return err
-	}
-	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505": // unique_violation on id/number -- see this method's own doc comment for why this "shouldn't" happen
-			return &apierror.ConflictError{Msg: "an incident already exists for this ServiceNow id/number: " + pgErr.Detail}
-		case "22P02": // invalid_text_representation -- id (or another uuid-typed field) was not a valid UUID
-			return &apierror.ValidationError{Msg: "id is not a valid UUID: " + id}
-		case "23503": // foreign_key_violation -- one of the referenced IDs does not exist
-			return &apierror.ValidationError{Msg: "one or more referenced IDs do not exist: " + pgErr.Detail}
-		case "P0001": // raise_exception from integrity triggers
-			return &apierror.ValidationError{Msg: pgErr.Message}
-		}
-	}
-	return fmt.Errorf("create incident from servicenow: %w", err)
 }

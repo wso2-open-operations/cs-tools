@@ -27,6 +27,10 @@ catches it too.
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] A guardrail that keeps customer data from an outside address fails closed (refuse to start) when it is not
+      configured, rather than warning and mailing anyway — the account manager emails first shipped warn-only.
+- [ ] A handler error carries counts, not email addresses or names: the engine logs it, stores it in the ledger and
+      mails it in the alert.
 
 ## API design and naming
 
@@ -100,6 +104,15 @@ catches it too.
       report-style task, `SUB_CRON_RECIPIENTS` is the actual report audience, unrelated to failure
       alerting; a deployment wanting the same people for both has to configure both explicitly.
 
+## Email templates
+
+- [ ] A template baked with `bakeLogo` is also listed in `logoTemplates()` (internal/notify), or
+      `EMAIL_LOGO_LIGHT_URL` and `EMAIL_TEMPLATE_COMPANY_NAME` silently skip it — the SLA breach and the
+      EOL usage reports were each left out once and kept the default branding after an override.
+
+- [ ] White text on a navy region (a template header, a Go-built cell) uses the gradient-clipped span wrapped in
+      `[if !mso]` comments and carries the navy as a gradient too — plain white-on-navy turns dark in Gmail's dark mode.
+
 ## Dates, time zones, and "which clock"
 
 - [ ] A new date/time cutoff states explicitly whether it's anchored to UTC (a calendar-day
@@ -111,6 +124,14 @@ catches it too.
       (`Config.Anchor`), not from `time.Now()` at retry time — a Thursday run retried after
       midnight must still announce Friday, not Monday (the rota reminder tasks get this right
       deliberately; a new date-sensitive task should follow the same pattern).
+- [ ] A handler that reads the claimed period (`schedule.PeriodFromContext`) still lets an explicit
+      anchor win where one is set on purpose: a rota "Send now" on a Saturday anchors to the Friday
+      before, and the manual task's own claimed period would announce next weekend instead.
+
+- [ ] A tryout (`TRYOUT_TASK`) that redirects a task's emails to its debug list also stops the
+      task's live side effects (a send record, a reminder stage, a claimed request), or the tryout
+      is refused: a redirected run that still records its send means the real audience never gets
+      it (found on the rota weekend notice, the holiday reminder and the "Send now" queue).
 
 ## Security
 

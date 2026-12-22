@@ -29,6 +29,7 @@ func TestParseIncidentListFiltersPostgres(t *testing.T) {
 		{Field: "category", Op: "in", Values: []string{" software ", "Network"}},
 		{Field: "updatedOn", Op: "gte", Values: []string{"2026-01-01"}},
 		{Field: "updatedOn", Op: "lte", Values: []string{"2026-01-31"}},
+		{Field: "productName", Op: "in", Values: []string{" Asgardeo ", "asgardeo", "Choreo", "  "}},
 	}}
 	if err := parseIncidentListFiltersPostgres(&f, time.Now()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -38,6 +39,9 @@ func TestParseIncidentListFiltersPostgres(t *testing.T) {
 	}
 	if len(f.Categories) != 2 || f.Categories[0] != "SOFTWARE" || f.Categories[1] != "NETWORK" {
 		t.Errorf("Categories = %v", f.Categories)
+	}
+	if len(f.ProductNames) != 2 || f.ProductNames[0] != "asgardeo" || f.ProductNames[1] != "choreo" {
+		t.Errorf("ProductNames = %v, want [asgardeo choreo] (trimmed, lower-cased, de-duplicated, blanks dropped)", f.ProductNames)
 	}
 	if f.UpdatedStart == nil || f.UpdatedEnd == nil || !f.UpdatedEnd.After(*f.UpdatedStart) {
 		t.Errorf("updated window = %v .. %v", f.UpdatedStart, f.UpdatedEnd)
@@ -53,6 +57,8 @@ func TestParseIncidentListFiltersPostgres_Refusals(t *testing.T) {
 		"group not a uuid":   {{Field: "assignmentGroupId", Op: "in", Values: []string{"team-x"}}},
 		"category wrong op":  {{Field: "category", Op: "eq", Values: []string{"SOFTWARE"}}},
 		"category no values": {{Field: "category", Op: "in"}},
+		"product wrong op":  {{Field: "productName", Op: "eq", Values: []string{"Asgardeo"}}},
+		"product no values": {{Field: "productName", Op: "in"}},
 		"updated wrong op":   {{Field: "updatedOn", Op: "in", Values: []string{"2026-01-01"}}},
 		"updated end before start": {
 			{Field: "updatedOn", Op: "gte", Values: []string{"2026-02-01"}},

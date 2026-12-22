@@ -36,7 +36,10 @@ import (
 // (see UpdateProject).
 type ACPReopenRepository interface {
 	// GetProjectBySfID returns the project a Salesforce project id stands for
-	// (the row resolveProjectBySfIDQuery picks), nil when CSM has none.
+	// (the row resolveProjectBySfIDQuery picks), nil when CSM has none. An
+	// inactive (soft-deleted) project is returned too: the event path runs for
+	// a project Salesforce just reported on, and a RESTORED event must reach
+	// the check even when the Project ingest, which reactivates the row, is off.
 	GetProjectBySfID(ctx context.Context, sfID string) (*domain.ACPReopenProject, error)
 	// Reopen runs one reopen in a transaction. It locks the project row and
 	// hands plan the project as it is now; plan decides the write from that
@@ -63,7 +66,8 @@ type ACPReopenRepository interface {
 	// ListACPNotedProjects returns, in id order after afterID ("" for the
 	// start), up to limit projects with a Salesforce id whose
 	// suspensionProcessState still records an ACP suspension on a track
-	// ("suspend"): the projects the daily check looks at.
+	// ("suspend"): the projects the daily check looks at. Inactive
+	// (soft-deleted) projects are not listed.
 	ListACPNotedProjects(ctx context.Context, afterID string, limit int) ([]domain.ACPReopenProject, error)
 }
 
@@ -206,7 +210,7 @@ func (r *acpReopenRepo) ACPSuspendedInvoiceTrackFor(ctx context.Context, invoice
 	var known, found bool
 	err := r.db.QueryRow(ctx, `
 		WITH linked AS (
-			SELECT p.invoice_due_date_closure_state, p.suspension_process_state FROM sf_invoice i
+			SELECT p.invoice_due_date_closure_state, p.suspension_process_state, p.is_active FROM sf_invoice i
 			JOIN sf_opportunity_link l ON l.opportunity_id = i.opportunity_id
 			JOIN project p ON p.id = l.project_id
 			WHERE i.sf_id IN ($1::text, LEFT($1::text, 15))
@@ -228,7 +232,23 @@ func (r *acpReopenRepo) ACPSuspendedInvoiceTrackFor(ctx context.Context, invoice
 
 // acpInvoiceTrackSuspended matches a project p whose invoice track ACP
 // suspended.
-var acpInvoiceTrackSuspended = `p.invoice_due_date_closure_state::TEXT LIKE 'SUSPENDED%' AND ` + acpSectionSuspended("based_on_due_invoices")
+// An inactive (soft-deleted) project never matches.
+var acpInvoiceTrackSuspended = `p.invoice_due_date_closure_state::TEXT LIKE 'SUSPENDED%' AND ` + acpProjectActive + ` AND ` + acpSectionSuspended("based_on_due_invoices")
+
+// acpProjectActive matches a project p that is not soft-deleted. A Salesforce
+// DELETED event sets is_active to FALSE; a RESTORED event or a later upsert
+// sets it back. is_active is nullable and a NULL (never deleted) counts as
+// active, as everywhere else project.is_active is read.
+const acpProjectActive = `p.is_active IS DISTINCT FROM FALSE`
+
+// listACPNotedProjectsQuery is the daily check's page query. It skips
+// inactive projects: Salesforce no longer returns a deleted project, so
+// checking it would fail every day.
+var listACPNotedProjectsQuery = `SELECT ` + acpReopenProjectColumns + ` FROM project p
+		WHERE p.id > $1::uuid AND COALESCE(p.sf_id, '') <> '' AND ` + acpProjectActive + `
+		  AND (` + acpSectionSuspended("based_on_subscription_end_date") + ` OR ` + acpSectionSuspended("based_on_due_invoices") + `)
+		ORDER BY p.id
+		LIMIT $2`
 
 // ListACPNotedProjects implements ACPReopenRepository.
 func (r *acpReopenRepo) ListACPNotedProjects(ctx context.Context, afterID string, limit int) ([]domain.ACPReopenProject, error) {
@@ -236,11 +256,7 @@ func (r *acpReopenRepo) ListACPNotedProjects(ctx context.Context, afterID string
 	if afterID == "" {
 		afterID = "00000000-0000-0000-0000-000000000000"
 	}
-	rows, err := r.db.Query(ctx, `SELECT `+acpReopenProjectColumns+` FROM project p
-		WHERE p.id > $1::uuid AND COALESCE(p.sf_id, '') <> ''
-		  AND (`+acpSectionSuspended("based_on_subscription_end_date")+` OR `+acpSectionSuspended("based_on_due_invoices")+`)
-		ORDER BY p.id
-		LIMIT $2`, afterID, limit)
+	rows, err := r.db.Query(ctx, listACPNotedProjectsQuery, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("acp reopen: list projects ACP suspended: %w", err)
 	}

@@ -15,6 +15,7 @@
 // under the License.
 
 import { useMemo } from "react";
+import { useParams } from "react-router";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 
 /**
@@ -326,11 +327,14 @@ export function hasCustomerPermission(
 export function useCustomerPermissions() {
   const { data: userDetails, isLoading, isError } = useGetUserDetails();
   const rawRoles = userDetails?.roles;
-  // True only for an INTERNAL-type user who holds none of the deployment's
-  // configured write groups on their own token (see UserDetails.isReadOnly's
-  // own doc comment). Always false for a genuine customer/partner, so this
-  // never narrows what one of them can already do.
+  // Always false for a current backend (see UserDetails.isReadOnly); it only
+  // ever narrows a write action, so an older backend's true still hides writes.
   const isReadOnly = userDetails?.isReadOnly === true;
+  const contactProjectIds = userDetails?.contactProjectIds;
+  // The project the page is on, when the route has one. A read-only account
+  // owner acts as a customer on a project they are a contact of, so `can` must
+  // not narrow their writes there (the backend checks the project again).
+  const { projectId } = useParams<{ projectId?: string }>();
 
   return useMemo(() => {
     const roles = normalizeCustomerRoles(rawRoles);
@@ -349,8 +353,11 @@ export function useCustomerPermissions() {
 
     // isReadOnly only ever narrows a write action -- a read never needs the
     // write-role check, matching the backend's identical gate in rbac.go.
+    const contactHere =
+      !!projectId && contactProjectIds?.includes(projectId) === true;
+    const readOnlyHere = isReadOnly && !contactHere;
     const can = (module: CustomerModule, action: CustomerAction): boolean => {
-      if (isReadOnly && action !== "read") return false;
+      if (readOnlyHere && action !== "read") return false;
       return hasCustomerPermission(roles, module, action);
     };
 
@@ -371,6 +378,7 @@ export function useCustomerPermissions() {
       isExternalUser,
       isInternalUser,
       isReadOnly,
+      isContactOfProject: (id: string) => contactProjectIds?.includes(id) === true,
       can,
       hasRole,
       hasAnyRole,
@@ -380,10 +388,10 @@ export function useCustomerPermissions() {
       canAccessTimeCards: can("time_cards", "read"),
       canAccessChangeRequests: can("change_requests", "read"),
       canManageContacts:
-        !isReadOnly &&
+        !readOnlyHere &&
         hasAnyRole(["admin", "customer_admin", "partner_admin"]),
     };
-  }, [rawRoles, isLoading, isError, isReadOnly]);
+  }, [rawRoles, isLoading, isError, isReadOnly, contactProjectIds, projectId]);
 }
 
 export default useCustomerPermissions;

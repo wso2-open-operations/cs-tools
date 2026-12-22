@@ -48,6 +48,7 @@ type productConsumptionClient interface {
 // verify the caller has access to a project before provisioning a license.
 type entityProjectAccessChecker interface {
 	GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error)
+	ListProjectContacts(ctx context.Context, projectID string) ([]entity.ProjectContact, error)
 	SearchDeployments(ctx context.Context, req entity.SearchDeploymentsRequest) (entity.SearchDeploymentsResponse, error)
 }
 
@@ -95,6 +96,10 @@ func (h *ProductConsumptionHandler) GetDeploymentLicense(w http.ResponseWriter, 
 		return
 	}
 
+	if refuseReadOnlyOwnerUnlessContact(w, r, h.entity, projectID, user.Email) {
+		return
+	}
+
 	// Verify the caller can access this project before provisioning
 	// anything — entity-service's own project-access check is the
 	// authorization gate here.
@@ -124,6 +129,10 @@ func (h *ProductConsumptionHandler) ImportDeploymentUsage(w http.ResponseWriter,
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+
+	if refuseReadOnlyOwner(w, r) {
 		return
 	}
 

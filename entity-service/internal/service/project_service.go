@@ -63,6 +63,10 @@ func (s *projectService) SearchProjects(ctx context.Context, req domain.SearchPr
 	if err != nil {
 		return domain.SearchProjectsResponse{}, err
 	}
+	// Ordering by download time would show a non-internal caller when projects downloaded.
+	if (usesProjectConsumptionFilters(req) || req.SortBy == "licenseDownloadedOn") && !scope.Unrestricted {
+		return domain.SearchProjectsResponse{}, &apierror.ForbiddenError{Msg: errProjectConsumptionInternalOnly}
+	}
 
 	projects, total, err := s.repo.SearchProjects(ctx, req, scope)
 	if err != nil {
@@ -91,6 +95,11 @@ func (s *projectService) SearchProjects(ctx context.Context, req domain.SearchPr
 			OnboardingStartDate:               p.OnboardingStartDate,
 			ProductionReadinessCompletionDate: p.ProductionReadinessCompletionDate,
 			VerificationEnabled:               p.VerificationEnabled,
+		}
+		// Product-consumption data: for an internal caller only, as the licence
+		// download filters are.
+		if scope.Unrestricted {
+			views[i].LicenseDownloadedOn = p.LicenseDownloadedOn
 		}
 	}
 
