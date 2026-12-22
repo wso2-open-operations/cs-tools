@@ -375,7 +375,7 @@ export interface PortalAccess {
   canViewTeamSchedule: boolean;
   /**
    * The Team Schedule narrowed to the caller's own SME teams, read-only:
-   * `product_team` without `cs_engineer` or `admin`. Mirrors the backend's
+   * `product_team` without `cs_engineer`, `admin` or `comment_updater`. Mirrors the backend's
    * `ScheduleHandler.smeLimited`; the backend narrowing is the real gate.
    */
   isSmeScheduleOnly: boolean;
@@ -552,7 +552,7 @@ export function getPortalAccess(
       full ||
       has(PORTAL_ROLE.commentUpdater) ||
       (has(PORTAL_ROLE.productTeam) && smeMembership !== false),
-    isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !full,
+    isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !full && !has(PORTAL_ROLE.commentUpdater),
     canViewSettings: full,
     canViewSettingsSection: full || has(PORTAL_ROLE.productCatalogManager),
     canViewWorkItemsStaffView: full || has(PORTAL_ROLE.timecardApprover),

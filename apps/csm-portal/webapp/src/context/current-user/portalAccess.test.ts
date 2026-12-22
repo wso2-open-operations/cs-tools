@@ -430,6 +430,13 @@ describe("getPortalAccess", () => {
   // Regression coverage for a bug where the webapp's own "every type" search
   // fallback mirrored the narrower canUseSecurityCenter instead, silently
   // excluding security reports from a viewer's unfiltered case search.
+  it("comment_updater beside product_team keeps the full Team Schedule", () => {
+    expect(getPortalAccess(["comment_updater", "product_team"])).toMatchObject({
+      canViewTeamSchedule: true,
+      isSmeScheduleOnly: false,
+    });
+  });
+
   it("admin, CS engineer, comment_updater, security_team and viewer can all see security-report cases in search", () => {
     for (const role of ["admin", "cs_engineer", "comment_updater", "security_team", "viewer"]) {
       expect(getPortalAccess([role]).canViewSecurityReportCases).toBe(true);
@@ -988,10 +995,10 @@ describe("getPortalAccess", () => {
     });
 
     describe("isSmeScheduleOnly", () => {
-      it("is the product_team role without cs_engineer or admin", () => {
+      it("is the product_team role without cs_engineer, admin or comment_updater", () => {
         expect(getPortalAccess(["product_team"]).isSmeScheduleOnly).toBe(true);
         expect(getPortalAccess(["Product_Team"]).isSmeScheduleOnly).toBe(true);
-        expect(getPortalAccess(["product_team", "comment_updater"]).isSmeScheduleOnly).toBe(true);
+        expect(getPortalAccess(["product_team", "comment_updater"]).isSmeScheduleOnly).toBe(false);
       });
 
       it.each(["viewer", "escalator", "attachment_downloader", "usage_metrics_viewer", "timecard_approver", "dashboard_designer", "security_team"])(
