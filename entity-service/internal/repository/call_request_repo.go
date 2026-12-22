@@ -440,6 +440,20 @@ func createCallRequestStateEnum(state *domain.CallRequestStateType) string {
 // are only OPEN and CLOSE.
 var callRequestOpenCaseStates = []string{"WORK_IN_PROGRESS", "AWAITING_INFO", "WAITING_ON_WSO2", "SOLUTION_PROPOSED", "REOPENED"}
 
+// callRequestOpenCaseStateLocked is true when the work item's own extension row
+// is in one of callRequestOpenCaseStates ($8). Each branch locks that row FOR
+// SHARE: a state change committed while the INSERT runs makes it wait and then
+// re-check the row as committed, so a case closed at that moment is refused.
+// FOR SHARE cannot be used on the nullable side of the LEFT JOINs, hence one
+// EXISTS per type. It also applies each table's UPDATE policy, which admits the
+// same callers as its SELECT policy (internal, or a member of the project).
+const callRequestOpenCaseStateLocked = `(
+	(wi.type = 'CASE' AND EXISTS (SELECT 1 FROM "case" x WHERE x.id = wi.id AND x.state::text = ANY($8::text[]) FOR SHARE))
+	OR (wi.type = 'ENGAGEMENT' AND EXISTS (SELECT 1 FROM engagement x WHERE x.id = wi.id AND x.state::text = ANY($8::text[]) FOR SHARE))
+	OR (wi.type = 'SERVICE_REQUEST' AND EXISTS (SELECT 1 FROM service_request x WHERE x.id = wi.id AND x.state::text = ANY($8::text[]) FOR SHARE))
+	OR (wi.type = 'SECURITY_REPORT_ANALYSIS' AND EXISTS (SELECT 1 FROM security_report_analysis x WHERE x.id = wi.id AND x.state::text = ANY($8::text[]) FOR SHARE))
+)`
+
 // caseStateLabels names a stored case state in the refusal message.
 var caseStateLabels = map[string]string{
 	"OPEN":              "Open",
@@ -482,10 +496,10 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 	// work item yields zero rows -> NotFoundError, instead of a bare
 	// foreign-key violation.
 	//
-	// The case must be in one of callRequestOpenCaseStates (read from its own
-	// type's table, caseLikeOwnStateColumn), checked in the same statement so a
-	// state change cannot slip in between. A refused state also yields zero
-	// rows; the lookup below tells it apart from a missing case.
+	// The case must be in one of callRequestOpenCaseStates, read from its own
+	// type's table under a row lock (callRequestOpenCaseStateLocked), so a state
+	// change cannot slip in between. A refused state also yields zero rows; the
+	// lookup below tells it apart from a missing case.
 	//
 	// number comes from the CSTASK series (migration 0180), drawn only for a
 	// row that is actually inserted. The series must be seeded past the
@@ -502,10 +516,9 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 		       next_series_number('CSTASK'), wi.id, $2::text::uuid, NOW(), TRUE, $7::text::customer_call_state_enum,
 		       make_interval(mins => $3::int), $4::text, $5::text::jsonb
 		FROM work_item wi
-		LEFT JOIN "case" c ON c.id = wi.id` + caseLikeJoins + `
 		WHERE wi.id = $6::text::uuid AND wi.type = ANY(` + caseLikeWorkItemTypes + `)
 		  AND ` + announcementVisibilityLeakGuard + `
-		  AND (wi.type = 'ANNOUNCEMENT' OR ` + caseLikeOwnStateColumn + ` = ANY($8::text[]))
+		  AND (wi.type = 'ANNOUNCEMENT' OR ` + callRequestOpenCaseStateLocked + `)
 		RETURNING id, created_on`
 
 	stateEnum := createCallRequestStateEnum(req.State)
