@@ -63,13 +63,32 @@ describe("useRemoveYearEndVacation", () => {
     expect(done).toEqual({ cleared: 2, skipped: 1 });
   });
 
-  it("stops at the first failure and says how many were cleared", async () => {
-    api.delete.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("503"));
+  it.each([
+    ["the first day fails", ["503"], 1, "Cleared 0 of 3 days. 3 are not cleared yet. Try again."],
+    ["a later day fails", ["ok", "503"], 2, "Cleared 1 of 3 days. 2 are not cleared yet. Try again."],
+    ["only the last day fails", ["ok", "ok", "503"], 3, "Cleared 2 of 3 days. 1 is not cleared yet. Try again."],
+    [
+      "a day was skipped before the failure",
+      ["ok", "404", "503"],
+      3,
+      "Cleared 1 of 3 days. 1 is no longer part of the vacation. 1 is not cleared yet. Try again.",
+    ],
+    [
+      "two days were skipped before the failure",
+      ["404", "404", "503"],
+      3,
+      "Cleared 0 of 3 days. 2 are no longer part of the vacation. 1 is not cleared yet. Try again.",
+    ],
+  ])("stops at the first failure and says what happened to each day: %s", async (_name, answers, calls, message) => {
+    for (const a of answers) {
+      if (a === "ok") api.delete.mockResolvedValueOnce(undefined);
+      else api.delete.mockRejectedValueOnce(new BackendApiError(Number(a), a));
+    }
     const { result } = renderHook(() => useRemoveYearEndVacation(), { wrapper: wrapper() });
     act(() => result.current.mutate({ country: "Sri Lanka", dates: ["2026-12-21", "2026-12-22", "2026-12-23"] }));
     await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(api.delete).toHaveBeenCalledTimes(2);
-    expect(result.current.error?.message).toBe("Cleared 1 of 3 days; the rest are still marked. Try again.");
+    expect(api.delete).toHaveBeenCalledTimes(calls);
+    expect(result.current.error?.message).toBe(message);
   });
 });
 

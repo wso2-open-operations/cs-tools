@@ -95,11 +95,19 @@ export function useRemovePublicHoliday(): UseMutationResult<void, Error, { count
 /** What a whole-vacation clear did: skipped days were no longer vacation days. */
 export type ClearedVacation = { cleared: number; skipped: number };
 
+/** The error of a clear that stopped: a skipped day is not one of the days left to clear. */
+function stoppedMessage(cleared: number, skipped: number, total: number): string {
+  const left = total - cleared - skipped;
+  const skippedPart = skipped === 0 ? "" : ` ${skipped} ${skipped === 1 ? "is" : "are"} no longer part of the vacation.`;
+  return `Cleared ${cleared} of ${total} days.${skippedPart} ${left} ${left === 1 ? "is" : "are"} not cleared yet. Try again.`;
+}
+
 /** Removes a year-end vacation's days of one country, one after another. The
  *  dates come from a list that may be a minute old, so each delete names the
  *  kind: a day that is a public holiday by now (or already gone) is a 404, is
  *  left as it is and is counted as skipped. Any other refusal stops it, and the
- *  error says how many were cleared; the holidays are read again either way. */
+ *  error counts the cleared, skipped and remaining days; the holidays are read
+ *  again either way. */
 export function useRemoveYearEndVacation(): UseMutationResult<ClearedVacation, Error, { country: string; dates: string[] }> {
   const api = useBackendApi();
   const qc = useQueryClient();
@@ -115,7 +123,7 @@ export function useRemoveYearEndVacation(): UseMutationResult<ClearedVacation, E
             skipped += 1;
             continue;
           }
-          throw new Error(`Cleared ${cleared} of ${dates.length} days; the rest are still marked. Try again.`);
+          throw new Error(stoppedMessage(cleared, skipped, dates.length));
         }
         cleared += 1;
       }
