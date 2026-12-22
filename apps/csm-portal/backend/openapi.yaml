@@ -50,9 +50,10 @@ paths:
         Aggregating dependency health check. Distinct from GET /health (a pure
         liveness probe): this checks SCIM Service, Updates Service, CSM
         Notification Service, CSM Integration Service, Engineering Entity
-        Service and CSM AI Integration Service (each optional except
-        SCIM/Updates). This backend's own core
-        entity-service is not checked here. Do not wire this up as the
+        Service, CSM AI Integration Service and this backend's own core
+        Entity Service (each optional except SCIM/Updates/Entity Service).
+        The Entity Service check hits its dependency-free GET /health, so it
+        proves the service is up, not that its database is. Do not wire this up as the
         liveness/restart probe — a downstream blip here must not restart or
         drain an otherwise-healthy instance.
       operationId: getHealthDependencies
@@ -23460,17 +23461,15 @@ components:
             properties:
               name:
                 type: string
-                enum: [SCIM Service, Updates Service, CSM Notification Service, CSM Integration Service, Engineering Entity Service, CSM AI Integration Service]
+                enum: [SCIM Service, Updates Service, CSM Notification Service, CSM Integration Service, Engineering Entity Service, CSM AI Integration Service, Entity Service]
               status:
                 type: string
                 description: >-
                   "down" only ever means a real check failed; "not_configured"
                   means this deployment has no base URL for that dependency
-                  (SCIM/Updates are always configured, so only see "ok"/"down").
+                  (SCIM/Updates/Entity Service are always configured, so only see "ok"/"down").
                   No failure detail is included — this endpoint is
-                  unauthenticated and public. This backend's own core
-                  entity-service is never listed here — see this path's own
-                  summary for why.
+                  unauthenticated and public.
                 enum: [ok, down, not_configured]
 
     PatchChangeRequestPayload:
