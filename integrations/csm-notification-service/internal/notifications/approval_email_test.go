@@ -73,8 +73,8 @@ func TestRenderApprovalRequestedEmail_NamesOnlyThePortalsTheBannerShowsOn(t *tes
 		not   []string
 	}{
 		"both":     {[]ApprovalPortalLink{customer, csm}, ">Customer portal</a> and the <a", nil},
-		"customer": {[]ApprovalPortalLink{customer}, "appear on the <a", []string{"CSM portal", " and the "}},
-		"csm":      {[]ApprovalPortalLink{csm}, "appear on the <a", []string{"Customer portal", " and the "}},
+		"customer": {[]ApprovalPortalLink{customer}, "appear on the <a", []string{">CSM portal</a>", " and the "}},
+		"csm":      {[]ApprovalPortalLink{csm}, "appear on the <a", []string{">Customer portal</a>", " and the "}},
 		"neither":  {nil, "", []string{"this banner will appear"}},
 	}
 	for name, tc := range cases {
@@ -86,6 +86,15 @@ func TestRenderApprovalRequestedEmail_NamesOnlyThePortalsTheBannerShowsOn(t *tes
 			if strings.Contains(body, n) {
 				t.Errorf("%s: body contains %q", name, n)
 			}
+		}
+	}
+}
+
+func TestRenderApprovalRequestedEmail_ButtonIsReviewAndLeadSaysWhereToDecide(t *testing.T) {
+	body := RenderApprovalRequestedEmail(ApprovalEmailData{TypeLabel: "Banner", Title: "T", Requester: "Sam", Link: "https://csm.example/approvals/1"})
+	for _, want := range []string{">Review<", "approve or reject it in the CSM portal"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body does not contain %q", want)
 		}
 	}
 }

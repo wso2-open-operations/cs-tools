@@ -56,8 +56,8 @@ func RenderApprovalRequestedEmail(d ApprovalEmailData) string {
 	kind := strings.ToLower(d.TypeLabel)
 	return renderApproval(approvalRequestedTemplate, d, approvalWording{
 		Headline:    d.TypeLabel + " sent for your approval",
-		Lead:        article(kind) + " " + kind + " has been sent for your approval by " + firstNonEmpty(d.Requester, "a colleague") + ". Please take a look and approve or reject it so it can go ahead.",
-		ButtonLabel: "Review and decide",
+		Lead:        article(kind) + " " + kind + " has been sent for your approval by " + firstNonEmpty(d.Requester, "a colleague") + ". Please review it and approve or reject it in the CSM portal so it can go ahead.",
+		ButtonLabel: "Review",
 	})
 }
 
