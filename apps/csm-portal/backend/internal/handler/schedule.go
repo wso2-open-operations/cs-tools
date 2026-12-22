@@ -40,7 +40,7 @@ type entityScheduleClient interface {
 	SearchSchedulePublicHolidays(ctx context.Context, body []byte) ([]byte, error)
 	ListPublicHolidays(ctx context.Context, from, to, country string) ([]byte, error)
 	AddPublicHolidays(ctx context.Context, body []byte) ([]byte, error)
-	DeletePublicHoliday(ctx context.Context, country, date string) ([]byte, error)
+	DeletePublicHoliday(ctx context.Context, country, date, kind string) ([]byte, error)
 	SearchHolidayAvailability(ctx context.Context, body []byte) ([]byte, error)
 	ConfirmHolidayAvailability(ctx context.Context, teamKey, date string) ([]byte, error)
 	WithdrawHolidayAvailability(ctx context.Context, teamKey, date string) ([]byte, error)
@@ -257,7 +257,8 @@ func (h *ScheduleHandler) AddPublicHolidays(w http.ResponseWriter, r *http.Reque
 }
 
 // DeletePublicHoliday handles DELETE /team-schedule/public-holidays/{country}/{date}:
-// a portal or rota admin removing one stored day.
+// a portal or rota admin removing one stored day. An optional ?kind= is passed on
+// (entity-service checks it, 400): a day that is another kind now is a 404.
 func (h *ScheduleHandler) DeletePublicHoliday(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -273,7 +274,7 @@ func (h *ScheduleHandler) DeletePublicHoliday(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
-	if _, err := h.entity.DeletePublicHoliday(r.Context(), country, date); err != nil {
+	if _, err := h.entity.DeletePublicHoliday(r.Context(), country, date, strings.TrimSpace(r.URL.Query().Get("kind"))); err != nil {
 		slog.ErrorContext(r.Context(), "entity DeletePublicHoliday failed", "userID", user.UserID, "err", err)
 		mapScheduleRefusalError(w, err, "Failed to remove the public holiday.")
 		return

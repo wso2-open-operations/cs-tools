@@ -297,6 +297,35 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   away a removed day's untouched tags. **The refresh replaces only CALENDAR rows**
   (`ReplaceCountryRange`): it never deletes a manual day or retitles one, so a calendar
   configured later cannot wipe what was added by hand.
+  The portal uses these same routes in two places: Rota Settings > Public holidays (a year, a
+  paste or a file), and the Team Schedule roster's day header, which in edit mode opens that
+  day's holidays to mark one (country and name) or clear one, for a reader with `canEdit`. Both
+  the roster and This week mark a stored day's header PH (YE-VAC when every day stored there is
+  a year-end vacation day), every country, named on hover. The list carries `updatedByName`
+  (the `"user"` display name, else first and last name, for `updated_by`; absent when unknown or
+  when neither is set, never the login, which can be an email), so the portal names who added a day
+  and never shows the email.
+- **Year-end vacation** (migration 0390): a stored day has a `kind`, `PUBLIC_HOLIDAY` (default,
+  every calendar row) or `YEAR_END_VACATION` (only by hand: `POST` with `kind`). A day already
+  stored takes the kind sent; with no `kind` (the Rota Settings paste or file) it keeps its own and
+  a new day is a public holiday. One vacation add spans at most 31 days from its first day to its
+  last, `maxVacationDays`, else 400, because one save tags every CRE member of the country for each
+  weekday, and the portal's own limit is the same. The portal clears a whole vacation through the
+  same per-day `DELETE`, one day after another, with `?kind=YEAR_END_VACATION`: the delete itself
+  checks the kind, so a day that became a public holiday meanwhile is a 404 and stays. A vacation
+  day is tagged with `YE-VAC` "Year-end vacation" instead
+  of `PH`, same bucket, family, timesheet and rota rules (`HolidayTagKindCodeFor`), but its own
+  colour token `VAC` (teal; PH is `EXC`, orange), so the portal tells the two apart everywhere.
+  `team_schedule_holiday_tag_placed.kind` records which one a placement was, and a placement
+  whose day is no longer stored **with the same kind** counts as cancelled: its untouched tag is
+  removed and the next run places the other kind's (`PlaceHolidayTag` re-reads the kind under
+  `FOR SHARE` and places nothing when it changed; `PlacedBetween`, behind the availability reads and
+  the reminders, leaves such a placement out at once, before the cleanup runs). A placement whose tag
+  a lead removed or changed moves to the day's new kind instead (`RemoveCancelledHolidayTags`), so
+  whoever was made available stays available; it is forgotten only when the holiday itself is gone.
+  `DueReminders` skips vacation days: a notice
+  per team per day of a two-week break would only repeat itself. Covered by
+  `TestHolidayAvailabilityRepository_DayChangesKind` and `..._KindChangeKeepsALeadsRemoval`.
 - **Read:** `POST /team-schedule/public-holidays/search` reads only the stored copy, so the
   roster works while the services are down. A holiday is not leave and moves no shift.
 - **Working on a public holiday (CRE only)**, `service/holiday_availability_service.go`,

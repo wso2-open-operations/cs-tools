@@ -62,7 +62,7 @@ func (f *fakeHolidayRepo) PlaceHolidayTag(_ context.Context, p domain.HolidayTag
 	}
 	f.placed = append(f.placed, domain.HolidayPlacedRow{
 		UserID: p.UserID, Name: p.UserID[:2], TeamKey: p.TeamKey, TeamName: strings.ToUpper(p.TeamKey),
-		Date: p.Date, Country: p.Country, Title: p.Title, AbsenceID: "abs-" + p.UserID[:2] + p.Date,
+		Date: p.Date, Country: p.Country, Title: p.Title, Kind: p.Kind, AbsenceID: "abs-" + p.UserID[:2] + p.Date,
 	})
 	return true, nil
 }
@@ -459,5 +459,42 @@ func TestDueReminders_OneNoticePerTeamAndHoliday(t *testing.T) {
 
 	if err := svc.RecordReminder(context.Background(), "atlas", "2026-11-16", "monthly"); err == nil {
 		t.Error("an unknown stage was recorded")
+	}
+}
+
+// A year-end vacation day is placed as its own kind (the YE-VAC tag), and the
+// teams get no notice for it: the break is many days and planned.
+func TestYearEndVacation_PlacedAsItsKindAndNoNotice(t *testing.T) {
+	repo := &fakeHolidayRepo{members: []domain.SchedulePerson{{UserID: lkUser, TeamKeys: []string{"atlas"}}}}
+	hol := &fakePublicHolidayRepo{stored: map[string][]domain.PublicHolidayDay{
+		"Sri Lanka": {
+			{Country: "Sri Lanka", Date: "2026-11-16", Title: "Poya"},
+			{Country: "Sri Lanka", Date: "2026-11-17", Title: "Year-end vacation", Kind: domain.PublicHolidayKindYearEndVacation},
+		},
+	}}
+	svc := newHolidaySvc(repo, hol, time.Date(2026, 11, 10, 3, 30, 0, 0, time.UTC))
+	if _, err := svc.PlaceUpcoming(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, p := range repo.placed {
+		kinds[p.Date] = p.Kind
+	}
+	if kinds["2026-11-16"] != domain.PublicHolidayKindPublicHoliday || kinds["2026-11-17"] != domain.PublicHolidayKindYearEndVacation {
+		t.Fatalf("placed kinds = %v, want the 16th a public holiday and the 17th year-end vacation", kinds)
+	}
+	if got := domain.HolidayTagKindCodeFor(kinds["2026-11-17"]); got != domain.YearEndVacationTagKindCode {
+		t.Errorf("tag for a year-end vacation day = %q, want YE-VAC", got)
+	}
+
+	due, err := svc.DueReminders(context.Background(), domain.DueHolidayRemindersRequest{Today: "2026-11-10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due.Reminders) != 1 || due.Reminders[0].Availability.Date != "2026-11-16" {
+		t.Fatalf("got %+v, want only the public holiday's notice", due.Reminders)
+	}
+	if due.Reminders[0].Availability.Kind != domain.PublicHolidayKindPublicHoliday {
+		t.Errorf("notice kind = %q", due.Reminders[0].Availability.Kind)
 	}
 }

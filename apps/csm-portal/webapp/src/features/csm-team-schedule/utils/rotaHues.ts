@@ -103,7 +103,7 @@ export function teamColour(order: number | undefined): string {
  * tinted white -- the evening card's title all but vanished on a light page.
  * Their fill is the colour that identifies them.
  */
-const DARK_CHIPS = new Set(["pm", "ext", "al", "ll", "onb", "exc"]);
+const DARK_CHIPS = new Set(["pm", "ext", "al", "ll", "onb", "exc", "vac"]);
 
 /** The colour a card, cell or row takes from a chip's colour token: the
  *  chip's text colour, or its fill for a chip that is dark with light text. */

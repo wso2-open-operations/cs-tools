@@ -55,6 +55,9 @@ failure class turns up during review that isn't on this list, add it here in the
       `t.Cleanup(pool.Close)` too, never `defer pool.Close()` — a deferred close runs before the
       cleanups, so every `t.Cleanup` DELETE then hits a closed pool (caught in review on the
       incident project-reference test).
+- [ ] An integration test that reads a capped or folded breakdown (top N plus OTHER) registers its rows in a date window of
+      its own: a delta against a baseline is not enough, because other tests' rows push the label under test into OTHER
+      (the UTM metadata test failed once the drill-down test ran before it).
 
 - [ ] A service method that makes several separate writes (profile, role sync, flag) clears its cache on the error path too, not only on success: a failure in a later write left an earlier one committed and the cached profile stale (caught in review on the user activation change).
 - [ ] A doc or UI line saying a flag "refuses access" names the access paths that actually read it: `ResolveScope` trusts a CSM Portal staff caller without reading `user.is_active`, so deactivating staff did not remove their CSM Portal data access (caught in review on the user activation change).
@@ -304,3 +307,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] When an optional analysis (an AI call) fails beside a flow that already covers its input, it records the failure and
       raises nothing: the smart incident fallback raised one incident of every firing type on top of the alerts' own
       incidents, and resolving it would have resolved unrelated ones.
+- [ ] An optional field left out of an upsert keeps the stored value on the update path; its default is only for a new row: a
+      holiday list imported with no `kind` turned stored year-end vacation days into public holidays (caught in review).
+- [ ] A record that somebody undid an automatic action (a lead removed a placed holiday tag) is not forgotten by a cleanup
+      for another reason: changing the day's kind forgot it, so the person was tagged and taken off the rota again (caught in review).
+- [ ] A bulk delete built from a list the client read earlier sends what it expects each row to be, and the `DELETE` itself
+      checks it: clearing a vacation from a minute-old list could remove a day that had become a public holiday (caught in review).

@@ -13234,6 +13234,13 @@ paths:
       parameters:
         - { name: country, in: path, required: true, schema: { type: string } }
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Remove the day only while it is stored as this kind; a day that is
+            another kind now is a 404 and stays. Any kind when absent.
+          schema: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
       responses:
         "204":
           description: Removed.
@@ -13256,7 +13263,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
-          description: No such day is stored, or no database pool is configured.
+          description: "No such day is stored (as the kind asked for), or no database pool is configured."
           content:
             application/json:
               schema:
@@ -40233,6 +40240,10 @@ components:
             EMPLOYEE when the country is the person's employee-service location;
             TEAM when that is unknown and the team decided it (India for the
             India team, Sri Lanka otherwise).
+        kind:
+          type: string
+          enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+          description: "PUBLIC_HOLIDAY (the PH tag) or YEAR_END_VACATION (the YE-VAC tag), migration 0390."
     SchedulePublicHolidaysResponse:
       type: object
       required: [holidays, count]
@@ -40249,9 +40260,16 @@ components:
         date: { type: string, format: date }
         title: { type: string }
         source: { type: string, enum: [CALENDAR, MANUAL] }
+        kind:
+          type: string
+          enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+          description: "PUBLIC_HOLIDAY (the PH tag) or YEAR_END_VACATION (the YE-VAC tag), migration 0390."
         updatedBy:
           type: string
           description: Who added or last changed a manual row; absent for the refresh's rows.
+        updatedByName:
+          type: string
+          description: "That person's name when they are a known user; absent otherwise."
     PublicHolidaysListResponse:
       type: object
       required: [holidays, countries, canEdit]
@@ -40266,6 +40284,10 @@ components:
       required: [country, holidays]
       properties:
         country: { type: string, maxLength: 100 }
+        kind:
+          type: string
+          enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+          description: "What the days are; a day already stored takes this kind. When absent, a stored day keeps its kind and a new one is PUBLIC_HOLIDAY."
         holidays:
           type: array
           maxItems: 200
@@ -40339,6 +40361,10 @@ components:
         date: { type: string, format: date }
         titles: { type: array, items: { type: string } }
         countries: { type: array, items: { type: string } }
+        kind:
+          type: string
+          enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+          description: "PUBLIC_HOLIDAY when any tag that day was placed for a public holiday; year-end vacation days get no reminder."
         status: { type: string, enum: [NEEDS_MARKING, AWAITING_CONFIRMATION, CONFIRMED, NEEDS_ATTENTION] }
         fullyMarked: { type: boolean, description: Every turn covered and confirmed; the reminders stop. }
         members:

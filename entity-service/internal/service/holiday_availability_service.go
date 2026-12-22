@@ -155,6 +155,7 @@ func (s *holidayAvailabilityService) PlaceUpcoming(ctx context.Context) (domain.
 		for _, p := range byCountry[d.Country] {
 			placed, err := s.repo.PlaceHolidayTag(ctx, domain.HolidayTagPlacement{
 				UserID: p.UserID, TeamKey: p.TeamKeys[0], Date: d.Date, Country: d.Country, Title: d.Title,
+				Kind: holidayKindOrDefault(d.Kind),
 			})
 			if err != nil {
 				return res, err
@@ -206,13 +207,16 @@ func (s *holidayAvailabilityService) availability(ctx context.Context, from, to 
 			i = len(out)
 			index[k] = i
 			out = append(out, domain.HolidayAvailability{
-				TeamKey: p.TeamKey, TeamName: p.TeamName, Date: p.Date,
+				TeamKey: p.TeamKey, TeamName: p.TeamName, Date: p.Date, Kind: domain.PublicHolidayKindYearEndVacation,
 				Titles: []string{}, Countries: []string{},
 				Members: []domain.HolidayAvailabilityMember{}, Uncovered: []domain.HolidayAvailabilityTurn{},
 			})
 			teams[k.team] = p.TeamKey
 		}
 		h := &out[i]
+		if holidayKindOrDefault(p.Kind) == domain.PublicHolidayKindPublicHoliday {
+			h.Kind = domain.PublicHolidayKindPublicHoliday
+		}
 		if !containsFold(h.Titles, p.Title) {
 			h.Titles = append(h.Titles, p.Title)
 		}
@@ -444,6 +448,11 @@ func (s *holidayAvailabilityService) DueReminders(ctx context.Context, req domai
 	}
 	recipients := map[string][]domain.HolidayReminderRecipient{}
 	for _, h := range list {
+		// The year-end vacation is a planned company break of many days: a
+		// notice per team and day would only repeat itself.
+		if h.Kind == domain.PublicHolidayKindYearEndVacation {
+			continue
+		}
 		day, err := time.Parse(time.DateOnly, h.Date)
 		if err != nil {
 			continue

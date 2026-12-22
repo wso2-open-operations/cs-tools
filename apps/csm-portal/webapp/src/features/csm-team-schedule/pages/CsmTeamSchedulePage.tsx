@@ -51,6 +51,8 @@ import UndoToast, { type UndoOffer } from "../components/UndoToast";
 import { UndoIncomplete, applyRevertRuns, awayIsRevertible, rotaRevertRuns } from "../utils/undo";
 import { useEngagementAllocations } from "../api/useEngagementAllocations";
 import { usePublicHolidays } from "../api/usePublicHolidays";
+import { usePublicHolidayList } from "../api/usePublicHolidayEditor";
+import DayHolidayDialog from "../components/DayHolidayDialog";
 import { distinctUserIds, engagementUndoIsExact } from "../utils/engagementAllocations";
 import { weekClear } from "../utils/weekEdit";
 import WeekTable, { type WeekEditControls, type WeekPerson, type WeekTurn } from "../components/WeekTable";
@@ -315,6 +317,12 @@ export default function CsmTeamSchedulePage(): JSX.Element {
    *  a click does. Turning editing off closes whatever is open with it. */
   const [editing, setEditing] = useState(false);
   const [picker, setPicker] = useState<CellPickerTarget | null>(null);
+  /** The day header opened to mark or clear a public holiday (edit mode, a
+   *  portal or rota admin). */
+  const [dayHoliday, setDayHoliday] = useState<{
+    date: string;
+    anchor: { top: number; left: number; bottom: number; right: number };
+  } | null>(null);
 
   /** The changes made in this editing session, newest last.
    *
@@ -1618,6 +1626,13 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     engagementWindow.to,
     (view === "week" || view === "roster") && engagementUserIds.length > 0,
   );
+  // The stored holidays themselves, every country, for the day headers, and
+  // whether this reader may add or remove one (a portal or rota admin).
+  const holidayDays = usePublicHolidayList(
+    engagementWindow.from,
+    engagementWindow.to,
+    view === "week" || view === "roster",
+  );
 
   /** This week is editable by a rota admin of the family on screen and by a
    *  CSM or portal admin; a lead keeps the roster. The server checks every
@@ -1829,6 +1844,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
                 onClick={() => {
                   setEditing((v) => !v);
                   setPicker(null);
+                  setDayHoliday(null);
                   // Done editing is "I am finished": the marks have done their
                   // job, and the next session starts clean.
                   setChanges([]);
@@ -2000,6 +2016,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
               engagementPeople={engagementPeople}
               engagementsFailed={engagements.isError}
               publicHolidays={publicHolidays.holidays}
+              dayHolidays={holidayDays.data?.holidays}
               edit={
                 weekEditable && editing
                   ? ({
@@ -2050,6 +2067,8 @@ export default function CsmTeamSchedulePage(): JSX.Element {
               engagementAllocations={engagements.allocations}
               engagementsFailed={engagements.isError}
               publicHolidays={publicHolidays.holidays}
+              dayHolidays={holidayDays.data?.holidays}
+              onDayHoliday={holidayDays.data?.canEdit ? setDayHoliday : undefined}
               assignments={rows}
               absences={absences.data?.absences ?? []}
               shifts={shifts}
@@ -2078,6 +2097,16 @@ export default function CsmTeamSchedulePage(): JSX.Element {
 
       {/* Outside the card on purpose: the card is the page's one scroller, and
           anything positioned inside it is clipped at its edge. */}
+      {dayHoliday && editing ? (
+        <DayHolidayDialog
+          key={dayHoliday.date}
+          date={dayHoliday.date}
+          holidays={(holidayDays.data?.holidays ?? []).filter((h) => h.date === dayHoliday.date)}
+          countries={holidayDays.data?.countries ?? []}
+          anchor={dayHoliday.anchor}
+          onClose={() => setDayHoliday(null)}
+        />
+      ) : null}
       {picker ? (
         <CellPicker
           // Keyed on the cell, so picking another one starts a fresh range

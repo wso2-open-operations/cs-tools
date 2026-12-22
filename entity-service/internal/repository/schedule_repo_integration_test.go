@@ -3118,3 +3118,40 @@ func TestScheduleIntegration_ApplyRangeReplacesRegularHoursOnAnotherTeam(t *test
 		t.Fatalf("%d history rows on the other team for the replaced PDT, want 1", n)
 	}
 }
+
+// A holiday tag takes its person off the rota that day, a public holiday (PH)
+// and a year-end vacation day (YE-VAC) alike, so excludeAbsent leaves the turn
+// out: the weekday reminder must not tell them they are working it, nor the
+// coverage check count it.
+func TestScheduleIntegration_SearchAssignmentsExcludeAbsentLeavesOutAHolidayTag(t *testing.T) {
+	for _, kind := range []string{"PH", "YE-VAC"} {
+		t.Run(kind, func(t *testing.T) {
+			repo, pool := newScheduleIntegrationRepo(t)
+			ctx := context.Background()
+			code := shiftWithScope(t, pool, "CRE", "WEEKDAY")
+			const tuesday = "2026-09-22"
+			if _, err := repo.ApplyRange(ctx, domain.ApplyScheduleRangeRequest{
+				UserID: schedMemberID, TeamKey: schedTeamKey, ShiftCode: code,
+				From: schedMonday, To: tuesday,
+			}, schedLeadEmail); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			if _, err := repo.ApplyAbsence(ctx, domain.ApplyScheduleAbsenceRequest{
+				UserID: schedMemberID, TeamKey: schedTeamKey, KindCode: kind,
+				From: tuesday, To: tuesday,
+			}, schedLeadEmail); err != nil {
+				t.Fatalf("ApplyAbsence(%s): %v", kind, err)
+			}
+			rows, err := repo.SearchAssignments(ctx, domain.SearchScheduleAssignmentsRequest{
+				From: schedMonday, To: tuesday, TeamKeys: []string{schedTeamKey},
+				ExcludeAbsent: true,
+			})
+			if err != nil {
+				t.Fatalf("SearchAssignments: %v", err)
+			}
+			if len(rows) != 1 || rows[0].RotaDate != schedMonday {
+				t.Fatalf("got %d turns, want only Mon (a %s tag on Tue)", len(rows), kind)
+			}
+		})
+	}
+}

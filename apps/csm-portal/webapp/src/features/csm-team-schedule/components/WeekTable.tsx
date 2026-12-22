@@ -25,7 +25,7 @@ import type {
   ScheduleAbsenceKind,
   ScheduleAssignment,
   ScheduleShift,
-  ScheduleTier, RotaFamily, SchedulePublicHoliday } from "../types";
+  ScheduleTier, RotaFamily, SchedulePublicHoliday, StoredPublicHoliday } from "../types";
 import {
   addDays,
   escalationGrid,
@@ -44,7 +44,7 @@ import {
   allocationTitle,
   allocationsByPersonAndDay,
 } from "../utils/engagementAllocations";
-import { holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
+import { dayHolidayBadge, dayHolidayColour, dayHolidayNote, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
 import { accentOf } from "../utils/rotaHues";
 import { useSpecialDay } from "../utils/specialDayContext";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
@@ -83,6 +83,9 @@ interface WeekTableProps {
   /** Public holidays of the people on screen: a name on its holiday is shaded
    *  and the holiday named on hover. Not leave; changes no shift. */
   publicHolidays?: SchedulePublicHoliday[];
+  /** The public holidays stored over the week, every country: the day's header
+   *  is marked PH and names them on hover. */
+  dayHolidays?: readonly StoredPublicHoliday[];
   /** Set while a rota admin edits their own family's week; absent, the week
    *  is read only. */
   edit?: WeekEditControls;
@@ -339,6 +342,7 @@ export default function WeekTable({
   engagementPeople,
   engagementsFailed = false,
   publicHolidays,
+  dayHolidays,
   edit,
 }: WeekTableProps): JSX.Element {
   const teamColourOf = useTeamColour();
@@ -348,6 +352,8 @@ export default function WeekTable({
   const editing = Boolean(edit);
   /** Public holidays, `${userId}|${day}`. */
   const holidayByPerson = useMemo(() => holidaysByPersonAndDay(publicHolidays ?? []), [publicHolidays]);
+  /** Stored holidays by day, every country, for the day header. */
+  const holidayByDay = useMemo(() => holidaysByDay(dayHolidays ?? []), [dayHolidays]);
 
   const rows = useMemo(() => {
     type Row = {
@@ -645,9 +651,15 @@ export default function WeekTable({
             {days.map((d) => {
               const iso = toIsoDate(d);
               const weekend = d.getDay() === 0 || d.getDay() === 6;
+              const holidays = holidayByDay.get(iso);
               return (
-                <th key={iso} className={`${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""}`}>
+                <th
+                  key={iso}
+                  className={`${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""}${holidays ? ` phd${dayHolidayColour(holidays) === "VAC" ? " vac" : ""}` : ""}`}
+                  title={holidays ? dayHolidayNote(holidays) : undefined}
+                >
                   {shortDayName(d)} <small>{d.getDate()}</small>
+                  {holidays ? <span className={`phb ${dayHolidayColour(holidays)}`}>{dayHolidayBadge(holidays)}</span> : null}
                 </th>
               );
             })}
