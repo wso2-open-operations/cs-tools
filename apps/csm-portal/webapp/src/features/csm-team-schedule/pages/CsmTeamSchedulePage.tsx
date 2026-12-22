@@ -624,10 +624,21 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     // SME's rotas are grouped Cloud / Product, and the picker is left off the
     // Roster and This week, where the rota would change nothing.
     rotas:
-      picksRota && rotaPickerMatters(family, view)
-        ? familyRotas
-            .filter((r) => shownRotas.includes(r.code))
-            .map((r) => ({ code: r.code, label: r.label, group: rotaGroupOf(family, r.code) }))
+      (picksRota || smeOnly) && rotaPickerMatters(family, view)
+        ? smeOnly
+          ? // A product_team reader is offered every SME rota, the ones they
+            // have no team on greyed out (the backend sends no one else's data).
+            (catalogue.data?.rotas ?? [])
+              .filter((r) => r.family === "SME")
+              .map((r) => ({
+                code: r.code,
+                label: r.label,
+                group: rotaGroupOf(family, r.code),
+                disabled: !shownRotas.includes(r.code),
+              }))
+          : familyRotas
+              .filter((r) => shownRotas.includes(r.code))
+              .map((r) => ({ code: r.code, label: r.label, group: rotaGroupOf(family, r.code) }))
         : [],
     rotaCode: rota,
     onRotaChange: (code: string) => {

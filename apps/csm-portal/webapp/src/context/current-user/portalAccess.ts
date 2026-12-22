@@ -367,6 +367,11 @@ export interface PortalAccess {
    * the caller holds `viewer` at all (unlike {@link canViewStaffSections}):
    * reported live, a `viewer` who also held `attachment_downloader` could
    * still see Team Schedule under the old exactly-`{viewer}` check.
+   *
+   * `product_team` alone is not enough: the tab also needs the caller to be on
+   * at least one SME team (`smeMembership`, see {@link getPortalAccess}). It
+   * stays on until the membership is known to be empty, so a direct link is not
+   * bounced while the catalogue loads; the backend refuses the reads either way.
    */
   canViewTeamSchedule: boolean;
   /**
@@ -446,7 +451,16 @@ export interface PortalAccess {
  * so if the two ever disagree the backend wins. `undefined` roles (profile not
  * loaded, or the request failed) grant nothing, so controls fail closed.
  */
-export function getPortalAccess(roles: string[] | undefined): PortalAccess {
+export function getPortalAccess(
+  roles: string[] | undefined,
+  /**
+   * Whether the caller is on at least one SME team: `true`/`false` once the
+   * (narrowed) schedule catalogue has answered, `undefined` while it has not
+   * or when it could not be read. Only a `product_team` caller without
+   * `cs_engineer`/`admin` is ever asked; for everyone else it is ignored.
+   */
+  smeMembership?: boolean,
+): PortalAccess {
   // TEMPORARY / LOCAL DEV ONLY — see authConfig.ts's devBypassAccessCheck.
   // Grants every capability regardless of the real `roles` claim, so a local
   // account the staging backend hasn't provisioned a portal role for yet can
@@ -542,7 +556,10 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     showCustomerHealthUnderCustomers: has(PORTAL_ROLE.viewer) && !full,
     canViewUsageMetrics: full || has(PORTAL_ROLE.usageMetricsViewer),
     canViewStaffSections: !(held.size === 1 && has(PORTAL_ROLE.viewer)),
-    canViewTeamSchedule: full || has(PORTAL_ROLE.commentUpdater) || has(PORTAL_ROLE.productTeam),
+    canViewTeamSchedule:
+      full ||
+      has(PORTAL_ROLE.commentUpdater) ||
+      (has(PORTAL_ROLE.productTeam) && smeMembership !== false),
     isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !full,
     canViewSettings: full,
     canViewSettingsSection: full || has(PORTAL_ROLE.productCatalogManager),

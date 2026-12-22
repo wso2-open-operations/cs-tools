@@ -1013,6 +1013,28 @@ describe("getPortalAccess", () => {
         expect(getPortalAccess(undefined).isSmeScheduleOnly).toBe(false);
       });
 
+      it("hides Team Schedule from product_team once the caller is known to be on no SME team", () => {
+        expect(getPortalAccess(["product_team"], false).canViewTeamSchedule).toBe(false);
+        expect(getPortalAccess(["viewer", "product_team"], false).canViewTeamSchedule).toBe(false);
+      });
+
+      it("shows Team Schedule to product_team on an SME team, and while that is not yet known", () => {
+        expect(getPortalAccess(["product_team"], true).canViewTeamSchedule).toBe(true);
+        expect(getPortalAccess(["product_team"], undefined).canViewTeamSchedule).toBe(true);
+      });
+
+      it.each(["cs_engineer", "admin", "comment_updater"])(
+        "keeps Team Schedule for %s beside product_team whatever the membership says",
+        (role) => {
+          expect(getPortalAccess(["product_team", role], false).canViewTeamSchedule).toBe(true);
+        },
+      );
+
+      it("ignores membership for a caller without product_team", () => {
+        expect(getPortalAccess(["viewer"], true).canViewTeamSchedule).toBe(false);
+        expect(getPortalAccess(["cs_engineer"], false).canViewTeamSchedule).toBe(true);
+      });
+
       it("still lets product_team see the Team Schedule section, with nothing else of the schedule's staff access", () => {
         expect(getPortalAccess(["product_team"]).canViewTeamSchedule).toBe(true);
         expect(getPortalAccess(["product_team"]).canWrite).toBe(false);
