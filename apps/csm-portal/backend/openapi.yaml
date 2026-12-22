@@ -15729,7 +15729,7 @@ paths:
       summary: List schedule teams, roles and slots.
       operationId: getTeamScheduleCatalogue
       description: >
-        A caller holding product_team without cs_engineer or admin (a viewer beside it does not lift this) sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         For any other caller the response is the entity service's payload, forwarded unchanged.
       responses:
         "200":
@@ -18503,7 +18503,7 @@ paths:
       summary: Search rota assignments.
       operationId: searchTeamScheduleAssignments
       description: >
-        A caller holding product_team without cs_engineer or admin (a viewer beside it does not lift this) sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         For any other caller the body is forwarded unchanged to the entity service; for product_team it is first rewritten to `family: SME` and `teamKeys` of their own teams.
       requestBody:
         required: true
@@ -18556,7 +18556,7 @@ paths:
       summary: Search absences.
       operationId: searchTeamScheduleAbsences
       description: >
-        A caller holding product_team without cs_engineer or admin (a viewer beside it does not lift this) sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         For any other caller the body is forwarded unchanged to the entity service; for product_team it is first rewritten to `teamKeys` of their own teams.
       requestBody:
         required: true
@@ -18830,7 +18830,7 @@ paths:
       summary: Public holidays of the given engineers over a date window.
       operationId: searchTeamSchedulePublicHolidays
       description: >
-        A caller holding product_team without cs_engineer or admin (a viewer beside it does not lift this) sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         Each engineer's public holidays (their own location's, else their
         team's country: India for the India team, Sri Lanka otherwise), for the
         roster to shade. Not leave; moves no shift. Body is validated by the
@@ -19052,7 +19052,7 @@ paths:
       summary: Search confirmed customer engagement allocations.
       operationId: searchTeamScheduleEngagementAllocations
       description: >
-        A caller holding product_team without cs_engineer or admin (a viewer beside it does not lift this) sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         The confirmed customer engagement allocations of the given engineers
         over a date window, shown read-only on the team schedule. Body is
         validated by the entity service and forwarded unchanged; the response
@@ -19468,7 +19468,7 @@ paths:
       summary: Who changed the rota within a range.
       operationId: getTeamScheduleEditMarkers
       description: >
-        A caller holding product_team without cs_engineer or admin (a viewer beside it does not lift this) sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
       parameters:
         - name: from
           in: query
