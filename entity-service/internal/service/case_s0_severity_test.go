@@ -55,7 +55,7 @@ const s0ProjectID = "7a7a7a7a-0000-4000-8000-000000000001"
 func wantS0Refused(t *testing.T, err error) {
 	t.Helper()
 	var ve *apierror.ValidationError
-	if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "Managed Cloud Subscription") {
+	if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "not accepted for this project's type") {
 		t.Fatalf("err = %v, want the S0 ValidationError", err)
 	}
 }
@@ -131,7 +131,8 @@ func TestCaseService_UpdateCase_S0Severity(t *testing.T) {
 		{name: "raise to S0 on a subscription project", current: domain.CaseSeverityHigh, projectID: s0ProjectID, accepted: subscriptionSeverities, refused: true, wantAsked: true},
 		{name: "raise to S0 on a managed cloud project", current: domain.CaseSeverityHigh, projectID: s0ProjectID, accepted: managedCloudSeverities, wantAsked: true},
 		{name: "raise to S0 on a case with no project", current: domain.CaseSeverityHigh, refused: true},
-		{name: "already S0 is left alone", current: domain.CaseSeverityCatastrophic, projectID: s0ProjectID, accepted: subscriptionSeverities},
+		{name: "already S0 on a subscription project is still checked", current: domain.CaseSeverityCatastrophic, projectID: s0ProjectID, accepted: subscriptionSeverities, refused: true, wantAsked: true},
+		{name: "already S0 on a managed cloud project is sent again", current: domain.CaseSeverityCatastrophic, projectID: s0ProjectID, accepted: managedCloudSeverities, wantAsked: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
