@@ -214,9 +214,12 @@ SET state = 'DONE', outcome = $3, analysis_status = $4, closed_on = now(), claim
   last_error = nullif(left($5, 1000), '')
 WHERE ` + smartWindowClaimed
 
+// upsertSmartIncidentQuery keeps the incident a group already has: a retry can bring none (its lookup failed on the
+// window's last attempt) or another one (the correlation id is not unique), and the portal and the resolve cascade go by it.
 const upsertSmartIncidentQuery = `INSERT INTO smart_incident (window_id, group_index, incident_id, title, summary, reasoning, ai_generated, leftover, mode)
 VALUES ($1::uuid, $2, nullif($3, '')::uuid, left($4, 255), $5, $6, $7, $8, $9)
-ON CONFLICT (window_id, group_index) DO UPDATE SET incident_id = EXCLUDED.incident_id, title = EXCLUDED.title,
+ON CONFLICT (window_id, group_index) DO UPDATE SET
+  incident_id = coalesce(smart_incident.incident_id, EXCLUDED.incident_id), title = EXCLUDED.title,
   summary = EXCLUDED.summary, reasoning = EXCLUDED.reasoning, ai_generated = EXCLUDED.ai_generated,
   leftover = EXCLUDED.leftover, mode = EXCLUDED.mode
 RETURNING id::text`
@@ -445,7 +448,8 @@ func (r *smartIncidentRepository) CompleteWindow(ctx context.Context, res domain
 	})
 }
 
-// recordSmartIncidents writes a window's groups with their root causes and members, replacing what a group had.
+// recordSmartIncidents writes a window's groups with their root causes and members, replacing what a group had but its
+// incident, which stays once recorded.
 func recordSmartIncidents(ctx context.Context, tx pgx.Tx, res domain.SmartWindowResult) error {
 	for _, rec := range res.Incidents {
 		var id string

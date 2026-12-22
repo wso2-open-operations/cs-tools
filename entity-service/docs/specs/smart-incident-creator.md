@@ -67,7 +67,8 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   and shown by the portal.
 - **Recorded at once** (`RecordSmartIncidents`): each smart incident is recorded with its members right after its
   create, before its notes, and again when the window closes. So the resolve cascade works from the moment the notes
-  promise it, also while a later group's failed create is waiting to be retried. The record locks the smart incident
+  promise it, also while a later group's failed create is waiting to be retried. A recorded group keeps its incident: a
+  retry that cannot look it up, or finds another with the same tag, never clears or replaces it. The record locks the smart incident
   first: one that already ended (someone resolved it before its members were recorded) resolved none of them, so their
   incidents get no note and stay open.
 - **Notes on the Activities tabs** (`addNotes`, `on` only): right after the record, the run that raised the smart
@@ -79,7 +80,8 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   stored under the system user (the creation note names `smart-incident`). A run that finds the incident by its tag writes none, so a
   retry never repeats them; a note that fails is logged and skipped (the window still closes `CREATED`), so a crash
   between the create and the notes leaves them unwritten. If the group could not be recorded, its alerts' incidents get
-  no note (the analysis note is still added). An alert that joined the window after the plan was stored is not in the
+  no note (the analysis note is still added), and resolving the smart incident reaches them only once a retry or the
+  window's close has recorded it. An alert that joined the window after the plan was stored is not in the
   group: a retry neither names it nor notes its incident. The alerts' incidents are read again after the analysis
   (`refreshIncidents`), so one the processor linked while it ran is in the creation note, gets its note and is recorded
   as a member (`withCurrentIncidents`, for a stored plan too), so it resolves with the smart incident; if that

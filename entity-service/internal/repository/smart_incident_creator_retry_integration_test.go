@@ -171,6 +171,54 @@ func TestSmartIncidentRepositoryIntegration_RecordsAGroupOfAnOpenWindow(t *testi
 	}
 }
 
+// A recorded smart incident keeps its incident whatever a later write of its group brings: none (a retry that could not
+// look it up on the window's last attempt) or another one (the correlation id is not unique). Losing it would hide the
+// smart incident from the portal and stop its resolve reaching its alerts' incidents. A group recorded with none still
+// takes the first one it gets.
+func TestSmartIncidentRepositoryIntegration_ARecordedIncidentIsKept(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	a1 := storeSmartAlert(t, ctx, db, "k1", "it-smart-keep", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-keep", a1)
+	result := func(incidentID string) domain.SmartWindowResult {
+		return domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID),
+			AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn, Incidents: []domain.SmartIncidentRecord{{
+				Title: "Orders DB saturated", AIGenerated: true, IncidentID: incidentID,
+				Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}}}}
+	}
+	for _, step := range []struct{ name, incidentID, want string }{
+		{"recorded with none", "", ""},
+		{"its first incident", itSmartIncident, itSmartIncident},
+		{"none on a retry", "", itSmartIncident},
+		{"another one on a retry", itSmartMemberIncident, itSmartIncident},
+	} {
+		if _, err := repo.RecordSmartIncidents(ctx, result(step.incidentID)); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		var got string
+		if err := db.QueryRow(ctx, `SELECT coalesce(incident_id::text, '') FROM smart_incident WHERE window_id = $1::uuid`, windowID).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != step.want {
+			t.Errorf("%s: incident %q, want %q", step.name, got, step.want)
+		}
+	}
+	failed := result("")
+	failed.Outcome, failed.LastError = domain.SmartOutcomeFailed, "find incident by correlation id: timeout"
+	if err := repo.CompleteWindow(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := db.QueryRow(ctx, `SELECT coalesce(incident_id::text, '') FROM smart_incident WHERE window_id = $1::uuid`, windowID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != itSmartIncident {
+		t.Errorf("closed FAILED without it: incident %q, want %q", got, itSmartIncident)
+	}
+}
+
 // A worker whose claim ran out and was taken over writes nothing more for the window: not its plan, a group, a release,
 // an interruption or the close, neither while the next worker holds it nor after that one closed it. The next worker's
 // record stands.
