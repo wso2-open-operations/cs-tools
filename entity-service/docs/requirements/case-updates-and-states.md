@@ -173,6 +173,9 @@ changed the state sends the notification and the old-system update.
 **CAS-240** Severity can only be changed on a **case**. For the other four kinds the request
 shall be refused. Valid values are catastrophic, critical, high, medium and low.
 
+**CAS-240a** Raising a case to catastrophic (S0) follows CAS-022a: refused unless the case's
+project accepts S0. A case already at S0 may be sent S0 again.
+
 **CAS-241** A severity change shall: add a history entry; cancel the case's old SLA clocks and
 start new ones for the new severity, re-pausing them if the case is currently paused;
 and publish a "severity changed" event for the watchers and the account's support team.
@@ -276,6 +279,9 @@ its target needs:
 | Engagement | engagement type and payment type | severity, issue type, catalog fields |
 | Service request | catalog, catalog item and at least one answer | severity, issue type, engagement fields |
 | Security report analysis | nothing | any of the above |
+
+**CAS-292a** A type change into Case at catastrophic (S0) follows CAS-022a: refused, with
+nothing changed, unless the case's project accepts S0.
 
 **CAS-293** The case shall keep its number, project reference, project, deployment,
 watchers, tags, comments and attachments. It shall carry over its state, close notes, cause,
