@@ -136,6 +136,12 @@ func (s *approvalRequestService) Get(ctx context.Context, id string) (domain.App
 		row.Stale = banner == nil || row.ContentHash == nil ||
 			*row.ContentHash != domain.BannerContentHash(banner.HTML, banner.VisibleInCustomerPortal, banner.VisibleInCsmPortal, banner.StartsAt, banner.ExpiresAt)
 	}
+	// A banner's current HTML belongs to a request that is still live. After a
+	// cancel or a rejection the banner may hold a replacement draft nobody has
+	// submitted, which a viewer of the approvals must not read through it.
+	if row.EntityType == domain.ApprovalEntityBanner && row.Status != domain.ApprovalStatusPending && row.Status != domain.ApprovalStatusApproved {
+		banner = nil
+	}
 	return domain.ApprovalRequestDetail{ApprovalRequest: *row, Banner: banner, Announcement: announcement}, nil
 }
 

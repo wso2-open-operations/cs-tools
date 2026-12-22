@@ -465,3 +465,17 @@ func TestAnnouncementSubmitWorksWithoutApprovalsWired(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestApprovalRequestService_Get_NoBannerHtmlOnceTheRequestIsClosed(t *testing.T) {
+	for _, status := range []string{domain.ApprovalStatusCancelled, domain.ApprovalStatusRejected} {
+		r := pendingBannerRequest()
+		r.Status = status
+		got, err := newApprovalTestService(&fakeApprovalRepo{getRes: &r}, nil).Get(approvalPersonCtx(approvalApprover), approvalRequestID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Banner != nil {
+			t.Errorf("%s: the banner's current HTML was returned", status)
+		}
+	}
+}

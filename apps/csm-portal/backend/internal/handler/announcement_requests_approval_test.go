@@ -47,7 +47,7 @@ func TestSubmitAnnouncementRequest_ForwardsApproverEmails(t *testing.T) {
 
 	t.Run("sends the approvers, without the submitter", func(t *testing.T) {
 		client := newClient()
-		roles := fakeApproverRoles{members: map[string][]scim.RoleMember{"r": {{Email: "approver@example.com"}, {Email: testUser.Email}}}}
+		roles := fakeApproverRoles{members: map[string][]scim.RoleMember{"r": {{Email: "approver@wso2.com"}, {Email: testUser.Email}}}}
 		submit(NewAnnouncementRequestHandler(client, nil).WithApproverEmails(NewApproverEmailResolver(roles, []string{"r"})))
 		var got struct {
 			NotifyEmails []string `json:"notifyEmails"`
@@ -55,7 +55,7 @@ func TestSubmitAnnouncementRequest_ForwardsApproverEmails(t *testing.T) {
 		if err := json.Unmarshal(client.gotSubmitBody, &got); err != nil {
 			t.Fatal(err)
 		}
-		if len(got.NotifyEmails) != 1 || got.NotifyEmails[0] != "approver@example.com" {
+		if len(got.NotifyEmails) != 1 || got.NotifyEmails[0] != "approver@wso2.com" {
 			t.Errorf("notifyEmails = %v", got.NotifyEmails)
 		}
 	})

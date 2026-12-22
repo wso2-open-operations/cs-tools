@@ -71,7 +71,7 @@ requester. A publish that fails, or no publisher at all, never fails the call.
 **APR-108** Requests shall be listed newest first, with the filters entity type, entity,
 status and requester, in pages of 20 (at most 50). One request is read with a preview of what is
 being approved (the banner's HTML and switches, or the announcement's subject and
-description). Responses are not cached.
+description); a banner's preview is left out once its request is cancelled or rejected, since the banner may then hold a draft nobody submitted. Responses are not cached.
 
 **APR-109** Every route shall be accepted only from the CSM portal backend acting for a
 signed-in person. Whether that person is an approver or an admin is the backend's check, the

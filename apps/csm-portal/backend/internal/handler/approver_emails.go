@@ -78,6 +78,11 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 				continue
 			}
 			key := strings.ToLower(email)
+			// The notification consumer keeps only company addresses, so one it
+			// would drop must not use up a place under the cap.
+			if !hasCompanyDomain(key) {
+				continue
+			}
 			if _, dup := seen[key]; dup || key == requester {
 				continue
 			}
@@ -89,4 +94,15 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 		}
 	}
 	return emails
+}
+
+// hasCompanyDomain reports whether a lower-cased address is in one of the
+// domains approval emails are sent to.
+func hasCompanyDomain(lower string) bool {
+	for _, d := range companyEmailDomains {
+		if strings.HasSuffix(lower, d) {
+			return true
+		}
+	}
+	return false
 }
