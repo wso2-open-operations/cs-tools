@@ -15729,6 +15729,7 @@ paths:
       summary: List schedule teams, roles and slots.
       operationId: getTeamScheduleCatalogue
       description: >
+        A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
         Response is the entity service's payload, forwarded unchanged.
       responses:
         "200":
@@ -18502,6 +18503,7 @@ paths:
       summary: Search rota assignments.
       operationId: searchTeamScheduleAssignments
       description: >
+        A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
         Body forwarded unchanged to the entity service.
       requestBody:
         required: true
@@ -18554,6 +18556,7 @@ paths:
       summary: Search absences.
       operationId: searchTeamScheduleAbsences
       description: >
+        A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
         Body forwarded unchanged to the entity service.
       requestBody:
         required: true
@@ -18827,6 +18830,7 @@ paths:
       summary: Public holidays of the given engineers over a date window.
       operationId: searchTeamSchedulePublicHolidays
       description: >
+        A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
         Each engineer's public holidays (their own location's, else their
         team's country: India for the India team, Sri Lanka otherwise), for the
         roster to shade. Not leave; moves no shift. Body is validated by the
@@ -19048,6 +19052,7 @@ paths:
       summary: Search confirmed customer engagement allocations.
       operationId: searchTeamScheduleEngagementAllocations
       description: >
+        A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
         The confirmed customer engagement allocations of the given engineers
         over a date window, shown read-only on the team schedule. Body is
         validated by the entity service and forwarded unchanged; the response
@@ -19462,6 +19467,8 @@ paths:
     get:
       summary: Who changed the rota within a range.
       operationId: getTeamScheduleEditMarkers
+      description: >
+        A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
       parameters:
         - name: from
           in: query

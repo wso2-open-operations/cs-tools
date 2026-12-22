@@ -81,6 +81,10 @@ type ScheduleHandler struct {
 	// phones adds "hasProfilePhone" to the paging chain's members; nil leaves
 	// the chain as entity-service sent it.
 	phones *PagingPhoneChecker
+	// access and me narrow the reads for a caller limited to their own SME
+	// teams -- see WithSmeScope. Nil means no caller is narrowed.
+	access *AccessGuard
+	me     userMeGetter
 }
 
 // NewScheduleHandler creates a ScheduleHandler backed by the given entity client.
@@ -133,11 +137,23 @@ func (h *ScheduleHandler) GetScheduleCatalogue(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	scope, restricted, ok := h.smeScopeFor(w, r, user)
+	if !ok {
+		return
+	}
+
 	result, err := h.entity.GetScheduleCatalogue(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetScheduleCatalogue failed", "userID", user.UserID, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to load the schedule catalogue.")
 		return
+	}
+	if restricted {
+		if result, err = filterCatalogue(result, scope); err != nil {
+			slog.ErrorContext(r.Context(), "narrowing the schedule catalogue failed", "userID", user.UserID, "err", err)
+			writeError(w, http.StatusBadGateway, "Failed to load the schedule catalogue.")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusOK, result)
@@ -145,7 +161,7 @@ func (h *ScheduleHandler) GetScheduleCatalogue(w http.ResponseWriter, r *http.Re
 
 // SearchScheduleAssignments handles POST /team-schedule/assignments/search.
 func (h *ScheduleHandler) SearchScheduleAssignments(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := readScheduleBody(w, r)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowRotaSearchBody)
 	if !ok {
 		return
 	}
@@ -162,7 +178,7 @@ func (h *ScheduleHandler) SearchScheduleAssignments(w http.ResponseWriter, r *ht
 
 // SearchScheduleAbsences handles POST /team-schedule/absences/search.
 func (h *ScheduleHandler) SearchScheduleAbsences(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := readScheduleBody(w, r)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowRotaSearchBody)
 	if !ok {
 		return
 	}
@@ -183,7 +199,7 @@ func (h *ScheduleHandler) SearchScheduleAbsences(w http.ResponseWriter, r *http.
 // read-only on the schedule. The body (userIds, from, to) is validated by
 // entity-service and forwarded unchanged; the response is returned as sent.
 func (h *ScheduleHandler) SearchScheduleEngagementAllocations(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := readScheduleBody(w, r)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowUserIDsBody)
 	if !ok {
 		return
 	}
@@ -203,7 +219,7 @@ func (h *ScheduleHandler) SearchScheduleEngagementAllocations(w http.ResponseWri
 // holidays (Sri Lanka, India, or their own location's) over a date window,
 // for the roster to shade. Proxied unchanged.
 func (h *ScheduleHandler) SearchSchedulePublicHolidays(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := readScheduleBody(w, r)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowUserIDsBody)
 	if !ok {
 		return
 	}
@@ -949,12 +965,24 @@ func (h *ScheduleHandler) GetScheduleEditMarkers(w http.ResponseWriter, r *http.
 		return
 	}
 
+	scope, restricted, ok := h.smeScopeFor(w, r, user)
+	if !ok {
+		return
+	}
+
 	q := r.URL.Query()
 	result, err := h.entity.GetScheduleEditMarkers(r.Context(), q.Get("from"), q.Get("to"))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetScheduleEditMarkers failed", "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to load who changed the rota.")
 		return
+	}
+	if restricted {
+		if result, err = filterEditMarkers(result, scope); err != nil {
+			slog.ErrorContext(r.Context(), "narrowing the edit markers failed", "err", err)
+			writeError(w, http.StatusBadGateway, "Failed to load who changed the rota.")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusOK, result)
