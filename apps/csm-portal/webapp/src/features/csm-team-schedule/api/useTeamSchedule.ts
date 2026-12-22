@@ -64,7 +64,9 @@ const QK = {
  * The zones, windows and absence kinds every view needs before it can draw
  * anything. Served as one payload, so one query.
  */
-export function useScheduleCatalogue(): UseQueryResult<ScheduleCatalogue, Error> {
+export function useScheduleCatalogue(
+  enabled = true,
+): UseQueryResult<ScheduleCatalogue, Error> {
   const api = useBackendApi();
   return useQuery<ScheduleCatalogue, Error>({
     queryKey: QK.catalogue,
@@ -75,6 +77,7 @@ export function useScheduleCatalogue(): UseQueryResult<ScheduleCatalogue, Error>
       teams: [],
     },
     staleTime: CATALOGUE_STALE_MS,
+    enabled,
   });
 }
 

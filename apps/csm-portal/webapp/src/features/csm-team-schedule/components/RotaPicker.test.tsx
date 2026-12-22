@@ -66,4 +66,19 @@ describe("RotaPicker", () => {
     expect(screen.queryAllByRole("group")).toHaveLength(0);
     expect(screen.getAllByRole("option")).toHaveLength(2);
   });
+
+  it("lists a rota flagged disabled but does not let it be chosen", () => {
+    render(
+      <RotaPicker
+        rotas={[
+          { code: "SME_A", label: "Mine" },
+          { code: "SME_B", label: "Not mine", disabled: true },
+        ]}
+        rotaCode="SME_A"
+        onRotaChange={vi.fn()}
+      />,
+    );
+    expect((screen.getByRole("option", { name: "Not mine" }) as HTMLOptionElement).disabled).toBe(true);
+    expect((screen.getByRole("option", { name: "Mine" }) as HTMLOptionElement).disabled).toBe(false);
+  });
 });

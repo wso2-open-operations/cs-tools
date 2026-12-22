@@ -45,6 +45,7 @@ import { BackendApiError } from "@api/backend/client";
 import DayLadder, { type LadderLane } from "../components/DayLadder";
 import MonthRoster from "../components/MonthRoster";
 import MyWeekStrip from "../components/MyWeekStrip";
+import { type RotaOption } from "../components/RotaPicker";
 import NextRotation from "../components/NextRotation";
 import RecentChanges from "../components/RecentChanges";
 import RosterFreezeBanner from "../components/RosterFreezeBanner";
@@ -608,6 +609,20 @@ export default function CsmTeamSchedulePage(): JSX.Element {
   /** The group/team controls the cards render in their own heads. It is the
    *  page's state either way -- the toolbar and the card head are two views of
    *  one control, which is why they can never disagree. */
+  // A product_team reader sees every SME rota, those without their team greyed out.
+  const rotaOptions: RotaOption[] = smeOnly
+    ? (catalogue.data?.rotas ?? [])
+        .filter((r) => r.family === "SME")
+        .map((r) => ({
+          code: r.code,
+          label: r.label,
+          group: rotaGroupOf(family, r.code),
+          disabled: !shownRotas.includes(r.code),
+        }))
+    : familyRotas
+        .filter((r) => shownRotas.includes(r.code))
+        .map((r) => ({ code: r.code, label: r.label, group: rotaGroupOf(family, r.code) }));
+
   const scopeControls = {
     family,
     onFamilyChange: (f: Family) => {
@@ -620,15 +635,9 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     // The teams of the rotas shown (see shownTeams).
     teams: shownTeams,
     families,
-    // The rota picker, over the rotas shown (see picksRota).
-    // SME's rotas are grouped Cloud / Product, and the picker is left off the
-    // Roster and This week, where the rota would change nothing.
+    // Left off the Roster and This week, where the rota changes nothing.
     rotas:
-      picksRota && rotaPickerMatters(family, view)
-        ? familyRotas
-            .filter((r) => shownRotas.includes(r.code))
-            .map((r) => ({ code: r.code, label: r.label, group: rotaGroupOf(family, r.code) }))
-        : [],
+      (picksRota || smeOnly) && rotaPickerMatters(family, view) ? rotaOptions : [],
     rotaCode: rota,
     onRotaChange: (code: string) => {
       setRotaChoice(code);

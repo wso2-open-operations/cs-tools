@@ -359,8 +359,9 @@ const (
 	// PermViewSmeSchedule is the route floor of the Team Schedule's own reads
 	// (the catalogue and the assignment, absence, engagement-allocation,
 	// public-holiday and edit-marker searches): every PermView holder, plus
-	// product_team. A holder without PermView (product_team on its own) is
-	// narrowed in the handler to the SME teams they belong to -- see
+	// product_team. A product_team holder without PermWrite (on its own, or
+	// beside viewer and the like) is narrowed in the handler to the SME teams
+	// they belong to -- see
 	// ScheduleHandler.smeScopeFor. Every other Team Schedule route stays on
 	// PermView, so product_team reaches nothing else of it, and the writes
 	// stay PermWrite.

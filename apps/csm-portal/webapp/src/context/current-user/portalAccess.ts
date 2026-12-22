@@ -367,17 +367,16 @@ export interface PortalAccess {
    * the caller holds `viewer` at all (unlike {@link canViewStaffSections}):
    * reported live, a `viewer` who also held `attachment_downloader` could
    * still see Team Schedule under the old exactly-`{viewer}` check.
+   *
+   * `product_team` also needs at least one SME team (`smeMembership`). The tab
+   * stays on until membership is known to be empty, so a direct link is not
+   * bounced while the catalogue loads.
    */
   canViewTeamSchedule: boolean;
   /**
-   * The Team Schedule narrowed to the caller's own SME teams, read-only: the
-   * `product_team` role without any role that holds the backend's `PermView`
-   * (the roles {@link canViewTeamSchedule} otherwise needs). Mirrors the
-   * backend's `ScheduleHandler.smeLimited` exactly -- it narrows the very same
-   * callers -- so the page shows only the SME family and none of the edit,
-   * paging or access controls those callers' requests would be refused for.
-   * The backend's own narrowing is the real gate; this only keeps the page
-   * from offering what it would refuse.
+   * The Team Schedule narrowed to the caller's own SME teams, read-only:
+   * `product_team` without `cs_engineer`, `admin` or `comment_updater`. Mirrors the backend's
+   * `ScheduleHandler.smeLimited`; the backend narrowing is the real gate.
    */
   isSmeScheduleOnly: boolean;
   /**
@@ -444,7 +443,16 @@ export interface PortalAccess {
  * so if the two ever disagree the backend wins. `undefined` roles (profile not
  * loaded, or the request failed) grant nothing, so controls fail closed.
  */
-export function getPortalAccess(roles: string[] | undefined): PortalAccess {
+export function getPortalAccess(
+  roles: string[] | undefined,
+  /**
+   * Whether the caller is on at least one SME team: `true`/`false` once the
+   * (narrowed) schedule catalogue has answered, `undefined` while it has not
+   * or when it could not be read. Only a `product_team` caller without
+   * `cs_engineer`/`admin` is ever asked; for everyone else it is ignored.
+   */
+  smeMembership?: boolean,
+): PortalAccess {
   // TEMPORARY / LOCAL DEV ONLY — see authConfig.ts's devBypassAccessCheck.
   // Grants every capability regardless of the real `roles` claim, so a local
   // account the staging backend hasn't provisioned a portal role for yet can
@@ -495,19 +503,6 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
   const has = (role: string): boolean => held.has(role);
   const isAdmin = has(PORTAL_ROLE.admin);
   const full = isAdmin || has(PORTAL_ROLE.csEngineer);
-  // Every role that holds the backend's PermView (internal/handler/access.go).
-  // A caller holding any of them is not narrowed there, so is not here either.
-  const holdsViewPermission = [
-    PORTAL_ROLE.viewer,
-    PORTAL_ROLE.escalator,
-    PORTAL_ROLE.attachmentDownloader,
-    PORTAL_ROLE.usageMetricsViewer,
-    PORTAL_ROLE.csEngineer,
-    PORTAL_ROLE.admin,
-    PORTAL_ROLE.timecardApprover,
-    PORTAL_ROLE.dashboardDesigner,
-    PORTAL_ROLE.securityTeam,
-  ].some(has);
   return {
     hasAnyRole: ROLES_THAT_GRANT_ACCESS.some(has),
     // Any internal engineer may escalate, as in ServiceNow; de-escalating is
@@ -553,8 +548,11 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     showCustomerHealthUnderCustomers: has(PORTAL_ROLE.viewer) && !full,
     canViewUsageMetrics: full || has(PORTAL_ROLE.usageMetricsViewer),
     canViewStaffSections: !(held.size === 1 && has(PORTAL_ROLE.viewer)),
-    canViewTeamSchedule: full || has(PORTAL_ROLE.commentUpdater) || has(PORTAL_ROLE.productTeam),
-    isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !holdsViewPermission,
+    canViewTeamSchedule:
+      full ||
+      has(PORTAL_ROLE.commentUpdater) ||
+      (has(PORTAL_ROLE.productTeam) && smeMembership !== false),
+    isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !full && !has(PORTAL_ROLE.commentUpdater),
     canViewSettings: full,
     canViewSettingsSection: full || has(PORTAL_ROLE.productCatalogManager),
     canViewWorkItemsStaffView: full || has(PORTAL_ROLE.timecardApprover),

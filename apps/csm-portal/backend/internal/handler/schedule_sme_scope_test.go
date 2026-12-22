@@ -38,7 +38,7 @@ const smeTestCatalogue = `{
     {"key":"beta","name":"Beta","family":"SME","rotaCode":"SME_BETA","members":[{"userId":"u-3","isActive":true}]},
     {"key":"castor","name":"Castor","family":"CRE","rotaCode":"CRE_MAIN","members":[{"userId":"u-1","isActive":true}]}
   ],
-  "rotas":[{"code":"SME_ALPHA"},{"code":"SME_BETA"},{"code":"CRE_MAIN"}]
+  "rotas":[{"code":"SME_ALPHA","family":"SME"},{"code":"SME_BETA","family":"SME"},{"code":"CRE_MAIN","family":"CRE"}]
 }`
 
 type fakeMe struct {
@@ -111,11 +111,53 @@ func TestSmeScope_Catalogue(t *testing.T) {
 		if len(cat.Teams) != 1 || cat.Teams[0].Key != "alpha" {
 			t.Fatalf("teams = %+v; want alpha only", cat.Teams)
 		}
-		if len(cat.Rotas) != 1 || cat.Rotas[0].Code != "SME_ALPHA" {
-			t.Fatalf("rotas = %+v; want SME_ALPHA only", cat.Rotas)
+		// Every SME rota stays, so the page can list the other teams' greyed out;
+		// the CRE rota goes. No person of beta is in the body (checked below).
+		if len(cat.Rotas) != 2 || cat.Rotas[0].Code != "SME_ALPHA" || cat.Rotas[1].Code != "SME_BETA" {
+			t.Fatalf("rotas = %+v; want the two SME rotas", cat.Rotas)
+		}
+		if strings.Contains(body, "u-3") || strings.Contains(body, "castor") {
+			t.Fatalf("catalogue leaks another team's people or a CRE team: %s", body)
 		}
 		if len(cat.Zones) != 1 {
 			t.Fatalf("zones = %+v; the vocabulary must stay", cat.Zones)
+		}
+	})
+
+	t.Run("a viewer who also holds product_team is narrowed all the same", func(t *testing.T) {
+		cfg := testAccessConfig()
+		for _, other := range [][]string{cfg.Viewer, cfg.Escalator, cfg.SecurityTeam, cfg.TimecardApprover} {
+			code, body := get(smeHandler(&mockEntityScheduleClient{}, fakeMe{id: "u-1"}), other[0], productTeamRole)
+			if code != http.StatusOK {
+				t.Fatalf("%v: status %d", other, code)
+			}
+			var cat struct {
+				Teams []struct{ Key string }
+			}
+			if err := json.Unmarshal([]byte(body), &cat); err != nil {
+				t.Fatal(err)
+			}
+			for _, tm := range cat.Teams {
+				if tm.Key == "castor" || tm.Key == "beta" {
+					t.Fatalf("%v + product_team saw team %q outside their SME teams", other, tm.Key)
+				}
+			}
+		}
+	})
+
+	t.Run("comment_updater beside product_team is not narrowed", func(t *testing.T) {
+		me := &countingMe{}
+		code, _ := get(smeHandler(&mockEntityScheduleClient{}, me), testAccessConfig().CommentUpdater[0], productTeamRole)
+		if code != http.StatusOK || me.calls != 0 {
+			t.Fatalf("status %d, /users/me calls %d: want 200 and no narrowing", code, me.calls)
+		}
+	})
+
+	t.Run("a viewer without product_team is not narrowed", func(t *testing.T) {
+		me := &countingMe{}
+		code, body := get(smeHandler(&mockEntityScheduleClient{}, me), testAccessConfig().Viewer[0])
+		if code != http.StatusOK || body != smeTestCatalogue || me.calls != 0 {
+			t.Fatalf("status %d, calls %d, altered=%v", code, me.calls, body != smeTestCatalogue)
 		}
 	})
 
@@ -315,8 +357,9 @@ func TestSmeScope_EditMarkers(t *testing.T) {
 }
 
 // TestSmeScope_PermissionSet pins who reaches the schedule's reads: every
-// PermView holder keeps it, product_team gains it, and product_team still does
-// not hold PermView -- which is exactly what makes it narrowed.
+// PermView holder keeps it, product_team gains it, and product_team holds
+// neither PermView nor PermWrite. smeLimited narrows on product_team without
+// PermWrite, so a viewer who also holds product_team is narrowed too.
 func TestSmeScope_PermissionSet(t *testing.T) {
 	g := NewAccessGuard(testAccessConfig())
 	cfg := testAccessConfig()
