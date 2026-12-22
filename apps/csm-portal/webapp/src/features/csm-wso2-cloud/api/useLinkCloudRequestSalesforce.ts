@@ -16,19 +16,19 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
 import { linkCloudRequestSalesforce } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
-import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
+import { refreshAfterWrite } from "@features/csm-wso2-cloud/api/refreshAfterWrite";
 import type { CloudRequest } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 /**
  * Links an approved customer upgrade's organisation in Salesforce again after
  * the link failed. A failed link is not an error: the request comes back with
- * the reason. Every WSO2 Cloud query is refreshed afterwards.
+ * the reason. The requests and the Salesforce records are refreshed afterwards.
  */
 export function useLinkCloudRequestSalesforce() {
   const api = useBackendApi();
   const queryClient = useQueryClient();
   return useMutation<CloudRequest, Error, string>({
     mutationFn: (id) => linkCloudRequestSalesforce(api, id),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [WSO2_CLOUD_QUERY_KEY] }),
+    onSettled: (result) => refreshAfterWrite(queryClient, result),
   });
 }

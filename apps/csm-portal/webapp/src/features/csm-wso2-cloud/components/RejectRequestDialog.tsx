@@ -26,6 +26,7 @@ import {
 } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
 import { useCloudDecisionPending, usePatchCloudRequest } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
+import { useLastRequest } from "@features/csm-wso2-cloud/utils/useLastRequest";
 import {
   CLOUD_REQUEST_TYPE_LABELS,
   type CloudRequest,
@@ -42,6 +43,7 @@ export default function RejectRequestDialog({
   request: CloudRequest | null;
   onClose: () => void;
 }): JSX.Element {
+  const shown = useLastRequest(request);
   const resolve = usePatchCloudRequest();
   const deciding = useCloudDecisionPending();
   const [remark, setRemark] = useState("");
@@ -69,12 +71,12 @@ export default function RejectRequestDialog({
 
   return (
     <Dialog open={request !== null} onClose={handleClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Reject {request?.number}?</DialogTitle>
+      <DialogTitle>Reject {shown?.number}?</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        {request && (
+        {shown && (
           <Typography variant="body2">
-            {CLOUD_REQUEST_TYPE_LABELS[request.type]}: {request.target.label} ({request.summary}),
-            raised by {request.requestedBy}.
+            {CLOUD_REQUEST_TYPE_LABELS[shown.type]}: {shown.target.label} ({shown.summary}),
+            raised by {shown.requestedBy}.
           </Typography>
         )}
         <TextField

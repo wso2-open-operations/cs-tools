@@ -51,6 +51,7 @@ import {
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { formatDate, formatDateTime } from "@features/csm-wso2-cloud/utils/format";
+import { backTarget } from "@features/csm-wso2-cloud/utils/searchState";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
 import {
   CLOUD_REGION_LABELS,
@@ -79,8 +80,7 @@ export default function CloudRequestDetailPage(): JSX.Element {
   const { requestId } = useParams<{ requestId: string }>();
   const navigate = useNavTransition();
   const location = useLocation();
-  const backPath =
-    (location.state as { from?: string } | undefined)?.from ?? `${WSO2_CLOUD_BASE}/requests`;
+  const backTo = backTarget(location.state, `${WSO2_CLOUD_BASE}/requests`);
   const here = `${location.pathname}${location.search}`;
   const me = useIdTokenClaims()?.email ?? "you";
   const { isAdmin } = usePortalAccess();
@@ -96,7 +96,7 @@ export default function CloudRequestDetailPage(): JSX.Element {
     request?.upgrade?.region ?? request?.creditLimit?.region,
   );
 
-  const back = <BackButton onClick={() => navigate(backPath)} />;
+  const back = <BackButton onClick={() => navigate(backTo.path, { state: backTo.state })} />;
 
   if (isLoading) {
     return (
@@ -196,7 +196,7 @@ export default function CloudRequestDetailPage(): JSX.Element {
         <MetaGrid>
           <MetaCell label="Type">{CLOUD_REQUEST_TYPE_LABELS[request.type]}</MetaCell>
           <MetaCell label={request.target.kind === "organization" ? "Organization" : "User"}>
-            <Link component={RouterLink} to={targetPath} state={{ from: here }}>
+            <Link component={RouterLink} to={targetPath} state={{ from: here, fromState: location.state }}>
               {targetName.data ?? request.target.id}
             </Link>
             {targetName.data ? (
@@ -276,7 +276,7 @@ export default function CloudRequestDetailPage(): JSX.Element {
       <CancelRequestDialog
         request={cancelling}
         onClose={() => setCancelling(null)}
-        onCancelled={() => navigate(backPath)}
+        onCancelled={() => navigate(backTo.path, { state: backTo.state })}
       />
     </Box>
   );

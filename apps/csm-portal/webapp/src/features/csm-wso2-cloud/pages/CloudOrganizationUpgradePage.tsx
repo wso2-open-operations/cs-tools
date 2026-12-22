@@ -33,7 +33,7 @@ import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useGetCloudOrganization } from "@features/csm-wso2-cloud/api/useGetCloudOrganization";
-import { useGetCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
+import { useGetPendingCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
 import { useGetCloudPlans } from "@features/csm-wso2-cloud/api/useGetCloudPlans";
 import { useGetCloudRegions } from "@features/csm-wso2-cloud/api/useGetCloudRegions";
 import { useGetCloudSubscriptions } from "@features/csm-wso2-cloud/api/useGetCloudSubscriptions";
@@ -146,10 +146,8 @@ function UpgradeForm({
   // A pending upgrade of this organisation: one raised earlier, or a customer upgrade that could not be
   // applied and was left pending (the requests are read again after every submit). Another cannot be raised
   // until it is decided or cancelled, so the form says where it is instead of letting the submit be refused.
-  const requests = useGetCloudRequests();
-  const pendingUpgrade = requests.data?.requests.find(
-    (r) => r.status === "pending" && r.type === "upgrade_organization" && r.target.id === org.id,
-  );
+  const requests = useGetPendingCloudRequests("organization", org.id);
+  const pendingUpgrade = requests.data?.find((r) => r.type === "upgrade_organization");
   const regions = useGetCloudRegions();
   const plans = useGetCloudPlans();
   const [subscriptionId, setSubscriptionId] = useState("");

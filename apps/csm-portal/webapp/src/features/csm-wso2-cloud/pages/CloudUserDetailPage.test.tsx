@@ -16,7 +16,7 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DIRECTORY_DOWN, fakeCloudBackend, ORGS, USERS } from "@features/csm-wso2-cloud/test/fakeCloudRequestsBackend";
 import CloudUserDetailPage from "./CloudUserDetailPage";
@@ -33,13 +33,19 @@ vi.mock("@hooks/useIdTokenClaims", () => ({
 
 const JANE = USERS.jane;
 
-function renderPage(userId: string) {
+/** Shows the state the user's organization link was opened with. */
+function OrganizationProbe() {
+  return <span data-testid="state">{JSON.stringify(useLocation().state)}</span>;
+}
+
+function renderPage(userId: string, state?: unknown) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/wso2-cloud/users/${userId}`]}>
+      <MemoryRouter initialEntries={[{ pathname: `/wso2-cloud/users/${userId}`, state }]}>
         <Routes>
           <Route path="/wso2-cloud/users/:userId" element={<CloudUserDetailPage />} />
+          <Route path="/wso2-cloud/organizations/:organizationId" element={<OrganizationProbe />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -59,6 +65,27 @@ describe("CloudUserDetailPage", () => {
     );
     expect(screen.getByText("US")).toBeInTheDocument();
     expect(screen.getAllByText("Not available from WSO2 Cloud yet")).toHaveLength(6);
+  });
+
+  it("gives the organization this page's own way back, so Back twice returns to the search", async () => {
+    const state = { from: "/wso2-cloud/users", fromState: { search: JANE.id } };
+    renderPage(JANE.id, state);
+    fireEvent.click(await screen.findByRole("link", { name: ORGS.acme.handle }));
+    expect(JSON.parse((await screen.findByTestId("state")).textContent ?? "")).toEqual({
+      from: `/wso2-cloud/users/${JANE.id}`,
+      fromState: state,
+    });
+  });
+
+  it("asks only for this user's pending requests", async () => {
+    fakeCloudBackend.raise({ type: "lock_user", targetId: JANE.id, reason: "Suspicious sign-ins." }, "someone@example.com");
+    const post = vi.spyOn(fakeCloudBackend.api, "post");
+    renderPage(JANE.id);
+    expect(await screen.findByText(/Waiting for approval: Lock user/)).toBeInTheDocument();
+    const searches = post.mock.calls.filter(([path]) => path === "/wso2-cloud-requests/search");
+    post.mockRestore();
+    expect(searches).toHaveLength(1);
+    expect(searches[0][1]).toMatchObject({ filters: { statuses: ["pending"], targetId: JANE.id } });
   });
 
   it("offers every action, because WSO2 Cloud does not say whether a user is locked or disabled", async () => {

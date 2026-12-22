@@ -1101,7 +1101,8 @@ What to do when something here goes wrong (each error, what it means, who to ask
 - **A search stays out of the URL.** A handle is personal data, and a URL reaches the browser history and anything that
   logs page URLs, so both search pages keep the query in the history entry's state (`utils/searchState.ts`), never
   `?search=`. A page opened from a result carries `{ from, fromState }` and its Back button restores both
-  (`backTarget`); the org page passes its own state on to the upgrade page the same way. A found org opens from a
+  (`backTarget`); a page opened from there (the upgrade page, a user's organization, a request's target) is given the
+  opening page's own state as its `fromState`, so Back works through both. A found org opens from a
   link on its handle (keyboard reachable), as a user opens from their email. Test fixtures use obviously fake ids
   (`00000000-0000-4000-8000-…`), never ids read from a real environment.
 - **Nothing that changes WSO2 Cloud is one click.** Approve (list and request page) opens `ApproveRequestDialog`, which
@@ -1110,7 +1111,11 @@ What to do when something here goes wrong (each error, what it means, who to ask
   (`useCloudDecisionPending`, a mutation key), so an approve and a reject cannot run at once from two places. The list's
   row buttons carry `aria-label`s with the request number. The upgrade page lists an org's pending upgrade with a link
   (one raised earlier, or a customer upgrade left pending when it could not be applied) and does not let another be
-  raised until it is decided.
+  raised until it is decided. The org, user and upgrade pages ask for their own target's pending requests
+  (`useGetPendingCloudRequests`), never the whole list.
+- **A request write refreshes only what it changed** (`api/refreshAfterWrite.ts`): the requests, and after an applied
+  upgrade or raise its subscriptions and Salesforce records or its AI credit reads. Never invalidate the whole
+  `WSO2_CLOUD_QUERY_KEY`: Directory lookups are rate-limited and every billing read writes a WSO2 Cloud audit row.
 - **Monthly active users are real**, counted from Moesif once a day by csm-scheduled-tasks' `wso2_cloud_mau` and read
   through `GET /wso2-cloud/organizations/{id}/monthly-active-users` (`useGetCloudOrganizationMau`). The org page shows
   this month so far and last month in the Subscription card and the last 12 computed months in a table; a computed
@@ -1170,13 +1175,14 @@ What to do when something here goes wrong (each error, what it means, who to ask
   characters its last 3 restore the case of, so it still matches after its case has changed. Until the page's own read of the
   record settles, an internal upgrade cannot be submitted (the read can make it a customer one); a second Check of
   the same account ID after a failed read retries it.
-- **AI credits** (`pages/CloudAICreditsPage.tsx`, nav "AI credits", behind `canWrite`): the console agent's
+- **AI credits** (`pages/CloudAICreditsPage.tsx`, nav "AI credits"; only the nav entry needs `canWrite`, the route has no guard of its own and
+  the backend decides who may read or raise): the console agent's
   per-org AI credit usage from WSO2 Cloud's billing (`console_agent_ai_credits`, 1 credit = USD 0.001, resets monthly
   in UTC), per region and for this or last month. Four tiles from the stats read and a table of orgs (25 a page).
   Each read is audited by billing, so nothing refetches on focus (5-minute stale time; Refresh invalidates the list
   and the stats) and an org's overrides are read only when its Raise dialog opens. The Override column appears only
-  if billing returns one with the list. A 503 says WSO2 Cloud is not connected; a 404 says the region has no AI credit
-  usage yet.
+  if billing returns one with the list. A 503 says WSO2 Cloud is not connected, a 429 that this person has loaded a lot of
+  billing data (`WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE` on the backend); a 404 says the region has no AI credit usage yet.
 - **Handle column** (`HandleCell` in `CloudAICreditsPage.tsx`): a **Show** button per row, not a filled column. Handles
   may not be stored and are read from the Directory API one at a time; filling all 25 rows on every page would spend
   most of a user's lookup limit (the backend's `WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE`, default 30) and the Directory

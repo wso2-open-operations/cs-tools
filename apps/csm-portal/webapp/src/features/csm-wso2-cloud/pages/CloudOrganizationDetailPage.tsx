@@ -36,7 +36,7 @@ import { useCheckUpgradeKind } from "@features/csm-wso2-cloud/api/useGetCloudSal
 import { useGetCloudOrganization } from "@features/csm-wso2-cloud/api/useGetCloudOrganization";
 import { useGetCloudOrganizationMau } from "@features/csm-wso2-cloud/api/useGetCloudOrganizationMau";
 import { useGetCloudSubscriptions } from "@features/csm-wso2-cloud/api/useGetCloudSubscriptions";
-import { useGetCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
+import { useGetPendingCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
 import ConfirmRequestDialog from "@features/csm-wso2-cloud/components/ConfirmRequestDialog";
 import {
   BackButton,
@@ -243,7 +243,7 @@ function OrganizationDetail(): JSX.Element {
   const here = `${location.pathname}${location.search}`;
 
   const { data: org, isLoading, isError, error } = useGetCloudOrganization(organizationId);
-  const { data: requests } = useGetCloudRequests();
+  const { data: pending = [] } = useGetPendingCloudRequests("organization", org?.id);
   // Kept in state: the React Compiler would cache a clock read in render (see the webapp's CLAUDE.md).
   const [now] = useState(() => new Date());
   const [deleteRequest, setDeleteRequest] = useState<NewCloudRequest | null>(null);
@@ -295,10 +295,6 @@ function OrganizationDetail(): JSX.Element {
       </Box>
     );
   }
-
-  const pending = (requests?.requests ?? []).filter(
-    (r) => r.status === "pending" && r.target.kind === "organization" && r.target.id === org.id,
-  );
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>

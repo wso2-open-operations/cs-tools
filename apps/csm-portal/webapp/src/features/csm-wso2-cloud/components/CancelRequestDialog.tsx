@@ -25,6 +25,7 @@ import {
 } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
 import { useDeleteCloudRequest } from "@features/csm-wso2-cloud/api/useDeleteCloudRequest";
+import { useLastRequest } from "@features/csm-wso2-cloud/utils/useLastRequest";
 import {
   CLOUD_REQUEST_TYPE_LABELS,
   type CloudRequest,
@@ -44,6 +45,7 @@ export default function CancelRequestDialog({
   onClose: () => void;
   onCancelled?: () => void;
 }): JSX.Element {
+  const shown = useLastRequest(request);
   const cancel = useDeleteCloudRequest();
 
   const handleClose = () => {
@@ -65,11 +67,11 @@ export default function CancelRequestDialog({
 
   return (
     <Dialog open={request !== null} onClose={handleClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Cancel {request?.number}?</DialogTitle>
+      <DialogTitle>Cancel {shown?.number}?</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        {request && (
+        {shown && (
           <Typography variant="body2">
-            {CLOUD_REQUEST_TYPE_LABELS[request.type]}: {request.target.label} ({request.summary}).
+            {CLOUD_REQUEST_TYPE_LABELS[shown.type]}: {shown.target.label} ({shown.summary}).
           </Typography>
         )}
         <Typography variant="body2" color="text.secondary">

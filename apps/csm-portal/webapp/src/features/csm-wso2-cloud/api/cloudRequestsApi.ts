@@ -105,8 +105,15 @@ export interface BeCloudRequest {
   remark: string | null;
 }
 
+/** Narrows the search: every field is optional and they are ANDed. */
+export interface CloudRequestFilters {
+  statuses?: CloudRequestStatus[];
+  /** Matched whatever its case. */
+  targetId?: string;
+}
+
 interface BeSearchCloudRequestsBody {
-  filters: Record<string, never>;
+  filters: CloudRequestFilters;
   pagination: { limit: number; offset: number };
 }
 
@@ -215,7 +222,7 @@ export function toCloudRequest(be: BeCloudRequest): CloudRequest {
 }
 
 /**
- * Every request, newest first (the backend's order), paged through to the end.
+ * Every request `filters` match (all of them without any), newest first (the backend's order), paged through to the end.
  * The loop stops after MAX_PAGES; `complete` is false when it stopped before
  * reaching the backend's total, so the page can say older requests are not
  * listed instead of showing a part as the whole.
@@ -227,14 +234,14 @@ export function toCloudRequest(be: BeCloudRequest): CloudRequest {
  * and the next refresh reads it again. (Cursor paging on the search endpoint
  * would close the gap; it is not there yet.)
  */
-export async function listCloudRequests(api: BackendApi): Promise<CloudRequestList> {
+export async function listCloudRequests(api: BackendApi, filters: CloudRequestFilters = {}): Promise<CloudRequestList> {
   const byId = new Map<string, BeCloudRequest>();
   let firstTotal: number | undefined;
   let totalChanged = false;
   let complete = false;
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await api.post<BeSearchCloudRequestsBody, BeSearchCloudRequestsResponse>(`${BASE}/search`, {
-      filters: {},
+      filters,
       pagination: { limit: PAGE_LIMIT, offset: page * PAGE_LIMIT },
     });
     const rows = res.requests ?? [];

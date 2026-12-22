@@ -95,6 +95,21 @@ describe("CloudAICreditsPage", () => {
     expect(await screen.findByText("AI credit usage is not available in the EU region yet.")).toBeInTheDocument();
   });
 
+  it("goes to the last page there is when a refresh returns fewer organizations", async () => {
+    const orgs = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ organizationId: `org-${i}`, used: 1, limit: 100, exceeded: false, planCode: "free" }));
+    fakeCloudBackend.aiCredits = orgs(30);
+    renderPage();
+    await screen.findByText("org-0");
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    expect(await screen.findByText("org-29")).toBeInTheDocument();
+
+    fakeCloudBackend.aiCredits = orgs(3);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("org-2")).toBeInTheDocument();
+    expect(screen.queryByText("org-29")).not.toBeInTheDocument();
+  });
+
   it("says when WSO2 Cloud is not connected", async () => {
     fakeCloudBackend.aiCredits = null;
     renderPage();

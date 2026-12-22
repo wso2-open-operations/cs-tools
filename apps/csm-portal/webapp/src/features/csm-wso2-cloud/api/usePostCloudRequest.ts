@@ -17,7 +17,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
 import { createCloudRequest } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
-import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
+import { refreshAfterWrite } from "@features/csm-wso2-cloud/api/refreshAfterWrite";
 import type { CloudRequest, NewCloudRequest } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 /**
@@ -25,13 +25,13 @@ import type { CloudRequest, NewCloudRequest } from "@features/csm-wso2-cloud/typ
  * changes on the organisation or user until it is approved, except a customer
  * upgrade, which needs no approval: the backend applies it at once and answers
  * with it approved (or, if it cannot be applied, with the error, the request
- * left pending). So every WSO2 Cloud query is refreshed, whatever the outcome.
+ * left pending). So what it changed is refreshed as after an approval.
  */
 export function usePostCloudRequest() {
   const api = useBackendApi();
   const queryClient = useQueryClient();
   return useMutation<CloudRequest, Error, NewCloudRequest>({
     mutationFn: (input) => createCloudRequest(api, input),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [WSO2_CLOUD_QUERY_KEY] }),
+    onSettled: (result) => refreshAfterWrite(queryClient, result),
   });
 }

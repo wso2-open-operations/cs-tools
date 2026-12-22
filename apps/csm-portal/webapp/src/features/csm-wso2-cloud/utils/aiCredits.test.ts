@@ -51,6 +51,8 @@ describe("AI credit helpers", () => {
     // A plan not known here: ten times the current allowance.
     expect(maxRaise("startup", 30000)).toBe(300000);
     expect(maxRaise(undefined, 0)).toBe(10);
+    // Never more than the backend takes.
+    expect(maxRaise("startup", 50_000_000)).toBe(100_000_000);
   });
 
   it("ends a raise on the last day of the month by default", () => {
@@ -76,6 +78,10 @@ describe("AI credit helpers", () => {
     it("accepts a complete raise, today included", () => {
       expect(raiseProblem(ok, 200000, today)).toBeUndefined();
       expect(raiseProblem({ ...ok, expiresOn: "2026-12-03" }, 200000, today)).toBeUndefined();
+    });
+    it("does not call the backend's ceiling ten times the plan's", () => {
+      const problem = raiseProblem({ ...ok, limit: "100000001" }, 100_000_000, today);
+      expect(problem).toBe("The new allowance can be at most 100,000,000 credits.");
     });
     it.each([
       [{ limit: "40k" }, "whole number"],

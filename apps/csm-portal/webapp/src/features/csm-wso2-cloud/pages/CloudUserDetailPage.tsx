@@ -19,7 +19,7 @@ import { useState, type JSX } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
-import { useGetCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
+import { useGetPendingCloudRequests } from "@features/csm-wso2-cloud/api/useGetCloudRequests";
 import { useGetCloudTargetName } from "@features/csm-wso2-cloud/api/useGetCloudTargetName";
 import { useGetCloudUser } from "@features/csm-wso2-cloud/api/useGetCloudUser";
 import ConfirmRequestDialog from "@features/csm-wso2-cloud/components/ConfirmRequestDialog";
@@ -32,7 +32,7 @@ import {
   SectionCard,
 } from "@features/csm-wso2-cloud/components/Wso2CloudCommon";
 import { WSO2_CLOUD_BASE } from "@features/csm-wso2-cloud/config/wso2CloudNavItems";
-import { backTarget } from "@features/csm-wso2-cloud/utils/searchState";
+import { backTarget, type ReturnState } from "@features/csm-wso2-cloud/utils/searchState";
 import {
   CLOUD_REQUEST_TYPE_LABELS,
   type CloudRequestType,
@@ -77,7 +77,7 @@ function userAction(
 }
 
 /** The user's organisation, by its handle when the Directory API gives it, else its id. */
-function OrganizationChip({ id, region, from }: { id: string; region?: string; from: string }): JSX.Element {
+function OrganizationChip({ id, region, returnState }: { id: string; region?: string; returnState: ReturnState }): JSX.Element {
   const { data: handle } = useGetCloudTargetName({ kind: "organization", id }, region);
   return (
     <Chip
@@ -87,7 +87,7 @@ function OrganizationChip({ id, region, from }: { id: string; region?: string; f
       clickable
       component={RouterLink}
       to={`${WSO2_CLOUD_BASE}/organizations/${id}`}
-      state={{ from }}
+      state={returnState}
     />
   );
 }
@@ -113,7 +113,7 @@ function UserDetail(): JSX.Element {
   const here = `${location.pathname}${location.search}`;
 
   const { data: user, isLoading, isError, error } = useGetCloudUser(userId);
-  const { data: requests } = useGetCloudRequests();
+  const { data: pending = [] } = useGetPendingCloudRequests("user", user?.id);
   const [action, setAction] = useState<PendingAction | null>(null);
   const [raised, setRaised] = useState(false);
 
@@ -151,9 +151,6 @@ function UserDetail(): JSX.Element {
   }
 
   const name = user.email || user.id;
-  const pending = (requests?.requests ?? []).filter(
-    (r) => r.status === "pending" && r.target.kind === "user" && r.target.id === user.id,
-  );
   const ask = (type: CloudRequestType, title: string, body: string, confirmLabel: string) =>
     setAction(userAction(user, type, title, `${body} ${NOT_CARRIED_OUT_PENDING}`, confirmLabel));
 
@@ -191,7 +188,12 @@ function UserDetail(): JSX.Element {
           <MetaCell label="Email">{user.email || "—"}</MetaCell>
           <MetaCell label="Organization">
             {user.organizationId ? (
-              <OrganizationChip id={user.organizationId} region={user.region} from={here} />
+              // fromState: Back from the organization returns here with this page's own way back to the search.
+              <OrganizationChip
+                id={user.organizationId}
+                region={user.region}
+                returnState={{ from: here, fromState: location.state }}
+              />
             ) : (
               "—"
             )}

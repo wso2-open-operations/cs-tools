@@ -30,6 +30,9 @@ export const AI_CREDIT_PLAN_ALLOWANCES: Record<string, number> = {
 /** How much a raise may give at most, as a multiple of the plan's allowance. */
 export const MAX_RAISE_MULTIPLE = 10;
 
+/** The most an allowance may be, whatever the plan: the backend refuses more. */
+export const MAX_CREDIT_LIMIT = 100_000_000;
+
 /** One credit is USD 0.001 of model cost at list price. */
 export function creditsToUsd(credits: number): string {
   return (credits / 1000).toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -54,10 +57,13 @@ export function usageBand(used: number, limit: number, exceeded: boolean): Usage
   return percentUsed(used, limit) >= 80 ? "high" : "ok";
 }
 
-/** The most a raise may set: ten times the plan's allowance, or ten times the current one for a plan not known here. */
+/**
+ * The most a raise may set: ten times the plan's allowance, or ten times the current one for a plan not known here,
+ * and never more than MAX_CREDIT_LIMIT.
+ */
 export function maxRaise(planCode: string | undefined, currentLimit: number): number {
   const base = (planCode && AI_CREDIT_PLAN_ALLOWANCES[planCode.toLowerCase()]) || currentLimit;
-  return Math.max(base, 1) * MAX_RAISE_MULTIPLE;
+  return Math.min(Math.max(base, 1) * MAX_RAISE_MULTIPLE, MAX_CREDIT_LIMIT);
 }
 
 /** The last day (UTC) of the month `today` is in: a raise lasts to the end of the month by default. */
@@ -75,7 +81,10 @@ export function raiseProblem(
   if (!/^\d+$/.test(values.limit.trim()) || !Number.isSafeInteger(limit) || limit < 1) {
     return "Enter the new allowance as a whole number of credits.";
   }
-  if (limit > max) return `The new allowance can be at most ${formatCredits(max)} credits (ten times the plan's).`;
+  if (limit > max) {
+    const why = max < MAX_CREDIT_LIMIT ? " (ten times the plan's)" : "";
+    return `The new allowance can be at most ${formatCredits(max)} credits${why}.`;
+  }
   const todayValue = toDateInput(today);
   const yearAhead = addYears(today, 1);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(values.expiresOn) || values.expiresOn < todayValue) {

@@ -128,6 +128,13 @@ describe("listCloudRequests", () => {
     expect(post).toHaveBeenNthCalledWith(2, "/wso2-cloud-requests/search", { filters: {}, pagination: { limit: 50, offset: 50 } });
   });
 
+  it("sends the filters with every page", async () => {
+    const filters = { statuses: ["pending" as const], targetId: "org-1" };
+    const post = vi.fn().mockResolvedValue({ requests: [], total: 0 });
+    await listCloudRequests(api({ post }), filters);
+    expect(post).toHaveBeenCalledWith("/wso2-cloud-requests/search", { filters, pagination: { limit: 50, offset: 0 } });
+  });
+
   it("stops on a short page and treats a null list as empty", async () => {
     const post = vi.fn().mockResolvedValue({ requests: null, total: 0 });
     expect(await listCloudRequests(api({ post }))).toEqual({ requests: [], complete: true });

@@ -18,6 +18,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { useBackendApi } from "@api/backend/client";
 import { resolveCloudRequest } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY } from "@features/csm-wso2-cloud/api/queryKeys";
+import { refreshAfterWrite } from "@features/csm-wso2-cloud/api/refreshAfterWrite";
 import type { CloudRequest } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 const DECIDE_KEY = [WSO2_CLOUD_QUERY_KEY, "decide"];
@@ -38,10 +39,9 @@ interface ResolveInput {
 }
 
 /**
- * Approves or rejects a pending request. An approval changes the organisation
- * or user it targets, so every cached WSO2 Cloud query is refreshed, not only
- * the request lists. A refused or failed approval refreshes them too: the
- * request may have been decided by someone else in the meantime.
+ * Approves or rejects a pending request, then refreshes the requests and what
+ * an approval changed (refreshAfterWrite). A refused or failed one refreshes
+ * the requests too: it may have been decided by someone else in the meantime.
  */
 export function usePatchCloudRequest() {
   const api = useBackendApi();
@@ -49,6 +49,6 @@ export function usePatchCloudRequest() {
   return useMutation<CloudRequest, Error, ResolveInput>({
     mutationKey: DECIDE_KEY,
     mutationFn: ({ id, status, remark }) => resolveCloudRequest(api, id, status, remark),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [WSO2_CLOUD_QUERY_KEY] }),
+    onSettled: (result) => refreshAfterWrite(queryClient, result),
   });
 }

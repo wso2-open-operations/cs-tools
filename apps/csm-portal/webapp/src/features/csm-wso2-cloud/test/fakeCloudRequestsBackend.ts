@@ -653,9 +653,17 @@ class FakeCloudBackend {
         return { id: found[0], ...found[1] } as TRes;
       }
       if (path === `${BASE}/search`) {
-        const { pagination } = body as { pagination: { limit: number; offset: number } };
-        const page = this.requests.slice(pagination.offset, pagination.offset + pagination.limit);
-        return { requests: page, total: this.requests.length } as TRes;
+        const { filters, pagination } = body as {
+          filters: { statuses?: string[]; targetId?: string };
+          pagination: { limit: number; offset: number };
+        };
+        const matching = this.requests.filter(
+          (r) =>
+            (!filters.statuses?.length || filters.statuses.includes(r.status)) &&
+            (filters.targetId === undefined || r.targetId.toLowerCase() === filters.targetId.toLowerCase()),
+        );
+        const page = matching.slice(pagination.offset, pagination.offset + pagination.limit);
+        return { requests: page, total: matching.length } as TRes;
       }
       const resolve = path.match(/^\/wso2-cloud-requests\/([^/]+)\/resolve$/);
       if (resolve) return this.resolve(resolve[1], body as { status: string; remark?: string }) as TRes;

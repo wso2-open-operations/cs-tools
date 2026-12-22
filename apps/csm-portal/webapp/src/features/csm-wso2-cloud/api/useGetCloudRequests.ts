@@ -18,7 +18,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
 import { listCloudRequests } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY, WSO2_CLOUD_REQUESTS_REFRESH_MS } from "@features/csm-wso2-cloud/api/queryKeys";
-import type { CloudRequestList } from "@features/csm-wso2-cloud/types/wso2Cloud";
+import type { CloudRequest, CloudRequestList, CloudRequestTarget } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
 /**
  * Every request, newest first. The Requests page splits them into its three
@@ -30,6 +30,25 @@ export function useGetCloudRequests() {
   return useQuery<CloudRequestList, Error>({
     queryKey: [WSO2_CLOUD_QUERY_KEY, "requests"],
     queryFn: () => listCloudRequests(api),
+    refetchInterval: WSO2_CLOUD_REQUESTS_REFRESH_MS,
+    refetchOnWindowFocus: true,
+  });
+}
+
+/**
+ * The pending requests of one organisation or user, for its own pages: asked for by target and status, so they do not
+ * page through every request, and an old one is found however many came after it. Keyed under the request lists, so
+ * every request write refreshes it.
+ */
+export function useGetPendingCloudRequests(kind: CloudRequestTarget["kind"], targetId: string | undefined) {
+  const api = useBackendApi();
+  return useQuery<CloudRequest[], Error>({
+    queryKey: [WSO2_CLOUD_QUERY_KEY, "requests", "pending", kind, targetId],
+    queryFn: async () => {
+      const { requests } = await listCloudRequests(api, { statuses: ["pending"], targetId });
+      return requests.filter((r) => r.target.kind === kind);
+    },
+    enabled: !!targetId,
     refetchInterval: WSO2_CLOUD_REQUESTS_REFRESH_MS,
     refetchOnWindowFocus: true,
   });

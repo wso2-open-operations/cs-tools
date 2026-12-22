@@ -26,6 +26,7 @@ import {
 } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
 import { useCloudDecisionPending, usePatchCloudRequest } from "@features/csm-wso2-cloud/api/usePatchCloudRequest";
+import { useLastRequest } from "@features/csm-wso2-cloud/utils/useLastRequest";
 import {
   CLOUD_REQUEST_TYPE_LABELS,
   type CloudRequest,
@@ -66,6 +67,7 @@ export default function ApproveRequestDialog({
   request: CloudRequest | null;
   onClose: () => void;
 }): JSX.Element {
+  const shown = useLastRequest(request);
   const resolve = usePatchCloudRequest();
   const deciding = useCloudDecisionPending();
 
@@ -88,17 +90,17 @@ export default function ApproveRequestDialog({
     );
   };
 
-  const rows = request ? changeRows(request) : [];
+  const rows = shown ? changeRows(shown) : [];
 
   return (
     <Dialog open={request !== null} onClose={handleClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Approve {request?.number}?</DialogTitle>
+      <DialogTitle>Approve {shown?.number}?</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        {request && (
+        {shown && (
           <>
             <Typography variant="body2">
-              {CLOUD_REQUEST_TYPE_LABELS[request.type]}: {request.target.label} ({request.summary}), raised by{" "}
-              {request.requestedBy}.
+              {CLOUD_REQUEST_TYPE_LABELS[shown.type]}: {shown.target.label} ({shown.summary}), raised by{" "}
+              {shown.requestedBy}.
             </Typography>
             {rows.length > 0 && (
               <Box
@@ -117,9 +119,9 @@ export default function ApproveRequestDialog({
                 ))}
               </Box>
             )}
-            {request.reason && (
+            {shown.reason && (
               <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
-                Reason: {request.reason}
+                Reason: {shown.reason}
               </Typography>
             )}
             <Typography variant="body2" color="text.secondary">

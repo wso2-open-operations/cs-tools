@@ -87,6 +87,11 @@ export default function CloudAICreditsPage(): JSX.Element {
   const stats = useGetAICreditStats({ region, period }, ready);
   const list = useGetAICredits({ region, period, limit: PAGE_SIZE, offset: page * PAGE_SIZE }, ready);
 
+  // A refresh can leave fewer organizations than the page shown: go to the last page there is. Not on rows kept from
+  // the previous list, whose total may be another region's or month's.
+  const lastPage = Math.max(0, Math.ceil((list.data?.total ?? 0) / PAGE_SIZE) - 1);
+  if (list.data && !list.isPlaceholderData && page > lastPage) setPage(lastPage);
+
   const failure = list.error ?? stats.error;
   const status = errorStatus(failure);
   const rows = list.data?.organizations ?? [];
@@ -155,7 +160,7 @@ export default function CloudAICreditsPage(): JSX.Element {
         <Alert severity="info" variant="outlined">
           Choose a WSO2 Cloud region to see its organizations&apos; AI credit usage.
         </Alert>
-      ) : status === 503 ? (
+      ) : status === 503 || status === 429 ? (
         <Alert severity="info" variant="outlined">
           {failure?.message}
         </Alert>
@@ -235,7 +240,7 @@ export default function CloudAICreditsPage(): JSX.Element {
             <TablePagination
               component="div"
               count={list.data?.total ?? 0}
-              page={page}
+              page={Math.min(page, lastPage)}
               rowsPerPage={PAGE_SIZE}
               rowsPerPageOptions={[PAGE_SIZE]}
               onPageChange={(_, p) => setPage(p)}
