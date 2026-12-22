@@ -4962,6 +4962,14 @@ func scanCaseActivity(row interface{ Scan(...any) error }) (domain.CaseActivity,
 		// caller resolves the actual bytes via GET /attachments/{id}/content.
 	case "field_change":
 		a.Type = domain.ActivityTypeFieldChange
+		// A field change written by a pure M2M caller (no end-user token)
+		// stores that caller's OAuth client id as user_email -- see
+		// resolveActorOrM2M's fallback -- and it matches no user row. Showing
+		// the raw id reads as a broken name, so it reads back as the system
+		// user. Comments are left alone: they have their own author rules.
+		if isServiceIdentityAuthor(stringOrEmpty(email), stringOrEmpty(name)) {
+			a.CreatedBy = domain.SystemUserReference()
+		}
 		field := stringOrEmpty(fieldName)
 		a.Changes = []domain.FieldChange{{
 			Field:         field,
@@ -4971,6 +4979,14 @@ func scanCaseActivity(row interface{ Scan(...any) error }) (domain.CaseActivity,
 		}}
 	}
 	return a, nil
+}
+
+// isServiceIdentityAuthor reports whether a stored activity author is a
+// service identity (an M2M client id) rather than a person: it resolved to no
+// user name and is not an email. A real address with no user row keeps its
+// "@" and is left as it is.
+func isServiceIdentityAuthor(email, name string) bool {
+	return name == "" && email != "" && !strings.Contains(email, "@")
 }
 
 // SearchCaseActivities implements CaseRepository.

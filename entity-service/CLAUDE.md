@@ -2416,6 +2416,11 @@ produced no entry in the case's own activity feed at all — a real, reported ga
   report the request as failed. A blank `actorEmail` skips the write
   entirely (no anonymous rows) rather than inserting one with an empty
   `user_email`.
+- **An M2M write stores a client id as `user_email`; it reads back as System.** A pure M2M caller
+  (csm-integration-service sharing a fix ETA for UMT) has no end-user token, so `resolveActorOrM2M`
+  falls back to its OAuth client id. `scanCaseActivity` returns `SystemUserReference()` for a
+  `field_change` author that matched no user and has no `@`, instead of showing the raw id (reported
+  live). Comments keep their own author rules and are not affected.
 - **Old/new value convention**: `state`/`severity`/`work_state` store the raw lowercase domain
   enum value (e.g. `"work_in_progress"`), the same representation the JSON
   API already uses for these fields — no separate display-label map

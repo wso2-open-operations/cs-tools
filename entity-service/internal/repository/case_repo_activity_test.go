@@ -156,6 +156,52 @@ func TestScanCaseActivity(t *testing.T) {
 		}
 	})
 
+	t.Run("field_change by an M2M client id reads as the system user", func(t *testing.T) {
+		// A pure M2M caller (no end-user token) stores its OAuth client id
+		// as user_email, which matches no user row.
+		row := fakeCaseActivityRow{
+			id: "a5", kind: "field_change", content: "",
+			createdOn: now, email: strPtr("exampleClientId123"),
+			fieldName: strPtr("eta_shared_on"), newValue: strPtr("2026-01-01T00:00:00Z"),
+		}
+		got, err := scanCaseActivity(row)
+		if err != nil {
+			t.Fatalf("scanCaseActivity() error = %v", err)
+		}
+		if got.CreatedBy == nil || got.CreatedBy.Email != domain.SystemAuthorLabel || got.CreatedBy.Name != "System" {
+			t.Errorf("CreatedBy = %+v, want the system user, not the raw client id", got.CreatedBy)
+		}
+	})
+
+	t.Run("field_change by an unmatched email keeps the email", func(t *testing.T) {
+		row := fakeCaseActivityRow{
+			id: "a6", kind: "field_change", content: "",
+			createdOn: now, email: strPtr("nobody@example.com"),
+			fieldName: strPtr("severity"), newValue: strPtr("critical"),
+		}
+		got, err := scanCaseActivity(row)
+		if err != nil {
+			t.Fatalf("scanCaseActivity() error = %v", err)
+		}
+		if got.CreatedBy == nil || got.CreatedBy.Email != "nobody@example.com" || got.CreatedBy.Name != "" {
+			t.Errorf("CreatedBy = %+v, want the email kept as given", got.CreatedBy)
+		}
+	})
+
+	t.Run("comment by a non-email author is left alone", func(t *testing.T) {
+		row := fakeCaseActivityRow{
+			id: "a7", kind: "comment", content: "hi",
+			createdOn: now, email: strPtr("some_pipeline"), commentType: strPtr("COMMENT"),
+		}
+		got, err := scanCaseActivity(row)
+		if err != nil {
+			t.Fatalf("scanCaseActivity() error = %v", err)
+		}
+		if got.CreatedBy == nil || got.CreatedBy.Email != "some_pipeline" {
+			t.Errorf("CreatedBy = %+v, want the comment author unchanged", got.CreatedBy)
+		}
+	})
+
 	t.Run("field_change with no matching field_name renders empty label", func(t *testing.T) {
 		row := fakeCaseActivityRow{
 			id: "a4", kind: "field_change", content: "",
