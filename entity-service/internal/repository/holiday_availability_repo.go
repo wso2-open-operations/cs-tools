@@ -211,6 +211,8 @@ func (r *holidayAvailabilityRepository) PlaceHolidayTag(ctx context.Context, p d
 // removed (or changed) is forgotten only when the holiday is gone: on a day that
 // only changed kind it moves to the new kind, so the person stays available and
 // the next run does not tag them again.
+// A placement before the given date is left as it is, so on a past day changed to
+// another kind it keeps the old one, and PlacedBetween no longer returns it.
 func (r *holidayAvailabilityRepository) RemoveCancelledHolidayTags(ctx context.Context, onOrAfter string) (int, error) {
 	// First, so that if this run stops here the old tags are still in place.
 	// An untouched tag is left out: it is removed below and placed again as

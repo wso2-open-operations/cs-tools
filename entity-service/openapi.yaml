@@ -12882,7 +12882,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
-          description: No such day is stored (as the kind asked for), or no database pool is configured.
+          description: "No such day is stored (as the kind asked for), or no database pool is configured."
           content:
             application/json:
               schema:
@@ -39467,7 +39467,7 @@ components:
         kind:
           type: string
           enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
-          description: PUBLIC_HOLIDAY (the PH tag) or YEAR_END_VACATION (the YE-VAC tag), migration 0390.
+          description: "PUBLIC_HOLIDAY (the PH tag) or YEAR_END_VACATION (the YE-VAC tag), migration 0390."
     SchedulePublicHolidaysResponse:
       type: object
       required: [holidays, count]
@@ -39487,13 +39487,13 @@ components:
         kind:
           type: string
           enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
-          description: PUBLIC_HOLIDAY (the PH tag) or YEAR_END_VACATION (the YE-VAC tag), migration 0390.
+          description: "PUBLIC_HOLIDAY (the PH tag) or YEAR_END_VACATION (the YE-VAC tag), migration 0390."
         updatedBy:
           type: string
           description: Who added or last changed a manual row; absent for the refresh's rows.
         updatedByName:
           type: string
-          description: That person's name when they are a known user; absent otherwise.
+          description: "That person's name when they are a known user; absent otherwise."
     PublicHolidaysListResponse:
       type: object
       required: [holidays, countries, canEdit]
@@ -39511,7 +39511,7 @@ components:
         kind:
           type: string
           enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
-          description: What the days are; a day already stored takes this kind. When absent, a stored day keeps its kind and a new one is PUBLIC_HOLIDAY.
+          description: "What the days are; a day already stored takes this kind. When absent, a stored day keeps its kind and a new one is PUBLIC_HOLIDAY."
         holidays:
           type: array
           maxItems: 200
@@ -39588,7 +39588,7 @@ components:
         kind:
           type: string
           enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
-          description: PUBLIC_HOLIDAY when any tag that day was placed for a public holiday; year-end vacation days get no reminder.
+          description: "PUBLIC_HOLIDAY when any tag that day was placed for a public holiday; year-end vacation days get no reminder."
         status: { type: string, enum: [NEEDS_MARKING, AWAITING_CONFIRMATION, CONFIRMED, NEEDS_ATTENTION] }
         fullyMarked: { type: boolean, description: Every turn covered and confirmed; the reminders stop. }
         members:
