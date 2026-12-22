@@ -19,7 +19,7 @@ import { useAuthApiClient } from "@hooks/useAuthApiClient";
 import { apiConfig } from "@config/apiConfig";
 import { setGitInternalsFromBackend } from "@config/gitInternalsConfig";
 import { ApiError, parseApiResponseMessage } from "@utils/ApiError";
-import { getResponseReferenceId } from "@utils/correlationId";
+import { CORRELATION_ID_HEADER, getResponseReferenceId, newCorrelationId } from "@utils/correlationId";
 
 // Matches csm-portal-backend openapi UserResponse. Identity fields
 // (id/firstName/lastName/timeZone) come from the entity service; `roles` is the
@@ -64,16 +64,21 @@ export function useGetUsersMe() {
       // when the IdP session is already fully valid — see
       // AuthGuard.tsx's AuthorizedAppShell and useAuthApiClient.ts's own
       // doc comment on skipSignInRedirect.
-      const res = await authFetch(`${apiConfig.backendUrl}/users/me`, undefined, {
-        skipSignInRedirect: true,
-      });
+      // Keep the ID we send so the error still has a tracking ID when the
+      // failed response carries neither the echoed ID nor a ray ID.
+      const correlationId = newCorrelationId();
+      const res = await authFetch(
+        `${apiConfig.backendUrl}/users/me`,
+        { headers: { [CORRELATION_ID_HEADER]: correlationId } },
+        { skipSignInRedirect: true },
+      );
       if (!res.ok) {
         const body = await res.text();
         throw new ApiError(
           res.status,
           res.statusText,
           parseApiResponseMessage(body, res.status, res.statusText),
-          getResponseReferenceId(res),
+          getResponseReferenceId(res, correlationId),
         );
       }
       const me = (await res.json()) as UsersMeResponse;
