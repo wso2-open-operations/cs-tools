@@ -81,7 +81,7 @@ scripts/csm-compose/alert-e2e.sh demo
 ```
 
 It lists the demos. Type a number or a name; Enter takes the last one run locally. To skip the list, name the demo:
-`alert-e2e.sh demo 1`.
+`scripts/csm-compose/alert-e2e.sh demo 1`.
 
 The stack starts first, then each step prints as `STEP <n>`. The run ends with `PASSED`, the portal links of what it
 raised, and the cost of each model call. Everything stays up so that you can show the portal.
@@ -158,7 +158,9 @@ from the list. Set the confirmation on this one command only, not with `export`,
 
 Nothing is cleaned up for you. In the dev portal:
 
-- **Demos 1 and 3:** resolve each smart incident. Its alert incidents resolve with it; the portal names them first.
+- **Demos 1 and 3:** resolve each smart incident. The alert incidents it grouped resolve with it; the portal names them
+  first. The AI can leave an alert out of the group, and the demo still passes: open every alert incident the run printed
+  (`-> incident INC...`) and resolve any that is still open.
 - **Demos 2 and 4:** resolve each alert incident the run listed.
 
 Then close the terminal, so that the settings are gone.
@@ -192,17 +194,17 @@ The model's wording changes from run to run, so do not promise an exact title or
 
 | What you see | Why | What to do |
 |---|---|---|
-| `database "csm_alert_e2e" is being accessed by other users` | The previous demo is still up | `alert-e2e.sh down`, then run it again |
+| `database "csm_alert_e2e" is being accessed by other users` | The previous demo is still up | `scripts/csm-compose/alert-e2e.sh down`, then run it again |
 | `the base stack's postgres is not running`, or `the demo needs the base stack's kafka` | The local stack is not up | `docker compose up -d`, then run it again |
 | `set ALERT_E2E_AI_ENV_FILE to a file outside the repository`, `is not a readable file`, or `is inside the repository` | The model key file is missing or in the wrong place | Export the right path in this terminal |
-| `csm-ai-integration-service started without a model key` | The file has no `ANTHROPIC_API_KEY` | Fix the file, `down`, run it again |
-| `was started with <file>, which no longer exists` | The portal backend or notification service was started from a compose file that is gone | Start the two again with `docker compose up -d --force-recreate --no-deps csm-portal-backend csm-notification-service`, `down`, run it again |
+| `csm-ai-integration-service started without a model key` | The file has no `ANTHROPIC_API_KEY` | Fix the file, `scripts/csm-compose/alert-e2e.sh down`, run it again |
+| `was started with <file>, which no longer exists` | The portal backend or notification service was started from a compose file that is gone | Start the two again with `docker compose up -d --force-recreate --no-deps csm-portal-backend csm-notification-service`, then `scripts/csm-compose/alert-e2e.sh down`, then run it again |
 | `attempt 1 failed: ...`, or `analysis FALLBACK, outcome NO_GROUP`, in demo 1 or 3 | The model call failed: a wrong key or URL, a gateway refusing it, or the model API busy. It is tried three times, but the demo may stop waiting before that | Local: `docker compose logs csm-ai-integration-service`. Dev: the entity-service and AI service logs, and the AI URL and credentials |
 | `no analysis note yet` on dev | Dev runs a build without the notes | Deploy a build that has them. The incidents are already raised: resolve them |
-| `'fallback' is local only` | Demo 5 stops a service | Run it with `demo`, not `demo-dev` |
+| `'fallback' is local only` | Demo 5 stops a service | `scripts/csm-compose/alert-e2e.sh demo 5` |
 | You must stop a demo | | Ctrl-C once, and wait for the prompt; `signal: interrupt` and `FAIL` are normal then. Demo 5 starts the AI service again on its way out. Alerts already sent stay, on dev too |
 | `csm-ai-integration-service is still stopped`, or `could not be started again` | Docker could not start it after demo 5 | `docker compose start csm-ai-integration-service` |
-| `down` says a service is still pointed at the demo | One of its compose files is gone | Fix the error it prints, run `down` again |
+| `down` says a service is still pointed at the demo | One of its compose files is gone | Fix the error it prints, then run `scripts/csm-compose/alert-e2e.sh down` again |
 
 **If the demo fails in front of people:** run demo 2 or 4. They need no model, and still show the alerts, their incidents
 and the window.

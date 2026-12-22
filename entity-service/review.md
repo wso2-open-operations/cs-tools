@@ -309,6 +309,11 @@ failure class turns up during review that isn't on this list, add it here in the
       The refresh reaches every copy that is acted on, the saved record included: the note then promised a resolve the
       record, still without that incident, would not have done. Text that promises what a record does is written after
       that record commits: the notes went out before it, and a later group's failed create left them untrue until a retry.
+      It is also written only about what the record holds, and only if the record can still do it: a retry noted an alert
+      that joined after the plan was stored, and a smart incident resolved before its members were recorded resolved none.
+- [ ] A worker that holds a row under a lease names its own claim in every later write, and stops when the write matches no
+      row: checking only that the row is still open lets a worker past its lease overwrite what the next one recorded (the
+      smart incident window). Name the claim by a value a new claim always changes, not a counter that is given back.
 - [ ] A script that stops a service or changes shared state sets the trap that undoes it before doing so, and clears it
       only after the undo: an interrupt between the two left the AI service stopped (alert-e2e.sh's fallback demo).
       A failed undo fails the script: the demo ended as passed with the service still stopped.

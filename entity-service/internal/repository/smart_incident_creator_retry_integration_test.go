@@ -18,8 +18,11 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
@@ -47,6 +50,17 @@ func openSmartWindow(t *testing.T, ctx context.Context, repo SmartIncidentCreato
 		t.Fatalf("open window: %v", err)
 	}
 	return id
+}
+
+// holdSmartWindow claims a window for a minute, whatever its close, and returns when the claim runs out.
+func holdSmartWindow(t *testing.T, ctx context.Context, db *Scoped, windowID string) time.Time {
+	t.Helper()
+	var until time.Time
+	if err := db.QueryRow(ctx, `UPDATE smart_incident_window SET claimed_until = clock_timestamp() + interval '1 minute'
+		WHERE id = $1::uuid RETURNING claimed_until`, windowID).Scan(&until); err != nil {
+		t.Fatalf("hold window: %v", err)
+	}
+	return until
 }
 
 // A stored plan comes back with the claim; an interrupted window is claimable at once without counting the attempt;
@@ -79,10 +93,10 @@ func TestSmartIncidentRepositoryIntegration_PlanInterruptAndFailure(t *testing.T
 		Members:    []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1", IncidentID: itSmartIncident}},
 		RootCauses: []domain.SmartRootCause{{Rank: 1, Description: "cause", ConfidenceScore: 80, EvidenceAlertIDs: []string{a1}}},
 	}}}
-	if err := repo.SaveWindowPlan(ctx, windowID, plan); err != nil {
+	if err := repo.SaveWindowPlan(ctx, w, plan); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.InterruptWindow(ctx, windowID); err != nil {
+	if err := repo.InterruptWindow(ctx, w); err != nil {
 		t.Fatal(err)
 	}
 	w, ok, err = repo.ClaimDueWindow(ctx, closedBefore, time.Minute)
@@ -95,7 +109,7 @@ func TestSmartIncidentRepositoryIntegration_PlanInterruptAndFailure(t *testing.T
 		t.Errorf("plan read back %+v, want %+v", w.Plan, plan)
 	}
 
-	if err := repo.CompleteWindow(ctx, domain.SmartWindowResult{WindowID: windowID, Outcome: domain.SmartOutcomeFailed,
+	if err := repo.CompleteWindow(ctx, domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: w.ClaimedUntil, Outcome: domain.SmartOutcomeFailed,
 		AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn, Incidents: plan.Incidents,
 		LastError: "create smart incident: refused"}); err != nil {
 		t.Fatalf("complete as FAILED: %v", err)
@@ -133,22 +147,149 @@ func TestSmartIncidentRepositoryIntegration_RecordsAGroupOfAnOpenWindow(t *testi
 		return
 	}
 	for range 2 { // a retry records it again
-		if err := repo.RecordSmartIncidents(ctx, res); err != nil {
-			t.Fatal(err)
+		res.ClaimedUntil = holdSmartWindow(t, ctx, db, windowID)
+		if open, err := repo.RecordSmartIncidents(ctx, res); err != nil || !open {
+			t.Fatalf("record = %v, %v; want open", open, err)
 		}
 		if s, o, a, g, m := state(); s != "OPEN" || o != "" || a != domain.SmartAnalysisOK || g != 1 || m != 1 {
 			t.Fatalf("recorded: %s %q %q, %d groups, %d members; want OPEN, no outcome, OK, 1, 1", s, o, a, g, m)
 		}
 	}
-	if w, ok, err := repo.ClaimDueWindow(ctx, itSmartAt.Add(3*time.Minute), time.Minute); err != nil || !ok || w.ID != windowID {
+	if err := repo.ReleaseWindow(ctx, domain.SmartWindow{ID: windowID, ClaimedUntil: res.ClaimedUntil}, time.Now().Add(-time.Second), "e"); err != nil {
+		t.Fatal(err)
+	}
+	w, ok, err := repo.ClaimDueWindow(ctx, itSmartAt.Add(3*time.Minute), time.Minute)
+	if err != nil || !ok || w.ID != windowID {
 		t.Fatalf("claim after the record = %+v, %v, %v; want the window", w, ok, err)
 	}
-	res.Outcome = domain.SmartOutcomeCreated
+	res.Outcome, res.ClaimedUntil = domain.SmartOutcomeCreated, w.ClaimedUntil
 	if err := repo.CompleteWindow(ctx, res); err != nil {
 		t.Fatal(err)
 	}
 	if s, o, _, g, m := state(); s != "DONE" || o != domain.SmartOutcomeCreated || g != 1 || m != 1 {
 		t.Errorf("closed: %s %s, %d groups, %d members; want DONE CREATED, 1, 1", s, o, g, m)
+	}
+}
+
+// A worker whose claim ran out and was taken over writes nothing more for the window: not its plan, a group, a release,
+// an interruption or the close, neither while the next worker holds it nor after that one closed it. The next worker's
+// record stands.
+func TestSmartIncidentRepositoryIntegration_ATakenOverClaimWritesNothing(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	a1 := storeSmartAlert(t, ctx, db, "t1", "it-smart-taken", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-taken", a1)
+	claim := func(lease time.Duration) domain.SmartWindow {
+		t.Helper()
+		w, ok, err := repo.ClaimDueWindow(ctx, itSmartAt.Add(3*time.Minute), lease)
+		if err != nil || !ok || w.ID != windowID || w.ClaimedUntil.IsZero() {
+			t.Fatalf("claim = %+v, %v, %v; want the window, with its claim", w, ok, err)
+		}
+		return w
+	}
+	result := func(w domain.SmartWindow, title string) domain.SmartWindowResult {
+		return domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: w.ClaimedUntil, Outcome: domain.SmartOutcomeCreated,
+			AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn, Incidents: []domain.SmartIncidentRecord{{
+				Title: title, AIGenerated: true, Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}}}}
+	}
+	plan := domain.SmartWindowPlan{AnalysisStatus: domain.SmartAnalysisOK}
+
+	stale := claim(10 * time.Millisecond)
+	// Its claim has run out, but nobody took the window over yet: it is still its own.
+	time.Sleep(50 * time.Millisecond)
+	if err := repo.SaveWindowPlan(ctx, stale, plan); err != nil {
+		t.Fatalf("plan under an expired claim nobody took over: %v", err)
+	}
+	current := claim(time.Minute)
+
+	refused := func(when string) {
+		t.Helper()
+		_, recordErr := repo.RecordSmartIncidents(ctx, result(stale, "stale"))
+		for what, err := range map[string]error{
+			"plan":      repo.SaveWindowPlan(ctx, stale, plan),
+			"record":    recordErr,
+			"release":   repo.ReleaseWindow(ctx, stale, time.Now(), "stale"),
+			"interrupt": repo.InterruptWindow(ctx, stale),
+			"complete":  repo.CompleteWindow(ctx, result(stale, "stale")),
+		} {
+			if !errors.Is(err, ErrSmartWindowClaimLost) {
+				t.Errorf("%s: the stale worker's %s = %v, want the claim lost", when, what, err)
+			}
+		}
+	}
+	refused("while the window is claimed again")
+	if _, err := repo.RecordSmartIncidents(ctx, result(current, "current")); err != nil {
+		t.Fatalf("the current worker's record: %v", err)
+	}
+	refused("after the current worker's record")
+	if err := repo.CompleteWindow(ctx, result(current, "current")); err != nil {
+		t.Fatalf("the current worker's close: %v", err)
+	}
+	refused("after the close")
+
+	var state, title, lastError string
+	var attempts, members int
+	if err := db.QueryRow(ctx, `SELECT w.state, w.attempts, coalesce(w.last_error, ''), s.title,
+		(SELECT count(*) FROM smart_incident_member m WHERE m.smart_incident_id = s.id)
+		FROM smart_incident_window w JOIN smart_incident s ON s.window_id = w.id WHERE w.id = $1::uuid`, windowID).
+		Scan(&state, &attempts, &lastError, &title, &members); err != nil {
+		t.Fatal(err)
+	}
+	if state != "DONE" || attempts != 2 || lastError != "" || title != "current" || members != 1 {
+		t.Errorf("window %s, %d attempts, error %q, group %q with %d members; want DONE, 2, none, current, 1",
+			state, attempts, lastError, title, members)
+	}
+}
+
+// Recording a group waits for a resolve of its incident that is under way and reports that the incident has ended:
+// that resolve found no members, so it resolved none.
+func TestSmartIncidentRepositoryIntegration_RecordSaysWhenTheIncidentEndedFirst(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-E", "Orders DB saturated")
+	a1 := storeSmartAlert(t, ctx, db, "n1", "it-smart-ended", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-ended", a1)
+	res := domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID),
+		AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn, Incidents: []domain.SmartIncidentRecord{{
+			IncidentID: itSmartIncident, Title: "Orders DB saturated", Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}}}}
+	if open, err := repo.RecordSmartIncidents(ctx, res); err != nil || !open {
+		t.Fatalf("record on a new incident = %v, %v; want open", open, err)
+	}
+
+	type answer struct {
+		open bool
+		err  error
+	}
+	recorded := make(chan answer, 1)
+	if err := db.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE incident SET state = 'RESOLVED' WHERE id = $1::uuid`, itSmartIncident); err != nil {
+			return err
+		}
+		go func() {
+			open, err := repo.RecordSmartIncidents(ctx, res)
+			recorded <- answer{open, err}
+		}()
+		select {
+		case a := <-recorded:
+			t.Errorf("record = %+v while the resolve was still open; want it to wait", a)
+			recorded <- a
+		case <-time.After(300 * time.Millisecond):
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case a := <-recorded:
+		if a.err != nil || a.open {
+			t.Errorf("record after the resolve = %+v, want not open", a)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the record never finished")
 	}
 }
 
@@ -160,12 +301,13 @@ func TestSmartIncidentRepositoryIntegration_AClaimClearsTheLastError(t *testing.
 	db := NewScoped(pool)
 	repo := NewSmartIncidentCreatorRepository(db)
 	windowID := openSmartWindow(t, ctx, repo, "it-smart-error", storeSmartAlert(t, ctx, db, "e1", "it-smart-error", "prod", itSmartAt))
-	claim := func(attempt int) {
+	claim := func(attempt int) domain.SmartWindow {
 		t.Helper()
 		w, ok, err := repo.ClaimDueWindow(ctx, itSmartAt.Add(3*time.Minute), time.Minute)
 		if err != nil || !ok || w.ID != windowID || w.Attempts != attempt {
 			t.Fatalf("claim = %+v, %v, %v; want attempt %d", w, ok, err, attempt)
 		}
+		return w
 	}
 	lastError := func() string {
 		t.Helper()
@@ -175,8 +317,7 @@ func TestSmartIncidentRepositoryIntegration_AClaimClearsTheLastError(t *testing.
 		}
 		return s
 	}
-	claim(1)
-	if err := repo.ReleaseWindow(ctx, windowID, time.Now().Add(-time.Minute), "ai service: connection refused"); err != nil {
+	if err := repo.ReleaseWindow(ctx, claim(1), time.Now().Add(-time.Minute), "ai service: connection refused"); err != nil {
 		t.Fatal(err)
 	}
 	if got := lastError(); got != "ai service: connection refused" {
@@ -208,7 +349,7 @@ func TestSmartIncidentRepositoryIntegration_PurgeKeepsTheIncidentsRecords(t *tes
 	window := func(name string, closedDaysAgo int, withIncident bool) string {
 		a := storeSmartAlert(t, ctx, db, "g"+name, "it-smart-purge-"+name, "prod", itSmartAt)
 		id := openSmartWindow(t, ctx, repo, "it-smart-purge-"+name, a)
-		res := domain.SmartWindowResult{WindowID: id, Outcome: domain.SmartOutcomeNoGroup, AnalysisStatus: domain.SmartAnalysisOK,
+		res := domain.SmartWindowResult{WindowID: id, ClaimedUntil: holdSmartWindow(t, ctx, db, id), Outcome: domain.SmartOutcomeNoGroup, AnalysisStatus: domain.SmartAnalysisOK,
 			Mode: domain.SmartIncidentModeOn}
 		if withIncident {
 			res.Outcome = domain.SmartOutcomeCreated

@@ -286,10 +286,11 @@ func TestSmartIncidentRepositoryIntegration_ClaimReleaseAndComplete(t *testing.T
 	}
 
 	// Released with a retry time already past, it is claimed again, as attempt 2.
-	if err := repo.ReleaseWindow(ctx, windowID, time.Now().Add(-time.Second), "model_call_failed"); err != nil {
+	if err := repo.ReleaseWindow(ctx, w, time.Now().Add(-time.Second), "model_call_failed"); err != nil {
 		t.Fatal(err)
 	}
-	if w, ok, err := repo.ClaimDueWindow(ctx, closedBefore, time.Minute); err != nil || !ok || w.Attempts != 2 {
+	w, ok, err = repo.ClaimDueWindow(ctx, closedBefore, time.Minute)
+	if err != nil || !ok || w.Attempts != 2 {
 		t.Fatalf("claim after release = %+v, %v, %v; want attempt 2", w, ok, err)
 	}
 
@@ -304,15 +305,15 @@ func TestSmartIncidentRepositoryIntegration_ClaimReleaseAndComplete(t *testing.T
 		for i := range causes {
 			rec.RootCauses = append(rec.RootCauses, domain.SmartRootCause{Rank: i + 1, Description: fmt.Sprintf("cause %d", i+1), ConfidenceScore: 90 - 10*i, EvidenceAlertIDs: []string{a1}})
 		}
-		return domain.SmartWindowResult{WindowID: windowID, Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK,
+		return domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: w.ClaimedUntil, Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK,
 			Mode: domain.SmartIncidentModeOn, Incidents: []domain.SmartIncidentRecord{rec}}
 	}
-	if err := repo.CompleteWindow(ctx, record(3)); err != nil {
-		t.Fatalf("CompleteWindow: %v", err)
+	if _, err := repo.RecordSmartIncidents(ctx, record(3)); err != nil {
+		t.Fatalf("RecordSmartIncidents: %v", err)
 	}
-	// Recording the group again replaces it.
+	// Recording the group again, as the close does, replaces it.
 	if err := repo.CompleteWindow(ctx, record(2)); err != nil {
-		t.Fatalf("CompleteWindow again: %v", err)
+		t.Fatalf("CompleteWindow: %v", err)
 	}
 	var state, outcome string
 	var incidents, causes, members int
@@ -459,7 +460,7 @@ func TestSmartIncidentReaderIntegration_ReadsBothSides(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.CompleteWindow(ctx, domain.SmartWindowResult{WindowID: windowID, Outcome: domain.SmartOutcomeCreated,
+	if err := repo.CompleteWindow(ctx, domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID), Outcome: domain.SmartOutcomeCreated,
 		AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn, Incidents: []domain.SmartIncidentRecord{{
 			GroupIndex: 0, IncidentID: itSmartIncident, Title: "Payments DB saturated", Summary: "sum", Reasoning: "why", AIGenerated: true,
 			RootCauses: []domain.SmartRootCause{{Rank: 1, Description: "pool exhausted", ConfidenceScore: 85, EvidenceAlertIDs: []string{r1}}},

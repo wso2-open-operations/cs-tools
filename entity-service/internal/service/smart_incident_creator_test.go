@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,6 +57,8 @@ type fakeSmartRepo struct {
 	completed  []domain.SmartWindowResult
 	recorded   []domain.SmartWindowResult // RecordSmartIncidents' calls
 	recordErr  error                      // RecordSmartIncidents' error, when set
+	ended      bool                       // the smart incident had ended when it was recorded
+	lostAt     string                     // the write that finds the claim taken over: plan, record, complete, release, interrupt
 	byTag      map[string]string
 	services   map[string]string
 	serviceErr error // ServiceIDByName's error, when set
@@ -92,12 +95,18 @@ func (r *fakeSmartRepo) UnassignedAlerts(_ context.Context, since time.Time, _ i
 func (r *fakeSmartRepo) LastAssignedOn(context.Context) (time.Time, error) {
 	return r.lastAssigned, nil
 }
-func (r *fakeSmartRepo) SaveWindowPlan(_ context.Context, id string, plan domain.SmartWindowPlan) error {
-	r.plans[id] = plan
+func (r *fakeSmartRepo) SaveWindowPlan(_ context.Context, win domain.SmartWindow, plan domain.SmartWindowPlan) error {
+	if r.lostAt == "plan" {
+		return repository.ErrSmartWindowClaimLost
+	}
+	r.plans[win.ID] = plan
 	return nil
 }
-func (r *fakeSmartRepo) InterruptWindow(_ context.Context, id string) error {
-	r.interrupted = append(r.interrupted, id)
+func (r *fakeSmartRepo) InterruptWindow(_ context.Context, win domain.SmartWindow) error {
+	if r.lostAt == "interrupt" {
+		return repository.ErrSmartWindowClaimLost
+	}
+	r.interrupted = append(r.interrupted, win.ID)
 	return nil
 }
 func (r *fakeSmartRepo) PurgeClosedWindows(_ context.Context, before time.Time, _ int) (int64, error) {
@@ -147,20 +156,29 @@ func (r *fakeSmartRepo) WindowAlerts(context.Context, string) ([]domain.SmartAle
 	}
 	return r.windowAll, nil
 }
-func (r *fakeSmartRepo) ReleaseWindow(_ context.Context, id string, retryAt time.Time, lastError string) error {
-	r.released = append(r.released, id)
+func (r *fakeSmartRepo) ReleaseWindow(_ context.Context, win domain.SmartWindow, retryAt time.Time, lastError string) error {
+	if r.lostAt == "release" {
+		return repository.ErrSmartWindowClaimLost
+	}
+	r.released = append(r.released, win.ID)
 	r.releasedAt = append(r.releasedAt, retryAt)
 	r.finalError = lastError
 	return nil
 }
-func (r *fakeSmartRepo) RecordSmartIncidents(_ context.Context, res domain.SmartWindowResult) error {
+func (r *fakeSmartRepo) RecordSmartIncidents(_ context.Context, res domain.SmartWindowResult) (bool, error) {
+	if r.lostAt == "record" {
+		return false, repository.ErrSmartWindowClaimLost
+	}
 	if r.recordErr != nil {
-		return r.recordErr
+		return false, r.recordErr
 	}
 	r.recorded = append(r.recorded, res)
-	return nil
+	return !r.ended, nil
 }
 func (r *fakeSmartRepo) CompleteWindow(_ context.Context, res domain.SmartWindowResult) error {
+	if r.lostAt == "complete" {
+		return repository.ErrSmartWindowClaimLost
+	}
 	r.completed = append(r.completed, res)
 	return nil
 }
@@ -924,6 +942,125 @@ func TestOnAddsNoMemberNotesForAGroupItCouldNotRecord(t *testing.T) {
 	}
 	if len(repo.completed) != 1 || repo.completed[0].Outcome != domain.SmartOutcomeCreated {
 		t.Errorf("completed %+v, want CREATED", repo.completed)
+	}
+}
+
+// A window whose claim another worker took over is that worker's: whichever write finds out, the work stops there with
+// no error, and nothing is released or closed.
+func TestOnStopsWhenItsClaimWasTakenOver(t *testing.T) {
+	for _, tc := range []struct {
+		lostAt  string
+		creates int
+		notes   []string // the incidents noted
+	}{
+		{lostAt: "plan"},
+		{lostAt: "record", creates: 1, notes: []string{"smart-inc-1"}}, // the analysis note: no other run writes it
+		{lostAt: "complete", creates: 2, notes: []string{"smart-inc-1", "inc-a1", "inc-a2", "smart-inc-2", "inc-a3", "inc-a4"}},
+	} {
+		t.Run(tc.lostAt, func(t *testing.T) {
+			repo := newFakeSmartRepo()
+			repo.due, repo.windowAll, repo.lostAt = dueWindow(1), fourTypes(), tc.lostAt
+			incidents := &fakeSmartIncidents{repo: repo}
+			claimed, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: dbAndDiskGroups()}, incidents).FlushOnce(context.Background())
+			if err != nil || !claimed {
+				t.Fatalf("flush = %v, %v; want a quiet stop", claimed, err)
+			}
+			var noted []string
+			for _, u := range incidents.updates {
+				noted = append(noted, u.ID)
+			}
+			if len(incidents.creates) != tc.creates || !slices.Equal(noted, tc.notes) {
+				t.Errorf("%d creates, notes on %v; want %d, %v", len(incidents.creates), noted, tc.creates, tc.notes)
+			}
+			if len(repo.released) != 0 || len(repo.completed) != 0 {
+				t.Errorf("released %v, completed %+v; want neither", repo.released, repo.completed)
+			}
+		})
+	}
+	t.Run("release", func(t *testing.T) {
+		repo := newFakeSmartRepo()
+		repo.due, repo.windowAll, repo.lostAt = dueWindow(1), fourTypes(), "release"
+		ai := &fakeAnalyser{err: errors.New("connection refused")}
+		if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{repo: repo}).FlushOnce(context.Background()); err != nil {
+			t.Errorf("flush: %v, want a quiet stop", err)
+		}
+	})
+	t.Run("interrupt", func(t *testing.T) {
+		repo := newFakeSmartRepo()
+		repo.due, repo.windowAll, repo.lostAt = dueWindow(1), fourTypes(), "interrupt"
+		ctx, cancel := context.WithCancel(context.Background())
+		ai := &fakeAnalyser{err: context.Canceled, during: cancel}
+		_, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, &fakeSmartIncidents{repo: repo}).FlushOnce(ctx)
+		if !errors.Is(err, errSmartInterrupted) || errors.Is(err, repository.ErrSmartWindowClaimLost) {
+			t.Errorf("flush: %v, want the interruption alone", err)
+		}
+	})
+}
+
+// Every write names the claim it was made under, so the repository can refuse one that was taken over.
+func TestOnWritesUnderItsClaim(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due, repo.windowAll = dueWindow(1), threeTypes()
+	repo.due.ClaimedUntil = sw0.Add(15 * time.Minute)
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, &fakeSmartIncidents{repo: repo}).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.recorded) != 1 || len(repo.completed) != 1 {
+		t.Fatalf("recorded %d, completed %d; want 1, 1", len(repo.recorded), len(repo.completed))
+	}
+	for _, res := range []domain.SmartWindowResult{repo.recorded[0], repo.completed[0]} {
+		if !res.ClaimedUntil.Equal(sw0.Add(15 * time.Minute)) {
+			t.Errorf("written under claim %v, want the window's", res.ClaimedUntil)
+		}
+	}
+}
+
+// A smart incident someone resolved before its members were recorded resolved none of them, so their incidents get no
+// note saying that it does.
+func TestOnAddsNoMemberNotesWhenTheSmartIncidentAlreadyEnded(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due, repo.windowAll, repo.ended = dueWindow(1), threeTypes(), true
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents.updates) != 1 || len(incidents.notesOn("smart-inc-1")) != 1 {
+		t.Errorf("updates %+v, want the analysis note alone", incidents.updates)
+	}
+	if len(repo.completed) != 1 || repo.completed[0].Outcome != domain.SmartOutcomeCreated {
+		t.Errorf("completed %+v, want CREATED", repo.completed)
+	}
+}
+
+// An alert of a grouped type that joined the window after the plan was stored is not one of the group's members, so a
+// retry neither names it nor notes its incident: resolving the smart incident would not resolve it.
+func TestARetryLeavesOutAnAlertItsPlanDoesNotHave(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due, repo.windowAll = dueWindow(1), fourTypes()
+	incidents := &fakeSmartIncidents{repo: repo, failOn: map[string]bool{"Database outage": true}}
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: dbAndDiskGroups()}, incidents)
+	if _, err := w.FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.released) != 1 || len(incidents.creates) != 0 {
+		t.Fatalf("released %v, %d creates; want a retry before anything was raised", repo.released, len(incidents.creates))
+	}
+	late := repo.windowAll[0]
+	late.ID, late.Number, late.IncidentID, late.IncidentNumber = "late", "ALT-late", "inc-late", "INC-late"
+	late.ReceivedOn = late.ReceivedOn.Add(time.Minute)
+	repo.windowAll = append(repo.windowAll, late)
+	repo.due = dueWindow(2)
+	if _, err := w.FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents.creates) != 2 || len(incidents.notesOn("inc-a1")) != 1 {
+		t.Fatalf("%d creates, updates %+v; want both groups raised and noted", len(incidents.creates), incidents.updates)
+	}
+	if n := incidents.notesOn("inc-late"); len(n) != 0 {
+		t.Errorf("the late alert's incident was noted: %q", n)
+	}
+	if n := incidents.creates[0].WorkNotes; n == nil || strings.Contains(*n, "late") {
+		t.Errorf("creation note %v, want one that leaves the late alert out", n)
 	}
 }
 

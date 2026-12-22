@@ -389,7 +389,12 @@ func (w *SmartIncidentCreator) FlushOnce(ctx context.Context) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
-	return true, w.closeWindow(ctx, win)
+	if err := w.closeWindow(ctx, win); !errors.Is(err, repository.ErrSmartWindowClaimLost) {
+		return true, err
+	}
+	slog.WarnContext(ctx, "smart incident: work on a window outlived its claim and another worker took it over, it stops here",
+		"windowId", win.ID, "attempt", win.Attempts)
+	return true, nil
 }
 
 // closeWindow decides a window's groups once and, on, raises them. The groups are stored before the first incident
@@ -426,7 +431,7 @@ func (w *SmartIncidentCreator) closeWindow(ctx context.Context, win domain.Smart
 	if retry {
 		slog.WarnContext(ctx, "smart incident: analysis failed, the window will be tried again", "windowId", win.ID,
 			"attempt", win.Attempts, "err", err)
-		return w.repo.ReleaseWindow(ctx, win.ID, w.now().Add(smartRetryDelay(win.Attempts)), err.Error())
+		return w.repo.ReleaseWindow(ctx, win, w.now().Add(smartRetryDelay(win.Attempts)), err.Error())
 	}
 	plan := smartWindowPlan(win, types, groups, status)
 	if w.cfg.Mode != domain.SmartIncidentModeOn || len(plan.Incidents) == 0 {
@@ -438,7 +443,7 @@ func (w *SmartIncidentCreator) closeWindow(ctx context.Context, win domain.Smart
 		}
 		return w.complete(ctx, win, result, len(types))
 	}
-	if err := w.repo.SaveWindowPlan(ctx, win.ID, plan); err != nil {
+	if err := w.repo.SaveWindowPlan(ctx, win, plan); err != nil {
 		return err
 	}
 	w.refreshIncidents(ctx, win, types)
@@ -484,6 +489,7 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 				groupTypes = append(groupTypes, t)
 			}
 		}
+		groupTypes = membersOnly(groupTypes, rec.Members)
 		if len(groupTypes) == 0 {
 			// Its alerts are gone: nothing to raise, the group is still recorded.
 			result.Incidents = append(result.Incidents, rec)
@@ -497,7 +503,7 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 			if win.Attempts < w.cfg.MaxAttempts {
 				slog.WarnContext(ctx, "smart incident: creating a smart incident failed, the window will be tried again",
 					"windowId", win.ID, "group", rec.GroupIndex, "attempt", win.Attempts, "err", err)
-				return w.repo.ReleaseWindow(ctx, win.ID, w.now().Add(smartRetryDelay(win.Attempts)), err.Error())
+				return w.repo.ReleaseWindow(ctx, win, w.now().Add(smartRetryDelay(win.Attempts)), err.Error())
 			}
 			slog.ErrorContext(ctx, "smart incident: creating a smart incident failed on the window's last attempt, the window is recorded FAILED",
 				"windowId", win.ID, "group", rec.GroupIndex, "attempt", win.Attempts, "err", err)
@@ -509,18 +515,48 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 		rec.IncidentID = id
 		// Recorded now, not only when the window closes: a later group's failed create puts that off to a retry, and
 		// the member notes promise that resolving this incident resolves theirs, which the record makes true.
-		recordErr := w.repo.RecordSmartIncidents(ctx, domain.SmartWindowResult{WindowID: win.ID, Mode: w.cfg.Mode,
-			AnalysisStatus: plan.AnalysisStatus, Incidents: []domain.SmartIncidentRecord{rec}})
-		if recordErr != nil {
+		open, recordErr := w.repo.RecordSmartIncidents(ctx, domain.SmartWindowResult{WindowID: win.ID, ClaimedUntil: win.ClaimedUntil,
+			Mode: w.cfg.Mode, AnalysisStatus: plan.AnalysisStatus, Incidents: []domain.SmartIncidentRecord{rec}})
+		switch {
+		case recordErr == nil && !open:
+			slog.InfoContext(ctx, "smart incident: a smart incident ended before its alerts were recorded, their incidents stay as they are and get no note",
+				"windowId", win.ID, "group", rec.GroupIndex, "incidentId", id)
+		case recordErr != nil:
 			slog.WarnContext(ctx, "smart incident: recording a smart incident before its notes failed, its alerts' incidents get no note",
 				"windowId", win.ID, "group", rec.GroupIndex, "incidentId", id, "err", recordErr)
 		}
 		if created {
-			w.addNotes(ctx, win, rec, id, number, groupTypes, recordErr == nil)
+			w.addNotes(ctx, win, rec, id, number, groupTypes, open)
+		}
+		if errors.Is(recordErr, repository.ErrSmartWindowClaimLost) {
+			return recordErr
 		}
 		result.Incidents = append(result.Incidents, rec)
 	}
 	return w.complete(ctx, win, result, len(types))
+}
+
+// membersOnly returns the types with only their alerts among members: one that joined the window after the plan was stored
+// is in none of its groups, so nothing about a group names it.
+func membersOnly(types []*smartAlertType, members []domain.SmartMember) []*smartAlertType {
+	in := make(map[string]bool, len(members))
+	for _, m := range members {
+		in[m.AlertID] = true
+	}
+	var out []*smartAlertType
+	for _, t := range types {
+		only := *t
+		only.alerts = nil
+		for _, a := range t.alerts {
+			if in[a.ID] {
+				only.alerts = append(only.alerts, a)
+			}
+		}
+		if len(only.alerts) > 0 {
+			out = append(out, &only)
+		}
+	}
+	return out
 }
 
 // withCurrentIncidents returns the plan with each member's incident as its alert has it now; the grouping stays as
@@ -549,8 +585,9 @@ func withCurrentIncidents(plan domain.SmartWindowPlan, types []*smartAlertType) 
 // addNotes writes, once, by the run that raised the smart incident: the analysis as a second internal note on it, and
 // on each of its alerts' own incidents an internal note naming it, so both Activities tabs show the link. A note that
 // fails is logged and skipped: the incident exists, and a retry would find it by its tag and write nothing. The alerts'
-// incidents get none when the group is not recorded: resolving the smart incident would not resolve them yet.
-func (w *SmartIncidentCreator) addNotes(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, id, number string, types []*smartAlertType, recorded bool) {
+// incidents get none unless resolving the smart incident will resolve them (resolves): its group is recorded, and it had
+// not already ended by then.
+func (w *SmartIncidentCreator) addNotes(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, id, number string, types []*smartAlertType, resolves bool) {
 	noteCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: smartIncidentActor})
 	add := func(incidentID, note, kind string) {
 		if _, err := w.incidents.UpdateIncident(noteCtx, domain.UpdateIncidentRequest{ID: incidentID, WorkNotes: &note}); err != nil {
@@ -561,7 +598,7 @@ func (w *SmartIncidentCreator) addNotes(ctx context.Context, win domain.SmartWin
 	if note := smartAnalysisNote(rec, types); note != "" {
 		add(id, note, "analysis")
 	}
-	if !recorded {
+	if !resolves {
 		return
 	}
 	if number == "" {
@@ -640,7 +677,9 @@ func smartMemberNote(rec domain.SmartIncidentRecord, number string) string {
 func (w *SmartIncidentCreator) interrupt(ctx context.Context, win domain.SmartWindow, cause error) error {
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), smartIncidentInterruptTimeout)
 	defer cancel()
-	if err := w.repo.InterruptWindow(bg, win.ID); err != nil {
+	if err := w.repo.InterruptWindow(bg, win); errors.Is(err, repository.ErrSmartWindowClaimLost) {
+		return cause // another worker has it: there is nothing to give back
+	} else if err != nil {
 		return errors.Join(cause, err)
 	}
 	slog.InfoContext(bg, "smart incident: work on a window was interrupted, it will be claimed again", "windowId", win.ID)
@@ -757,6 +796,7 @@ func cleanSmartText(s string) string {
 }
 
 func (w *SmartIncidentCreator) complete(ctx context.Context, win domain.SmartWindow, result domain.SmartWindowResult, types int) error {
+	result.ClaimedUntil = win.ClaimedUntil
 	if err := w.repo.CompleteWindow(ctx, result); err != nil {
 		return err
 	}

@@ -873,7 +873,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it records it with
   its alerts' incidents (`RecordSmartIncidents`, so resolving it already works while the window waits for a retry), then
   adds the analysis as a second internal note on it and a note naming it on each of those incidents (`addNotes`; a
-  retry that finds it by its tag adds none). Resolving it resolves the open incidents its alerts raised
+  retry that finds it by its tag adds none). Every write for a claimed window names its claim (`ClaimedUntil`), so a worker
+  past its lease cannot overwrite the one that took over (`ErrSmartWindowClaimLost`). Resolving it resolves the open incidents its alerts raised
   (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry
   raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/smart-incident-creator.md`; the
