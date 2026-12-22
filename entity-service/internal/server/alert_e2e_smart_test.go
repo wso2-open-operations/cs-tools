@@ -472,13 +472,34 @@ func (h *alertE2E) waitSmartWindows(t *testing.T, service string, n int, within 
 	return wins
 }
 
-type smartIncidentRow struct{ id, incidentID, title string }
+type smartIncidentRow struct {
+	id, incidentID, title string
+	ai                    bool // the model's group, not one of the alerts it left out
+}
+
+// aiGeneratedOnly keeps the model's own groups.
+func aiGeneratedOnly(all []smartIncidentRow) []smartIncidentRow {
+	var out []smartIncidentRow
+	for _, si := range all {
+		if si.ai {
+			out = append(out, si)
+		}
+	}
+	return out
+}
 
 // smartIncidentsOf returns a window's AI-generated smart incidents in group order.
 func (h *alertE2E) smartIncidentsOf(t *testing.T, windowID string) []smartIncidentRow {
 	t.Helper()
-	rs, err := h.db.Query(context.Background(), `SELECT id::text, COALESCE(incident_id::text, ''), title FROM smart_incident
-		WHERE window_id = $1::uuid AND ai_generated ORDER BY group_index`, windowID)
+	return aiGeneratedOnly(h.allSmartIncidentsOf(t, windowID))
+}
+
+// allSmartIncidentsOf returns every smart incident of a window in group order, the one of the alerts the model left out
+// (leftover) too.
+func (h *alertE2E) allSmartIncidentsOf(t *testing.T, windowID string) []smartIncidentRow {
+	t.Helper()
+	rs, err := h.db.Query(context.Background(), `SELECT id::text, COALESCE(incident_id::text, ''), title, ai_generated FROM smart_incident
+		WHERE window_id = $1::uuid ORDER BY group_index`, windowID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +507,7 @@ func (h *alertE2E) smartIncidentsOf(t *testing.T, windowID string) []smartIncide
 	var out []smartIncidentRow
 	for rs.Next() {
 		var r smartIncidentRow
-		if err := rs.Scan(&r.id, &r.incidentID, &r.title); err != nil {
+		if err := rs.Scan(&r.id, &r.incidentID, &r.title, &r.ai); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, r)

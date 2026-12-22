@@ -87,7 +87,7 @@ It lists the demos. Type a number or a name; Enter takes the last one run locall
 `scripts/csm-compose/alert-e2e.sh demo 1`.
 
 The stack starts first, then each step prints as `STEP <n>`. The run ends with `PASSED`, the portal links of what it
-raised, and the cost of each model call. Everything stays up so that you can show the portal.
+raised, and the cost of each model call, a retried one too. Everything stays up so that you can show the portal.
 
 ### 4. Show it in the portal
 
@@ -166,6 +166,10 @@ Nothing is cleaned up for you. In the dev portal:
   (`-> incident INC...` or `its own incident INC...`) and resolve any that is still open. In demo 7 one always is: the
   unrelated alert's.
 - **Demos 2 and 4:** resolve each alert incident the run listed.
+- **A demo you stopped, or that failed before it listed the incidents:** alerts already sent still raise theirs. Wait a few
+  minutes, so that the window can close too. Then search the portal's alert list (`/operations/alerts`) for each service name
+  the run printed in STEP 1 (`e2e-...`; for demo 4 filter by the environment it printed, `demo-...`, since two of its
+  alerts have no service of their own), open every alert's incident and resolve what is still open, a smart incident first.
 
 Then close the terminal, so that the settings are gone.
 
@@ -212,7 +216,7 @@ failed and says how it differs. Rehearse it, and have demo 6 ready instead.
 | `attempt 1 failed: ...`, or `analysis FALLBACK, outcome NO_GROUP`, in demo 1 or 3 | The model call failed: a wrong key or URL, a gateway refusing it, or the model API busy. It is tried three times, but the demo may stop waiting before that | Local: `docker compose logs csm-ai-integration-service`. Dev: the entity-service and AI service logs, and the AI URL and credentials |
 | `no analysis note yet` on dev | Dev runs a build without the notes | Deploy a build that has them. The incidents are already raised: resolve them |
 | `'fallback' is local only` | Demo 5 stops a service | `scripts/csm-compose/alert-e2e.sh demo 5` |
-| You must stop a demo | | Ctrl-C once, and wait for the prompt; `signal: interrupt` and `FAIL` are normal then. Demo 5 starts the AI service again on its way out. Alerts already sent stay, on dev too |
+| You must stop a demo | | Ctrl-C once, and wait for the prompt; `signal: interrupt` and `FAIL` are normal then. Demo 5 starts the AI service again on its way out. Alerts already sent stay, on dev too: see "Clean up" |
 | `csm-ai-integration-service is still stopped`, or `could not be started again` | Docker could not start it after demo 5 | `docker compose start csm-ai-integration-service` |
 | `down` says a service is still pointed at the demo | One of its compose files is gone | Fix the error it prints, then run `scripts/csm-compose/alert-e2e.sh down` again |
 

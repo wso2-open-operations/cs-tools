@@ -453,6 +453,12 @@ smart_start() {
   COMPOSE+=(-f scripts/csm-compose/alert-e2e.smart.compose.yml)
 }
 
+# ai_usage prints the usage line of every model call of this run, one a retried window made again too: each run starts
+# the AI service in a new container, so its log holds no other run's.
+ai_usage() {
+  "${COMPOSE[@]}" logs --no-log-prefix csm-ai-integration-service 2>&1 | grep 'smart incident analyse: token usage' || echo "no model call was made"
+}
+
 smart() {
   smart_start
   start_service v2
@@ -469,7 +475,7 @@ smart() {
     ALERT_E2E_SERVICEBUS="$SB_LOCAL" ALERT_E2E_SB_PRIORITY=alert-priority-e2e ALERT_E2E_SB_STANDARD=alert-standard-e2e \
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 15m) || rc=$?
   log "model calls: token usage and estimated cost (counts only)"
-  "${COMPOSE[@]}" logs --no-log-prefix csm-ai-integration-service 2>&1 | grep 'smart incident analyse: token usage' || echo "no model call was made"
+  ai_usage
   if [ "$rc" -ne 0 ]; then
     echo "--- entity-service log (smart incident lines)" >&2
     "${COMPOSE[@]}" logs alert-entity-service 2>&1 | grep -i 'smart incident' | tail -20 >&2
@@ -586,13 +592,7 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
   local restored=1
   if demo_cleanup; then trap - EXIT INT TERM; else restored=0; demo_traps; fi
   log "model calls: token usage and estimated cost (counts only)"
-  local calls
-  calls=$(demo_field "$entry" 3)
-  if [ "$calls" -gt 0 ]; then
-    "${COMPOSE[@]}" logs --no-log-prefix csm-ai-integration-service 2>&1 | grep 'smart incident analyse: token usage' | tail -"$calls" || echo "no model call was made"
-  else
-    echo "none: this demo makes no model call"
-  fi
+  ai_usage
   if [ "$rc" -ne 0 ]; then
     echo "--- entity-service log (smart incident lines)" >&2
     "${COMPOSE[@]}" logs alert-entity-service 2>&1 | grep -i 'smart incident' | tail -20 >&2

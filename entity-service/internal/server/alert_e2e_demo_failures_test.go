@@ -198,8 +198,9 @@ func (h *alertE2E) demoServices(t *testing.T) {
 
 // demoTwoCausesAtOnce is D7: one service has two unrelated failures at the same time, and an alert neither explains. They
 // share one window and one model call; the model tells the causes apart, so each gets its own smart incident and the
-// unrelated alert keeps only its own incident. The split is the model's, so it can differ from run to run: then the
-// demo still shows what it raised, and fails saying how it differs.
+// unrelated alert keeps only its own incident. The split is the model's, so it can differ from run to run, grouping
+// nothing or leaving out alerts that then get a smart incident of their own included: the demo still shows what was
+// raised, and fails saying how it differs.
 func (h *alertE2E) demoTwoCausesAtOnce(t *testing.T) {
 	r := h.newDemoRun(t)
 	service, env := r.d.service, r.d.env
@@ -224,9 +225,9 @@ func (h *alertE2E) demoTwoCausesAtOnce(t *testing.T) {
 	r.closed(w)
 
 	r.step("One model call: Claude separates the %d alert types by root cause", len(rows))
-	smart := r.analysed(w)
+	smart := r.answered(w)
 
-	r.step("The creator raises one smart incident per cause")
+	r.step("The creator raises one smart incident per group")
 	r.raised(smart)
 	var groups [][]string
 	grouped := map[string]bool{}
@@ -240,14 +241,21 @@ func (h *alertE2E) demoTwoCausesAtOnce(t *testing.T) {
 	}
 	for _, row := range rows {
 		if !grouped[row.ID] {
-			say("%s is in neither: it keeps its own incident %s", row.ID, h.number(t, str(row.IncidentID)))
+			say("%s is in no smart incident: it keeps only its own incident %s", row.ID, h.number(t, str(row.IncidentID)))
 		}
 	}
 
-	r.step("Each smart incident's analysis is an internal note on it, and each grouped alert's own incident names its smart incident")
-	r.notes(smart)
-
-	r.links(fmt.Sprintf("the %d smart incident(s)", len(smart)), smartIncidentIDs(smart)...)
+	if len(smart) > 0 {
+		r.step("Each smart incident's analysis is an internal note on it, and each grouped alert's own incident names its smart incident")
+		r.notes(smart)
+		r.links(fmt.Sprintf("the %d smart incident(s)", len(smart)), smartIncidentIDs(smart)...)
+	} else {
+		var own []string
+		for _, row := range rows {
+			own = append(own, str(row.IncidentID))
+		}
+		r.links("the alerts' own incidents: the model grouped nothing", own...)
+	}
 	if err := splitByCause(groups); err != nil {
 		t.Errorf("the model grouped the alerts differently this time: %v. Its wording and grouping can vary; run the demo again", err)
 	}

@@ -319,7 +319,34 @@ func (r *demoRun) analysed(w demoWindow) []smartIncidentRow {
 	if len(smart) == 0 {
 		r.t.Fatal("outcome CREATED but no AI-generated smart incident recorded")
 	}
+	r.analyses(smart)
+	return smart
+}
+
+// modelAnswered reports whether a closed window holds the model's answer, a grouping of nothing included.
+func modelAnswered(o demoOutcome) bool {
+	return o.analysis == "OK" && (o.outcome == "CREATED" || o.outcome == "NO_GROUP")
+}
+
+// answered waits for an analysed window like analysed, but takes any answer of the model: it returns every smart
+// incident of the window, one of the alerts the model left out too, and none when it grouped nothing.
+func (r *demoRun) answered(w demoWindow) []smartIncidentRow {
+	o := r.outcome(w, 30*time.Second+2*time.Minute, "analysis request sent to csm-ai-integration-service -> Claude")
+	if !modelAnswered(o) {
+		r.t.Fatalf("window %s: analysis %s, outcome %s (last error %q); see the AI service's log", w.id, o.analysis, o.outcome, scrubURLs(o.lastError))
+	}
+	smart := r.h.allSmartIncidentsOf(r.t, w.id)
+	r.analyses(smart)
+	return smart
+}
+
+// analyses says each smart incident's analysis.
+func (r *demoRun) analyses(smart []smartIncidentRow) {
 	for _, si := range smart {
+		if !si.ai {
+			say("title:     %s (no analysis: the alerts the model left out)", si.title)
+			continue
+		}
 		var summary, reasoning string
 		if err := r.h.db.QueryRow(context.Background(), `SELECT COALESCE(summary, ''), COALESCE(reasoning, '') FROM smart_incident WHERE id = $1::uuid`, si.id).
 			Scan(&summary, &reasoning); err != nil {
@@ -332,7 +359,6 @@ func (r *demoRun) analysed(w demoWindow) []smartIncidentRow {
 			say("root cause %d (confidence %d): %s", c.rank, c.confidence, c.description)
 		}
 	}
-	return smart
 }
 
 // raised checks each smart incident was raised and each member links its alert's own incident, and says them.
@@ -341,10 +367,14 @@ func (r *demoRun) raised(smart []smartIncidentRow) {
 		if si.incidentID == "" {
 			r.t.Fatalf("smart incident %q was recorded but not raised", si.title)
 		}
+		how := "AI-generated"
+		if !si.ai {
+			how = "the alerts the model left out"
+		}
 		if r.h.dev {
-			say("smart incident %s  (AI-generated; it places calls only if dev's ALERT_SMART_INCIDENT_BY_CALL is on)", r.h.number(r.t, si.incidentID))
+			say("smart incident %s  (%s; it places calls only if dev's ALERT_SMART_INCIDENT_BY_CALL is on)", r.h.number(r.t, si.incidentID), how)
 		} else {
-			say("smart incident %s  (AI-generated, no call placed: ALERT_SMART_INCIDENT_BY_CALL is off)", r.h.number(r.t, si.incidentID))
+			say("smart incident %s  (%s, no call placed: ALERT_SMART_INCIDENT_BY_CALL is off)", r.h.number(r.t, si.incidentID), how)
 		}
 		for _, m := range r.h.smartMembers(r.t, si.id) {
 			if want := r.own[m.alertNumber]; m.incidentID != want {
@@ -359,16 +389,18 @@ func (r *demoRun) raised(smart []smartIncidentRow) {
 func (r *demoRun) notes(smart []smartIncidentRow) {
 	for _, si := range smart {
 		number := r.h.number(r.t, si.incidentID)
-		var analysisNote string
-		eventually(r.t, 30*time.Second, "analysis note", func() (bool, string) {
-			for _, n := range r.h.workNotes(r.t, si.incidentID) {
-				if strings.HasPrefix(n, "Smart incident analysis") {
-					analysisNote = n
+		if si.ai { // a group of the alerts the model left out has no analysis to note
+			var analysisNote string
+			eventually(r.t, 30*time.Second, "analysis note", func() (bool, string) {
+				for _, n := range r.h.workNotes(r.t, si.incidentID) {
+					if strings.HasPrefix(n, "Smart incident analysis") {
+						analysisNote = n
+					}
 				}
-			}
-			return analysisNote != "", "no analysis note yet on " + number
-		})
-		say("%s: %s", number, strings.SplitN(noteText(analysisNote), "\n", 2)[0])
+				return analysisNote != "", "no analysis note yet on " + number
+			})
+			say("%s: %s", number, strings.SplitN(noteText(analysisNote), "\n", 2)[0])
+		}
 		noted := map[string]bool{}
 		for _, m := range r.h.smartMembers(r.t, si.id) {
 			if noted[m.incidentID] {

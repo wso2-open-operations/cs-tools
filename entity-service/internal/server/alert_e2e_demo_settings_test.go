@@ -134,6 +134,7 @@ func TestSplitByCause(t *testing.T) {
 		{"a group mixes the causes", [][]string{{db[0], tls[0]}, {db[1], tls[1]}}, "mixes"},
 		{"the unrelated alert is grouped", [][]string{append([]string{demoUnrelated.name}, db...), tls}, demoUnrelated.name},
 		{"one cause split in two", [][]string{db, db}, "share"},
+		{"the alerts the model left out became a third", [][]string{db, tls, {demoTwoCauses[0].alerts[2].name, demoUnrelated.name}}, "3 smart incident"},
 	} {
 		err := splitByCause(tc.groups)
 		if tc.want == "" {
@@ -145,6 +146,33 @@ func TestSplitByCause(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error %v, want one saying %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+// TestModelAnswered: D7 goes on when the model answered, whether or not it grouped anything; every other close is a failure.
+func TestModelAnswered(t *testing.T) {
+	for _, tc := range []struct {
+		analysis, outcome string
+		want              bool
+	}{
+		{"OK", "CREATED", true},
+		{"OK", "NO_GROUP", true},
+		{"FALLBACK", "NO_GROUP", false},
+		{"OK", "FAILED", false},
+		{"SKIPPED", "AUTO_RESOLVED", false},
+		{"", "", false},
+	} {
+		if got := modelAnswered(demoOutcome{analysis: tc.analysis, outcome: tc.outcome}); got != tc.want {
+			t.Errorf("analysis %q, outcome %q: %v, want %v", tc.analysis, tc.outcome, got, tc.want)
+		}
+	}
+}
+
+// TestAIGeneratedOnly: the leftover group is a smart incident too, but not one of the model's.
+func TestAIGeneratedOnly(t *testing.T) {
+	got := aiGeneratedOnly([]smartIncidentRow{{id: "a", ai: true}, {id: "leftover"}, {id: "b", ai: true}})
+	if len(got) != 2 || got[0].id != "a" || got[1].id != "b" {
+		t.Errorf("got %+v, want a and b", got)
 	}
 }
 
