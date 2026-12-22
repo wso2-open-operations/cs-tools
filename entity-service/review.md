@@ -68,6 +68,10 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A write checked against a stored value read before its transaction (the special rotation span) carries what it read and is
       refused under the lock if the stored value changed; a concurrent switch could restore a span the check no longer allowed.
 
+- [ ] A write that is allowed only while another row is in some state (`INSERT ... SELECT ... WHERE state = ...`) locks that row
+      (`FOR SHARE`) while it checks it: under READ COMMITTED the statement reads its snapshot, so a closure committed meanwhile was
+      not seen and a call request could still land on a closed case (caught in review on the call request case-state check).
+
 ## API design and naming
 
 - [ ] New endpoint: name/shape checked against GitHub's REST API conventions
