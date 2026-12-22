@@ -36,6 +36,8 @@ both are listed. The edge URL is shown as scheme, host and path only, never with
 
 ## How to run it
 
+To show a smart incident demo to people, follow `smart-incident-demo-runbook.md`; the table below is the reference.
+
 | Target | Command | What it uses |
 |---|---|---|
 | Local | `scripts/csm-compose/alert-e2e.sh` | The edge stand-in, the base stack's `postgres` (and `kafka`, if running, for `incident.created`), a copy of `csm_platform` as `csm_alert_e2e`, LocalStack SQS, the Service Bus emulator, this checkout built as `alert-entity-service`. `ALERT_E2E_KEEP=1` leaves it up; `down` removes it. |
