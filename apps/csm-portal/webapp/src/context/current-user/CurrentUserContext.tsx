@@ -87,7 +87,7 @@ export function CurrentUserProvider({
   const asksMembership = getPortalAccess(data?.roles).isSmeScheduleOnly;
   const catalogue = useScheduleCatalogue(asksMembership);
   const smeMembership =
-    asksMembership && catalogue.data
+    asksMembership && catalogue.data && !catalogue.isError
       ? catalogue.data.teams.some((t) => t.family === "SME")
       : undefined;
 
