@@ -11295,6 +11295,12 @@ still not one of the operations `AccessService` is wired into (see that
 section's "Not yet wired" list), and the `x-user-id-token` is read only to
 attribute writes (`created_by`/`updated_by`, `opened_by_id`).
 
+**Create needs the case in an open working state** (`callRequestOpenCaseStates`: WORK_IN_PROGRESS,
+AWAITING_INFO, WAITING_ON_WSO2, SOLUTION_PROPOSED, REOPENED), checked inside the INSERT's own WHERE
+(`caseLikeOwnStateColumn`); any other state is a 409 naming it, a missing case stays 404. Announcements
+are not checked. The legacy system refused the rest; the CSM portal's `CALL_REQUEST_ALLOWED_CASE_STATES`
+is the same list, so change both together.
+
 All four `CallRequestService` methods are implemented. `state` maps to
 `customer_call_state_enum` by upper/lower-casing (all eight labels match
 `domain.CallRequestStateType` exactly -- `CANCELED` both sides, no spelling
