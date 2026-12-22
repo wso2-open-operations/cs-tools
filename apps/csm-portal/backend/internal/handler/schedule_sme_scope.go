@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
@@ -74,22 +75,14 @@ func (h *ScheduleHandler) WithSmeScope(access *AccessGuard, me userMeGetter) *Sc
 }
 
 // smeLimited reports whether the caller is limited to their own SME teams: a
-// guard is wired, the caller holds product_team and does not hold PermWrite
-// (cs_engineer and admin, the roles that see every schedule). Holding PermView
-// as well (a viewer) does not lift it: a viewer's own role never offers Team
-// Schedule, so product_team is the only reason they are here and the narrowing
-// it brings must hold. A caller without product_team is never narrowed: the
-// route floor already refuses anyone who holds neither.
+// guard is wired, and they hold product_team without PermWrite (cs_engineer
+// and admin see every schedule). Holding viewer too does not lift it, because
+// product_team is the only reason a viewer reaches Team Schedule.
 func (h *ScheduleHandler) smeLimited(user *middleware.UserInfo) bool {
 	if h.access == nil || h.access.Permits(PermWrite, user.Roles) {
 		return false
 	}
-	for _, key := range h.access.RolesFor(user.Roles) {
-		if key == "product_team" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(h.access.RolesFor(user.Roles), "product_team")
 }
 
 // smeScopeFor works out the caller's scope. restricted is false for a caller
@@ -312,11 +305,9 @@ func narrowUserIDsBody(body []byte, scope *smeScope) ([]byte, error) {
 	return body, nil
 }
 
-// filterCatalogue keeps the scope's own SME teams (with their members), and
-// every SME rota. The rotas of other SME teams stay so the page can list them
-// greyed out; a rota is a name and a code and names nobody, and what is read
-// under it is still narrowed to the caller's teams. CRE and SRE rotas go. The
-// zones, shifts and absence kinds are vocabulary and name nobody.
+// filterCatalogue keeps the scope's own SME teams (with their members) and every
+// SME rota. A rota names nobody, so other SME rotas stay for the page to grey
+// out. CRE and SRE rotas go.
 func filterCatalogue(raw []byte, scope *smeScope) ([]byte, error) {
 	m := map[string]json.RawMessage{}
 	if err := json.Unmarshal(raw, &m); err != nil {
