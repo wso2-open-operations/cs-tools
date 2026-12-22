@@ -571,7 +571,9 @@ func (s *caseService) validateDeployedProductCategoryForType(ctx context.Context
 
 // requireProjectAcceptsS0 refuses severity S0 (catastrophic) on a case whose
 // project's type does not list S0 in project_type.accepted_severity_values
-// (migration 0130: only Managed Cloud Subscription does). A case with no
+// (migrations 0130 and 0326: Managed Cloud Subscription and Internal App
+// Support). The list is read, not a type name, because the customer portal
+// offers S0 from the same list. A case with no
 // project, or a project with no type, does not accept it either. Called only
 // when a write would make a case S0: create, a severity change, a transfer
 // into "case". Nil-safe like validateDeployedProductCategoryForType: without
@@ -589,7 +591,7 @@ func (s *caseService) requireProjectAcceptsS0(ctx context.Context, projectID str
 			return nil
 		}
 	}
-	return &apierror.ValidationError{Msg: "severity catastrophic (S0) is only allowed for Managed Cloud Subscription projects"}
+	return &apierror.ValidationError{Msg: "severity catastrophic (S0) is not accepted for this project's type"}
 }
 
 // CreateCase implements CaseService.
@@ -1749,9 +1751,10 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		if cv.Type != nil && *cv.Type == "service_request" {
 			return s.updateServiceRequestSeverity(ctx, req)
 		}
-		// Raising a case to S0 needs a project that accepts it. A case already
-		// at S0 is left alone, so re-sending its severity is not refused.
-		if *req.Severity == domain.CaseSeverityCatastrophic && (cv.Severity == nil || *cv.Severity != domain.CaseSeverityCatastrophic) {
+		// S0 needs a project that accepts it. Checked on every S0 write, even
+		// for a case read as S0 already: that read is not locked, so a
+		// downgrade committed after it would otherwise let S0 back unchecked.
+		if *req.Severity == domain.CaseSeverityCatastrophic {
 			projectID := ""
 			if cv.ProjectDetails != nil {
 				projectID = cv.ProjectDetails.ID
