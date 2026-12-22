@@ -441,7 +441,30 @@ func (w *SmartIncidentCreator) closeWindow(ctx context.Context, win domain.Smart
 	if err := w.repo.SaveWindowPlan(ctx, win.ID, plan); err != nil {
 		return err
 	}
+	w.refreshIncidents(ctx, win, types)
 	return w.raise(ctx, win, plan, types)
+}
+
+// refreshIncidents reads again which incident each of the window's alerts is linked to: the processor can link one
+// while the analysis runs, and the notes must name it. Best effort: a failed read keeps the incidents read before.
+func (w *SmartIncidentCreator) refreshIncidents(ctx context.Context, win domain.SmartWindow, types []*smartAlertType) {
+	alerts, err := w.repo.WindowAlerts(ctx, win.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "smart incident: reading the alerts' incidents again failed, those read before the analysis are used",
+			"windowId", win.ID, "err", err)
+		return
+	}
+	byID := make(map[string]domain.SmartAlert, len(alerts))
+	for _, a := range alerts {
+		byID[a.ID] = a
+	}
+	for _, t := range types {
+		for i := range t.alerts {
+			if a, ok := byID[t.alerts[i].ID]; ok && a.IncidentID != "" {
+				t.alerts[i].IncidentID, t.alerts[i].IncidentNumber = a.IncidentID, a.IncidentNumber
+			}
+		}
+	}
 }
 
 // raise creates the plan's incidents, each found first by its tag, and closes the window. A failed create is tried

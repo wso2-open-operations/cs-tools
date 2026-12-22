@@ -304,3 +304,7 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] When an optional analysis (an AI call) fails beside a flow that already covers its input, it records the failure and
       raises nothing: the smart incident fallback raised one incident of every firing type on top of the alerts' own
       incidents, and resolving it would have resolved unrelated ones.
+- [ ] Data read before a slow outside call (an AI analysis) that another worker can change meanwhile is read again
+      before it is acted on: a smart incident's member notes missed an incident the processor linked during the analysis.
+- [ ] A script that stops a service or changes shared state sets the trap that undoes it before doing so, and clears it
+      only after the undo: an interrupt between the two left the AI service stopped (alert-e2e.sh's fallback demo).

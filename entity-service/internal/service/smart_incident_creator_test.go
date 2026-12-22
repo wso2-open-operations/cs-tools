@@ -50,6 +50,7 @@ type fakeSmartRepo struct {
 	due        *domain.SmartWindow
 	dueQueue   []domain.SmartWindow // claimed after due, in order (the run loop's test)
 	windowAll  []domain.SmartAlert
+	alertsErr  error // WindowAlerts' error, when set
 	released   []string
 	releasedAt []time.Time
 	completed  []domain.SmartWindowResult
@@ -139,6 +140,9 @@ func (r *fakeSmartRepo) withPlan(w domain.SmartWindow) domain.SmartWindow {
 	return w
 }
 func (r *fakeSmartRepo) WindowAlerts(context.Context, string) ([]domain.SmartAlert, error) {
+	if r.alertsErr != nil {
+		return nil, r.alertsErr
+	}
 	return r.windowAll, nil
 }
 func (r *fakeSmartRepo) ReleaseWindow(_ context.Context, id string, retryAt time.Time, lastError string) error {
@@ -171,11 +175,16 @@ type fakeAnalyser struct {
 	err   error
 	calls int
 	got   smartincident.Request
+	// during runs while the analysis does, when set.
+	during func()
 }
 
 func (a *fakeAnalyser) Analyse(_ context.Context, req smartincident.Request) (smartincident.Result, error) {
 	a.calls++
 	a.got = req
+	if a.during != nil {
+		a.during()
+	}
 	return a.res, a.err
 }
 
@@ -740,6 +749,53 @@ func TestOnAddsTheAnalysisAsASecondInternalNote(t *testing.T) {
 	}
 	if strings.Contains(*incidents.creates[0].WorkNotes, "The database is down") {
 		t.Error("the creation note still carries only the alerts, not the model's text")
+	}
+}
+
+// An alert the processor linked to its incident only while the analysis ran is not missed: the creation note lists that
+// incident, and it gets its member note.
+func TestOnNotesAnIncidentLinkedDuringTheAnalysis(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	before := threeTypes()
+	for i := range before {
+		if before[i].ID == "a2" {
+			before[i].IncidentID, before[i].IncidentNumber = "", ""
+		}
+	}
+	repo.windowAll = before
+	incidents := &fakeSmartIncidents{repo: repo}
+	ai := &fakeAnalyser{res: analysedGroup(), during: func() { repo.windowAll = threeTypes() }}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents.creates) != 1 {
+		t.Fatalf("creates %d, want 1", len(incidents.creates))
+	}
+	if notes := incidents.notesOn("inc-a2"); len(notes) != 1 {
+		t.Errorf("notes on the incident linked during the analysis %q, want one", notes)
+	}
+	if note := *incidents.creates[0].WorkNotes; !strings.Contains(note, "INC-a2") {
+		t.Errorf("the creation note lacks the incident linked during the analysis: %s", note)
+	}
+}
+
+// Reading the incidents again is best effort: when it fails, the smart incident is still raised, with the notes for the
+// incidents known before the analysis.
+func TestOnRaisesWhenTheIncidentsCannotBeReadAgain(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = threeTypes()
+	incidents := &fakeSmartIncidents{repo: repo}
+	ai := &fakeAnalyser{res: analysedGroup(), during: func() { repo.alertsErr = errors.New("connection reset") }}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents.creates) != 1 || len(repo.completed) != 1 || repo.completed[0].Outcome != domain.SmartOutcomeCreated {
+		t.Fatalf("creates %d, completed %+v; want the smart incident raised", len(incidents.creates), repo.completed)
+	}
+	if notes := incidents.notesOn("inc-a2"); len(notes) != 1 {
+		t.Errorf("notes on a member incident %q, want one", notes)
 	}
 }
 

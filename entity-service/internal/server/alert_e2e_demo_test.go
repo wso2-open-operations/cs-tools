@@ -264,6 +264,15 @@ type demoOutcome struct {
 	attempts                     int
 }
 
+// demoRetryHoldMax tells a failed attempt from a running one: a failure holds the window a minute or two, a claim five.
+const demoRetryHoldMax = 4 * time.Minute
+
+// failedAttempt reports whether the window's latest attempt failed and has not been said yet; failedFor is the last
+// attempt said to have failed.
+func failedAttempt(o demoOutcome, failedFor int, retryAt, now time.Time) bool {
+	return o.outcome == "" && o.lastError != "" && o.attempts > failedFor && retryAt.Sub(now) < demoRetryHoldMax
+}
+
 // outcome waits until the creator has closed the window, saying each attempt as it happens (claimed says what a claim
 // does), each failed one with its error and when it is tried again. A failed attempt is told apart from a running one
 // by its hold: a claim holds the window for the creator's lease (5 minutes), a failure releases it until the retry,
@@ -284,7 +293,7 @@ func (r *demoRun) outcome(w demoWindow, within time.Duration, claimed string) de
 		case o.attempts > said:
 			said, lastSaid = o.attempts, time.Now()
 			say("claimed (attempt %d): %s", o.attempts, claimed)
-		case o.outcome == "" && o.lastError != "" && o.attempts > failedFor && time.Until(retryAt) < 4*time.Minute:
+		case failedAttempt(o, failedFor, retryAt, time.Now()):
 			failedFor, lastSaid = o.attempts, time.Now()
 			say("attempt %d failed: %s", o.attempts, scrubURLs(o.lastError))
 			say("the creator tries again at %s", retryAt.Local().Format("15:04:05"))
@@ -674,8 +683,8 @@ func (h *alertE2E) demoFallback(t *testing.T) {
 
 	r.step("The creator asks the AI service, which is down: it tries 3 times, a minute and then two minutes apart, then falls back")
 	o := r.outcome(w, 30*time.Second+5*time.Minute, "analysis request sent to csm-ai-integration-service")
-	if o.outcome != "NO_GROUP" || o.analysis != "FALLBACK" {
-		t.Fatalf("window %s: outcome %s, analysis %s; want NO_GROUP, FALLBACK", w.id, o.outcome, o.analysis)
+	if o.outcome != "NO_GROUP" || o.analysis != "FALLBACK" || o.attempts != 3 {
+		t.Fatalf("window %s: outcome %s, analysis %s after %d attempt(s); want NO_GROUP, FALLBACK after 3", w.id, o.outcome, o.analysis, o.attempts)
 	}
 	if si := h.smartIncidentsOf(t, w.id); len(si) != 0 {
 		t.Fatalf("window %s recorded %d smart incident(s), want none", w.id, len(si))

@@ -91,6 +91,9 @@ DEMOS=(
   "fallback|The AI service is down: every alert still gets its incident and the window falls back|0|local|3 alert incidents, no smart incident"
 )
 
+# DEMO_STATE keeps the last demo run on each target, outside the repository.
+DEMO_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/alert-e2e"
+
 demo_field() { # entry field(1-5)
   local IFS='|' f
   read -ra f <<< "$1"
@@ -116,12 +119,10 @@ demo_key() { # target choice
 # demo_choice prints the key of the demo to run on a target (local or dev): the one named (an argument, else
 # ALERT_E2E_DEMO), else the one picked from the numbered menu, where Enter takes the last demo run on that target (the
 # first before any). Without a terminal (CI), or ALERT_E2E_DEMO_ASK=1, it does not ask: it takes that default. The choice
-# is remembered in ${XDG_STATE_HOME:-~/.local/state}/alert-e2e/last-demo-<target>, outside the repository. The menu
-# goes to stderr, the key to stdout.
+# is not remembered here: remember_demo does that once the demo starts. The menu goes to stderr, the key to stdout.
 demo_choice() { # target [name]
-  local target=$1 named=${2:-${ALERT_E2E_DEMO:-}} dir file last="" key rc i=0 e answer
-  dir="${XDG_STATE_HOME:-$HOME/.local/state}/alert-e2e"
-  file="$dir/last-demo-$target"
+  local target=$1 named=${2:-${ALERT_E2E_DEMO:-}} file last="" key rc i=0 e answer
+  file="$DEMO_STATE/last-demo-$target"
   [ -f "$file" ] && last=$(head -1 "$file")
   if [ -n "$named" ]; then
     key=$(demo_key "$target" "$named") && rc=0 || rc=$?
@@ -165,8 +166,40 @@ demo_choice() { # target [name]
       echo "demo: $key (the last one run on $target; name another with 'alert-e2e.sh $cmd <number|name>')" >&2
     fi
   fi
-  mkdir -p "$dir" && printf '%s\n' "$key" > "$file"
   printf '%s\n' "$key"
+}
+
+# remember_demo makes ALERT_E2E_DEMO the last demo run on a target, the menu's default. Called as the demo starts, so
+# one that was only picked, or stopped at a check or the dev confirmation, does not replace it.
+remember_demo() { # target
+  { mkdir -p "$DEMO_STATE" && printf '%s\n' "$ALERT_E2E_DEMO" > "$DEMO_STATE/last-demo-$1"; } ||
+    echo "could not remember the demo in $DEMO_STATE: the menu's default stays as it was" >&2
+}
+
+# demo_cleanup stops the Chat follower and starts the AI service again if the fallback demo stopped it. It runs when
+# the demo ends and, through demo_traps, on whatever else ends the script. Signals are ignored meanwhile (docker
+# compose too), so a second Ctrl-C cannot leave the AI service stopped.
+DEMO_FOLLOWER=""
+DEMO_AI_STOPPED=""
+demo_cleanup() {
+  trap '' INT TERM
+  if [ -n "$DEMO_FOLLOWER" ]; then
+    kill -- -"$DEMO_FOLLOWER" 2>/dev/null || true
+    wait "$DEMO_FOLLOWER" 2>/dev/null || true # reaped quietly: bash 3.2 would print "Terminated"
+    DEMO_FOLLOWER=""
+  fi
+  if [ -n "$DEMO_AI_STOPPED" ]; then
+    DEMO_AI_STOPPED=""
+    log "starting csm-ai-integration-service again"
+    "${COMPOSE[@]}" start csm-ai-integration-service ||
+      echo "csm-ai-integration-service could not be started again: run 'docker compose start csm-ai-integration-service'" >&2
+  fi
+}
+
+demo_traps() {
+  trap demo_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 }
 
 # compose_files_of prints, one per line, the compose files a running service was started with (its compose label),
@@ -505,8 +538,11 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
   local entry e
   for e in "${DEMOS[@]}"; do [ "$(demo_field "$e" 1)" = "$ALERT_E2E_DEMO" ] && entry=$e; done
   log "demo $ALERT_E2E_DEMO: $(demo_field "$entry" 2)"
+  remember_demo local
+  demo_traps # before the AI service is stopped, so whatever ends the script from here on starts it again
   if [ "$ALERT_E2E_DEMO" = fallback ]; then
     log "stopping csm-ai-integration-service: the creator cannot reach the AI during this demo"
+    DEMO_AI_STOPPED=1
     "${COMPOSE[@]}" stop csm-ai-integration-service >/dev/null
     export ALERT_E2E_DEMO_AI_DOWN=1
   fi
@@ -521,12 +557,8 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
       -e 's/.*msg="[a-z]+: ([^"]*)".* incident=([A-Z]+[0-9]+).*/   [chat] \2: \1/; t' \
       -e 's/.*msg="[a-z]+: ([^"]*)".*incidentId=([0-9a-f]{8})[^ ]*.*/   [chat] incident \2...: \1/; t' \
       -e 's/.*msg="[a-z]+: ([^"]*)".*/   [chat] \1/'; } </dev/null &
-  local follower=$!
+  DEMO_FOLLOWER=$!
   set +m
-  # shellcheck disable=SC2064 # the id is fixed now, while it is in scope
-  trap "kill -- -$follower 2>/dev/null || true" EXIT
-  # shellcheck disable=SC2064
-  trap "kill -- -$follower 2>/dev/null || true; [ \"\$ALERT_E2E_DEMO\" != fallback ] || ${COMPOSE[*]} start csm-ai-integration-service >/dev/null 2>&1; exit 130" INT TERM
   local rc=0
   (cd entity-service && ALERT_E2E=1 ALERT_E2E_MODE=demo ALERT_E2E_TARGET=local ALERT_E2E_DEMO="$ALERT_E2E_DEMO" \
     ALERT_E2E_DATABASE_URL="postgres://postgres:devpassword@127.0.0.1:5433/$DB?sslmode=disable" \
@@ -538,13 +570,8 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
     ALERT_E2E_SERVICEBUS="$SB_LOCAL" ALERT_E2E_SB_PRIORITY=alert-priority-e2e ALERT_E2E_SB_STANDARD=alert-standard-e2e \
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 10m) || rc=$?
   sleep 5 # the card follows the incident by a moment
-  kill -- -"$follower" 2>/dev/null || true
-  wait "$follower" 2>/dev/null || true # reaped quietly: bash 3.2 would print "Terminated"
+  demo_cleanup
   trap - EXIT INT TERM
-  if [ "$ALERT_E2E_DEMO" = fallback ]; then
-    log "starting csm-ai-integration-service again"
-    "${COMPOSE[@]}" start csm-ai-integration-service >/dev/null
-  fi
   log "model calls: token usage and estimated cost (counts only)"
   local calls
   calls=$(demo_field "$entry" 3)
@@ -656,6 +683,7 @@ demo_dev() {
     export ALERT_E2E_EDGE_HEADER="Ocp-Apim-Subscription-Key: $key"
   fi
   export ALERT_E2E_RUN="${ALERT_E2E_RUN:-dev$(date +%s)}"
+  remember_demo dev
   log "demo $ALERT_E2E_DEMO against the dev environment"
   (cd entity-service && ALERT_E2E=1 ALERT_E2E_TARGET=dev ALERT_E2E_MODE=demo ALERT_E2E_DEMO="$ALERT_E2E_DEMO" \
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 10m)

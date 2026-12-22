@@ -71,7 +71,9 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   the Alerts tab's banner). Both go through `UpdateIncident`, so like the processor's attach notes they are
   stored under the system user (the creation note names `smart-incident`). A run that finds the incident by its tag writes none, so a
   retry never repeats them; a note that fails is logged and skipped (the window still closes `CREATED`), so a crash
-  between the create and the notes leaves them unwritten.
+  between the create and the notes leaves them unwritten. The alerts' incidents are read again after the analysis
+  (`refreshIncidents`), so one the processor linked while it ran is in the creation note and gets its note; if that
+  read fails, the ones known before it are used.
 - **Calls** (`ALERT_SMART_INCIDENT_BY_CALL`: `on` or `off`, `true`/`false` accepted, default off; it replaced
   `ALERT_SMART_INCIDENT_PAGE`, which is no longer read): off, `incident.created` carries `suppressPaging: true`, so
   csm-notification-service posts the Chat card and starts the SLA clocks but places no call and starts no ladder. A
