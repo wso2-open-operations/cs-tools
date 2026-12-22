@@ -25,7 +25,6 @@ func TestRenderApprovalEmails_EscapeEveryValue(t *testing.T) {
 	d := ApprovalEmailData{
 		TypeLabel: "Banner",
 		Title:     `Maintenance <script>alert(1)</script>`,
-		Summary:   "Fish & chips",
 		Note:      `<b>no</b>`,
 		Requester: `Sam "S" Requester`,
 		Decision:  "rejected",
@@ -51,7 +50,7 @@ func TestRenderApprovalEmails_EscapeEveryValue(t *testing.T) {
 
 func TestRenderApprovalEmails_OptionalRowsDropWhenEmpty(t *testing.T) {
 	body := RenderApprovalRequestedEmail(ApprovalEmailData{TypeLabel: "Banner", Title: "T", Requester: "Sam", Link: "https://csm.example/approvals/1"})
-	for _, gone := range []string{">Details<", ">Note<", ">Created by<", "Expected sent to"} {
+	for _, gone := range []string{">Note<", ">Created by<", "Expected sent to"} {
 		if strings.Contains(body, gone) {
 			t.Errorf("an empty row still shows %q", gone)
 		}

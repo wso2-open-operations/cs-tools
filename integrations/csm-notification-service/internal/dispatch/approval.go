@@ -52,7 +52,6 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 	data := notifications.ApprovalEmailData{
 		TypeLabel: approvalTypeLabel(p.EntityType),
 		Title:     p.Title,
-		Summary:   p.Summary,
 		Requester: firstNonBlank(p.RequestedByName, p.RequestedBy),
 		Creator:   strings.TrimSpace(p.CreatedBy),
 		Link:      d.links.ApprovalLink(p.ApprovalID),

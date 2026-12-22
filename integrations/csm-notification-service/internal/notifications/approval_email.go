@@ -24,9 +24,8 @@ type ApprovalEmailData struct {
 	// TypeLabel is what is being approved, e.g. "Banner" or "Announcement".
 	TypeLabel string
 	Title     string
-	// Summary and Note are optional rows.
-	Summary string
-	Note    string
+	// Note is an optional row.
+	Note string
 	// Requester is who asked, on the approvers' email.
 	Requester string
 	// Creator is who created the banner or wrote the announcement (a name or an
@@ -112,7 +111,6 @@ func firstNonEmpty(values ...string) string {
 
 func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string {
 	tmpl = applyOptionalBlock(tmpl, "INTENDED_FOR", d.IntendedFor)
-	tmpl = applyOptionalBlock(tmpl, "SUMMARY", d.Summary)
 	tmpl = applyOptionalBlock(tmpl, "NOTE", d.Note)
 	tmpl = applyOptionalBlock(tmpl, "CREATED_BY", d.Creator)
 	tmpl = applyOptionalBlock(tmpl, "NEXT_STEPS", w.NextSteps)
@@ -127,7 +125,6 @@ func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string 
 		"<!-- [BUTTON_LABEL] -->", escapeHTML(w.ButtonLabel),
 		"<!-- [TYPE_LABEL] -->", escapeHTML(d.TypeLabel),
 		"<!-- [TITLE] -->", escapeHTML(d.Title),
-		"<!-- [SUMMARY] -->", escapeHTML(d.Summary),
 		"<!-- [NOTE] -->", escapeHTML(d.Note),
 		"<!-- [REQUESTER] -->", escapeHTML(d.Requester),
 		"<!-- [CREATED_BY] -->", escapeHTML(d.Creator),

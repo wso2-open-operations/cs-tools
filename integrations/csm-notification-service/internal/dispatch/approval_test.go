@@ -58,7 +58,7 @@ func TestDispatcher_ApprovalRequested_EmailsTheApprovers(t *testing.T) {
 	if !reflect.DeepEqual(got.to, []string{"a1@example.com"}) {
 		t.Errorf("to = %v, want the one internal approver once", got.to)
 	}
-	for _, want := range []string{"Sam Requester", "Banner", "Planned maintenance", "Shown to customers", "https://csm.example/approvals/" + approvalTestID} {
+	for _, want := range []string{"Sam Requester", "Banner", "Planned maintenance", "https://csm.example/approvals/" + approvalTestID} {
 		if !strings.Contains(got.htmlBody, want) {
 			t.Errorf("body does not contain %q", want)
 		}
