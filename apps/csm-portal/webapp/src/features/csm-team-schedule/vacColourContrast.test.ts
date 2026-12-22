@@ -16,12 +16,18 @@ function contrast(a: string, b: string): number {
 }
 
 describe("year-end vacation colour", () => {
-  const backgrounds = [...css.matchAll(/--vac-bg:\s*(#[0-9a-fA-F]{6})/g)].map((m) => m[1]);
-  const foregrounds = [...css.matchAll(/--vac-fg:\s*(#[0-9a-fA-F]{6})/g)].map((m) => m[1]);
+  // Every declared value, whatever its form, so none escapes the checks below.
+  const declared = (name: string) => [...css.matchAll(new RegExp(`${name}:\\s*([^;}]+)`, "g"))].map((m) => m[1].trim());
+  const backgrounds = declared("--vac-bg");
+  const foregrounds = declared("--vac-fg");
 
   it("is set for the light theme and both dark ones", () => {
     expect(backgrounds).toHaveLength(3);
     expect(foregrounds.length).toBeGreaterThan(0);
+  });
+
+  it("is written as six-digit hex, the only form this test can measure", () => {
+    for (const value of [...backgrounds, ...foregrounds]) expect(value).toMatch(/^#[0-9a-fA-F]{6}$/);
   });
 
   it.each(backgrounds)("draws white text on %s at 4.5:1 or more", (bg) => {

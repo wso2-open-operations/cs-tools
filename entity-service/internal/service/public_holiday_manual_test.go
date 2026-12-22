@@ -80,14 +80,16 @@ func TestPublicHolidays_AddStoresManualDaysAndPlacesTags(t *testing.T) {
 		t.Errorf("stored = %d, want 2", resp.Stored)
 	}
 	want := []domain.PublicHolidayDay{
-		{Country: "Sri Lanka", Date: "2026-12-25", Title: "Christmas Day", Kind: domain.PublicHolidayKindPublicHoliday},
-		{Country: "Sri Lanka", Date: "2027-01-14", Title: "Tamil Thai Pongal Day", Kind: domain.PublicHolidayKindPublicHoliday},
+		{Country: "Sri Lanka", Date: "2026-12-25", Title: "Christmas Day"},
+		{Country: "Sri Lanka", Date: "2027-01-14", Title: "Tamil Thai Pongal Day"},
 	}
 	if !reflect.DeepEqual(repo.manual, want) {
 		t.Errorf("stored days = %+v, want %+v", repo.manual, want)
 	}
-	if repo.kind != domain.PublicHolidayKindPublicHoliday {
-		t.Errorf("kind = %q, want a public holiday when none is sent", repo.kind)
+	// The repository decides: a stored day keeps its kind, a new one is a
+	// public holiday.
+	if repo.kind != "" {
+		t.Errorf("kind = %q, want none passed on when none is sent", repo.kind)
 	}
 	if repo.actor != "rota.admin@example.com" {
 		t.Errorf("actor = %q, want the caller's email", repo.actor)
@@ -190,7 +192,7 @@ func TestPublicHolidays_OnlyEditorsAddOrRemove(t *testing.T) {
 			if _, err := svc.Add(scheduleCaller("lead@example.com"), add); !errors.As(err, &forbidden) {
 				t.Fatalf("Add: want ForbiddenError, got %v", err)
 			}
-			if err := svc.Remove(scheduleCaller("lead@example.com"), "India", "2027-01-26"); !errors.As(err, &forbidden) {
+			if err := svc.Remove(scheduleCaller("lead@example.com"), "India", "2027-01-26", ""); !errors.As(err, &forbidden) {
 				t.Fatalf("Remove: want ForbiddenError, got %v", err)
 			}
 			if len(repo.manual) != 0 || len(repo.deleted) != 0 {
@@ -246,22 +248,52 @@ func TestPublicHolidays_AddValidation(t *testing.T) {
 func TestPublicHolidays_Remove(t *testing.T) {
 	repo := &fakePublicHolidayRepo{}
 	svc, placer := manualHolidayService(repo, allowEditor)
-	if err := svc.Remove(scheduleCaller("admin@example.com"), " Sri Lanka ", "2026-12-25"); err != nil {
+	if err := svc.Remove(scheduleCaller("admin@example.com"), " Sri Lanka ", "2026-12-25", ""); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
-	if !reflect.DeepEqual(repo.deleted, []string{"Sri Lanka|2026-12-25"}) {
+	if !reflect.DeepEqual(repo.deleted, []string{"Sri Lanka|2026-12-25|"}) {
 		t.Errorf("deleted = %v", repo.deleted)
 	}
 	waitPlaced(t, placer)
 
 	repo.missing = true
 	var notFound *apierror.NotFoundError
-	if err := svc.Remove(scheduleCaller("admin@example.com"), "Sri Lanka", "2026-12-26"); !errors.As(err, &notFound) {
+	if err := svc.Remove(scheduleCaller("admin@example.com"), "Sri Lanka", "2026-12-26", ""); !errors.As(err, &notFound) {
 		t.Fatalf("a day not stored: want NotFoundError, got %v", err)
 	}
 	var invalid *apierror.ValidationError
-	if err := svc.Remove(scheduleCaller("admin@example.com"), "Sri Lanka", "Christmas"); !errors.As(err, &invalid) {
+	if err := svc.Remove(scheduleCaller("admin@example.com"), "Sri Lanka", "Christmas", ""); !errors.As(err, &invalid) {
 		t.Fatalf("not a date: want ValidationError, got %v", err)
+	}
+}
+
+// A remove that names a kind deletes only a day still stored as it, and says so
+// when there is none; an unknown kind is refused before anything is deleted.
+func TestPublicHolidays_RemoveOfAKind(t *testing.T) {
+	repo := &fakePublicHolidayRepo{}
+	svc, placer := manualHolidayService(repo, allowEditor)
+	ctx := scheduleCaller("admin@example.com")
+	if err := svc.Remove(ctx, "Sri Lanka", "2026-12-24", "year_end_vacation"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if !reflect.DeepEqual(repo.deleted, []string{"Sri Lanka|2026-12-24|YEAR_END_VACATION"}) {
+		t.Errorf("deleted = %v", repo.deleted)
+	}
+	waitPlaced(t, placer)
+
+	var invalid *apierror.ValidationError
+	if err := svc.Remove(ctx, "Sri Lanka", "2026-12-24", "BIRTHDAY"); !errors.As(err, &invalid) {
+		t.Fatalf("unknown kind: want ValidationError, got %v", err)
+	}
+	if len(repo.deleted) != 1 {
+		t.Errorf("an unknown kind deleted something: %v", repo.deleted)
+	}
+
+	repo.missing = true
+	var notFound *apierror.NotFoundError
+	err := svc.Remove(ctx, "Sri Lanka", "2026-12-25", domain.PublicHolidayKindYearEndVacation)
+	if !errors.As(err, &notFound) || !strings.Contains(notFound.Msg, "no year-end vacation day is stored for Sri Lanka on 2026-12-25") {
+		t.Fatalf("a day of another kind: want NotFoundError naming the kind, got %v", err)
 	}
 }
 

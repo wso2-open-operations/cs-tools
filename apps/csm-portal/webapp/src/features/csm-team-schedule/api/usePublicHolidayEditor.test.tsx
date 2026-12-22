@@ -22,16 +22,20 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = { delete: vi.fn(), post: vi.fn(), get: vi.fn() };
-vi.mock("@api/backend/client", () => ({ useBackendApi: () => api }));
+vi.mock("@api/backend/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@api/backend/client")>()),
+  useBackendApi: () => api,
+}));
 vi.mock("@config/apiConfig", () => ({ apiConfig: { backendUrl: "https://example.test" } }));
 
-import { refreshHolidays, TAG_PLACEMENT_REREADS_MS, useRemovePublicHolidays } from "./usePublicHolidayEditor";
+import { BackendApiError } from "@api/backend/client";
+import { refreshHolidays, TAG_PLACEMENT_REREADS_MS, useRemoveYearEndVacation } from "./usePublicHolidayEditor";
 
 function wrapper(qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   return ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
 }
 
-const path = (date: string) => `/team-schedule/public-holidays/Sri%20Lanka/${date}`;
+const path = (date: string) => `/team-schedule/public-holidays/Sri%20Lanka/${date}?kind=YEAR_END_VACATION`;
 
 beforeEach(() => {
   api.delete.mockReset();
@@ -41,17 +45,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("useRemovePublicHolidays", () => {
-  it("removes every day, one after another", async () => {
+describe("useRemoveYearEndVacation", () => {
+  it("removes every day as a vacation day, one after another", async () => {
     api.delete.mockResolvedValue(undefined);
-    const { result } = renderHook(() => useRemovePublicHolidays(), { wrapper: wrapper() });
+    const { result } = renderHook(() => useRemoveYearEndVacation(), { wrapper: wrapper() });
     await act(() => result.current.mutateAsync({ country: "Sri Lanka", dates: ["2026-12-21", "2026-12-22", "2026-12-23"] }));
     expect(api.delete.mock.calls.map((c) => c[0])).toEqual([path("2026-12-21"), path("2026-12-22"), path("2026-12-23")]);
   });
 
+  it("leaves a day that is no longer a vacation day and goes on", async () => {
+    api.delete.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new BackendApiError(404, "Not found")).mockResolvedValueOnce(undefined);
+    const { result } = renderHook(() => useRemoveYearEndVacation(), { wrapper: wrapper() });
+    const done = await act(() =>
+      result.current.mutateAsync({ country: "Sri Lanka", dates: ["2026-12-21", "2026-12-22", "2026-12-23"] }),
+    );
+    expect(api.delete).toHaveBeenCalledTimes(3);
+    expect(done).toEqual({ cleared: 2, skipped: 1 });
+  });
+
   it("stops at the first failure and says how many were cleared", async () => {
     api.delete.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("503"));
-    const { result } = renderHook(() => useRemovePublicHolidays(), { wrapper: wrapper() });
+    const { result } = renderHook(() => useRemoveYearEndVacation(), { wrapper: wrapper() });
     act(() => result.current.mutate({ country: "Sri Lanka", dates: ["2026-12-21", "2026-12-22", "2026-12-23"] }));
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(api.delete).toHaveBeenCalledTimes(2);

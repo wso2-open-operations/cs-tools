@@ -78,11 +78,11 @@ func (f *fakePublicHolidayRepo) UpsertManualHolidays(_ context.Context, _, kind 
 }
 
 // DeleteHoliday records the delete, finding nothing when missing is set.
-func (f *fakePublicHolidayRepo) DeleteHoliday(_ context.Context, country, date string) (bool, error) {
+func (f *fakePublicHolidayRepo) DeleteHoliday(_ context.Context, country, date, kind string) (bool, error) {
 	if f.missing {
 		return false, nil
 	}
-	f.deleted = append(f.deleted, country+"|"+date)
+	f.deleted = append(f.deleted, country+"|"+date+"|"+kind)
 	return true, nil
 }
 

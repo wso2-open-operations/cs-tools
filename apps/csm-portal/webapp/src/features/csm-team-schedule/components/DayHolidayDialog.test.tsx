@@ -32,10 +32,11 @@ let known: StoredPublicHoliday[] = [];
 vi.mock("../api/usePublicHolidayEditor", () => ({
   useAddPublicHolidays: () => ({ mutate: addMutate, isPending: false }),
   useRemovePublicHoliday: () => ({ mutate: removeMutate, isPending: false }),
-  useRemovePublicHolidays: () => ({ mutate: removeAllMutate, isPending: false }),
+  useRemoveYearEndVacation: () => ({ mutate: removeAllMutate, isPending: false }),
   usePublicHolidayList: () => ({ data: { holidays: known, countries: [], canEdit: true } }),
 }));
 
+type ClearCallbacks = { onSuccess: (done: { cleared: number; skipped: number }) => void };
 type Callbacks = { onSuccess?: () => void; onError?: (e: Error) => void };
 
 const VESAK: StoredPublicHoliday = { country: "Sri Lanka", date: "2027-05-20", title: "Vesak", source: "MANUAL" };
@@ -138,9 +139,18 @@ describe("DayHolidayDialog", () => {
       { country: "Sri Lanka", dates: ["2027-05-18", "2027-05-19", "2027-05-20", "2027-05-21"] },
       expect.anything(),
     );
-    act(() => (removeAllMutate.mock.calls[0][1] as Callbacks).onSuccess?.());
+    const done = (result: { cleared: number; skipped: number }) =>
+      act(() => (removeAllMutate.mock.calls[0][1] as ClearCallbacks).onSuccess(result));
+    done({ cleared: 4, skipped: 0 });
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole("status")).toHaveTextContent("Cleared 4 days of the Sri Lanka vacation.");
+    expect(screen.getByRole("status")).toHaveTextContent(/^Cleared 4 days of the Sri Lanka vacation\.$/);
+    // Days that became something else meanwhile are said to be left alone.
+    done({ cleared: 3, skipped: 1 });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Cleared 3 days of the Sri Lanka vacation. 1 day is no longer part of it and stayed as it was.",
+    );
+    done({ cleared: 0, skipped: 4 });
+    expect(screen.getByRole("status")).toHaveTextContent("Nothing was cleared: these days are no longer part of the Sri Lanka vacation.");
   });
 
   it("says how far a whole clear got when it stops", () => {

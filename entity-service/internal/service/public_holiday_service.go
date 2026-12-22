@@ -81,8 +81,9 @@ type PublicHolidayService interface {
 	// rota admin of any family), then places the Public holiday tags.
 	Add(ctx context.Context, req domain.AddPublicHolidaysRequest) (domain.AddPublicHolidaysResponse, error)
 	// Remove deletes one stored day (same callers as Add), then places the
-	// tags again, which takes away the day's untouched tags.
-	Remove(ctx context.Context, country, date string) error
+	// tags again, which takes away the day's untouched tags. With a kind, only
+	// a day still stored as that kind is deleted (NotFoundError otherwise).
+	Remove(ctx context.Context, country, date, kind string) error
 }
 
 // HolidayEditorAuthorizer says whether the caller may add or remove public
@@ -497,12 +498,11 @@ func holidayKindOrDefault(kind string) string {
 	return kind
 }
 
-// manualHolidayKind checks an add's kind: empty is a public holiday.
+// manualHolidayKind checks the kind of an add or a remove; empty stays empty (an
+// add then keeps a stored day's kind, and a remove takes any kind).
 func manualHolidayKind(raw string) (string, error) {
 	switch k := strings.ToUpper(strings.TrimSpace(raw)); k {
-	case "", domain.PublicHolidayKindPublicHoliday:
-		return domain.PublicHolidayKindPublicHoliday, nil
-	case domain.PublicHolidayKindYearEndVacation:
+	case "", domain.PublicHolidayKindPublicHoliday, domain.PublicHolidayKindYearEndVacation:
 		return k, nil
 	default:
 		return "", &apierror.ValidationError{Msg: fmt.Sprintf("kind %q is not PUBLIC_HOLIDAY or YEAR_END_VACATION", raw)}
@@ -578,9 +578,9 @@ func checkVacationSpan(days []domain.PublicHolidayDay) error {
 	return nil
 }
 
-// Remove deletes one stored day, then places the tags again so the day's
-// untouched tags go with it.
-func (s *publicHolidayService) Remove(ctx context.Context, country, date string) error {
+// Remove deletes one stored day (of the given kind, when there is one), then
+// places the tags again so the day's untouched tags go with it.
+func (s *publicHolidayService) Remove(ctx context.Context, country, date, kind string) error {
 	if _, err := s.requireEditor(ctx); err != nil {
 		return err
 	}
@@ -592,12 +592,20 @@ func (s *publicHolidayService) Remove(ctx context.Context, country, date string)
 	if err != nil {
 		return &apierror.ValidationError{Msg: fmt.Sprintf("%q is not a YYYY-MM-DD date", date)}
 	}
-	removed, err := s.repo.DeleteHoliday(ctx, c, d.Format(time.DateOnly))
+	k, err := manualHolidayKind(kind)
+	if err != nil {
+		return err
+	}
+	removed, err := s.repo.DeleteHoliday(ctx, c, d.Format(time.DateOnly), k)
 	if err != nil {
 		return err
 	}
 	if !removed {
-		return &apierror.NotFoundError{Msg: fmt.Sprintf("no public holiday is stored for %s on %s", c, d.Format(time.DateOnly))}
+		what := "public holiday"
+		if k == domain.PublicHolidayKindYearEndVacation {
+			what = "year-end vacation day"
+		}
+		return &apierror.NotFoundError{Msg: fmt.Sprintf("no %s is stored for %s on %s", what, c, d.Format(time.DateOnly))}
 	}
 	slog.InfoContext(ctx, "public holidays: removed by hand", "country", c, "date", d.Format(time.DateOnly))
 	s.placeSoon(ctx)

@@ -12853,6 +12853,13 @@ paths:
       parameters:
         - { name: country, in: path, required: true, schema: { type: string } }
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Remove the day only while it is stored as this kind; a day that is
+            another kind now is a 404 and stays. Any kind when absent.
+          schema: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
       responses:
         "204":
           description: Removed.
@@ -12875,7 +12882,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
-          description: No such day is stored, or no database pool is configured.
+          description: No such day is stored (as the kind asked for), or no database pool is configured.
           content:
             application/json:
               schema:
@@ -39504,7 +39511,7 @@ components:
         kind:
           type: string
           enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
-          description: What the days are; PUBLIC_HOLIDAY when absent. A day already stored takes the new kind.
+          description: What the days are; a day already stored takes this kind. When absent, a stored day keeps its kind and a new one is PUBLIC_HOLIDAY.
         holidays:
           type: array
           maxItems: 200

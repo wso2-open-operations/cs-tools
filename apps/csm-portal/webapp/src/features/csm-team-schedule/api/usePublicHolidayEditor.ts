@@ -24,7 +24,7 @@ import {
   type UseMutationResult,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { useBackendApi } from "@api/backend/client";
+import { BackendApiError, useBackendApi } from "@api/backend/client";
 import type { AddPublicHolidaysPayload, PublicHolidaysList } from "../types";
 
 const listKey = (from: string, to: string) => ["team-schedule", "public-holiday-editor", from, to] as const;
@@ -92,23 +92,34 @@ export function useRemovePublicHoliday(): UseMutationResult<void, Error, { count
   });
 }
 
-/** Removes several stored days of one country (a whole year-end vacation), one
- *  after another, stopping at the first refusal. The error then says how many
- *  were cleared; the holidays are read again either way. */
-export function useRemovePublicHolidays(): UseMutationResult<void, Error, { country: string; dates: string[] }> {
+/** What a whole-vacation clear did: skipped days were no longer vacation days. */
+export type ClearedVacation = { cleared: number; skipped: number };
+
+/** Removes a year-end vacation's days of one country, one after another. The
+ *  dates come from a list that may be a minute old, so each delete names the
+ *  kind: a day that is a public holiday by now (or already gone) is a 404, is
+ *  left as it is and is counted as skipped. Any other refusal stops it, and the
+ *  error says how many were cleared; the holidays are read again either way. */
+export function useRemoveYearEndVacation(): UseMutationResult<ClearedVacation, Error, { country: string; dates: string[] }> {
   const api = useBackendApi();
   const qc = useQueryClient();
-  return useMutation<void, Error, { country: string; dates: string[] }>({
+  return useMutation<ClearedVacation, Error, { country: string; dates: string[] }>({
     mutationFn: async ({ country, dates }) => {
       let cleared = 0;
+      let skipped = 0;
       for (const date of dates) {
         try {
-          await api.delete(holidayPath(country, date));
-        } catch {
+          await api.delete(`${holidayPath(country, date)}?kind=YEAR_END_VACATION`);
+        } catch (e) {
+          if (e instanceof BackendApiError && e.status === 404) {
+            skipped += 1;
+            continue;
+          }
           throw new Error(`Cleared ${cleared} of ${dates.length} days; the rest are still marked. Try again.`);
         }
         cleared += 1;
       }
+      return { cleared, skipped };
     },
     onSettled: () => refreshHolidays(qc),
   });

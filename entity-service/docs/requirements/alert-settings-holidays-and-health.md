@@ -211,10 +211,13 @@ vacation** (the break of up to two weeks at the end of December). A year-end vac
 removed and taken off the timesheet and the rota exactly as a public holiday is, but with the
 **Year-end vacation** (YE-VAC) tag instead of PH, and its days get no reminder notice. Each kind
 has its own colour (PH orange, YE-VAC teal), the same on the tag, the day header and the dialog. Changing a
-day's kind takes away the other kind's tags nobody touched and places the new one. The day header's
+day's kind takes away the other kind's tags nobody touched and places the new one; a member a lead
+made available stays available. A holiday list added with no kind (Rota Settings) renames a vacation
+day and leaves it one. The day header's
 dialog marks a year-end vacation over a range of days in one go (at most 31 days from the first to
 the last, which the service also refuses past), clears a whole vacation in one go too (the unbroken
-days with the same name around the day), stays open after a clear, suggests the names already stored
+days with the same name around the day; a day that has become a public holiday meanwhile is left as it is),
+stays open after a clear, suggests the names already stored
 for the country, and names who added a day by their name, never their email.
 
 ## 5. Health checks (moved)

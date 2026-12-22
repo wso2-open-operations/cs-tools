@@ -21,7 +21,8 @@ import {
   useAddPublicHolidays,
   usePublicHolidayList,
   useRemovePublicHoliday,
-  useRemovePublicHolidays,
+  useRemoveYearEndVacation,
+  type ClearedVacation,
 } from "../api/usePublicHolidayEditor";
 import type { HolidayKind, StoredPublicHoliday } from "../types";
 import { MAX_HOLIDAY_TITLE } from "../utils/holidayLines";
@@ -70,6 +71,14 @@ function shortDayLabel(iso: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
+/** What a whole-vacation clear did, days that were left alone included. */
+function clearedNotice({ cleared, skipped }: ClearedVacation, country: string): string {
+  if (cleared === 0) return `Nothing was cleared: these days are no longer part of the ${country} vacation.`;
+  const done = `Cleared ${cleared} day${cleared === 1 ? "" : "s"} of the ${country} vacation.`;
+  if (skipped === 0) return done;
+  return `${done} ${skipped} day${skipped === 1 ? " is" : "s are"} no longer part of it and stayed as ${skipped === 1 ? "it was" : "they were"}.`;
+}
+
 function dayLabel(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
@@ -99,7 +108,7 @@ function isWeekend(iso: string): boolean {
 export default function DayHolidayDialog({ date, holidays, countries, anchor, onClose }: DayHolidayDialogProps): JSX.Element {
   const add = useAddPublicHolidays();
   const remove = useRemovePublicHoliday();
-  const removeAll = useRemovePublicHolidays();
+  const removeAll = useRemoveYearEndVacation();
   const known = usePublicHolidayList(shiftIsoDate(date, -SUGGESTION_REACH_DAYS), shiftIsoDate(date, SUGGESTION_REACH_DAYS));
   const titleId = useId();
   const suggestId = useId();
@@ -221,7 +230,7 @@ export default function DayHolidayDialog({ date, holidays, countries, anchor, on
     removeAll.mutate(
       { country: h.country, dates: [...run] },
       {
-        onSuccess: () => setNotice(`Cleared ${run.length} days of the ${h.country} vacation.`),
+        onSuccess: (done) => setNotice(clearedNotice(done, h.country)),
         onError: (e) => setError(e.message || "The vacation was not cleared. Try again."),
       },
     );

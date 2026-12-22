@@ -145,7 +145,8 @@ type ManualPublicHoliday struct {
 type AddPublicHolidaysRequest struct {
 	Country  string                `json:"country"`
 	Holidays []ManualPublicHoliday `json:"holidays"`
-	// Kind is PUBLIC_HOLIDAY (the default when empty) or YEAR_END_VACATION.
+	// Kind is PUBLIC_HOLIDAY or YEAR_END_VACATION. Empty: a day already stored
+	// keeps its kind, a new one is a PUBLIC_HOLIDAY.
 	Kind string `json:"kind,omitempty"`
 }
 

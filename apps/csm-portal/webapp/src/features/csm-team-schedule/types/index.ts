@@ -350,7 +350,8 @@ export interface ManualPublicHoliday {
 /** POST /team-schedule/public-holidays. */
 export interface AddPublicHolidaysPayload {
   country: string;
-  /** PUBLIC_HOLIDAY when absent. A day already stored takes this kind. */
+  /** A day already stored takes this kind. Absent: it keeps its own, and a new
+   *  day is a PUBLIC_HOLIDAY. */
   kind?: HolidayKind;
   holidays: ManualPublicHoliday[];
 }

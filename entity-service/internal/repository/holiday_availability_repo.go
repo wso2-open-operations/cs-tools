@@ -207,14 +207,39 @@ func (r *holidayAvailabilityRepository) PlaceHolidayTag(ctx context.Context, p d
 // RemoveCancelledHolidayTags deletes the untouched holiday tags, from the given
 // date on, whose holiday is no longer stored or is now another kind of day
 // (a public holiday changed to year-end vacation, or back), forgets those
-// placements, and returns how many tags it removed.
+// placements, and returns how many tags it removed. A placement whose tag a lead
+// removed (or changed) is forgotten only when the holiday is gone: on a day that
+// only changed kind it moves to the new kind, so the person stays available and
+// the next run does not tag them again.
 func (r *holidayAvailabilityRepository) RemoveCancelledHolidayTags(ctx context.Context, onOrAfter string) (int, error) {
+	// First, so that if this run stops here the old tags are still in place.
+	// An untouched tag is left out: it is removed below and placed again as
+	// the new kind's.
+	if _, err := r.db.Exec(ctx, `
+		UPDATE team_schedule_holiday_tag_placed p
+		   SET kind = h.kind, title = h.title
+		  FROM team_schedule_public_holiday h
+		 WHERE h.country = p.country AND h.holiday_date = p.holiday_date
+		   AND h.kind <> p.kind
+		   AND p.holiday_date >= $1::date
+		   AND NOT `+untouchedHolidayTag, onOrAfter, domain.HolidayTagActor); err != nil {
+		return 0, fmt.Errorf("move holiday placements to the day's new kind: %w", err)
+	}
 	return r.removeHolidayTags(ctx, "cancelled", `
 		NOT EXISTS (SELECT 1 FROM team_schedule_public_holiday h
 		             WHERE h.country = p.country AND h.holiday_date = p.holiday_date
-		               AND h.kind = p.kind)`,
+		               AND h.kind = p.kind)`, `
+		NOT EXISTS (SELECT 1 FROM team_schedule_public_holiday h
+		             WHERE h.country = p.country AND h.holiday_date = p.holiday_date)`,
 		"The holiday is no longer stored, or is now another kind of day.", onOrAfter)
 }
+
+// untouchedHolidayTag is true of a placement p whose tag still stands exactly as
+// the Team Schedule ($2) placed it: one day, never edited by anybody.
+const untouchedHolidayTag = `EXISTS (SELECT 1 FROM team_schedule_absence a
+		                    WHERE a.id = p.absence_id
+		                      AND a.created_by = $2 AND a.updated_by = $2
+		                      AND a.starts_on = p.holiday_date AND a.ends_on = p.holiday_date)`
 
 // RemoveMisplacedHolidayTags deletes the untouched holiday tags, from the given
 // date on, placed for a country that is no longer the person's (countryByUser,
@@ -231,16 +256,17 @@ func (r *holidayAvailabilityRepository) RemoveMisplacedHolidayTags(ctx context.C
 		userIDs = append(userIDs, id)
 		countries = append(countries, c)
 	}
-	return r.removeHolidayTags(ctx, "misplaced", `
+	const notTheirs = `
 		NOT EXISTS (SELECT 1 FROM unnest($3::uuid[], $4::text[]) AS c(user_id, country)
-		             WHERE c.user_id = p.user_id AND c.country = p.country)`,
+		             WHERE c.user_id = p.user_id AND c.country = p.country)`
+	return r.removeHolidayTags(ctx, "misplaced", notTheirs, notTheirs,
 		"The public holiday is not one of this person's country now.", onOrAfter, userIDs, countries)
 }
 
 // removeHolidayTags deletes the untouched tags of the placements, from
-// onOrAfter ($1) on, that match the condition on p (extra arguments from $3),
-// and forgets those placements.
-func (r *holidayAvailabilityRepository) removeHolidayTags(ctx context.Context, what, placementCond, note string, onOrAfter string, extra ...any) (int, error) {
+// onOrAfter ($1) on, that match placementCond on p (extra arguments from $3),
+// and forgets those placements and every other one that matches forgetCond.
+func (r *holidayAvailabilityRepository) removeHolidayTags(ctx context.Context, what, placementCond, forgetCond, note string, onOrAfter string, extra ...any) (int, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin %s holiday tag cleanup: %w", what, err)
@@ -296,7 +322,7 @@ func (r *holidayAvailabilityRepository) removeHolidayTags(ctx context.Context, w
 			return 0, fmt.Errorf("forget removed %s holiday tag: %w", what, err)
 		}
 	}
-	// Forget the other placements that match (their tag was removed or edited
+	// Forget the other placements that match forgetCond (their tag was removed or edited
 	// earlier), except one whose tag is still standing
 	// untouched: a placement committed after the read above, whose tag this
 	// run did not remove. Forgetting it would leave its tag with no record,
@@ -304,11 +330,8 @@ func (r *holidayAvailabilityRepository) removeHolidayTags(ctx context.Context, w
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM team_schedule_holiday_tag_placed p
 		 WHERE p.holiday_date >= $1::date
-		   AND `+placementCond+`
-		   AND NOT EXISTS (SELECT 1 FROM team_schedule_absence a
-		                    WHERE a.id = p.absence_id
-		                      AND a.created_by = $2 AND a.updated_by = $2
-		                      AND a.starts_on = p.holiday_date AND a.ends_on = p.holiday_date)`,
+		   AND `+forgetCond+`
+		   AND NOT `+untouchedHolidayTag,
 		args...); err != nil {
 		return 0, fmt.Errorf("forget %s holiday placements: %w", what, err)
 	}

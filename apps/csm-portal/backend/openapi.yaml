@@ -21687,7 +21687,7 @@ paths:
                 kind:
                   type: string
                   enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
-                  description: What the days are (the PH or YE-VAC tag); PUBLIC_HOLIDAY when absent.
+                  description: What the days are (the PH or YE-VAC tag). When absent, a day already stored keeps its kind and a new one is PUBLIC_HOLIDAY.
                 holidays:
                   type: array
                   maxItems: 200
@@ -21742,6 +21742,13 @@ paths:
       parameters:
         - { name: country, in: path, required: true, schema: { type: string } }
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Remove the day only while it is stored as this kind; a day that is
+            another kind now is a 404 and stays. Any kind when absent.
+          schema: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
       responses:
         "204":
           description: Removed.
@@ -21764,7 +21771,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
-          description: No such day is stored.
+          description: No such day is stored (as the kind asked for).
           content:
             application/json:
               schema:

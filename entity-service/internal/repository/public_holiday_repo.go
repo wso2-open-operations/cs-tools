@@ -54,11 +54,12 @@ type PublicHolidayRepository interface {
 	// UpsertManualHolidays stores country's days as manual rows of one kind
 	// (PUBLIC_HOLIDAY or YEAR_END_VACATION), in one transaction: a day already
 	// stored (from the calendar or by hand) takes the new title and kind and
-	// becomes manual. Returns how many days it stored.
+	// becomes manual. With kind "" a day already stored keeps its kind and a
+	// new one is a public holiday. Returns how many days it stored.
 	UpsertManualHolidays(ctx context.Context, country, kind string, days []domain.PublicHolidayDay, actor string, at time.Time) (int, error)
-	// DeleteHoliday removes one stored day, manual or not; false when there
-	// was none.
-	DeleteHoliday(ctx context.Context, country, date string) (bool, error)
+	// DeleteHoliday removes one stored day, manual or not, of the given kind
+	// (any kind when it is ""); false when there was none.
+	DeleteHoliday(ctx context.Context, country, date, kind string) (bool, error)
 }
 
 type publicHolidayRepository struct{ db *pgxpool.Pool }
@@ -263,8 +264,9 @@ func (r *publicHolidayRepository) StoredCountries(ctx context.Context) ([]string
 }
 
 // UpsertManualHolidays stores a country's days as manual rows of one kind in
-// one transaction. A day already stored takes the new title and kind and
-// becomes manual, so a later refresh leaves it alone.
+// one transaction. A day already stored takes the new title and kind (its own
+// kind stays when kind is "") and becomes manual, so a later refresh leaves it
+// alone.
 func (r *publicHolidayRepository) UpsertManualHolidays(ctx context.Context, country, kind string, days []domain.PublicHolidayDay, actor string, at time.Time) (int, error) {
 	dates, titles := mergeHolidayDays(days)
 	if len(dates) == 0 {
@@ -272,11 +274,12 @@ func (r *publicHolidayRepository) UpsertManualHolidays(ctx context.Context, coun
 	}
 	tag, err := r.db.Exec(ctx, `
 		INSERT INTO team_schedule_public_holiday (country, holiday_date, title, fetched_on, source, updated_by, kind)
-		SELECT $1, d, t, $4, 'MANUAL', $5, $6
+		SELECT $1, d, t, $4, 'MANUAL', $5, COALESCE(NULLIF($6::text, ''), 'PUBLIC_HOLIDAY')
 		  FROM unnest($2::date[], $3::text[]) AS x(d, t)
 		ON CONFLICT (country, holiday_date) DO UPDATE
 		   SET title = EXCLUDED.title, fetched_on = EXCLUDED.fetched_on,
-		       source = 'MANUAL', updated_by = EXCLUDED.updated_by, kind = EXCLUDED.kind`,
+		       source = 'MANUAL', updated_by = EXCLUDED.updated_by,
+		       kind = COALESCE(NULLIF($6::text, ''), team_schedule_public_holiday.kind)`,
 		country, dates, titles, at, actor, kind)
 	if err != nil {
 		return 0, fmt.Errorf("upsert manual holidays: %w", err)
@@ -284,11 +287,14 @@ func (r *publicHolidayRepository) UpsertManualHolidays(ctx context.Context, coun
 	return int(tag.RowsAffected()), nil
 }
 
-// DeleteHoliday removes one stored day and says whether there was one.
-func (r *publicHolidayRepository) DeleteHoliday(ctx context.Context, country, date string) (bool, error) {
+// DeleteHoliday removes one stored day and says whether there was one. The kind
+// is checked by the delete itself, so a day changed to another kind just before
+// is left alone.
+func (r *publicHolidayRepository) DeleteHoliday(ctx context.Context, country, date, kind string) (bool, error) {
 	tag, err := r.db.Exec(ctx, `
-		DELETE FROM team_schedule_public_holiday WHERE country = $1 AND holiday_date = $2::date`,
-		country, date)
+		DELETE FROM team_schedule_public_holiday
+		 WHERE country = $1 AND holiday_date = $2::date AND ($3::text = '' OR kind = $3::text)`,
+		country, date, kind)
 	if err != nil {
 		return false, fmt.Errorf("delete holiday: %w", err)
 	}

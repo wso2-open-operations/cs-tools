@@ -575,3 +575,75 @@ func TestHolidayAvailabilityRepository_DayChangesKind(t *testing.T) {
 		t.Errorf("updatedByName = %q for a changer with no name, want none", *stored[0].UpdatedByName)
 	}
 }
+
+// TestHolidayAvailabilityRepository_KindChangeKeepsALeadsRemoval covers a tag a
+// lead removed (the person works that day) on a day whose kind then changes,
+// there and back: the person is not tagged again, and reads as available under
+// the day's new kind. A holiday that is gone still forgets it.
+func TestHolidayAvailabilityRepository_KindChangeKeepsALeadsRemoval(t *testing.T) {
+	pool := phPool(t)
+	ctx := context.Background()
+	day := time.Now().AddDate(0, 0, 14)
+	for day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+		day = day.AddDate(0, 0, 1)
+	}
+	d := day.Format(time.DateOnly)
+	seedHolidayTeam(t, pool, d)
+	repo := repository.NewHolidayAvailabilityRepository(pool)
+	holidays := repository.NewPublicHolidayRepository(pool)
+	place := func(userID, kind string) bool {
+		t.Helper()
+		ok, err := repo.PlaceHolidayTag(ctx, domain.HolidayTagPlacement{UserID: userID, TeamKey: phTeamKey, Date: d,
+			Country: phCountry, Title: "Test Day", Kind: kind})
+		if err != nil {
+			t.Fatalf("PlaceHolidayTag: %v", err)
+		}
+		return ok
+	}
+	if !place(phMemberID, domain.PublicHolidayKindPublicHoliday) || !place(phLeadID, domain.PublicHolidayKindPublicHoliday) {
+		t.Fatal("the public holiday tags were not placed")
+	}
+	// The lead makes the member available.
+	if _, err := pool.Exec(ctx, `DELETE FROM team_schedule_absence WHERE user_id = $1 AND starts_on = $2::date`, phMemberID, d); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, kind := range []string{domain.PublicHolidayKindYearEndVacation, domain.PublicHolidayKindPublicHoliday} {
+		if _, err := holidays.UpsertManualHolidays(ctx, phCountry, kind,
+			[]domain.PublicHolidayDay{{Country: phCountry, Date: d, Title: "As " + kind}}, phLeadEmail, time.Now()); err != nil {
+			t.Fatalf("change the day to %s: %v", kind, err)
+		}
+		if n, err := repo.RemoveCancelledHolidayTags(ctx, d); err != nil || n != 1 {
+			t.Fatalf("cleanup for %s = %d, %v; want the untouched tag only", kind, n, err)
+		}
+		if place(phMemberID, kind) {
+			t.Errorf("%s: the member a lead made available was tagged again", kind)
+		}
+		if !place(phLeadID, kind) {
+			t.Errorf("%s: the untouched tag was not replaced", kind)
+		}
+		rows, err := repo.PlacedBetween(ctx, d, d, []string{phTeamKey})
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("%s: placements %+v, %v; want both people", kind, rows, err)
+		}
+		for _, r := range rows {
+			if r.Kind != kind || (r.UserID == phMemberID) != (r.AbsenceID == "") {
+				t.Errorf("%s: placement %+v; want the day's kind, a tag on the lead and none on the member", kind, r)
+			}
+			if r.UserID == phMemberID && r.Title != "As "+kind {
+				t.Errorf("%s: the member's placement is titled %q", kind, r.Title)
+			}
+		}
+	}
+
+	if _, err := holidays.DeleteHoliday(ctx, phCountry, d, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RemoveCancelledHolidayTags(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM team_schedule_holiday_tag_placed WHERE user_id = $1`, phMemberID).Scan(&left); err != nil || left != 0 {
+		t.Errorf("placements left after the holiday was removed = %d, %v; want 0", left, err)
+	}
+}
