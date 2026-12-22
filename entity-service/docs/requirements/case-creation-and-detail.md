@@ -72,8 +72,8 @@ or total outage.
 *Check:* create a case with severity `urgent`; refused with a message naming severity.
 
 **CAS-022a** Catastrophic (S0) is only for a project whose type accepts it (its accepted
-severities, today only Managed Cloud Subscription). Any other project, or no project, is
-refused with a message naming Managed Cloud Subscription. The same rule holds for a severity
+severities: today Managed Cloud Subscription and Internal App Support). Any other project, or
+no project, is refused with a message saying the project's type does not accept S0. The same rule holds for a severity
 change (CAS-240a) and for a type change into Case (CAS-292a).
 *Check:* create an S0 case on a Subscription project; refused, nothing created.
 
