@@ -988,19 +988,24 @@ describe("getPortalAccess", () => {
     });
 
     describe("isSmeScheduleOnly", () => {
-      it("is the product_team role without any role that holds the backend's PermView", () => {
+      it("is the product_team role without cs_engineer or admin", () => {
         expect(getPortalAccess(["product_team"]).isSmeScheduleOnly).toBe(true);
         expect(getPortalAccess(["Product_Team"]).isSmeScheduleOnly).toBe(true);
-        // comment_updater is not a PermView holder, so the backend narrows this caller too.
         expect(getPortalAccess(["product_team", "comment_updater"]).isSmeScheduleOnly).toBe(true);
       });
 
-      it.each(["viewer", "escalator", "attachment_downloader", "usage_metrics_viewer", "cs_engineer", "admin", "timecard_approver", "dashboard_designer", "security_team"])(
-        "is off when product_team is combined with %s, which the backend does not narrow",
+      it.each(["viewer", "escalator", "attachment_downloader", "usage_metrics_viewer", "timecard_approver", "dashboard_designer", "security_team"])(
+        "stays on when product_team is combined with %s: that role never offers Team Schedule itself",
         (role) => {
-          expect(getPortalAccess(["product_team", role]).isSmeScheduleOnly).toBe(false);
+          const access = getPortalAccess(["product_team", role]);
+          expect(access.isSmeScheduleOnly).toBe(true);
+          expect(access.canViewTeamSchedule).toBe(true);
         },
       );
+
+      it.each(["cs_engineer", "admin"])("is off when product_team is combined with %s, who sees every schedule", (role) => {
+        expect(getPortalAccess(["product_team", role]).isSmeScheduleOnly).toBe(false);
+      });
 
       it("is off without product_team, and while roles are not loaded", () => {
         expect(getPortalAccess(["comment_updater"]).isSmeScheduleOnly).toBe(false);

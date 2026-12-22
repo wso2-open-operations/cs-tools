@@ -371,13 +371,15 @@ export interface PortalAccess {
   canViewTeamSchedule: boolean;
   /**
    * The Team Schedule narrowed to the caller's own SME teams, read-only: the
-   * `product_team` role without any role that holds the backend's `PermView`
-   * (the roles {@link canViewTeamSchedule} otherwise needs). Mirrors the
-   * backend's `ScheduleHandler.smeLimited` exactly -- it narrows the very same
-   * callers -- so the page shows only the SME family and none of the edit,
-   * paging or access controls those callers' requests would be refused for.
-   * The backend's own narrowing is the real gate; this only keeps the page
-   * from offering what it would refuse.
+   * `product_team` role without `cs_engineer` or `admin` (the backend's
+   * `PermWrite` holders, who see every schedule). Holding `viewer` or another
+   * read role beside it does not lift it: those roles never offer Team
+   * Schedule themselves, so `product_team` is the only reason the caller is
+   * here. Mirrors the backend's `ScheduleHandler.smeLimited` exactly -- it
+   * narrows the very same callers -- so the page shows only the SME family
+   * and none of the edit, paging or access controls those callers' requests
+   * would be refused for. The backend's own narrowing is the real gate; this
+   * only keeps the page from offering what it would refuse.
    */
   isSmeScheduleOnly: boolean;
   /**
@@ -495,19 +497,6 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
   const has = (role: string): boolean => held.has(role);
   const isAdmin = has(PORTAL_ROLE.admin);
   const full = isAdmin || has(PORTAL_ROLE.csEngineer);
-  // Every role that holds the backend's PermView (internal/handler/access.go).
-  // A caller holding any of them is not narrowed there, so is not here either.
-  const holdsViewPermission = [
-    PORTAL_ROLE.viewer,
-    PORTAL_ROLE.escalator,
-    PORTAL_ROLE.attachmentDownloader,
-    PORTAL_ROLE.usageMetricsViewer,
-    PORTAL_ROLE.csEngineer,
-    PORTAL_ROLE.admin,
-    PORTAL_ROLE.timecardApprover,
-    PORTAL_ROLE.dashboardDesigner,
-    PORTAL_ROLE.securityTeam,
-  ].some(has);
   return {
     hasAnyRole: ROLES_THAT_GRANT_ACCESS.some(has),
     // Any internal engineer may escalate, as in ServiceNow; de-escalating is
@@ -554,7 +543,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canViewUsageMetrics: full || has(PORTAL_ROLE.usageMetricsViewer),
     canViewStaffSections: !(held.size === 1 && has(PORTAL_ROLE.viewer)),
     canViewTeamSchedule: full || has(PORTAL_ROLE.commentUpdater) || has(PORTAL_ROLE.productTeam),
-    isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !holdsViewPermission,
+    isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !full,
     canViewSettings: full,
     canViewSettingsSection: full || has(PORTAL_ROLE.productCatalogManager),
     canViewWorkItemsStaffView: full || has(PORTAL_ROLE.timecardApprover),
