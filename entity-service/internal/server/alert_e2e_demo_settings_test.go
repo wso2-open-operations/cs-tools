@@ -23,6 +23,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/alertsource"
 )
 
 // These run in every go test: they pin what D1 does differently on the dev target without reaching dev.
@@ -54,6 +56,95 @@ func TestDemoSettings(t *testing.T) {
 				t.Errorf("link %q, want %q", got, c.link)
 			}
 		})
+	}
+}
+
+// TestDemoSettingsNamed: a demo of several services names each one after the run, marked as a test on dev.
+func TestDemoSettingsNamed(t *testing.T) {
+	none := func(string) string { return "" }
+	if got := newDemoSettings(false, "r1", none).named("payments-api"); got != "payments-api-r1" {
+		t.Errorf("local: %q", got)
+	}
+	if got := newDemoSettings(true, "r1", none).named("payments-api"); got != "e2e-payments-api-r1" {
+		t.Errorf("dev: %q", got)
+	}
+}
+
+// TestDemoFailuresAreStoredAsMeant sends each failure of D6 and D7 through the Prometheus transform: enough alert types
+// to be grouped, no type twice, under the service given, a security failure as a security alert.
+func TestDemoFailuresAreStoredAsMeant(t *testing.T) {
+	reg, err := alertsource.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transform, ok := reg.Lookup("prometheus")
+	if !ok {
+		t.Fatal("no prometheus transform")
+	}
+	services, security := map[string]bool{}, 0
+	for _, f := range append(append([]demoFailure{}, demoServiceFailures...), demoTwoCauses...) {
+		if len(f.alerts) < 2 {
+			t.Errorf("%s: %d alert type(s), a smart incident needs two", f.cause, len(f.alerts))
+		}
+		alerts, err := transform(prometheusRequest(t, f.firing("svc-r1", "production"), false))
+		if err != nil {
+			t.Fatalf("%s: %v", f.cause, err)
+		}
+		if len(alerts) != len(f.alerts) {
+			t.Fatalf("%s: %d alerts from %d", f.cause, len(alerts), len(f.alerts))
+		}
+		seen := map[string]bool{}
+		for i, a := range alerts {
+			if a.Service != "svc-r1" || a.Environment != "production" || a.MetricName != f.alerts[i].name || seen[a.MetricName] {
+				t.Errorf("%s: alert %d stored as service %q environment %q metric %q", f.cause, i+1, a.Service, a.Environment, a.MetricName)
+			}
+			seen[a.MetricName] = true
+			if a.Category != f.category {
+				t.Errorf("%s: %s has category %q, want %q", f.cause, a.MetricName, a.Category, f.category)
+			}
+		}
+	}
+	for _, f := range demoServiceFailures {
+		if f.service == "" || services[f.service] {
+			t.Errorf("D6 service %q is empty or used twice: its failures would share a window", f.service)
+		}
+		services[f.service] = true
+		if f.category == "security" {
+			security++
+		}
+	}
+	if len(demoServiceFailures) != 3 || security != 1 {
+		t.Errorf("D6 has %d failures, %d of them security; want 3 and 1", len(demoServiceFailures), security)
+	}
+}
+
+// TestSplitByCause: D7 passes only when the model made one group per cause and left the unrelated alert out.
+func TestSplitByCause(t *testing.T) {
+	db := []string{demoTwoCauses[0].alerts[0].name, demoTwoCauses[0].alerts[1].name}
+	tls := []string{demoTwoCauses[1].alerts[0].name, demoTwoCauses[1].alerts[1].name}
+	for _, tc := range []struct {
+		name   string
+		groups [][]string
+		want   string
+	}{
+		{"one group per cause", [][]string{db, tls}, ""},
+		{"in either order", [][]string{tls, db}, ""},
+		{"one group for everything", [][]string{append(append([]string{}, db...), tls...)}, "1 smart incident"},
+		{"no group", nil, "0 smart incident"},
+		{"a group mixes the causes", [][]string{{db[0], tls[0]}, {db[1], tls[1]}}, "mixes"},
+		{"the unrelated alert is grouped", [][]string{append([]string{demoUnrelated.name}, db...), tls}, demoUnrelated.name},
+		{"one cause split in two", [][]string{db, db}, "share"},
+	} {
+		err := splitByCause(tc.groups)
+		if tc.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want one saying %q", tc.name, err, tc.want)
+		}
 	}
 }
 

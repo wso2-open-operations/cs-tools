@@ -41,6 +41,9 @@ func TestPickDemo(t *testing.T) {
 		{"3", true, "continue"},
 		{"4", false, "default-service"},
 		{"5", false, "fallback"},
+		{"6", true, "services"},
+		{"7", true, "two-causes"},
+		{"Two-Causes", false, "two-causes"},
 		{" Recover ", false, "recover"},
 		{"DEFAULT-SERVICE", true, "default-service"},
 		{"group", true, "group"},
@@ -60,7 +63,7 @@ func TestPickDemo(t *testing.T) {
 		want   string
 	}{
 		{"0", false, "no demo"},
-		{"6", false, "no demo"},
+		{"8", false, "no demo"},
 		{"storm", false, "no demo"},
 		{"5", true, "local only"},
 		{"fallback", true, "local only"},
@@ -199,6 +202,8 @@ func TestDemoChoiceScript(t *testing.T) {
 	expect(t, "group", "\n", ask, "dev") // the last local demo is not the dev default
 	expect(t, "recover", "x\n9\n2\n", ask, "local")
 	expect(t, "default-service", "", ask, "local", "default-service")
+	expect(t, "services", "6\n", ask, "dev")
+	expect(t, "two-causes", "7\n", ask, "dev")
 	expect(t, "recover", "", ask, "local", " RECOVER ")
 	if menu := expect(t, "recover", "5\n2\n", ask, "dev"); !strings.Contains(menu, "local only") {
 		t.Errorf("dev menu does not refuse the local-only demo:\n%s", menu)
@@ -215,8 +220,8 @@ func TestDemoChoiceScript(t *testing.T) {
 	if _, menu, err := demoScript(t, state, "", ask, "demo-choice", "dev", "fallback"); err == nil || !strings.Contains(menu, "local only") {
 		t.Errorf("demo-choice dev fallback: err %v, want a refusal saying local only\n%s", err, menu)
 	}
-	if _, _, err := demoScript(t, state, "", ask, "demo-choice", "local", "7"); err == nil {
-		t.Error("demo-choice local 7: want an error, there is no seventh demo")
+	if _, _, err := demoScript(t, state, "", ask, "demo-choice", "local", "8"); err == nil {
+		t.Error("demo-choice local 8: want an error, there is no eighth demo")
 	}
 }
 

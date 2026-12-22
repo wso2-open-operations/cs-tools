@@ -16,10 +16,13 @@ them into a command: type them at a hidden prompt or read them from a file.
 | 3 | `continue` | The problem grows: a second smart incident continues the first | 5 alert incidents, 2 smart incidents | 2 | 1.5 min | about 6 min |
 | 4 | `default-service` | Alerts that name no service are never grouped | 3 alert incidents | 0 | 1 min | about 3 min |
 | 5 | `fallback` | The AI service is down and nothing is lost | 3 alert incidents | 0 | 4 min | not available |
+| 6 | `services` | Three services fail for different reasons: three different smart incidents, one of them a security incident | 9 alert incidents, 3 smart incidents | 3 | 1.5 min | about 4 min |
+| 7 | `two-causes` | One service fails in two ways at once: the AI separates the causes and leaves an unrelated alert out | 6 alert incidents, 2 smart incidents | 1 | 1 min | about 3 min |
 
 - The local times start once the stack is up, which takes a minute or two more. The dev times assume its default 2 minute
   window.
-- **Short on time:** run 1. **To show the safety net too:** run 1, then 5.
+- **Short on time:** run 1. **To show the safety net too:** run 1, then 5. **To show
+  different kinds of problems:** run 6.
 - **Billed calls:** with `claude-haiku-5-5` a call has cost less than 0.1 US cent. A retried call is billed again. Get
   the go-ahead of whoever pays for the key before a demo that makes calls.
 
@@ -109,7 +112,7 @@ pages for that group. Tell them first.
 
 ### Before the day
 
-1. Dev must run a build with everything the demo checks. Demos 1 and 3 check the notes on the Activities tabs: on an
+1. Dev must run a build with everything the demo checks. Demos 1, 3, 6 and 7 check the notes on the Activities tabs: on an
    older build they raise the incidents, make the billed calls, and then fail.
 2. On dev's entity-service, `ALERTING_VERSION` is `v2`, `ALERT_SMART_INCIDENT_MODE` is `on`, and
    `ALERT_SMART_INCIDENT_AI_URL` with its credentials reaches the AI service.
@@ -158,9 +161,10 @@ from the list. Set the confirmation on this one command only, not with `export`,
 
 Nothing is cleaned up for you. In the dev portal:
 
-- **Demos 1 and 3:** resolve each smart incident. The alert incidents it grouped resolve with it; the portal names them
+- **Demos 1, 3, 6 and 7:** resolve each smart incident. The alert incidents it grouped resolve with it; the portal names them
   first. The AI can leave an alert out of the group, and the demo still passes: open every alert incident the run printed
-  (`-> incident INC...`) and resolve any that is still open.
+  (`-> incident INC...` or `its own incident INC...`) and resolve any that is still open. In demo 7 one always is: the
+  unrelated alert's.
 - **Demos 2 and 4:** resolve each alert incident the run listed.
 
 Then close the terminal, so that the settings are gone.
@@ -187,8 +191,14 @@ The other demos, in one line each:
   together."
 - **5, `fallback`:** "The AI service is stopped. Every alert already has its incident; after three tries the window closes
   with no smart incident." The waits between the tries take over 3 minutes: talk over them.
+- **6, `services`:** "An expired certificate, a broken message broker and a password attack at the same time. Each
+  service gets its own analysis, and the priority and category come from its alerts, not from the AI."
+- **7, `two-causes`:** "Same service, same minute, but two different problems. The AI separates them, and leaves out the
+  alert that belongs to neither."
 
 The model's wording changes from run to run, so do not promise an exact title or number of root causes.
+Demo 7 depends most on the model: if it groups the alerts differently, the demo still prints what it raised, then ends as
+failed and says how it differs. Rehearse it, and have demo 6 ready instead.
 
 ## When something goes wrong
 

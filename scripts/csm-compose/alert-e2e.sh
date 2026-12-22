@@ -43,7 +43,9 @@
 #                           one run; a number or name skips the list): 1 group (S16's alerts, then two more inside their
 #                           window, to a smart incident left open; one model call), 2 recover (no model call), 3 continue
 #                           (two windows, two smart incidents; two model calls), 4 default-service (no model call),
-#                           5 fallback (stops csm-ai-integration-service for the run; no model call). The local portal
+#                           5 fallback (stops csm-ai-integration-service for the run; no model call), 6 services (three
+#                           services, three smart incidents; three model calls), 7 two-causes (one window, two
+#                           smart incidents; one model call). The local portal
 #                           and csm-notification-service are pointed at it, and its cards go to the Chat space whose
 #                           webhook is in ALERT_E2E_DEMO_CHAT_FILE (outside the repository, ALERT_E2E_DEMO_CHAT_WEBHOOK=<url>),
 #                           and only there, whatever room the group has. Stays up until 'alert-e2e.sh down'.
@@ -89,6 +91,8 @@ DEMOS=(
   "continue|The problem grows after its window closed: the next window continues the smart incident|2|both|5 alert incidents and 2 smart incidents"
   "default-service|Alerts with no service of their own (the Default service) are never grouped|0|both|3 alert incidents, no smart incident"
   "fallback|The AI service is down: every alert still gets its incident and the window falls back|0|local|3 alert incidents, no smart incident"
+  "services|Three services fail for different reasons: each gets its own smart incident|3|both|9 alert incidents and 3 smart incidents"
+  "two-causes|Two unrelated failures of one service at once: the AI separates them into two smart incidents|1|both|6 alert incidents and 2 smart incidents"
 )
 
 # DEMO_STATE keeps the last demo run on each target, outside the repository.
@@ -685,7 +689,7 @@ demo_dev() {
     for e in "${DEMOS[@]}"; do [ "$(demo_field "$e" 1)" = "$ALERT_E2E_DEMO" ] && entry=$e; done
     calls=$(demo_field "$entry" 3)
     echo "demo-dev $ALERT_E2E_DEMO sends alerts to dev's alert API: it raises $(demo_field "$entry" 5) there, left open" >&2
-    echo "(service e2e-orders-api-...), which may page whoever dev pages for that service's group; $calls billed model call(s)." >&2
+    echo "(services named e2e-...), which may page whoever dev pages for their group; $calls billed model call(s)." >&2
     echo "Set ALERT_E2E_DEV_CONFIRM=yes to run it." >&2
     exit 2
   fi
