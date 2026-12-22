@@ -42867,7 +42867,7 @@ components:
           maxLength: 2000
         notifyEmails:
           type: array
-          maxItems: 50
+          maxItems: 70
           items:
             type: string
           description: Approvers to email. Malformed entries are dropped, and the requester is removed.
@@ -51111,7 +51111,7 @@ components:
           description: Optional display-only companion to actorId — see AnnouncementRequest.createdByEmail.
         notifyEmails:
           type: array
-          maxItems: 50
+          maxItems: 70
           items:
             type: string
           description: >-

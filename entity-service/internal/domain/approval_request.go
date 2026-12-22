@@ -53,7 +53,9 @@ const (
 const (
 	MaxApprovalTitleRunes       = 200
 	MaxApprovalSummaryRunes     = 2000
-	MaxApprovalNotifyRecipients = 50
+	// MaxApprovalNotifyRecipients covers the portal's approvers (50) plus the
+	// people a requester adds (20), so a merged list is never cut silently.
+	MaxApprovalNotifyRecipients = 70
 )
 
 // ApprovalRequest is one row of approval_request. Stale is true for an

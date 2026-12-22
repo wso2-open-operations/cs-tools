@@ -20,7 +20,9 @@ export const COMPANY_EMAIL_DOMAINS = ["@wso2.com", "@choreolabs.com"] as const;
 /** At most this many people can be added beyond the approvers. */
 export const MAX_EXTRA_RECIPIENTS = 20;
 
-const SIMPLE_EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+// Dots only separate non-empty parts of the local part, as the backend parser
+// (Go net/mail) requires: no leading, trailing or doubled dot.
+const SIMPLE_EMAIL = /^[^\s@<>,;.]+(?:\.[^\s@<>,;.]+)*@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 
 /** Whether `value` is a plain address in a company domain. */
 export function isCompanyEmail(value: string): boolean {

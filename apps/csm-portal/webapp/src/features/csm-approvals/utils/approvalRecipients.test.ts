@@ -21,7 +21,8 @@ describe("approval recipients", () => {
   it("accepts plain company addresses only", () => {
     expect(isCompanyEmail("a@wso2.com")).toBe(true);
     expect(isCompanyEmail(" B@ChoreoLabs.com ")).toBe(true);
-    for (const bad of ["a@gmail.com", "a@notwso2.com", "not-an-email", "Name <a@wso2.com>", "a@wso2.com, b@wso2.com"]) {
+    expect(isCompanyEmail("first.last@wso2.com")).toBe(true);
+    for (const bad of ["a@gmail.com", "a@notwso2.com", "not-an-email", "Name <a@wso2.com>", "a@wso2.com, b@wso2.com", "a..b@wso2.com", ".a@wso2.com", "a.@wso2.com"]) {
       expect(isCompanyEmail(bad)).toBe(false);
     }
   });

@@ -64,7 +64,7 @@ announcement back to draft, so the dry run and the audience are done again. See
 [announcements](announcements.md), COL-205.
 
 **APR-107** Asking for approval shall publish `approval.requested` with the approvers to email
-(`notifyEmails`, passed by the portal backend: at most 50, well-formed plain addresses, once
+(`notifyEmails`, passed by the portal backend: at most 70, the 50 approvers plus the 20 people the requester adds, well-formed plain addresses, once
 each, the requester left out). Approving or rejecting shall publish `approval.decided` to the
 requester. A publish that fails, or no publisher at all, never fails the call.
 

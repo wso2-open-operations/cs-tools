@@ -18,7 +18,7 @@ import { Box, Button, Stack, TextField, Typography } from "@wso2/oxygen-ui";
 import { useState, type JSX } from "react";
 import AsyncEntityMultiSelect from "@components/AsyncEntityMultiSelect";
 import { useInfiniteUserSearch, type UserSearchOption } from "@features/csm-cases/api/useUserSearch";
-import { extraRecipientProblem } from "@features/csm-approvals/utils/approvalRecipients";
+import { extraRecipientProblem, MAX_EXTRA_RECIPIENTS } from "@features/csm-approvals/utils/approvalRecipients";
 
 /**
  * The internal users list, searched as the dropdown is typed into and scrolled
@@ -72,7 +72,15 @@ export default function ApprovalRecipientsField({ value, onChange, disabled }: A
         label="Also notify"
         placeholder="Search internal users…"
         values={value}
-        onChange={onChange}
+        onChange={(next) => {
+          // Removing is always allowed; adding past the limit is not.
+          if (next.length > value.length && next.length > MAX_EXTRA_RECIPIENTS) {
+            setProblem(`You can add at most ${MAX_EXTRA_RECIPIENTS} more people.`);
+            return;
+          }
+          setProblem("");
+          onChange(next);
+        }}
         disabled={disabled}
         useSearch={useInternalUserSearch}
         getId={getEmail}
