@@ -16,7 +16,7 @@
 
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectHub from "@features/project-hub/pages/ProjectHub";
 import { TestProviders } from "@utils/test-utils/TestProviders";
 import { ApiError } from "@utils/ApiError";
@@ -42,25 +42,30 @@ vi.mock("@api/useGetMetadata", () => ({
   default: () => ({ data: {}, isLoading: false }),
 }));
 
-vi.mock("@api/useGetProjects", () => ({
-  default: () => ({
-    data: {
-      pages: [
+const oneProject = {
+  pages: [
+    {
+      projects: [
         {
-          projects: [
-            {
-              id: "p1",
-              key: "PRJ",
-              name: "Demo Project",
-              createdOn: "2024-01-01",
-              closureState: null,
-            },
-          ],
-          totalRecords: 1,
+          id: "p1",
+          key: "PRJ",
+          name: "Demo Project",
+          createdOn: "2024-01-01",
+          closureState: null,
         },
       ],
+      totalRecords: 1,
     },
-    isLoading: false,
+  ],
+};
+
+const projectsState = vi.hoisted(() => ({
+  value: { data: undefined as unknown, isLoading: false },
+}));
+
+vi.mock("@api/useGetProjects", () => ({
+  default: () => ({
+    ...projectsState.value,
     isError: false,
     hasNextPage: false,
     fetchNextPage: vi.fn(),
@@ -72,9 +77,10 @@ vi.mock("@api/useGetProjects", () => ({
 }));
 
 const userDetailsState = vi.hoisted(() => ({
-  value: { data: undefined, isLoading: false, isError: false, error: null } as {
+  value: { data: undefined, isLoading: false, isPending: false, isError: false, error: null } as {
     data: undefined;
     isLoading: boolean;
+    isPending: boolean;
     isError: boolean;
     error: unknown;
   },
@@ -88,7 +94,20 @@ vi.mock("@hooks/useDebouncedValue", () => ({
   useDebouncedValue: (value: string) => value,
 }));
 
+const idleUserDetails = {
+  data: undefined,
+  isLoading: false,
+  isPending: false,
+  isError: false,
+  error: null,
+};
+
 describe("ProjectHub", () => {
+  beforeEach(() => {
+    projectsState.value = { data: oneProject, isLoading: false };
+    userDetailsState.value = { ...idleUserDetails };
+  });
+
   it("renders project hub title with count", () => {
     render(
       <TestProviders><MemoryRouter>
@@ -102,6 +121,7 @@ describe("ProjectHub", () => {
     userDetailsState.value = {
       data: undefined,
       isLoading: false,
+      isPending: false,
       isError: true,
       error: new ApiError(500, "Internal Server Error", "boom", "corr-1"),
     };
@@ -117,32 +137,21 @@ describe("ProjectHub", () => {
     expect(screen.getByText("support@choreolabs.com")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByAltText("500 server error illustration")).not.toBeInTheDocument();
-    userDetailsState.value = {
-      data: undefined,
-      isLoading: false,
-      isError: false,
-      error: null,
-    };
   });
 
-  it("does not flash the empty state while user details are still loading", () => {
-    userDetailsState.value = {
-      data: undefined,
-      isLoading: true,
-      isError: false,
-      error: null,
-    };
+  it.each([
+    ["is loading", { isLoading: true, isPending: true }],
+    ["is pending but paused", { isLoading: false, isPending: true }],
+  ])("shows the loading view, not the empty state, while user details %s", (_label, state) => {
+    // The projects query is disabled until user details load: no data, not loading.
+    projectsState.value = { data: undefined, isLoading: false };
+    userDetailsState.value = { ...idleUserDetails, ...state };
     render(
       <TestProviders><MemoryRouter>
         <ProjectHub />
       </MemoryRouter></TestProviders>,
     );
     expect(screen.queryByText("No Projects Yet")).not.toBeInTheDocument();
-    userDetailsState.value = {
-      data: undefined,
-      isLoading: false,
-      isError: false,
-      error: null,
-    };
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
   });
 });

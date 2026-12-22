@@ -23,12 +23,7 @@ import ApiErrorState from "@components/error/ApiErrorState";
 import Error404Page from "@components/error/Error404Page";
 import ServerErrorState from "@components/error/ServerErrorState";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
-import {
-  isBadRequestError,
-  isForbiddenError,
-  isNotFoundError,
-  isUnauthorizedError,
-} from "@utils/ApiError";
+import { ApiError, isNotFoundError } from "@utils/ApiError";
 import ProjectSuspendedNoticePage from "@/components/access-control/ProjectSuspendedNoticePage";
 import { useErrorPageContext } from "@context/error-page/ErrorPageContext";
 import { isProjectSuspended } from "@utils/permission";
@@ -98,13 +93,10 @@ function ProjectGuardContent(): JSX.Element {
     );
   }
 
-  const isClientError =
-    isBadRequestError(error) ||
-    isUnauthorizedError(error) ||
-    isForbiddenError(error) ||
-    isNotFoundError(error);
+  const isServerError =
+    error instanceof ApiError && error.status >= 500 && error.status < 600;
 
-  if (hasError && !isClientError) {
+  if (hasError && isServerError) {
     return (
       <Box sx={{ py: 4, px: 2, display: "flex", justifyContent: "center" }}>
         <ServerErrorState

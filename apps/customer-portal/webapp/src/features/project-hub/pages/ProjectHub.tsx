@@ -104,6 +104,7 @@ function ProjectHubContent(): JSX.Element {
   const {
     data: userDetails,
     isLoading: isLoadingUserDetails,
+    isPending: isUserDetailsPending,
     isError: isUserDetailsError,
     error: userDetailsError,
     refetch: refetchUserDetails,
@@ -135,7 +136,8 @@ function ProjectHubContent(): JSX.Element {
   const isError = isProjectsError || isUserDetailsError;
   // Until /users/me settles (retries included) the projects query is disabled and
   // reports not-loading, which would flash the empty state.
-  const isLoading = isProjectsLoading || isLoadingUserDetails;
+  const isLoading =
+    isProjectsLoading || isLoadingUserDetails || Boolean(isUserDetailsPending);
   const error = userDetailsError ?? projectsError;
 
   const projects = useMemo(() => flattenProjectPages(data), [data]);

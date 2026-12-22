@@ -84,6 +84,18 @@ describe("ProjectGuard", () => {
     expect(screen.queryByAltText("500 server error illustration")).not.toBeInTheDocument();
   });
 
+  it("keeps the existing error page for a non-5xx failure", () => {
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(429, "Too Many Requests", "slow down"),
+      isLoading: false,
+      refetch: vi.fn(),
+    });
+    renderGuard();
+    expect(screen.queryByText(/internal server error/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
   it("keeps the generic message for a customer on a 404 project", () => {
     mockUseGetProjectDetails.mockReturnValue({
       data: undefined,
