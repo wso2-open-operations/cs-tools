@@ -97,7 +97,7 @@ Colombo is UTC+5:30 with no daylight saving.
 | `acp_closure` | `0 4 * * 1-5` | `ACP_ENABLED=true` | Account Closure Process: notices and suspension |
 | `acp_excluded_projects_report` | `0 5 * * 1` | `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true` | Weekly list of projects excluded from automatic closure, to the ACP standing recipients |
 
-That is roughly 41 registered names in code when every enable flag is on (counted from the registrations in `cmd/server/main.go`; the count is approximate because some are registered in loops, and this table does not list all of them). Task names are API contracts: a rename orphans the
+That is roughly 42 registered names in code when every enable flag is on (counted from the registrations in `cmd/server/main.go`; the count is approximate because some are registered in loops, and this table does not list all of them). Task names are API contracts: a rename orphans the
 task's ledger history and stops matching any schedule or recipient override.
 
 ### Who gets what
