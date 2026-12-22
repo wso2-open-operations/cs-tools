@@ -19,12 +19,17 @@ import { Outlet } from "react-router";
 import { Skeleton } from "@wso2/oxygen-ui";
 import Error403Page from "@components/error/Error403Page";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
+import CurrentUserLoadError from "@components/error/CurrentUserLoadError";
+import { isProfileLoadFailure } from "@utils/profileLoadFailure";
 
 /** Hides /admin/internal-accounts from anyone who is not an admin; the backend routes are admin-only too. */
 export default function CsmInternalAccountsRouteGuard(): JSX.Element {
-  const { user, isLoading, isError } = useCurrentUser();
+  const { user, isLoading, isError, error } = useCurrentUser();
   if (isLoading && !isError) {
     return <Skeleton variant="rounded" height={200} />;
+  }
+  if (isProfileLoadFailure(isError, error)) {
+    return <CurrentUserLoadError />;
   }
   if (!(user?.roles ?? []).some((role) => role.toLowerCase() === "admin")) {
     return <Error403Page />;

@@ -19,6 +19,7 @@ import { useAuthApiClient } from "@hooks/useAuthApiClient";
 import { apiConfig } from "@config/apiConfig";
 import { setGitInternalsFromBackend } from "@config/gitInternalsConfig";
 import { ApiError, parseApiResponseMessage } from "@utils/ApiError";
+import { getResponseReferenceId } from "@utils/correlationId";
 
 // Matches csm-portal-backend openapi UserResponse. Identity fields
 // (id/firstName/lastName/timeZone) come from the entity service; `roles` is the
@@ -72,6 +73,7 @@ export function useGetUsersMe() {
           res.status,
           res.statusText,
           parseApiResponseMessage(body, res.status, res.statusText),
+          getResponseReferenceId(res),
         );
       }
       const me = (await res.json()) as UsersMeResponse;

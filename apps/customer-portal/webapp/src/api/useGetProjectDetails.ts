@@ -18,7 +18,7 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useAsgardeo } from "@asgardeo/react";
 import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import { ApiError } from "@utils/ApiError";
-import { CORRELATION_ID_HEADER, newCorrelationId } from "@utils/correlationId";
+import { CORRELATION_ID_HEADER, newCorrelationId, getResponseReferenceId } from "@utils/correlationId";
 import { useLogger } from "@hooks/useLogger";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import type { ProjectDetails } from "@features/project-hub/types/projects";
@@ -75,7 +75,7 @@ export default function useGetProjectDetails(
             response.statusText,
             apiMessage ??
               `Error fetching project details: ${response.statusText}`,
-            response.headers.get(CORRELATION_ID_HEADER) ?? correlationId,
+            getResponseReferenceId(response, correlationId),
           );
         }
 

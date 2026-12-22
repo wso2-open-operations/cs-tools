@@ -17,7 +17,7 @@
 import { useCallback, useMemo } from "react";
 import { useAuthApiClient } from "@hooks/useAuthApiClient";
 import type { BeErrorPayload } from "@api/backend/types";
-import { CORRELATION_ID_HEADER, newCorrelationId } from "@utils/correlationId";
+import { CORRELATION_ID_HEADER, newCorrelationId, getResponseReferenceId } from "@utils/correlationId";
 
 export function backendBaseUrl(): string {
   const baseUrl = window.config?.CSM_PORTAL_BACKEND_BASE_URL;
@@ -77,10 +77,10 @@ async function readError(
     payload?.message ??
     response.statusText ??
     `Request failed with status ${response.status}`;
-  // Prefer the backend-echoed header; fall back to the ID the frontend sent so
-  // the user always has a traceable reference even when the server omits it.
-  const correlationId =
-    response.headers.get(CORRELATION_ID_HEADER) ?? sentCorrelationId;
+  // Prefer the backend-echoed ID, then the Cloudflare ray ID (the response did
+  // not come from the backend), then the ID the frontend sent, so the user
+  // always has a traceable reference.
+  const correlationId = getResponseReferenceId(response, sentCorrelationId);
   return new BackendApiError(response.status, msg, payload, correlationId);
 }
 

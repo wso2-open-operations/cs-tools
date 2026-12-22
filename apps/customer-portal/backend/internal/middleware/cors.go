@@ -34,7 +34,11 @@ const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user
 // this is a quality improvement (seeing the backend's own authoritative value,
 // including when it generated a fresh one because the caller sent none) not a
 // hard requirement, but costs nothing to expose.
-const corsExposedHeaders = "X-CSM-Correlation-ID, Content-Range, Content-Disposition, Accept-Ranges"
+//
+// CF-Ray is the id Cloudflare stamps on every response that passes through it.
+// Exposing it lets the frontend show it as the support "Tracking ID" when the
+// response did not come from this backend (no correlation ID echoed).
+const corsExposedHeaders = "X-CSM-Correlation-ID, CF-Ray, Content-Range, Content-Disposition, Accept-Ranges"
 
 // CORS returns an HTTP middleware that handles cross-origin requests from the
 // browser-based frontend. It MUST be the outermost middleware in the chain
