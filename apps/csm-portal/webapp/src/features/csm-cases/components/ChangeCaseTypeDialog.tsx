@@ -118,6 +118,9 @@ export type CaseTypeTransferSubmission =
 interface ChangeCaseTypeDialogProps {
   currentType: BeCaseType;
   currentSeverity: SeverityOrUnset;
+  /** True when the case's project is a Managed Cloud subscription. S0 is
+   * reserved for those, the same rule as ChangeSeverityDialog and case creation. */
+  isManagedCloud: boolean;
   hasAttachments: boolean;
   /** The case's own attributes that carry over unchanged regardless of
    * target type — shown as disabled dropdowns on the fields step so the
@@ -160,6 +163,7 @@ interface ChangeCaseTypeDialogProps {
 export default function ChangeCaseTypeDialog({
   currentType,
   currentSeverity,
+  isManagedCloud,
   hasAttachments,
   currentProjectName = "—",
   currentDeploymentName = "—",
@@ -182,8 +186,12 @@ export default function ChangeCaseTypeDialog({
   const [engagementPaymentType, setEngagementPaymentType] = useState<
     BeEngagementPaymentType | ""
   >("");
+  // A carried-over S0 is not offered on a project that is not Managed Cloud,
+  // so the field starts empty there instead.
   const [severity, setSeverity] = useState<Severity | "">(
-    currentSeverity === "unset" ? "" : currentSeverity,
+    currentSeverity === "unset" || (currentSeverity === "S0" && !isManagedCloud)
+      ? ""
+      : currentSeverity,
   );
   const [issueType, setIssueType] = useState<BeCaseIssueType | "">("");
   const [catalogId, setCatalogId] = useState("");
@@ -518,11 +526,16 @@ export default function ChangeCaseTypeDialog({
                       onChange={(e) => setSeverity(e.target.value as Severity)}
                       disabled={isSubmitting}
                     >
-                      {SEVERITIES.map((s) => (
-                        <MenuItem key={s} value={s}>
-                          {s} · {SEVERITY_LABEL[s]}
-                        </MenuItem>
-                      ))}
+                      {SEVERITIES.map((s) => {
+                        const s0Blocked = s === "S0" && !isManagedCloud;
+                        return (
+                          <MenuItem key={s} value={s} disabled={s0Blocked}>
+                            {s0Blocked
+                              ? `${s} · ${SEVERITY_LABEL[s]} (Managed Cloud only)`
+                              : `${s} · ${SEVERITY_LABEL[s]}`}
+                          </MenuItem>
+                        );
+                      })}
                     </Select>
                     {severityMissing && (
                       <FormHelperText error>Required to continue.</FormHelperText>
