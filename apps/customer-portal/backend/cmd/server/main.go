@@ -241,7 +241,7 @@ func main() {
 	pendingVerificationHandler := handler.NewPendingVerificationHandler(entityClient)
 	instanceHandler := handler.NewInstanceHandler(entityClient)
 	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole)
-	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts)
+	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts).WithIdentityLookup(scimClient)
 	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
 		WithInternalWriteGroups(internalWriteGroups).
 		WithProjectSearcher(entityClient)
@@ -250,12 +250,6 @@ func main() {
 		func(w http.ResponseWriter, r *http.Request, m middleware.Module, a middleware.Action) bool {
 			return middleware.CheckPermission(w, r, roleResolver, m, a)
 		})
-
-	attachmentStore, err := newAttachmentStore(os.Getenv)
-	if err != nil {
-		slog.Error("could not set up attachment storage", "err", err)
-		os.Exit(1)
-	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +262,7 @@ func main() {
 
 	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
 	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
-	mux.Handle("PATCH /projects/{id}", middleware.RequirePermission(roleResolver, middleware.ModuleProjects, middleware.ActionUpdate)(http.HandlerFunc(projectHandler.PatchProject)))
+	mux.Handle("PATCH /projects/{id}", middleware.RequirePermissionOrDefer(roleResolver, middleware.ModuleProjects, middleware.ActionUpdate)(http.HandlerFunc(projectHandler.PatchProject)))
 	mux.HandleFunc("GET /projects/{id}/filters", projectStatsHandler.GetProjectFilters)
 	mux.HandleFunc("GET /projects/{id}/features", projectStatsHandler.GetProjectFeatures)
 	mux.HandleFunc("GET /projects/{id}/stats", projectStatsHandler.GetProjectDashboardStats)
@@ -346,9 +340,10 @@ func main() {
 
 	// Stored attachments (entity-service owns the access checks). The module
 	// permission depends on the attachment type, so the handler applies it.
-	registerBlobAttachmentRoutes(mux, storedAttachmentHandler, handler.NewBlobAttachmentHandler(storedAttachmentHandler, entityClient, attachmentStore))
+	registerBlobAttachmentRoutes(mux, storedAttachmentHandler, handler.NewBlobAttachmentHandler(storedAttachmentHandler, entityClient))
 
 	mux.HandleFunc("GET /products", productHandler.GetProducts)
+	mux.HandleFunc("POST /products/search", productHandler.SearchProducts)
 	mux.HandleFunc("POST /products/{id}/versions/search", productHandler.SearchProductVersions)
 
 	registerChangeRequestRoutes(mux, roleResolver, changeRequestHandler)

@@ -35,10 +35,11 @@ tests, so a requirement can be traced to both.
 | `SLA` | Service levels |
 | `CHG` | Change requests, incidents, problems |
 | `CUS` | Portal features: banners, dashboards, knowledge base, outages, growth, health |
+| `APR` | Approvals of banners and announcements |
 | `INT` | Salesforce ingest, events, data sources, scheduled tasks |
 | `PLT` | Platform: authentication, conventions, health, settings, security |
 
-## Documents (1578 requirements)
+## Documents (1589 requirements)
 
 ### Cases
 
@@ -101,7 +102,8 @@ tests, so a requirement can be traced to both.
 
 | Document | Prefix | Requirements |
 |---|---|---|
-| [Portal banners](portal-banners.md) | `CUS` | 22 |
+| [Portal banners](portal-banners.md) | `CUS` | 23 |
+| [Approvals](approvals.md) | `APR` | 10 |
 | [Saved dashboards and saved filter views](custom-dashboards.md) | `CUS` | 34 |
 | [Reference data and service lookups](reference-data-and-search.md) | `CUS` | 12 |
 | [Case alert settings and public holidays](alert-settings-holidays-and-health.md) | `CUS` | 28 |
@@ -117,7 +119,7 @@ tests, so a requirement can be traced to both.
 |---|---|---|
 | [Salesforce ingest](salesforce-ingest.md) | `INT` | 76 |
 | [Event publishing](event-publishing.md) | `INT` | 26 |
-| [Data sources, mirroring and scheduled-task runs](data-sources-and-scheduled-tasks.md) | `INT` | 27 |
+| [Data source and scheduled-task runs](data-sources-and-scheduled-tasks.md) | `INT` | 15 |
 | [Platform and operations](platform-and-operations.md) | `PLT` | 59 |
 
 Related specs that already exist: [sla.md](../specs/sla.md), [team-schedule.md](../specs/team-schedule.md),

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -54,17 +55,19 @@ type fakeSmartRepo struct {
 	completed  []domain.SmartWindowResult
 	byTag      map[string]string
 	services   map[string]string
+	serviceErr error // ServiceIDByName's error, when set
 	previous   []string
 	lockHeld   bool
 	finalError string
 
 	plans        map[string]domain.SmartWindowPlan // stored plans, by window id
 	interrupted  []string
-	lastAssigned time.Time    // LastAssignedOn's answer
-	since        time.Time    // the bound UnassignedAlerts was last asked for
-	assignPasses atomic.Int32 // WithAssignLock calls (the run loop's test reads it while the loops run)
-	purges       []time.Time  // PurgeClosedWindows' closedBefore, per call
-	purged       []int64      // PurgeClosedWindows' answers, in order; 0 once used up
+	lastAssigned time.Time                       // LastAssignedOn's answer
+	since        time.Time                       // the bound UnassignedAlerts was last asked for
+	skip         repository.SmartAlertExclusions // the exclusions UnassignedAlerts was last asked for
+	assignPasses atomic.Int32                    // WithAssignLock calls (the run loop's test reads it while the loops run)
+	purges       []time.Time                     // PurgeClosedWindows' closedBefore, per call
+	purged       []int64                         // PurgeClosedWindows' answers, in order; 0 once used up
 }
 
 func newFakeSmartRepo() *fakeSmartRepo {
@@ -79,8 +82,8 @@ func (r *fakeSmartRepo) WithAssignLock(ctx context.Context, fn func(repository.S
 	}
 	return true, fn(r)
 }
-func (r *fakeSmartRepo) UnassignedAlerts(_ context.Context, since time.Time, _ int) ([]domain.SmartAlert, error) {
-	r.since = since
+func (r *fakeSmartRepo) UnassignedAlerts(_ context.Context, since time.Time, _ int, skip repository.SmartAlertExclusions) ([]domain.SmartAlert, error) {
+	r.since, r.skip = since, skip
 	return r.unassigned, nil
 }
 func (r *fakeSmartRepo) LastAssignedOn(context.Context) (time.Time, error) {
@@ -153,6 +156,9 @@ func (r *fakeSmartRepo) IncidentByCorrelationID(_ context.Context, tag string) (
 	return id, ok, nil
 }
 func (r *fakeSmartRepo) ServiceIDByName(_ context.Context, name string) (string, bool, error) {
+	if r.serviceErr != nil {
+		return "", false, r.serviceErr
+	}
 	id, ok := r.services[strings.ToLower(name)]
 	return id, ok, nil
 }
@@ -180,8 +186,21 @@ type fakeSmartIncidents struct {
 	repo          *fakeSmartRepo
 	// failOn makes the create of the subject named fail, once per entry.
 	failOn map[string]bool
-	// updates counts UpdateIncident calls: the creator must never touch the incidents the processor raised.
-	updates int
+	// updates are the UpdateIncident calls: the creator only adds internal notes, and only once it raised a smart
+	// incident; failUpdates makes each of them fail.
+	updates     []domain.UpdateIncidentRequest
+	failUpdates bool
+}
+
+// notesOn returns the work notes added to incident id.
+func (f *fakeSmartIncidents) notesOn(id string) []string {
+	var notes []string
+	for _, u := range f.updates {
+		if u.ID == id && u.WorkNotes != nil {
+			notes = append(notes, *u.WorkNotes)
+		}
+	}
+	return notes
 }
 
 func (f *fakeSmartIncidents) CreateIncident(_ context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
@@ -202,8 +221,11 @@ func (f *fakeSmartIncidents) CreateIncident(_ context.Context, req domain.Create
 	resp.Incident.Number = fmt.Sprintf("INC-S%d", len(f.creates))
 	return resp, nil
 }
-func (f *fakeSmartIncidents) UpdateIncident(context.Context, domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-	f.updates++
+func (f *fakeSmartIncidents) UpdateIncident(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
+	if f.failUpdates {
+		return domain.UpdateIncidentResponse{}, errors.New("entity store unavailable")
+	}
+	f.updates = append(f.updates, req)
 	return domain.UpdateIncidentResponse{}, nil
 }
 
@@ -257,6 +279,61 @@ func TestAssignOpensOneWindowPerServiceAndEnvironmentAndWindow(t *testing.T) {
 	}
 	if repo.assigned["r2"] != repo.assigned["a4"] {
 		t.Errorf("r2 resolves a4's type and must join its window: %v", repo.assigned)
+	}
+}
+
+// The Default service collects alerts that name no service of their own, so its alerts are never one deployment:
+// alerts the sources gave their fill-in service, and alerts whose service is the default incident service, are never
+// grouped. Each keeps its own incident from the processor.
+func TestAssignLeavesTheDefaultServiceOut(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.services["catch-all"] = "default-svc" // the service INCIDENT_DEFAULT_SERVICE_ID names
+	repo.services["checkout-api"] = "svc-checkout"
+	repo.unassigned = []domain.SmartAlert{
+		smartAlert("m1", "managed_services", "production", "db", "critical", 0),     // OpenSearch, Datadog, ... fill-in
+		smartAlert("m2", "managed_services", "production", "http", "major", 0),      // a second type of another system
+		smartAlert("m3", "Managed Services", "Production", "cpu", "major", 0),       // Prometheus, GCP fill-in
+		smartAlert("d1", "Catch-All", "prod", "db", "critical", 0),                  // named as the default service
+		smartAlert("d2", "catch-all", "prod", "http", "major", 0),                   // ... a second type
+		smartAlert("a1", "checkout-api", "prod", "db", "critical", 0),               // a known service: grouped
+		smartAlert("a2", "unknown-api", "prod", "db", "critical", 10*time.Second),   // not in CMDB, still its own key
+		smartAlert("a3", "unknown-api", "prod", "http", "major", 20*time.Second),    // ... grouped with a2
+		smartAlert("m4", "managed_services", "production", "db", "ok", time.Minute), // a resolve of m1's type
+	}
+	if err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The query leaves them out before its batch limit, so they never take a batch slot; the check above stays as a
+	// second guard.
+	if want := (repository.SmartAlertExclusions{CatchAllServices: []string{"managed services"}, DefaultServiceID: "default-svc"}); !reflect.DeepEqual(repo.skip, want) {
+		t.Errorf("UnassignedAlerts asked to skip %+v, want %+v", repo.skip, want)
+	}
+	for _, id := range []string{"m1", "m2", "m3", "m4", "d1", "d2"} {
+		if w, ok := repo.assigned[id]; ok {
+			t.Errorf("%s joined window %s, want it left out: its service is the Default service", id, w)
+		}
+	}
+	for _, nw := range repo.created {
+		if nw.GroupKey != "checkout-api|prod" && nw.GroupKey != "unknown-api|prod" {
+			t.Errorf("window %q opened, want only checkout-api and unknown-api", nw.GroupKey)
+		}
+	}
+	if len(repo.created) != 2 || repo.assigned["a1"] == "" || repo.assigned["a2"] == "" || repo.assigned["a2"] != repo.assigned["a3"] {
+		t.Errorf("windows %+v, assignments %v: want checkout-api and unknown-api each in a window of their own", repo.created, repo.assigned)
+	}
+}
+
+// A failed service lookup fails the pass, so it is tried again whole on the next poll rather than grouping a
+// Default service alert it could not recognise.
+func TestAssignStopsWhenTheServiceLookupFails(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.serviceErr = errors.New("database unreachable")
+	repo.unassigned = []domain.SmartAlert{smartAlert("a1", "checkout-api", "prod", "db", "critical", 0)}
+	if err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{}, &fakeSmartIncidents{}).AssignOnce(context.Background()); err == nil {
+		t.Fatal("AssignOnce succeeded, want the lookup's error")
+	}
+	if len(repo.assigned) != 0 || len(repo.created) != 0 {
+		t.Errorf("windows %+v, assignments %v: want nothing assigned", repo.created, repo.assigned)
 	}
 }
 
@@ -410,8 +487,8 @@ func assertLeftToTheDefaultFlow(t *testing.T, repo *fakeSmartRepo, incidents *fa
 	if len(repo.plans) != 0 {
 		t.Errorf("plans %+v, want none stored, so no later claim raises one", repo.plans)
 	}
-	if len(incidents.creates) != 0 || incidents.updates != 0 {
-		t.Errorf("creates %+v updates %d, want the default flow's incidents left alone", incidents.creates, incidents.updates)
+	if len(incidents.creates) != 0 || len(incidents.updates) != 0 {
+		t.Errorf("creates %+v updates %+v, want the default flow's incidents left alone", incidents.creates, incidents.updates)
 	}
 }
 
@@ -616,6 +693,154 @@ func TestOnCallsWhenConfigured(t *testing.T) {
 	}
 	if len(incidents.creates) != 1 || incidents.creates[0].SuppressPaging {
 		t.Errorf("creates %+v", incidents.creates)
+	}
+}
+
+// --- W10: the analysis and the links on the incidents' Activities ---------------------------------------------------
+
+func analysedGroup() smartincident.Result {
+	return smartincident.Result{Groups: []smartincident.Group{{
+		Title: "Database outage", Summary: "The database is down.\nStart with the pool.", Reasoning: "All three fired <together>.",
+		AlertIDs: []string{"a1", "a2", "a3"},
+		RootCauses: []smartincident.RootCause{
+			{Rank: 1, Description: "Connection pool exhausted", ConfidenceScore: 85, Evidence: []string{"a1"}},
+			{Rank: 2, Description: "5xx from the pool", ConfidenceScore: 60, Evidence: []string{"a2", "a1"}},
+		},
+	}}}
+}
+
+// The analysis goes on the smart incident as a second internal note, after the creation note: summary, reasoning and
+// the ranked root causes with their confidence and evidence alerts, marked AI-generated, the model's text escaped.
+func TestOnAddsTheAnalysisAsASecondInternalNote(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = threeTypes()
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	notes := incidents.notesOn("smart-inc-1")
+	if len(notes) != 1 {
+		t.Fatalf("notes on the smart incident %q, want the analysis once (the creation note is on the create)", notes)
+	}
+	note := notes[0]
+	for _, want := range []string{
+		"AI-generated", "verify before acting",
+		"The database is down.<br>Start with the pool.",
+		"All three fired &lt;together&gt;.",
+		"1. Connection pool exhausted (confidence 85%)", "Evidence: ALTa1",
+		"2. 5xx from the pool (confidence 60%)", "Evidence: ALTa2, ALTa1",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("analysis note lacks %q: %s", want, note)
+		}
+	}
+	if strings.Contains(note, "<together>") {
+		t.Errorf("the model's text must be escaped: %s", note)
+	}
+	if strings.Contains(*incidents.creates[0].WorkNotes, "The database is down") {
+		t.Error("the creation note still carries only the alerts, not the model's text")
+	}
+}
+
+// Each alert's own incident gets one internal note naming the smart incident, so its Activities tab shows the link.
+// An incident two alerts share is noted once.
+func TestOnNotesEachAlertsIncidentWithItsSmartIncident(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	alerts := threeTypes()
+	alerts[1].IncidentID, alerts[1].IncidentNumber = "inc-a1", "INC-a1" // a1b was attached to a1's incident
+	repo.windowAll = alerts
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"inc-a1", "inc-a2", "inc-a3"} {
+		notes := incidents.notesOn(id)
+		if len(notes) != 1 {
+			t.Fatalf("notes on %s %q, want one", id, notes)
+		}
+		for _, want := range []string{"smart incident INC-S1", "Database outage", "AI-generated", "Resolving INC-S1 resolves this incident"} {
+			if !strings.Contains(notes[0], want) {
+				t.Errorf("note on %s lacks %q: %s", id, want, notes[0])
+			}
+		}
+	}
+	if len(incidents.updates) != 4 {
+		t.Errorf("updates %d, want the analysis note and three alert incident notes", len(incidents.updates))
+	}
+	if res := repo.completed[0]; res.Outcome != domain.SmartOutcomeCreated {
+		t.Errorf("result %+v", res)
+	}
+}
+
+// A run that finds the smart incident by its tag (an earlier run raised it and its completion was lost) adds no note
+// again: the notes are written only by the run that raised it.
+func TestARetryThatFindsTheSmartIncidentAddsNoNotesAgain(t *testing.T) {
+	repo := newFakeSmartRepo()
+	incidents := &fakeSmartIncidents{repo: repo}
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents)
+	for range 2 {
+		repo.due = dueWindow(1)
+		repo.windowAll = threeTypes()
+		if _, err := w.FlushOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(incidents.creates) != 1 || len(incidents.updates) != 5 {
+		t.Errorf("creates %d updates %d, want one create and its five notes (analysis + four alert incidents) once",
+			len(incidents.creates), len(incidents.updates))
+	}
+}
+
+// A note that cannot be added is logged and skipped: the smart incident exists, so the window still closes CREATED and
+// is not tried again (which would find it by its tag and never raise it twice).
+func TestANoteThatFailsNeitherFailsNorRetriesTheWindow(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = threeTypes()
+	incidents := &fakeSmartIncidents{repo: repo, failUpdates: true}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.released) != 0 || len(repo.completed) != 1 || repo.completed[0].Outcome != domain.SmartOutcomeCreated {
+		t.Errorf("released %v completed %+v, want CREATED and no retry", repo.released, repo.completed)
+	}
+}
+
+// A group the analysis did not group (leftover) has no analysis to note, and its alert incidents' notes do not claim an
+// AI grouping.
+func TestALeftoverGroupGetsNoAnalysisNoteAndNoAIClaim(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = fourTypes()
+	ai := &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{
+		{Title: "Alerts the analysis did not group", AlertIDs: []string{"a3", "a4"}, Leftover: true},
+	}}}
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notes := incidents.notesOn("smart-inc-1"); len(notes) != 0 {
+		t.Errorf("notes on the smart incident %q, want none: there is no analysis", notes)
+	}
+	notes := incidents.notesOn("inc-a3")
+	if len(notes) != 1 || strings.Contains(notes[0], "AI-generated") || !strings.Contains(notes[0], "without an AI analysis") {
+		t.Errorf("alert incident notes %q", notes)
+	}
+}
+
+// Shadow raises nothing, so it notes nothing.
+func TestShadowAddsNoNotes(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = threeTypes()
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents.updates) != 0 {
+		t.Errorf("updates %+v, want none in shadow", incidents.updates)
 	}
 }
 

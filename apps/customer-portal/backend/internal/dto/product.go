@@ -63,25 +63,6 @@ func MapSearchProducts(r entity.SearchProductsResponse) SearchProductsResponse {
 	}
 }
 
-// GetProductsRequest is the portal's translated request for GET /products —
-// built from the class/offset/limit query params by the handler.
-// entity-service's SearchProductsRequest has no class filter parameter at
-// all (unlike the old Ballerina backend's target service, which accepted
-// filters.class server-side), so Class can't be forwarded upstream — see
-// FilterProductsByClass, which applies it after the fact instead of
-// silently dropping it.
-type GetProductsRequest struct {
-	Pagination entity.Pagination
-	Class      string
-}
-
-// BuildEntitySearchProductsRequestFromQuery translates GET /products' query
-// params into entity-service's POST /products/search request shape. Class
-// is intentionally not forwarded — entity-service has nowhere to put it.
-func BuildEntitySearchProductsRequestFromQuery(req GetProductsRequest) entity.SearchProductsRequest {
-	return entity.SearchProductsRequest{Pagination: req.Pagination}
-}
-
 // normalizeProductClass folds a product class value into one comparable
 // form: trimmed, lowercased, with spaces rewritten as underscores.
 //
@@ -146,20 +127,68 @@ func FilterProductsByClass(r SearchProductsResponse, want string) SearchProducts
 	normalizedWant := normalizeProductClass(want)
 	filtered := make([]ProductSummary, 0, len(r.Products))
 	for _, p := range r.Products {
-		if p.Class == nil {
-			continue
-		}
-		normalizedClass := normalizeProductClass(*p.Class)
-		if normalizedClass == normalizedWant {
-			filtered = append(filtered, p)
-			continue
-		}
-		if normalizedWant == "product_model" && postgresProductClasses[normalizedClass] {
+		if productClassMatches(p.Class, normalizedWant) {
 			filtered = append(filtered, p)
 		}
 	}
 	r.Products = filtered
 	return r
+}
+
+// productClassMatches is FilterProductsByClass' per-item rule: a nil class
+// never matches; otherwise the normalized class equals normalizedWant, or
+// normalizedWant is "product_model" and the class is a Postgres class.
+func productClassMatches(class *string, normalizedWant string) bool {
+	if class == nil {
+		return false
+	}
+	normalizedClass := normalizeProductClass(*class)
+	if normalizedClass == normalizedWant {
+		return true
+	}
+	return normalizedWant == "product_model" && postgresProductClasses[normalizedClass]
+}
+
+// customerProductClassSoftware is the only product class a customer may see
+// or pick. Cloud/service products are added by the support team, never by a
+// customer, so "service" is not customer-visible; neither is "internal_app"
+// (internal applications, which carry no versions).
+const customerProductClassSoftware = "software"
+
+// IsCustomerVisibleProductClass reports whether a product with this class may
+// be shown to a customer: only a software product. A nil class is not visible.
+func IsCustomerVisibleProductClass(class *string) bool {
+	return class != nil && normalizeProductClass(*class) == customerProductClassSoftware
+}
+
+// ValidateRequestedProductClass checks a client-supplied class hint. It
+// accepts "" (no hint), "product_model" (the portal's own hint, meaning
+// software) or "software", in any casing, and rejects everything else,
+// including "service" and "internal_app", so a tampered value can never widen
+// the result.
+func ValidateRequestedProductClass(want string) bool {
+	return CustomerProductClasses(want) != nil
+}
+
+// CustomerProductClasses maps a client class hint to the entity-service
+// classes to request. An empty hint, "product_model" and "software" all mean
+// software, the only customer-visible class; any other value (service and
+// internal_app included) yields nil, meaning nothing visible matches.
+func CustomerProductClasses(want string) []string {
+	switch normalizeProductClass(want) {
+	case "", "product_model", customerProductClassSoftware:
+		return []string{customerProductClassSoftware}
+	}
+	return nil
+}
+
+// SearchProductsRequestBody is the portal's request for POST /products/search.
+// Class is an optional hint: product_model and software both mean software,
+// the only customer-visible class; any other value is rejected.
+type SearchProductsRequestBody struct {
+	Pagination  *entity.Pagination `json:"pagination"`
+	SearchQuery string             `json:"searchQuery"`
+	Class       string             `json:"class"`
 }
 
 // ProductVersionSummary is one item of the portal's response for

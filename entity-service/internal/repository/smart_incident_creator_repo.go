@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -61,11 +62,20 @@ type SmartIncidentCreatorRepository interface {
 	SmartIncidentNumbersOfWindow(ctx context.Context, windowID string) ([]string, error)
 }
 
+// SmartAlertExclusions are the services whose alerts are never grouped: the catch-all names, compared as
+// model.IsCatchAllService normalises a name (lower case, spaces, underscores and hyphens as one space), and the
+// service DefaultServiceID names, matched as ServiceIDByName finds a service (the newest of that name, ignoring case).
+type SmartAlertExclusions struct {
+	CatchAllServices []string
+	DefaultServiceID string
+}
+
 // SmartAssignTx is what the worker may do while it holds the assignment lock.
 type SmartAssignTx interface {
 	// UnassignedAlerts returns alerts received after since that are in no window, with a service and environment,
-	// oldest first, at most limit.
-	UnassignedAlerts(ctx context.Context, since time.Time, limit int) ([]domain.SmartAlert, error)
+	// and not of a service skip names, oldest first, at most limit. Skipping happens before the limit: such alerts
+	// are never assigned, so left in they would come back every pass and fill the batch.
+	UnassignedAlerts(ctx context.Context, since time.Time, limit int, skip SmartAlertExclusions) ([]domain.SmartAlert, error)
 	// RecentWindows returns the windows that closed after since, with their alert types; Closed for one no longer open.
 	RecentWindows(ctx context.Context, since time.Time) ([]domain.SmartWindow, error)
 	// CreateWindow opens a window and returns its id.
@@ -80,12 +90,45 @@ const smartAlertColumns = `a.id::text, a.number, coalesce(a.source, ''), coalesc
 coalesce(a.metric_name, ''), coalesce(a.severity, ''), coalesce(a.category, ''), coalesce(a.alert_identifier, ''),
 a.gateway_received_on`
 
-// unassignedSmartAlertsQuery reads alert_gateway_received_on's index for the time bound.
-const unassignedSmartAlertsQuery = `SELECT ` + smartAlertColumns + `
+// smartSpaceRanges are the characters unicode.IsSpace counts as white space, which strings.TrimSpace and
+// strings.Fields (the creator's own checks, model.IsCatchAllService) trim and split on. Postgres' btrim and
+// [[:space:]] cover fewer (btrim only ' ', [[:space:]] depends on the locale), so the query spells them out.
+var smartSpaceRanges = [][2]rune{
+	{'\t', '\r'}, {' ', ' '}, {0x85, 0x85}, {0xa0, 0xa0}, {0x1680, 0x1680}, {0x2000, 0x200a},
+	{0x2028, 0x2029}, {0x202f, 0x202f}, {0x205f, 0x205f}, {0x3000, 0x3000},
+}
+
+// smartSpaceClassBody is smartSpaceRanges as the inside of a Postgres regular-expression bracket expression.
+func smartSpaceClassBody() string {
+	var b strings.Builder
+	for _, r := range smartSpaceRanges {
+		fmt.Fprintf(&b, `\u%04x`, r[0])
+		if r[1] != r[0] {
+			fmt.Fprintf(&b, `-\u%04x`, r[1])
+		}
+	}
+	return b.String()
+}
+
+// smartTrimSQL is expr (NULL as empty) with the white space strings.TrimSpace removes taken off both ends.
+func smartTrimSQL(expr string) string {
+	c := smartSpaceClassBody()
+	return `regexp_replace(coalesce(` + expr + `, ''), '^[` + c + `]+|[` + c + `]+$', '', 'g')`
+}
+
+// unassignedSmartAlertsQuery reads alert_gateway_received_on's index for the time bound. It leaves out, before the
+// limit, every alert the creator would skip without assigning it (no service or environment once trimmed, a
+// catch-all name, the Default service), trimming as the creator does.
+var unassignedSmartAlertsQuery = `SELECT ` + smartAlertColumns + `
 FROM alert a
 WHERE a.gateway_received_on > $1
-  AND btrim(coalesce(a.service, '')) <> '' AND btrim(coalesce(a.environment, '')) <> ''
+  AND ` + smartTrimSQL("a.service") + ` <> '' AND ` + smartTrimSQL("a.environment") + ` <> ''
   AND NOT EXISTS (SELECT 1 FROM smart_incident_window_alert s WHERE s.alert_id = a.id)
+  AND btrim(regexp_replace(lower(a.service), '[` + smartSpaceClassBody() + `_-]+', ' ', 'g')) <> ALL($3::text[])
+  AND NOT EXISTS (
+    SELECT 1 FROM (SELECT sv.id FROM service sv WHERE lower(sv.name) = lower(` + smartTrimSQL("a.service") + `)
+                   ORDER BY sv.created_on DESC, sv.id LIMIT 1) named
+    WHERE named.id = nullif($4, '')::uuid)
 ORDER BY a.gateway_received_on, a.number
 LIMIT $2`
 
@@ -190,8 +233,12 @@ type smartAssignTx struct {
 	tx pgx.Tx
 }
 
-func (t smartAssignTx) UnassignedAlerts(ctx context.Context, since time.Time, limit int) ([]domain.SmartAlert, error) {
-	rows, err := t.tx.Query(ctx, unassignedSmartAlertsQuery, since, limit)
+func (t smartAssignTx) UnassignedAlerts(ctx context.Context, since time.Time, limit int, skip SmartAlertExclusions) ([]domain.SmartAlert, error) {
+	catchAll := skip.CatchAllServices
+	if catchAll == nil {
+		catchAll = []string{}
+	}
+	rows, err := t.tx.Query(ctx, unassignedSmartAlertsQuery, since, limit, catchAll, skip.DefaultServiceID)
 	if err != nil {
 		return nil, fmt.Errorf("unassigned smart alerts: %w", err)
 	}

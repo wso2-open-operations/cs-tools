@@ -113,6 +113,23 @@ a low-traffic hour); override via `SUB_CRON_SCHEDULES` like any other task. `env
 (`cmd/server/main.go`) parses the retention setting as a plain integer number of days rather than
 requiring Go duration syntax (`"720h"`) — friendlier for a "how many days of history" knob.
 
+`housekeeping.CleanupAttachmentUploads`, registered as `"attachment_upload_cleanup"` (daily at 03:30), is a
+trigger only: it calls entity-service's `POST /attachments/uploads/cleanup`, which marks uploads that were never
+confirmed `FAILED` and removes unlinked comment images and report drafts from Azure itself. This component's
+client id must be in entity-service's `M2M_CLIENT_IDS` (the endpoint is internal-only). A file that could not be
+removed is logged as a warning and tried again next run; only a failed call fails the run.
+
+`housekeeping.ExpireClosedAttachments`, registered as `"attachment_retention_expire"` (daily at 04:00), removes the
+files of work items that have been closed for `ATTACHMENT_RETENTION_DAYS` (default 90, at least 30). It is a trigger
+only: it calls entity-service's `POST /attachments/retention/expire`, which removes the files from Azure and marks
+the rows `EXPIRED`. It deletes customers' files, so it is **off unless `ATTACHMENT_RETENTION_ENABLED=true`** and it
+**starts as a dry run** (`ATTACHMENT_RETENTION_DRY_RUN` defaults to `true`): read the `expired` count in the log,
+then set it to `false`. It asks for `ATTACHMENT_RETENTION_BATCH_SIZE` (default 100) at a time while entity-service
+says there are more, at most 20 pages a run, and stops at a page where nothing was removed. If any file could not
+be removed the run fails once the pages are done (so the ledger shows it); those files are tried again next run,
+behind the others. A value below 30 days refuses to start. A `TRYOUT_TASK=attachment_retention_expire` is always forced to a dry run. Deploy entity-service with
+migrations 0284 and 0285 first, and this component's client id must be in its `M2M_CLIENT_IDS`.
+
 Cron expressions have no timezone of their own — `internal/schedule.PeriodKey` interprets every
 schedule (this one included) in whatever `time.Time.Location()` the process's clock returns, i.e.
 the container's local time. "03:00" only means 03:00 UTC if the deployment actually runs with
@@ -199,7 +216,7 @@ this component's own "Per-task report emails" below. `--run-now=open_cases_repor
 
 ## Rota reminders
 
-`internal/rotareminder`, registered as **`rota_weekday_reminder`**, **`rota_weekend_notice`**,
+`internal/rotareminder`, registered as **`rota_weekday_reminder`**, **`rota_monday_reminder`**, **`rota_weekend_notice`**,
 **`rota_weekend_reminder`** and **`rota_manual_reminder`** (the Rota Settings tab's "Send now" and
 "Send a test to me"), emails the people rostered on a rotation shift in the Team Schedule, with a
 calendar invitation for their window. **Turned on and off only on the Rota Settings tab** (the
@@ -212,13 +229,14 @@ a redeploy; a family that has never saved the card gets no scheduled reminder
 | Task | Default schedule | Announces |
 |---|---|---|
 | `rota_weekday_reminder` | `30 3 * * 0-4` (09:00 Colombo, Sun–Thu) | the next working day's weekday rotations (`CRE_MORNING`, `CRE_MORNING_OC`, `CRE_EVENING`): always tomorrow, so **Monday from Sunday** |
+| `rota_monday_reminder` | `30 3 * * 5` (09:00 Colombo, Fri) | the coming Monday's weekday rotations again (`ComingMonday`), on top of Sunday's: an extra reminder before the weekend, worded as an advance notice. Same emails and invitations as Sunday's (same event ids, so Sunday's arrive as updates); follows the card's **weekday** switch; the rota admins are copied, as on Sunday's |
 | `rota_weekday_mark_check` | `30 11 * * 0-3,6` (17:00 Colombo, Sat–Wed) | nothing to the rota: the evening before each `rota_weekday_reminder` run, tells the rota admins when a weekday rotation of the day that run will announce is short (see "Weekday rota check" below) |
 | `rota_weekend_notice` | `30 3 * * 1-4` (09:00 Colombo, Mon–Thu) | the coming weekend (`CRE_WEEKEND`, `CRE_WEEKEND_NIGHT`, `CRE_WEEKEND_NIGHT_OC`), **once it is fully marked**: the summary and the invitations, sent once (on Monday when it is already marked); until then the rota admins are asked every morning |
 | `rota_weekend_reminder` | `30 3 * * 5` (09:00 Colombo, Fri) | this weekend again: the summary, the invitations as updates, cancellations, gaps listed |
 | `rota_manual_reminder` | `*/5 * * * *` (finer than the driver, so due at every run) | whatever was asked for on the Rota Settings tab since the last run: a Morning, Evening or weekend "Send now", or a test sent only to the person who asked (see "Send now" below) |
 
 The schedule decides only *when* a task runs. Which days it announces comes from the day it runs
-(`NextWorkingDay`, `ComingWeekend`), counted in `ROTA_REMINDER_TIME_ZONE` (default
+(`NextWorkingDay`, `ComingMonday`, `ComingWeekend`), counted in `ROTA_REMINDER_TIME_ZONE` (default
 `Asia/Colombo`), so a schedule moved by `SUB_CRON_SCHEDULES` still announces sensible days. The
 schedules assume `TZ=UTC` like every other here.
 
@@ -404,10 +422,19 @@ schedules assume `TZ=UTC` like every other here.
   (`[CRE] Weekend Rotation – …`; a test adds `[Test] ` in front).
 - **A retry announces what its scheduled run would have.** The engine retries a failed run every
   tick until the next period, which for `rota_weekend_notice` is days later. So the rota days are
-  counted from the run's period key (`Config.Anchor`, from `schedule.PeriodKey`), not the clock:
+  counted from the period the engine claimed (`schedule.PeriodFromContext`; `Config.Anchor`, from
+  `schedule.PeriodKey`, only outside the engine), not the clock. A "Send now" (`Config.Manual`)
+  keeps its own anchor instead (from a Saturday, the Friday before, so it is this weekend):
   Thursday's run retried after midnight still announces Friday, not Monday, and Friday's weekend
   notice retried on Saturday announces this weekend, not the next. "Tomorrow" / "today" in the text
   are from the clock, as the reader sees them.
+- **A tryout of a rota task reaches only its `debug` list and changes nothing.** With
+  `TRYOUT_TASK` naming a rota task, `main.go` runs it as "Send a test to me" aimed at its `debug`
+  list (`rotareminder.AsTryout`): every email, alerts and the rota admins' included, goes there
+  with "[Test]", invitations carry test event ids, and the weekend send record is neither read nor
+  written. `holiday_availability_reminder`'s tryout sends to its `debug` list and records no stage
+  (`holidayreminder.Config.Tryout`). `rota_manual_reminder` cannot be tried out (`tryoutRefusal`):
+  it would claim real "Send now" requests and report them sent; use the card's test instead.
 - **A window that has started is not sent** (a late retry); it is logged. A weekend email
   retried on Saturday goes to the people on the windows still to come.
 - **The run fails only when no email went out.** The handler keeps no record of what it sent, so
@@ -1207,7 +1234,7 @@ reading the handlers' code and doc comments (a judgement, not a test):
   `unresolved_products_digest` also mails every run it finds anything.
 - **Not verified (handler not read for this):** `availability_recalculation` (a recompute sweep, likely safe, not
   confirmed), `query_hours_usage_notifications` (mails crossings it derives in process; whether a repeat re-sends
-  depends on stored state), `rota_weekday_reminder`, `rota_weekend_notice`, `rota_weekend_reminder` (the weekend
+  depends on stored state), `rota_weekday_reminder`, `rota_monday_reminder`, `rota_weekend_notice`, `rota_weekend_reminder` (the weekend
   notice records its send in entity-service, the weekday reminder was not checked for a repeat guard).
 
 When unsure, treat it as not idempotent.
@@ -1655,6 +1682,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` | No | https base of the portal; links the dashboard and cases in those reports, plain text when unset |
 | `PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS` | No (default `@wso2.com`) | Domains a product lead may be mailed at; others are skipped — see "Product discussion reports" |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset renders plain text |
+| `ATTACHMENT_RETENTION_ENABLED` / `ATTACHMENT_RETENTION_DAYS` / `ATTACHMENT_RETENTION_DRY_RUN` / `ATTACHMENT_RETENTION_BATCH_SIZE` | No (defaults `false` / `90` / `true` / `100`) | Registers and tunes the `attachment_retention_expire` sub-cron — see "Housekeeping" above |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No | Comma-separated email domains (e.g. `wso2.com`); the deprecated product usage report adds an account's manager or technical owner to To only when the address is in one of them. Unset applies no domain check; malformed addresses are always left out |
 | `HOUSEKEEPING_RETENTION_DAYS` | No (default `30`) | Plain integer number of days of resolved history the `housekeeping_cleanup` sub-cron keeps — see "Housekeeping" above |

@@ -228,8 +228,6 @@ func main() {
 	caseEscalationAccessHandler := handler.NewCaseEscalationAccessHandler(customerEntityClient)
 	auditLogAdminHandler := handler.NewAuditLogAdminHandler(customerEntityClient)
 	announcementExcludedProjectKeys := loadAnnouncementExcludedProjectKeys()
-	customerEntityDataSource := loadCustomerEntityDataSource()
-	validateAnnouncementDataSourceCompatibility(customerEntityDataSource, announcementExcludedProjectKeys)
 	announcementHandler := handler.NewAnnouncementHandler(customerEntityClient, announcementExcludedProjectKeys)
 	announcementRequestHandler := handler.NewAnnouncementRequestHandler(customerEntityClient, announcementExcludedProjectKeys)
 	announcementRegistryHandler := handler.NewAnnouncementRegistryHandler(customerEntityClient)
@@ -242,12 +240,7 @@ func main() {
 	serviceOfferingHandler := handler.NewServiceOfferingHandler(customerEntityClient)
 	groupHandler := handler.NewGroupHandler(customerEntityClient)
 	mttrReportHandler := handler.NewMTTRReportHandler(customerEntityClient)
-	referenceHandler := handler.NewReferenceHandler(dir)
-	// entity-service registers POST /teams/search only on the PostgreSQL data
-	// source, so a ServiceNow deployment keeps serving the registry alone.
-	if customerEntityDataSource == customerEntityDataSourcePostgres {
-		referenceHandler = referenceHandler.WithEntityClient(customerEntityClient)
-	}
+	referenceHandler := handler.NewReferenceHandler(dir).WithEntityClient(customerEntityClient)
 	configurationItemHandler := handler.NewConfigurationItemHandler(customerEntityClient)
 	catalogHandler := handler.NewCatalogHandler(customerEntityClient)
 	timeCardHandler := handler.NewTimeCardHandler(customerEntityClient)
@@ -296,15 +289,6 @@ func main() {
 		Spaces: parseGoogleChatSpaces(os.Getenv("NOTIFICATIONS_GOOGLE_CHAT_SPACES")),
 	})
 	notificationHandler := handler.NewNotificationHandler(googleChatClient, os.Getenv("CSM_PORTAL_WEB_BASE_URL"))
-
-	// Attachment files live in Azure Blob Storage and this service holds the
-	// credentials and moves the bytes; entity-service keeps the access checks.
-	// Without a reachable container there is nothing to serve, so refuse to start.
-	attachmentStore, err := newAttachmentStore(os.Getenv)
-	if err != nil {
-		slog.Error("could not set up attachment storage", "err", err)
-		os.Exit(1)
-	}
 
 	// One guard authorises every route below (including /spl/*) and also
 	// backs the permissions GET /users/me reports, so the two cannot drift
@@ -391,6 +375,7 @@ func main() {
 		Scopes:       splitComma(os.Getenv("SCIM_SCOPES")),
 	}
 	scimClient := scim.NewClient(scimCfg)
+	internalAccountHandler.WithIdentityLookup(scimClient)
 
 	// csm-notification-service and csm-integration-service are only used
 	// today to back GET /health/dependencies below — this backend has no
@@ -459,6 +444,16 @@ func main() {
 	// grantableRoles (the same resolution CreateUser's own grant uses) rather
 	// than a second, parallel lookup.
 	timecardApproverRoleIDs := handler.RoleIDsForKey(grantableRoles, "timecard_approver")
+	// Approvers are emailed when a banner or announcement is sent for approval:
+	// the members of the approver role(s), read from SCIM like the time card
+	// approvers. With no role ID configured nobody is emailed, and approving
+	// still works from the role/admin check.
+	approverRoleIDs := handler.RoleIDsForKey(grantableRoles, "approver")
+	if len(approverRoleIDs) == 0 {
+		slog.Warn("no approver role ID is configured (AUTH_APPROVER_ROLES with an ASGARDEO_ROLE_IDS entry): approval requests will be created but nobody will be emailed")
+	}
+	approverEmails := handler.NewApproverEmailResolver(scimClient, approverRoleIDs)
+	announcementRequestHandler.WithApproverEmails(approverEmails)
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
 		WithGrantableRoles(grantableRoles).
@@ -578,20 +573,23 @@ func main() {
 	route("POST /cases/{id}/escalations", handler.PermView, caseHandler.CreateCaseEscalation)
 	route("POST /attachments/search", handler.PermView, caseHandler.SearchCaseAttachments)
 	// Stored attachments, forwarded to the entity service, which owns every
-	// access decision. This backend holds the Azure Blob Storage credentials and
-	// moves the bytes: an upload arrives in chunks, a download and a comment's
-	// inline image are streamed through it (so they are PermDownloadAttachment);
+	// access decision and holds the files in Azure Blob Storage. This backend holds
+	// no storage credential: it forwards an upload's chunks and streams a download
+	// or a comment's inline image back (so those are PermDownloadAttachment);
 	// upload, confirm and delete are PermWrite.
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(customerEntityClient).
 		WithAccessGuard(accessGuard).
 		WithRestrictedProductTeamProjectTypes(loadProductTeamRestrictedProjectTypes())
-	blobAttachmentHandler := handler.NewBlobAttachmentHandler(customerEntityClient, attachmentStore).WithAccessGuard(accessGuard)
+	blobAttachmentHandler := handler.NewBlobAttachmentHandler(customerEntityClient).WithAccessGuard(accessGuard)
 	route("POST /attachments/upload", handler.PermUploadAttachment, storedAttachmentHandler.InitiateUpload)
 	route("PUT /attachments/upload/{id}/chunks/{index}", handler.PermUploadAttachment, blobAttachmentHandler.PutChunk)
 	route("GET /attachments/upload/{id}/chunks", handler.PermUploadAttachment, blobAttachmentHandler.ListChunks)
 	route("POST /attachments/upload/{id}/confirm", handler.PermUploadAttachment, blobAttachmentHandler.ConfirmUpload)
 	route("POST /attachments/delete", handler.PermWrite, blobAttachmentHandler.DeleteAttachment)
+	route("GET /attachments/limits", handler.PermView, blobAttachmentHandler.Limits)
+	route("POST /attachments/{id}/upload-links", handler.PermUploadAttachment, blobAttachmentHandler.DirectUploadLinks)
 	route("GET /attachments/download/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.Download)
+	route("POST /attachments/{id}/download-links", handler.PermDownloadAttachment, blobAttachmentHandler.DirectDownloadLink)
 	route("GET /attachments/inline/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.InlineImage)
 	route("POST /cases/{id}/call-requests", handler.PermWrite, caseHandler.CreateCallRequest)
 	route("POST /cases/{id}/call-requests/search", handler.PermView, caseHandler.SearchCallRequests)
@@ -781,11 +779,11 @@ func main() {
 	routeAll("PATCH /announcement-requests/{id}", announcementRequestHandler.UpdateAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/dry-run", announcementRequestHandler.RecordAnnouncementRequestDryRun, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/submit", announcementRequestHandler.SubmitAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
-	// Approve stays PermWrite alone: it only records a decision taken over email,
-	// and may be recorded by someone other than the creator -- see
-	// PermCreateAnnouncement. Every other write on this workflow needs BOTH
-	// PermWrite and PermCreateAnnouncement (announcement_creator or admin).
-	route("POST /announcement-requests/{id}/approve", handler.PermWrite, announcementRequestHandler.ApproveAnnouncementRequest)
+	// Approve is the approval decision itself: approver or admin (PermApproveRequest),
+	// and entity-service refuses the creator approving their own request. Every
+	// other write on this workflow needs BOTH PermWrite and PermCreateAnnouncement
+	// (announcement_creator or admin).
+	route("POST /announcement-requests/{id}/approve", handler.PermApproveRequest, announcementRequestHandler.ApproveAnnouncementRequest)
 	routeAll("POST /announcement-requests/{id}/schedule", announcementRequestHandler.ScheduleAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/publish", announcementRequestHandler.PublishAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/updates", announcementRequestHandler.CreateAnnouncementRequestUpdate, handler.PermWrite, handler.PermCreateAnnouncement)
@@ -1112,6 +1110,20 @@ func main() {
 	route("GET /portal-banners/manage", handler.PermAdmin, bannerHandler.ListManagedBanners)
 	route("POST /portal-banners", handler.PermAdmin, bannerHandler.CreateBanner)
 	route("PUT /portal-banners/{id}", handler.PermAdmin, bannerHandler.UpdateBanner)
+
+	// Approval requests: a banner or announcement needs an approver's sign-off
+	// before it can go out. Reading is PermViewApprovals (every PermView holder
+	// plus the approver role); deciding is PermApproveRequest (approver or admin;
+	// entity-service refuses the requester deciding their own); asking for a
+	// banner is admin-only, like every banner write; cancelling is any writer,
+	// and entity-service holds it to the requester.
+	approvalHandler := handler.NewApprovalRequestHandler(customerEntityClient, approverEmails)
+	route("GET /approval-requests", handler.PermViewApprovals, approvalHandler.ListApprovalRequests)
+	route("POST /approval-requests", handler.PermAdmin, approvalHandler.CreateApprovalRequest)
+	route("GET /approval-requests/{id}", handler.PermViewApprovals, approvalHandler.GetApprovalRequest)
+	route("POST /approval-requests/{id}/approve", handler.PermApproveRequest, approvalHandler.ApproveApprovalRequest)
+	route("POST /approval-requests/{id}/reject", handler.PermApproveRequest, approvalHandler.RejectApprovalRequest)
+	route("POST /approval-requests/{id}/cancel", handler.PermWrite, approvalHandler.CancelApprovalRequest)
 
 	slaEngineHandler := handler.NewSLAEngineHandler(customerEntityClient)
 	route("GET /sla-status/manage", handler.PermAdmin, slaEngineHandler.SearchActiveSLAStatusesManage)
@@ -1485,7 +1497,7 @@ func loadDirectory() *directory.Directory {
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
 //	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_CS_LEAD_ROLES, AUTH_SECURITY_TEAM_ROLES,
-//	AUTH_PRODUCT_TEAM_ROLES, AUTH_PROJECT_STATE_MANAGER_ROLES
+//	AUTH_PRODUCT_TEAM_ROLES, AUTH_PROJECT_STATE_MANAGER_ROLES, AUTH_APPROVER_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1565,6 +1577,9 @@ func loadAccessConfig() handler.AccessConfig {
 		ProductTeam:           splitComma(os.Getenv("AUTH_PRODUCT_TEAM_ROLES")),
 		// Unset is normal for this one too: admin already holds the permission.
 		ProjectStateManager: splitComma(os.Getenv("AUTH_PROJECT_STATE_MANAGER_ROLES")),
+		// Unset is supported too (admin can still approve), so it bypasses roles()
+		// and adds no startup warning.
+		Approver: splitComma(os.Getenv("AUTH_APPROVER_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)
@@ -1628,89 +1643,6 @@ func loadProductTeamRestrictedProjectTypes() []string {
 	types := splitComma(os.Getenv("PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES"))
 	slog.Info("resolved product_team restricted-project-type list", "count", len(types))
 	return types
-}
-
-// customerEntityDataSourcePostgres and customerEntityDataSourceServiceNow
-// mirror entity-service's own DATA_SOURCE values exactly (see
-// entity-service/internal/config/config.go's DataSource type) — this is not
-// an independent enum, it describes a property of the entity service this
-// backend is paired with.
-const (
-	customerEntityDataSourcePostgres   = "postgres"
-	customerEntityDataSourceServiceNow = "servicenow"
-)
-
-// validateCustomerEntityDataSource is the pure check behind
-// loadCustomerEntityDataSource: v (already lowercased/trimmed) must be
-// "postgres" or "servicenow".
-func validateCustomerEntityDataSource(v string) error {
-	if v != customerEntityDataSourcePostgres && v != customerEntityDataSourceServiceNow {
-		return fmt.Errorf("CUSTOMER_ENTITY_DATA_SOURCE must be %q or %q, got %q",
-			customerEntityDataSourcePostgres, customerEntityDataSourceServiceNow, v)
-	}
-	return nil
-}
-
-// loadCustomerEntityDataSource resolves which data source the paired
-// entity-service instance is configured with, from CUSTOMER_ENTITY_DATA_SOURCE
-// ("postgres" or "servicenow"). Defaults to "servicenow" when unset — the
-// data source every existing deployment has always effectively used, since
-// nothing here read this before now.
-//
-// This exists purely so checkAnnouncementDataSourceCompatibility (see below)
-// can catch a specific, otherwise-silent misconfiguration at startup:
-// entity-service's Postgres-backed project search rejects
-// excludeClosureStates/excludeSubscriptionTypes/excludeProjectKeys outright
-// (see entity-service/internal/service/project_service.go), so a deployment
-// with both DATA_SOURCE=postgres on entity-service and a non-empty
-// CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS here would have every "All customer
-// projects" audience search fail with a 400 — every time, with no caller
-// action able to avoid it, since the mandatory denylist is injected
-// unconditionally. Exits the process on an unrecognized value, same as any
-// other malformed required config in this file.
-func loadCustomerEntityDataSource() string {
-	v := strings.ToLower(strings.TrimSpace(envOrDefault("CUSTOMER_ENTITY_DATA_SOURCE", customerEntityDataSourceServiceNow)))
-	if err := validateCustomerEntityDataSource(v); err != nil {
-		slog.Error(err.Error())
-		os.Exit(1)
-	}
-	slog.Info("resolved paired entity-service data source", "dataSource", v)
-	return v
-}
-
-// checkAnnouncementDataSourceCompatibility is the pure check behind
-// validateAnnouncementDataSourceCompatibility: non-nil exactly when the
-// announcement audience-search feature is configured in a way it can never
-// actually serve — a mandatory excluded-project-key denylist with no way to
-// enforce it. See loadCustomerEntityDataSource's doc comment for why this
-// specific combination is unserviceable rather than merely degraded.
-func checkAnnouncementDataSourceCompatibility(dataSource string, excludedProjectKeys []string) error {
-	if dataSource == customerEntityDataSourcePostgres && len(excludedProjectKeys) > 0 {
-		return fmt.Errorf(
-			"CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS is set (%d keys) but the paired entity-service runs "+
-				"DATA_SOURCE=postgres, which does not support excludeProjectKeys — every announcement audience "+
-				"search would fail. Either unset CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS, or point "+
-				"CUSTOMER_ENTITY_DATA_SOURCE at a servicenow-backed entity-service instance",
-			len(excludedProjectKeys),
-		)
-	}
-	return nil
-}
-
-// validateAnnouncementDataSourceCompatibility exits the process if
-// checkAnnouncementDataSourceCompatibility finds a problem.
-//
-// This is deliberately a hard startup failure, not a runtime fallback that
-// silently stops enforcing the denylist when it can't be sent — the whole
-// point of CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS is that an "All customer
-// projects" send must never reach those projects; quietly omitting the
-// filter so the request merely succeeds would defeat that guarantee instead
-// of failing loudly the one time it's actually needed.
-func validateAnnouncementDataSourceCompatibility(dataSource string, excludedProjectKeys []string) {
-	if err := checkAnnouncementDataSourceCompatibility(dataSource, excludedProjectKeys); err != nil {
-		slog.Error(err.Error())
-		os.Exit(1)
-	}
 }
 
 // gitInternalsFlag is the env var for the git-internals feature.

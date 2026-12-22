@@ -77,6 +77,8 @@ const viteConfig = defineConfig({
             filename: "remoteEntry.js",
             exposes: {
               "./App": "./src/remote/RemoteEntry.tsx",
+              // The menu alone, so a host can list it before the portal is opened.
+              "./Nav": "./src/remote/NavEntry.ts",
             },
             // The ranges say which host versions are acceptable. Without
             // them the exact versions pinned in package.json would be
@@ -173,6 +175,12 @@ const viteConfig = defineConfig({
 });
 
 const vitestConfig = defineVitestConfig({
+  // Contract tests import files from sibling services with `?raw` (for example
+  // ../../../integrations/*/internal/**/*.go); vite 7.3.8 refuses a `?raw`
+  // read outside the allowed roots, so allow the repository root for tests.
+  server: {
+    fs: { allow: [fileURLToPath(new URL("../../..", import.meta.url))] },
+  },
   test: {
     globals: true,
     environment: "jsdom",

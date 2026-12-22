@@ -93,7 +93,7 @@ Upstream services this process calls, all with the same OAuth2 client-credential
 | Engineering entity service (files GitHub issues) | `internal/entity` | No |
 | Notification and integration services (health probe only today) | `internal/csmnotification`, `internal/csmintegration` | No |
 | Sales entity GraphQL service, Google Drive | `internal/entity`, `internal/googledrive` | No |
-| Azure Blob Storage (attachment files) | `libs/azblobstore` | Yes |
+| Attachment files | entity-service (`/attachments/...`) | Yes |
 | Google Chat incoming webhooks | `internal/notifications` | No |
 
 ### Code layout
@@ -432,6 +432,7 @@ unset one (except the three marked optional).
 | `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` | No (optional) | Editing the product catalogue (the create, PATCH and retire routes under `/products`, `/product-versions` and `/release-lines`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can. entity-service re-checks the same role names |
 | `AUTH_CS_LEAD_ROLES` | No (optional) | The product discussion dashboard (`GET /product-work-items/dashboard`, present only with `GIT_INTERNALS_ENABLED=true`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
 | `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` | No (optional) | Editing the product catalogue (the create, PATCH and retire routes under `/products`, `/product-versions` and `/release-lines`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can. This is the only check: entity-service accepts catalogue writes only from this backend's client id, as for banners |
+| `AUTH_APPROVER_ROLES` | No (optional) | `approve_request` (approve or reject an approval request for a portal banner or customer announcement, `POST /approval-requests/{id}/approve` and `/reject`, and `POST /announcement-requests/{id}/approve`) and `view_approvals` (read the requests); no other read or write. `admin` always can, `cs_engineer` cannot, and nobody can decide a request they asked for themselves. Give the role an `ASGARDEO_ROLE_IDS` entry too: its members are emailed when something is sent for approval. Unset means only `admin` can approve and nobody is emailed (a startup warning says so) |
 | `AUTH_ONBOARDING_LEAD_ROLES` | No (optional) | Setting a project's onboarding status, owner and dates (`PATCH /projects/{id}`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
 | `AUTH_PROJECT_STATE_MANAGER_ROLES` | No (optional) | Setting a project's closure state (suspend, reactivate and the other states: `closureState` on `PATCH /projects/{id}`) and the automatic-closure switch (`suspensionProcessOverridden`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
 | `AUTH_SALES_SOLUTIONS_ROLES` | No (optional) | Only `view_shared_entity` (the shared case, account, project and team-member reads); also reported by `GET /users/me` so the webapp can pick a navigation |
@@ -481,7 +482,6 @@ differ.
 | Variable | Required | Default | Description | Example |
 |---|---|---|---|---|
 | `CUSTOMER_ENTITY_SCOPES` | No | none | Comma list of OAuth2 scopes for the entity-service (also reused by the embedded PLG module) | `entity.read,entity.write` |
-| `CUSTOMER_ENTITY_DATA_SOURCE` | No | the legacy external-system value (see notes) | Which data source the paired entity-service runs (its own `DATA_SOURCE`): `postgres` or the legacy external-system value that `.env.example` shows. Case-insensitive; any other value is fatal | `postgres` |
 | `UPDATES_SCOPES` | No | none | Comma list of OAuth2 scopes for the updates service | `updates.read` |
 | `SCIM_SCOPES` | No | none | Comma list of OAuth2 scopes for the SCIM service. Each SCIM service resource has its own scope at the gateway, so granting a role and revoking one (both through `PATCH /users/{id}/roles`) each need theirs | `scim.read` |
 | `ENGINEERING_ENTITY_BASE_URL` | No | unset | Base URL of the engineering entity service. When set, `POST /cases/{id}/github-issues` files issues through it instead of the entity-service, and `GET /health/dependencies` checks it. Must be `https` (a path is allowed; userinfo, query and fragment are not), else startup fails | `https://engineering.example.com/v1` |
@@ -504,11 +504,6 @@ differ.
 
 Notes:
 
-- `CUSTOMER_ENTITY_DATA_SOURCE` defaults to the legacy external-system value (the data source
-  deployments used before PostgreSQL). It only matters for two things today: team search merges the
-  entity-service's `team` table only for `postgres`, and the combination of `postgres` with a
-  non-empty `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` is rejected at startup (the Postgres project
-  search cannot honor the exclusion). **When running against PostgreSQL, set it to `postgres`.**
 - `UPDATES_BASE_URL`, `SCIM_BASE_URL` and `CUSTOMER_ENTITY_BASE_URL` are not scheme-checked; the
   optional services above are, and must be `https`.
 - When `ENGINEERING_ENTITY_BASE_URL` is set, the issue's repository comes from the case's product via
@@ -571,7 +566,7 @@ Both are parsed at startup and a malformed value is fatal.
 | `CSM_USER_ROLES` | No | `agent,admin,commenter,customer,customer_admin,partner,partner_admin,internal,external,timecard_approver` | Assignable-role allow-list, comma list; validates the `roleIds` user filter and is served by `POST /roles/search`. Duplicates are fatal | `agent,admin,internal,external` |
 | `ASGARDEO_ROLE_IDS` | No | none | JSON object mapping a real role name (exactly as listed in `AUTH_<ROLE>_ROLES`) to its identity-provider role id. Enables SCIM-backed features: `GET /users/time-card-approvers`, granting roles through `POST /users` (`grantRoles`) and granting and revoking them through `PATCH /users/{id}/roles` (`GET /roles/grantable` reports the same resolved set both read), and `csmPlatformRoles` on `GET /users/{id}`. A name without an entry just has those features off. The variable name is historical | `{"example-approver-role":"00000000-0000-0000-0000-000000000000"}` |
 | `ASGARDEO_ROLE_GROUP_NAMES` | No | none | JSON object mapping a **portal role key** (not a real Asgardeo role name -- see `ASGARDEO_ROLE_IDS` above) to a list of Asgardeo **group display names** (not ids -- matched case-sensitively against the name shown in the Asgardeo console). A second, independent way `csmPlatformRoles` on `GET /users/{id}` can grant a portal role: by Asgardeo group membership, instead of (or alongside) a role assignment. A portal role key without an entry simply has no group that grants it, and leaving this variable unset entirely changes nothing -- group matching is purely additive on top of `ASGARDEO_ROLE_IDS` | `{"cs_engineer":["CSM Engineers"]}` |
-| `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` | No | none | Comma list of project keys that an "all customer projects" announcement audience search always excludes (the caller cannot opt out). Requires `CUSTOMER_ENTITY_DATA_SOURCE` not to be `postgres` | `PROJA,PROJB` |
+| `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` | No | none | Comma list of project keys that an "all customer projects" announcement audience search always excludes (the caller cannot opt out). | `PROJA,PROJB` |
 
 `CSM_TEAM_REGISTRY` has no default on purpose: team names are organisation vocabulary. `Display Name`
 is matched verbatim against the data source's group name when resolving members, so a wrong one
@@ -625,21 +620,13 @@ and only `widgets`; any other field in a part file is a startup error.
 
 ### Attachment storage
 
-Attachment files live in Azure Blob Storage. This service holds the Azure credentials and moves
-the bytes: an upload arrives in chunks and is written to the container, a download and a comment's
-inline image are streamed from it. entity-service keeps the access checks, the size and type rules
-and the storage key, and never touches a file. The service refuses to start unless the container
-is reachable.
+Attachment files live in Azure Blob Storage, and entity-service is the only service that talks to it.
+An upload arrives here in chunks and each chunk is forwarded to entity-service; a download and a
+comment's inline image are streamed from entity-service back to the browser. This service holds no
+storage credential and never sees a storage key. entity-service keeps the access checks, the size and
+type rules and the files.
 
-| Variable | Required | Default | Description | Example |
-|---|---|---|---|---|
-| `AZURE_STORAGE_ACCOUNT` | Yes | none | Storage account name | `csmattachments` |
-| `AZURE_STORAGE_CONTAINER` | Yes | none | Container that holds the files. Must already exist unless `AZURE_STORAGE_CREATE_CONTAINER` is `true` | `attachments` |
-| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | One sign-in method is required | none | Sign in as an Entra app (recommended) holding "Storage Blob Data Contributor" on the container only. Keep the secret in the secret store | |
-| `AZURE_STORAGE_KEY` | One sign-in method is required | none | Sign in with the account key instead (full control of the account; development only) | |
-| `AZURE_STORAGE_CONNECTION_STRING` | One sign-in method is required | none | Connection string, for the Azurite emulator | |
-| `AZURE_STORAGE_ENDPOINT` | No | the account's blob endpoint | Blob endpoint override, for Azurite | `http://127.0.0.1:10000/devstoreaccount1` |
-| `AZURE_STORAGE_CREATE_CONTAINER` | No | `false` | `true` creates the container at startup. Needs account-level rights, so use it for Azurite and development only | |
+This service has no storage settings of its own: the `AZURE_STORAGE_*` variables belong to entity-service.
 
 ### Embedded PLG module
 

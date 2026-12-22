@@ -673,6 +673,12 @@ func main() {
 	const housekeepingTaskName = "housekeeping_cleanup"
 	housekeepingTo, housekeepingCc := recipientsFor(recipientOverrides, housekeepingTaskName)
 
+	const attachmentRetentionTaskName = "attachment_retention_expire"
+	attachmentRetentionTo, attachmentRetentionCc := recipientsFor(recipientOverrides, attachmentRetentionTaskName)
+
+	const attachmentCleanupTaskName = "attachment_upload_cleanup"
+	attachmentCleanupTo, attachmentCleanupCc := recipientsFor(recipientOverrides, attachmentCleanupTaskName)
+
 	const availabilityTaskName = "availability_recalculation"
 	availabilityTo, availabilityCc := recipientsFor(recipientOverrides, availabilityTaskName)
 
@@ -1165,6 +1171,8 @@ func main() {
 
 	const rotaWeekdayTaskName = "rota_weekday_reminder"
 	rotaWeekdayTo, rotaWeekdayCc := recipientsFor(recipientOverrides, rotaWeekdayTaskName)
+	const rotaMondayTaskName = "rota_monday_reminder"
+	rotaMondayTo, rotaMondayCc := recipientsFor(recipientOverrides, rotaMondayTaskName)
 	const rotaWeekendTaskName = "rota_weekend_notice"
 	rotaWeekendTo, rotaWeekendCc := recipientsFor(recipientOverrides, rotaWeekendTaskName)
 	const rotaWeekendReminderTaskName = "rota_weekend_reminder"
@@ -1175,6 +1183,23 @@ func main() {
 	rotaManualTo, rotaManualCc := recipientsFor(recipientOverrides, rotaManualTaskName)
 	const holidayReminderTaskName = "holiday_availability_reminder"
 	holidayReminderTo, holidayReminderCc := recipientsFor(recipientOverrides, holidayReminderTaskName)
+
+	// Attachment retention: removes the files of work items that have been closed for
+	// ATTACHMENT_RETENTION_DAYS. It deletes customers' files, so it is OFF unless
+	// ATTACHMENT_RETENTION_ENABLED=true and it starts as a dry run: review the count in
+	// the log, then set ATTACHMENT_RETENTION_DRY_RUN=false. This component's client id
+	// must be in entity-service's M2M_CLIENT_IDS.
+	attachmentRetentionEnabled := envBool("ATTACHMENT_RETENTION_ENABLED", false)
+	attachmentRetentionCfg := housekeeping.AttachmentRetentionConfig{
+		ClosedForDays: envInt("ATTACHMENT_RETENTION_DAYS", 90),
+		BatchSize:     envInt("ATTACHMENT_RETENTION_BATCH_SIZE", 100),
+		DryRun:        envBool("ATTACHMENT_RETENTION_DRY_RUN", true),
+	}
+	// entity-service refuses fewer than 30 days; failing here is clearer than alerting every night.
+	if attachmentRetentionEnabled && attachmentRetentionCfg.ClosedForDays < 30 {
+		slog.Error("ATTACHMENT_RETENTION_DAYS must be at least 30; refusing to start", "value", attachmentRetentionCfg.ClosedForDays)
+		os.Exit(1)
+	}
 
 	tasks := []registry.Task{
 		// This component's first real sub-cron: deletes rows from
@@ -1192,6 +1217,16 @@ func main() {
 			Handler:  housekeeping.CleanupResolvedRuns(ledgerClient, envDays("HOUSEKEEPING_RETENTION_DAYS", 30)),
 			To:       housekeepingTo,
 			Cc:       housekeepingCc,
+		},
+		// Asks entity-service to clean up abandoned attachment uploads and unlinked
+		// comment images and report drafts (see internal/housekeeping).
+		// Daily at 03:30, after housekeeping_cleanup.
+		{
+			Name:     attachmentCleanupTaskName,
+			Schedule: scheduleFor(scheduleOverrides, attachmentCleanupTaskName, "30 3 * * *"),
+			Handler:  housekeeping.CleanupAttachmentUploads(ledgerClient),
+			To:       attachmentCleanupTo,
+			Cc:       attachmentCleanupCc,
 		},
 		// Emails staleCasesTo/Cc the long-open cases report (cases open more
 		// than staleCaseOlderThanDays, in two tables) fetched from
@@ -1435,6 +1470,24 @@ func main() {
 	tasks = append(tasks, regressionTasks...)
 	tasks = append(tasks, eolUsageTask, amUsageTask)
 
+	// Removes the files of work items closed for a long time (see above). Daily at
+	// 04:00, after the upload cleanup.
+	if attachmentRetentionEnabled {
+		// A tryout runs against the real entity-service outside the ledger, so it is
+		// always a dry run and can never remove a customer's file.
+		if strings.TrimSpace(os.Getenv("TRYOUT_TASK")) == attachmentRetentionTaskName && !attachmentRetentionCfg.DryRun {
+			slog.Warn("TRYOUT_TASK is attachment_retention_expire: running as a dry run, nothing will be removed; set ATTACHMENT_RETENTION_DRY_RUN=true explicitly to silence this")
+			attachmentRetentionCfg.DryRun = true
+		}
+		tasks = append(tasks, registry.Task{
+			Name:     attachmentRetentionTaskName,
+			Schedule: scheduleFor(scheduleOverrides, attachmentRetentionTaskName, "0 4 * * *"),
+			Handler:  housekeeping.ExpireClosedAttachments(ledgerClient, attachmentRetentionCfg),
+			To:       attachmentRetentionTo,
+			Cc:       attachmentRetentionCc,
+		})
+	}
+
 	// Registered only when enabled, rather than registered-and-inert, so the
 	// ledger shows no run at all for a task that is switched off -- an inert
 	// task recording successful no-op runs every tick would read, months from
@@ -1665,13 +1718,16 @@ func main() {
 		})
 	}
 
-	// The three rota reminder tasks, on the days and times the rota's owners
+	// The rota reminder tasks, on the days and times the rota's owners
 	// asked for, all at 03:30 UTC = 09:00 Colombo (Colombo has no DST;
 	// TZ=UTC-dependent like every schedule here, see
 	// internal/schedule.PeriodKey):
 	//   - rota_weekday_reminder, Sun-Thu: the next working day's windows, the
 	//     day before each (Sunday announces Monday), one email each with its
 	//     calendar invitation;
+	//   - rota_monday_reminder, Fri: the coming Monday's windows again, an
+	//     advance notice before the weekend on top of Sunday's (same
+	//     invitations, so Sunday's arrive as updates);
 	//   - rota_weekend_notice, Mon-Thu: once the coming weekend is fully
 	//     marked, its summary and one invitation per team per day, sent once
 	//     (on Monday when it is already marked); until then the rota admins
@@ -1729,7 +1785,7 @@ func main() {
 			if copyTaskRecipients {
 				copied = append(append(copied, to...), cc...)
 			}
-			return rotareminder.Config{
+			cfg := rotareminder.Config{
 				Family:          family,
 				Rotations:       rotations,
 				Copy:            copied,
@@ -1750,12 +1806,22 @@ func main() {
 				AlertTo:         append(append([]string{}, to...), alertRecipients...),
 				AlertCc:         cc,
 			}
+			// The rota handlers get the raw email client, so a tryout of one
+			// runs as "Send a test to me" aimed at its debug list: every email,
+			// alerts included, goes there marked [Test], invitations carry test
+			// event ids, and the weekend send record is neither read nor
+			// written, so the real reminders still go out afterwards.
+			if isTryoutOf(task, os.Getenv("TRYOUT_TASK")) {
+				cfg = rotareminder.AsTryout(cfg, debugFor(recipientOverrides, task))
+			}
+			return cfg
 		}
 		weekdayRotations := parseRotations("ROTA_REMINDER_WEEKDAY_SHIFTS",
 			envString("ROTA_REMINDER_WEEKDAY_SHIFTS", "CRE_MORNING=Morning,CRE_MORNING_OC=On-call,CRE_EVENING=Evening"))
 		weekendRotations := parseRotations("ROTA_REMINDER_WEEKEND_SHIFTS",
 			envString("ROTA_REMINDER_WEEKEND_SHIFTS", "CRE_WEEKEND=LK Weekend,CRE_WEEKEND_NIGHT=Americas Weekend,CRE_WEEKEND_NIGHT_OC=Americas On-call"))
 		rotaWeekdaySchedule := scheduleFor(scheduleOverrides, rotaWeekdayTaskName, "30 3 * * 0-4")
+		rotaMondaySchedule := scheduleFor(scheduleOverrides, rotaMondayTaskName, "30 3 * * 5")
 		rotaWeekendSchedule := scheduleFor(scheduleOverrides, rotaWeekendTaskName, "30 3 * * 1-4")
 		rotaWeekendReminderSchedule := scheduleFor(scheduleOverrides, rotaWeekendReminderTaskName, "30 3 * * 5")
 		// "Send now" requests are picked up at every run: the schedule is finer
@@ -1765,7 +1831,8 @@ func main() {
 		// each rota_weekday_reminder run (Sun-Thu), so the rota admins hear of
 		// an incomplete weekday rota with a working evening to fix it.
 		rotaMarkCheckSchedule := scheduleFor(scheduleOverrides, rotaMarkCheckTaskName, "30 11 * * 0-3,6")
-		// The weekday reminders, scheduled and "Send now", copy the rota admins.
+		// The weekday reminders, scheduled (Monday's Friday one included) and
+		// "Send now", copy the rota admins.
 		withAdmins := func(cfg rotareminder.Config) rotareminder.Config {
 			cfg.Admins = teamScheduleClient
 			return cfg
@@ -1778,6 +1845,14 @@ func main() {
 					withAdmins(rotaConfig(rotaWeekdayTaskName, rotaWeekdaySchedule, weekdayRotations, rotaWeekdayTo, rotaWeekdayCc))),
 				To: rotaWeekdayTo,
 				Cc: rotaWeekdayCc,
+			},
+			registry.Task{
+				Name:     rotaMondayTaskName,
+				Schedule: rotaMondaySchedule,
+				Handler: rotareminder.MondayReminder(teamScheduleClient, emailClient,
+					withAdmins(rotaConfig(rotaMondayTaskName, rotaMondaySchedule, weekdayRotations, rotaMondayTo, rotaMondayCc))),
+				To: rotaMondayTo,
+				Cc: rotaMondayCc,
 			},
 			registry.Task{
 				Name:     rotaMarkCheckTaskName,
@@ -1822,15 +1897,23 @@ func main() {
 		// there, so it goes once. Every reminder day is a weekday (a weekend
 		// holiday gets no tag), so the task runs Monday to Friday.
 		holidayReminderSchedule := scheduleFor(scheduleOverrides, holidayReminderTaskName, "30 3 * * 1-5")
+		// A tryout sends to the task's debug list and records no stage, so
+		// the leads still get that reminder when it is next due.
+		holidayRedirect := splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO"))
+		holidayTryout := isTryoutOf(holidayReminderTaskName, os.Getenv("TRYOUT_TASK"))
+		if holidayTryout {
+			holidayRedirect = debugFor(recipientOverrides, holidayReminderTaskName)
+		}
 		tasks = append(tasks, registry.Task{
 			Name:     holidayReminderTaskName,
 			Schedule: holidayReminderSchedule,
 			Handler: holidayreminder.Run(teamScheduleClient, emailClient, holidayreminder.Config{
 				ScheduleURL:   scheduleURL,
-				RedirectTo:    splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO")),
+				RedirectTo:    holidayRedirect,
 				EmailsEnabled: alertsEnabled,
 				Zone:          rotaZone,
 				Anchor:        periodStart(holidayReminderSchedule),
+				Tryout:        holidayTryout,
 			}),
 			To: holidayReminderTo,
 			Cc: holidayReminderCc,
@@ -2093,6 +2176,10 @@ func main() {
 		return
 	}
 	if tryout := strings.TrimSpace(os.Getenv("TRYOUT_TASK")); tryout != "" {
+		if reason := tryoutRefusal(tryout); reason != "" {
+			slog.Error("TRYOUT_TASK refused", "task", tryout, "reason", reason)
+			os.Exit(1)
+		}
 		runTryout(tasks, tryout, debugFor(recipientOverrides, tryout), alertsEnabled)
 		return
 	}
@@ -2577,6 +2664,23 @@ func debugFor(overrides map[string]subCronRecipients, taskName string) []string 
 		}
 	}
 	return out
+}
+
+// isTryoutOf is whether this process is a tryout (TRYOUT_TASK) of task.
+func isTryoutOf(task, tryout string) bool {
+	return strings.TrimSpace(tryout) == task
+}
+
+// tryoutRefusal is why a task may not be tried out, or "" when it may.
+// rota_manual_reminder claims the waiting "Send now" requests from the Rota
+// Access card: a tryout would send them to the debug list and report them
+// sent, so the rota never gets them. The card's "Send a test to me" is the
+// safe way to see what it sends.
+func tryoutRefusal(task string) string {
+	if task == "rota_manual_reminder" {
+		return "it would claim real \"Send now\" requests and report them sent; use the Rota Access card's \"Send a test to me\" instead"
+	}
+	return ""
 }
 
 // tasksWithDebugRecipients names every task whose SUB_CRON_RECIPIENTS entry

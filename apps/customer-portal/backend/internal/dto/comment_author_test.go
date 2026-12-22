@@ -160,17 +160,17 @@ func TestMapSearchCaseActivities_AutomationAuthorRendersAsSystem(t *testing.T) {
 	}
 }
 
-// TestMapCommentCreate_UsesTheAuthorName covers the create path, which mapped the
-// same removed FullName field.
-func TestMapCommentCreate_UsesTheAuthorName(t *testing.T) {
+// TestMapCommentCreate_PassesTheAuthorThrough covers the create path, where
+// entity-service returns createdBy as a plain string rather than a UserReference.
+func TestMapCommentCreate_PassesTheAuthorThrough(t *testing.T) {
 	out := MapCommentCreate(entity.CreateCommentResponse{
 		Comment: entity.CommentCreated{
 			ID:        "c1",
-			CreatedBy: &entity.UserReference{Email: "a@example.com", Name: "Jane Doe"},
+			CreatedBy: "jane.doe@example.com",
 		},
 	})
-	if out.CreatedBy != "Jane Doe" {
-		t.Errorf("createdBy = %q, want the author name", out.CreatedBy)
+	if out.CreatedBy != "jane.doe@example.com" {
+		t.Errorf("createdBy = %q, want the string entity-service sent", out.CreatedBy)
 	}
 }
 

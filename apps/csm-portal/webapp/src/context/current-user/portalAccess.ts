@@ -30,6 +30,10 @@ export const PORTAL_ROLE = {
   csEngineer: "cs_engineer",
   usageMetricsViewer: "usage_metrics_viewer",
   timecardApprover: "timecard_approver",
+  // Grants PermApproveRequest on the backend (internal/handler/access.go) --
+  // approving or rejecting a banner or announcement approval request, ON TOP
+  // OF the access another role gives. See canApproveRequests below.
+  approver: "approver",
   dashboardDesigner: "dashboard_designer",
   admin: "admin",
   // Grants PermCreateWorkNote on the backend (internal/handler/access.go) --
@@ -84,6 +88,9 @@ export const PORTAL_ROLE = {
 // write may send an announcement (see canCreateAnnouncement), so on its own it
 // grants nothing, and counting it would let a caller holding nothing else in
 // past the "no access" screen into a portal where every call is a 403.
+// approver is NOT excluded: the backend lets an approver who holds nothing else
+// open the approval requests waiting for them (PermViewApprovals), so they must
+// get past the no-access screen; every other flag stays off for them.
 // onboarding_lead is excluded too: the backend gives it no read permission,
 // only the one onboarding PATCH. project_state_manager likewise: it holds only
 // the closure-state edit. product_catalog_manager likewise: catalogue
@@ -289,10 +296,17 @@ export interface PortalAccess {
    * backend's `PermCreateAnnouncement`, which is checked on top of `PermWrite`
    * rather than instead of it. A `cs_engineer` without the role does not get
    * it (that is the point of the role), and the role on its own does not make
-   * anyone a writer. Marking a request as approved is not gated by this: it
-   * stays under {@link canWrite}.
+   * anyone a writer. Approving a request is not gated by this: it is
+   * {@link canApproveRequests}.
    */
   canCreateAnnouncement: boolean;
+  /**
+   * Approving or rejecting a banner or announcement approval request, and
+   * opening the Approvals page: `admin` or the `approver` role, mirroring the
+   * backend's `PermApproveRequest`. A requester can never decide their own
+   * request (the backend refuses it, and the page hides the buttons).
+   */
+  canApproveRequests: boolean;
   /**
    * Editing or deleting a comment the caller did NOT author. `admin`, or the
    * `comment_updater` role — mirrors the backend's `PermUpdateDeleteAnyComment`
@@ -473,6 +487,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canViewPlgOverview: true,
       canManagePlaybooks: true,
       canCreateAnnouncement: true,
+      canApproveRequests: true,
       canUpdateDeleteAnyComment: true,
       isSplAudience: true,
       canViewCustomerHealth: true,
@@ -533,6 +548,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       has(PORTAL_ROLE.securityTeam),
     canManagePlaybooks: isAdmin,
     canCreateAnnouncement: full && (isAdmin || has(PORTAL_ROLE.announcementCreator)),
+    canApproveRequests: isAdmin || has(PORTAL_ROLE.approver),
     canUpdateDeleteAnyComment: isAdmin || has(PORTAL_ROLE.commentUpdater),
     isSplAudience: has(PORTAL_ROLE.viewer),
     canViewCustomerHealth: full || has(PORTAL_ROLE.viewer),
