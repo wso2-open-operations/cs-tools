@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -431,6 +432,38 @@ func createCallRequestStateEnum(state *domain.CallRequestStateType) string {
 	return callRequestStateToEnum(*state)
 }
 
+// callRequestOpenCaseStates are the case states a call can be requested in, as
+// the case-like extension tables store them. The legacy system's
+// CallRequestUtils.scheduleCall refused every other state; the CSM portal still
+// shows the same list (callRequestState.ts, CALL_REQUEST_ALLOWED_CASE_STATES)
+// and the two must change together. An announcement is not checked: its states
+// are only OPEN and CLOSE.
+var callRequestOpenCaseStates = []string{"WORK_IN_PROGRESS", "AWAITING_INFO", "WAITING_ON_WSO2", "SOLUTION_PROPOSED", "REOPENED"}
+
+// caseStateLabels names a stored case state in the refusal message.
+var caseStateLabels = map[string]string{
+	"OPEN":              "Open",
+	"WORK_IN_PROGRESS":  "Work in progress",
+	"AWAITING_INFO":     "Awaiting info",
+	"WAITING_ON_WSO2":   "Waiting on WSO2",
+	"SOLUTION_PROPOSED": "Solution proposed",
+	"REOPENED":          "Reopened",
+	"CLOSED":            "Closed",
+}
+
+// callRequestCaseStateMessage is the refusal for a case in any other state.
+func callRequestCaseStateMessage(state *string) string {
+	current := "in an unknown state"
+	if state != nil {
+		if label, ok := caseStateLabels[*state]; ok {
+			current = label
+		} else {
+			current = *state
+		}
+	}
+	return "a call can only be requested while the case is Work in progress, Awaiting info, Waiting on WSO2, Solution proposed or Reopened (this one is " + current + ")"
+}
+
 // CreateCallRequest implements CallRequestRepository.
 func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.CreateCallRequestRequest, callerID, callerEmail string) (domain.CreateCallRequestResponse, error) {
 	// preferred times land in final_times as a JSON array, the shape
@@ -449,6 +482,11 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 	// work item yields zero rows -> NotFoundError, instead of a bare
 	// foreign-key violation.
 	//
+	// The case must be in one of callRequestOpenCaseStates (read from its own
+	// type's table, caseLikeOwnStateColumn), checked in the same statement so a
+	// state change cannot slip in between. A refused state also yields zero
+	// rows; the lookup below tells it apart from a missing case.
+	//
 	// number comes from the CSTASK series (migration 0180), drawn only for a
 	// row that is actually inserted. The series must be seeded past the
 	// highest existing call request number at cutover
@@ -464,8 +502,10 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 		       next_series_number('CSTASK'), wi.id, $2::text::uuid, NOW(), TRUE, $7::text::customer_call_state_enum,
 		       make_interval(mins => $3::int), $4::text, $5::text::jsonb
 		FROM work_item wi
+		LEFT JOIN "case" c ON c.id = wi.id` + caseLikeJoins + `
 		WHERE wi.id = $6::text::uuid AND wi.type = ANY(` + caseLikeWorkItemTypes + `)
 		  AND ` + announcementVisibilityLeakGuard + `
+		  AND (wi.type = 'ANNOUNCEMENT' OR ` + caseLikeOwnStateColumn + ` = ANY($8::text[]))
 		RETURNING id, created_on`
 
 	stateEnum := createCallRequestStateEnum(req.State)
@@ -473,8 +513,34 @@ func (r *callRequestRepo) CreateCallRequest(ctx context.Context, req domain.Crea
 	var createdOn time.Time
 	err = r.db.QueryRow(ctx, query,
 		callerEmail, callerID, req.DurationMinutes, req.Reason, string(times), req.CaseID, stateEnum,
+		callRequestOpenCaseStates,
 	).Scan(&id, &createdOn)
-	if errors.Is(err, pgx.ErrNoRows) || IsRLSPolicyViolation(err) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Either the case is not there (or not visible), or its state refused
+		// the call: look it up to tell which.
+		var state *string
+		lookup := r.db.QueryRow(ctx, `
+			SELECT `+caseLikeOwnStateColumn+`
+			FROM work_item wi
+			LEFT JOIN "case" c ON c.id = wi.id`+caseLikeJoins+`
+			WHERE wi.id = $1::text::uuid AND wi.type = ANY(`+caseLikeWorkItemTypes+`)
+			  AND wi.type <> 'ANNOUNCEMENT'
+			  AND `+announcementVisibilityLeakGuard,
+			req.CaseID).Scan(&state)
+		switch {
+		case lookup == nil:
+			if state != nil && slices.Contains(callRequestOpenCaseStates, *state) {
+				// It moved into an allowed state after the INSERT ran.
+				return domain.CreateCallRequestResponse{}, &apierror.ConflictError{Msg: "the case changed while this was being applied; please try again"}
+			}
+			return domain.CreateCallRequestResponse{}, &apierror.ConflictError{Msg: callRequestCaseStateMessage(state)}
+		case errors.Is(lookup, pgx.ErrNoRows), IsRLSPolicyViolation(lookup):
+			return domain.CreateCallRequestResponse{}, &apierror.NotFoundError{Msg: "case not found"}
+		default:
+			return domain.CreateCallRequestResponse{}, fmt.Errorf("look up case after refused call request: %w", lookup)
+		}
+	}
+	if IsRLSPolicyViolation(err) {
 		return domain.CreateCallRequestResponse{}, &apierror.NotFoundError{Msg: "case not found"}
 	}
 	if err != nil {
