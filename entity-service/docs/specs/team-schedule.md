@@ -620,6 +620,9 @@ and `sme_rota_admin`. No schema change: the family of a team is read from
   appoint the head above them. Neither runs an SRE or SME rota by being a head.
 - **Reads are not limited by family**, for anyone: the catalogue, turns, leave,
   on-duty, edit markers and every Case Paging chain.
+  The one exception is in the CSM portal backend, not here: a caller holding only
+  `product_team` reads the catalogue, turns, leave, allocations, public holidays
+  and edit markers of the SME teams they belong to, and nothing else.
 - **Writes** go through `requireRotaWriter`: a lead edits their own team, a rota
   admin the teams of their family, a rota manager their own team.
 - **A rota manager is not a lead.** The tags, Generate month, Case Paging and
