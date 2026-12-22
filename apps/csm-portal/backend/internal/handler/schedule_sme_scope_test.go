@@ -145,6 +145,14 @@ func TestSmeScope_Catalogue(t *testing.T) {
 		}
 	})
 
+	t.Run("comment_updater beside product_team is not narrowed", func(t *testing.T) {
+		me := &countingMe{}
+		code, _ := get(smeHandler(&mockEntityScheduleClient{}, me), testAccessConfig().CommentUpdater[0], productTeamRole)
+		if code != http.StatusOK || me.calls != 0 {
+			t.Fatalf("status %d, /users/me calls %d: want 200 and no narrowing", code, me.calls)
+		}
+	})
+
 	t.Run("a viewer without product_team is not narrowed", func(t *testing.T) {
 		me := &countingMe{}
 		code, body := get(smeHandler(&mockEntityScheduleClient{}, me), testAccessConfig().Viewer[0])

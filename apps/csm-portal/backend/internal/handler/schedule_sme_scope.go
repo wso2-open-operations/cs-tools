@@ -76,13 +76,15 @@ func (h *ScheduleHandler) WithSmeScope(access *AccessGuard, me userMeGetter) *Sc
 
 // smeLimited reports whether the caller is limited to their own SME teams: a
 // guard is wired, and they hold product_team without PermWrite (cs_engineer
-// and admin see every schedule). Holding viewer too does not lift it, because
-// product_team is the only reason a viewer reaches Team Schedule.
+// and admin see every schedule) or comment_updater, whose behaviour product_team
+// must not change. Holding viewer too does not lift it, because product_team is
+// the only reason a viewer reaches Team Schedule.
 func (h *ScheduleHandler) smeLimited(user *middleware.UserInfo) bool {
 	if h.access == nil || h.access.Permits(PermWrite, user.Roles) {
 		return false
 	}
-	return slices.Contains(h.access.RolesFor(user.Roles), "product_team")
+	roles := h.access.RolesFor(user.Roles)
+	return slices.Contains(roles, "product_team") && !slices.Contains(roles, "comment_updater")
 }
 
 // smeScopeFor works out the caller's scope. restricted is false for a caller
