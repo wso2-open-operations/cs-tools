@@ -39,7 +39,7 @@
 #                           ANTHROPIC_API_KEY and CLAUDE_BASE_URL; passed to compose, never printed). Billed: normally three
 #                           model calls per run (S16 one, S17 and S19 none, S18 two); a retried call (the SDK's one retry, or entity-service retrying a failed
 #                           window) is billed again. ALERT_E2E_KEEP=1 keeps everything afterwards
-#   alert-e2e.sh demo       local: D1, the narrated demo: S16's alerts followed step by step to a smart incident that
+#   alert-e2e.sh demo       local: D1, the narrated demo: S16's alerts, then two more inside their window, followed step by step to a smart incident that
 #                           stays open; the local portal and csm-notification-service are pointed at it, and its card
 #                           goes to the Chat space whose webhook is in ALERT_E2E_DEMO_CHAT_FILE (outside the repository,
 #                           ALERT_E2E_DEMO_CHAT_WEBHOOK=<url>), and only there, whatever room the group has. One model call. Stays up until 'alert-e2e.sh down'.
@@ -530,7 +530,7 @@ demo_dev() {
     exit 2
   fi
   if [ "${ALERT_E2E_DEV_CONFIRM:-}" != yes ]; then
-    echo "demo-dev sends 3 alerts to dev's alert API: they raise 3 real incidents there (service e2e-orders-api-...), which may" >&2
+    echo "demo-dev sends 5 alerts (3, then 2 more inside the window) to dev's alert API: they raise 5 real incidents there (service e2e-orders-api-...), which may" >&2
     echo "page whoever dev pages for the Default service's group, and one smart incident, left open, after one billed model" >&2
     echo "call. Set ALERT_E2E_DEV_CONFIRM=yes to run it." >&2
     exit 2

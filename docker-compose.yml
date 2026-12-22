@@ -578,7 +578,6 @@ services:
       # internal gateway addresses out of this file). The older
       # DASHBOARD_GENERATE_* names are still read as a fallback.
       CLAUDE_BASE_URL: ${CLAUDE_BASE_URL:-${DASHBOARD_GENERATE_BASE_URL:-}}
-      CLAUDE_API_KEY_HEADER: ${CLAUDE_API_KEY_HEADER:-}
       CLAUDE_MODEL: ${CLAUDE_MODEL:-${DASHBOARD_GENERATE_MODEL:-}}
       # The smart incident analysis' model; empty keeps the service's default (claude-haiku-5-5).
       SMART_INCIDENT_MODEL: ${SMART_INCIDENT_MODEL:-}

@@ -465,7 +465,7 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 			result.Incidents = append(result.Incidents, rec)
 			continue
 		}
-		id, err := w.createIncident(ctx, win, rec, groupTypes)
+		id, number, created, err := w.createIncident(ctx, win, rec, groupTypes)
 		if err != nil {
 			if ctx.Err() != nil {
 				return w.interrupt(ctx, win, fmt.Errorf("%w: %w", errSmartInterrupted, err))
@@ -482,10 +482,99 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 			result.Incidents = append(result.Incidents, plan.Incidents[i:]...)
 			return w.complete(ctx, win, result, len(types))
 		}
+		if created {
+			w.addNotes(ctx, win, rec, id, number, groupTypes)
+		}
 		rec.IncidentID = id
 		result.Incidents = append(result.Incidents, rec)
 	}
 	return w.complete(ctx, win, result, len(types))
+}
+
+// addNotes writes, once, by the run that raised the smart incident: the analysis as a second internal note on it, and
+// on each of its alerts' own incidents an internal note naming it, so both Activities tabs show the link. A note that
+// fails is logged and skipped: the incident exists, and a retry would find it by its tag and write nothing.
+func (w *SmartIncidentCreator) addNotes(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, id, number string, types []*smartAlertType) {
+	noteCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: smartIncidentActor})
+	add := func(incidentID, note, kind string) {
+		if _, err := w.incidents.UpdateIncident(noteCtx, domain.UpdateIncidentRequest{ID: incidentID, WorkNotes: &note}); err != nil {
+			slog.WarnContext(ctx, "smart incident: adding a note failed, it is skipped", "windowId", win.ID,
+				"group", rec.GroupIndex, "incidentId", incidentID, "note", kind, "err", err)
+		}
+	}
+	if note := smartAnalysisNote(rec, types); note != "" {
+		add(id, note, "analysis")
+	}
+	if number == "" {
+		number = "this smart incident"
+	}
+	note := smartMemberNote(rec, number)
+	seen := map[string]bool{id: true}
+	for _, t := range types {
+		for _, a := range t.alerts {
+			if a.IncidentID == "" || seen[a.IncidentID] {
+				continue
+			}
+			seen[a.IncidentID] = true
+			add(a.IncidentID, note, "member")
+		}
+	}
+}
+
+// smartAnalysisNote is the group's analysis as an internal note: summary, reasoning and the ranked root causes with
+// their confidence and evidence alerts, marked AI-generated. Empty when the group has none (a leftover group). The
+// model's text is escaped; its line breaks become <br>.
+func smartAnalysisNote(rec domain.SmartIncidentRecord, types []*smartAlertType) string {
+	if rec.Summary == "" && rec.Reasoning == "" && len(rec.RootCauses) == 0 {
+		return ""
+	}
+	numbers := map[string]string{}
+	for _, t := range types {
+		for _, a := range t.alerts {
+			numbers[a.ID] = a.Number
+		}
+	}
+	text := func(s string) string { return strings.ReplaceAll(html.EscapeString(s), "\n", "<br>") }
+	var b strings.Builder
+	if rec.AIGenerated {
+		b.WriteString("Smart incident analysis (AI-generated, verify before acting).")
+	} else {
+		b.WriteString("Smart incident analysis.")
+	}
+	if rec.Summary != "" {
+		b.WriteString("<br><br>Summary:<br>" + text(rec.Summary))
+	}
+	if rec.Reasoning != "" {
+		b.WriteString("<br><br>Reasoning:<br>" + text(rec.Reasoning))
+	}
+	if len(rec.RootCauses) > 0 {
+		b.WriteString("<br><br>Root causes, most likely first:")
+		for _, rc := range rec.RootCauses {
+			fmt.Fprintf(&b, "<br>%d. %s (confidence %d%%)", rc.Rank, text(rc.Description), rc.ConfidenceScore)
+			var evidence []string
+			for _, id := range rc.EvidenceAlertIDs {
+				if n := numbers[id]; n != "" {
+					evidence = append(evidence, html.EscapeString(n))
+				}
+			}
+			if len(evidence) > 0 {
+				b.WriteString("<br>Evidence: " + strings.Join(evidence, ", "))
+			}
+		}
+	}
+	return b.String()
+}
+
+// smartMemberNote is the internal note on an alert's own incident naming the smart incident its alert was grouped
+// into, and that resolving that one resolves this one.
+func smartMemberNote(rec domain.SmartIncidentRecord, number string) string {
+	how := "grouped without an AI analysis"
+	if rec.AIGenerated {
+		how = "grouped by root cause by an AI analysis (AI-generated, verify before acting)"
+	}
+	n := html.EscapeString(number)
+	return fmt.Sprintf("This incident's alerts were %s into smart incident %s: %s.<br>Resolving %s resolves this incident.",
+		how, n, html.EscapeString(rec.Title), n)
 }
 
 // interrupt gives a window back after a shutdown cut its work short, with a context of its own (ctx is cancelled).
@@ -658,19 +747,20 @@ func (w *SmartIncidentCreator) analyse(ctx context.Context, win domain.SmartWind
 	return nil, domain.SmartAnalysisFallback, false, nil
 }
 
-// createIncident raises the smart incident, or finds the one an earlier attempt raised by its correlation tag. Its
-// severity is its worst firing alert's, decided here, never by the model; its work note names its alerts and their
-// incidents but carries none of the model's text, which the portal shows from the smart incident's own record.
-func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, types []*smartAlertType) (string, error) {
+// createIncident raises the smart incident, or finds the one an earlier attempt raised by its correlation tag (created
+// false, number empty). Its severity is its worst firing alert's, decided here, never by the model; its creation note
+// names its alerts and their incidents but carries none of the model's text: the analysis is the second note
+// (addNotes), and the portal also shows it from the smart incident's own record.
+func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, types []*smartAlertType) (id, number string, created bool, err error) {
 	tag := fmt.Sprintf("[smart:%s:%d]", win.ID, rec.GroupIndex)
 	if id, found, err := w.repo.IncidentByCorrelationID(ctx, tag); err != nil {
-		return "", err
+		return "", "", false, err
 	} else if found {
-		return id, nil
+		return id, "", false, nil
 	}
 	serviceID := w.cfg.DefaultServiceID
 	if id, found, err := w.repo.ServiceIDByName(ctx, win.Service); err != nil {
-		return "", err
+		return "", "", false, err
 	} else if found {
 		serviceID = id
 	}
@@ -690,7 +780,7 @@ func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.Sm
 	impact, urgency := alertImpactUrgency(worst)
 	note, err := w.creationNote(ctx, win, rec, types)
 	if err != nil {
-		return "", err
+		return "", "", false, err
 	}
 	env := win.Environment
 	if r := []rune(env); len(r) > smartIncidentEnvironmentRunes {
@@ -712,14 +802,14 @@ func (w *SmartIncidentCreator) createIncident(ctx context.Context, win domain.Sm
 	createCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: smartIncidentActor})
 	resp, err := w.incidents.CreateIncident(createCtx, req)
 	if err != nil {
-		return "", fmt.Errorf("create smart incident: %w", err)
+		return "", "", false, fmt.Errorf("create smart incident: %w", err)
 	}
 	if resp.Incident.ID == "" {
-		return "", errors.New("create smart incident: no incident id in the response")
+		return "", "", false, errors.New("create smart incident: no incident id in the response")
 	}
 	slog.InfoContext(ctx, "smart incident: created", "windowId", win.ID, "group", rec.GroupIndex,
 		"incidentId", resp.Incident.ID, "incidentNumber", resp.Incident.Number, "alertTypes", len(types), "byCall", w.cfg.ByCall)
-	return resp.Incident.ID, nil
+	return resp.Incident.ID, resp.Incident.Number, true, nil
 }
 
 func (w *SmartIncidentCreator) creationNote(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, types []*smartAlertType) (string, error) {

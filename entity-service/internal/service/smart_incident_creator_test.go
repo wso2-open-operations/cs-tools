@@ -186,8 +186,21 @@ type fakeSmartIncidents struct {
 	repo          *fakeSmartRepo
 	// failOn makes the create of the subject named fail, once per entry.
 	failOn map[string]bool
-	// updates counts UpdateIncident calls: the creator must never touch the incidents the processor raised.
-	updates int
+	// updates are the UpdateIncident calls: the creator only adds internal notes, and only once it raised a smart
+	// incident; failUpdates makes each of them fail.
+	updates     []domain.UpdateIncidentRequest
+	failUpdates bool
+}
+
+// notesOn returns the work notes added to incident id.
+func (f *fakeSmartIncidents) notesOn(id string) []string {
+	var notes []string
+	for _, u := range f.updates {
+		if u.ID == id && u.WorkNotes != nil {
+			notes = append(notes, *u.WorkNotes)
+		}
+	}
+	return notes
 }
 
 func (f *fakeSmartIncidents) CreateIncident(_ context.Context, req domain.CreateIncidentRequest) (domain.CreateIncidentResponse, error) {
@@ -208,8 +221,11 @@ func (f *fakeSmartIncidents) CreateIncident(_ context.Context, req domain.Create
 	resp.Incident.Number = fmt.Sprintf("INC-S%d", len(f.creates))
 	return resp, nil
 }
-func (f *fakeSmartIncidents) UpdateIncident(context.Context, domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
-	f.updates++
+func (f *fakeSmartIncidents) UpdateIncident(_ context.Context, req domain.UpdateIncidentRequest) (domain.UpdateIncidentResponse, error) {
+	if f.failUpdates {
+		return domain.UpdateIncidentResponse{}, errors.New("entity store unavailable")
+	}
+	f.updates = append(f.updates, req)
 	return domain.UpdateIncidentResponse{}, nil
 }
 
@@ -471,8 +487,8 @@ func assertLeftToTheDefaultFlow(t *testing.T, repo *fakeSmartRepo, incidents *fa
 	if len(repo.plans) != 0 {
 		t.Errorf("plans %+v, want none stored, so no later claim raises one", repo.plans)
 	}
-	if len(incidents.creates) != 0 || incidents.updates != 0 {
-		t.Errorf("creates %+v updates %d, want the default flow's incidents left alone", incidents.creates, incidents.updates)
+	if len(incidents.creates) != 0 || len(incidents.updates) != 0 {
+		t.Errorf("creates %+v updates %+v, want the default flow's incidents left alone", incidents.creates, incidents.updates)
 	}
 }
 
@@ -677,6 +693,154 @@ func TestOnCallsWhenConfigured(t *testing.T) {
 	}
 	if len(incidents.creates) != 1 || incidents.creates[0].SuppressPaging {
 		t.Errorf("creates %+v", incidents.creates)
+	}
+}
+
+// --- W10: the analysis and the links on the incidents' Activities ---------------------------------------------------
+
+func analysedGroup() smartincident.Result {
+	return smartincident.Result{Groups: []smartincident.Group{{
+		Title: "Database outage", Summary: "The database is down.\nStart with the pool.", Reasoning: "All three fired <together>.",
+		AlertIDs: []string{"a1", "a2", "a3"},
+		RootCauses: []smartincident.RootCause{
+			{Rank: 1, Description: "Connection pool exhausted", ConfidenceScore: 85, Evidence: []string{"a1"}},
+			{Rank: 2, Description: "5xx from the pool", ConfidenceScore: 60, Evidence: []string{"a2", "a1"}},
+		},
+	}}}
+}
+
+// The analysis goes on the smart incident as a second internal note, after the creation note: summary, reasoning and
+// the ranked root causes with their confidence and evidence alerts, marked AI-generated, the model's text escaped.
+func TestOnAddsTheAnalysisAsASecondInternalNote(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = threeTypes()
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	notes := incidents.notesOn("smart-inc-1")
+	if len(notes) != 1 {
+		t.Fatalf("notes on the smart incident %q, want the analysis once (the creation note is on the create)", notes)
+	}
+	note := notes[0]
+	for _, want := range []string{
+		"AI-generated", "verify before acting",
+		"The database is down.<br>Start with the pool.",
+		"All three fired &lt;together&gt;.",
+		"1. Connection pool exhausted (confidence 85%)", "Evidence: ALTa1",
+		"2. 5xx from the pool (confidence 60%)", "Evidence: ALTa2, ALTa1",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("analysis note lacks %q: %s", want, note)
+		}
+	}
+	if strings.Contains(note, "<together>") {
+		t.Errorf("the model's text must be escaped: %s", note)
+	}
+	if strings.Contains(*incidents.creates[0].WorkNotes, "The database is down") {
+		t.Error("the creation note still carries only the alerts, not the model's text")
+	}
+}
+
+// Each alert's own incident gets one internal note naming the smart incident, so its Activities tab shows the link.
+// An incident two alerts share is noted once.
+func TestOnNotesEachAlertsIncidentWithItsSmartIncident(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	alerts := threeTypes()
+	alerts[1].IncidentID, alerts[1].IncidentNumber = "inc-a1", "INC-a1" // a1b was attached to a1's incident
+	repo.windowAll = alerts
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"inc-a1", "inc-a2", "inc-a3"} {
+		notes := incidents.notesOn(id)
+		if len(notes) != 1 {
+			t.Fatalf("notes on %s %q, want one", id, notes)
+		}
+		for _, want := range []string{"smart incident INC-S1", "Database outage", "AI-generated", "Resolving INC-S1 resolves this incident"} {
+			if !strings.Contains(notes[0], want) {
+				t.Errorf("note on %s lacks %q: %s", id, want, notes[0])
+			}
+		}
+	}
+	if len(incidents.updates) != 4 {
+		t.Errorf("updates %d, want the analysis note and three alert incident notes", len(incidents.updates))
+	}
+	if res := repo.completed[0]; res.Outcome != domain.SmartOutcomeCreated {
+		t.Errorf("result %+v", res)
+	}
+}
+
+// A run that finds the smart incident by its tag (an earlier run raised it and its completion was lost) adds no note
+// again: the notes are written only by the run that raised it.
+func TestARetryThatFindsTheSmartIncidentAddsNoNotesAgain(t *testing.T) {
+	repo := newFakeSmartRepo()
+	incidents := &fakeSmartIncidents{repo: repo}
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents)
+	for range 2 {
+		repo.due = dueWindow(1)
+		repo.windowAll = threeTypes()
+		if _, err := w.FlushOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(incidents.creates) != 1 || len(incidents.updates) != 5 {
+		t.Errorf("creates %d updates %d, want one create and its five notes (analysis + four alert incidents) once",
+			len(incidents.creates), len(incidents.updates))
+	}
+}
+
+// A note that cannot be added is logged and skipped: the smart incident exists, so the window still closes CREATED and
+// is not tried again (which would find it by its tag and never raise it twice).
+func TestANoteThatFailsNeitherFailsNorRetriesTheWindow(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = threeTypes()
+	incidents := &fakeSmartIncidents{repo: repo, failUpdates: true}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.released) != 0 || len(repo.completed) != 1 || repo.completed[0].Outcome != domain.SmartOutcomeCreated {
+		t.Errorf("released %v completed %+v, want CREATED and no retry", repo.released, repo.completed)
+	}
+}
+
+// A group the analysis did not group (leftover) has no analysis to note, and its alert incidents' notes do not claim an
+// AI grouping.
+func TestALeftoverGroupGetsNoAnalysisNoteAndNoAIClaim(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = fourTypes()
+	ai := &fakeAnalyser{res: smartincident.Result{Groups: []smartincident.Group{
+		{Title: "Alerts the analysis did not group", AlertIDs: []string{"a3", "a4"}, Leftover: true},
+	}}}
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notes := incidents.notesOn("smart-inc-1"); len(notes) != 0 {
+		t.Errorf("notes on the smart incident %q, want none: there is no analysis", notes)
+	}
+	notes := incidents.notesOn("inc-a3")
+	if len(notes) != 1 || strings.Contains(notes[0], "AI-generated") || !strings.Contains(notes[0], "without an AI analysis") {
+		t.Errorf("alert incident notes %q", notes)
+	}
+}
+
+// Shadow raises nothing, so it notes nothing.
+func TestShadowAddsNoNotes(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = threeTypes()
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeShadow, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents.updates) != 0 {
+		t.Errorf("updates %+v, want none in shadow", incidents.updates)
 	}
 }
 
