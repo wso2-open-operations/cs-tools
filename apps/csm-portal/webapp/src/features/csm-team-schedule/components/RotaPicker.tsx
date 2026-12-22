@@ -24,8 +24,6 @@ export interface RotaOption {
   label: string;
   /** Options sharing a group are listed under one heading (an `<optgroup>`). */
   group?: string;
-  /** Listed but not choosable: a rota the reader has no team on. */
-  disabled?: boolean;
 }
 
 interface RotaPickerProps {
@@ -51,7 +49,7 @@ export default function RotaPicker({ rotas, rotaCode, onRotaChange }: RotaPicker
     else groups.push({ group: r.group, items: [r] });
   }
   const option = (r: RotaOption) => (
-    <option key={r.code} value={r.code} disabled={r.disabled}>
+    <option key={r.code} value={r.code}>
       {r.label}
     </option>
   );

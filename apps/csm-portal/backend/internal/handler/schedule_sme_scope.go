@@ -307,9 +307,9 @@ func narrowUserIDsBody(body []byte, scope *smeScope) ([]byte, error) {
 	return body, nil
 }
 
-// filterCatalogue keeps the scope's own SME teams (with their members) and every
-// SME rota. A rota names nobody, so other SME rotas stay for the page to grey
-// out. CRE and SRE rotas go.
+// filterCatalogue keeps the scope's own SME teams (with their members) and the
+// rotas those teams run. The zones, shifts and absence kinds are vocabulary and
+// name nobody.
 func filterCatalogue(raw []byte, scope *smeScope) ([]byte, error) {
 	m := map[string]json.RawMessage{}
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -323,13 +323,18 @@ func filterCatalogue(raw []byte, scope *smeScope) ([]byte, error) {
 		}
 	}
 	keptTeams := make([]map[string]json.RawMessage, 0, len(teams))
+	rotas := map[string]struct{}{}
 	for _, t := range teams {
-		var key string
+		var key, rota string
 		_ = json.Unmarshal(t["key"], &key)
 		if !scope.hasTeam(key) {
 			continue
 		}
 		keptTeams = append(keptTeams, t)
+		_ = json.Unmarshal(t["rotaCode"], &rota)
+		if rota != "" {
+			rotas[rota] = struct{}{}
+		}
 	}
 	teamsJSON, err := json.Marshal(keptTeams)
 	if err != nil {
@@ -344,9 +349,9 @@ func filterCatalogue(raw []byte, scope *smeScope) ([]byte, error) {
 		}
 		keptRotas := make([]map[string]json.RawMessage, 0, len(all))
 		for _, ro := range all {
-			var family string
-			_ = json.Unmarshal(ro["family"], &family)
-			if strings.EqualFold(family, smeFamily) {
+			var code string
+			_ = json.Unmarshal(ro["code"], &code)
+			if _, ok := rotas[code]; ok {
 				keptRotas = append(keptRotas, ro)
 			}
 		}

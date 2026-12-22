@@ -1795,7 +1795,7 @@ export default function MonthRoster({
       </div>
 
       {rows.length === 0 ? (
-        <div className="offnone">
+        <div className="emptystate">
           {q ? (
             <>No engineer matches “{query}”.</>
           ) : monthCount > 1 ? (
