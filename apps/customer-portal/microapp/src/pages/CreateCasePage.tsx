@@ -46,6 +46,7 @@ import { RichText, SectionCard } from "../components/shared";
 import { InfoField } from "../components/features/detail";
 import DOMPurify from "dompurify";
 import { DEPLOYMENT_DISABLED_PROJECT_TYPES } from "../config/constants";
+import { productLabel } from "@utils/products";
 
 type CreateCaseFormValues = {
   project: string;
@@ -64,6 +65,8 @@ export default function CreateCasePage() {
   const messages = location.state?.messages || [];
   const classifications: CaseClassificationResponseDto = location.state?.classifications;
   const relatedCase: Case | undefined = location.state?.case;
+  // The chat the case is raised from, if any: sent with the case, as the webapp does.
+  const conversationId: string | undefined = location.state?.conversationId;
   const queryClient = useQueryClient();
   const { projectId, projectName, type } = useProject();
   const notify = useNotify();
@@ -95,6 +98,7 @@ export default function CreateCasePage() {
         issueTypeKey: Number(values.type),
         severityKey: Number(values.severity),
         relatedCaseId: relatedCase?.id,
+        ...(conversationId && { conversationId }),
       });
 
       // Files are uploaded once the case exists, one after another, as the webapp
@@ -159,7 +163,7 @@ export default function CreateCasePage() {
     () =>
       productQuery.data?.map((product) => ({
         value: product.id,
-        label: `${product.name} ${product.version}`,
+        label: productLabel(product),
       })) ?? [],
     [productQuery.data],
   );
