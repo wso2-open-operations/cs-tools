@@ -57,7 +57,7 @@ Tests are co-located with the code they cover (`Foo.tsx` next to `Foo.test.tsx`)
 
 ### Feature modules (`src/features/*`)
 
-Each product area is a self-contained folder, usually `csm-<area>` (for example `csm-cases`, `csm-timecards`, `csm-operations`, `csm-admin`, `csm-announcements`) plus a few shared ones (`help`, `settings`, `updates`, `case-tabs`). A feature typically contains only the sub-folders it needs:
+Each product area is a self-contained folder, usually `csm-<area>` (for example `csm-cases`, `csm-timecards`, `csm-operations`, `csm-admin`, `csm-announcements`, `csm-approvals`) plus a few shared ones (`help`, `settings`, `updates`, `case-tabs`). A feature typically contains only the sub-folders it needs:
 
 ```
 src/features/csm-example/

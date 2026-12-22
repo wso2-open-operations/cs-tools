@@ -79,6 +79,7 @@ validation boundary. Types and their reaction, from `dispatch.Dispatcher.Handle`
 | `incident.acknowledged`, `incident.comment_added` | Ignored here; owned by the call-escalation ladder. |
 | `incident.special_ops_alert` | Pages the subject-matter expert through the SRE ladder engine, if enabled. |
 | `change_request.approval_requested`, `change_request.plan_date_notice` | One email; the payload's audience (internal or customer) picks the portal link. |
+| `approval.requested`, `approval.decided` | One email each: the approvers are told a banner or announcement waits for their decision (link to the portal's `/approvals/<id>`), and the requester is told the outcome and the approver's note. Recipients are the payload's, limited to `ACP_INTERNAL_EMAIL_DOMAINS`. |
 | `outage.notification_due`, `outage.communication_due` | Outage email. |
 | `outage.status_page_due` | One status-page webhook attempt, reported back to the entity service. |
 | `project_contact.invited` | Onboarding: IDENTITY step (create user via SCIM) then EMAIL step (invitation), each recorded on the entity service's ledger as SUCCEEDED, FAILED or SKIPPED. A resend sends a short reminder and bypasses the duplicate-invitation check. |
@@ -323,7 +324,7 @@ and service-request alerts, routed by event type. Off unless `SRE_EVENT_HUB_TOPI
 | `EMAIL_DEBUG_MODE` | No | off (exact `true` to enable) | Redirect case.* email to `EMAIL_DEBUG_RECIPIENTS`. Links are still resolved from the real recipients. | `true` |
 | `EMAIL_DEBUG_RECIPIENTS` | No | none | Comma-separated test addresses. With debug on and this empty, the email is skipped. | `qa@example.com` |
 | `DEFAULT_CSM_EMAIL_CC` | No | none | Comma-separated CC added to the CSM-portal-link group of case.* email only, never to the customer group and never in debug mode. | `team@example.com` |
-| `ACP_INTERNAL_EMAIL_DOMAINS` | No | `@wso2.com` | Comma-separated domains the "Back to Open state" email (`project.reactivated`) may go to; recipients outside them are dropped (it is an internal notice). The leading `@` is optional; an entry that is not a domain stops startup. | `@wso2.com,@example.org` |
+| `ACP_INTERNAL_EMAIL_DOMAINS` | No | `@wso2.com` | Comma-separated domains the "Back to Open state" email (`project.reactivated`) and the approval emails (`approval.requested`, `approval.decided`) may go to; recipients outside them are dropped (it is an internal notice). The leading `@` is optional; an entry that is not a domain stops startup. | `@wso2.com,@example.org` |
 | `ACP_REACTIVATION_CC` | No | none | Comma-separated CC on the "Back to Open state" email (`project.reactivated`); never in debug mode. Every entry must be an email address, or the service refuses to start. When the email has no internal recipient, these addresses get it in To. Two deliveries of the same event arriving at once in one running service send one email even without Redis. Preventing a second email after a restart, a rebalance or a redelivery needs Redis (`REDIS_URL` / `REDIS_ADDR`); if Redis is unreachable the email is still sent (at worst one duplicate), and in `EMAIL_DEBUG_MODE` nothing is recorded. | `lifecycle@example.com,billing@example.com` |
 
 ### Google Chat

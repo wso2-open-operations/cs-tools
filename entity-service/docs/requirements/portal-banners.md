@@ -89,6 +89,17 @@ portal; refused.
 
 **CUS-124** There is no delete. A banner is taken down by unpublishing it.
 
+**CUS-125** A banner shall go live only on content an approver has seen (see
+[approvals](approvals.md)). Creating a banner as **published** is refused (409, code
+`approval_required`): it is saved as a draft, approval is asked for, and it is published once
+approved. Saving an existing banner as published is refused the same way unless an
+**approved** request exists for that banner whose recorded content (HTML, both portal
+switches, start and end) is what is being saved. Position and status are not part of that
+content. Draft and unpublished saves never need approval. A save that changes the content
+cancels the banner's pending request. The admin list carries each banner's latest request as
+`approval` (status, who approved and when, whether it is out of date).
+*Check:* approve a banner, edit its HTML, try to publish; refused until it is approved again.
+
 ## 6. Rules for a banner
 
 **CUS-130** The status shall be draft, published or unpublished. Anything else is refused.
@@ -137,7 +148,8 @@ The close button is part of the HTML the admin writes; the service does not add 
    opened, or has closed, is still returned. Both portals must apply the window themselves.
    Is that the intended split?
 2. **The HTML is stored and served exactly as written.** The service does not clean it. Safety
-   rests entirely on the admin gate. Is that acceptable, or should content be sanitised?
+   rests on the admin gate and now on the approval of a second person (CUS-125). Is that
+   acceptable, or should content be sanitised?
 3. **The customer list needs no sign-in at this service.** It answers any caller that reaches
    it, and relies on the gateway in front. Confirm this is intended.
 4. **No limit on how many banners exist** or how many may be showing at once.
