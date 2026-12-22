@@ -8780,9 +8780,9 @@ paths:
         `medium` or `low` only (`catastrophic` is a 400), it exists in the platform database only
         (so when the platform database is not the data source it is refused with a 400), and it does not revise SLA
         clocks or notify anyone.
-        `catastrophic` (S0) is only for a project whose type accepts it (today only Managed Cloud
-        Subscription): raising a case to it, or a `type` change into `case` with it, is a 400 otherwise.
-        A case already at S0 may be sent S0 again.
+        `catastrophic` (S0) is only for a project whose type lists it in its accepted severities
+        (today Managed Cloud Subscription and Internal App Support): setting it, or a `type` change
+        into `case` with it, is a 400 otherwise, even for a case already at S0.
       operationId: patchCase
       parameters:
         - name: id
@@ -8850,8 +8850,9 @@ paths:
         INLINE_IMAGES_TOTAL_MAX_MB together, none still a blob: URL; otherwise
         a 400 and nothing is created. They are linked to the new record right
         after it exists. data:image base64 images are still accepted as before.
-        Severity `catastrophic` (S0) is only for a project whose type accepts it (today
-        only Managed Cloud Subscription); any other project is a 400.
+        Severity `catastrophic` (S0) is only for a project whose type lists it in its
+        accepted severities (today Managed Cloud Subscription and Internal App Support);
+        any other project is a 400.
       requestBody:
         required: true
         content:
