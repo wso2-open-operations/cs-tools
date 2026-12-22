@@ -15730,7 +15730,7 @@ paths:
       operationId: getTeamScheduleCatalogue
       description: >
         A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
-        Response is the entity service's payload, forwarded unchanged.
+        For any other caller the response is the entity service's payload, forwarded unchanged.
       responses:
         "200":
           description: Ok.
@@ -18504,7 +18504,7 @@ paths:
       operationId: searchTeamScheduleAssignments
       description: >
         A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
-        Body forwarded unchanged to the entity service.
+        For any other caller the body is forwarded unchanged to the entity service; for product_team it is first rewritten to `family: SME` and `teamKeys` of their own teams.
       requestBody:
         required: true
         content:
@@ -18557,7 +18557,7 @@ paths:
       operationId: searchTeamScheduleAbsences
       description: >
         A caller holding only product_team sees just the SME teams they belong to: the response is narrowed to them, and a request naming another team or person is 403.
-        Body forwarded unchanged to the entity service.
+        For any other caller the body is forwarded unchanged to the entity service; for product_team it is first rewritten to `teamKeys` of their own teams.
       requestBody:
         required: true
         content:

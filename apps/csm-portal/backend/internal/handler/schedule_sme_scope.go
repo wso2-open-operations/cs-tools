@@ -209,15 +209,40 @@ func valuesOf(m map[string]json.RawMessage, key string) []json.RawMessage {
 	return out
 }
 
-// narrowRotaSearchBody limits an assignments or absences search to the scope:
-// the family is SME and teamKeys the caller's teams, or the requested ones when
+// decodeObjectBody decodes a request body that must be a JSON object. A body
+// of null decodes to a nil map without error, and writing a key to it panics,
+// so it is refused here with the other non-objects.
+func decodeObjectBody(body []byte) (map[string]json.RawMessage, error) {
+	m := map[string]json.RawMessage{}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		return nil, errors.New("request body is not a JSON object")
+	}
+	return m, nil
+}
+
+// narrowAssignmentsSearchBody limits an assignments search to the scope: the
+// family is SME and teamKeys the caller's teams, or the requested ones when
 // all of them are the caller's own. Naming any other team is out of scope.
-func narrowRotaSearchBody(body []byte, scope *smeScope) ([]byte, error) {
+func narrowAssignmentsSearchBody(body []byte, scope *smeScope) ([]byte, error) {
+	return narrowTeamSearchBody(body, scope, true)
+}
+
+// narrowAbsencesSearchBody is the same for an absences search, which takes no
+// family (entity-service refuses a request carrying one), so only teamKeys is
+// set. Every team in the scope is SME already.
+func narrowAbsencesSearchBody(body []byte, scope *smeScope) ([]byte, error) {
+	return narrowTeamSearchBody(body, scope, false)
+}
+
+func narrowTeamSearchBody(body []byte, scope *smeScope, withFamily bool) ([]byte, error) {
 	if len(scope.teams) == 0 {
 		return nil, errSmeOutOfScope
 	}
-	m := map[string]json.RawMessage{}
-	if err := json.Unmarshal(body, &m); err != nil {
+	m, err := decodeObjectBody(body)
+	if err != nil {
 		return nil, err
 	}
 
@@ -244,9 +269,11 @@ func narrowRotaSearchBody(body []byte, scope *smeScope) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	familyJSON, _ := json.Marshal(smeFamily)
 	m["teamKeys"] = teamsJSON
-	m["family"] = familyJSON
+	if withFamily {
+		familyJSON, _ := json.Marshal(smeFamily)
+		m["family"] = familyJSON
+	}
 	return json.Marshal(m)
 }
 
@@ -254,8 +281,8 @@ func narrowRotaSearchBody(body []byte, scope *smeScope) ([]byte, error) {
 // The body is forwarded as it came: it only ever carries the ids it was
 // refused or allowed for.
 func narrowUserIDsBody(body []byte, scope *smeScope) ([]byte, error) {
-	m := map[string]json.RawMessage{}
-	if err := json.Unmarshal(body, &m); err != nil {
+	m, err := decodeObjectBody(body)
+	if err != nil {
 		return nil, err
 	}
 	for _, v := range valuesOf(m, "userIds") {

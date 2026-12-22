@@ -209,6 +209,55 @@ func TestSmeScope_RotaSearchBodies(t *testing.T) {
 	})
 }
 
+func TestSmeScope_AbsencesSearchCarriesNoFamily(t *testing.T) {
+	// entity-service decodes an absences search strictly and has no family
+	// field on it, so a family key would turn every search into a 400.
+	var forwarded map[string]any
+	client := &mockEntityScheduleClient{
+		absencesFn: func(_ context.Context, body []byte) ([]byte, error) {
+			_ = json.Unmarshal(body, &forwarded)
+			return []byte(`{}`), nil
+		},
+	}
+	h := smeHandler(client, fakeMe{id: "u-1"})
+	w := httptest.NewRecorder()
+	payload := `{"from":"a","to":"b","family":"CRE"}`
+	h.SearchScheduleAbsences(w, asRoles(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(payload)), productTeamRole))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if _, has := forwarded["family"]; has {
+		t.Fatalf("forwarded %v; want no family key", forwarded)
+	}
+	if keys, _ := forwarded["teamKeys"].([]any); len(keys) != 1 || keys[0] != "alpha" {
+		t.Fatalf("teamKeys = %v; want [alpha]", forwarded["teamKeys"])
+	}
+}
+
+func TestSmeScope_NonObjectBodyIsRefused(t *testing.T) {
+	// null decodes to a nil map, which cannot take the injected keys.
+	for _, payload := range []string{`null`, `[]`, `"x"`} {
+		sent := false
+		client := &mockEntityScheduleClient{
+			assignmentsFn: func(context.Context, []byte) ([]byte, error) { sent = true; return []byte(`{}`), nil },
+			absencesFn:    func(context.Context, []byte) ([]byte, error) { sent = true; return []byte(`{}`), nil },
+			allocationsFn: func(context.Context, []byte) ([]byte, error) { sent = true; return []byte(`{}`), nil },
+		}
+		h := smeHandler(client, fakeMe{id: "u-1"})
+		for name, call := range map[string]func(http.ResponseWriter, *http.Request){
+			"assignments": h.SearchScheduleAssignments,
+			"absences":    h.SearchScheduleAbsences,
+			"allocations": h.SearchScheduleEngagementAllocations,
+		} {
+			w := httptest.NewRecorder()
+			call(w, asRoles(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(payload)), productTeamRole))
+			if w.Code != http.StatusBadRequest || sent {
+				t.Fatalf("%s %s: status %d, sent upstream %v; want 400 and nothing sent", name, payload, w.Code, sent)
+			}
+		}
+	}
+}
+
 func TestSmeScope_UserIDBodies(t *testing.T) {
 	run := func(payload string, roles ...string) (code int, sent bool) {
 		client := &mockEntityScheduleClient{

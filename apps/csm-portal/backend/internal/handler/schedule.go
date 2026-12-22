@@ -161,7 +161,7 @@ func (h *ScheduleHandler) GetScheduleCatalogue(w http.ResponseWriter, r *http.Re
 
 // SearchScheduleAssignments handles POST /team-schedule/assignments/search.
 func (h *ScheduleHandler) SearchScheduleAssignments(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := h.readScopedScheduleBody(w, r, narrowRotaSearchBody)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowAssignmentsSearchBody)
 	if !ok {
 		return
 	}
@@ -178,7 +178,7 @@ func (h *ScheduleHandler) SearchScheduleAssignments(w http.ResponseWriter, r *ht
 
 // SearchScheduleAbsences handles POST /team-schedule/absences/search.
 func (h *ScheduleHandler) SearchScheduleAbsences(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := h.readScopedScheduleBody(w, r, narrowRotaSearchBody)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowAbsencesSearchBody)
 	if !ok {
 		return
 	}
