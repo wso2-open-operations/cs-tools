@@ -272,13 +272,14 @@ export function useScheduleAbsences(
  * edit control at all -- entity-service refuses the write either way, but a
  * control that always fails is worse than no control.
  */
-export function useMyLeadTeams(): UseQueryResult<string[], Error> {
+export function useMyLeadTeams(enabled = true): UseQueryResult<string[], Error> {
   const api = useBackendApi();
   return useQuery<EditTeams, Error, string[]>({
     queryKey: QK.leadTeams,
     queryFn: () => fetchEditTeams(api),
     select: (r) => r.teamKeys,
     staleTime: 5 * 60 * 1000,
+    enabled,
   });
 }
 
@@ -298,13 +299,14 @@ async function fetchEditTeams(api: ReturnType<typeof useBackendApi>): Promise<Ed
  * days, but Generate month and the shared tags stay with its lead and the
  * family's rota admin. The same read as useMyLeadTeams, so no second request.
  */
-export function useMarkerOnlyTeams(): UseQueryResult<string[], Error> {
+export function useMarkerOnlyTeams(enabled = true): UseQueryResult<string[], Error> {
   const api = useBackendApi();
   return useQuery<EditTeams, Error, string[]>({
     queryKey: QK.leadTeams,
     queryFn: () => fetchEditTeams(api),
     select: (r) => r.markerOnlyTeamKeys,
     staleTime: 5 * 60 * 1000,
+    enabled,
   });
 }
 

@@ -79,12 +79,13 @@ export function isRotaAdminOf(
  * change. The page asks it to decide whether to show the tab: the server
  * answers an empty tab, not a refusal, for somebody who may change nothing.
  */
-export function useRotaAccess(): UseQueryResult<RotaAccess, Error> {
+export function useRotaAccess(enabled = true): UseQueryResult<RotaAccess, Error> {
   const api = useBackendApi();
   return useQuery<RotaAccess, Error>({
     queryKey: ROTA_ACCESS_KEY,
     queryFn: async () => (await api.get<RotaAccess>("/team-schedule/rota-access")) ?? NO_ROTA_ACCESS,
     staleTime: 5 * 60 * 1000,
+    enabled,
   });
 }
 
