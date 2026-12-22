@@ -624,7 +624,7 @@ export default function WeekTable({
     return (
       <>
         {head}
-        <div className="offnone">Nobody is on the rota this week.</div>
+        <div className="emptystate">Nobody is on the rota this week.</div>
       </>
     );
   }

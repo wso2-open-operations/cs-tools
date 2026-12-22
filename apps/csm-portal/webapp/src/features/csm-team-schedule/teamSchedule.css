@@ -3783,3 +3783,4 @@
 .csm-ts .sme-dlgreason { font-size: 12px; color: var(--muted); margin: 0; }
 .csm-ts .sme-panelempty { font-size: 12.5px; color: var(--muted); padding: 10px 0; }
 @media (max-width: 760px) { .csm-ts .sme-phead .ra-mem-title { flex-basis: 100%; } }
+.csm-ts .emptystate { padding: 32px 16px; text-align: center; font-size: 13px; color: var(--muted); }
