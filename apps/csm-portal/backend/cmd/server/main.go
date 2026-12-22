@@ -385,7 +385,8 @@ func main() {
 		aiPinger = aiClient
 	}
 	healthHandler := handler.NewHealthHandler(scimClient, updatesClient, notificationPinger, integrationPinger, engineeringPinger).
-		WithAIIntegration(aiPinger)
+		WithAIIntegration(aiPinger).
+		WithEntityService(customerEntityClient)
 
 	// timecardApproverRoleIDs is optional: empty means none of
 	// AUTH_TIMECARD_APPROVER_ROLES' real role names has a configured ID, in

@@ -47,7 +47,7 @@ func (p countingPinger) Health(ctx context.Context) error {
 }
 
 func TestHealthHandler_GetHealthDependencies_AllHealthy(t *testing.T) {
-	h := NewHealthHandler(fakePinger{}, fakePinger{}, fakePinger{}, fakePinger{}, fakePinger{}).WithAIIntegration(fakePinger{})
+	h := NewHealthHandler(fakePinger{}, fakePinger{}, fakePinger{}, fakePinger{}, fakePinger{}).WithAIIntegration(fakePinger{}).WithEntityService(fakePinger{})
 
 	w := httptest.NewRecorder()
 	h.GetHealthDependencies(w, httptest.NewRequest(http.MethodGet, "/health/dependencies", nil))
@@ -57,8 +57,8 @@ func TestHealthHandler_GetHealthDependencies_AllHealthy(t *testing.T) {
 	if resp.Status != "ok" {
 		t.Errorf("Status = %q, want ok", resp.Status)
 	}
-	if len(resp.Dependencies) != 6 {
-		t.Fatalf("len(Dependencies) = %d, want 6", len(resp.Dependencies))
+	if len(resp.Dependencies) != 7 {
+		t.Fatalf("len(Dependencies) = %d, want 7", len(resp.Dependencies))
 	}
 	for _, d := range resp.Dependencies {
 		if d.Status != "ok" {
@@ -105,10 +105,40 @@ func TestHealthHandler_GetHealthDependencies_NotConfiguredIsNotDown(t *testing.T
 	}
 	for _, d := range resp.Dependencies {
 		switch d.Name {
-		case "CSM Notification Service", "CSM Integration Service", "Engineering Entity Service", "CSM AI Integration Service":
+		case "CSM Notification Service", "CSM Integration Service", "Engineering Entity Service", "CSM AI Integration Service", "Entity Service":
 			if d.Status != "not_configured" {
 				t.Errorf("%s status = %q, want not_configured", d.Name, d.Status)
 			}
+		}
+	}
+}
+
+func TestHealthHandler_GetHealthDependencies_EntityService(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		pinger HealthPinger
+		want   string
+		code   int
+	}{
+		{"up", fakePinger{}, "ok", http.StatusOK},
+		{"down", fakePinger{err: errors.New("down")}, "down", http.StatusServiceUnavailable},
+	} {
+		h := NewHealthHandler(fakePinger{}, fakePinger{}, nil, nil, nil).WithEntityService(tc.pinger)
+		w := httptest.NewRecorder()
+		h.GetHealthDependencies(w, httptest.NewRequest(http.MethodGet, "/health/dependencies", nil))
+		assertStatus(t, w, tc.code)
+		resp := decodeJSON[HealthDependenciesResponse](t, w)
+		found := false
+		for _, d := range resp.Dependencies {
+			if d.Name == "Entity Service" {
+				found = true
+				if d.Status != tc.want {
+					t.Errorf("%s: status = %q, want %q", tc.name, d.Status, tc.want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no Entity Service entry", tc.name)
 		}
 	}
 }
