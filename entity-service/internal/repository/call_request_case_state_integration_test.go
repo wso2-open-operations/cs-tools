@@ -28,7 +28,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -120,4 +122,54 @@ func TestCallRequestCaseStateIntegration(t *testing.T) {
 	if err := create(crsMissingID); !errors.As(err, &notFound) {
 		t.Errorf("missing case: err = %v, want NotFoundError", err)
 	}
+
+	// A closure committed while the create is running must still refuse it:
+	// the create waits on the case row and re-checks it as committed.
+	setState("WORK_IN_PROGRESS")
+	before := count()
+	tx, err := pool.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(context.Background(), `SELECT set_config('app.is_internal', 'true', true)`); err != nil {
+		t.Fatalf("set identity: %v", err)
+	}
+	if _, err := tx.Exec(context.Background(), `UPDATE "case" SET state = 'CLOSED'::case_state_enum WHERE id = $1`, crsCaseID); err != nil {
+		t.Fatalf("close case: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- create(crsCaseID) }()
+	waitForLockWait(t, pool, "INSERT INTO customer_call")
+	if err := tx.Commit(context.Background()); err != nil {
+		t.Fatalf("commit closure: %v", err)
+	}
+	var conflict *apierror.ConflictError
+	if err := <-done; !errors.As(err, &conflict) || !strings.Contains(conflict.Msg, "(this one is Closed)") {
+		t.Errorf("create racing a closure: err = %v, want ConflictError naming Closed", err)
+	}
+	if n := count(); n != before {
+		t.Errorf("create racing a closure inserted %d call requests, want 0", n-before)
+	}
+}
+
+// waitForLockWait waits until a session running a statement containing marker
+// is blocked on a lock, so the test knows the statement reached the row the
+// open transaction holds.
+func waitForLockWait(t *testing.T, pool *pgxpool.Pool, marker string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting bool
+		if err := pool.QueryRow(context.Background(),
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND position($1 in query) > 0)`,
+			marker).Scan(&waiting); err != nil {
+			t.Fatalf("pg_stat_activity: %v", err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("no statement containing %q started waiting on a lock", marker)
 }
