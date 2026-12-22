@@ -11297,7 +11297,8 @@ attribute writes (`created_by`/`updated_by`, `opened_by_id`).
 
 **Create needs the case in an open working state** (`callRequestOpenCaseStates`: WORK_IN_PROGRESS,
 AWAITING_INFO, WAITING_ON_WSO2, SOLUTION_PROPOSED, REOPENED), checked inside the INSERT's own WHERE
-(`caseLikeOwnStateColumn`); any other state is a 409 naming it, a missing case stays 404. Announcements
+on the case's own extension row locked `FOR SHARE` (`callRequestOpenCaseStateLocked`), so a closure
+committed mid-statement is seen; any other state is a 409 naming it, a missing case stays 404. Announcements
 are not checked. The legacy system refused the rest; the CSM portal's `CALL_REQUEST_ALLOWED_CASE_STATES`
 is the same list, so change both together.
 
