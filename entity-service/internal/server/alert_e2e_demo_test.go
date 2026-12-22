@@ -264,19 +264,14 @@ type demoOutcome struct {
 	attempts                     int
 }
 
-// demoRetryHoldMax tells a failed attempt from a running one: a failure holds the window a minute or two, a claim five.
-const demoRetryHoldMax = 4 * time.Minute
-
 // failedAttempt reports whether the window's latest attempt failed and has not been said yet; failedFor is the last
-// attempt said to have failed.
-func failedAttempt(o demoOutcome, failedFor int, retryAt, now time.Time) bool {
-	return o.outcome == "" && o.lastError != "" && o.attempts > failedFor && retryAt.Sub(now) < demoRetryHoldMax
+// attempt said to have failed. A claim clears the error of the attempt before it, so an error is always this one's.
+func failedAttempt(o demoOutcome, failedFor int) bool {
+	return o.outcome == "" && o.lastError != "" && o.attempts > failedFor
 }
 
 // outcome waits until the creator has closed the window, saying each attempt as it happens (claimed says what a claim
-// does), each failed one with its error and when it is tried again. A failed attempt is told apart from a running one
-// by its hold: a claim holds the window for the creator's lease (5 minutes), a failure releases it until the retry,
-// a minute or two away (smartRetryDelay), so the same error on every attempt is still said each time.
+// does), each failed one with its error and when it is tried again (failedAttempt).
 func (r *demoRun) outcome(w demoWindow, within time.Duration, claimed string) demoOutcome {
 	var o demoOutcome
 	var retryAt time.Time
@@ -293,7 +288,7 @@ func (r *demoRun) outcome(w demoWindow, within time.Duration, claimed string) de
 		case o.attempts > said:
 			said, lastSaid = o.attempts, time.Now()
 			say("claimed (attempt %d): %s", o.attempts, claimed)
-		case failedAttempt(o, failedFor, retryAt, time.Now()):
+		case failedAttempt(o, failedFor):
 			failedFor, lastSaid = o.attempts, time.Now()
 			say("attempt %d failed: %s", o.attempts, scrubURLs(o.lastError))
 			say("the creator tries again at %s", retryAt.Local().Format("15:04:05"))

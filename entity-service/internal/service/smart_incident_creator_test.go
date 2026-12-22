@@ -752,18 +752,38 @@ func TestOnAddsTheAnalysisAsASecondInternalNote(t *testing.T) {
 	}
 }
 
+// withoutIncident is alerts with the one named not linked to an incident yet.
+func withoutIncident(alerts []domain.SmartAlert, id string) []domain.SmartAlert {
+	for i := range alerts {
+		if alerts[i].ID == id {
+			alerts[i].IncidentID, alerts[i].IncidentNumber = "", ""
+		}
+	}
+	return alerts
+}
+
+// recordedIncident is the incident the window's record keeps for an alert: resolving the smart incident resolves the
+// incidents recorded there.
+func recordedIncident(t *testing.T, repo *fakeSmartRepo, alertID string) string {
+	t.Helper()
+	if len(repo.completed) != 1 || len(repo.completed[0].Incidents) != 1 {
+		t.Fatalf("completed %+v, want one window with one smart incident", repo.completed)
+	}
+	for _, m := range repo.completed[0].Incidents[0].Members {
+		if m.AlertID == alertID {
+			return m.IncidentID
+		}
+	}
+	t.Fatalf("alert %s is not in the record", alertID)
+	return ""
+}
+
 // An alert the processor linked to its incident only while the analysis ran is not missed: the creation note lists that
-// incident, and it gets its member note.
+// incident, it gets its member note, and it is recorded, so the note's promise that it resolves with this one holds.
 func TestOnNotesAnIncidentLinkedDuringTheAnalysis(t *testing.T) {
 	repo := newFakeSmartRepo()
 	repo.due = dueWindow(1)
-	before := threeTypes()
-	for i := range before {
-		if before[i].ID == "a2" {
-			before[i].IncidentID, before[i].IncidentNumber = "", ""
-		}
-	}
-	repo.windowAll = before
+	repo.windowAll = withoutIncident(threeTypes(), "a2")
 	incidents := &fakeSmartIncidents{repo: repo}
 	ai := &fakeAnalyser{res: analysedGroup(), during: func() { repo.windowAll = threeTypes() }}
 	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents).FlushOnce(context.Background()); err != nil {
@@ -777,6 +797,40 @@ func TestOnNotesAnIncidentLinkedDuringTheAnalysis(t *testing.T) {
 	}
 	if note := *incidents.creates[0].WorkNotes; !strings.Contains(note, "INC-a2") {
 		t.Errorf("the creation note lacks the incident linked during the analysis: %s", note)
+	}
+	if got := recordedIncident(t, repo, "a2"); got != "inc-a2" {
+		t.Errorf("recorded incident of a2 %q, want inc-a2: resolving the smart incident would leave it open", got)
+	}
+}
+
+// A retry raises the stored grouping, with the incidents its alerts have by then: one linked between the attempts is
+// recorded and noted too.
+func TestARetryRecordsAnIncidentLinkedSinceThePlanWasStored(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = withoutIncident(threeTypes(), "a2")
+	incidents := &fakeSmartIncidents{repo: repo, failOn: map[string]bool{"Database outage": true}}
+	ai := &fakeAnalyser{res: analysedGroup()}
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents)
+	if _, err := w.FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.released) != 1 || len(repo.completed) != 0 {
+		t.Fatalf("released %v, completed %+v; want the failed create retried", repo.released, repo.completed)
+	}
+	repo.windowAll = threeTypes()
+	repo.due = dueWindow(2)
+	if _, err := w.FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ai.calls != 1 {
+		t.Errorf("analysis calls %d, want 1: the retry uses the stored grouping", ai.calls)
+	}
+	if got := recordedIncident(t, repo, "a2"); got != "inc-a2" {
+		t.Errorf("recorded incident of a2 %q, want inc-a2", got)
+	}
+	if notes := incidents.notesOn("inc-a2"); len(notes) != 1 {
+		t.Errorf("notes on inc-a2 %q, want one", notes)
 	}
 }
 

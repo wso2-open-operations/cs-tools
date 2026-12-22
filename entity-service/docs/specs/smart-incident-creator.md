@@ -54,7 +54,7 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   and the attempt is not counted.
 - **Create failure.** A create that fails is tried again on the same wait, against the same attempts; on the
   window's last attempt the window is closed `FAILED` with its error (`last_error`), each group recorded with the
-  incident made for it, if any.
+  incident made for it, if any. `last_error` is the latest attempt's: claiming the window clears the one before.
 - **The incident** (`on`): `CreateIncident` as the alert processor's caller, subject = the group's title, impact and
   urgency from its worst firing alert (never from the model), category `SECURITY` when an alert says so, else
   `SERVICE_INTERRUPTION`, the window's service (else `INCIDENT_DEFAULT_SERVICE_ID`). Correlation id
@@ -72,7 +72,8 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   stored under the system user (the creation note names `smart-incident`). A run that finds the incident by its tag writes none, so a
   retry never repeats them; a note that fails is logged and skipped (the window still closes `CREATED`), so a crash
   between the create and the notes leaves them unwritten. The alerts' incidents are read again after the analysis
-  (`refreshIncidents`), so one the processor linked while it ran is in the creation note and gets its note; if that
+  (`refreshIncidents`), so one the processor linked while it ran is in the creation note, gets its note and is recorded
+  as a member (`withCurrentIncidents`, for a stored plan too), so it resolves with the smart incident; if that
   read fails, the ones known before it are used.
 - **Calls** (`ALERT_SMART_INCIDENT_BY_CALL`: `on` or `off`, `true`/`false` accepted, default off; it replaced
   `ALERT_SMART_INCIDENT_PAGE`, which is no longer read): off, `incident.created` carries `suppressPaging: true`, so

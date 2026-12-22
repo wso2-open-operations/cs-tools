@@ -146,9 +146,10 @@ VALUES ($1, left($2, 255), left($3, 255), $4, $5, nullif($6, '')::uuid, $7) RETU
 const assignSmartAlertQuery = `INSERT INTO smart_incident_window_alert (alert_id, window_id, fingerprint)
 VALUES ($1::uuid, $2::uuid, $3) ON CONFLICT (alert_id) DO NOTHING`
 
-// claimSmartWindowQuery takes one due window; SKIP LOCKED lets several replicas claim different windows at once.
+// claimSmartWindowQuery takes one due window; SKIP LOCKED lets several replicas claim different windows at once. It
+// clears the error of the attempt before, so last_error is always the latest attempt's.
 const claimSmartWindowQuery = `UPDATE smart_incident_window w
-SET claimed_until = now() + make_interval(secs => $2), attempts = w.attempts + 1
+SET claimed_until = now() + make_interval(secs => $2), attempts = w.attempts + 1, last_error = NULL
 WHERE w.id = (
   SELECT id FROM smart_incident_window
   WHERE state = 'OPEN' AND closes_on <= $1 AND (claimed_until IS NULL OR claimed_until < now())

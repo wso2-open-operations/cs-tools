@@ -110,6 +110,42 @@ func TestSmartIncidentRepositoryIntegration_PlanInterruptAndFailure(t *testing.T
 	}
 }
 
+// last_error is the last attempt's: a released window keeps the error until it is claimed again, and the new attempt
+// starts without it, so a running retry never reads as a failed one.
+func TestSmartIncidentRepositoryIntegration_AClaimClearsTheLastError(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-error", storeSmartAlert(t, ctx, db, "e1", "it-smart-error", "prod", itSmartAt))
+	claim := func(attempt int) {
+		t.Helper()
+		w, ok, err := repo.ClaimDueWindow(ctx, itSmartAt.Add(3*time.Minute), time.Minute)
+		if err != nil || !ok || w.ID != windowID || w.Attempts != attempt {
+			t.Fatalf("claim = %+v, %v, %v; want attempt %d", w, ok, err, attempt)
+		}
+	}
+	lastError := func() string {
+		t.Helper()
+		var s string
+		if err := db.QueryRow(ctx, `SELECT coalesce(last_error, '') FROM smart_incident_window WHERE id = $1::uuid`, windowID).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	claim(1)
+	if err := repo.ReleaseWindow(ctx, windowID, time.Now().Add(-time.Minute), "ai service: connection refused"); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastError(); got != "ai service: connection refused" {
+		t.Errorf("last error of the released window %q", got)
+	}
+	claim(2)
+	if got := lastError(); got != "" {
+		t.Errorf("last error while attempt 2 runs %q, want none", got)
+	}
+}
+
 // The purge refuses a cutoff less than a day ago, before it touches the database.
 func TestSmartIncidentRepository_PurgeRefusesARecentCutoff(t *testing.T) {
 	repo := NewSmartIncidentCreatorRepository(nil)

@@ -178,7 +178,8 @@ remember_demo() { # target
 
 # demo_cleanup stops the Chat follower and starts the AI service again if the fallback demo stopped it. It runs when
 # the demo ends and, through demo_traps, on whatever else ends the script. Signals are ignored meanwhile (docker
-# compose too), so a second Ctrl-C cannot leave the AI service stopped.
+# compose too), so a second Ctrl-C cannot leave the AI service stopped. It fails when the AI service could not be
+# started, and leaves that to do: demo_traps tries once more as the script ends, which then never ends as passed.
 DEMO_FOLLOWER=""
 DEMO_AI_STOPPED=""
 demo_cleanup() {
@@ -189,15 +190,23 @@ demo_cleanup() {
     DEMO_FOLLOWER=""
   fi
   if [ -n "$DEMO_AI_STOPPED" ]; then
-    DEMO_AI_STOPPED=""
     log "starting csm-ai-integration-service again"
-    "${COMPOSE[@]}" start csm-ai-integration-service ||
+    if ! "${COMPOSE[@]}" start csm-ai-integration-service; then
       echo "csm-ai-integration-service could not be started again: run 'docker compose start csm-ai-integration-service'" >&2
+      return 1
+    fi
+    DEMO_AI_STOPPED=""
   fi
 }
 
+demo_exit() { # the script's exit code: kept, unless it is 0 and the cleanup fails
+  local code=$1
+  demo_cleanup || [ "$code" -ne 0 ] || code=1
+  exit "$code"
+}
+
 demo_traps() {
-  trap demo_cleanup EXIT
+  trap 'demo_exit $?' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
@@ -570,8 +579,8 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
     ALERT_E2E_SERVICEBUS="$SB_LOCAL" ALERT_E2E_SB_PRIORITY=alert-priority-e2e ALERT_E2E_SB_STANDARD=alert-standard-e2e \
     go test ./internal/server/ -run 'TestServeAlertE2EHarness' -count=1 -v -timeout 10m) || rc=$?
   sleep 5 # the card follows the incident by a moment
-  demo_cleanup
-  trap - EXIT INT TERM
+  local restored=1
+  if demo_cleanup; then trap - EXIT INT TERM; else restored=0; demo_traps; fi
   log "model calls: token usage and estimated cost (counts only)"
   local calls
   calls=$(demo_field "$entry" 3)
@@ -584,6 +593,10 @@ print(json.dumps({"#alert-e2e-demo": hook}))' "$chat_file")
     echo "--- entity-service log (smart incident lines)" >&2
     "${COMPOSE[@]}" logs alert-entity-service 2>&1 | grep -i 'smart incident' | tail -20 >&2
     return "$rc"
+  fi
+  if [ "$restored" = 0 ]; then
+    echo "the demo passed, but csm-ai-integration-service is still stopped" >&2
+    return 1
   fi
   log "the stack stays up: sign in at ${ALERT_E2E_PORTAL_URL:-http://localhost:3001}; run 'alert-e2e.sh down' when done"
 }

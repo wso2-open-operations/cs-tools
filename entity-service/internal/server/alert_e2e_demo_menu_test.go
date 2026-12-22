@@ -24,7 +24,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 // alertE2EScript is scripts/csm-compose/alert-e2e.sh, from this package's directory.
@@ -259,8 +258,8 @@ func TestDemoIsRememberedOnlyWhenItStarts(t *testing.T) {
 }
 
 // TestDemoCleanupRestartsTheAIService: whatever ends the fallback demo once its cleanup is set (an interrupt, a
-// failing command), the AI service it stopped is started again, once; a demo that stopped nothing starts nothing. It
-// runs the script's own demo_cleanup and demo_traps with a stand-in for docker compose.
+// failing command), the AI service it stopped is started again, once; a demo that stopped nothing starts nothing. A
+// restart that fails is tried once more as the script ends, and the script never ends as passed after it. It runs the script's own demo_cleanup, demo_exit and demo_traps with a stand-in for docker compose.
 func TestDemoCleanupRestartsTheAIService(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
@@ -278,8 +277,9 @@ func TestDemoCleanupRestartsTheAIService(t *testing.T) {
 		return name + "() {" + body + "\n}\n"
 	}
 	prelude := "set -euo pipefail\nlog() { :; }\ncompose() { echo \"$*\"; }\nCOMPOSE=(compose)\nDEMO_FOLLOWER=\"\"\nDEMO_AI_STOPPED=\"\"\n" +
-		fn("demo_cleanup") + fn("demo_traps") + "demo_traps\n"
+		fn("demo_cleanup") + fn("demo_exit") + fn("demo_traps") + "demo_traps\n"
 	const start = "start csm-ai-integration-service"
+	const refuses = "compose() { echo \"$*\"; return 1; }; "
 	for _, tc := range []struct {
 		name, body string
 		exit       int
@@ -289,6 +289,9 @@ func TestDemoCleanupRestartsTheAIService(t *testing.T) {
 		{"terminated", "DEMO_AI_STOPPED=1; kill -TERM $$; sleep 1; echo not reached", 143, start},
 		{"a command fails", "DEMO_AI_STOPPED=1; false; echo not reached", 1, start},
 		{"ends as usual", "DEMO_AI_STOPPED=1; demo_cleanup", 0, start},
+		{"the restart fails", refuses + "DEMO_AI_STOPPED=1; demo_cleanup; echo not reached", 1, start + "\n" + start},
+		{"the restart fails at the exit", refuses + "DEMO_AI_STOPPED=1", 1, start},
+		{"interrupted and the restart fails", refuses + "DEMO_AI_STOPPED=1; kill -INT $$; sleep 1", 130, start},
 		{"nothing stopped", "kill -INT $$; sleep 1; echo not reached", 130, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,32 +331,25 @@ func TestScrubURLs(t *testing.T) {
 	}
 }
 
-// TestFailedAttempt: a failed analysis attempt is told from a running one by how long the window is held.
+// TestFailedAttempt: an attempt has failed once the window holds its error; a claim clears the one before.
 func TestFailedAttempt(t *testing.T) {
-	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
-	const lease = 5 * time.Minute // smartIncidentLease: how long a claim holds the window
 	down := "ai service: connection refused"
 	for _, tc := range []struct {
 		name      string
 		o         demoOutcome
 		failedFor int
-		held      time.Duration
 		want      bool
 	}{
-		{"not claimed yet", demoOutcome{}, 0, 0, false},
-		{"first attempt running", demoOutcome{attempts: 1}, 0, lease, false},
-		{"first attempt failed", demoOutcome{attempts: 1, lastError: down}, 0, time.Minute, true},
-		{"first failure already said", demoOutcome{attempts: 1, lastError: down}, 1, time.Minute, false},
-		{"second attempt running, first error still there", demoOutcome{attempts: 2, lastError: down}, 1, lease, false},
-		{"second attempt failed with the same error", demoOutcome{attempts: 2, lastError: down}, 1, 2 * time.Minute, true},
-		{"closed", demoOutcome{outcome: "NO_GROUP", attempts: 3, lastError: down}, 2, 0, false},
-		{"released without an error", demoOutcome{attempts: 1}, 0, time.Minute, false},
+		{"not claimed yet", demoOutcome{}, 0, false},
+		{"first attempt running", demoOutcome{attempts: 1}, 0, false},
+		{"first attempt failed", demoOutcome{attempts: 1, lastError: down}, 0, true},
+		{"first failure already said", demoOutcome{attempts: 1, lastError: down}, 1, false},
+		{"second attempt running", demoOutcome{attempts: 2}, 1, false},
+		{"second attempt failed with the same error", demoOutcome{attempts: 2, lastError: down}, 1, true},
+		{"closed", demoOutcome{outcome: "FAILED", attempts: 3, lastError: down}, 2, false},
 	} {
-		if got := failedAttempt(tc.o, tc.failedFor, now.Add(tc.held), now); got != tc.want {
+		if got := failedAttempt(tc.o, tc.failedFor); got != tc.want {
 			t.Errorf("%s: failedAttempt = %v, want %v", tc.name, got, tc.want)
 		}
-	}
-	if demoRetryHoldMax <= 2*time.Minute || demoRetryHoldMax >= lease {
-		t.Errorf("demoRetryHoldMax %s must lie between the second retry's wait (2m) and a claim's hold (%s)", demoRetryHoldMax, lease)
 	}
 }

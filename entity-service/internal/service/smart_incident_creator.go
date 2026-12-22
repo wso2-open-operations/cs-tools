@@ -474,6 +474,7 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 	for _, t := range types {
 		byFingerprint[t.fingerprint] = t
 	}
+	plan = withCurrentIncidents(plan, types)
 	result := domain.SmartWindowResult{WindowID: win.ID, Mode: w.cfg.Mode, AnalysisStatus: plan.AnalysisStatus,
 		Outcome: domain.SmartOutcomeCreated}
 	for i, rec := range plan.Incidents {
@@ -512,6 +513,29 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 		result.Incidents = append(result.Incidents, rec)
 	}
 	return w.complete(ctx, win, result, len(types))
+}
+
+// withCurrentIncidents returns the plan with each member's incident as its alert has it now; the grouping stays as
+// decided. The record's member incidents are what resolving the smart incident resolves, so they must be the ones the
+// notes name, whenever the plan was stored.
+func withCurrentIncidents(plan domain.SmartWindowPlan, types []*smartAlertType) domain.SmartWindowPlan {
+	linked := map[string]string{}
+	for _, t := range types {
+		for _, a := range t.alerts {
+			linked[a.ID] = a.IncidentID
+		}
+	}
+	plan.Incidents = slices.Clone(plan.Incidents)
+	for i := range plan.Incidents {
+		members := slices.Clone(plan.Incidents[i].Members)
+		for j := range members {
+			if id := linked[members[j].AlertID]; id != "" {
+				members[j].IncidentID = id
+			}
+		}
+		plan.Incidents[i].Members = members
+	}
+	return plan
 }
 
 // addNotes writes, once, by the run that raised the smart incident: the analysis as a second internal note on it, and

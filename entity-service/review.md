@@ -306,5 +306,8 @@ failure class turns up during review that isn't on this list, add it here in the
       incidents, and resolving it would have resolved unrelated ones.
 - [ ] Data read before a slow outside call (an AI analysis) that another worker can change meanwhile is read again
       before it is acted on: a smart incident's member notes missed an incident the processor linked during the analysis.
+      The refresh reaches every copy that is acted on, the saved record included: the note then promised a resolve the
+      record, still without that incident, would not have done.
 - [ ] A script that stops a service or changes shared state sets the trap that undoes it before doing so, and clears it
       only after the undo: an interrupt between the two left the AI service stopped (alert-e2e.sh's fallback demo).
+      A failed undo fails the script: the demo ended as passed with the service still stopped.
