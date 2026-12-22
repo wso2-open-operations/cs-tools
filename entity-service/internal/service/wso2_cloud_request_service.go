@@ -246,7 +246,9 @@ func (s *wso2CloudRequestService) Resolve(ctx context.Context, id string, req do
 			return domain.WSO2CloudRequest{}, &apierror.ConflictError{Msg: "an approval is recorded only while the approver holds the request's claim, " +
 				"and this claim has lapsed or is someone else's; approve the request again"}
 		}
-		if err := checkWSO2CloudDatesStillAhead(current, time.Now().UTC()); err != nil {
+		// The dates are checked as of when the claim was taken, the moment the change was cleared to be applied: an
+		// approval applied just before midnight (UTC) is still recorded after it, since WSO2 Cloud has already changed.
+		if err := checkWSO2CloudDatesStillAhead(current, wso2CloudClaimTakenAt(current)); err != nil {
 			return domain.WSO2CloudRequest{}, err
 		}
 	}
@@ -377,6 +379,12 @@ func canonicalWSO2CloudTarget(t domain.WSO2CloudRequestType, target string) stri
 		return strings.ToLower(target)
 	}
 	return target
+}
+
+// wso2CloudClaimTakenAt is when the request's claim was taken (UTC), worked back from when it lapses; the claim must
+// be set.
+func wso2CloudClaimTakenAt(r domain.WSO2CloudRequest) time.Time {
+	return r.ApplyClaimedUntil.Add(-wso2CloudClaimTTL).UTC()
 }
 
 // checkWSO2CloudDatesStillAhead refuses to apply a request whose dates have passed since it was raised: an upgrade's

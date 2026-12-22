@@ -13800,7 +13800,8 @@ how many different people used the WSO2 Cloud console; `wso2_cloud_mau_month` re
 with no row for a computed month reads 0, and a month never computed is not listed. A month is read only once
 `complete` (migration 0391): the job's last batch of a computation sends `final: true`, which sets it; it is never
 cleared, so a month already read keeps being read while a later computation is part way through, and a month whose
-first computation stopped part way stays unknown rather than 0. csm-scheduled-tasks'
+first computation stopped part way stays unknown rather than 0. The final batch also deletes the month's counts
+from older computations, so an org a newer computation left out reads 0 rather than its old count. csm-scheduled-tasks'
 `wso2_cloud_mau` job counts them from Moesif once a day and posts them in batches of at most 500 to
 `POST /wso2-cloud/monthly-active-users` (`serviceOnly`); a later computation replaces a count, an older one finishing
 late never does: a batch whose `computedAt` is before the month's latest one writes nothing (`recorded: 0`), and the
@@ -13864,7 +13865,8 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   0311): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
   included, holds one that has not lapsed), `Resolve` drops it. **An approval needs the approver's own live
   claim** (the change was applied under it; a lapsed claim may have let someone else claim and apply it again, so
-  that approver is refused with a 409 and approves again), and `Resolve` re-runs the date check below; a rejection
+  that approver is refused with a 409 and approves again), and `Resolve` re-runs the date check below as of when the claim was taken (so a change applied just before UTC
+  midnight is still recorded after it); a rejection
   needs no live claim, so it is refused for everyone, the holder too, while one holds,
   `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied
   in WSO2 Cloud cannot be rejected or cancelled half-way. A claim is also refused (409) when the request's dates

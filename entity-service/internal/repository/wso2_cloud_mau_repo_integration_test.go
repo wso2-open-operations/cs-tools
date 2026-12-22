@@ -183,6 +183,32 @@ func TestWSO2CloudMAURepository(t *testing.T) {
 		t.Fatalf("December while a later run is part way = %+v", got)
 	}
 
+	// A newer computation that leaves an org out zeroes it once its final batch arrives: November was computed with
+	// globex at 3; a later computation lists only initech, so globex's November reads 0 after it, not 3. Its first
+	// (not final) batch keeps the old count, since the computation is not whole yet.
+	novAgain := at(nov, 30).Add(48 * time.Hour)
+	if _, err := repo.Record(ctx, nov, novAgain, []domain.WSO2CloudOrgMAUCount{{OrgID: "initech", ActiveUsers: 2}}, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err = repo.OrgMonths(ctx, "globex", 12)
+	must(err)
+	if got[1].Month != "2026-11" || got[1].ActiveUsers != 3 {
+		t.Fatalf("globex's November part way through a newer computation = %+v", got[1])
+	}
+	if _, err := repo.Record(ctx, nov, novAgain, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err = repo.OrgMonths(ctx, "globex", 12)
+	must(err)
+	if got[1].Month != "2026-11" || got[1].ActiveUsers != 0 || !got[1].ComputedAt.Equal(novAgain) {
+		t.Fatalf("globex's November after a newer computation left it out = %+v", got[1])
+	}
+	got, err = repo.OrgMonths(ctx, "initech", 12)
+	must(err)
+	if got[1].Month != "2026-11" || got[1].ActiveUsers != 2 {
+		t.Fatalf("initech's November, written by the newer computation's first batch = %+v", got[1])
+	}
+
 	// The checks refuse what the service would never send.
 	if _, err := pool.Exec(ctx, `INSERT INTO wso2_cloud_org_mau VALUES ('ACME', '2026-09-01', 1, now())`); err == nil {
 		t.Fatal("an upper-case org id was stored")

@@ -358,7 +358,8 @@ func TestWSO2CloudRequestService_Resolve(t *testing.T) {
 	})
 	t.Run("approving checks the dates again", func(t *testing.T) {
 		stored := withClaim(pending(), "approver@wso2.com", time.Minute)
-		stored.Type, stored.ContractEnd = domain.WSO2CloudRequestUpgradeOrganization, strp(time.Now().UTC().Format(time.DateOnly))
+		// Yesterday: the claim was taken at most a few minutes ago, so this is past whatever the time of day.
+		stored.Type, stored.ContractEnd = domain.WSO2CloudRequestUpgradeOrganization, strp(time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly))
 		repo := &fakeWCRRepo{stored: stored}
 		_, err := NewWSO2CloudRequestService(repo, internalAccess{}, nil, testWCRCSMClient).Resolve(wcrUserCtx("approver@wso2.com"), testWCRID,
 			domain.ResolveWSO2CloudRequestRequest{Status: domain.WSO2CloudRequestApproved})
@@ -478,6 +479,23 @@ func TestWSO2CloudRequestService_SetBillingAccount(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+}
+
+// An approval's dates are checked as of when its claim was taken: a claim taken just before midnight (UTC) still
+// records an upgrade whose contract ends the next day, though that day has begun by the time it is recorded.
+func TestWSO2CloudDatesCheckedAtClaimTime(t *testing.T) {
+	midnight := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	until := midnight.Add(wso2CloudClaimTTL - 2*time.Minute) // taken at 23:58 the day before
+	r := domain.WSO2CloudRequest{Type: domain.WSO2CloudRequestUpgradeOrganization, ContractEnd: strp("2026-12-22"), ApplyClaimedUntil: &until}
+	if got := wso2CloudClaimTakenAt(r); !got.Equal(midnight.Add(-2 * time.Minute)) {
+		t.Fatalf("claim taken at %v", got)
+	}
+	if err := checkWSO2CloudDatesStillAhead(r, wso2CloudClaimTakenAt(r)); err != nil {
+		t.Fatalf("checked at the claim: %v", err)
+	}
+	if err := checkWSO2CloudDatesStillAhead(r, midnight.Add(time.Minute)); err == nil {
+		t.Fatal("checked after midnight: want the contract end refused")
+	}
 }
 
 func TestCheckWSO2CloudContractEnd(t *testing.T) {

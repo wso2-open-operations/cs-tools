@@ -32,9 +32,9 @@ import (
 type WSO2CloudMAURepository interface {
 	// Record upserts the counts for month (the first day of the month, UTC) and claims the month for computedAt's
 	// computation, in one transaction, and returns how many counts it wrote. A batch computed before the month's latest
-	// computation writes nothing and returns 0. final (the computation's last batch) marks the month complete; a month
-	// is read only once complete, and stays complete while a later computation's batches arrive. Org ids must
-	// already be lower-cased.
+	// computation writes nothing and returns 0. final (the computation's last batch) marks the month complete and drops
+	// the month's counts from older computations (orgs this one left out read 0); a month is read only once complete,
+	// and stays complete while a later computation's batches arrive. Org ids must already be lower-cased.
 	Record(ctx context.Context, month time.Time, computedAt time.Time, items []domain.WSO2CloudOrgMAUCount, final bool) (int, error)
 	// OrgMonths returns the org's count for each of the latest `months` complete months, newest first; 0 for a
 	// complete month with no row for the org.
@@ -97,6 +97,13 @@ func (r *wso2CloudMAURepository) Record(ctx context.Context, month time.Time, co
 		written = int(tag.RowsAffected())
 	}
 	if final {
+		// The computation is whole now, so a count it did not write is from an older one: the org had no activity in
+		// this computation and reads 0, not the older count. This transaction still holds the month (claimed above),
+		// so no newer computation's rows can be among them.
+		if _, err := tx.Exec(ctx, `DELETE FROM wso2_cloud_org_mau WHERE month = $1::date AND computed_at < $2::timestamptz`,
+			month, computedAt); err != nil {
+			return 0, fmt.Errorf("record wso2 cloud mau: drop superseded counts: %w", err)
+		}
 		// Only this computation's last batch completes the month: complete is never set back to false, so a month
 		// read before keeps being read while a later computation is part way through.
 		if _, err := tx.Exec(ctx, `UPDATE wso2_cloud_mau_month SET complete = true WHERE month = $1::date AND computed_at = $2::timestamptz`,
