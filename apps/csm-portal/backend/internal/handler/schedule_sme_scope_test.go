@@ -119,6 +119,35 @@ func TestSmeScope_Catalogue(t *testing.T) {
 		}
 	})
 
+	t.Run("a viewer who also holds product_team is narrowed all the same", func(t *testing.T) {
+		cfg := testAccessConfig()
+		for _, other := range [][]string{cfg.Viewer, cfg.Escalator, cfg.SecurityTeam, cfg.TimecardApprover} {
+			code, body := get(smeHandler(&mockEntityScheduleClient{}, fakeMe{id: "u-1"}), other[0], productTeamRole)
+			if code != http.StatusOK {
+				t.Fatalf("%v: status %d", other, code)
+			}
+			var cat struct {
+				Teams []struct{ Key string }
+			}
+			if err := json.Unmarshal([]byte(body), &cat); err != nil {
+				t.Fatal(err)
+			}
+			for _, tm := range cat.Teams {
+				if tm.Key == "castor" || tm.Key == "beta" {
+					t.Fatalf("%v + product_team saw team %q outside their SME teams", other, tm.Key)
+				}
+			}
+		}
+	})
+
+	t.Run("a viewer without product_team is not narrowed", func(t *testing.T) {
+		me := &countingMe{}
+		code, body := get(smeHandler(&mockEntityScheduleClient{}, me), testAccessConfig().Viewer[0])
+		if code != http.StatusOK || body != smeTestCatalogue || me.calls != 0 {
+			t.Fatalf("status %d, calls %d, altered=%v", code, me.calls, body != smeTestCatalogue)
+		}
+	})
+
 	t.Run("a caller with full read access gets the catalogue untouched, with no lookup", func(t *testing.T) {
 		me := &countingMe{}
 		code, body := get(smeHandler(&mockEntityScheduleClient{}, me), csEngineerRole, productTeamRole)
@@ -315,8 +344,9 @@ func TestSmeScope_EditMarkers(t *testing.T) {
 }
 
 // TestSmeScope_PermissionSet pins who reaches the schedule's reads: every
-// PermView holder keeps it, product_team gains it, and product_team still does
-// not hold PermView -- which is exactly what makes it narrowed.
+// PermView holder keeps it, product_team gains it, and product_team holds
+// neither PermView nor PermWrite. smeLimited narrows on product_team without
+// PermWrite, so a viewer who also holds product_team is narrowed too.
 func TestSmeScope_PermissionSet(t *testing.T) {
 	g := NewAccessGuard(testAccessConfig())
 	cfg := testAccessConfig()

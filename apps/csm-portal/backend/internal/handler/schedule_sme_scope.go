@@ -62,8 +62,8 @@ func (s *smeScope) teamKeys() []string {
 	return keys
 }
 
-// WithSmeScope turns on the narrowing for a caller who holds
-// PermViewSmeSchedule but not PermView: access decides who that is, and me
+// WithSmeScope turns on the narrowing for a caller who holds product_team but
+// not PermWrite (see smeLimited): access decides who that is, and me
 // resolves their platform user id (GET /users/me). Without it no caller is
 // narrowed, which is only right where the route floor alone is enough, so
 // cmd/server wires it and routes_test.go pins that.
@@ -74,9 +74,22 @@ func (h *ScheduleHandler) WithSmeScope(access *AccessGuard, me userMeGetter) *Sc
 }
 
 // smeLimited reports whether the caller is limited to their own SME teams: a
-// guard is wired and the caller does not hold PermView.
+// guard is wired, the caller holds product_team and does not hold PermWrite
+// (cs_engineer and admin, the roles that see every schedule). Holding PermView
+// as well (a viewer) does not lift it: a viewer's own role never offers Team
+// Schedule, so product_team is the only reason they are here and the narrowing
+// it brings must hold. A caller without product_team is never narrowed: the
+// route floor already refuses anyone who holds neither.
 func (h *ScheduleHandler) smeLimited(user *middleware.UserInfo) bool {
-	return h.access != nil && !h.access.Permits(PermView, user.Roles)
+	if h.access == nil || h.access.Permits(PermWrite, user.Roles) {
+		return false
+	}
+	for _, key := range h.access.RolesFor(user.Roles) {
+		if key == "product_team" {
+			return true
+		}
+	}
+	return false
 }
 
 // smeScopeFor works out the caller's scope. restricted is false for a caller
