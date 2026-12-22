@@ -28,9 +28,9 @@ import { NOVERA_WEBSOCKET_INITIALIZATION_ENDPOINT } from "../config/endpoints";
 import { useMe } from "../context/me";
 import type { FinalNoveraResponse, NoveraResponse } from "../types/novera.dto";
 import { getAccessToken, getIdToken } from "../services/auth";
-import type { Product } from "../types";
 import { useDateTime } from "../utils/useDateTime";
 import { chatHistoryText } from "@utils/chatHistory";
+import { envProductsOf } from "@utils/products";
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -121,15 +121,10 @@ export default function ChatPage() {
     onSettled: () => setIsAwaitingCreateCase(false),
   });
 
-  const envProducts = deployments.reduce((acc, deployment, index) => {
-    const products = productQueries[index]?.data ?? [];
-    const productNames = products.map((p: Product) => p.name + " " + p.version);
-
-    return {
-      ...acc,
-      [deployment.name]: productNames,
-    };
-  }, {});
+  const envProducts = envProductsOf(
+    deployments,
+    productQueries.map((query) => query.data),
+  );
 
   const [isWaitingForAnimation, setIsWaitingForAnimation] = useState(false);
   const [pendingFinalData, setPendingFinalData] = useState<NoveraResponse | null>(null);
@@ -240,15 +235,8 @@ export default function ChatPage() {
       mutation.mutate({
         projectTypeId,
         chatHistory: chatHistoryText(messages),
-        envProducts: deployments.reduce((acc, deployment, index) => {
-          const products = productQueries[index]?.data ?? [];
-          const productNames = products.map((p) => p.name);
-
-          return {
-            ...acc,
-            [deployment.name]: productNames,
-          };
-        }, {}),
+        // The same labels as the messages and the create form, as the webapp.
+        envProducts,
       });
     }
   }, [isAwaitingCreateCase, deploymentsLoading, productsLoading]);

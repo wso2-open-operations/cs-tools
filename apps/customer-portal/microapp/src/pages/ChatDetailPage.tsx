@@ -42,12 +42,13 @@ import { useNotify } from "@context/snackbar";
 import { SectionCard } from "@components/shared";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { chats } from "@src/services/chats";
+import { chats, ChatHistoryTooLongError } from "@src/services/chats";
 import { cases } from "@src/services/cases";
 import { projects } from "@src/services/projects";
 import { useDateTime } from "../utils/useDateTime";
 import { isConversationResumable } from "@utils/conversations";
 import { chatHistoryText } from "@utils/chatHistory";
+import { envProductsOf } from "@utils/products";
 import type { CaseClassificationRequestDto } from "@src/types";
 import type { ChatComment } from "@src/types/chat.model";
 
@@ -68,6 +69,7 @@ export default function ChatDetailPage() {
     isLoading: isCommentsLoading,
     isSuccess: isCommentsLoaded,
     isError: isCommentsError,
+    error: commentsError,
     isFetching: isCommentsFetching,
   } = useQuery(chats.comments(id!));
 
@@ -188,12 +190,9 @@ export default function ChatDetailPage() {
       {
         projectTypeId,
         chatHistory: chatHistoryText(history),
-        envProducts: deployments.reduce(
-          (acc, deployment, index) => ({
-            ...acc,
-            [deployment.name]: (productQueries[index]?.data ?? []).map((product) => product.name),
-          }),
-          {},
+        envProducts: envProductsOf(
+          deployments,
+          productQueries.map((query) => query.data),
         ),
       },
       {
@@ -282,6 +281,13 @@ export default function ChatDetailPage() {
         <SectionCard title="Conversation">
           {isCommentsLoading ? (
             <MessagesListContentSkeleton />
+          ) : isCommentsError && !comments ? (
+            // Never a part of the conversation: say why none of it is shown.
+            <Typography variant="body2" color="text.secondary" mt={1}>
+              {commentsError instanceof ChatHistoryTooLongError
+                ? "This conversation is too long to show here."
+                : "The conversation could not be loaded. Please try again later."}
+            </Typography>
           ) : (
             <Stack gap={2} mt={1}>
               {messages.map(({ id, ...message }) => (

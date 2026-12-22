@@ -87,6 +87,16 @@ const getAllChats = async (id: string, body: GetChatsRequestDto = {}): Promise<P
 const CHAT_MESSAGES_PAGE_SIZE = 100;
 /** Pages read at most, so a backend that never reports the end cannot loop forever. */
 const CHAT_MESSAGES_MAX_PAGES = 50;
+/** Times the pages are read from the start when the message total changes meanwhile. */
+const CHAT_MESSAGES_MAX_READS = 3;
+
+/** A conversation with more messages than the page cap: it is not shown or classified in part. */
+export class ChatHistoryTooLongError extends Error {
+  constructor() {
+    super("The conversation has more messages than can be loaded.");
+    this.name = "ChatHistoryTooLongError";
+  }
+}
 
 /**
  * Every message of a conversation, oldest first, as the webapp's ConversationDetailsPage
@@ -96,26 +106,7 @@ const CHAT_MESSAGES_MAX_PAGES = 50;
  * A message repeated across pages is kept once.
  */
 const getComments = async (id: string): Promise<ChatComment[]> => {
-  const all: ChatMessageDto[] = [];
-  let complete = false;
-  for (let page = 0, offset = 0; page < CHAT_MESSAGES_MAX_PAGES; page++) {
-    const response = (
-      await apiClient.get<ChatMessagesDto>(CHAT_COMMENTS_ENDPOINT(id), {
-        params: { limit: CHAT_MESSAGES_PAGE_SIZE, offset },
-      })
-    ).data;
-    const comments = response.comments ?? [];
-    all.push(...comments);
-    // As the webapp's getNextPageParam: the end is reached once offset + limit covers totalRecords.
-    offset = response.offset + response.limit;
-    if (comments.length === 0 || offset >= response.totalRecords) {
-      complete = true;
-      break;
-    }
-  }
-  // Stopped by the page cap with messages left: a partial history is an error, not a
-  // success, so neither the page nor Create Case uses it as the whole conversation.
-  if (!complete) throw new Error("The conversation has more messages than can be loaded.");
+  const all = await readAllMessages(id);
   // Pages are newest first, so a message added while they are read shifts the next
   // page and repeats one already read: each message is kept once.
   const unique = [...new Map(all.map((comment) => [comment.id, comment])).values()];
@@ -123,6 +114,44 @@ const getComments = async (id: string): Promise<ChatComment[]> => {
     .map(toChatComment)
     .sort((a, b) => a.createdOn.getTime() - b.createdOn.getTime() || (a.isBot === b.isBot ? 0 : a.isBot ? 1 : -1));
 };
+
+/**
+ * All pages of a conversation's messages, read with one message total. If a later
+ * page reports another total (a message added or removed while reading), the pages
+ * shifted and one may have been missed, so the read starts again; if the total
+ * keeps changing, it fails. A read stopped by the page cap with messages left fails
+ * too: a partial history is an error, never the whole conversation.
+ */
+async function readAllMessages(id: string): Promise<ChatMessageDto[]> {
+  for (let read = 0; read < CHAT_MESSAGES_MAX_READS; read++) {
+    const all: ChatMessageDto[] = [];
+    let total: number | undefined;
+    let outcome: "complete" | "changed" | "capped" = "capped";
+    for (let page = 0, offset = 0; page < CHAT_MESSAGES_MAX_PAGES; page++) {
+      const response = (
+        await apiClient.get<ChatMessagesDto>(CHAT_COMMENTS_ENDPOINT(id), {
+          params: { limit: CHAT_MESSAGES_PAGE_SIZE, offset },
+        })
+      ).data;
+      total ??= response.totalRecords;
+      if (response.totalRecords !== total) {
+        outcome = "changed";
+        break;
+      }
+      const comments = response.comments ?? [];
+      all.push(...comments);
+      // As the webapp's getNextPageParam: the end is reached once offset + limit covers totalRecords.
+      offset = response.offset + response.limit;
+      if (comments.length === 0 || offset >= response.totalRecords) {
+        outcome = "complete";
+        break;
+      }
+    }
+    if (outcome === "complete") return all;
+    if (outcome === "capped") throw new ChatHistoryTooLongError();
+  }
+  throw new Error("The conversation kept changing while it was loaded.");
+}
 
 /* Mappers */
 function toMessage(dto: MessageResponseDto, direction: "outgoing" | "incoming"): Message {
