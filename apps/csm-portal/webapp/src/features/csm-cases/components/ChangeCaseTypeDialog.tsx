@@ -186,13 +186,13 @@ export default function ChangeCaseTypeDialog({
   const [engagementPaymentType, setEngagementPaymentType] = useState<
     BeEngagementPaymentType | ""
   >("");
-  // A carried-over S0 is not offered on a project that is not Managed Cloud,
-  // so the field starts empty there instead.
-  const [severity, setSeverity] = useState<Severity | "">(
-    currentSeverity === "unset" || (currentSeverity === "S0" && !isManagedCloud)
-      ? ""
-      : currentSeverity,
+  const [chosenSeverity, setSeverity] = useState<Severity | "">(
+    currentSeverity === "unset" ? "" : currentSeverity,
   );
+  // S0 is not offered on a project that is not Managed Cloud, so a carried-over
+  // S0 shows as empty there. Derived on every render, not at mount: the project
+  // can load after the dialog opens, and a Managed Cloud one then gets S0 back.
+  const severity = chosenSeverity === "S0" && !isManagedCloud ? "" : chosenSeverity;
   const [issueType, setIssueType] = useState<BeCaseIssueType | "">("");
   const [catalogId, setCatalogId] = useState("");
   const [catalogItemId, setCatalogItemId] = useState("");
