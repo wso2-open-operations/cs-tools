@@ -21,8 +21,14 @@ import useNormalizedIdParam from "@hooks/useNormalizedIdParam";
 import useGetProjectDetails from "@api/useGetProjectDetails";
 import ApiErrorState from "@components/error/ApiErrorState";
 import Error404Page from "@components/error/Error404Page";
+import ServerErrorState from "@components/error/ServerErrorState";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
-import { isNotFoundError } from "@utils/ApiError";
+import {
+  isBadRequestError,
+  isForbiddenError,
+  isNotFoundError,
+  isUnauthorizedError,
+} from "@utils/ApiError";
 import ProjectSuspendedNoticePage from "@/components/access-control/ProjectSuspendedNoticePage";
 import { useErrorPageContext } from "@context/error-page/ErrorPageContext";
 import { isProjectSuspended } from "@utils/permission";
@@ -42,7 +48,7 @@ function ProjectGuardContent(): JSX.Element {
   const { setIsErrorPageDisplayed, setIsProjectSuspended } =
     useErrorPageContext();
 
-  const { data, error, isLoading } = useGetProjectDetails(projectId ?? "");
+  const { data, error, isLoading, refetch } = useGetProjectDetails(projectId ?? "");
   const { data: me } = useGetUserDetails();
   // contactProjectIds is only present for an internal (WSO2) user. They are a
   // customer on the projects they are a contact of and see no other, so a 404
@@ -87,6 +93,24 @@ function ProjectGuardContent(): JSX.Element {
             "To work on a project you are not a contact of, use the CSM Portal."
           }
           error={error}
+        />
+      </Box>
+    );
+  }
+
+  const isClientError =
+    isBadRequestError(error) ||
+    isUnauthorizedError(error) ||
+    isForbiddenError(error) ||
+    isNotFoundError(error);
+
+  if (hasError && !isClientError) {
+    return (
+      <Box sx={{ py: 4, px: 2, display: "flex", justifyContent: "center" }}>
+        <ServerErrorState
+          error={error}
+          detail="An internal server error prevented this project from loading. Please refresh the page or try again shortly."
+          onRetry={refetch ? () => void refetch() : undefined}
         />
       </Box>
     );

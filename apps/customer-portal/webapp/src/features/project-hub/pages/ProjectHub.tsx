@@ -40,7 +40,7 @@ import ProjectViewTabs from "@features/project-hub/components/ProjectViewTabs";
 import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import ProjectCard from "@features/project-hub/components/ProjectCard";
 import ProjectCardSkeleton from "@features/project-hub/components/project-card/ProjectCardSkeleton";
-import ProjectHubLoadError from "@features/project-hub/components/ProjectHubLoadError";
+import ServerErrorState from "@components/error/ServerErrorState";
 import PartnerGlobalSearch from "@features/project-hub/components/PartnerGlobalSearch";
 import UserGlobalSearch from "@features/project-hub/components/UserGlobalSearch";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
@@ -61,6 +61,7 @@ import {
   PROJECT_HUB_EMPTY_INTERNAL_TITLE,
   PROJECT_HUB_EMPTY_SEARCH_SUBTITLE,
   PROJECT_HUB_EMPTY_SEARCH_TITLE,
+  PROJECT_HUB_ERROR_DETAIL,
   PROJECT_HUB_ERROR_SUBTITLE,
   PROJECT_HUB_ERROR_TITLE,
   PROJECT_HUB_PROJECTS_PAGE_SIZE,
@@ -475,8 +476,9 @@ function ProjectHubContent(): JSX.Element {
                 fallbackMessage={`${PROJECT_HUB_ERROR_TITLE}\n${PROJECT_HUB_ERROR_SUBTITLE}`}
               />
             ) : (
-              <ProjectHubLoadError
+              <ServerErrorState
                 error={error}
+                detail={PROJECT_HUB_ERROR_DETAIL}
                 onRetry={() => {
                   void (isUserDetailsError ? refetchUserDetails() : refetchProjects());
                 }}

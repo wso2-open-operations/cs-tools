@@ -112,7 +112,7 @@ describe("ProjectHub", () => {
     );
     expect(screen.queryByText("No Projects Yet")).not.toBeInTheDocument();
     expect(screen.getByText("Something went wrong")).toBeInTheDocument();
-    expect(screen.getByTestId("project-hub-error-illustration")).toBeInTheDocument();
+    expect(screen.getByTestId("server-error-illustration")).toBeInTheDocument();
     expect(screen.getByText(/An internal server error prevented your projects from loading/)).toBeInTheDocument();
     expect(screen.getByText("support@choreolabs.com")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();

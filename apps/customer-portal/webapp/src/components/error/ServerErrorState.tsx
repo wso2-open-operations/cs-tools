@@ -18,31 +18,34 @@ import { RefreshCw } from "@wso2/oxygen-ui-icons-react";
 import { useId, type JSX } from "react";
 import warningIllustration from "@assets/access-control/project-suspended.svg";
 import TrackingIdCopy from "@components/error/TrackingIdCopy";
-import {
-  PROJECT_HUB_ERROR_DETAIL,
-  PROJECT_HUB_ERROR_RETRY_LABEL,
-  PROJECT_HUB_ERROR_SUPPORT_EMAIL,
-  PROJECT_HUB_ERROR_SUPPORT_PREFIX,
-  PROJECT_HUB_ERROR_TITLE,
-} from "@features/project-hub/constants/projectHubConstants";
 
-interface ProjectHubLoadErrorProps {
+const SERVER_ERROR_TITLE = "Something went wrong";
+const SERVER_ERROR_DEFAULT_DETAIL =
+  "An internal server error prevented this page from loading. Please refresh the page or try again shortly.";
+const SERVER_ERROR_SUPPORT_PREFIX = "If the issue persists, please contact";
+const SERVER_ERROR_SUPPORT_EMAIL = "support@choreolabs.com";
+const SERVER_ERROR_RETRY_LABEL = "Try again";
+
+interface ServerErrorStateProps {
   error?: unknown;
+  /** What failed to load, in one or two sentences. */
+  detail?: string;
   /** Re-runs the request that failed. */
   onRetry?: () => void;
 }
 
 /**
- * "Something went wrong" state for the project hub: a small alert icon, the
+ * "Something went wrong" state for a failed server request: a small alert icon, the
  * message, a retry button, then the support contact and tracking ID.
  *
- * @param {ProjectHubLoadErrorProps} props - The failed request's error and retry handler.
+ * @param {ServerErrorStateProps} props - The failed request's error and retry handler.
  * @returns {JSX.Element} The error state.
  */
-export default function ProjectHubLoadError({
+export default function ServerErrorState({
   error,
+  detail = SERVER_ERROR_DEFAULT_DETAIL,
   onRetry,
-}: ProjectHubLoadErrorProps): JSX.Element {
+}: ServerErrorStateProps): JSX.Element {
   const headingId = useId();
 
   return (
@@ -58,30 +61,30 @@ export default function ProjectHubLoadError({
         src={warningIllustration}
         alt=""
         aria-hidden
-        data-testid="project-hub-error-illustration"
+        data-testid="server-error-illustration"
         sx={{ width: { xs: 180, sm: 240 }, height: "auto" }}
       />
 
       <Stack spacing={1.5} role="alert">
-        <Typography id={headingId} component="h1" variant="h4" sx={{ fontWeight: 600, fontSize: { xs: "1.75rem", sm: "2.25rem" } }}>
-          {PROJECT_HUB_ERROR_TITLE}
+        <Typography id={headingId} component="h1" variant="h4" sx={{ fontWeight: 600, fontSize: { xs: "1.5rem", sm: "1.875rem" } }}>
+          {SERVER_ERROR_TITLE}
         </Typography>
-        <Typography variant="body1" color="text.secondary" sx={{ fontSize: "1.125rem" }}>
-          {PROJECT_HUB_ERROR_DETAIL}
+        <Typography variant="body1" color="text.secondary" sx={{ fontSize: "1rem" }}>
+          {detail}
         </Typography>
       </Stack>
 
       {onRetry && (
         <Button variant="contained" size="large" startIcon={<RefreshCw size={16} />} onClick={onRetry}>
-          {PROJECT_HUB_ERROR_RETRY_LABEL}
+          {SERVER_ERROR_RETRY_LABEL}
         </Button>
       )}
 
       <Stack spacing={1.5} alignItems="center">
-        <Typography variant="body1" color="text.secondary">
-          {PROJECT_HUB_ERROR_SUPPORT_PREFIX}{" "}
-          <Link href={`mailto:${PROJECT_HUB_ERROR_SUPPORT_EMAIL}`}>
-            {PROJECT_HUB_ERROR_SUPPORT_EMAIL}
+        <Typography variant="body2" color="text.secondary">
+          {SERVER_ERROR_SUPPORT_PREFIX}{" "}
+          <Link href={`mailto:${SERVER_ERROR_SUPPORT_EMAIL}`}>
+            {SERVER_ERROR_SUPPORT_EMAIL}
           </Link>
           .
         </Typography>
