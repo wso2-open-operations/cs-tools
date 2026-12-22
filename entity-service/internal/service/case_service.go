@@ -569,6 +569,29 @@ func (s *caseService) validateDeployedProductCategoryForType(ctx context.Context
 	)}
 }
 
+// requireProjectAcceptsS0 refuses severity S0 (catastrophic) on a case whose
+// project's type does not list S0 in project_type.accepted_severity_values
+// (migration 0130: only Managed Cloud Subscription does). A case with no
+// project, or a project with no type, does not accept it either. Called only
+// when a write would make a case S0: create, a severity change, a transfer
+// into "case". Nil-safe like validateDeployedProductCategoryForType: without
+// referenceDataRepo wired the check is skipped.
+func (s *caseService) requireProjectAcceptsS0(ctx context.Context, projectID string) error {
+	if s.referenceDataRepo == nil {
+		return nil
+	}
+	if projectID != "" {
+		found, projectType, err := s.referenceDataRepo.GetProjectByID(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if found && projectType != nil && slices.Contains(projectType.AcceptedSeverityValues, "S0") {
+			return nil
+		}
+	}
+	return &apierror.ValidationError{Msg: "severity catastrophic (S0) is only allowed for Managed Cloud Subscription projects"}
+}
+
 // CreateCase implements CaseService.
 func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseRequest) (domain.CreateCaseResponse, error) {
 	if err := validateCreateCaseRequest(&req); err != nil {
@@ -608,6 +631,11 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	}
 	if !staffOnlyItemByStaff {
 		if err := s.validateDeployedProductCategoryForType(ctx, req); err != nil {
+			return domain.CreateCaseResponse{}, err
+		}
+	}
+	if req.Type != "service_request" && req.Severity == domain.CaseSeverityCatastrophic {
+		if err := s.requireProjectAcceptsS0(ctx, req.ProjectID); err != nil {
 			return domain.CreateCaseResponse{}, err
 		}
 	}
@@ -1720,6 +1748,17 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 		}
 		if cv.Type != nil && *cv.Type == "service_request" {
 			return s.updateServiceRequestSeverity(ctx, req)
+		}
+		// Raising a case to S0 needs a project that accepts it. A case already
+		// at S0 is left alone, so re-sending its severity is not refused.
+		if *req.Severity == domain.CaseSeverityCatastrophic && (cv.Severity == nil || *cv.Severity != domain.CaseSeverityCatastrophic) {
+			projectID := ""
+			if cv.ProjectDetails != nil {
+				projectID = cv.ProjectDetails.ID
+			}
+			if err := s.requireProjectAcceptsS0(ctx, projectID); err != nil {
+				return domain.UpdateCaseResponse{}, err
+			}
 		}
 	}
 	if req.WorkState != nil && !validCaseWorkState[*req.WorkState] {
