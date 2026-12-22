@@ -54,6 +54,8 @@ type fakeSmartRepo struct {
 	released   []string
 	releasedAt []time.Time
 	completed  []domain.SmartWindowResult
+	recorded   []domain.SmartWindowResult // RecordSmartIncidents' calls
+	recordErr  error                      // RecordSmartIncidents' error, when set
 	byTag      map[string]string
 	services   map[string]string
 	serviceErr error // ServiceIDByName's error, when set
@@ -151,6 +153,13 @@ func (r *fakeSmartRepo) ReleaseWindow(_ context.Context, id string, retryAt time
 	r.finalError = lastError
 	return nil
 }
+func (r *fakeSmartRepo) RecordSmartIncidents(_ context.Context, res domain.SmartWindowResult) error {
+	if r.recordErr != nil {
+		return r.recordErr
+	}
+	r.recorded = append(r.recorded, res)
+	return nil
+}
 func (r *fakeSmartRepo) CompleteWindow(_ context.Context, res domain.SmartWindowResult) error {
 	r.completed = append(r.completed, res)
 	return nil
@@ -199,6 +208,8 @@ type fakeSmartIncidents struct {
 	// incident; failUpdates makes each of them fail.
 	updates     []domain.UpdateIncidentRequest
 	failUpdates bool
+	// recordedAtUpdate is how many groups the repo had recorded at each update.
+	recordedAtUpdate []int
 }
 
 // notesOn returns the work notes added to incident id.
@@ -235,6 +246,9 @@ func (f *fakeSmartIncidents) UpdateIncident(_ context.Context, req domain.Update
 		return domain.UpdateIncidentResponse{}, errors.New("entity store unavailable")
 	}
 	f.updates = append(f.updates, req)
+	if f.repo != nil {
+		f.recordedAtUpdate = append(f.recordedAtUpdate, len(f.repo.recorded))
+	}
 	return domain.UpdateIncidentResponse{}, nil
 }
 
@@ -831,6 +845,85 @@ func TestARetryRecordsAnIncidentLinkedSinceThePlanWasStored(t *testing.T) {
 	}
 	if notes := incidents.notesOn("inc-a2"); len(notes) != 1 {
 		t.Errorf("notes on inc-a2 %q, want one", notes)
+	}
+}
+
+func dbAndDiskGroups() smartincident.Result {
+	return smartincident.Result{Groups: []smartincident.Group{
+		{Title: "Database outage", Summary: "The database is down.", AlertIDs: []string{"a1", "a2"}},
+		{Title: "Disk full", Summary: "The disk is full.", AlertIDs: []string{"a3", "a4"}},
+	}}
+}
+
+// A member note says that resolving the smart incident resolves its incident, and the recorded members are what makes
+// that so: each group is recorded before its notes, not when the window closes, which a later group's failed create
+// puts off to a retry.
+func TestOnRecordsEachGroupBeforeItsNotes(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = fourTypes()
+	incidents := &fakeSmartIncidents{repo: repo, failOn: map[string]bool{"Disk full": true}}
+	ai := &fakeAnalyser{res: dbAndDiskGroups()}
+	w := newTestSmartCreator(domain.SmartIncidentModeOn, repo, ai, incidents)
+	if _, err := w.FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.released) != 1 || len(repo.completed) != 0 {
+		t.Fatalf("released %v, completed %+v; want the window kept for a retry", repo.released, repo.completed)
+	}
+	if len(incidents.notesOn("inc-a1")) != 1 || len(incidents.notesOn("inc-a2")) != 1 {
+		t.Fatalf("updates %+v, want the first group's member notes", incidents.updates)
+	}
+	for i, n := range incidents.recordedAtUpdate {
+		if n != 1 {
+			t.Errorf("note %d on %s: %d groups recorded, want its own already", i, incidents.updates[i].ID, n)
+		}
+	}
+	if len(repo.recorded) != 1 {
+		t.Fatalf("recorded %+v, want the first group", repo.recorded)
+	}
+	res := repo.recorded[0]
+	if res.WindowID != "win-1" || res.Mode != domain.SmartIncidentModeOn || res.AnalysisStatus != domain.SmartAnalysisOK || len(res.Incidents) != 1 {
+		t.Fatalf("recorded %+v", res)
+	}
+	rec := res.Incidents[0]
+	if rec.IncidentID != "smart-inc-1" || len(rec.Members) != 2 || rec.Members[0].IncidentID != "inc-a1" || rec.Members[1].IncidentID != "inc-a2" {
+		t.Errorf("recorded group %+v, want smart-inc-1 with inc-a1 and inc-a2", rec)
+	}
+
+	// The retry finds the first by its tag, records it again (a crash may have come before the first record) and adds
+	// no second note; the second group is raised, recorded and noted.
+	repo.due = dueWindow(2)
+	if _, err := w.FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.recorded) != 3 || repo.recorded[1].Incidents[0].IncidentID != "smart-inc-1" || repo.recorded[2].Incidents[0].IncidentID != "smart-inc-2" {
+		t.Errorf("recorded %+v, want both groups on the retry", repo.recorded)
+	}
+	if len(incidents.notesOn("inc-a1")) != 1 || len(incidents.notesOn("inc-a3")) != 1 {
+		t.Errorf("updates %+v, want one note per member incident", incidents.updates)
+	}
+	if len(repo.completed) != 1 || len(repo.completed[0].Incidents) != 2 {
+		t.Errorf("completed %+v, want the window with both groups", repo.completed)
+	}
+}
+
+// A group that could not be recorded gets no member notes, since their promise would not hold yet; its analysis note is
+// still added and the window still closes, which records it.
+func TestOnAddsNoMemberNotesForAGroupItCouldNotRecord(t *testing.T) {
+	repo := newFakeSmartRepo()
+	repo.due = dueWindow(1)
+	repo.windowAll = threeTypes()
+	repo.recordErr = errors.New("connection reset")
+	incidents := &fakeSmartIncidents{repo: repo}
+	if _, err := newTestSmartCreator(domain.SmartIncidentModeOn, repo, &fakeAnalyser{res: analysedGroup()}, incidents).FlushOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents.updates) != 1 || len(incidents.notesOn("smart-inc-1")) != 1 {
+		t.Errorf("updates %+v, want the analysis note alone", incidents.updates)
+	}
+	if len(repo.completed) != 1 || repo.completed[0].Outcome != domain.SmartOutcomeCreated {
+		t.Errorf("completed %+v, want CREATED", repo.completed)
 	}
 }
 

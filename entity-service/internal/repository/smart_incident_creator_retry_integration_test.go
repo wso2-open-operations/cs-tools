@@ -110,6 +110,48 @@ func TestSmartIncidentRepositoryIntegration_PlanInterruptAndFailure(t *testing.T
 	}
 }
 
+// A group is recorded while its window is still open: its members and the analysis status can be read, the window can
+// still be claimed, and closing it replaces the record instead of adding one.
+func TestSmartIncidentRepositoryIntegration_RecordsAGroupOfAnOpenWindow(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	a1 := storeSmartAlert(t, ctx, db, "o1", "it-smart-open", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-open", a1)
+	res := domain.SmartWindowResult{WindowID: windowID, AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn,
+		Incidents: []domain.SmartIncidentRecord{{Title: "Orders DB saturated", AIGenerated: true,
+			Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}}}}
+	state := func() (state, outcome, analysis string, groups, members int) {
+		t.Helper()
+		if err := db.QueryRow(ctx, `SELECT w.state, coalesce(w.outcome, ''), coalesce(w.analysis_status, ''),
+			(SELECT count(*) FROM smart_incident s WHERE s.window_id = w.id),
+			(SELECT count(*) FROM smart_incident_member m JOIN smart_incident s ON s.id = m.smart_incident_id WHERE s.window_id = w.id)
+			FROM smart_incident_window w WHERE w.id = $1::uuid`, windowID).Scan(&state, &outcome, &analysis, &groups, &members); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for range 2 { // a retry records it again
+		if err := repo.RecordSmartIncidents(ctx, res); err != nil {
+			t.Fatal(err)
+		}
+		if s, o, a, g, m := state(); s != "OPEN" || o != "" || a != domain.SmartAnalysisOK || g != 1 || m != 1 {
+			t.Fatalf("recorded: %s %q %q, %d groups, %d members; want OPEN, no outcome, OK, 1, 1", s, o, a, g, m)
+		}
+	}
+	if w, ok, err := repo.ClaimDueWindow(ctx, itSmartAt.Add(3*time.Minute), time.Minute); err != nil || !ok || w.ID != windowID {
+		t.Fatalf("claim after the record = %+v, %v, %v; want the window", w, ok, err)
+	}
+	res.Outcome = domain.SmartOutcomeCreated
+	if err := repo.CompleteWindow(ctx, res); err != nil {
+		t.Fatal(err)
+	}
+	if s, o, _, g, m := state(); s != "DONE" || o != domain.SmartOutcomeCreated || g != 1 || m != 1 {
+		t.Errorf("closed: %s %s, %d groups, %d members; want DONE CREATED, 1, 1", s, o, g, m)
+	}
+}
+
 // last_error is the last attempt's: a released window keeps the error until it is claimed again, and the new attempt
 // starts without it, so a running retry never reads as a failed one.
 func TestSmartIncidentRepositoryIntegration_AClaimClearsTheLastError(t *testing.T) {

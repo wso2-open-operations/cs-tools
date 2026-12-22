@@ -63,7 +63,10 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   alerts (linked like the processor's notes) and their incidents, and says when the grouping is AI generated; it
   carries none of the model's text. The AI's title, summary, reasoning and root causes are kept in `smart_incident`
   and shown by the portal.
-- **Notes on the Activities tabs** (`addNotes`, `on` only): right after the create, the run that raised the smart
+- **Recorded at once** (`RecordSmartIncidents`): each smart incident is recorded with its members right after its
+  create, before its notes, and again when the window closes. So the resolve cascade works from the moment the notes
+  promise it, also while a later group's failed create is waiting to be retried.
+- **Notes on the Activities tabs** (`addNotes`, `on` only): right after the record, the run that raised the smart
   incident adds the analysis as a second internal note on it (summary, reasoning, ranked root causes with confidence
   and evidence alert numbers, marked AI-generated, the model's text HTML-escaped; none for a group with no analysis,
   such as a leftover one), and on each of its alerts' own incidents, once per incident, an internal note naming it and
@@ -71,7 +74,8 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   the Alerts tab's banner). Both go through `UpdateIncident`, so like the processor's attach notes they are
   stored under the system user (the creation note names `smart-incident`). A run that finds the incident by its tag writes none, so a
   retry never repeats them; a note that fails is logged and skipped (the window still closes `CREATED`), so a crash
-  between the create and the notes leaves them unwritten. The alerts' incidents are read again after the analysis
+  between the create and the notes leaves them unwritten. If the group could not be recorded, its alerts' incidents get
+  no note (the analysis note is still added). The alerts' incidents are read again after the analysis
   (`refreshIncidents`), so one the processor linked while it ran is in the creation note, gets its note and is recorded
   as a member (`withCurrentIncidents`, for a stored plan too), so it resolves with the smart incident; if that
   read fails, the ones known before it are used.

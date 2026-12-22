@@ -51,6 +51,10 @@ type SmartIncidentCreatorRepository interface {
 	WindowAlerts(ctx context.Context, windowID string) ([]domain.SmartAlert, error)
 	// ReleaseWindow gives a claimed window back, to be claimed again from retryAt.
 	ReleaseWindow(ctx context.Context, windowID string, retryAt time.Time, lastError string) error
+	// RecordSmartIncidents records groups of a window that is still open, with the window's analysis status, in one
+	// transaction: from then on resolving a group's incident resolves its members' incidents. CompleteWindow records
+	// them again when the window closes.
+	RecordSmartIncidents(ctx context.Context, result domain.SmartWindowResult) error
 	// CompleteWindow closes a window and records its smart incidents, in one transaction. Recording a group again
 	// replaces it. The window keeps result.LastError (a FAILED window's), else none.
 	CompleteWindow(ctx context.Context, result domain.SmartWindowResult) error
@@ -191,6 +195,8 @@ ORDER BY a.gateway_received_on, a.number`
 
 const releaseSmartWindowQuery = `UPDATE smart_incident_window SET claimed_until = $2, last_error = left($3, 1000)
 WHERE id = $1::uuid AND state = 'OPEN'`
+
+const setSmartWindowAnalysisQuery = `UPDATE smart_incident_window SET analysis_status = $2 WHERE id = $1::uuid AND state = 'OPEN'`
 
 const completeSmartWindowQuery = `UPDATE smart_incident_window
 SET state = 'DONE', outcome = $2, analysis_status = $3, closed_on = now(), claimed_until = NULL,
@@ -389,42 +395,56 @@ func (r *smartIncidentRepository) ReleaseWindow(ctx context.Context, windowID st
 	return nil
 }
 
+func (r *smartIncidentRepository) RecordSmartIncidents(ctx context.Context, res domain.SmartWindowResult) error {
+	return r.db.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, setSmartWindowAnalysisQuery, res.WindowID, res.AnalysisStatus); err != nil {
+			return fmt.Errorf("set smart window analysis: %w", err)
+		}
+		return recordSmartIncidents(ctx, tx, res)
+	})
+}
+
 func (r *smartIncidentRepository) CompleteWindow(ctx context.Context, res domain.SmartWindowResult) error {
 	return r.db.InTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, completeSmartWindowQuery, res.WindowID, res.Outcome, res.AnalysisStatus, res.LastError); err != nil {
 			return fmt.Errorf("complete smart window: %w", err)
 		}
-		for _, rec := range res.Incidents {
-			var id string
-			if err := tx.QueryRow(ctx, upsertSmartIncidentQuery, res.WindowID, rec.GroupIndex, rec.IncidentID, rec.Title,
-				rec.Summary, rec.Reasoning, rec.AIGenerated, rec.Leftover, string(res.Mode)).Scan(&id); err != nil {
-				return fmt.Errorf("record smart incident: %w", err)
+		return recordSmartIncidents(ctx, tx, res)
+	})
+}
+
+// recordSmartIncidents writes a window's groups with their root causes and members, replacing what a group had.
+func recordSmartIncidents(ctx context.Context, tx pgx.Tx, res domain.SmartWindowResult) error {
+	for _, rec := range res.Incidents {
+		var id string
+		if err := tx.QueryRow(ctx, upsertSmartIncidentQuery, res.WindowID, rec.GroupIndex, rec.IncidentID, rec.Title,
+			rec.Summary, rec.Reasoning, rec.AIGenerated, rec.Leftover, string(res.Mode)).Scan(&id); err != nil {
+			return fmt.Errorf("record smart incident: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM smart_incident_root_cause WHERE smart_incident_id = $1::uuid`, id); err != nil {
+			return fmt.Errorf("replace smart incident root causes: %w", err)
+		}
+		for _, rc := range rec.RootCauses {
+			evidence := rc.EvidenceAlertIDs
+			if evidence == nil {
+				evidence = []string{}
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM smart_incident_root_cause WHERE smart_incident_id = $1::uuid`, id); err != nil {
-				return fmt.Errorf("replace smart incident root causes: %w", err)
-			}
-			for _, rc := range rec.RootCauses {
-				evidence := rc.EvidenceAlertIDs
-				if evidence == nil {
-					evidence = []string{}
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO smart_incident_root_cause (smart_incident_id, rank, description, confidence_score, evidence_alert_ids)
+			if _, err := tx.Exec(ctx, `INSERT INTO smart_incident_root_cause (smart_incident_id, rank, description, confidence_score, evidence_alert_ids)
 VALUES ($1::uuid, $2, $3, $4, $5)`, id, rc.Rank, rc.Description, rc.ConfidenceScore, evidence); err != nil {
-					return fmt.Errorf("record smart incident root cause: %w", err)
-				}
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM smart_incident_member WHERE smart_incident_id = $1::uuid`, id); err != nil {
-				return fmt.Errorf("replace smart incident members: %w", err)
-			}
-			for _, m := range rec.Members {
-				if _, err := tx.Exec(ctx, `INSERT INTO smart_incident_member (smart_incident_id, alert_id, fingerprint, incident_id)
-VALUES ($1::uuid, $2::uuid, $3, nullif($4, '')::uuid)`, id, m.AlertID, m.Fingerprint, m.IncidentID); err != nil {
-					return fmt.Errorf("record smart incident member: %w", err)
-				}
+				return fmt.Errorf("record smart incident root cause: %w", err)
 			}
 		}
-		return nil
-	})
+		if _, err := tx.Exec(ctx, `DELETE FROM smart_incident_member WHERE smart_incident_id = $1::uuid`, id); err != nil {
+			return fmt.Errorf("replace smart incident members: %w", err)
+		}
+		for _, m := range rec.Members {
+			if _, err := tx.Exec(ctx, `INSERT INTO smart_incident_member (smart_incident_id, alert_id, fingerprint, incident_id)
+VALUES ($1::uuid, $2::uuid, $3, nullif($4, '')::uuid)`, id, m.AlertID, m.Fingerprint, m.IncidentID); err != nil {
+				return fmt.Errorf("record smart incident member: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func (r *smartIncidentRepository) IncidentByCorrelationID(ctx context.Context, correlationID string) (string, bool, error) {

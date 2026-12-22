@@ -870,8 +870,9 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`ALERT_SMART_GROUP_WINDOW`), except those of the Default service (a source's fill-in for no service, or
   `INCIDENT_DEFAULT_SERVICE_ID`'s service); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
-  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it adds the
-  analysis as a second internal note on it and a note naming it on each of its alerts' own incidents (`addNotes`; a
+  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it records it with
+  its alerts' incidents (`RecordSmartIncidents`, so resolving it already works while the window waits for a retry), then
+  adds the analysis as a second internal note on it and a note naming it on each of those incidents (`addNotes`; a
   retry that finds it by its tag adds none). Resolving it resolves the open incidents its alerts raised
   (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry

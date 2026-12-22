@@ -506,10 +506,18 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 			result.Incidents = append(result.Incidents, plan.Incidents[i:]...)
 			return w.complete(ctx, win, result, len(types))
 		}
-		if created {
-			w.addNotes(ctx, win, rec, id, number, groupTypes)
-		}
 		rec.IncidentID = id
+		// Recorded now, not only when the window closes: a later group's failed create puts that off to a retry, and
+		// the member notes promise that resolving this incident resolves theirs, which the record makes true.
+		recordErr := w.repo.RecordSmartIncidents(ctx, domain.SmartWindowResult{WindowID: win.ID, Mode: w.cfg.Mode,
+			AnalysisStatus: plan.AnalysisStatus, Incidents: []domain.SmartIncidentRecord{rec}})
+		if recordErr != nil {
+			slog.WarnContext(ctx, "smart incident: recording a smart incident before its notes failed, its alerts' incidents get no note",
+				"windowId", win.ID, "group", rec.GroupIndex, "incidentId", id, "err", recordErr)
+		}
+		if created {
+			w.addNotes(ctx, win, rec, id, number, groupTypes, recordErr == nil)
+		}
 		result.Incidents = append(result.Incidents, rec)
 	}
 	return w.complete(ctx, win, result, len(types))
@@ -540,8 +548,9 @@ func withCurrentIncidents(plan domain.SmartWindowPlan, types []*smartAlertType) 
 
 // addNotes writes, once, by the run that raised the smart incident: the analysis as a second internal note on it, and
 // on each of its alerts' own incidents an internal note naming it, so both Activities tabs show the link. A note that
-// fails is logged and skipped: the incident exists, and a retry would find it by its tag and write nothing.
-func (w *SmartIncidentCreator) addNotes(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, id, number string, types []*smartAlertType) {
+// fails is logged and skipped: the incident exists, and a retry would find it by its tag and write nothing. The alerts'
+// incidents get none when the group is not recorded: resolving the smart incident would not resolve them yet.
+func (w *SmartIncidentCreator) addNotes(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, id, number string, types []*smartAlertType, recorded bool) {
 	noteCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: smartIncidentActor})
 	add := func(incidentID, note, kind string) {
 		if _, err := w.incidents.UpdateIncident(noteCtx, domain.UpdateIncidentRequest{ID: incidentID, WorkNotes: &note}); err != nil {
@@ -551,6 +560,9 @@ func (w *SmartIncidentCreator) addNotes(ctx context.Context, win domain.SmartWin
 	}
 	if note := smartAnalysisNote(rec, types); note != "" {
 		add(id, note, "analysis")
+	}
+	if !recorded {
+		return
 	}
 	if number == "" {
 		number = "this smart incident"
