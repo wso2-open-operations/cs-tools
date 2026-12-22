@@ -61,7 +61,10 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 	}
 	requester := strings.ToLower(strings.TrimSpace(requesterEmail))
 	seen := make(map[string]struct{})
-	var emails []string
+	// Company-domain addresses fill the cap first; any other well-formed address
+	// (the notification service may accept more domains than these two) takes the
+	// places left, so it can never push a company approver out.
+	var emails, others []string
 	for _, roleID := range r.roleIDs {
 		members, err := r.scim.GetRole(ctx, roleID)
 		if err != nil {
@@ -78,22 +81,24 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 				continue
 			}
 			key := strings.ToLower(email)
-			// The notification consumer keeps only company addresses, so one it
-			// would drop must not use up a place under the cap.
-			if !hasCompanyDomain(key) {
-				continue
-			}
 			if _, dup := seen[key]; dup || key == requester {
 				continue
 			}
 			seen[key] = struct{}{}
-			emails = append(emails, email)
-			if len(emails) == maxApproverEmails {
-				return emails
+			if hasCompanyDomain(key) {
+				emails = append(emails, email)
+				if len(emails) == maxApproverEmails {
+					return emails
+				}
+			} else {
+				others = append(others, email)
 			}
 		}
 	}
-	return emails
+	if room := maxApproverEmails - len(emails); len(others) > room {
+		others = others[:room]
+	}
+	return append(emails, others...)
 }
 
 // hasCompanyDomain reports whether a lower-cased address is in one of the
