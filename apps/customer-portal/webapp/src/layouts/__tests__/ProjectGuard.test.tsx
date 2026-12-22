@@ -70,6 +70,32 @@ describe("ProjectGuard", () => {
     expect(screen.getByText(/use the CSM Portal/i)).toBeInTheDocument();
   });
 
+  it("shows the server error state, not the 500 illustration, when project details fail with a 5xx", () => {
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(500, "Internal Server Error", "boom", "corr-1"),
+      isLoading: false,
+      refetch: vi.fn(),
+    });
+    renderGuard();
+    expect(screen.getByText("Something went wrong")).toBeInTheDocument();
+    expect(screen.getByText(/prevented this project from loading/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByAltText("500 server error illustration")).not.toBeInTheDocument();
+  });
+
+  it("keeps the existing error page for a non-5xx failure", () => {
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(429, "Too Many Requests", "slow down"),
+      isLoading: false,
+      refetch: vi.fn(),
+    });
+    renderGuard();
+    expect(screen.queryByText(/internal server error/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
   it("keeps the generic message for a customer on a 404 project", () => {
     mockUseGetProjectDetails.mockReturnValue({
       data: undefined,
