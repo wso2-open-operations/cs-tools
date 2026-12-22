@@ -30,7 +30,7 @@ const { useRotaAccess } = await import("./useRotaAccess");
 const { useCaseAlertSettings } = await import("./useCaseAlertSettings");
 const { useGetPagingChain } = await import("./usePagingChain");
 
-function wrapper({ children }: { children: ReactNode }): JSX.Element {
+function wrapper({ children }: { children: ReactNode }): ReactNode {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }

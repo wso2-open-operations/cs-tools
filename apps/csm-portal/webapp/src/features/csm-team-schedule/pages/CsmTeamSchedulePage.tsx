@@ -1597,9 +1597,23 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     }
     return m;
   }, [rows, absences.data?.absences, teamMembers]);
+  /** Everyone the catalogue lists on a team in view. A restricted reader's
+   *  overlay reads name only these people: the backend refuses a request that
+   *  names anyone off their teams, so a past assignee who has since left would
+   *  otherwise cost the whole read. The roster keeps those rows regardless. */
+  const catalogueMemberIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of catalogue.data?.teams ?? []) for (const mem of t.members ?? []) ids.add(mem.userId);
+    return ids;
+  }, [catalogue.data?.teams]);
   const engagementUserIds = useMemo(
-    () => distinctUserIds([...engagementPeople.keys()].map((userId) => ({ userId }))),
-    [engagementPeople],
+    () =>
+      distinctUserIds(
+        [...engagementPeople.keys()]
+          .filter((userId) => !smeOnly || catalogueMemberIds.has(userId))
+          .map((userId) => ({ userId })),
+      ),
+    [engagementPeople, smeOnly, catalogueMemberIds],
   );
   // Week and roster views, over the days on screen: the week, or the roster's
   // own window (the exact days its grid draws, padding days included). A
