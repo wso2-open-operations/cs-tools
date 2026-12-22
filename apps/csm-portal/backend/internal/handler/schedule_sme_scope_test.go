@@ -38,7 +38,7 @@ const smeTestCatalogue = `{
     {"key":"beta","name":"Beta","family":"SME","rotaCode":"SME_BETA","members":[{"userId":"u-3","isActive":true}]},
     {"key":"castor","name":"Castor","family":"CRE","rotaCode":"CRE_MAIN","members":[{"userId":"u-1","isActive":true}]}
   ],
-  "rotas":[{"code":"SME_ALPHA"},{"code":"SME_BETA"},{"code":"CRE_MAIN"}]
+  "rotas":[{"code":"SME_ALPHA","family":"SME"},{"code":"SME_BETA","family":"SME"},{"code":"CRE_MAIN","family":"CRE"}]
 }`
 
 type fakeMe struct {
@@ -111,8 +111,13 @@ func TestSmeScope_Catalogue(t *testing.T) {
 		if len(cat.Teams) != 1 || cat.Teams[0].Key != "alpha" {
 			t.Fatalf("teams = %+v; want alpha only", cat.Teams)
 		}
-		if len(cat.Rotas) != 1 || cat.Rotas[0].Code != "SME_ALPHA" {
-			t.Fatalf("rotas = %+v; want SME_ALPHA only", cat.Rotas)
+		// Every SME rota stays, so the page can list the other teams' greyed out;
+		// the CRE rota goes. No person of beta is in the body (checked below).
+		if len(cat.Rotas) != 2 || cat.Rotas[0].Code != "SME_ALPHA" || cat.Rotas[1].Code != "SME_BETA" {
+			t.Fatalf("rotas = %+v; want the two SME rotas", cat.Rotas)
+		}
+		if strings.Contains(body, "u-3") || strings.Contains(body, "castor") {
+			t.Fatalf("catalogue leaks another team's people or a CRE team: %s", body)
 		}
 		if len(cat.Zones) != 1 {
 			t.Fatalf("zones = %+v; the vocabulary must stay", cat.Zones)
