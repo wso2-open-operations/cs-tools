@@ -63,6 +63,56 @@ describe("uploadPastedDataImages", () => {
     expect(doc.querySelector("img")).toBeNull();
   });
 
+  it("replaces a refused image with its alt text, not nothing", () => {
+    const doc = dom(`<p>See <img src="${PNG}" alt="shot"> here</p>`);
+    const refused = vi.fn();
+    uploadPastedDataImages(doc, room, undefined, refused, MAX_BYTES);
+    expect(doc.querySelector("img")).toBeNull();
+    expect(doc.body.textContent).toBe("See shot here");
+    expect(refused).toHaveBeenCalledWith("disabled");
+  });
+
+  it("refuses an image over maxBytes with 'size' and leaves its alt text", () => {
+    const doc = dom(`<img src="${PNG}" alt="big">`);
+    const upload = vi.fn(() => "blob:x");
+    const refused = vi.fn();
+    uploadPastedDataImages(doc, room, upload, refused, 4);
+    expect(upload).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledWith("size");
+    expect(doc.body.textContent).toBe("big");
+  });
+
+  it("leaves an image `skip` accepts untouched, uploads the rest, and reports the previews", () => {
+    const OTHER = "data:image/png;base64,AAAAAAAAAAAAAAAA";
+    const doc = dom(`<img src="${PNG}" alt="own"><img src="${OTHER}" alt="foreign">`);
+    const upload = vi.fn((file: File) => (file ? "blob:http://localhost/new" : ""));
+    const refused = vi.fn();
+    const uploaded: string[] = [];
+    const left = uploadPastedDataImages(
+      doc,
+      room,
+      upload,
+      refused,
+      MAX_BYTES,
+      (src) => src === PNG,
+      (preview) => uploaded.push(preview),
+    );
+    const srcs = Array.from(doc.querySelectorAll("img")).map((img) => img.getAttribute("src"));
+    expect(srcs).toEqual([PNG, "blob:http://localhost/new"]);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(uploaded).toEqual(["blob:http://localhost/new"]);
+    expect(refused).not.toHaveBeenCalled();
+    expect(left.count).toBe(1);
+  });
+
+  it("does not refuse a skipped image even with no uploader", () => {
+    const doc = dom(`<img src="${PNG}">`);
+    const refused = vi.fn();
+    uploadPastedDataImages(doc, room, undefined, refused, MAX_BYTES, () => true);
+    expect(doc.querySelector("img")?.getAttribute("src")).toBe(PNG);
+    expect(refused).not.toHaveBeenCalled();
+  });
+
   it("sizes an image by its payload without the whitespace in it", () => {
     // PNG is 8 bytes here; line breaks in the base64 must not make it look bigger.
     const doc = dom(`<img src="data:image/png;base64,iVBORw0K\nGgo=">`);

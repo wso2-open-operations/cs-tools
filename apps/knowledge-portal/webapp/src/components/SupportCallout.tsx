@@ -71,7 +71,7 @@ export default function SupportCallout({ compact }: SupportCalloutProps): JSX.El
             Still need help?
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            If these articles did not answer your question, the WSO2 support team can.
+            If these articles did not answer your question, the Choreo Labs support team can.
           </Typography>
         </Box>
         <Button

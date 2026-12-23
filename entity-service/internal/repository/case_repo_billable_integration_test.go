@@ -158,8 +158,15 @@ func TestBillableIntegration_EnteringLowWithoutPatchTagBecomesBillable(t *testin
 	// seedBillableCase leaves is_billable=true -- flip it false first so
 	// this test can tell entering LOW actually set it, not left it alone.
 	ctx := repository.WithSystemIdentity(context.Background())
-	if _, err := pool.Exec(ctx, `UPDATE time_card SET is_billable = false WHERE case_id = $1`, caseID); err != nil {
+	// time_card is protected by row-level security: run the seed through the
+	// scoped pool with the system identity, or it can match no row and the
+	// test would pass without exercising anything.
+	tag, err := repository.NewScoped(pool).Exec(ctx, `UPDATE time_card SET is_billable = false WHERE case_id = $1`, caseID)
+	if err != nil {
 		t.Fatalf("seed: force non-billable: %v", err)
+	}
+	if tag.RowsAffected() == 0 {
+		t.Fatalf("seed: force non-billable updated 0 time_card rows for case %s, want at least 1", caseID)
 	}
 	repo := repository.NewCaseRepository(repository.NewScoped(pool))
 
