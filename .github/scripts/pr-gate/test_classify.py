@@ -63,6 +63,8 @@ TREE = [
     "apps/csm-portal/webapp/src/utils/formatBytes.ts",
     "apps/csm-portal/webapp/src/utils/formatBytes.test.ts",
     "apps/csm-portal/webapp/src/vitest.setup.ts",
+    "apps/csm-portal/webapp/src/utils/resolveRelativeDatePlaceholder.parity.test.ts",
+    "entity-service/internal/service/testdata/relative_date_parity.json",
     "apps/csm-portal/webapp/public/favicon.svg",
     "apps/csm-portal/webapp/eslint.config.js",
     "apps/customer-portal/webapp/package.json",
@@ -184,6 +186,14 @@ class ModuleDiscoveryTest(unittest.TestCase):
             self.assertTrue(any(c.matches(p, pattern) for p in tree), f"risky path {pattern}: matches no file")
         for name, prefix in c.WEBAPPS.items():
             self.assertTrue(any(p.startswith(prefix) for p in tree), f"webapp {name}: directory is gone")
+        # Every webapp reader row: the file read, the webapp and each reading
+        # test exist here.
+        tree_set = set(tree)
+        for pattern, app, tests in c.CROSS_WEBAPP_READERS:
+            self.assertIn(app, c.WEBAPPS, pattern)
+            self.assertTrue(any(c.matches(p, pattern) for p in tree), f"{pattern}: matches no file")
+            for t in tests:
+                self.assertIn(c.WEBAPPS[app] + t, tree_set, f"{pattern}: reading test is gone")
 
     def test_unusual_module_directory_is_refused(self):
         with self.assertRaises(ValueError):
@@ -403,6 +413,39 @@ class TierTest(unittest.TestCase):
         self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend", "entity-service",
                                           "integrations/sre-alert-core-service"])
         self.assertFalse(out["run_entity_service"])
+
+    PARITY_TEST = "src/utils/resolveRelativeDatePlaceholder.parity.test.ts"
+    PARITY_FIXTURE = "entity-service/internal/service/testdata/relative_date_parity.json"
+
+    def test_parity_fixture_runs_the_webapp_parity_test(self):
+        out, why = run([self.PARITY_FIXTURE])
+        self.assertEqual(out["webapp_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_related_files"], {"csm-portal": [self.PARITY_TEST]})
+        self.assertIn("apps/csm-portal/backend", fast_dirs(out))
+        self.assertNotIn("no unit tests", c.render_summary(why))
+
+    def test_reader_tests_are_merged_with_changed_webapp_sources_without_duplicates(self):
+        out, _ = run([self.PARITY_FIXTURE,
+                      "apps/csm-portal/webapp/src/App.tsx",
+                      "apps/csm-portal/webapp/" + self.PARITY_TEST])
+        self.assertEqual(out["webapp_related_files"],
+                         {"csm-portal": sorted(["src/App.tsx", self.PARITY_TEST])})
+
+    def test_webapp_reader_never_ends_as_a_fast_tier_with_nothing_to_run(self):
+        # The listed test is gone from the tree: full tier, not an empty list.
+        tree = [p for p in TREE if not p.endswith(self.PARITY_TEST)]
+        out, why = c.classify([self.PARITY_FIXTURE], tree, "main", [])
+        self.assertEqual(out["webapp_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_fast_apps"], [])
+        self.assertTrue(out["full_tier"])
+        self.assertIn("CROSS_WEBAPP_READERS", c.render_summary(why))
+        for pattern, app, _ in c.CROSS_WEBAPP_READERS:
+            path = next(p for p in TREE if c.matches(p, pattern))
+            out, _ = run([path])
+            self.assertIn(app, out["webapp_apps"], pattern)
+            if app in out["webapp_fast_apps"]:
+                self.assertTrue(out["webapp_related_files"][app], pattern)
 
     def test_entity_service_spec_with_the_label_runs_everything_in_full(self):
         out, _ = run(["entity-service/openapi.yaml"], labels=["full-suite"])
