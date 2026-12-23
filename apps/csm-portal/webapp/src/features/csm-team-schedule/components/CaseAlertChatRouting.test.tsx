@@ -32,6 +32,15 @@ import type {
 // vi.mock below is hoisted above this import, so the section gets the mocks.
 import CaseAlertSettings from "./CaseAlertSettings";
 
+vi.hoisted(() => {
+  // The import tree reads this at module load (apiConfig throws without it).
+  // The real value comes from public/config.js, which vitest does not load.
+  window.config = {
+    ...window.config,
+    CSM_PORTAL_BACKEND_BASE_URL: "http://localhost:9090",
+  };
+});
+
 const settings: { data?: Settings } = {};
 // A password box has no role; its label ends in the required asterisk when
 // the space is new.

@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -46,7 +48,14 @@ type PagingChainRepository interface {
 	// internal user's only) and their team memberships.
 	CallerAuthority(ctx context.Context, email string) (PagingCaller, error)
 
-	SetResponderRank(ctx context.Context, actorEmail, membershipID string, rank int) error
+	// SetResponderRank gives the membership slot rank (1-3) or clears its slot
+	// (0). lendTeamID "" is the membership's own team; another team's id is
+	// that team's slot, held on this (home) membership for a person a rotation
+	// moves onto that team (alert_tier_team_id, migration 0391).
+	SetResponderRank(ctx context.Context, actorEmail, membershipID string, rank int, lendTeamID string) error
+	// LendTarget is the team teamKey as a place to lend membershipID's
+	// person a slot: a NotFoundError when there is no such team.
+	LendTarget(ctx context.Context, membershipID, teamKey string) (PagingLendTarget, error)
 	SetRole(ctx context.Context, actorEmail, membershipID, role string) error
 
 	// ReadinessFacts is what the paging readiness check is computed from,
@@ -62,6 +71,26 @@ type PagingChainTarget struct {
 	// TeamHasHead is whether the team has an America lead
 	// (americas_team_lead) other than this member.
 	TeamHasHead bool
+	// LentTeamKey, LentTeamName and LentRank are the slot this membership
+	// holds for another team, if any; ResponderRank is then 0.
+	LentTeamKey  string
+	LentTeamName string
+	LentRank     int
+}
+
+// PagingLendTarget is a team a person may be picked for as a responder from
+// their own membership: one a rotation moves them onto.
+type PagingLendTarget struct {
+	TeamID, TeamKey, TeamName, TeamType, Family string
+	// OnChain is whether the team is on the paging chain (pagingTeamWhere).
+	OnChain bool
+	// HasHead is whether the team has an America lead.
+	HasHead bool
+	// OnRotation is whether the person has a current or coming span of an
+	// absence kind that moves them onto the team.
+	OnRotation bool
+	// IsMember is whether the person is already a member of the team.
+	IsMember bool
 }
 
 // PagingCaller is what decides which edits a caller may make.
@@ -98,8 +127,25 @@ const pagingTeamWhere = `t.type IS NOT NULL AND (lower(t.type) LIKE 'sre%'` +
 	` OR (lower(t.type) = 'cre' AND (lower(coalesce(t.key, '')) ~ '` + americasTeamPattern + `'` +
 	` OR lower(t.name) ~ '` + americasTeamPattern + `')))`
 
-// responderRankExpr turns the stored alert_tier into the rank the tab shows.
-const responderRankExpr = `CASE m.alert_tier WHEN 'T1' THEN 1 WHEN 'T2' THEN 2 WHEN 'T3' THEN 3 ELSE 0 END`
+// responderRankExpr turns the stored alert_tier into the rank the tab shows,
+// for the membership's own team: a slot held for another team
+// (alert_tier_team_id) is not its own team's, so it reads 0 here.
+const responderRankExpr = `CASE WHEN m.alert_tier_team_id IS NOT NULL THEN 0 ELSE ` + tierRankExpr + ` END`
+
+// lentRankExpr is the rank of the slot a membership holds for another team.
+const lentRankExpr = `CASE WHEN m.alert_tier_team_id IS NULL THEN 0 ELSE ` + tierRankExpr + ` END`
+
+const tierRankExpr = `CASE m.alert_tier WHEN 'T1' THEN 1 WHEN 'T2' THEN 2 WHEN 'T3' THEN 3 ELSE 0 END`
+
+// rotationSpanWhere is a current or coming span of an absence kind that moves
+// the person (%s) onto team t, the same span MoveTeamMember reads.
+const rotationSpanWhere = `EXISTS (
+	SELECT 1 FROM team_schedule_absence ab
+	  JOIN team_schedule_absence_kind k ON k.id = ab.kind_id
+	 WHERE ab.user_id = %s
+	   AND lower(k.moves_to_team_key) = lower(t.key)
+	   AND lower(ab.team_key) = lower(t.key)
+	   AND (ab.ends_on IS NULL OR ab.ends_on >= CURRENT_DATE))`
 
 // pagingMemberColumns is one PagingChainMember. engineerName, teamFamilyExpr
 // and teamDisplayOrder are the schedule repository's own, so this tab and the
@@ -137,6 +183,60 @@ func (r *pagingChainRepository) ListMembers(ctx context.Context, family string) 
 		}
 		out = append(out, m)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate paging chain members: %w", err)
+	}
+	if family != "CRE" {
+		return out, nil
+	}
+	rotation, err := r.rotationMembers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, rotation...), nil
+}
+
+// rotationMembers are the people a rotation (the Brazil rotation) moves onto a
+// CRE paging team who are not its members: one row per team and person, on the
+// team's key, carrying their own (home) membership's id, so they can be picked
+// as that team's responder. Also anyone holding a slot for the team, so a slot
+// stays visible, and clearable, after the span has ended or after they were
+// made a member of the team (their own row there then shows no rank). Only a membership
+// that may respond (engineer, sub_lead) of a CRE team; a slot holder's own row
+// first.
+func (r *pagingChainRepository) rotationMembers(ctx context.Context) ([]domain.PagingChainMember, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT DISTINCT ON (t.id, u.id)
+		       m.id::text, t.key, t.name, COALESCE(t.type, ''), 'CRE',
+		       u.id::text, `+engineerName+`, COALESCE(u.email, ''),
+		       m.role, CASE WHEN m.alert_tier_team_id = t.id THEN `+tierRankExpr+` ELSE 0 END,
+		       h.key, COALESCE(h.name, '')
+		  FROM team t
+		  JOIN team_member m ON m.team_id <> t.id
+		  JOIN team h        ON h.id = m.team_id
+		  JOIN "user" u      ON u.id = m.user_id
+		 WHERE `+pagingTeamWhere+`
+		   AND `+teamFamilyExpr+` = 'CRE'
+		   AND lower(t.type) <> 'cre-leadership'
+		   AND h.key IS NOT NULL AND lower(COALESCE(h.type, '')) IN ('cre-abt', 'cre')
+		   AND m.role IN ('engineer', 'sub_lead')
+		   AND (m.alert_tier_team_id = t.id
+		        OR (NOT EXISTS (SELECT 1 FROM team_member x WHERE x.team_id = t.id AND x.user_id = m.user_id)
+		            AND `+fmt.Sprintf(rotationSpanWhere, "m.user_id")+`))
+		 ORDER BY t.id, u.id, (m.alert_tier_team_id = t.id) DESC NULLS LAST,
+		          (lower(COALESCE(h.type, '')) = 'cre-abt') DESC, m.id`)
+	if err != nil {
+		return nil, fmt.Errorf("query paging chain rotation members: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.PagingChainMember
+	for rows.Next() {
+		var m domain.PagingChainMember
+		if err := scanPagingMember(rows, &m, &m.HomeTeamKey, &m.HomeTeamName); err != nil {
+			return nil, fmt.Errorf("scan paging chain rotation member: %w", err)
+		}
+		out = append(out, m)
+	}
 	return out, rows.Err()
 }
 
@@ -145,11 +245,14 @@ func (r *pagingChainRepository) GetMember(ctx context.Context, membershipID stri
 	err := scanPagingMember(r.db.QueryRow(ctx, `
 		SELECT `+pagingMemberColumns+`,
 		       EXISTS (SELECT 1 FROM team_member h
-		                WHERE h.team_id = m.team_id AND h.role = 'americas_team_lead' AND h.id <> m.id)
+		                WHERE h.team_id = m.team_id AND h.role = 'americas_team_lead' AND h.id <> m.id),
+		       COALESCE(lt.key, ''), COALESCE(lt.name, ''), `+lentRankExpr+`
 		  FROM team_member m
 		  JOIN team t    ON t.id = m.team_id
 		  JOIN "user" u  ON u.id = m.user_id
-		 WHERE m.id = $1::uuid`, membershipID), &t.PagingChainMember, &t.TeamHasHead)
+		  LEFT JOIN team lt ON lt.id = m.alert_tier_team_id
+		 WHERE m.id = $1::uuid`, membershipID), &t.PagingChainMember, &t.TeamHasHead,
+		&t.LentTeamKey, &t.LentTeamName, &t.LentRank)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PagingChainTarget{}, &apierror.NotFoundError{Msg: "team membership not found"}
 	}
@@ -157,6 +260,27 @@ func (r *pagingChainRepository) GetMember(ctx context.Context, membershipID stri
 		return PagingChainTarget{}, fmt.Errorf("get paging chain member: %w", err)
 	}
 	return t, nil
+}
+
+func (r *pagingChainRepository) LendTarget(ctx context.Context, membershipID, teamKey string) (PagingLendTarget, error) {
+	var lt PagingLendTarget
+	err := r.db.QueryRow(ctx, `
+		WITH p AS (SELECT user_id FROM team_member WHERE id = $1::uuid)
+		SELECT t.id::text, t.key, COALESCE(t.name, ''), COALESCE(t.type, ''), `+teamFamilyExpr+`,
+		       COALESCE(`+pagingTeamWhere+`, false),
+		       EXISTS (SELECT 1 FROM team_member h WHERE h.team_id = t.id AND h.role = 'americas_team_lead'),
+		       `+fmt.Sprintf(rotationSpanWhere, "(SELECT user_id FROM p)")+`,
+		       EXISTS (SELECT 1 FROM team_member x WHERE x.team_id = t.id AND x.user_id = (SELECT user_id FROM p))
+		  FROM team t
+		 WHERE lower(t.key) = lower($2)`, membershipID, teamKey).Scan(
+		&lt.TeamID, &lt.TeamKey, &lt.TeamName, &lt.TeamType, &lt.Family, &lt.OnChain, &lt.HasHead, &lt.OnRotation, &lt.IsMember)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PagingLendTarget{}, &apierror.NotFoundError{Msg: "team not found"}
+	}
+	if err != nil {
+		return PagingLendTarget{}, fmt.Errorf("get paging lend target: %w", err)
+	}
+	return lt, nil
 }
 
 func (r *pagingChainRepository) CallerAuthority(ctx context.Context, email string) (PagingCaller, error) {
@@ -207,8 +331,35 @@ func (r *pagingChainRepository) CallerAuthority(ctx context.Context, email strin
 	return c, rows.Err()
 }
 
+// pagingChainTxAttempts is how often a paging chain write is tried when
+// Postgres aborts it as a deadlock victim.
+const pagingChainTxAttempts = 3
+
 // inTx runs fn in one transaction with the actor named for the audit trigger.
+// A transaction Postgres aborts as a deadlock victim is run again from the
+// start, checks included: two people's slots swapped at once (each write locks
+// its own person's memberships, then the other's displaced row) is a lock
+// cycle the lock order cannot rule out.
 func (r *pagingChainRepository) inTx(ctx context.Context, actorEmail string, fn func(pgx.Tx) error) error {
+	var err error
+	for attempt := 1; attempt <= pagingChainTxAttempts; attempt++ {
+		err = r.inTxOnce(ctx, actorEmail, fn)
+		if !isDeadlock(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	if isDeadlock(err) {
+		return &apierror.ConflictError{Msg: "someone else changed these responders at the same time; reload and try again"}
+	}
+	return err
+}
+
+func isDeadlock(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "40P01"
+}
+
+func (r *pagingChainRepository) inTxOnce(ctx context.Context, actorEmail string, fn func(pgx.Tx) error) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin paging chain change: %w", err)
@@ -237,29 +388,132 @@ func mustTouch(tag pgconn.CommandTag, err error) error {
 	return nil
 }
 
-func (r *pagingChainRepository) SetResponderRank(ctx context.Context, actorEmail, membershipID string, rank int) error {
+func (r *pagingChainRepository) SetResponderRank(ctx context.Context, actorEmail, membershipID string, rank int, lendTeamID string) error {
 	var slot *string
 	if rank > 0 {
-		s := fmt.Sprintf("T%d", rank)
-		slot = &s
+		v := fmt.Sprintf("T%d", rank)
+		slot = &v
 	}
 	return r.inTx(ctx, actorEmail, func(tx pgx.Tx) error {
-		if slot != nil {
-			// Take the slot off whoever holds it on this team first: one
-			// person per slot per team is a unique index (migration 0171).
-			if _, err := tx.Exec(ctx, `
+		if slot == nil {
+			if lendTeamID == "" {
+				// Clear the own team's slot only; one held for another team stays.
+				return mustTouch(tx.Exec(ctx, `
+					UPDATE team_member
+					   SET alert_tier = CASE WHEN alert_tier_team_id IS NULL THEN NULL ELSE alert_tier END,
+					       updated_on = now(), updated_by = $2
+					 WHERE id = $1::uuid`, membershipID, actorEmail))
+			}
+			_, err := tx.Exec(ctx, `
 				UPDATE team_member
-				   SET alert_tier = NULL, updated_on = now(), updated_by = $3
-				 WHERE team_id = (SELECT team_id FROM team_member WHERE id = $1::uuid)
-				   AND alert_tier = $2 AND id <> $1::uuid`, membershipID, *slot, actorEmail); err != nil {
-				return fmt.Errorf("free responder slot: %w", err)
+				   SET alert_tier = NULL, alert_tier_team_id = NULL, updated_on = now(), updated_by = $3
+				 WHERE id = $1::uuid AND alert_tier_team_id = $2::uuid`, membershipID, lendTeamID, actorEmail)
+			return err
+		}
+		if err := oneSlotWithALentOne(ctx, tx, membershipID, lendTeamID); err != nil {
+			return err
+		}
+		if lendTeamID != "" {
+			// The service checked the person is not a member of the team; again
+			// under the person's lock, as a lead made meanwhile (assign lead)
+			// must not also become its responder.
+			var member bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM team_member
+				                WHERE team_id = $2::uuid
+				                  AND user_id = (SELECT user_id FROM team_member WHERE id = $1::uuid))`,
+				membershipID, lendTeamID).Scan(&member); err != nil {
+				return fmt.Errorf("check the team membership: %w", err)
+			}
+			if member {
+				return &apierror.ValidationError{Msg: "they are a member of this team now: pick them from its own members"}
 			}
 		}
-		return mustTouch(tx.Exec(ctx, `
+		// Take the slot off whoever holds it for the team first, an own member
+		// or someone holding it from their home team: one person per slot per
+		// team is a unique index (migrations 0171, 0391).
+		if _, err := tx.Exec(ctx, `
 			UPDATE team_member
-			   SET alert_tier = $2, updated_on = now(), updated_by = $3
-			 WHERE id = $1::uuid`, membershipID, slot, actorEmail))
+			   SET alert_tier = NULL, alert_tier_team_id = NULL, updated_on = now(), updated_by = $3
+			 WHERE COALESCE(alert_tier_team_id, team_id) =
+			       COALESCE(NULLIF($4, '')::uuid, (SELECT team_id FROM team_member WHERE id = $1::uuid))
+			   AND alert_tier = $2 AND id <> $1::uuid`, membershipID, *slot, actorEmail, lendTeamID); err != nil {
+			return fmt.Errorf("free responder slot: %w", err)
+		}
+		// The membership's one slot must be free or already this team's; the
+		// service checked it, and this keeps a racing change from overwriting it.
+		tag, err := tx.Exec(ctx, `
+			UPDATE team_member
+			   SET alert_tier = $2, alert_tier_team_id = NULLIF($4, '')::uuid, updated_on = now(), updated_by = $3
+			 WHERE id = $1::uuid
+			   AND (alert_tier IS NULL OR alert_tier_team_id IS NOT DISTINCT FROM NULLIF($4, '')::uuid)`,
+			membershipID, *slot, actorEmail, lendTeamID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return &apierror.ConflictError{Msg: "someone else changed this person's responder slot at the same time; reload and try again"}
+		}
+		return nil
 	})
+}
+
+// oneSlotWithALentOne keeps a person to one responder slot wherever a slot
+// held for another team (0391) is involved, across all their memberships: a
+// lent slot needs every other membership free, and an own slot needs none of
+// them to hold a lent one. Own slots on two teams of one person are left as
+// they always were. The person's rows are locked first, in id order, so two
+// writes for the same person serialize and neither can pass the check unseen.
+func oneSlotWithALentOne(ctx context.Context, tx pgx.Tx, membershipID, lendTeamID string) error {
+	if _, err := tx.Exec(ctx, `
+		SELECT id FROM team_member
+		 WHERE user_id = (SELECT user_id FROM team_member WHERE id = $1::uuid)
+		 ORDER BY id
+		   FOR UPDATE`, membershipID); err != nil {
+		return fmt.Errorf("lock the person's memberships: %w", err)
+	}
+	var name, team string
+	err := tx.QueryRow(ctx, `
+		SELECT `+engineerName+`, COALESCE(NULLIF(t.name, ''), t.key, '')
+		  FROM team_member o
+		  JOIN team t   ON t.id = COALESCE(o.alert_tier_team_id, o.team_id)
+		  JOIN "user" u ON u.id = o.user_id
+		 WHERE o.user_id = (SELECT user_id FROM team_member WHERE id = $1::uuid)
+		   AND o.id <> $1::uuid
+		   AND o.alert_tier IS NOT NULL
+		   AND ($2 <> '' OR o.alert_tier_team_id IS NOT NULL)
+		 ORDER BY o.id
+		 LIMIT 1`, membershipID, lendTeamID).Scan(&name, &team)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check the person's other responder slots: %w", err)
+	}
+	if strings.TrimSpace(name) == "" {
+		name = "This person"
+	}
+	return &apierror.ConflictError{Msg: fmt.Sprintf("%s is already a responder for %s; clear that first", name, team)}
+}
+
+// clearLentSlotOnPromotion takes off the slot userID holds, from another of
+// their memberships, for teamID, the team they are being made a lead or head
+// of: a team's lead is never also its responder. The promoted row's own slot
+// is the promotion's to clear. The person's memberships are locked first, in
+// id order, as every responder write locks them (oneSlotWithALentOne).
+// actorEmail may be empty, which keeps the row's updated_by.
+func clearLentSlotOnPromotion(ctx context.Context, tx pgx.Tx, userID, teamID, actorEmail string) error {
+	if _, err := tx.Exec(ctx, `SELECT id FROM team_member WHERE user_id = $1::uuid ORDER BY id FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("lock the person's memberships: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE team_member
+		   SET alert_tier = NULL, alert_tier_team_id = NULL,
+		       updated_on = now(), updated_by = COALESCE(NULLIF($3, ''), updated_by)
+		 WHERE user_id = $1::uuid AND alert_tier_team_id = $2::uuid`, userID, teamID, actorEmail); err != nil {
+		return fmt.Errorf("clear the lent slot of a new lead: %w", err)
+	}
+	return nil
 }
 
 func (r *pagingChainRepository) SetRole(ctx context.Context, actorEmail, membershipID, role string) error {
@@ -285,6 +539,19 @@ func (r *pagingChainRepository) SetRole(ctx context.Context, actorEmail, members
 				return fmt.Errorf("step down previous America lead: %w", err)
 			}
 		}
+		if slices.Contains(leadTypeRoles, role) {
+			var userID, teamID string
+			if err := tx.QueryRow(ctx, `SELECT user_id::text, team_id::text FROM team_member WHERE id = $1::uuid`,
+				membershipID).Scan(&userID, &teamID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return &apierror.NotFoundError{Msg: "team membership not found"}
+				}
+				return fmt.Errorf("read the membership: %w", err)
+			}
+			if err := clearLentSlotOnPromotion(ctx, tx, userID, teamID, actorEmail); err != nil {
+				return err
+			}
+		}
 		// A lead or head holds no responder slot (constraint
 		// team_member_alert_tier_not_lead), so a promotion clears it. $2 is
 		// typed once, as the column's varchar: used both as the new role and
@@ -294,6 +561,7 @@ func (r *pagingChainRepository) SetRole(ctx context.Context, actorEmail, members
 			UPDATE team_member
 			   SET role = $2::varchar,
 			       alert_tier = CASE WHEN $2::varchar IN ('lead', 'americas_team_lead', 'cre_head', 'cs_head') THEN NULL ELSE alert_tier END,
+			       alert_tier_team_id = CASE WHEN $2::varchar IN ('lead', 'americas_team_lead', 'cre_head', 'cs_head') THEN NULL ELSE alert_tier_team_id END,
 			       updated_on = now(), updated_by = $3
 			 WHERE id = $1::uuid`, membershipID, role, actorEmail))
 	})
@@ -447,11 +715,19 @@ func (r *pagingChainRepository) ReadinessFacts(ctx context.Context, from, to str
 	if err := collectPagingRows(ctx, r.db, &f.CREMembers, func(row pgx.Rows, m *PagingReadinessMember) error {
 		return row.Scan(&m.UserID, &m.TeamKey, &m.Role, &m.AlertTier, &m.Name, &m.Email)
 	}, `
-		SELECT m.user_id::text, COALESCE(t.key, ''), m.role, COALESCE(m.alert_tier, ''), `+engineerName+`, COALESCE(u.email, '')
+		SELECT m.user_id::text, COALESCE(t.key, ''), m.role,
+		       COALESCE(CASE WHEN m.alert_tier_team_id IS NULL THEN m.alert_tier END, ''), `+engineerName+`, COALESCE(u.email, '')
 		  FROM team_member m
 		  JOIN team t   ON t.id = m.team_id
 		  JOIN "user" u ON u.id = m.user_id
 		 WHERE m.role IN ('cre_head', 'cs_head') OR (`+creTeamWhere+`)
+		UNION ALL
+		-- A slot held for another team (migration 0391) is that team's responder.
+		SELECT m.user_id::text, t.key, m.role, m.alert_tier, `+engineerName+`, COALESCE(u.email, '')
+		  FROM team_member m
+		  JOIN team t   ON t.id = m.alert_tier_team_id
+		  JOIN "user" u ON u.id = m.user_id
+		 WHERE `+creTeamWhere+`
 		 ORDER BY 2, 5`, americasTeamPattern); err != nil {
 		return f, fmt.Errorf("query paging readiness CRE members: %w", err)
 	}

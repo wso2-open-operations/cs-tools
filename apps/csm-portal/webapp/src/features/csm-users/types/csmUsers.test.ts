@@ -15,7 +15,7 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { normalizeUser, type SnUser, type User } from "./csmUsers";
+import { normalizeUser, type User } from "./csmUsers";
 
 // Shape entity-service sends for the postgres data source: firstName/lastName,
 // createdOn/updatedOn (not createdAt/updatedAt), and roles from user_role.
@@ -33,8 +33,8 @@ const postgresUser: User = {
 
 describe("normalizeUser (postgres source)", () => {
   it("keeps the name and shows the roles a postgres user now carries", () => {
-    // Regression: `roles` used to be a ServiceNow-only field, so its presence
-    // switched the user to the ServiceNow branch and blanked the name.
+    // Regression: the presence of `roles` once switched the row to a different
+    // mapping branch and blanked the name.
     const n = normalizeUser(postgresUser);
     expect(n.name).toBe("Jane Doe");
     expect(n.roles).toEqual(["admin", "internal"]);
@@ -70,21 +70,22 @@ describe("normalizeUser (postgres source)", () => {
   });
 });
 
-describe("normalizeUser (ServiceNow source)", () => {
-  const snUser: SnUser = {
+describe("normalizeUser (single `name` row)", () => {
+  const namedUser: User = {
     id: "s1",
-    userName: "sn.user",
+    userName: "named.user",
     name: "  Sam Nowak ",
-    email: "sam@example.com",
+    email: "sam.nowak@example.com",
     active: true,
     lockedOut: false,
+    userType: "internal",
     createdOn: "2026-01-01",
     updatedOn: "2026-01-02",
     roles: ["agent"],
   };
 
   it("is unchanged: trimmed name, active flag and roles", () => {
-    const n = normalizeUser(snUser);
+    const n = normalizeUser(namedUser);
     expect(n.name).toBe("Sam Nowak");
     expect(n.active).toBe(true);
     expect(n.roles).toEqual(["agent"]);

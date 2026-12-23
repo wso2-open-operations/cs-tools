@@ -18,8 +18,8 @@ package entity
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -895,10 +895,14 @@ func (c *CustomerEntityClient) AddPublicHolidays(ctx context.Context, body []byt
 }
 
 // DeletePublicHoliday calls DELETE /team-schedule/public-holidays/{country}/{date},
-// both segments path-escaped (a country holds a space).
-func (c *CustomerEntityClient) DeletePublicHoliday(ctx context.Context, country, date string) ([]byte, error) {
-	return c.do(ctx, http.MethodDelete,
-		"/team-schedule/public-holidays/"+url.PathEscape(country)+"/"+url.PathEscape(date), nil)
+// both segments path-escaped (a country holds a space). kind, when not empty,
+// goes as ?kind=: only a day still stored as that kind is removed.
+func (c *CustomerEntityClient) DeletePublicHoliday(ctx context.Context, country, date, kind string) ([]byte, error) {
+	path := "/team-schedule/public-holidays/" + url.PathEscape(country) + "/" + url.PathEscape(date)
+	if kind != "" {
+		path += "?" + url.Values{"kind": {kind}}.Encode()
+	}
+	return c.do(ctx, http.MethodDelete, path, nil)
 }
 
 // SearchHolidayAvailability calls POST /team-schedule/holiday-availability/search

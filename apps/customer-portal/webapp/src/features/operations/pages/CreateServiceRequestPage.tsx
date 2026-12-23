@@ -17,7 +17,7 @@ import {
   CREATE_FORM_ATTACHMENT_LIMIT_MESSAGE,
   createFormAttachmentsFull,
 } from "@config/attachmentLimitsConfig";
-import { Autocomplete, Box, Button, Chip, TextField, Typography } from "@wso2/oxygen-ui";
+import { Box, Button, Typography } from "@wso2/oxygen-ui";
 import { CircleCheck } from "@wso2/oxygen-ui-icons-react";
 import {
   useState,
@@ -58,7 +58,8 @@ import {
   isDateTimeField,
 } from "@features/operations/utils/serviceRequestValidation";
 import { datetimeLocalWallTimeToUtcMs } from "@features/support/utils/support";
-import { isRegisteredContact } from "@features/support/utils/watchList";
+import { WatchListSection } from "@features/support/components/case-creation-layout/form-sections/watch-list-section/WatchListSection";
+import { isEligibleWatcher, isRegisteredContact } from "@features/support/utils/watchList";
 import { resolveDisplayTimeZone } from "@utils/dateTime";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import useGetProjectContacts from "@features/settings/api/useGetProjectContacts";
@@ -89,7 +90,6 @@ import { CaseType } from "@features/support/constants/supportConstants";
 import { useStoredAttachmentUpload } from "@api/useStoredAttachments";
 import { useLogger } from "@hooks/useLogger";
 import { useInlineImageUploads } from "@features/support/hooks/useInlineImageUploads";
-import { joinStaffName } from "@utils/staffNameMarker";
 import {
   uploadServiceRequestAttachments,
   ATTACHMENT_UPLOAD_WAIT_MS,
@@ -233,7 +233,9 @@ export default function CreateServiceRequestPage(): JSX.Element {
   const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
   const [isNavigatingAfterCreate, setIsNavigatingAfterCreate] = useState(false);
   const [isUploadingAttachments, setIsUploadingAttachments] = useState(false);
-  const [watchList, setWatchList] = useState<string[]>([]);
+  // The user's own edits to the watch list; null until they change it, so the
+  // pre-filled default below applies (and follows contacts that load late).
+  const [watchListEdit, setWatchList] = useState<string[] | null>(null);
 
   const { data: projectDetails, isLoading: isProjectLoading } =
     useGetProjectDetails(projectId || "");
@@ -393,14 +395,29 @@ export default function CreateServiceRequestPage(): JSX.Element {
   }, [catalogsData, selectedCatalogId, selectedCatalogItemId]);
 
   const { data: contactsData, isLoading: isContactsLoading, isError: isContactsError } = useGetProjectContacts(projectId || "");
-  const contactOptions = useMemo(
-    () =>
-      (contactsData ?? []).filter(isRegisteredContact).map((c) => ({
-        label: joinStaffName(c.firstName, c.lastName) || c.email,
-        value: c.email,
-      })),
+  // The picker offers every registered contact (as it did before the pre-fill);
+  // only the eligible ones are pre-selected.
+  const registeredContacts = useMemo(
+    () => (contactsData ?? []).filter(isRegisteredContact),
     [contactsData],
   );
+
+  // Pre-fill the watch list the way the create-case form does: the creator (if
+  // eligible) and the project's eligible contacts, so the customer team is
+  // notified without having to add themselves. The user can still edit it.
+  const defaultWatchList = useMemo(() => {
+    const eligible = (contactsData ?? []).filter(isEligibleWatcher).map((c) => c.email);
+    const creator = userDetails?.email;
+    return Array.from(
+      new Set([...(creator && eligible.includes(creator) ? [creator] : []), ...eligible]),
+    );
+  }, [contactsData, userDetails?.email]);
+  // Only emails the picker can show are sent, so what is displayed is what is
+  // submitted even if the contacts refresh after an edit.
+  const watchList = useMemo(() => {
+    const shown = new Set(registeredContacts.map((c) => c.email));
+    return (watchListEdit ?? defaultWatchList).filter((e) => shown.has(e));
+  }, [watchListEdit, defaultWatchList, registeredContacts]);
 
   const { mutateAsync: postCase, isPending: isCreatePending } = usePostCase();
   // Images in the description stay local previews until submit, when they are
@@ -744,6 +761,8 @@ export default function CreateServiceRequestPage(): JSX.Element {
     isCreatePending:
       isCreatePending ||
       isNavigatingAfterCreate ||
+      // Hold submit until the contacts load so the pre-filled watchers are not dropped.
+      (!!projectId && isContactsLoading) ||
       inlineImages.isUploadingImages,
   });
 
@@ -834,37 +853,19 @@ export default function CreateServiceRequestPage(): JSX.Element {
           }
           projectTypeLabel={projectDetails?.type?.label}
         >
-          <Autocomplete
-            multiple
-            loading={isContactsLoading}
-            loadingText="Loading..."
-            options={contactOptions}
-            getOptionLabel={(option) => option.label}
-            value={contactOptions.filter((o) => watchList.includes(o.value))}
-            onChange={(_event, newValue) => {
-              setWatchList(newValue.map((o) => o.value));
-            }}
-            isOptionEqualToValue={(option, val) => option.value === val.value}
-            renderTags={(tagValue, getTagProps) =>
-              tagValue.map((option, index) => {
-                const { key, ...tagProps } = getTagProps({ index });
-                return (
-                  <Chip key={key} label={option.label} size="small" {...tagProps} />
-                );
-              })
-            }
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label="Watch List"
-                placeholder="Add watchers..."
-                size="small"
-                error={isContactsError}
-                helperText={isContactsError ? "Could not load users. Please refresh and try again." : undefined}
-              />
-            )}
-          />
         </BasicInformationSection>
+
+        <WatchListSection
+          contacts={registeredContacts}
+          selectedEmails={watchList}
+          onChange={setWatchList}
+          isLoading={isContactsLoading}
+        />
+        {isContactsError && (
+          <Typography variant="body2" color="error">
+            Could not load users. Please refresh and try again.
+          </Typography>
+        )}
 
         {!!productId && (
           <CatalogSelector

@@ -550,7 +550,7 @@ optional and lists match **any** of their values (an organisation matches when a
 |---|---|
 | `productCodes` | a list of `IAM` (Identity & Access Management), `API_PLATFORM` (API Platform), `INTEGRATION_PLATFORM` (Integration Platform), `AGENT_PLATFORM` (Agent Platform), `ENG_PLATFORM` (Engineering Platform) |
 | `lifecycleStages` | a list of `REGISTRATION`, `PLG_CS_ELIGIBLE` (eligible for customer success), `FIRST_VALUE_ACHIEVED`, `ACTIVATED`, `COMMERCIAL`, `ABANDONED` (in that order; exact case) |
-| `subscriptionTiers` | a list of `FREE`, `TRIAL`, `TRIAL_EXTENDED` (a trial given more time), `PAYG` (pay as you go) |
+| `subscriptionTiers` | a list of `FREE`, `TRIAL`, `TRIAL_EXTENDED` (a trial given more time), `SUSPENDED` (the trial ended and nothing was bought), `PAYG` (pay as you go), `ENTERPRISE` (a negotiated contract) |
 | `registeredFrom`, `registeredTo` | the sign-up date, from / to (both inclusive): one date token (section 5) |
 | `unowned` | `true`: no owner assigned yet |
 | `ownerIds` | **only** `["__current_user__"]`: the organisations the viewer owns ("my PLG organisations"); on `plg_registration`, those organisations' sign-ups |

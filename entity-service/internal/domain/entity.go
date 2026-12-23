@@ -4863,6 +4863,10 @@ const (
 	// when the CSM portal backend asks for deleted rows (see
 	// SearchAttachmentsRequest.DeletedOnly); it has no file and no link.
 	AttachmentStatusDeleted AttachmentStatus = "deleted"
+	// AttachmentStatusExpired marks a row whose file was removed because its work
+	// item stayed closed past the retention period. Listed like a deleted one, and
+	// told apart from it so a client can say why the file is gone.
+	AttachmentStatusExpired AttachmentStatus = "expired"
 )
 
 // Attachment represents a file attachment linked to a reference entity.
@@ -9991,6 +9995,9 @@ type RecordAnnouncementDryRunRequest struct {
 type SubmitAnnouncementRequestRequest struct {
 	ResolvedProjectIDs []string `json:"resolvedProjectIds"`
 	ActorID            string   `json:"actorId"`
+	// NotifyEmails are the approvers to email about the new approval request,
+	// resolved by csm-portal-backend. Optional: with none, nobody is emailed.
+	NotifyEmails []string `json:"notifyEmails,omitempty"`
 	// ActorEmail is optional — see AnnouncementRequest.CreatedByEmail's own
 	// doc comment for what it's for.
 	ActorEmail string `json:"actorEmail,omitempty"`

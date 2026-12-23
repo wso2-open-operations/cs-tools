@@ -26,6 +26,15 @@ import { useCaseAlertDrafts } from "../utils/caseAlertDrafts";
 import ABTCaseAlertSpaces from "./ABTCaseAlertSpaces";
 import CaseAlertDraftsProvider from "./CaseAlertDraftsProvider";
 
+vi.hoisted(() => {
+  // The import tree reads this at module load (apiConfig throws without it).
+  // The real value comes from public/config.js, which vitest does not load.
+  window.config = {
+    ...window.config,
+    CSM_PORTAL_BACKEND_BASE_URL: "http://localhost:9090",
+  };
+});
+
 const state: { data?: ABTAlertRules | null; isLoading: boolean; isError: boolean; testing?: string } = {
   isLoading: false,
   isError: false,

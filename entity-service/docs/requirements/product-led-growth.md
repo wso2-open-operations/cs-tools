@@ -223,8 +223,8 @@ excludes. The job reads the owner's email from the Cloud of the organisation's s
 EU; US when there is none), and the reveal does the same.
 
 **CUS-786** A Cloud signup's UTM parameters and referrer are stored with the registration. The
-dashboard counts entry registrations by utm_source (case-insensitive, NOT_RECORDED when none) and breaks
-eligibility outcomes down by source.
+dashboard counts entry registrations by utm_campaign (case-insensitive, NOT_RECORDED when none) and breaks
+eligibility outcomes down by campaign.
 
 **CUS-787** The Overview's registration trend shall be a **daily** "Choreo Cloud Registrations" total
 over the chosen period, zeros included, counting each organisation once, and only those with a signup region, with a line for each of the
@@ -232,7 +232,7 @@ over the chosen period, zeros included, counting each organisation once, and onl
 days the portal asks for as the dashboard's from/to.
 
 **CUS-788** The service shall list the registrations behind any one segment of an Overview chart (a region,
-entry product, UTM source, email class, eligibility outcome, outcome per source, or a day of the trend).
+entry product, UTM campaign, email class, eligibility outcome, outcome per campaign, or a day of the trend).
 The list uses the dashboard's own counting rules, so its total equals the number on the chart, including
 the "Other" remainders. It carries no name or email.
 

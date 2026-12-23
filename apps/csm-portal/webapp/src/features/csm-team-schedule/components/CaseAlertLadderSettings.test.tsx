@@ -26,6 +26,15 @@ import CaseAlertSettings from "./CaseAlertSettings";
 import CaseAlertDraftsProvider from "./CaseAlertDraftsProvider";
 import { LadderAdvanced } from "./CaseAlertLadderSettings";
 
+vi.hoisted(() => {
+  // The import tree reads this at module load (apiConfig throws without it).
+  // The real value comes from public/config.js, which vitest does not load.
+  window.config = {
+    ...window.config,
+    CSM_PORTAL_BACKEND_BASE_URL: "http://localhost:9090",
+  };
+});
+
 const settings: { data?: Settings } = {};
 const noop = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 const saveValues = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };

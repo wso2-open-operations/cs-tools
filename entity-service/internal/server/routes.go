@@ -384,12 +384,15 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var longOpenCaseReportHandler *handler.LongOpenCaseReportHandler
 	var mttrReportHandler *handler.MTTRReportHandler
 	var runbookHandler *handler.RunbookHandler
+	var wso2CloudRequestHandler *handler.WSO2CloudRequestHandler
+	var wso2CloudMAUHandler *handler.WSO2CloudMAUHandler
 	// standardChangeHandler serves the standard change catalogue and its proposals
 	// (migration 0252); Postgres only. standardChangeRepo is also what the change
 	// request create and PATCH use to apply a template.
 	var standardChangeHandler *handler.StandardChangeHandler
 	var standardChangeRepo repository.StandardChangeRepository
 	var portalBannerHandler *handler.PortalBannerHandler
+	var approvalRequestHandler *handler.ApprovalRequestHandler
 	var productCatalogHandler *handler.ProductCatalogHandler
 	var productRegressionReportHandler *handler.ProductRegressionReportHandler
 	var eolProductUsageReportHandler *handler.EolProductUsageReportHandler
@@ -725,20 +728,31 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var inlineImageLinker service.InlineImageLinker
 	if db != nil {
 		storedAttachmentRepo := repository.NewStoredAttachmentRepository(repository.NewScoped(db))
-		storedAttachmentSvc = service.NewStoredAttachmentService(
-			storedAttachmentRepo,
-			service.StoredAttachmentLimits{
-				MaxBytes:            cfg.AttachmentMaxBytes,
-				InlineTotalMaxBytes: cfg.InlineImagesTotalMaxBytes,
-			},
-		)
+		// This service is the only one that talks to Azure Blob Storage: the portal
+		// backends and the notification service send and read files through it.
+		attachmentStore := newAttachmentFileStore(cfg)
+		directTransfers := directTransferOptions(cfg, attachmentStore)
+		limits := service.StoredAttachmentLimits{
+			MaxBytes:            cfg.AttachmentMaxBytes,
+			InlineTotalMaxBytes: cfg.InlineImagesTotalMaxBytes,
+			DirectTransfers:     len(directTransfers) > 0,
+			DirectMinBytes:      cfg.AttachmentDirectMinBytes,
+			DirectMaxBytes:      cfg.AttachmentDirectMaxBytes,
+		}
+		storedAttachmentSvc = service.NewStoredAttachmentService(storedAttachmentRepo, limits)
 		// A portal admin may delete an attachment they did not upload, asked
 		// for by the CSM portal backend alone.
 		storedAttachmentSvc = service.WithStoredAttachmentAdminDelete(storedAttachmentSvc, cfg.CSMPortalBackendClientID)
 		// Comments created or edited from here on attach the images they show.
 		inlineImageLinker, _ = storedAttachmentSvc.(service.InlineImageLinker)
+		attachmentFiles := service.NewStoredAttachmentFileService(storedAttachmentSvc, attachmentStore, cfg.AttachmentMaxConcurrentTransfers,
+			directTransfers...)
+		// With the file store the cleanup removes unlinked files itself.
+		uploadCleanup := service.WithFileStore(service.NewAttachmentUploadCleanupService(storedAttachmentRepo, accessSvc), attachmentStore)
 		storedAttachmentHandler = handler.NewStoredAttachmentHandler(storedAttachmentSvc).
-			WithUploadCleanup(service.NewAttachmentUploadCleanupService(storedAttachmentRepo, accessSvc))
+			WithFiles(attachmentFiles).
+			WithUploadCleanup(uploadCleanup).
+			WithRetention(service.NewAttachmentRetentionService(storedAttachmentRepo, accessSvc, attachmentStore))
 	}
 
 	// The portal-driven membership writes. Gated on a pool AND
@@ -1039,8 +1053,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// flag off these routes behave exactly as they did before it existed.
 	guardCaseID := newCaseIDGuard(cfg, db)
 	if db != nil {
+		approvalRequestRepo := repository.NewApprovalRequestRepository(db)
 		announcementRequestHandler = handler.NewAnnouncementRequestHandler(
-			service.NewAnnouncementRequestService(repository.NewAnnouncementRequestRepository(db), activeCaseSvc, accessSvc),
+			service.WithAnnouncementApprovals(
+				service.NewAnnouncementRequestService(repository.NewAnnouncementRequestRepository(db), activeCaseSvc, accessSvc),
+				approvalRequestRepo, eventPublisher),
+		)
+		// Approval requests for banners and announcements. Who may approve is
+		// csm-portal-backend's check; the second-person rule is enforced here.
+		approvalRequestHandler = handler.NewApprovalRequestHandler(
+			service.NewApprovalRequestService(approvalRequestRepo, accessSvc, cfg.CSMPortalBackendClientID, eventPublisher),
 		)
 		scheduleSvc := service.WithScheduleAdminRoles(service.NewScheduleService(repository.NewScheduleRepository(db), accessSvc), cfg.AuthAdminRoles)
 		scheduleHandler = handler.NewScheduleHandler(scheduleSvc)
@@ -1394,6 +1416,19 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// Runbooks: the alert-name to runbook catalog, matched against every new incident's subject.
 		runbookRepo = repository.NewRunbookRepository(db)
 		runbookHandler = handler.NewRunbookHandler(service.NewRunbookService(runbookRepo))
+		// WSO2 Cloud tab requests: internal callers only (migration 0311).
+		// A customer upgrade is checked and linked in Salesforce through Sales Entity; without it only internal
+		// upgrades can be raised.
+		var wso2CloudSalesforce service.WSO2CloudSalesforce
+		if salesEntityClient != nil {
+			wso2CloudSalesforce = salesEntityClient
+		}
+		wso2CloudRequestHandler = handler.NewWSO2CloudRequestHandler(
+			service.NewWSO2CloudRequestService(repository.NewWSO2CloudRequestRepository(db), accessSvc, wso2CloudSalesforce, cfg.CSMPortalBackendClientID))
+		// WSO2 Cloud orgs' monthly active users (migration 0323): written by csm-scheduled-tasks' wso2_cloud_mau job,
+		// read by the CSM portal.
+		wso2CloudMAUHandler = handler.NewWSO2CloudMAUHandler(
+			service.NewWSO2CloudMAUService(repository.NewWSO2CloudMAURepository(db)))
 		// Standard change templates and the proposals that create, modify or
 		// retire them: internal callers only.
 		standardChangeRepo = repository.NewStandardChangeRepository(repository.NewScoped(db))
@@ -1402,7 +1437,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// catalogue (the change request service is a pointer the handler shares).
 		service.WithStandardChangeTemplates(activeChangeRequestSvc, standardChangeRepo)
 		portalBannerHandler = handler.NewPortalBannerHandler(
-			service.NewPortalBannerService(repository.NewPortalBannerRepository(db), accessSvc, cfg.CSMPortalBackendClientID),
+			service.WithBannerApprovals(
+				service.NewPortalBannerService(repository.NewPortalBannerRepository(db), accessSvc, cfg.CSMPortalBackendClientID),
+				repository.NewApprovalRequestRepository(db)),
 		)
 		// Product catalogue routes of the products API. Writes are accepted
 		// only from csm-portal-backend (CSM_PORTAL_BACKEND_CLIENT_ID), whose
@@ -1685,15 +1722,21 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /onboarding-steps/search", onboardingStepHandler.SearchOnboardingSteps)
 	}
 	if storedAttachmentHandler != nil {
+		mux.HandleFunc("GET /attachments/limits", storedAttachmentHandler.Limits)
 		mux.HandleFunc("POST /attachments/upload", storedAttachmentHandler.InitiateUpload)
 		mux.HandleFunc("POST /attachments/upload/{id}/confirm", storedAttachmentHandler.ConfirmUpload)
 		mux.HandleFunc("POST /attachments/delete", storedAttachmentHandler.DeleteAttachment)
 		mux.HandleFunc("POST /attachments/uploads/cleanup", storedAttachmentHandler.CleanupUploads)
-		// The portal backends hold the files: they ask which key to use and read.
-		mux.HandleFunc("POST /attachments/upload/{id}/authorize", storedAttachmentHandler.AuthorizeUpload)
-		mux.HandleFunc("POST /attachments/locate", storedAttachmentHandler.LocateAttachment)
-		mux.HandleFunc("GET /attachments/inline/{id}/location", storedAttachmentHandler.InlineImageLocation)
-		mux.HandleFunc("POST /attachments/inline/{id}/relocated", storedAttachmentHandler.InlineImageRelocated)
+		mux.HandleFunc("POST /attachments/retention/expire", storedAttachmentHandler.ExpireClosedAttachments)
+		// The files themselves: this service is the only one that reads or writes
+		// Azure Blob Storage. The portal backends forward a browser's bytes here and
+		// stream the answer back; the notification service reads an email's images.
+		mux.HandleFunc("PUT /attachments/upload/{id}/chunks/{index}", storedAttachmentHandler.PutChunk)
+		mux.HandleFunc("GET /attachments/upload/{id}/chunks", storedAttachmentHandler.ListChunks)
+		mux.HandleFunc("POST /attachments/{id}/upload-links", storedAttachmentHandler.DirectUploadLinks)
+		mux.HandleFunc("GET /attachments/download/{id}/content", storedAttachmentHandler.DownloadAttachment)
+		mux.HandleFunc("POST /attachments/{id}/download-links", storedAttachmentHandler.DirectDownloadLink)
+		mux.HandleFunc("GET /attachments/inline/{id}/content", storedAttachmentHandler.InlineImageContent)
 		mux.HandleFunc("POST /attachments/uploads/cleanup/acknowledge", storedAttachmentHandler.AcknowledgeOrphans)
 	}
 
@@ -1917,6 +1960,26 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// customer token must never reach it.
 		mux.HandleFunc("GET /reports/product-regressions", internalOnly(accessSvc, productRegressionReportHandler.GetProductRegressionReport))
 	}
+	if wso2CloudRequestHandler != nil {
+		// WSO2 Cloud tab requests (CSM portal): internal callers only.
+		mux.HandleFunc("POST /wso2-cloud-requests", internalOnly(accessSvc, wso2CloudRequestHandler.CreateWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/search", internalOnly(accessSvc, wso2CloudRequestHandler.SearchWSO2CloudRequests))
+		mux.HandleFunc("GET /wso2-cloud-requests/{id}", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/{id}/resolve", internalOnly(accessSvc, wso2CloudRequestHandler.ResolveWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/{id}/billing-account", internalOnly(accessSvc, wso2CloudRequestHandler.SetWSO2CloudRequestBillingAccount))
+		mux.HandleFunc("DELETE /wso2-cloud-requests/{id}", internalOnly(accessSvc, wso2CloudRequestHandler.DeleteWSO2CloudRequest))
+		mux.HandleFunc("POST /wso2-cloud-requests/{id}/claim", internalOnly(accessSvc, wso2CloudRequestHandler.ClaimWSO2CloudRequest))
+		mux.HandleFunc("DELETE /wso2-cloud-requests/{id}/claim", internalOnly(accessSvc, wso2CloudRequestHandler.ReleaseWSO2CloudRequestClaim))
+		mux.HandleFunc("GET /wso2-cloud-requests/{id}/salesforce-account", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudRequestSalesforceAccount))
+		mux.HandleFunc("PUT /wso2-cloud-requests/{id}/salesforce-link", internalOnly(accessSvc, wso2CloudRequestHandler.PutWSO2CloudRequestSalesforceLink))
+		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/salesforce", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudOrganizationSalesforce))
+		mux.HandleFunc("GET /wso2-cloud/salesforce-accounts/{accountId}", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudSalesforceAccount))
+	}
+	if wso2CloudMAUHandler != nil {
+		// Counts only, no personal data. Written by a service credential (the scheduled tasks), read by internal callers.
+		mux.HandleFunc("POST /wso2-cloud/monthly-active-users", serviceOnly(accessSvc, wso2CloudMAUHandler.RecordWSO2CloudMAU))
+		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/monthly-active-users", internalOnly(accessSvc, wso2CloudMAUHandler.GetWSO2CloudOrgMAU))
+	}
 	if eolProductUsageReportHandler != nil {
 		// internalOnly: the report names customers and their deployments.
 		mux.HandleFunc("GET /reports/eol-product-usage", internalOnly(accessSvc, eolProductUsageReportHandler.GetEolProductUsageReport))
@@ -1992,6 +2055,17 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("GET /portal-banners/manage", portalBannerHandler.ListAdminBanners)
 		mux.HandleFunc("POST /portal-banners", portalBannerHandler.CreateBanner)
 		mux.HandleFunc("PUT /portal-banners/{id}", portalBannerHandler.UpdateBanner)
+	}
+	if approvalRequestHandler != nil {
+		// Requests to approve a banner or an announcement before it goes out.
+		// Only the CSM portal backend acting for a signed-in person is accepted;
+		// the approver-or-admin check is that backend's route gate.
+		mux.HandleFunc("POST /approval-requests", approvalRequestHandler.CreateApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/search", approvalRequestHandler.SearchApprovalRequests)
+		mux.HandleFunc("GET /approval-requests/{id}", approvalRequestHandler.GetApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/approve", approvalRequestHandler.ApproveApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/reject", approvalRequestHandler.RejectApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/cancel", approvalRequestHandler.CancelApprovalRequest)
 	}
 	if caseAlertSettingsHandler != nil {
 		// Case Alerts settings: chat rooms, group routes and the other ladder
@@ -2748,7 +2822,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 						// with no cached identity, ResolveScope runs two database
 						// queries on the request context, and they must share the
 						// same deadline as the handler instead of running unbounded.
-						middleware.Timeout(cfg.RequestTimeout)(
+						middleware.TimeoutWith(cfg.RequestTimeout, attachmentRequestTimeout)(
 							callerIdentityMiddleware(accessSvc)(mux),
 						),
 					),

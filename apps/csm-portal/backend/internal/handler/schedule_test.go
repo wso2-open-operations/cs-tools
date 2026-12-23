@@ -40,12 +40,13 @@ type mockEntityScheduleClient struct {
 	// The holiday editor: the list's query, an add's body, a delete's path.
 	listHolidaysFn  func(ctx context.Context, from, to, country string) ([]byte, error)
 	addHolidaysFn   func(ctx context.Context, body []byte) ([]byte, error)
-	deleteHolidayFn func(ctx context.Context, country, date string) ([]byte, error)
+	deleteHolidayFn func(ctx context.Context, country, date, kind string) ([]byte, error)
 	availFn         func(ctx context.Context, body []byte) ([]byte, error)
 	confirmFn       func(ctx context.Context, teamKey, date string, confirm bool) ([]byte, error)
 	dismissFn       func(ctx context.Context, body []byte) ([]byte, error)
 	absencesFn      func(ctx context.Context, body []byte) ([]byte, error)
 	onDutyFn        func(ctx context.Context, at string) ([]byte, error)
+	markersFn       func(ctx context.Context, from, to string) ([]byte, error)
 
 	createFn   func(ctx context.Context, body []byte) ([]byte, error)
 	updateFn   func(ctx context.Context, id string, body []byte) ([]byte, error)
@@ -102,7 +103,10 @@ func (m *mockEntityScheduleClient) UpdatePagingMember(ctx context.Context, id st
 	return body, nil
 }
 
-func (m *mockEntityScheduleClient) GetScheduleEditMarkers(context.Context, string, string) ([]byte, error) {
+func (m *mockEntityScheduleClient) GetScheduleEditMarkers(ctx context.Context, from, to string) ([]byte, error) {
+	if m.markersFn != nil {
+		return m.markersFn(ctx, from, to)
+	}
 	return nil, nil
 }
 
@@ -236,9 +240,9 @@ func (m *mockEntityScheduleClient) AddPublicHolidays(ctx context.Context, body [
 }
 
 // DeletePublicHoliday returns deleteHolidayFn's answer, or no body.
-func (m *mockEntityScheduleClient) DeletePublicHoliday(ctx context.Context, country, date string) ([]byte, error) {
+func (m *mockEntityScheduleClient) DeletePublicHoliday(ctx context.Context, country, date, kind string) ([]byte, error) {
 	if m.deleteHolidayFn != nil {
-		return m.deleteHolidayFn(ctx, country, date)
+		return m.deleteHolidayFn(ctx, country, date, kind)
 	}
 	return nil, nil
 }

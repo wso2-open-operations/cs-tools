@@ -80,9 +80,10 @@ func (h *PublicHolidayHandler) AddPublicHolidays(w http.ResponseWriter, r *http.
 }
 
 // DeletePublicHoliday handles DELETE /team-schedule/public-holidays/{country}/{date}:
-// removes one stored day, 204, or 404 when none is stored.
+// removes one stored day, 204, or 404 when none is stored. With ?kind= only a day
+// still stored as that kind is removed, 404 when it is another kind now.
 func (h *PublicHolidayHandler) DeletePublicHoliday(w http.ResponseWriter, r *http.Request) {
-	if err := h.svc.Remove(r.Context(), r.PathValue("country"), r.PathValue("date")); err != nil {
+	if err := h.svc.Remove(r.Context(), r.PathValue("country"), r.PathValue("date"), r.URL.Query().Get("kind")); err != nil {
 		writeServiceError(w, r, err)
 		return
 	}

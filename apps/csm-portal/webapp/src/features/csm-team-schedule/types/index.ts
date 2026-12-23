@@ -303,12 +303,18 @@ export interface SchedulePublicHoliday {
   country: string;
   /** EMPLOYEE: the person's own location; TEAM: their team's country. */
   countrySource: "EMPLOYEE" | "TEAM";
+  /** What the day is; absent from an older server, read as a public holiday. */
+  kind?: HolidayKind;
 }
 
 export interface SchedulePublicHolidaysResponse {
   holidays: SchedulePublicHoliday[];
   count: number;
 }
+
+/** A stored day's kind: a public holiday (the PH tag) or the company's
+ *  year-end vacation (the YE-VAC tag), entity migration 0390. */
+export type HolidayKind = "PUBLIC_HOLIDAY" | "YEAR_END_VACATION";
 
 /** One stored holiday day, as the holiday editor lists it. */
 export interface StoredPublicHoliday {
@@ -318,8 +324,12 @@ export interface StoredPublicHoliday {
   title: string;
   /** CALENDAR: the daily refresh; MANUAL: added in the portal. */
   source: "CALENDAR" | "MANUAL";
-  /** Who added or last changed a manual day. */
+  /** What the day is; absent from an older server, read as a public holiday. */
+  kind?: HolidayKind;
+  /** Who added or last changed a manual day (an email). */
   updatedBy?: string;
+  /** That person's name, when they are a known user. */
+  updatedByName?: string;
 }
 
 /** GET /team-schedule/public-holidays. */
@@ -340,6 +350,9 @@ export interface ManualPublicHoliday {
 /** POST /team-schedule/public-holidays. */
 export interface AddPublicHolidaysPayload {
   country: string;
+  /** A day already stored takes this kind. Absent: it keeps its own, and a new
+   *  day is a PUBLIC_HOLIDAY. */
+  kind?: HolidayKind;
   holidays: ManualPublicHoliday[];
 }
 
@@ -434,6 +447,12 @@ export interface PagingChainMember {
   role: string;
   /** 1, 2 or 3 for the team's 1st, 2nd or 3rd responder (Tier 1); 0 for none. */
   responderRank: number;
+  /** Set on a person a rotation (the Brazil rotation) moves onto this team
+   *  who is not its member: their own team, whose membership `membershipId`
+   *  is. They may be picked as this team's responder only; a pick sends
+   *  `teamKey` so it is held for this team. */
+  homeTeamKey?: string;
+  homeTeamName?: string;
   /** Whether the reader may change or remove this person's paging number. */
   canEditPhone?: boolean;
   pagingPhone?: PagingPhone | null;
@@ -468,7 +487,7 @@ export type PagingRole =
 
 /** Exactly one change to one membership. */
 export type PagingMemberChange =
-  | { membershipId: string; responderRank: number }
+  | { membershipId: string; responderRank: number; teamKey?: string }
   | { membershipId: string; role: PagingRole };
 
 /** The paging chains the readiness check answers for. */

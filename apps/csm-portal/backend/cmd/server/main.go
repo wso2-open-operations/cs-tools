@@ -46,6 +46,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/notifications"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg"
 	plgconfig "github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/config"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/registry"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/risk"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/updates"
@@ -171,6 +172,26 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
+	// Optional: the container registry (robot-account) service, which backs the
+	// read-only GET /projects/{id}/registry-tokens. It authenticates as the same
+	// shared OAuth2 app as every other upstream; only its base URL and scopes are
+	// its own. Unset leaves the route answering 503. Must be https.
+	var registryClient *registry.Client
+	if registryBaseURL := strings.TrimSpace(os.Getenv("REGISTRY_BASE_URL")); registryBaseURL != "" {
+		registryBaseURL = mustHTTPSBaseURL("REGISTRY_BASE_URL", registryBaseURL)
+		c, err := registry.NewClient(registry.Config{
+			BaseURL:      registryBaseURL,
+			TokenURL:     oauth2TokenURL,
+			ClientID:     oauth2ClientID,
+			ClientSecret: oauth2ClientSecret,
+			Scopes:       splitComma(os.Getenv("REGISTRY_SCOPES")),
+		})
+		if err != nil {
+			slog.Error("invalid environment variable", "key", "REGISTRY_BASE_URL", "err", err)
+			os.Exit(1)
+		}
+		registryClient = c
+	}
 	// Optional: a Component Log Request starts the log collection pipeline.
 	logCollectionCfg, logCollectionEnabled, err := loadLogCollectionConfig(os.Getenv)
 	if err != nil {
@@ -191,6 +212,15 @@ func main() {
 	}
 	accountHandler := handler.NewAccountHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	// A nil *registry.Client must not become a non-nil interface: the handler
+	// checks for nil to answer 503 when REGISTRY_BASE_URL is unset.
+	var registrySearcher interface {
+		SearchTokens(ctx context.Context, req registry.SearchPayload) ([]registry.Token, error)
+	}
+	if registryClient != nil {
+		registrySearcher = registryClient
+	}
+	registryTokenHandler := handler.NewRegistryTokenHandler(customerEntityClient, registrySearcher)
 	internalAccountHandler := handler.NewInternalAccountHandler(customerEntityClient)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	salesforceResyncHandler := handler.NewSalesforceResyncHandler(customerEntityClient)
@@ -258,15 +288,6 @@ func main() {
 		Spaces: parseGoogleChatSpaces(os.Getenv("NOTIFICATIONS_GOOGLE_CHAT_SPACES")),
 	})
 	notificationHandler := handler.NewNotificationHandler(googleChatClient, os.Getenv("CSM_PORTAL_WEB_BASE_URL"))
-
-	// Attachment files live in Azure Blob Storage and this service holds the
-	// credentials and moves the bytes; entity-service keeps the access checks.
-	// Without a reachable container there is nothing to serve, so refuse to start.
-	attachmentStore, err := newAttachmentStore(os.Getenv)
-	if err != nil {
-		slog.Error("could not set up attachment storage", "err", err)
-		os.Exit(1)
-	}
 
 	// One guard authorises every route below (including /spl/*) and also
 	// backs the permissions GET /users/me reports, so the two cannot drift
@@ -410,7 +431,8 @@ func main() {
 		aiPinger = aiClient
 	}
 	healthHandler := handler.NewHealthHandler(scimClient, updatesClient, notificationPinger, integrationPinger, engineeringPinger).
-		WithAIIntegration(aiPinger)
+		WithAIIntegration(aiPinger).
+		WithEntityService(customerEntityClient)
 
 	// timecardApproverRoleIDs is optional: empty means none of
 	// AUTH_TIMECARD_APPROVER_ROLES' real role names has a configured ID, in
@@ -422,6 +444,16 @@ func main() {
 	// grantableRoles (the same resolution CreateUser's own grant uses) rather
 	// than a second, parallel lookup.
 	timecardApproverRoleIDs := handler.RoleIDsForKey(grantableRoles, "timecard_approver")
+	// Approvers are emailed when a banner or announcement is sent for approval:
+	// the members of the approver role(s), read from SCIM like the time card
+	// approvers. With no role ID configured nobody is emailed, and approving
+	// still works from the role/admin check.
+	approverRoleIDs := handler.RoleIDsForKey(grantableRoles, "approver")
+	if len(approverRoleIDs) == 0 {
+		slog.Warn("no approver role ID is configured (AUTH_APPROVER_ROLES with an ASGARDEO_ROLE_IDS entry): approval requests will be created but nobody will be emailed")
+	}
+	approverEmails := handler.NewApproverEmailResolver(scimClient, approverRoleIDs)
+	announcementRequestHandler.WithApproverEmails(approverEmails)
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
 		WithGrantableRoles(grantableRoles).
@@ -541,20 +573,23 @@ func main() {
 	route("POST /cases/{id}/escalations", handler.PermView, caseHandler.CreateCaseEscalation)
 	route("POST /attachments/search", handler.PermView, caseHandler.SearchCaseAttachments)
 	// Stored attachments, forwarded to the entity service, which owns every
-	// access decision. This backend holds the Azure Blob Storage credentials and
-	// moves the bytes: an upload arrives in chunks, a download and a comment's
-	// inline image are streamed through it (so they are PermDownloadAttachment);
+	// access decision and holds the files in Azure Blob Storage. This backend holds
+	// no storage credential: it forwards an upload's chunks and streams a download
+	// or a comment's inline image back (so those are PermDownloadAttachment);
 	// upload, confirm and delete are PermWrite.
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(customerEntityClient).
 		WithAccessGuard(accessGuard).
 		WithRestrictedProductTeamProjectTypes(loadProductTeamRestrictedProjectTypes())
-	blobAttachmentHandler := handler.NewBlobAttachmentHandler(customerEntityClient, attachmentStore).WithAccessGuard(accessGuard)
+	blobAttachmentHandler := handler.NewBlobAttachmentHandler(customerEntityClient).WithAccessGuard(accessGuard)
 	route("POST /attachments/upload", handler.PermUploadAttachment, storedAttachmentHandler.InitiateUpload)
 	route("PUT /attachments/upload/{id}/chunks/{index}", handler.PermUploadAttachment, blobAttachmentHandler.PutChunk)
 	route("GET /attachments/upload/{id}/chunks", handler.PermUploadAttachment, blobAttachmentHandler.ListChunks)
 	route("POST /attachments/upload/{id}/confirm", handler.PermUploadAttachment, blobAttachmentHandler.ConfirmUpload)
 	route("POST /attachments/delete", handler.PermWrite, blobAttachmentHandler.DeleteAttachment)
+	route("GET /attachments/limits", handler.PermView, blobAttachmentHandler.Limits)
+	route("POST /attachments/{id}/upload-links", handler.PermUploadAttachment, blobAttachmentHandler.DirectUploadLinks)
 	route("GET /attachments/download/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.Download)
+	route("POST /attachments/{id}/download-links", handler.PermDownloadAttachment, blobAttachmentHandler.DirectDownloadLink)
 	route("GET /attachments/inline/{id}/content", handler.PermDownloadAttachment, blobAttachmentHandler.InlineImage)
 	route("POST /cases/{id}/call-requests", handler.PermWrite, caseHandler.CreateCallRequest)
 	route("POST /cases/{id}/call-requests/search", handler.PermView, caseHandler.SearchCallRequests)
@@ -728,6 +763,10 @@ func main() {
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)
 	route("GET /projects/{id}/metadata", handler.PermView, projectHandler.GetProjectMetadata)
+	// Read-only list of a project's registry tokens, for staff who cannot hold
+	// the project's admin contact role. PermView, the same floor as the project
+	// metadata and onboarding-status reads; nothing here creates or revokes one.
+	route("GET /projects/{id}/registry-tokens", handler.PermView, registryTokenHandler.GetProjectRegistryTokens)
 	route("POST /projects/search", handler.PermViewSharedEntity, projectHandler.SearchProjects)
 	route("POST /projects/aggregate", handler.PermViewSharedEntity, projectHandler.AggregateProjects)
 	route("POST /announcements/audience/search", handler.PermView, announcementHandler.SearchCustomerAnnouncementAudience)
@@ -744,11 +783,11 @@ func main() {
 	routeAll("PATCH /announcement-requests/{id}", announcementRequestHandler.UpdateAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/dry-run", announcementRequestHandler.RecordAnnouncementRequestDryRun, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/submit", announcementRequestHandler.SubmitAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
-	// Approve stays PermWrite alone: it only records a decision taken over email,
-	// and may be recorded by someone other than the creator -- see
-	// PermCreateAnnouncement. Every other write on this workflow needs BOTH
-	// PermWrite and PermCreateAnnouncement (announcement_creator or admin).
-	route("POST /announcement-requests/{id}/approve", handler.PermWrite, announcementRequestHandler.ApproveAnnouncementRequest)
+	// Approve is the approval decision itself: approver or admin (PermApproveRequest),
+	// and entity-service refuses the creator approving their own request. Every
+	// other write on this workflow needs BOTH PermWrite and PermCreateAnnouncement
+	// (announcement_creator or admin).
+	route("POST /announcement-requests/{id}/approve", handler.PermApproveRequest, announcementRequestHandler.ApproveAnnouncementRequest)
 	routeAll("POST /announcement-requests/{id}/schedule", announcementRequestHandler.ScheduleAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/publish", announcementRequestHandler.PublishAnnouncementRequest, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/updates", announcementRequestHandler.CreateAnnouncementRequestUpdate, handler.PermWrite, handler.PermCreateAnnouncement)
@@ -847,10 +886,11 @@ func main() {
 	route("GET /engagement-allocations/{id}/updates", handler.PermView, engagementAllocationHandler.ListEngagementAllocationUpdates)
 	route("POST /engagement-allocations/{id}/updates", handler.PermWrite, engagementAllocationHandler.CreateEngagementAllocationUpdate)
 
-	// Team Schedule. Reads only for now, so everything sits under view: any
-	// role that can see the portal can see who is on the rota. Editing the
-	// rota is a lead's job and will need a permission of its own when the
-	// write routes land -- see the plan's Phase 2b.
+	// Team Schedule. Most routes sit under view: any role that can see the
+	// portal can see who is on the rota. The six rota reads use
+	// PermViewSmeSchedule instead, which also admits product_team, narrowed
+	// to its own SME teams by ScheduleHandler.WithSmeScope. Editing the rota
+	// is a lead's job and has its own permissions.
 	// One SCIM phone cache for the Case Paging reads: the paging chain and the
 	// readiness strip ask about the same people.
 	// Case Paging reads a person's profile number from entity-service
@@ -859,13 +899,13 @@ func main() {
 	// PAGING_PHONE_SCIM_FALLBACK=false turns that off.
 	pagingPhones := handler.NewPagingPhoneChecker(scimClient).
 		WithSCIMFallback(strings.TrimSpace(os.Getenv("PAGING_PHONE_SCIM_FALLBACK")) != "false")
-	scheduleHandler := handler.NewScheduleHandler(customerEntityClient).WithPagingPhones(pagingPhones)
+	scheduleHandler := handler.NewScheduleHandler(customerEntityClient).WithPagingPhones(pagingPhones).WithSmeScope(accessGuard, customerEntityClient)
 	rotaGenerateHandler := handler.NewRotaGenerateHandler(customerEntityClient)
-	route("GET /team-schedule/catalogue", handler.PermView, scheduleHandler.GetScheduleCatalogue)
-	route("POST /team-schedule/assignments/search", handler.PermView, scheduleHandler.SearchScheduleAssignments)
-	route("POST /team-schedule/absences/search", handler.PermView, scheduleHandler.SearchScheduleAbsences)
-	route("POST /team-schedule/engagement-allocations/search", handler.PermView, scheduleHandler.SearchScheduleEngagementAllocations)
-	route("POST /team-schedule/public-holidays/search", handler.PermView, scheduleHandler.SearchSchedulePublicHolidays)
+	route("GET /team-schedule/catalogue", handler.PermViewSmeSchedule, scheduleHandler.GetScheduleCatalogue)
+	route("POST /team-schedule/assignments/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleAssignments)
+	route("POST /team-schedule/absences/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleAbsences)
+	route("POST /team-schedule/engagement-allocations/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleEngagementAllocations)
+	route("POST /team-schedule/public-holidays/search", handler.PermViewSmeSchedule, scheduleHandler.SearchSchedulePublicHolidays)
 	// The holiday editor: anyone may read it; adding and removing a day is for a
 	// portal or rota admin, which entity-service decides (403 with its reason).
 	route("GET /team-schedule/public-holidays", handler.PermView, scheduleHandler.ListPublicHolidays)
@@ -885,7 +925,7 @@ func main() {
 	route("PATCH /team-schedule/assignments/{id}", handler.PermWrite, scheduleHandler.UpdateScheduleAssignment)
 	route("DELETE /team-schedule/assignments/{id}", handler.PermWrite, scheduleHandler.DeleteScheduleAssignment)
 	route("GET /team-schedule/activity", handler.PermView, scheduleHandler.GetScheduleActivity)
-	route("GET /team-schedule/edit-markers", handler.PermView, scheduleHandler.GetScheduleEditMarkers)
+	route("GET /team-schedule/edit-markers", handler.PermViewSmeSchedule, scheduleHandler.GetScheduleEditMarkers)
 	route("GET /team-schedule/my-lead-teams", handler.PermView, scheduleHandler.GetMyLeadTeams)
 	// Case Paging tab: who is on each tier of the paging chain, one change to
 	// it, and whether every chain has someone to page over the coming days.
@@ -1051,6 +1091,20 @@ func main() {
 	route("GET /portal-banners/manage", handler.PermAdmin, bannerHandler.ListManagedBanners)
 	route("POST /portal-banners", handler.PermAdmin, bannerHandler.CreateBanner)
 	route("PUT /portal-banners/{id}", handler.PermAdmin, bannerHandler.UpdateBanner)
+
+	// Approval requests: a banner or announcement needs an approver's sign-off
+	// before it can go out. Reading is PermViewApprovals (every PermView holder
+	// plus the approver role); deciding is PermApproveRequest (approver or admin;
+	// entity-service refuses the requester deciding their own); asking for a
+	// banner is admin-only, like every banner write; cancelling is any writer,
+	// and entity-service holds it to the requester.
+	approvalHandler := handler.NewApprovalRequestHandler(customerEntityClient, approverEmails)
+	route("GET /approval-requests", handler.PermViewApprovals, approvalHandler.ListApprovalRequests)
+	route("POST /approval-requests", handler.PermAdmin, approvalHandler.CreateApprovalRequest)
+	route("GET /approval-requests/{id}", handler.PermViewApprovals, approvalHandler.GetApprovalRequest)
+	route("POST /approval-requests/{id}/approve", handler.PermApproveRequest, approvalHandler.ApproveApprovalRequest)
+	route("POST /approval-requests/{id}/reject", handler.PermApproveRequest, approvalHandler.RejectApprovalRequest)
+	route("POST /approval-requests/{id}/cancel", handler.PermWrite, approvalHandler.CancelApprovalRequest)
 
 	slaEngineHandler := handler.NewSLAEngineHandler(customerEntityClient)
 	route("GET /sla-status/manage", handler.PermAdmin, slaEngineHandler.SearchActiveSLAStatusesManage)
@@ -1424,7 +1478,7 @@ func loadDirectory() *directory.Directory {
 //	AUTH_DASHBOARD_DESIGNER_ROLES, AUTH_SALES_SOLUTIONS_ROLES,
 //	AUTH_WORKNOTE_CREATOR_ROLES, AUTH_COMMENT_UPDATER_ROLES, AUTH_ONBOARDING_LEAD_ROLES,
 //	AUTH_PRODUCT_CATALOG_MANAGER_ROLES, AUTH_CS_LEAD_ROLES, AUTH_SECURITY_TEAM_ROLES,
-//	AUTH_PRODUCT_TEAM_ROLES, AUTH_PROJECT_STATE_MANAGER_ROLES
+//	AUTH_PRODUCT_TEAM_ROLES, AUTH_PROJECT_STATE_MANAGER_ROLES, AUTH_APPROVER_ROLES
 //	    Each is a comma-separated list of role names; a caller whose token's
 //	    "roles" claim holds any one of them has that role.
 //
@@ -1502,6 +1556,9 @@ func loadAccessConfig() handler.AccessConfig {
 		ProductTeam:           splitComma(os.Getenv("AUTH_PRODUCT_TEAM_ROLES")),
 		// Unset is normal for this one too: admin already holds the permission.
 		ProjectStateManager: splitComma(os.Getenv("AUTH_PROJECT_STATE_MANAGER_ROLES")),
+		// Unset is supported too (admin can still approve), so it bypasses roles()
+		// and adds no startup warning.
+		Approver: splitComma(os.Getenv("AUTH_APPROVER_ROLES")),
 	}
 	if len(unset) > 0 {
 		slog.Warn("access-control role variables are unset, so no token role grants them", "variables", unset)

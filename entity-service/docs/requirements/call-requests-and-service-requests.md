@@ -47,6 +47,12 @@ refused with a clear message.
 needs to answer). A CS engineer asking on the customer's behalf can instead create it as
 **Pending on Customer**. Any other starting state shall be refused.
 
+**COL-102a** A call shall only be requested while its case is **Work in progress**, **Awaiting
+info**, **Waiting on WSO2**, **Solution proposed** or **Reopened**. In any other state the
+request shall be refused as a conflict naming the case's state, and nothing is created. An
+announcement is not checked (its states are only Open and Closed).
+*Check:* request a call on an Open case; refused, "this one is Open".
+
 **COL-103** The request shall be recorded as raised by the signed-in person, with a
 call number from its own number series. The preferred times are kept as given and returned
 in UTC.

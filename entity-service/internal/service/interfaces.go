@@ -197,6 +197,27 @@ type PortalBannerService interface {
 	Update(ctx context.Context, id string, req domain.SavePortalBannerRequest) (domain.PortalBanner, error)
 }
 
+// ApprovalRequestService records requests to approve content (a banner, an
+// announcement) before it goes out, and the decisions on them. Every method
+// accepts only the CSM portal backend acting for a signed-in person; whether
+// that person may approve (approver role or admin) is the backend's check. The
+// person who asked can never approve or reject their own request.
+type ApprovalRequestService interface {
+	// Create opens a pending request for a banner. A ConflictError with code
+	// approval_already_pending when one is already pending, approval_not_applicable
+	// for a published banner.
+	Create(ctx context.Context, req domain.CreateApprovalRequestRequest) (domain.ApprovalRequest, error)
+	Get(ctx context.Context, id string) (domain.ApprovalRequestDetail, error)
+	Search(ctx context.Context, req domain.SearchApprovalRequestsRequest) (domain.SearchApprovalRequestsResponse, error)
+	// Approve and Reject answer a pending request; a ForbiddenError with code
+	// approval_self_decision for the requester, a ConflictError when it is not
+	// pending, or (banner approve) when the banner changed since it was asked.
+	Approve(ctx context.Context, id, note string) (domain.ApprovalRequest, error)
+	Reject(ctx context.Context, id, note string) (domain.ApprovalRequest, error)
+	// Cancel withdraws a pending request; only the requester may.
+	Cancel(ctx context.Context, id string) (domain.ApprovalRequest, error)
+}
+
 // ProductCatalogService reads the product catalogue (products, versions with
 // their EOL and public-feed fields, release lines, Carbon reference data) and
 // applies a catalogue manager's edits.
@@ -227,6 +248,28 @@ type RunbookService interface {
 	Update(ctx context.Context, id string, req domain.SaveRunbookRequest) (domain.Runbook, error)
 	Delete(ctx context.Context, id string) error
 	Import(ctx context.Context, req domain.ImportRunbooksRequest) (domain.ImportRunbooksResponse, error)
+}
+
+// WSO2CloudRequestService stores the requests raised from the CSM portal's WSO2 Cloud tab (upgrade or delete an
+// organization; lock, unlock, disable, enable or delete a user). Internal callers only. It records requests and their
+// outcome; the CSM backend decides who may raise, resolve and cancel them, and applies an approved change in WSO2 Cloud.
+// Deciding, claiming, applying and cancelling are accepted only through the CSM backend's client.
+type WSO2CloudRequestService interface {
+	Create(ctx context.Context, req domain.CreateWSO2CloudRequestRequest) (domain.WSO2CloudRequest, error)
+	Get(ctx context.Context, id string) (domain.WSO2CloudRequest, error)
+	Search(ctx context.Context, req domain.SearchWSO2CloudRequestsRequest) (domain.SearchWSO2CloudRequestsResponse, error)
+	Resolve(ctx context.Context, id string, req domain.ResolveWSO2CloudRequestRequest) (domain.WSO2CloudRequest, error)
+	SetBillingAccount(ctx context.Context, id string, req domain.SetWSO2CloudBillingAccountRequest) (domain.WSO2CloudRequest, error)
+	Delete(ctx context.Context, id string) error
+	// Claim holds a pending request while the CSM backend applies its approval in WSO2 Cloud, so it cannot be
+	// rejected or cancelled half-way; ReleaseClaim drops it after a failed apply.
+	Claim(ctx context.Context, id string) (domain.WSO2CloudRequest, error)
+	ReleaseClaim(ctx context.Context, id string) error
+	// The Salesforce side of an organization upgrade (wso2_cloud_request_salesforce.go).
+	SalesforceOrganization(ctx context.Context, orgID string) (domain.WSO2CloudSalesforceStatus, error)
+	SalesforceAccount(ctx context.Context, accountID string) (domain.WSO2CloudSalesforceAccount, error)
+	RequestSalesforceAccount(ctx context.Context, id string) (domain.WSO2CloudSalesforceAccount, error)
+	LinkSalesforce(ctx context.Context, id, handle string) (domain.WSO2CloudRequest, error)
 }
 
 // AlertMuteRuleService manages alert mute rules (Operations > Alert mute rules): one-time windows during which SRE alerts matching every
@@ -1644,11 +1687,14 @@ type StoredAttachmentService interface {
 	// started the upload can confirm it. Repeating a confirm that already
 	// succeeded answers the same.
 	ConfirmUpload(ctx context.Context, req domain.ConfirmAttachmentUploadRequest) (domain.ConfirmAttachmentUploadResponse, error)
-	// DeleteAttachment soft-deletes an attachment: the row is marked DELETED and
-	// the portal backend removes the file. Only the person who uploaded it may
-	// do so (a ForbiddenError otherwise), and not once the work item is closed (a
-	// ConflictError). Repeating a delete that already succeeded answers the same.
-	DeleteAttachment(ctx context.Context, req domain.DeleteStoredAttachmentRequest) error
+	// DeleteAttachment soft-deletes an attachment (marked DELETED, with who and when)
+	// and returns its file to set aside. Only the person who uploaded it may do so
+	// (a ForbiddenError otherwise), and not once the work item is closed (a
+	// ConflictError). Repeating a delete answers the same, with no file.
+	DeleteAttachment(ctx context.Context, req domain.DeleteStoredAttachmentRequest) (domain.DeletedStoredAttachment, error)
+	// Limits returns the attachment sizes in force, for the portals to show and check
+	// against. It reads configuration only.
+	Limits() domain.AttachmentLimits
 
 	// The three calls below each return an internal storage key for the backend
 	// that asked.
@@ -1681,6 +1727,16 @@ type AttachmentUploadCleanupService interface {
 	// storage. Internal callers only. An id that is no longer an orphan is
 	// skipped, so repeating a call is safe.
 	AcknowledgeOrphans(ctx context.Context, req domain.AcknowledgeOrphansRequest) (domain.AcknowledgeOrphansResult, error)
+}
+
+// AttachmentRetentionService removes the files of work items that have been closed
+// for a long time.
+type AttachmentRetentionService interface {
+	// ExpireClosedWorkItemFiles removes from storage the files of work item
+	// attachments whose work item has been closed for req.ClosedForDays, and marks
+	// each row EXPIRED. At most a bounded number per call. Internal callers only
+	// (a ForbiddenError otherwise).
+	ExpireClosedWorkItemFiles(ctx context.Context, req domain.ExpireAttachmentsRequest) (domain.ExpireAttachmentsResult, error)
 }
 
 // ReportDraftLinker attaches the files a record's creator uploaded BEFORE the record

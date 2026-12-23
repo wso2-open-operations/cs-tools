@@ -599,6 +599,8 @@ export interface BeServiceRequestCreatePayload {
    * closed case within a reopen window.
    */
   relatedCaseId?: string;
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**
@@ -617,6 +619,8 @@ export interface BeSecurityReportCreatePayload {
   description: string;
   /** Files already uploaded as drafts of `projectId`; at least one is required. */
   attachmentIds: string[];
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**
@@ -632,6 +636,8 @@ export interface BeEngagementCreatePayload {
   description: string;
   engagementType: BeEngagementType;
   engagementPaymentType: BeEngagementPaymentType;
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**
@@ -3235,6 +3241,16 @@ export interface BeCreateChangeRequestResponse {
 // BeSearchResponseBase.
 // ---------------------------------------------------------------------------
 
+/** `GET /attachments/limits`: the sizes entity-service enforces. */
+export interface BeAttachmentLimits {
+  /** Largest single attachment, in bytes. */
+  maxFileBytes: number;
+  /** Most inline-image bytes in one comment or description, and the largest single image. */
+  maxInlineImagesTotalBytes: number;
+  /** Files above this many bytes are downloaded straight from storage; 0 when direct transfers are off. */
+  directTransferThresholdBytes: number;
+}
+
 export interface BeGroup {
   id: string;
   name: string;
@@ -3328,7 +3344,7 @@ export interface BeTeamMember {
 
 /** `GET`/`PATCH /teams/{id}` response — the team's own id/name/type plus its
  * configured Google Chat space link, `null` when unset. A single generic
- * team resource (mirroring `BeSnUserDetail`/`GET /users/{id}`) rather than a
+ * team resource (mirroring `GET /users/{id}`) rather than a
  * dedicated `/teams/{id}/chat-webhook` shape — `chatWebhookUrl` is the only
  * settable field today. */
 export interface BeTeamDetail {
@@ -4816,9 +4832,8 @@ export interface BeDeleteTimeCardResponse {
 /**
  * Minimal shape read out of `POST /users/search`'s response for the
  * email-to-id resolution lookup (see `useResolvedUserId`). The full response
- * is a `oneOf` (postgres `User` vs ServiceNow `SnUser` — see
- * `features/csm-users/types/csmUsers.ts`), but `id`/`email` are common to
- * both and are all this lookup reads.
+ * rows are `User` (see `features/csm-users/types/csmUsers.ts`), but `id`/`email`
+ * are all this lookup reads.
  */
 export interface BeUserSearchByEmailResponse {
   users?: Array<{ id: string; email: string }>;

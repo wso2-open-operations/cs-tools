@@ -63,6 +63,15 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   alerts (linked like the processor's notes) and their incidents, and says when the grouping is AI generated; it
   carries none of the model's text. The AI's title, summary, reasoning and root causes are kept in `smart_incident`
   and shown by the portal.
+- **Notes on the Activities tabs** (`addNotes`, `on` only): right after the create, the run that raised the smart
+  incident adds the analysis as a second internal note on it (summary, reasoning, ranked root causes with confidence
+  and evidence alert numbers, marked AI-generated, the model's text HTML-escaped; none for a group with no analysis,
+  such as a leftover one), and on each of its alerts' own incidents, once per incident, an internal note naming it and
+  saying that resolving it resolves this one (so an alert's incident shows the link in its Activities, not only in
+  the Alerts tab's banner). Both go through `UpdateIncident`, so like the processor's attach notes they are
+  stored under the system user (the creation note names `smart-incident`). A run that finds the incident by its tag writes none, so a
+  retry never repeats them; a note that fails is logged and skipped (the window still closes `CREATED`), so a crash
+  between the create and the notes leaves them unwritten.
 - **Calls** (`ALERT_SMART_INCIDENT_BY_CALL`: `on` or `off`, `true`/`false` accepted, default off; it replaced
   `ALERT_SMART_INCIDENT_PAGE`, which is no longer read): off, `incident.created` carries `suppressPaging: true`, so
   csm-notification-service posts the Chat card and starts the SLA clocks but places no call and starts no ladder. A

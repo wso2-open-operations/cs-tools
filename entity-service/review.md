@@ -20,6 +20,9 @@ failure class turns up during review that isn't on this list, add it here in the
       caller — it can leak schema internals or an upstream's internal message.
 - [ ] Every SQL value is parameterized — never string-interpolated, even for a value that "can't"
       contain user input.
+- [ ] A bind parameter used twice in one statement in two type contexts (`SET col = $2` and
+      `CASE WHEN $2 = 'x'`) carries an explicit cast (`$2::text`) — Postgres refuses it at run time
+      ("inconsistent types deduced for parameter"), and only a real-database test catches it.
 - [ ] New/changed endpoint has an access-control check — route-level permission, or an in-handler
       check if the route is shared across audiences. Don't assume the route floor alone is enough.
 - [ ] New behavior has a test exercising it, not just a happy-path smoke test.
@@ -41,6 +44,10 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] Nothing read from WSO2 Cloud's Directory API (an org's name or handle, a user's email) is stored — its terms say
+      to look them up each time; WSO2 Cloud requests once kept `target_label` (dropped by 0314).
+- [ ] No person's email in an apierror message: `writeServiceError` logs ValidationError and ConflictError
+      messages (a WSO2 Cloud claim conflict once named the approver). Put who on the record, not in the message.
 - [ ] An HTTP client error is not printed whole when its URL may carry a key (a query token, a user in the URL): a
       `*url.Error`'s text includes the full URL, so show its cause and the host only (found in the alert e2e suite's
       `ALERT_E2E_EDGE_URL` diagnostics).
@@ -59,6 +66,9 @@ failure class turns up during review that isn't on this list, add it here in the
       `t.Cleanup(pool.Close)` too, never `defer pool.Close()` — a deferred close runs before the
       cleanups, so every `t.Cleanup` DELETE then hits a closed pool (caught in review on the
       incident project-reference test).
+- [ ] An integration test that reads a capped or folded breakdown (top N plus OTHER) registers its rows in a date window of
+      its own: a delta against a baseline is not enough, because other tests' rows push the label under test into OTHER
+      (the UTM metadata test failed once the drill-down test ran before it).
 
 - [ ] A service method that makes several separate writes (profile, role sync, flag) clears its cache on the error path too, not only on success: a failure in a later write left an earlier one committed and the cached profile stale (caught in review on the user activation change).
 - [ ] A doc or UI line saying a flag "refuses access" names the access paths that actually read it: `ResolveScope` trusts a CSM Portal staff caller without reading `user.is_active`, so deactivating staff did not remove their CSM Portal data access (caught in review on the user activation change).
@@ -71,6 +81,10 @@ failure class turns up during review that isn't on this list, add it here in the
       on-call turns on every rota with no span set.
 - [ ] A write checked against a stored value read before its transaction (the special rotation span) carries what it read and is
       refused under the lock if the stored value changed; a concurrent switch could restore a span the check no longer allowed.
+
+- [ ] A write that is allowed only while another row is in some state (`INSERT ... SELECT ... WHERE state = ...`) locks that row
+      (`FOR SHARE`) while it checks it: under READ COMMITTED the statement reads its snapshot, so a closure committed meanwhile was
+      not seen and a call request could still land on a closed case (caught in review on the call request case-state check).
 
 ## API design and naming
 
@@ -140,6 +154,13 @@ failure class turns up during review that isn't on this list, add it here in the
       4-digit sequence.
 - [ ] A `register_audit` (0295) table is written in a transaction that sets `app.audit_actor`
       (`nameTheActor` sets only `app.actor`); a table holding a secret is `exclude_from_audit`ed.
+- [ ] A migration that creates a table also calls `register_audit` or `exclude_from_audit` for it (with a reason),
+      guarded by `to_regprocedure(...)` so it still runs where the audit log is not installed; an exclusion can go
+      before the `CREATE TABLE`, which keeps the new-table warning quiet (0323's MAU tables were first created
+      without either, and the warning only showed when the migration was applied by hand).
+- [ ] Registering a table for the audit log masks its free-text columns (notes, reasons, comments) unless there is a
+      stated reason to log their text: they can hold personal data, and the log cannot be corrected or erased row by row
+      (0325 masks `wso2_cloud_request.reason` and `remark`; the upgrade form had been asking for a customer's email).
 - [ ] A SQL function that deletes data on a schedule (`audit_delete_expired_partitions`) refuses an argument that would
       delete everything (a retention of 0 or less put the cutoff in the future), and a test pins its boundary
       (a partition ending exactly at the cutoff goes, the next one stays).
@@ -346,3 +367,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] When an optional analysis (an AI call) fails beside a flow that already covers its input, it records the failure and
       raises nothing: the smart incident fallback raised one incident of every firing type on top of the alerts' own
       incidents, and resolving it would have resolved unrelated ones.
+- [ ] An optional field left out of an upsert keeps the stored value on the update path; its default is only for a new row: a
+      holiday list imported with no `kind` turned stored year-end vacation days into public holidays (caught in review).
+- [ ] A record that somebody undid an automatic action (a lead removed a placed holiday tag) is not forgotten by a cleanup
+      for another reason: changing the day's kind forgot it, so the person was tagged and taken off the rota again (caught in review).
+- [ ] A bulk delete built from a list the client read earlier sends what it expects each row to be, and the `DELETE` itself
+      checks it: clearing a vacation from a minute-old list could remove a day that had become a public holiday (caught in review).

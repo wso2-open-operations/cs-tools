@@ -125,11 +125,11 @@ const WSO2_EMAIL_DOMAIN = "@wso2.com";
  * True for a wso2.com email, regardless of `userType`/`roles`. The SCIM
  * "external" org can never contain such an account (reserved for WSO2
  * staff), so the External account field/alert are skipped for one even when
- * ServiceNow tags the row with a non-internal role -- e.g. a wso2.com
+ * the row is tagged with a non-internal role -- e.g. a wso2.com
  * contact recorded under a customer-facing role for testing. Narrower than
  * {@link isInternalUser}: it only gates the SCIM-sourced UI below, not the
  * page's broader internal/external framing (team vs. project access, etc.),
- * which ServiceNow's own `userType`/roles still own.
+ * which the row's own `userType`/roles still own.
  */
 function isWso2Email(email: string): boolean {
   return email.toLowerCase().endsWith(WSO2_EMAIL_DOMAIN);

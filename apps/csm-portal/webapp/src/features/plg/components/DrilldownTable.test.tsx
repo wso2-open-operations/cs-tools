@@ -56,7 +56,7 @@ const row = {
   lifecycleStage: "PLG_CS_ELIGIBLE" as const,
   stageName: "PLG CS Eligible",
   region: "us",
-  utmSource: null,
+  utmCampaign: null,
   emailClassification: "CORPORATE",
   eligibilityOutcome: "ELIGIBLE",
 };
@@ -107,7 +107,7 @@ describe("DrilldownTable", () => {
     expect(screen.getByText("Choreo Cloud")).toBeInTheDocument();
     expect(screen.getByText("Corporate")).toBeInTheDocument();
     expect(screen.getByText("Eligible")).toBeInTheDocument();
-    // No UTM source reads as a dash, not an empty cell.
+    // No UTM campaign reads as a dash, not an empty cell.
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 

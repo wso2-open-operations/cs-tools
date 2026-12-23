@@ -19,6 +19,8 @@ import { Outlet } from "react-router";
 import { Skeleton } from "@wso2/oxygen-ui";
 import Error403Page from "@components/error/Error403Page";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
+import CurrentUserLoadError from "@components/error/CurrentUserLoadError";
+import { isProfileLoadFailure } from "@utils/profileLoadFailure";
 import { hasDashboardBuilderAccess } from "@features/csm-admin/dashboards/utils/dashboardBuilderAccess";
 
 /**
@@ -29,14 +31,18 @@ import { hasDashboardBuilderAccess } from "@features/csm-admin/dashboards/utils/
  * feature to fall back on, everything it does is local `localStorage`.
  */
 export default function DashboardBuilderRouteGuard(): JSX.Element {
-  const { user, isLoading, isError } = useCurrentUser();
+  const { user, isLoading, isError, error } = useCurrentUser();
 
   // Hold the render open (rather than flash a 403 then swap to the real
   // page) while the profile — the only place the admin role lives — is
   // still in flight. A failed profile fetch (isError) must not hang this
-  // forever, so it falls through to the (denying) check below.
+  // forever: an outage shows a retryable error, a confirmed 401/403 falls
+  // through to the (denying) check below.
   if (isLoading && !isError) {
     return <Skeleton variant="rounded" height={200} />;
+  }
+  if (isProfileLoadFailure(isError, error)) {
+    return <CurrentUserLoadError />;
   }
 
   if (!hasDashboardBuilderAccess(user?.roles)) {

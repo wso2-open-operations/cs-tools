@@ -78,7 +78,7 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `ENGINEERING_ENTITY_CLIENT_ID` | no* | — | OAuth2 client id |
 | `ENGINEERING_ENTITY_CLIENT_SECRET` | no* | — | OAuth2 client secret. Secret |
 | `ENGINEERING_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes |
-| `ATTACHMENT_MAX_MB` | no | 10 | Largest uploaded file, in megabytes (1 MB = 1 MiB; a decimal is allowed). Provisional. An unparseable, non-positive or above-100 value falls back to the default (hard ceiling 100 MB). The older `ATTACHMENT_MAX_BYTES` (bytes) still works when the MB one is unset |
+| `ATTACHMENT_VIA_PORTAL_MAX_MB` | no | 16 | Largest file sent through the portal backend, in megabytes (named `ATTACHMENT_MAX_MB` before, which still works) (1 MB = 1 MiB; a decimal is allowed). Provisional. An unparseable, non-positive or above-100 value falls back to the default (hard ceiling 100 MB). The older `ATTACHMENT_MAX_BYTES` (bytes) still works when the MB one is unset |
 | `INLINE_IMAGES_TOTAL_MAX_MB` | no | 1 | Total size of all images in ONE comment or description, in megabytes (at most 5 images, `service.MaxInlineImagesPerContent`); one image can be at most that big too, there is no separate per-image setting. Same fallback rule, hard ceiling 25 MB; the older `INLINE_IMAGES_TOTAL_MAX_BYTES` still works |
 | `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` | no | `false` | Must be `"true"` for `POST /users/me/memberships/register` to be registered at all (see "Membership registration" below). Off = the route 404s and nothing on that path can write to Salesforce |
 | `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED` | no | `false` | Must be `"true"` for `POST /salesforce/events` to act on `Project_Contact__c`/`Contact` envelopes, the Contact writer included (see "Salesforce membership ingest" and "The Contact writer" below). The Account branch is unaffected |
@@ -148,6 +148,20 @@ startup without them. (`NewRouter still tolerates a nil pool, which tests rely o
 and the assignable-role allow-list are organisation vocabulary and live in the CSM
 portal backend (`apps/csm-portal/backend`), resolved once at startup. This service
 holds no organisation vocabulary at all — do not reintroduce it.
+
+## A responder slot can be another team's (`team_member.alert_tier_team_id`, 0391)
+
+Someone a rotation moves onto a CRE team without making them a member (the Brazil rotation onto
+Americas) holds that team's responder slot on their **own** membership row: `alert_tier` plus
+`alert_tier_team_id` = the team it is for (NULL = the row's own team). So a reader of `alert_tier`
+must decide which: the slot's team is `COALESCE(alert_tier_team_id, team_id)` (the unique index,
+the team-members read the pager uses, readiness), and a row's own tier is `alert_tier` only where
+`alert_tier_team_id IS NULL` (Rota Settings, the own-team Case Paging row). Reading `alert_tier`
+alone pages the person for the wrong team. A new writer of a tier goes through
+`oneSlotWithALentOne` (locks all the person's memberships in id order): a person holds one slot
+wherever a lent one is involved, across all their teams. A new write that makes someone a team's
+lead or head calls `clearLentSlotOnPromotion`, or they stay that team's responder. Details: `docs/specs/team-schedule.md`,
+"Responders on a rotation".
 
 ## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
 
@@ -297,6 +311,35 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   away a removed day's untouched tags. **The refresh replaces only CALENDAR rows**
   (`ReplaceCountryRange`): it never deletes a manual day or retitles one, so a calendar
   configured later cannot wipe what was added by hand.
+  The portal uses these same routes in two places: Rota Settings > Public holidays (a year, a
+  paste or a file), and the Team Schedule roster's day header, which in edit mode opens that
+  day's holidays to mark one (country and name) or clear one, for a reader with `canEdit`. Both
+  the roster and This week mark a stored day's header PH (YE-VAC when every day stored there is
+  a year-end vacation day), every country, named on hover. The list carries `updatedByName`
+  (the `"user"` display name, else first and last name, for `updated_by`; absent when unknown or
+  when neither is set, never the login, which can be an email), so the portal names who added a day
+  and never shows the email.
+- **Year-end vacation** (migration 0390): a stored day has a `kind`, `PUBLIC_HOLIDAY` (default,
+  every calendar row) or `YEAR_END_VACATION` (only by hand: `POST` with `kind`). A day already
+  stored takes the kind sent; with no `kind` (the Rota Settings paste or file) it keeps its own and
+  a new day is a public holiday. One vacation add spans at most 31 days from its first day to its
+  last, `maxVacationDays`, else 400, because one save tags every CRE member of the country for each
+  weekday, and the portal's own limit is the same. The portal clears a whole vacation through the
+  same per-day `DELETE`, one day after another, with `?kind=YEAR_END_VACATION`: the delete itself
+  checks the kind, so a day that became a public holiday meanwhile is a 404 and stays. A vacation
+  day is tagged with `YE-VAC` "Year-end vacation" instead
+  of `PH`, same bucket, family, timesheet and rota rules (`HolidayTagKindCodeFor`), but its own
+  colour token `VAC` (teal; PH is `EXC`, orange), so the portal tells the two apart everywhere.
+  `team_schedule_holiday_tag_placed.kind` records which one a placement was, and a placement
+  whose day is no longer stored **with the same kind** counts as cancelled: its untouched tag is
+  removed and the next run places the other kind's (`PlaceHolidayTag` re-reads the kind under
+  `FOR SHARE` and places nothing when it changed; `PlacedBetween`, behind the availability reads and
+  the reminders, leaves such a placement out at once, before the cleanup runs). A placement whose tag
+  a lead removed or changed moves to the day's new kind instead (`RemoveCancelledHolidayTags`), so
+  whoever was made available stays available; it is forgotten only when the holiday itself is gone.
+  `DueReminders` skips vacation days: a notice
+  per team per day of a two-week break would only repeat itself. Covered by
+  `TestHolidayAvailabilityRepository_DayChangesKind` and `..._KindChangeKeepsALeadsRemoval`.
 - **Read:** `POST /team-schedule/public-holidays/search` reads only the stored copy, so the
   roster works while the services are down. A holiday is not leave and moves no shift.
 - **Working on a public holiday (CRE only)**, `service/holiday_availability_service.go`,
@@ -529,6 +572,7 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 | `0300` | `deployed_product`, `deployment`, `deployment_attachment`, `product`, `product_version`, `product_vulnerability`, `project_group`, `project_group_role`, `project_role`, `project_type` |
 | `0301`, `0302` | `case_escalation_notification_list`; `team`, `team_member` |
 | `0303` | `sf_invoice`, `sf_opportunity`, `sf_opportunity_link`, `sf_opportunity_product` (`sync_time_stamp` and `updated_on` left out), `sla_policy`, `plg_note_revision` |
+| `0325` | `wso2_cloud_request` (`apply_claimed_by` and `apply_claimed_until` left out: they only guard a double approval and are set and cleared on every attempt; `reason`, `remark`, `customer_consent` and `sf_link_error` masked: free text that can hold personal data, which the log cannot erase; the staff emails `requested_by`/`resolved_by` are kept; a skip says so with a NOTICE, or a WARNING when `audit_config` exists without `register_audit`). Its writes go through a plain pool, so the service names the person with `repository.WithAuditActor` and the repository sets `app.audit_actor` in each write's transaction (`writeAsActor`) |
 | `0390` | `abt_alert_rule`, `abt_alert_rule_option` (`abt_alert_rule_webhook` is excluded: it holds the webhook URL; 0392 stores `webhook_url` as an excluded column so turning it on still leaves the URL out; 0394's trigger on `audit_config` refuses any setting that would log it) |
 
 Other tables are added in their own migration when wanted. The Salesforce ingest writes the `sf_*` tables, so a bulk run pays the audit cost per row, and its rows name the ingest's database role. A column added to an audited table later is recorded with no change. Exclusions, masks and the binary-column rule are fixed by column name at registration: a `bytea` column added later is recorded, and renaming an excluded or masked column starts recording it, so call `register_audit` again after either.
@@ -871,8 +915,10 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`ALERT_SMART_GROUP_WINDOW`), except those of the Default service (a source's fill-in for no service, or
   `INCIDENT_DEFAULT_SERVICE_ID`'s service); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
-  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. Resolving it resolves the open incidents
-  its alerts raised (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
+  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it adds the
+  analysis as a second internal note on it and a note naming it on each of its alerts' own incidents (`addNotes`; a
+  retry that finds it by its tag adds none). Resolving it resolves the open incidents its alerts raised
+  (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry
   raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/smart-incident-creator.md`; the
   flows and their naming convention (`smart_incident_<flow>` in every layer): `docs/specs/smart-incidents.md`.
@@ -1234,6 +1280,16 @@ caller is refused. A grant needs an active internal user; both changes are idemp
 it can be removed) and is left out of `deescalators`. Escalating is unchanged (any internal engineer).
 entity-service does not enforce de-escalation itself, as before: csm-portal-backend decides from this response.
 
+## Approval requests (banners and announcements)
+
+Migration `0337` adds `approval_request` (generic: `entity_type` text, `entity_id`, status `pending` / `approved` / `rejected` / `cancelled`, `approved_by`, `rejected_by`, `decision_note`, a `content_hash` that is never returned). One pending row per entity (partial unique index). Requirements: `docs/requirements/approvals.md`. Code: `repository/approval_request_repo.go`, `service/approval_request_service.go`, `handler/approval_request_handler.go`, `events/approval.go`.
+
+- **Who may approve is csm-portal-backend's check** (`PermApproveRequest`: the `approver` role or admin), exactly as banners and the de-escalators: every route accepts only that backend's client id plus a forwarded signed-in person (`requireCSMPortalBackendPerson`), never `AUTH_ADMIN_ROLES` here. **The second-person rule lives here**, in `decideApprovalTx`, on the row under its lock: the requester can neither approve nor reject their own request (403 `approval_self_decision`), only the requester cancels (403 `approval_requester_only`).
+- **Banners are gated in `portalBannerRepo.Update`, in its transaction**: saving `published` needs an approved request whose `content_hash` equals `domain.BannerContentHash` of the content being saved (HTML after `StampBannerID`, both switches, start, end; never order or status), else 409 `approval_required`. A create as `published` is refused in the service (a new banner has no approval). A save that changes the content cancels the pending request. Approving re-reads the banner under its lock and refuses when it changed (409 `approval_content_changed`). `GET /portal-banners/manage` carries each banner's latest request as `approval` (`stale` is computed from the hash, never stored).
+- **Announcements keep their own state machine**; the approval request follows it in the same transaction: submit opens the request, approve (`POST /announcement-requests/{id}/approve` or the generic route) approves both, a reject or cancel sends the announcement back to draft, an edit of a pending announcement cancels the request. The announcement's author and submitter can never approve it. An announcement submitted before `0337` has no request: approving it creates one and approves it.
+- **Lock order is entity row first, then the request row** (banner save, announcement submit/edit and `decideApprovalTx` all follow it); reverse it and a decision and a save can deadlock.
+- **Events** `approval.requested` (to the approvers in the submit/create body's `notifyEmails`, which csm-portal-backend resolves from the `approver` role; cleaned by `cleanApprovalRecipients`) and `approval.decided` (to the requester) go on the shared `EVENT_HUB_TOPIC` via `approvalNotifier`. A nil publisher or a failed publish never fails the call. Both events carry `createdBy` (the banner's or announcement's author, read through `approvalCreatorEmail`), which the email shows and copies. `approval.requested` also carries what the email links to: `sampleCaseId` and `sampleProjectId` (an announcement's dry-run case and its project, from `ApprovalAnnouncementPreview`; the project is read as the system because a case is behind row-level security, and left out when that fails) or `visibleInCustomerPortal`/`visibleInCsmPortal` (a banner), read through `approvalPreviewForEmail`; a failed read only leaves the links out. csm-notification-service decodes both strictly: keep `events/approval.go` identical to its copy, and deploy it first.
+
 ## Account AI tool setting (`account.ai_tool_use_enabled`)
 
 Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE`: whether the AI tools may be used for the account. It is separate from the Novera chat flag (`ai_gen_response_enabled`, returned as `agentEnabled`).
@@ -1359,6 +1415,15 @@ LEFT JOIN salesforce_ingest_state s ON s.entity = 'account' AND s.sf_id = a.sf_i
 WHERE a.sf_id IS NOT NULL AND a.deleted_on IS NULL
   AND (s.updated_on IS NULL OR s.updated_on < '<start>' OR s.status <> 'SUCCEEDED');
 ```
+
+### Matching a Salesforce Id
+
+`salesforceIDEqual` (`internal/salesentity/client.go`, exported as `SalesforceIDEqual`) checks that a Sales Entity
+result is the record asked for. A 15-character Id is case-sensitive (`...ab` and `...AB` are different records); an
+18-character Id is those 15 characters plus 3 that record which of their letters are upper case, so it still names its
+record when its case has been changed. Both are reduced to the record's 15 characters in their real case
+(`canonicalSalesforceID`) and compared exactly; anything else is compared as it is. It used to ignore case throughout.
+A test Id needs a real suffix: `...001AAA` with a letter in its first 15 is not a valid 18-character Id.
 
 ### One row per sf_id
 
@@ -2485,20 +2550,38 @@ point, so a notification-side hiccup must not be reported to the caller as a
 failed
 create.
 
-## Attachment files held by the portal backends (Azure Blob Storage)
+## Attachment files (Azure Blob Storage, held here)
 
 Work item, comment-image and deployment attachment files (`work_item_attachment`,
 `comment_attachment`, `deployment_attachment`; `case_attachment` is an older table: nothing writes it and
-nothing lists it any more, existing rows are only moved with their ticket) are read and written by the portal backends (`apps/customer-portal/backend`,
-`apps/csm-portal/backend`) in Azure Blob Storage, through `libs/azblobstore`. **This service never
-touches a file**: it has no file store and needs no storage setting. It keeps the access checks (the
-caller's own row-level security), the three attachment tables, the size and type rules, and the
-storage key layout (`filestore.Key`, the same layout the migrated files use).
+nothing lists it any more, existing rows are only moved with their ticket) live in Azure Blob Storage, and
+**this service is the only one that talks to it** (`libs/azblobstore`, `service.StoredAttachmentFileService`
+in `stored_attachment_files.go`). The portal backends (`apps/customer-portal/backend`,
+`apps/csm-portal/backend`) forward a browser's bytes to the routes below and stream the answer back, and
+`integrations/csm-notification-service` reads an email's images the same way; none of them holds a storage
+setting or a storage key. This service also keeps the access checks (the caller's own row-level security),
+the three attachment tables, the size and type rules, and the storage key layout (`filestore.Key`, the same
+layout the migrated files use).
+
+**Storage settings** (all optional together; `Config.Validate` refuses a partial set): `AZURE_STORAGE_ACCOUNT`
+and `AZURE_STORAGE_CONTAINER`, plus how to sign in: **an Entra app (recommended)** `AZURE_TENANT_ID` +
+`AZURE_CLIENT_ID` + `AZURE_CLIENT_SECRET` with the role "Storage Blob Data Contributor" on the one container, or
+`AZURE_STORAGE_KEY`, or `AZURE_STORAGE_CONNECTION_STRING` (Azurite). Optional `AZURE_STORAGE_ENDPOINT` (Azurite) and
+`AZURE_STORAGE_CREATE_CONTAINER=true` (development only: creating a container needs account-level rights). Unset,
+the file routes answer 503 and everything else works. An unreachable container at startup is **logged, not
+fatal** (this service serves the whole platform; each transfer reports its own failure). The secret lives in the
+secret store, never in the repo or a log. `ATTACHMENT_MAX_CONCURRENT_TRANSFERS` (default 32) bounds the chunks
+and downloads in flight; one over the limit is refused with a 429 and retried by the portal, so a burst of
+large uploads cannot take every connection from the rest of the API.
 
 Routes, registered only when `db != nil` (otherwise 404): `POST /attachments/upload`,
-`POST /attachments/upload/{id}/authorize`, `POST /attachments/upload/{id}/confirm`,
-`POST /attachments/locate`, `GET /attachments/inline/{id}/location`, `POST /attachments/delete`,
-`POST /attachments/uploads/cleanup` and `POST /attachments/uploads/cleanup/acknowledge`. Code:
+`PUT /attachments/upload/{id}/chunks/{index}`, `GET /attachments/upload/{id}/chunks`,
+`POST /attachments/upload/{id}/confirm`, `GET /attachments/download/{id}/content`,
+`GET /attachments/inline/{id}/content`, `POST /attachments/delete`,
+`POST /attachments/uploads/cleanup` and `POST /attachments/uploads/cleanup/acknowledge`. The ones that carry a
+file have their own longer request limits (`attachmentRequestTimeout` in `internal/server`: a chunk 10 minutes, a
+confirm 10 (it copies a staged file inside Azure), a download 30, an inline image 5; every other route keeps `REQUEST_TIMEOUT`), and the handler extends the server's
+read and write deadlines for them too. Code:
 `internal/filestore` (the key layout), `service.StoredAttachmentService` (`stored_attachment_service.go`,
 `stored_attachment_backend.go`), `repository.StoredAttachmentRepository`, `handler.StoredAttachmentHandler`.
 
@@ -2510,12 +2593,13 @@ it never lists a pending, failed or deleted row. Attachments have no data source
 `GET /attachments/{id}/case`, `PATCH /attachments/{id}`, `DELETE /attachments/{id}`) and the base64
 `attachments` array of `POST /cases` were all removed. Every request decoder rejects an unknown field, so
 a client that still sends `attachments` on create-case gets a 400; a case is created without files and
-they are uploaded afterwards. A comment image is authorized through `GET /attachments/inline/{id}/location`,
-not through the removed parent-case route.
+they are uploaded afterwards. A comment image is read through `GET /attachments/inline/{id}/content`, not
+through the removed parent-case route. The routes that used to hand a backend a storage key (`authorize`,
+`locate`, `inline/{id}/location`, `inline/{id}/relocated`) were removed when this service took over the files.
 
-**The storage key is internal.** `authorize`, `locate` and `inline/{id}/location` return a
-`storageKey`. It is for the portal backend that asked and **must never be sent to a browser**: a
-backend must strip it from anything it forwards. Every response is `Cache-Control: no-store`.
+**The storage key never leaves this process.** No route returns one, so there is nothing for a backend to
+strip. A file's response says nothing about where it is stored, and a storage error is logged here and answered
+as a fixed message (`storeError`).
 
 **Access is the caller's own.** The repository holds a `*Scoped`, so reads and the INSERT run
 under the attachment tables' RLS (migration 100026): an external caller needs to be a
@@ -2535,25 +2619,34 @@ in the upload, locate and delete paths. The three tables have no row-level id de
    and `expiresAt`. `expiresAt` is when an unconfirmed upload may be cleaned up
    (`abandonedUploadAge`, 24h). Charged one unit of the per-caller allowance (60 per minute, in
    memory and per pod).
-2. The backend receives the file from the browser in chunks and, **for every chunk**, calls
-   `POST /attachments/upload/{id}/authorize` (`{type}`). It checks, as the caller, that the upload is
-   theirs, still `PENDING` and its work item still open, and returns `storageKey`, the declared
-   `sizeBytes`/`contentType`, `maxBytes` and `name`. So access removed part-way stops the upload, and
-   the backend never takes a path from the browser. Not charged against the allowance (a 100 MiB file
-   is a handful of calls).
-3. After the last chunk the backend commits the file, then calls
-   `POST /attachments/upload/{id}/confirm` with `{type, sizeBytes, contentType?}`. This service cannot
-   look at the file, so it trusts what the (internal) backend reports but **checks it against the
-   declaration and the limits**: `sizeBytes` is required (400 without it, and that does not fail the
-   upload), must equal the declared size and not exceed the limit, and for a comment image
-   `contentType` (the type the backend found by reading the bytes) must be PNG, JPEG or WebP. A refusal
-   records the row `FAILED` and **the backend must then delete the file it committed**. The row is
-   marked `COMPLETE` with the key from `storageKeyFor`. A repeated confirm answers the same.
-4. Read: `POST /attachments/locate` (`{type, id}`) checks the caller may see the attachment and returns
-   its `storageKey`, or `available: false` with a reason (`NOT_STORED`, `FAILED`, `DELETED`); an
-   attachment the caller cannot see is 404. Charged one unit of the per-caller allowance.
-   `GET /attachments/inline/{id}/location` is the same for an inline image (comment row first, then a
-   migrated work-item image; `410 attachment_removed`). Not charged.
+2. The browser sends the file to its portal backend in 8 MiB chunks, and the backend forwards **each chunk**
+   to `PUT /attachments/upload/{id}/chunks/{index}?type=` (the body is the bytes, with a Content-Length).
+   This service checks, as the caller, that the upload is theirs, still `PENDING` and its work item still
+   open, that the index and size stay within the largest file allowed, then stages the block in Azure under
+   the key it computed itself (`storageKeyFor`; no path ever comes from the browser). So access removed
+   part-way stops the upload. A chunk may be sent again (a retry overwrites the same block), in any order,
+   and a few at a time; `GET /attachments/upload/{id}/chunks` lists the stored ones so an interrupted upload
+   resumes. Not charged against the per-caller allowance (a 100 MiB file is a handful of calls) but it does
+   take one of the bounded transfer slots.
+3. After the last chunk `POST /attachments/upload/{id}/confirm` with `{type, chunks}`. This service commits the
+   blocks into the file, **reads the real size itself** and runs the final checks: the size must equal the
+   declared size and not exceed the limit, and for a comment image the declared type (a PNG, JPEG or WebP) must
+   hold. A refusal records the row `FAILED` **and this service removes the file** (`refusalIsFinal`: a
+   validation, forbidden, not-found or gone refusal, or the work item having been closed). A failure that may
+   pass (a concurrent confirm, a rate limit, a storage hiccup) keeps the file so the confirm can be retried.
+   The row is marked `COMPLETE` with the key. A repeated confirm answers the same; a missing chunk is a 409.
+4. Read: `GET /attachments/download/{id}/content?type=` checks the caller may see the attachment and streams
+   it as an opaque download (`Content-Disposition: attachment`, `nosniff`, a sandboxing CSP, a single `Range`
+   honoured; a range past the end is a 416 with the size). An attachment the caller cannot see is 404, a
+   deleted one 410 `attachment_removed`. Charged one unit of the per-caller allowance.
+   `GET /attachments/inline/{id}/content` is the same for a comment image (comment row first, then a
+   migrated work-item image), shown only as PNG, JPEG, GIF or WebP and otherwise octet-stream; not charged.
+   **A description image still in the project's drafts folder is moved on the first read after its case
+   exists** (`relocateInlineImage`: copy, commit, check the size, record the new key through
+   `InlineImageRelocated`, then remove the old file; any failure leaves the old file and the image is read
+   from where it is). **`?workItemId=` is for internal callers with no access rules of their own** (the
+   notification service building an email about one case): the image is returned only when it is linked to
+   that record, never when it is another record's or a draft; otherwise it is a 404, and the file is not read.
 5. Delete: `POST /attachments/delete` marks the row `DELETED` (soft delete; `deleted_on`/`deleted_by`,
    migration 0249). Only the person who uploaded it may delete (403 otherwise), **or a portal admin through
    the CSM portal backend**: the backend sets `asAdmin: true` in the body when the caller's token roles give
@@ -2562,10 +2655,72 @@ in the upload, locate and delete paths. The three tables have no row-level id de
    against a second `AUTH_ADMIN_ROLES` list here; from any other caller the flag is ignored and the 403 stands;
    the audit line carries `adminOverride`). Never once the work item
    is closed (409), even for an admin, an image embedded in a comment is not deleted on its own (400), and a repeated
-   delete answers 204. It **does not remove the file**: the backend removes it afterwards, so it
-   should `locate` first to get the key. A `DELETED` attachment has no file to download, and the case
+   delete answers 204. It marks the row first, then **moves the file to `csm/archive/<number>_<name>`**
+   (`filestore.ArchiveKey`, best effort: the copy needs an account key, and a file that cannot be copied stays
+   where it is). **Nothing removes the archive yet**: add an Azure lifecycle rule on that prefix (delete 30 days
+   after last modification, which is the delete time) or a scheduled job. A draft attachment can be deleted too
+   (the parent is found with `parentOf`, like an upload). A `DELETED` attachment has no file to download, and the case
    attachment lists and the activity feed skip it (`listedStoredAttachmentSQL`, which also hides
    `FAILED` rows and uploads still in flight). Each delete writes an `attachment deleted` audit line.
+
+**Attachment limits for the portals.** `GET /attachments/limits` (any authenticated caller, `Cache-Control: private, max-age=300`)
+answers `{maxFileBytes, maxInlineImagesTotalBytes, directTransferThresholdBytes}`: the largest attachment (the direct-upload maximum while direct uploads are on and above
+`ATTACHMENT_VIA_PORTAL_MAX_MB`, else that limit), the inline-image total, and the size above which a file goes direct (`ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB`, 0 while direct transfers are off; the webapps use it to pick the download path). The portal webapps read it through their backends instead of
+keeping a copy in their own `window.config`; the checks at upload start and confirm stay the authority.
+
+**Direct transfers (large files, off by default).** The settings are `ATTACHMENT_DIRECT_UPLOAD_ENABLED`, `ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB` and
+`ATTACHMENT_DIRECT_UPLOAD_MAX_MB`; the older names (`ATTACHMENT_DIRECT_TRANSFERS_ENABLED`, `ATTACHMENT_DIRECT_MIN_MB`, `ATTACHMENT_DIRECT_MAX_MB`) still work
+with a logged warning, and the new name wins when both are set. At startup a warning (`warnAttachmentSizeSettings`) names a
+size gap (`ATTACHMENT_VIA_PORTAL_MAX_MB` below `ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB`: a file in between is refused) or an
+`ATTACHMENT_DIRECT_UPLOAD_MAX_MB` that does not raise the limit (not above the portal limit). With `ATTACHMENT_DIRECT_UPLOAD_ENABLED=true` a file above
+`ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB` (default 16) can go between the browser and Azure through short-lived signed links, so
+its bytes pass through neither a portal backend nor this service (`WithDirectTransfers`, `LinkStore`,
+`azblobstore.UploadLinks` / `DownloadLink`). Smaller files and every inline image keep the path above, where each
+chunk and read is checked. Links are signed with the account key, or with a user delegation key when the store signs in as an Entra app (the
+app then also needs "Storage Blob Delegator" on the storage account), so this needs `AZURE_STORAGE_KEY`, a connection
+string with a key, or the Entra app. Without any of them it stays off and logs why (`directTransferOptions`). The storage account needs CORS for the portal origins.
+
+- `POST /attachments/upload` answers `directUpload: true` when the declared size is above the threshold.
+  `POST /attachments/{id}/upload-links?type=` then makes the checks of a chunk once (the caller's own `PENDING`
+  upload, its work item open, the size within the largest file allowed) and returns one write-only link per chunk
+  (`links[i]` for chunk `i`, `chunkBytes` long, the last shorter), valid for a time that grows with the size
+  (`directLinkTTL`: 5 minutes up to 50 MiB, 7 up to 100, then 10, 15 and 20 up to 250, 500 and 1024 MiB). The browser
+  PUTs each chunk to its link and calls the ordinary confirm, which commits the staged blocks and **reads the real
+  size**: a link cannot cap how much is sent, so an oversize file is refused there and removed. Both paths stage the
+  same block ids, so a browser that cannot reach Azure falls back to the chunk route for the same upload.
+- **Staged is decided when the upload starts.** `InitiateUpload` sets `staged` on the upload row (migration 0283) for
+  an ordinary file above `ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB` while links can be signed (`startsStaged`), answers
+  `directUpload` from it, and every later step reads the row, never the current config. So the key and the size cap
+  of an upload in progress stay the same if the flag is switched, rolled back or differs between replicas.
+- **The links never write the file readers use.** A write link is for a whole blob and stays valid after the confirm, so
+  a staged upload is put together under a staging key, `<key>.upload` (`uploadKey`): the links, `PutChunk` and
+  `ListChunks` all use it. Confirm commits and checks the blocks there, `Copy`s the file to its own key inside Azure
+  (`azblobstore.Copy`, pinned to the ETag of the file that was checked, so one replaced since is refused with a 400 and
+  removed), checks the copy has the size that was checked, records it, and deletes the staging file; a refusal deletes
+  both. A leftover link can then only write a file nothing reads. A smaller upload has no links and is put at its
+  own key as before. The upload cleanup removes an abandoned upload's
+  staging chunks and anything at its own key (`azblobstore.Discard`, which also drops chunks that were never committed:
+  `Delete` cannot reach them) before it marks the row FAILED; if they cannot be removed the row stays PENDING and is
+  tried again on a later run.
+- **Pending staged uploads are limited.** A link cannot cap how much is sent, so each caller may have at most 10
+  staged uploads started and not finished (`maxPendingStagedUploads`, counted over the last 6 hours,
+  `pendingStagedUploadWindow`): the next one at the start is refused with a 429. Other uploads are not counted.
+- `POST /attachments/{id}/download-links?type=` makes the checks of a download (`LocateAttachment`, charged one unit
+  of the per-caller allowance) and returns a read-only link valid for the same size-based time (`directLinkTTL`), signed to answer
+  as `attachment` of the file's name with `application/octet-stream`. A resumed download asks for a new link.
+  With direct transfers off it answers 404 ("not available"), which the backends pass on without logging an error and
+  the webapps answer by streaming the file.
+- **Size limit.** A staged upload may be up to `ATTACHMENT_DIRECT_UPLOAD_MAX_MB` (default and at most 1024 MB) instead of
+  `ATTACHMENT_VIA_PORTAL_MAX_MB` (`limitForUpload`); the confirm holds the file to it and the answer of the upload start reports
+  it as `maxBytes`. **The chunk route stays at `ATTACHMENT_VIA_PORTAL_MAX_MB`** (`ChunkRouteMaxBytes`): a file above it is refused
+  there with a message, so the portal backends and the gateway never carry more than they are built for. The browser's
+  fallback to the chunk route therefore works for a file up to `ATTACHMENT_VIA_PORTAL_MAX_MB` only; a larger one must go direct.
+- **Expiry.** A link that expires part-way is not a failure: `POST .../upload-links` can be called again for a PENDING
+  upload and returns fresh links, and the browser carries on with the chunks it has not sent (the staged blocks stay).
+- Links are credentials: the answers carry `Cache-Control: no-store` and nothing logs a link.
+- **What is lost against the proxy:** access removed after the links are issued does not stop that upload or
+  download, and the `nosniff` / CSP headers of the proxy are not sent by Azure (the signed `attachment` disposition
+  and octet-stream type are what keep a download from being rendered).
 
 **Inline comment images** are uploaded against the work item before the comment exists, so a new image
 is a `comment_attachment` row with `comment_id` NULL and `work_item_id` set (migration 0150), visible
@@ -2608,14 +2763,17 @@ transaction is marked internal for that one statement, as `insertAsCheckedProjec
 A machine caller (no user token) is not held to the minimum.
 A linked file keeps its `workitems/drafts/attachments/` storage key (the row holds the key, nothing moves).
 **An abandoned draft is cleaned up.** A PENDING one is marked FAILED by the ordinary cleanup after 24 hours. A
-COMPLETE one whose case was never created is handed over by `POST /attachments/uploads/cleanup` in `orphans`
-(`type: "work_item"`, with its storage key; `ListUnlinkedReportDrafts`, served by
-`idx_work_item_attachment_unlinked_drafts`) once it is 25 hours old, and marked DELETED only when the caller
-acknowledges it, exactly like a comment image. The 1 hour past 24 is deliberate: `POST /cases` refuses a draft
-older than 24 hours (`reportDraftUsableAge`, `ListReportDrafts` takes a `notBefore`), so a draft is never linked to a
-case after its file was handed over for deletion. A form left open more than a day gets a 400 and the file must be
-attached again. Still not built: the job in the portal backends that deletes the files and acknowledges them (it is
-missing for comment images too).
+COMPLETE one whose case was never created (`ListUnlinkedReportDrafts`, served by
+`idx_work_item_attachment_unlinked_drafts`) is removed by `POST /attachments/uploads/cleanup` once it is 25 hours old:
+**this service deletes the file from Azure itself and marks the row DELETED in the same run** (`removeFile`; the same
+for an unlinked comment image). A file that cannot be removed now keeps its row COMPLETE and goes to the back of the
+queue (`RecordCleanupAttempt`), so the next run tries it again; a file already gone counts as removed. Only with no
+storage configured does the response hand such a file over in `orphans` (`type`, with its storage key) to be removed
+and acknowledged by the caller, as before (`POST /attachments/uploads/cleanup/acknowledge`). The 1 hour past 24 is
+deliberate: `POST /cases` refuses a draft older than 24 hours (`reportDraftUsableAge`, `ListReportDrafts` takes a
+`notBefore`), so a draft is never linked to a case after its file was removed. A form left open more than a day gets a
+400 and the file must be attached again. The route is internal-only and meant to be called on a schedule; **nothing
+calls it yet** (a daily `csm-scheduled-tasks` task is all that is missing, and it needs no storage access).
 
 **Description images (uploaded before the record exists).** A rich-text description can show inline images
 before its case exists. `POST /attachments/upload` with `type: "comment"` takes `projectId` INSTEAD of
@@ -2658,6 +2816,21 @@ first would lose the key if the response were lost; this way nothing is lost and
 Acknowledge only marks an id that is still an orphan (re-read from the unlinked list), so it cannot be
 used to delete an arbitrary image; others are counted as `skipped`. An unlinked image with no file is
 marked `DELETED` straight away. A draft description image (no work item, `project_id` set) is abandoned after 24 hours like an unlinked comment image; a LINKED one (`description_image = true`) is never listed (`ListUnlinkedImages` filters `description_image = false`).
+
+**Retention.** `POST /attachments/retention/expire` (internal callers only, meant for a scheduled job) removes the
+files of work item attachments whose work item has been closed for `closedForDays` (at least 30, so a typo cannot
+remove recent files): it first claims the row (`ClaimExpired`: status `EXPIRED` with `expired_on`, migrations 0284 and 0285, only while the
+work item is still closed since before the cutoff), and only then deletes the file from Azure, so a case reopened
+after the list was read keeps its files (the row is skipped, neither expired nor failed). It handles at most `limit`
+(default 100, max 500) per call, with a `dryRun` that only lists the numbers. A file that cannot be removed gives its
+row back (`ReleaseExpired`: `COMPLETE` again, `updated_on` bumped); the list is ordered by `updated_on` first, so
+such a row goes behind the others instead of heading every page. If the give-back itself fails, the row stays
+`EXPIRED` with its file in the container and the log line names the storage key. "Closed" is the work item's own `state = 'CLOSED'` and
+`closed_on` (`caseLikeOwnStateColumn`, `caseLikeOwnClosedOnColumn`), so it covers the five case-like types (case,
+engagement, service request, security report analysis, announcement); other work item types are not covered yet.
+An `EXPIRED` row is hidden from customers' lists like a deleted one, shown to internal callers with status `expired`,
+and a download answers 410 `attachment_expired`. Comment images are not touched. This is the permanent removal; it is
+separate from a person's delete, which moves the file to the archive folder.
 
 **Audit.** Each upload start, link, delete and cleanup writes an `audit: true` line with the
 `callerId` (the user's UUID, else the client id of a machine caller), the `correlationId`, the kind and
@@ -11200,6 +11373,13 @@ still not one of the operations `AccessService` is wired into (see that
 section's "Not yet wired" list), and the `x-user-id-token` is read only to
 attribute writes (`created_by`/`updated_by`, `opened_by_id`).
 
+**Create needs the case in an open working state** (`callRequestOpenCaseStates`: WORK_IN_PROGRESS,
+AWAITING_INFO, WAITING_ON_WSO2, SOLUTION_PROPOSED, REOPENED), checked inside the INSERT's own WHERE
+on the case's own extension row locked `FOR SHARE` (`callRequestOpenCaseStateLocked`), so a closure
+committed mid-statement is seen; any other state is a 409 naming it, a missing case stays 404. Announcements
+are not checked. The legacy system refused the rest; the CSM portal's `CALL_REQUEST_ALLOWED_CASE_STATES`
+is the same list, so change both together.
+
 All four `CallRequestService` methods are implemented. `state` maps to
 `customer_call_state_enum` by upper/lower-casing (all eight labels match
 `domain.CallRequestStateType` exactly -- `CANCELED` both sides, no spelling
@@ -12993,9 +13173,11 @@ Spec: `docs/requirements/product-led-growth.md`. Routes are wired in `internal/s
 - **Registration run.** A pairing has one attached registration run; if it ever had more, every reader (validation queue and apply, analytics, the organisation page) takes the oldest, via `registrationRunOrder`, the run the job writes to.
 - **Counting.** Each organisation is counted once, under its entry (earliest) registration (`entryRegistrationOnly`). The Overview registration trend is a daily, zero-filled "Choreo Cloud Registrations" total (first series) plus one line per region: the 5 busiest in the period, lower-cased, the rest as `OTHER (region)`. Only registrations with a region are counted, so the total is the sum of the region lines.
 - **Chart drill-down.** `POST /plg/analytics/dashboard/registrations` lists the registrations behind one chart segment (`plg_analytics_drilldown_repo.go`). It reuses the dashboard's own cohort and top-N folding (`entryRegistrationOnly`, `foldRemainder`, the region/UTM predicates), so a segment's total equals the chart's count; change a chart's counting and the drill-down's predicate together (`plg_analytics_drilldown_integration_test.go` compares every segment). The trend names its remainder line `OTHER (region)`, the bars name theirs `OTHER`, so the trend branch maps the one to the other. A drill-down is a live filter, not a snapshot: it takes the chart's start date and reads up to now, so a registration that lands after the chart loaded can change a total or move a source into or out of the remainder, and a reopened link shows the cohort as it is today. Rows carry the company id only, never a name or email: the portal's audited reveal is the only way to read identity.
+- **Weekly report table.** `POST /plg/analytics/eligible-corporate-registrations` (service credential only: a row carries the owner's Cloud user id, which the portal's drill-down never returns) lists each organisation's entry registration in the period whose owner's email is `CORPORATE` and whose registration outcome is `ELIGIBLE`, newest first, with the period's total (`limit` default 200, at most 1000). `csm-scheduled-tasks`' `plg_overview_report` reads it with `GET /plg/analytics/dashboard` and looks the owner's email up in the Cloud Directory itself, so entity-service stores and returns no email.
+- **Activation.** `plg_org_platform.activated_on` (migration 0353) is when an organisation first opened a product's console, set by the activation task's `POST /plg/registrations/ingest` events (`existingOrganizationOnly`) and only inside the organisation's trial (`activationTrialDays`, else `expired`): a product the event adds is activated from it, a pairing already there (the entry product) only has the time recorded, and the time only ever moves earlier, so a repeat or a backfill is safe (`markActivated`; status `updated` when it changed, else `unchanged`). A time before the pairing registered is held at it. The Overview's `activationsByProduct` counts pairings by `activated_on` in the period; its drill-down dimension `activatedProduct` lists the same pairings (its own cohort, not the entry registrations).
 - **Region.** A signup's region (Moesif `metadata.region`) is `plg_registration_metadata.region`, handled exactly like `preferred_language` (same cleaning and length cap, kept once known); the dashboard's `registrationsByRegion` counts entry registrations by it (a registration with no region is left out; busiest 10 and `OTHER`; a region literally named "other" is listed as `OTHER (region)`, so it never shares a label with the remainder).
 - **Search `query`** (organisation and registration lists) matches the Cloud organisation id (`moesif_company_id`) only, case-insensitive substring; name and email are the separate `organizationName` / `registeredEmail` filters. The registrations list reads it from `plg_organization` in a subquery, as the view has no company id.
-- **Health** defaults to `NONE` (migrations 0281/0282) until an engineer marks it.
+- **Health** defaults to `NONE` (migrations 0281/0282) until an engineer marks it. The subscription tier gained `ENTERPRISE` (a negotiated contract) and `SUSPENDED` (the trial ended and nothing was bought) in 0351 and 0352; neither has dates, and Suspended is a tier, not a health. Both lists, organisations and registrations, filter by `subscriptionTiers` and `healthStates`; the organisation list matches an organisation with a pairing in any of them, the registration list the row's own.
 
 ## OpenAPI spec
 
@@ -13188,6 +13370,107 @@ of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, 
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
 clause is untouched.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
+
+## WSO2 Cloud orgs' monthly active users (migration 0323)
+
+`wso2_cloud_org_mau` holds, per WSO2 Cloud org (Moesif's company id, lower-cased) and month (its first day, UTC),
+how many different people used the WSO2 Cloud console; `wso2_cloud_mau_month` records each month computed, so an org
+with no row for a computed month reads 0, and a month never computed is not listed. A month is read only once
+`complete` (migration 0391): the job's last batch of a computation sends `final: true`, which sets it; it is never
+cleared, so a month already read keeps being read while a later computation is part way through, and a month whose
+first computation stopped part way stays unknown rather than 0. The final batch also deletes the month's counts
+from older computations, so an org a newer computation left out reads 0 rather than its old count. csm-scheduled-tasks'
+`wso2_cloud_mau` job counts them from Moesif once a day and posts them in batches of at most 500 to
+`POST /wso2-cloud/monthly-active-users` (`serviceOnly`); a later computation replaces a count, an older one finishing
+late never does: a batch whose `computedAt` is before the month's latest one writes nothing (`recorded: 0`), and the
+batches of one computation share their `computedAt`, so all of them write. `items` and each `activeUsers` are required (an
+empty `items` is a computed month with no activity; a missing or null one is refused). `GET /wso2-cloud/organizations/{orgId}/monthly-active-users?months=12` (`internalOnly`,
+1 to 24) serves the CSM portal's org page. Counts only: no user id, name or email is stored. **Not audited:** both
+tables are excluded from the audit log (`exclude_from_audit`, called before the tables are created, so the new-table
+warning stays quiet): the rows are counts the job recomputes, not anyone's edits.
+
+## WSO2 Cloud requests: the Salesforce side of an upgrade (migration 0312)
+
+**Audited (migration 0325).** Every change to a request, and a cancellation (which deletes the row), is in the
+field-level audit log under the person who made it: each write method of the service passes the caller's email to
+`repository.WithAuditActor`, and the repository's `writeAsActor` sets `app.audit_actor` in the write's own transaction.
+The claim columns are left out, and the two free-text columns (`reason`, the note; `remark`, the approver's comment)
+are masked: logged as changed, by whom and when, with the value `[hidden]`, because free text can hold personal data
+and the audit log cannot be corrected or erased row by row. Both stay on the row (decided requests are never deleted),
+so only a cancelled request's note is lost. A new write must name the person too, or its change is logged under the
+database role.
+
+`wso2_cloud_request` (migration 0311) stores the CSM portal's WSO2 Cloud tab requests; the CSM backend applies an
+approved change in WSO2 Cloud. An `upgrade_organization` request now carries `upgradeKind` (required on create):
+
+- Both kinds name `region` (`us`/`eu`, the Organization__c picklist): WSO2 Cloud runs a billing API per region and
+  the CSM backend applies the upgrade through that one. The database check only forbids it outside upgrades.
+- **`internal`** never touches Salesforce: no account, no check, no link.
+- **`customer`** names `salesforceAccountId` and `salesforceProjectId` too. `Create` reads
+  the Account through Sales Entity and refuses one with no active opportunity (409 `wso2_cloud_no_subscription`;
+  "active" is Sales Entity's `isOnlyActiveOpportunities`); the project must be one of the account's (400) with no
+  other org linked to it (409 `wso2_cloud_project_taken`; read from the org records under the account), no other
+  org's customer upgrade here naming it that is pending or approved and not linked yet (409, same code; migration 0390
+  also makes a second pending one on the same project a unique-index conflict), and the org's own Organization__c
+  record must not be linked to another project, nor under another account that has an active subscription (409: the
+  link would be refused). `checkCustomerUpgradeLinkable` runs these on `Create` and again on `Claim`, so a link that
+  would fail is caught before WSO2 Cloud changes. Both Ids are
+  stored as Salesforce spells them (18 characters, `sf_account_id`, `sf_project_id`). A customer upgrade raised before
+  projects were recorded has no project and its link names the account only.
+- Upgrades raised before 0312 have a NULL kind and are treated as internal.
+- **No names are stored** (migration 0314 drops `target_label`): WSO2 Cloud's Directory API terms say not to store
+  an org's handle or a user's email, so a request keeps only `targetId` and the CSM portal looks the rest up when it
+  shows the request.
+- An upgrade may name `contractEnd` (`contract_end DATE`, migration 0312, upgrades only): the last day of the
+  customer's contract, after today and at most ten years ahead. The CSM backend sends it to WSO2 Cloud as the
+  upgrade's `contract_end`.
+- **`raise_ai_credit_limit`** (migration 0313) raises an org's monthly allowance of console agent AI credits: it
+  names `region`, `creditLimit` (the full new allowance, 1 to 100,000,000), `creditLimitExpiresOn` (today to a year
+  ahead) and a `reason`, plus, for the approver, the `previousCreditLimit` and `creditPlanCode` the requester saw.
+  Someone else approves it (no customer path); the CSM backend then creates a "replace" entitlement override in
+  WSO2 Cloud's billing. One pending raise per org, like every other type.
+- A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
+  soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
+  stay refused. "Your own" is `sameWSO2CloudPerson`: the same email, or the same name before the @ on another
+  domain (staff can hold accounts on more than one company domain), so a requester cannot approve from their other
+  address. A claim's holder is matched the same way.
+- **Only the CSM backend may decide, claim, apply or cancel** (`requireCSMPortalBackend`: `Resolve`, `Claim`,
+  `ReleaseClaim`, `SetBillingAccount`, `LinkSalesforce`, `Delete` need the caller's client id to be
+  `CSM_PORTAL_BACKEND_CLIENT_ID`, as banners and de-escalation do). The approver role (`wso2_cloud_approver` or
+  admin) and the cancel rule are checked there only; this service has no role list. Unset refuses them all, so set
+  it locally too.
+- **A claim holds a request while its approval is applied** (`apply_claimed_by` / `apply_claimed_until`, migration
+  0311): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
+  included, holds one that has not lapsed), `Resolve` drops it. **An approval needs the approver's own live
+  claim** (the change was applied under it; a lapsed claim may have let someone else claim and apply it again, so
+  that approver is refused with a 409 and approves again), and `Resolve` re-runs the date check below as of when the claim was taken (so a change applied just before UTC
+  midnight is still recorded after it); a rejection
+  needs no live claim, so it is refused for everyone, the holder too, while one holds,
+  `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied
+  in WSO2 Cloud cannot be rejected or cancelled half-way. A claim is also refused (409) when the request's dates
+  have passed since it was raised (`checkWSO2CloudDatesStillAhead`: contract end no longer after today, AI credit
+  allowance ending before today, UTC), checked before the Salesforce reads and again as of when the claim was granted
+  (released if midnight passed in between), so nothing already over is sent to WSO2 Cloud.
+- **The link call** gets at most 20s and always leaves 5s of the request's deadline; its outcome is stored on a
+  detached context, so a slow Salesforce or a caller that gave up is recorded as a failed link (safe to retry), and
+  a late failure never overwrites a recorded `linked`.
+
+`internal/service/wso2_cloud_request_salesforce.go` holds the rest, all `internalOnly`:
+`GET /wso2-cloud/organizations/{orgId}/salesforce` (the org's record and account), `GET
+/wso2-cloud/salesforce-accounts/{accountId}` (check an id before raising; the account comes with its `projects`, at most
+100, each with the org already linked to it), `GET
+/wso2-cloud-requests/{id}/salesforce-account` (the CSM backend re-checks the subscription before applying an approval)
+and `PUT /wso2-cloud-requests/{id}/salesforce-link` (after approval: Sales Entity's `PUT /organizations/{organizationId}/link` with the
+org's UUID, handle, region, the account and the project, so the org goes under the account and is linked to the project,
+diagram steps ② and ③). The handle comes in the PUT's body (`{"handle"}`), read by the CSM backend from WSO2 Cloud's
+Directory API just before; a blank one records a failed link without calling Salesforce. `allowMove` is sent only when the org's record sits under another account with no active
+subscription (`moveAllowed`: an org is created under a default account while the customer may pay through another);
+a record under an account that has one is left there and the link fails with `ORG_OTHER_ACCOUNT`, as a wrong account id
+is more likely than a default account, and a failed read moves nothing. The link's outcome is stored
+(`sf_link_status` linked/failed, `sf_link_error`), and a refusal or an unreachable Salesforce is a failed link with a
+reason, not an error, so the same PUT retries it. The Sales Entity client is optional (`SALES_ENTITY_*`): without it
+customer upgrades are a 503 and internal ones still work. The link path is built in one function
+(`salesentity.organizationLinkPath`).
 
 ## Product discussions (internal GitHub issues raised from a case)
 

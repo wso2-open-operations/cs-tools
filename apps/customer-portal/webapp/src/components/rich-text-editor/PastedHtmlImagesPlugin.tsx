@@ -24,7 +24,7 @@ import {
   startImageUpload,
   type ImageUploadHandler,
 } from "@components/rich-text-editor/localImageUpload";
-import { inlineImageMaxBytes } from "@config/attachmentLimitsConfig";
+import useAttachmentLimits from "@api/useAttachmentLimits";
 
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const DATA_IMAGE = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/\s]*={0,2})$/i;
@@ -76,6 +76,7 @@ export default function PastedHtmlImagesPlugin({
   onImageUpload?: ImageUploadHandler;
 }): null {
   const [editor] = useLexicalComposerContext();
+  const { maxInlineImagesTotalBytes } = useAttachmentLimits();
   const handlersRef = useRef({ onPasteError, onImageUpload });
   useEffect(() => {
     handlersRef.current = { onPasteError, onImageUpload };
@@ -109,7 +110,7 @@ export default function PastedHtmlImagesPlugin({
           ).length;
           // Read once, before anything is inserted.
           let slots = remainingImageSlots(editor) - retained;
-          let bytesLeft = remainingImageBytes(editor);
+          let bytesLeft = remainingImageBytes(editor, maxInlineImagesTotalBytes);
           let reported = false;
           const report = (reason: "size" | "type" | "count") => {
             if (!reported) refuse?.(reason);
@@ -129,7 +130,7 @@ export default function PastedHtmlImagesPlugin({
             let file: File | null = null;
             let refusal: "size" | "type" | "count" | null = null;
             if (!info || !ALLOWED_TYPES.has(info.type)) refusal = "type";
-            else if (info.bytes > inlineImageMaxBytes()) refusal = "size";
+            else if (info.bytes > maxInlineImagesTotalBytes) refusal = "size";
             else {
               file = dataUriToFile(src);
               if (!file) refusal = "type";
@@ -160,7 +161,7 @@ export default function PastedHtmlImagesPlugin({
         },
         COMMAND_PRIORITY_HIGH,
       ),
-    [editor],
+    [editor, maxInlineImagesTotalBytes],
   );
 
   return null;

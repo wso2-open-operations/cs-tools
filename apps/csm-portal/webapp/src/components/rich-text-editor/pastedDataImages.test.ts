@@ -19,6 +19,7 @@ import { dropDataImagesMatchingFiles, uploadPastedDataImages } from "@components
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 const room = { count: 0, bytes: 0 };
+const MAX_BYTES = 1024 * 1024;
 const dom = (html: string) => new DOMParser().parseFromString(html, "text/html");
 
 describe("uploadPastedDataImages", () => {
@@ -26,7 +27,7 @@ describe("uploadPastedDataImages", () => {
     const upload = vi.fn((file: File) => (file ? "blob:http://localhost/abc" : ""));
     const doc = dom(`<p>Hi</p><img src="${PNG}">`);
     const refused = vi.fn();
-    const left = uploadPastedDataImages(doc, room, upload, refused);
+    const left = uploadPastedDataImages(doc, room, upload, refused, MAX_BYTES);
     expect(upload).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls[0][0].type).toBe("image/png");
     expect(doc.querySelector("img")?.getAttribute("src")).toBe("blob:http://localhost/abc");
@@ -38,7 +39,7 @@ describe("uploadPastedDataImages", () => {
   it("removes the image and says so when there is no uploader", () => {
     const doc = dom(`<img src="${PNG}">`);
     const refused = vi.fn();
-    uploadPastedDataImages(doc, room, undefined, refused);
+    uploadPastedDataImages(doc, room, undefined, refused, MAX_BYTES);
     expect(doc.querySelector("img")).toBeNull();
     expect(refused).toHaveBeenCalledWith("disabled");
   });
@@ -47,7 +48,7 @@ describe("uploadPastedDataImages", () => {
     const doc = dom(`<img src="data:image/gif;base64,R0lGODlh"><img src="https://x.test/a.png">`);
     const upload = vi.fn(() => "blob:x");
     const refused = vi.fn();
-    uploadPastedDataImages(doc, room, upload, refused);
+    uploadPastedDataImages(doc, room, upload, refused, MAX_BYTES);
     expect(refused).toHaveBeenCalledWith("type");
     expect(upload).not.toHaveBeenCalled();
     expect(doc.querySelectorAll("img")).toHaveLength(1);
@@ -57,7 +58,7 @@ describe("uploadPastedDataImages", () => {
   it("refuses an image once the draft is full", () => {
     const doc = dom(`<img src="${PNG}">`);
     const refused = vi.fn();
-    uploadPastedDataImages(doc, { count: 5, bytes: 0 }, () => "blob:x", refused);
+    uploadPastedDataImages(doc, { count: 5, bytes: 0 }, () => "blob:x", refused, MAX_BYTES);
     expect(refused).toHaveBeenCalledWith("count");
     expect(doc.querySelector("img")).toBeNull();
   });
@@ -66,7 +67,7 @@ describe("uploadPastedDataImages", () => {
     // PNG is 8 bytes here; line breaks in the base64 must not make it look bigger.
     const doc = dom(`<img src="data:image/png;base64,iVBORw0K\nGgo=">`);
     const upload = vi.fn((file: File) => (file ? "blob:x" : ""));
-    uploadPastedDataImages(doc, room, upload, vi.fn());
+    uploadPastedDataImages(doc, room, upload, vi.fn(), MAX_BYTES);
     expect(upload).toHaveBeenCalledTimes(1);
   });
 });

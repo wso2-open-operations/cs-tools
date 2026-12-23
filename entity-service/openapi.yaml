@@ -395,9 +395,9 @@ paths:
         Start an upload. Checks the caller may add a file to the parent (a
         REGISTERED member of its project, or internal), that the work item is not
         closed (refused for every caller), and the size and type. Records a
-        PENDING attachment and returns its id: the portal backend holds the file,
-        so the browser sends it there in chunks (the backend calls authorize for
-        each chunk), then the backend confirms. expiresAt is when an unconfirmed
+        PENDING attachment and returns its id: the browser then sends the file in
+        chunks through its portal backend, which forwards each to PUT
+        /attachments/upload/{id}/chunks/{index}, and the backend confirms. expiresAt is when an unconfirmed
         upload may be cleaned up. A comment image (type comment) may only be a
         PNG, JPEG or WebP; it is uploaded against the work item before its
         comment exists. The response is never cacheable.
@@ -461,17 +461,299 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /attachments/upload/{id}/chunks/{index}:
+    put:
+      summary: >-
+        Store one chunk of a started upload. The request body is the chunk's bytes
+        (at most 8 MiB, with a Content-Length). This service is the only one that
+        reads or writes the attachment files in Azure Blob Storage: the portal
+        backend forwards what the browser sent, and the caller's access is checked
+        again for every chunk (the upload must be theirs, still PENDING, and its
+        work item open). A chunk may be sent again (a retry overwrites the same
+        block), in any order, and a few at a time. Nothing is visible until the upload
+        is confirmed. A chunk over the transfer limit is refused with a 429 and
+        should be retried. A file larger than ATTACHMENT_VIA_PORTAL_MAX_MB is refused with a 400:
+        it can only be sent through the upload links.
+      operationId: putAttachmentChunk
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: "The attachmentId returned by the upload start."
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [work_item, comment, deployment]
+        - name: index
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: "The chunk was stored."
+        "400":
+          description: "The type, id or index is invalid, the chunk has no length or is too long, or the upload would be larger than allowed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: "x-user-id-token is missing."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: "No such upload, it is not the caller's, or its parent is not visible to the caller."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: "The upload was already confirmed or rejected, or the work item is closed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: "Too many file transfers are in progress; retry shortly."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: "File storage is unavailable or not configured; try again."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /attachments/upload/{id}/chunks:
+    get:
+      summary: >-
+        The chunks already stored for a started upload, so an interrupted upload can
+        carry on where it stopped. Same access check as storing a chunk.
+      operationId: listAttachmentChunks
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: "The attachmentId returned by the upload start."
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [work_item, comment, deployment]
+      responses:
+        "200":
+          description: "The stored chunks and the chunk size the browser must use."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chunkBytes, chunks]
+                properties:
+                  chunkBytes:
+                    type: integer
+                    example: 8388608
+                  chunks:
+                    type: array
+                    items:
+                      type: object
+                      required: [index, size]
+                      properties:
+                        index: {type: integer}
+                        size: {type: integer, format: int64}
+        "400":
+          description: "The type or id is invalid."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: "x-user-id-token is missing."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: "No such upload, it is not the caller's, or its parent is not visible to the caller."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: "The upload was already confirmed or rejected, or the work item is closed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: "File storage is unavailable or not configured; try again."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /attachments/limits:
+    get:
+      summary: The attachment sizes in force, for a portal to show and check against.
+      description: >-
+        maxFileBytes is the largest file that may be uploaded as an attachment: the
+        direct-upload maximum while direct uploads are on and above the portal limit
+        (ATTACHMENT_VIA_PORTAL_MAX_MB), else the portal limit. maxInlineImagesTotalBytes
+        is the most image bytes one comment or description may hold in total, and so the
+        largest single image. directTransferThresholdBytes is the size above which a file goes
+        straight between the browser and Azure (0 when direct transfers are off), so a
+        portal decides the same way for downloads. The values come from configuration, so the answer may be
+        cached for a few minutes. The server stays the authority: it checks the real size
+        when an upload starts and again at confirm.
+      operationId: getAttachmentLimits
+      responses:
+        "200":
+          description: "The limits."
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: "private, max-age=300"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [maxFileBytes, maxInlineImagesTotalBytes, directTransferThresholdBytes]
+                properties:
+                  maxFileBytes:
+                    type: integer
+                    format: int64
+                    example: 1073741824
+                  maxInlineImagesTotalBytes:
+                    type: integer
+                    format: int64
+                    example: 1048576
+                  directTransferThresholdBytes:
+                    type: integer
+                    format: int64
+                    example: 16777216
+        "401":
+          description: "The caller is not authenticated."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /attachments/{id}/upload-links:
+    post:
+      summary: >-
+        Signed links to send a large file's chunks straight to Azure Blob Storage, one link
+        per chunk, instead of through the portal backend. Only for an upload that started
+        staged: a file larger than ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB while
+        ATTACHMENT_DIRECT_UPLOAD_ENABLED was on (the upload start says so with directUpload,
+        and the decision is kept for the whole upload). The access check, the open parent and
+        the size rules are those of storing a chunk, made once when the links are issued.
+        The client PUTs chunk i (chunkBytes long, the last one shorter) to links[i], then
+        confirms the upload; the chunks are put under a staging key, and confirm commits
+        them there, checks the real size, and copies the file to its own key (a file that
+        is too large is refused and removed), so a link still valid after the confirm
+        cannot change the confirmed file. The links are credentials, valid
+        for the time in expiresAt (5 minutes for a file up to 50 MiB, 7 up to 100 MiB, then 10, 15
+        and 20 minutes up to 250, 500 and 1024 MiB), and the response is never cached. Calling this
+        again for an upload still pending returns fresh links, which is how a client carries on after
+        its links expired. A file above ATTACHMENT_VIA_PORTAL_MAX_MB may be sent this way, up to
+        ATTACHMENT_DIRECT_UPLOAD_MAX_MB (default 1024).
+      operationId: createAttachmentUploadLinks
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: "The attachmentId returned by the upload start."
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [work_item, comment, deployment]
+      responses:
+        "200":
+          description: "One link per chunk."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectUploadLinks'
+        "400":
+          description: "The type or id is invalid, or this upload cannot be sent directly (send it in chunks)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: "x-user-id-token is missing."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: "No such upload, it is not the caller's, or its parent is not visible to the caller."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: "The upload was already confirmed or rejected, or the work item is closed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: "File storage is unavailable or not configured; try again."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /attachments/upload/{id}/confirm:
     post:
       summary: >-
-        Finish an upload. This service cannot look at the file, so the portal
-        backend that committed it says what it stored (sizeBytes, required, and for
-        a comment image the contentType it found by reading the file). Both are
-        checked against what the upload declared and the limits, and the work item
+        Finish an upload. The body names how many chunks were sent. This service
+        assembles them into the file, reads its real size, and checks that size
+        against what the upload declared and the limits (for a comment image it
+        also reads the bytes to find the type: PNG, JPEG or WebP). The work item
         must still be open. The attachment is marked COMPLETE. Only the person who
-        started the upload can confirm it. A rejected upload is recorded FAILED and
-        cannot be confirmed again; the backend then removes the file it committed.
-        Repeating a confirm that already succeeded answers the same.
+        started the upload can confirm it. A rejected upload is recorded FAILED,
+        its file is removed here, and it cannot be confirmed again. A failure that
+        may pass (storage, a rate limit, a concurrent confirm) keeps the file so the
+        confirm can be retried. Repeating a confirm that already succeeded answers
+        the same.
       operationId: confirmAttachmentUpload
       security:
         - clientAssertion: []
@@ -483,28 +765,28 @@ paths:
           schema:
             type: string
             format: uuid
-          description: The attachmentId returned by the upload start.
+          description: "The attachmentId returned by the upload start."
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ConfirmAttachmentUploadRequest'
+              $ref: '#/components/schemas/CompleteAttachmentUploadRequest'
       responses:
         "200":
-          description: The stored attachment.
+          description: "The stored attachment."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConfirmAttachmentUploadResponse'
         "400":
-          description: 'The upload was rejected: no file or more than one, wrong size, over the limit, or not an image.'
+          description: "The upload was rejected: chunks out of range, wrong size, over the limit, or not an image."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
-          description: x-user-id-token is missing.
+          description: "x-user-id-token is missing."
           content:
             application/json:
               schema:
@@ -516,157 +798,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
-          description: The work item is closed, the upload was already rejected, or it was confirmed concurrently.
+          description: "Some chunks have not been uploaded, the work item is closed, the upload was already rejected, or it was confirmed concurrently."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: File storage is unavailable; confirm can be retried.
+          description: "File storage is unavailable; confirm can be retried."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
-          description: Internal server error.
+          description: "Internal server error."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
-  /attachments/upload/{id}/authorize:
-    post:
-      summary: >-
-        Authorize receiving data for a started upload. The portal backends hold the
-        files: the backend calls it for every chunk it receives, so the caller's
-        access is checked again each time. Checks, as the caller, that the upload is theirs,
-        still PENDING and its work item still open, and returns the storage key to
-        write to. The key is internal: it is for the calling backend and must never
-        be sent to a browser. The response is never cacheable.
-      operationId: authorizeAttachmentUpload
-      security:
-        - clientAssertion: []
-          userIdToken: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: The attachmentId returned by the upload start.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AuthorizeAttachmentUploadRequest'
-      responses:
-        "200":
-          description: Where the file is written.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AttachmentUploadTarget'
-        "400":
-          description: The type or id is invalid.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "401":
-          description: x-user-id-token is missing.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "404":
-          description: No such upload, it is not the caller's, its parent is not visible to the caller, or the route is not registered.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "409":
-          description: The upload was already confirmed or rejected, or the work item is closed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "500":
-          description: Internal server error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /attachments/locate:
-    post:
-      summary: >-
-        Find where an attachment's file is, for a portal backend that will read it.
-        Checks, as the caller, that they
-        may see the attachment and returns its storage key, or a reason there is no
-        file (available false, reason NOT_STORED, FAILED or DELETED). An attachment
-        the caller cannot see is 404. The key is internal: it is for the calling
-        backend and must never be sent to a browser. Counts against the caller's
-        per-minute allowance (60). The response is never cacheable.
-      operationId: locateAttachment
-      security:
-        - clientAssertion: []
-          userIdToken: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LocateAttachmentRequest'
-      responses:
-        "200":
-          description: The attachment's location, or why it has none.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AttachmentLocation'
-        "400":
-          description: The type or id is invalid.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "401":
-          description: x-user-id-token is missing.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "404":
-          description: No such attachment, or the caller may not see it, or the route is not registered.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "429":
-          description: The caller asked for too many locations in a minute; retry shortly.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "500":
-          description: Internal server error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /attachments/inline/{id}/location:
+  /attachments/download/{id}/content:
     get:
       summary: >-
-        Find where a comment's inline image is stored, for a portal backend that
-        will stream it. An image the caller cannot see or that is not stored is 404, one the caller can see that was
-        deleted is 410 (errorCode attachment_removed), and a work item file that is
-        not an image is 404. The key is internal: it is for the calling backend and
-        must never be sent to a browser. Not charged against the caller's
-        allowance. The response is never cacheable.
-      operationId: getInlineImageLocation
+        Stream an attachment's file as a download, after checking the caller may see
+        the attachment. It is always sent as an attachment of the opaque type
+        application/octet-stream (with nosniff and a sandboxing CSP), and a single
+        Range is honoured so a break can resume. The response is never cached.
+        Charged one unit of the per-caller allowance.
+      operationId: downloadAttachmentContent
       security:
         - clientAssertion: []
           userIdToken: []
@@ -677,41 +835,84 @@ paths:
           schema:
             type: string
             format: uuid
+          description: "The attachmentId returned by the upload start."
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [work_item, comment, deployment]
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+          description: "A single 'bytes=a-b', 'bytes=a-' or 'bytes=-n' range."
       responses:
         "200":
-          description: Where the image is stored. contentType is only ever one of the four image types, else application/octet-stream.
+          description: "The whole file."
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: "The requested range of the file."
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: "The type or id is invalid."
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AttachmentLocation'
-        "400":
-          description: The id is not a UUID.
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: "x-user-id-token is missing."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
-          description: Not found, not visible to the caller, not stored, or the route is not registered.
+          description: "The attachment does not exist, the caller may not see it, it has no stored file, or direct downloads are not available (stream it through the content route). The portal backends do not log this as an error."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "410":
-          description: The image was deleted or removed (errorCode attachment_removed).
+          description: "The attachment was deleted (errorCode attachment_removed)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "416":
+          description: "The range is not satisfiable; Content-Range says the file's size."
+        "429":
+          description: "The caller is over their allowance, or too many file transfers are in progress; retry shortly."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: "File storage is unavailable or not configured; try again."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
-  /attachments/inline/{id}/relocated:
+  /attachments/{id}/download-links:
     post:
       summary: >-
-        Record that a portal backend moved an inline image's file to the key
-        GET /attachments/inline/{id}/location named in relocateTo. Only that key is
-        accepted (anything else is 400); a repeated call, once the row has the key,
-        is 204; an image that has nothing to move is 409. The file is moved by the
-        backend: this service never touches one.
-      operationId: postInlineImageRelocated
+        A signed link to download an attachment's file straight from Azure Blob Storage, after
+        checking the caller may see the attachment. The link is signed for reading that one
+        file and answers as a download of the file's own name with the opaque type
+        application/octet-stream. Only when ATTACHMENT_DIRECT_UPLOAD_ENABLED is on. The
+        link is valid for the time in expiresAt: a request that started before then finishes,
+        and a resumed one asks for a new link. Charged one unit of the per-caller allowance.
+        The response is never cached.
+      operationId: createAttachmentDownloadLink
       security:
         - clientAssertion: []
           userIdToken: []
@@ -722,40 +923,203 @@ paths:
           schema:
             type: string
             format: uuid
+          description: "The attachmentId returned by the upload start."
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [work_item, comment, deployment]
+      responses:
+        "200":
+          description: "The link."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectDownloadLink'
+        "400":
+          description: "The type or id is invalid."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: "x-user-id-token is missing."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: "The attachment does not exist, the caller may not see it, or it has no stored file."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "410":
+          description: "The attachment was deleted (errorCode attachment_removed)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: "The caller is over their allowance; retry shortly."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: "File storage is unavailable or not configured; try again."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /attachments/inline/{id}/content:
+    get:
+      summary: >-
+        Stream a comment's inline image, after checking the caller may see it. Shown
+        in the page only as PNG, JPEG, GIF or WebP, otherwise as octet-stream. A
+        description image still in the project's drafts folder is moved to its work
+        item's folder on the first read after its case exists; if that fails it is
+        read where it is. With workItemId the image is returned only when it is
+        linked to that record, never when it is another record's or a draft: this is
+        how an internal caller with no access rules of its own (the notification
+        service, building an email about one case) is kept from reading another
+        customer's image. Not charged against the per-caller allowance.
+      operationId: getInlineImageContent
+      security:
+        - clientAssertion: []
+          userIdToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: "The attachmentId returned by the upload start."
+        - name: workItemId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: "The case or change request the image must belong to."
+      responses:
+        "200":
+          description: "The image."
+          content:
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/gif: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
+            application/octet-stream: {schema: {type: string, format: binary}}
+        "400":
+          description: "The id is invalid."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: "x-user-id-token is missing."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: "The image does not exist, the caller may not see it, or (with workItemId) it is not that record's."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "410":
+          description: "The image was deleted or removed (errorCode attachment_removed)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: "Too many file transfers are in progress; retry shortly."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: "File storage is unavailable or not configured; try again."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /attachments/retention/expire:
+    post:
+      summary: >-
+        Remove the files of work items that have been closed for a long time. The files
+        of the COMPLETE attachments of work items closed for at least closedForDays
+        (case, engagement, service request, security report analysis, announcement)
+        are removed from storage and the rows marked EXPIRED, at most limit per call.
+        A file that cannot be removed now is tried again on a later run. Internal
+        callers only. Meant to be called on a schedule; a dry run lists what would go.
+      operationId: expireClosedWorkItemAttachments
+      security:
+        - clientAssertion: []
+          userIdToken: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [storageKey]
+              required: [closedForDays]
               properties:
-                storageKey:
-                  type: string
-                  description: The key the file was moved to; must equal relocateTo.
+                closedForDays:
+                  type: integer
+                  minimum: 30
+                  example: 90
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 500
+                  description: Attachments handled per call (default 100).
+                dryRun:
+                  type: boolean
+                  description: List what would be removed and change nothing.
       responses:
-        "204":
-          description: The image now points at the new key.
+        "200":
+          description: What the run did.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dryRun, found, expired, failed, more]
+                properties:
+                  dryRun: {type: boolean}
+                  found: {type: integer}
+                  expired:
+                    type: integer
+                    description: Attachments removed, or in a dry run the ones that would be.
+                  failed: {type: integer}
+                  more:
+                    type: boolean
+                    description: True when the page was full, so another call may find more.
+                  attachments:
+                    type: array
+                    description: The numbers of the attachments removed (or that would be).
+                    items: {type: string}
         "400":
-          description: The id is not a UUID, or storageKey is not where this image belongs.
+          description: closedForDays is below 30.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        "404":
-          description: Not found, not visible to the caller, not stored, or the route is not registered.
+        "403":
+          description: The caller is not an internal service.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        "409":
-          description: This image does not need to be moved.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "410":
-          description: The image was deleted or removed (errorCode attachment_removed).
+        "503":
+          description: File storage is unavailable or not configured.
           content:
             application/json:
               schema:
@@ -768,8 +1132,10 @@ paths:
         PENDING after 24 hours is marked FAILED (lists hide it and a later confirm
         refuses it), at most 200 per run, and the comment images never linked to a
         comment, and the security report files never linked to a case (25 hours old),
-        are returned in orphans for the caller to remove. Internal callers
-        only. Meant to be called on a schedule.
+        are removed from storage here and their rows marked DELETED; a file that
+        cannot be removed now is tried again on a later run. Only when no storage is
+        configured are they returned in orphans for the caller to remove and
+        acknowledge. Internal callers only. Meant to be called on a schedule.
       operationId: cleanupAttachmentUploads
       security:
         - clientAssertion: []
@@ -898,7 +1264,8 @@ paths:
       summary: >-
         Delete an attachment (soft delete). Marks the attachment DELETED; the row
         stays, with who deleted it and when, and no list includes it afterwards.
-        The file is not removed here: the portal backend removes it. Only the person
+        The file is moved to an archive folder (csm/archive/<attachment number>_<name>)
+        and is not removed for good until a retention rule deletes it. Only the person
         who uploaded the attachment can delete it, or a portal admin through the CSM
         portal backend (asAdmin), and not once its work item is closed. Repeating a delete that already succeeded answers the same. An image
         embedded in a comment cannot be deleted on its own.
@@ -2143,6 +2510,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: The approver is the announcement's author or submitter (approval_self_decision).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: No such request.
           content:
@@ -2271,10 +2644,11 @@ paths:
   /announcement-requests/{id}/approve:
     post:
       summary: >-
-        Move a request pending approval to approved. There is no
-        approver-role check here — the real approval decision already
-        happened over email, outside this service; this call only records
-        that whoever is working the request says it's been approved.
+        Move a request pending approval to approved, and approve its approval
+        request in the same transaction. There is no approver-role check here
+        (the CSM portal backend's route gate is that check); the second-person
+        rule is: the person who wrote or submitted the announcement is refused
+        with 403 errorCode approval_self_decision.
       operationId: approveAnnouncementRequest
       parameters:
         - name: id
@@ -4671,10 +5045,9 @@ paths:
       summary: Get one user's full profile.
       description: >
         Returns the user row plus group and team membership, and for external contacts
-        their per-project access with the reason access is or is not granted. Served by
-        both data sources: `SNUserDetail` on ServiceNow, `UserDetail` on postgres (which
+        their per-project access with the reason access is or is not granted. The profile
         has no lock-out, time zone or per-project notification data, so those fields are
-        omitted rather than reported). A deactivated user is still returned — that state
+        omitted rather than reported. A deactivated user is still returned — that state
         is usually the answer the caller is looking for.
       operationId: getUser
       tags: [Users]
@@ -4691,9 +5064,7 @@ paths:
           content:
             application/json:
               schema:
-                anyOf:
-                  - $ref: '#/components/schemas/SNUserDetail'
-                  - $ref: '#/components/schemas/UserDetail'
+                $ref: '#/components/schemas/UserDetail'
         '400':
           description: Bad request.
           content:
@@ -4792,10 +5163,8 @@ paths:
     post:
       summary: Search users with optional filters, sort, and pagination.
       description: >
-        Returns a paginated list of users. When the data source is ServiceNow
-        the response uses `SNUser` (name, timeZone, active, roles); when the
-        data source is postgres it uses `User` (firstName, lastName, userType).
-        Both data sources accept `sortBy`; on postgres `name` sorts
+        Returns a paginated list of users, each a `User` (firstName, lastName,
+        userType). `sortBy` is accepted; `name` sorts
         case-insensitively on the display name, falling back to first + last name
         and then the user name for the few rows with no display name, and the
         default with no `sortBy` is newest first.
@@ -4812,9 +5181,7 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/SearchUsersResponse'
-                  - $ref: '#/components/schemas/SearchSNUsersResponse'
+                $ref: '#/components/schemas/SearchUsersResponse'
         "400":
           description: Bad request — invalid filter value, sort field, or pagination limit.
           content:
@@ -11575,8 +11942,9 @@ paths:
         Postgres: inserts a customer_call row. state defaults to pending_on_wso2
         (a customer-raised request). pending_on_customer is accepted when an agent
         raises the request from the CSM portal; the customer must approve before it
-        becomes pending_on_wso2. The call request's number is not generated on this
-        data source yet (returned as an empty string on read).
+        becomes pending_on_wso2. The case must be in Work in progress, Awaiting info,
+        Waiting on WSO2, Solution proposed or Reopened (announcements are not checked);
+        any other state is a 409 naming it. The number comes from the CSTASK series.
       operationId: createCallRequest
       requestBody:
         required: true
@@ -11605,6 +11973,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: Case not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The case is not in a state that accepts call requests.
           content:
             application/json:
               schema:
@@ -12853,6 +13227,13 @@ paths:
       parameters:
         - { name: country, in: path, required: true, schema: { type: string } }
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Remove the day only while it is stored as this kind; a day that is
+            another kind now is a 404 and stays. Any kind when absent.
+          schema: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
       responses:
         "204":
           description: Removed.
@@ -12875,7 +13256,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
-          description: No such day is stored, or no database pool is configured.
+          description: "No such day is stored (as the kind asked for), or no database pool is configured."
           content:
             application/json:
               schema:
@@ -16194,6 +16575,10 @@ paths:
         by the CRE head or CS head (or the team's America lead) or a CRE rota
         admin; the America lead and the CRE and CS heads by a CRE rota admin or
         a portal admin. The SRE side cannot be changed here. Needs a user token.
+        With `teamKey` naming another CRE team, `responderRank` is that team's
+        slot for someone a rotation moves onto it (a row with `homeTeamKey`),
+        held on their own membership; picked by whoever may pick that team's
+        responders.
       operationId: updatePagingMember
       parameters:
         - name: membershipId
@@ -17701,6 +18086,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: errorCode approval_required. A banner is saved as a draft first and published once an approval request for its current content is approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Unexpected error.
           content:
@@ -17745,7 +18136,10 @@ paths:
       description: >
         A CSM admin (AUTH_ADMIN_ROLES). Status, both portal switches, the
         schedule, the HTML, and sortOrder can all change. An occupied
-        sortOrder shifts that banner and the ones below it down.
+        sortOrder shifts that banner and the ones below it down. Saving with
+        status published needs an approved approval request whose recorded
+        content still matches what is saved (409 approval_required otherwise);
+        a pending request for different content is cancelled by the save.
       operationId: updatePortalBanner
       parameters:
         - name: id
@@ -17787,6 +18181,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: No banner with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: errorCode approval_required. Publishing needs an approved approval request whose recorded content matches what is saved.
           content:
             application/json:
               schema:
@@ -19106,6 +19506,1138 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
           description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests:
+    post:
+      summary: Raise a WSO2 Cloud request.
+      description: >
+        Stores a pending request raised from the CSM portal's WSO2 Cloud tab. The requester
+        is the caller, read from the x-user-id-token (required). A reason is required for
+        lock_user, disable_user and raise_ai_credit_limit. subscriptionId, planCode, upgradeKind and region (us, eu: the
+        WSO2 Cloud region the org is in, whose billing API applies it) are required for
+        upgrade_organization, and the upgrade fields are refused for every other type. A customer
+        upgrade also needs salesforceAccountId: the Account is read from Salesforce and
+        must have an active opportunity (409 wso2_cloud_no_subscription otherwise), and it is stored
+        in its 18-character form. It also needs salesforceProjectId: one of that account's projects
+        (400 otherwise) with no other WSO2 Cloud org linked to it (409 wso2_cloud_project_taken
+        otherwise), stored in its 18-character form; once approved the org is linked to it. 409 when a request of the same type for the same target is
+        already pending. 503 for a customer upgrade when Salesforce (Sales Entity) is not connected.
+        This only records the request: nothing changes in WSO2 Cloud.
+        Internal callers only.
+      operationId: createWSO2CloudRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWSO2CloudRequestRequest'
+      responses:
+        "201":
+          description: The request, pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid or incomplete request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not available on this deployment (it has no database).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: >
+            A request of this type for this target is already pending, a customer upgrade's
+            account has no active subscription (errorCode wso2_cloud_no_subscription), or its project
+            is already linked to another org (errorCode wso2_cloud_project_taken).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: A customer upgrade, and Salesforce is not connected or not reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/search:
+    post:
+      summary: Search WSO2 Cloud requests.
+      description: Requests matching every filter given, newest first. Internal callers only.
+      operationId: searchWSO2CloudRequests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchWSO2CloudRequestsRequest'
+      responses:
+        "200":
+          description: A page of requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchWSO2CloudRequestsResponse'
+        "400":
+          description: Invalid filter or pagination.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Not available on this deployment (it has no database).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get a WSO2 Cloud request.
+      description: Internal callers only.
+      operationId: getWSO2CloudRequest
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Cancel a pending WSO2 Cloud request.
+      description: >
+        Deletes a pending request; its number is not given out again. Who may cancel
+        (the requester, an admin) is decided by the CSM backend, so only its client is
+        accepted (403 otherwise). 409 while an approval of it is being applied.
+      operationId: deleteWSO2CloudRequest
+      responses:
+        "204":
+          description: Cancelled.
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/resolve:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Approve or reject a pending WSO2 Cloud request.
+      description: >
+        Records the decision; the approver is the caller, read from the x-user-id-token
+        (required). A remark is required to reject. The requester cannot resolve their own
+        request (403), except that they may approve their own customer upgrade, which needs
+        no approval. A request is resolved once: 409 when it is no longer pending, or while
+        someone else's approval of it is being applied (it is claimed). In billing_api mode
+        the CSM backend applies an Enterprise upgrade in WSO2 Cloud (under a claim) before
+        recording it, and does not record an approval of any other request type (WSO2 Cloud
+        has no API for it yet, so it stays pending). In dry_run mode an approval is recorded
+        without changing anything in WSO2 Cloud. Accepted only from the CSM portal backend's
+        client (403 otherwise), which checks the approver role.
+      operationId: resolveWSO2CloudRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveWSO2CloudRequestRequest'
+      responses:
+        "200":
+          description: The resolved request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id, status or remark.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token where a person must act.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/claim:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Hold a pending WSO2 Cloud request while its approval is applied.
+      description: >
+        Marks the request as being applied by the caller (x-user-id-token, required) for a few
+        minutes, so it cannot be rejected or cancelled while the CSM backend changes WSO2 Cloud.
+        The caller must be allowed to approve it (403 for the requester, except on a customer
+        upgrade). 409 when it is not pending, anyone (the caller included) already holds a claim
+        that has not lapsed, or its dates have passed since it was raised (an upgrade's
+        contractEnd is no longer after today, an AI credit raise's creditLimitExpiresOn is before
+        today, both UTC). Recording the approval drops the claim. Accepted only from the CSM
+        portal backend's client (403 otherwise).
+      operationId: claimWSO2CloudRequest
+      responses:
+        "200":
+          description: The claimed request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend, or the caller may not approve this request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending, or already claimed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Release the caller's claim on a WSO2 Cloud request.
+      description: >
+        Drops the caller's claim after an approval could not be applied. Releasing a claim the
+        caller does not hold is not an error. Accepted only from the CSM portal backend's client.
+      operationId: releaseWSO2CloudRequestClaim
+      responses:
+        "204":
+          description: Released (or there was nothing to release).
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/billing-account:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Record the billing account created while approving an upgrade.
+      description: >
+        The CSM backend creates a wire billing account in WSO2 Cloud while approving an
+        upgrade_organization request and records it here before changing the plan, so an
+        approval retried after a failure reuses it. Only a pending upgrade takes one, and
+        only once: the same id again is accepted unchanged, a different one is a 409.
+        Needs a user token. Internal callers only.
+      operationId: setWSO2CloudRequestBillingAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetWSO2CloudBillingAccountRequest'
+      responses:
+        "200":
+          description: The request with its billing account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id or billing account id, or not an upgrade.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is no longer pending, or already has a different billing account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/salesforce-account:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Read a customer upgrade's Salesforce account again.
+      description: >
+        The Account a customer upgrade names, read again from Salesforce with its active
+        opportunities, so the CSM backend can refuse to approve one whose subscription has
+        lapsed since it was raised. Only a customer upgrade has one. Internal callers only.
+      operationId: getWSO2CloudRequestSalesforceAccount
+      responses:
+        "200":
+          description: The account and whether it has an active subscription.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudSalesforceAccount'
+        "400":
+          description: Invalid id, or not a customer upgrade.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request, or Salesforce no longer has its account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Salesforce is not connected or not reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud-requests/{id}/salesforce-link:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      summary: Link an approved customer upgrade's org in Salesforce.
+      description: >
+        Creates or updates the org's Organization__c record under the request's account and project, with
+        the org's handle and region (Sales Entity's PUT /organizations/{organizationId}/link; a record is
+        moved only from an account with no active subscription). The handle is sent in the body, read by the
+        caller from WSO2 Cloud just before (requests do not store it); with no handle the link is recorded
+        as failed without calling Salesforce. The outcome is stored on the request and returned with
+        it: salesforceLinkStatus linked, or failed with salesforceLinkError, a reason written for
+        the person who will put it right. A refusal or an unreachable Salesforce is a failed
+        link, not an error, so the same call can be retried. A linked request is returned as it
+        is. Needs a user token. CSM portal backend only.
+      operationId: putWSO2CloudRequestSalesforceLink
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                handle:
+                  type: string
+                  maxLength: 255
+                  description: The org's handle as just read from WSO2 Cloud. Blank or absent means it could not be read.
+      responses:
+        "200":
+          description: The request with the link's outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudRequest'
+        "400":
+          description: Invalid id, not a customer upgrade, or a handle that is too long or holds a NUL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token, or no user token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is not approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Salesforce is not connected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud/organizations/{orgId}/salesforce:
+    parameters:
+      - name: orgId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: What Salesforce knows about a WSO2 Cloud org.
+      description: >
+        The org's Organization__c record and the Account it is under, with that account's
+        active opportunities; record and account are null when the org has no record yet.
+        Internal callers only.
+      operationId: getWSO2CloudOrganizationSalesforce
+      responses:
+        "200":
+          description: The org's Salesforce record and account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudSalesforceStatus'
+        "400":
+          description: orgId is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Salesforce is not connected or not reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud/salesforce-accounts/{accountId}:
+    parameters:
+      - name: accountId
+        in: path
+        required: true
+        description: A Salesforce Account Id, 15 or 18 characters, starting with 001.
+        schema:
+          type: string
+          pattern: '^001[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$'
+    get:
+      summary: Check a Salesforce account for a customer upgrade.
+      description: >
+        The Account's name and active opportunities, so the person raising a customer upgrade
+        can check the id before submitting it. Internal callers only.
+      operationId: getWSO2CloudSalesforceAccount
+      responses:
+        "200":
+          description: The account and whether it has an active subscription.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudSalesforceAccount'
+        "400":
+          description: Not an Account Id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Salesforce has no account with this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Salesforce is not connected or not reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud/monthly-active-users:
+    post:
+      summary: Record one batch of WSO2 Cloud orgs' monthly active users.
+      description: >
+        Counts of the different people who used the WSO2 Cloud console for each org in a month (UTC), as
+        csm-scheduled-tasks' wso2_cloud_mau job read them from Moesif. Upserts the rows (a later computation of
+        the month replaces an earlier one, never the other way round) and records the month as computed, so an
+        org with no row reads 0 for it. At most 500 orgs per request; an org id may appear once. Counts only,
+        no personal data. A service credential only: a user token is refused with 403.
+      operationId: recordWSO2CloudMAU
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordWSO2CloudMAURequest'
+      responses:
+        "200":
+          description: The batch was stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordWSO2CloudMAUResponse'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wso2-cloud/organizations/{orgId}/monthly-active-users:
+    parameters:
+      - name: orgId
+        in: path
+        required: true
+        description: The WSO2 Cloud organization id (Moesif's company id); case is ignored.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,99}$'
+    get:
+      summary: An org's monthly active users.
+      description: >
+        The latest computed months, newest first, with the org's count for each (0 when the org had no activity
+        that month). Empty when no month has been computed yet. Internal callers only.
+      operationId: getWSO2CloudOrgMAU
+      parameters:
+        - name: months
+          in: query
+          required: false
+          description: How many of the latest computed months to return, 1 to 24 (default 12).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 24
+      responses:
+        "200":
+          description: The org's months.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WSO2CloudOrgMAU'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests:
+    post:
+      summary: Ask for a banner to be approved.
+      description: >
+        Opens a pending approval request for a draft or unpublished banner and tells the approvers by email (event approval.requested). entityType banner only; an announcement is sent for approval by submitting it. notifyEmails are the approvers to email, resolved by the CSM portal backend. 409 approval_already_pending when one is already pending, approval_not_applicable for a published banner. Only the CSM portal backend acting for a signed-in person is accepted.
+      operationId: createApprovalRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApprovalRequestRequest'
+      responses:
+        "201":
+          description: The pending request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such banner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Already pending, or not applicable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/search:
+    post:
+      summary: Search approval requests.
+      description: >
+        Newest first. Filters are exact. stale marks an approved banner request whose banner changed since. Responses are Cache-Control no-store.
+      operationId: searchApprovalRequests
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchApprovalRequestsRequest'
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchApprovalRequestsResponse'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/{id}:
+    get:
+      summary: Get one approval request with a preview of what is being approved.
+      description: >
+        The banner or announcement as the approver is shown it. The preview is absent when the entity no longer exists.
+      operationId: getApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestDetail'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/{id}/approve:
+    post:
+      summary: Approve a pending request.
+      description: >
+        The CSM portal backend checks the caller is an approver or admin. Here: the person who asked can never approve (403 approval_self_decision); only a pending request (409 approval_not_pending); a banner must still be what was asked for (409 approval_content_changed). Approving an announcement request also moves the announcement to approved. Publishes approval.decided to the requester.
+      operationId: approveApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        "200":
+          description: The approved request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending, or the banner changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/{id}/reject:
+    post:
+      summary: Reject a pending request.
+      description: >
+        A note is required. The person who asked can never reject (403 approval_self_decision). Rejecting an announcement request sends the announcement back to draft. Publishes approval.decided to the requester.
+      operationId: rejectApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        "200":
+          description: The rejected request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Unexpected error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /approval-requests/{id}/cancel:
+    post:
+      summary: Withdraw a pending request.
+      description: >
+        Only the person who asked (403 approval_requester_only). Cancelling an announcement request sends the announcement back to draft.
+      operationId: cancelApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The cancelled request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not the CSM portal backend acting for a signed-in person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Not pending.
           content:
             application/json:
               schema:
@@ -27096,6 +28628,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /plg/analytics/eligible-corporate-registrations:
+    post:
+      summary: The weekly report's table of eligible corporate registrations.
+      description: "Each organisation's entry registration in the period whose owner's email is classified CORPORATE and whose registration outcome is ELIGIBLE, newest first, with the total the period holds. Rows carry the owner's Cloud user id, so this is for a service credential only (a user token gets 403); no name or email is stored here."
+      operationId: plgEligibleCorporateRegistrations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlgEligibleRegistrationsRequest"
+      responses:
+        "200":
+          description: The rows and the total.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlgEligibleRegistrationsResponse"
+        "400":
+          description: "Bad request: a malformed or inverted date, or a limit outside 0 to 1000."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden. Only a service credential may call this.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /plg/work-queue/search:
     post:
       summary: The work queue and its tiles.
@@ -29937,47 +31511,13 @@ components:
         an external-type user via this endpoint is temporarily disabled.
         Postgres-only.
 
-    SNUser:
-      type: object
-      description: User as returned by the ServiceNow data source.
-      properties:
-        id:
-          type: string
-          format: uuid
-        userName:
-          type: string
-        name:
-          type: string
-        email:
-          type: string
-        timeZone:
-          type: string
-          nullable: true
-        mobilePhone:
-          type: string
-          nullable: true
-          description: >
-            The number the on-call escalation flow dials — the only phone field the
-            platform surfaces.
-        userType:
-          $ref: '#/components/schemas/UserType'
-        active:
-          type: boolean
-        createdOn:
-          type: string
-        updatedOn:
-          type: string
-        roles:
-          type: array
-          items:
-            type: string
-
     UserType:
       type: string
       description: >
-        Whether the user is staff or a customer/partner contact. The ServiceNow data source
-        emits internal or external; the postgres source emits internal, customer or system.
-        Callers branching on staff-vs-not must treat customer and external alike.
+        Whether the user is staff or a customer/partner contact. The service emits
+        internal, customer or system; older stored data may carry external, which means
+        the same as customer. Callers branching on staff-vs-not must treat customer and
+        external alike.
       enum: [internal, external, customer, system]
 
     UserGroupRef:
@@ -30035,9 +31575,9 @@ components:
     UserDetail:
       type: object
       description: >
-        One user's full profile on the postgres data source. Unlike `SNUserDetail` it
-        never sends `lockedOut`, `timeZone` or `notificationsEnabled`: this schema has
-        no column for them, and a value would be a guess.
+        One user's full profile on the postgres data source. It never sends `lockedOut`,
+        `timeZone` or `notificationsEnabled`: this schema has no column for them, and a
+        value would be a guess.
       required: [id, userName, name, email, active, createdOn, updatedOn, roles, groups]
       properties:
         id:
@@ -30127,26 +31667,6 @@ components:
             True when the contact is REGISTERED, which is the rule this service enforces
             when it scopes a customer's projects and cases.
 
-    SNUserDetail:
-      type: object
-      description: >
-        One user's full profile. The membership and project-access blocks are best-effort:
-        each is empty rather than absent when its upstream lookup fails, so a partial
-        profile still renders.
-      allOf:
-        - $ref: '#/components/schemas/SNUser'
-        - type: object
-          properties:
-            groups:
-              type: array
-              items:
-                $ref: '#/components/schemas/UserGroupRef'
-            projectAccess:
-              type: array
-              description: Present for external contacts only.
-              items:
-                $ref: '#/components/schemas/UserProjectAccess'
-
     SearchUsersResponse:
       type: object
       description: Paginated user list from the postgres data source.
@@ -30164,22 +31684,6 @@ components:
           type: integer
         hasMore:
           type: boolean
-
-    SearchSNUsersResponse:
-      type: object
-      description: Paginated user list from the ServiceNow data source.
-      required: [users, total, limit, offset]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: '#/components/schemas/SNUser'
-        total:
-          type: integer
-        limit:
-          type: integer
-        offset:
-          type: integer
 
     SearchAccountsRequest:
       type: object
@@ -35137,7 +36641,7 @@ components:
           nullable: true
           description: >
             Reference to the file's location in Azure Blob Storage. Null for a row with no file of
-            its own recorded. Entity-service never reads the file; the portal backends do.
+            its own recorded. Only entity-service reads and writes the file; no other service uses this key.
         status:
           $ref: '#/components/schemas/AttachmentStatus'
         deletedOn:
@@ -39830,6 +41334,10 @@ components:
             EMPLOYEE when the country is the person's employee-service location;
             TEAM when that is unknown and the team decided it (India for the
             India team, Sri Lanka otherwise).
+        kind:
+          type: string
+          enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+          description: "PUBLIC_HOLIDAY (the PH tag) or YEAR_END_VACATION (the YE-VAC tag), migration 0390."
     SchedulePublicHolidaysResponse:
       type: object
       required: [holidays, count]
@@ -39846,9 +41354,16 @@ components:
         date: { type: string, format: date }
         title: { type: string }
         source: { type: string, enum: [CALENDAR, MANUAL] }
+        kind:
+          type: string
+          enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+          description: "PUBLIC_HOLIDAY (the PH tag) or YEAR_END_VACATION (the YE-VAC tag), migration 0390."
         updatedBy:
           type: string
           description: Who added or last changed a manual row; absent for the refresh's rows.
+        updatedByName:
+          type: string
+          description: "That person's name when they are a known user; absent otherwise."
     PublicHolidaysListResponse:
       type: object
       required: [holidays, countries, canEdit]
@@ -39863,6 +41378,10 @@ components:
       required: [country, holidays]
       properties:
         country: { type: string, maxLength: 100 }
+        kind:
+          type: string
+          enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+          description: "What the days are; a day already stored takes this kind. When absent, a stored day keeps its kind and a new one is PUBLIC_HOLIDAY."
         holidays:
           type: array
           maxItems: 200
@@ -39936,6 +41455,10 @@ components:
         date: { type: string, format: date }
         titles: { type: array, items: { type: string } }
         countries: { type: array, items: { type: string } }
+        kind:
+          type: string
+          enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+          description: "PUBLIC_HOLIDAY when any tag that day was placed for a public holiday; year-end vacation days get no reminder."
         status: { type: string, enum: [NEEDS_MARKING, AWAITING_CONFIRMATION, CONFIRMED, NEEDS_ATTENTION] }
         fullyMarked: { type: boolean, description: Every turn covered and confirmed; the reminders stop. }
         members:
@@ -40160,6 +41683,14 @@ components:
           minimum: 0
           maximum: 3
           description: 1, 2 or 3 for the team's 1st, 2nd or 3rd responder (Tier 1); 0 for none.
+        homeTeamKey:
+          type: string
+          description: >
+            Set on someone a rotation (the Brazil rotation) moves onto this team
+            who is not its member: their own team, which `membershipId` belongs
+            to. Such a row may only be this team's responder.
+          example: vega
+        homeTeamName: { type: string, example: Vega }
         canEditPhone:
           type: boolean
           description: Whether the caller may set this person's paging-only number.
@@ -40229,6 +41760,13 @@ components:
           minimum: 0
           maximum: 3
           description: Make this person that responder of their team's Tier 1 (0 clears).
+        teamKey:
+          type: string
+          description: >
+            With responderRank only: the team the slot is for, when it is not the
+            membership's own (someone on a rotation onto it). Omitted, the
+            membership's own team.
+          example: americas
         role:
           type: string
           enum: [lead, engineer, americas_team_lead, cre_head, cs_head]
@@ -42538,6 +44076,190 @@ components:
           format: date-time
         updatedBy:
           type: string
+        approval:
+          nullable: true
+          description: The banner's latest approval request; null when none was asked. Only the Settings list carries it.
+          allOf:
+            - $ref: '#/components/schemas/ApprovalBannerSummary'
+    ApprovalRequest:
+      type: object
+      required: [id, entityType, entityId, title, summary, status, requestedBy, requestedByName, requestedOn, approvedBy, approvedOn, rejectedBy, rejectedOn, decisionNote, cancelledOn, stale]
+      properties:
+        id:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+          enum: [banner, announcement]
+        entityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        summary:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, approved, rejected, cancelled]
+        requestedBy:
+          type: string
+          description: The requester's email.
+        requestedByName:
+          type: string
+          nullable: true
+        requestedOn:
+          type: string
+          format: date-time
+        approvedBy:
+          type: string
+          nullable: true
+        approvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        rejectedBy:
+          type: string
+          nullable: true
+        rejectedOn:
+          type: string
+          format: date-time
+          nullable: true
+        decisionNote:
+          type: string
+          nullable: true
+        cancelledOn:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+          description: An approved banner request whose banner changed since (or is gone); it no longer lets the banner publish.
+    ApprovalRequestDetail:
+      allOf:
+        - $ref: '#/components/schemas/ApprovalRequest'
+        - type: object
+          properties:
+            banner:
+              type: object
+              properties:
+                html:
+                  type: string
+                visibleInCustomerPortal:
+                  type: boolean
+                visibleInCsmPortal:
+                  type: boolean
+                startsAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+                expiresAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+            announcement:
+              type: object
+              properties:
+                subject:
+                  type: string
+                description:
+                  type: string
+                isSecurityAnnouncement:
+                  type: boolean
+                dryRunCaseId:
+                  type: string
+                  format: uuid
+                  description: The sample case the dry run created, when there is one.
+    CreateApprovalRequestRequest:
+      type: object
+      required: [entityType, entityId]
+      additionalProperties: false
+      properties:
+        entityType:
+          type: string
+          enum: [banner]
+        entityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 200
+          description: Defaults to "Banner:" and the first words of the banner's text.
+        summary:
+          type: string
+          maxLength: 2000
+        notifyEmails:
+          type: array
+          maxItems: 70
+          items:
+            type: string
+          description: Approvers to email. Malformed entries are dropped, and the requester is removed.
+    ApprovalDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: string
+          maxLength: 2000
+          description: Required to reject.
+    SearchApprovalRequestsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        entityType:
+          type: string
+          enum: [banner, announcement]
+        entityId:
+          type: string
+          format: uuid
+        statuses:
+          type: array
+          items:
+            type: string
+            enum: [pending, approved, rejected, cancelled]
+        requestedBy:
+          type: string
+        limit:
+          type: integer
+          description: Default 20, at most 50.
+        offset:
+          type: integer
+    SearchApprovalRequestsResponse:
+      type: object
+      required: [requests, total, limit, offset]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalRequest'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    ApprovalBannerSummary:
+      type: object
+      required: [id, status, approvedBy, approvedOn, stale, decisionNote]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, approved, rejected, cancelled]
+        approvedBy:
+          type: string
+          nullable: true
+        approvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+        decisionNote:
+          type: string
+          nullable: true
     PortalBannerList:
       type: object
       required: [banners]
@@ -43794,6 +45516,427 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AlertMuteRule'
+    WSO2CloudRequestType:
+      type: string
+      enum: [upgrade_organization, delete_organization, lock_user, unlock_user, disable_user, enable_user, delete_user, raise_ai_credit_limit]
+    WSO2CloudRequestStatus:
+      type: string
+      enum: [pending, approved, rejected]
+      description: A cancelled request is deleted, so there is no cancelled status.
+    WSO2CloudRequest:
+      type: object
+      required: [id, number, type, targetId, reason, customerConsent, product, subscriptionId, planCode, previousPlanCode, billingAccountId, upgradeKind, salesforceAccountId, salesforceProjectId, region, contractEnd, creditLimit, creditLimitExpiresOn, previousCreditLimit, creditPlanCode, salesforceLinkStatus, salesforceLinkError, salesforceLinkedOn, status, requestedBy, requestedOn, resolvedBy, resolvedOn, remark, applyClaimedBy, applyClaimedUntil]
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          description: The request's own number (WCR0000001), never reused. Numbers can have gaps.
+        type:
+          $ref: '#/components/schemas/WSO2CloudRequestType'
+        targetId:
+          type: string
+          description: >
+            The organization's UUID or the user's SCIM id in WSO2 Cloud. The org's handle and the user's
+            email are not stored (WSO2 Cloud's Directory API terms); callers look them up by this id.
+        reason:
+          type: string
+          nullable: true
+          description: The requester's reason; always present for lock_user, disable_user and raise_ai_credit_limit.
+        customerConsent:
+          type: string
+          nullable: true
+          description: The subject of the customer's consent email, when one was given.
+        product:
+          type: string
+          nullable: true
+          description: The product whose subscription an upgrade moves; null for every other type.
+        subscriptionId:
+          type: string
+          nullable: true
+          description: The WSO2 Cloud subscription an upgrade moves to an Enterprise plan.
+        planCode:
+          type: string
+          nullable: true
+          description: The Enterprise plan an upgrade asks for (WSO2 Cloud's plan_code).
+        previousPlanCode:
+          type: string
+          nullable: true
+          description: The plan the subscription had when the upgrade was raised.
+        billingAccountId:
+          type: string
+          nullable: true
+          description: The wire billing account created in WSO2 Cloud while the upgrade was approved.
+        upgradeKind:
+          type: string
+          enum: [customer, internal, null]
+          nullable: true
+          description: Upgrades only; null on an upgrade raised before it existed (treated as internal).
+        salesforceAccountId:
+          type: string
+          nullable: true
+          description: A customer upgrade's Salesforce Account Id, 18 characters.
+        salesforceProjectId:
+          type: string
+          nullable: true
+          description: >
+            A customer upgrade's Salesforce Project Id (one of the account's projects), 18 characters; the
+            org is linked to it. Null on other upgrades and on customer upgrades raised before projects
+            were recorded (their link names the account only).
+        region:
+          type: string
+          nullable: true
+          description: >
+            An upgrade's WSO2 Cloud region (us, eu), on both kinds of upgrade; null on other types and on
+            upgrades raised before regions were recorded.
+        contractEnd:
+          type: string
+          format: date
+          nullable: true
+          description: >
+            The last day of the customer's contract (YYYY-MM-DD), sent to WSO2 Cloud with the upgrade; null
+            on other types and on upgrades that name none.
+        creditLimit:
+          type: integer
+          format: int64
+          nullable: true
+          description: raise_ai_credit_limit only; the new monthly allowance of console agent AI credits.
+        creditLimitExpiresOn:
+          type: string
+          format: date
+          nullable: true
+          description: raise_ai_credit_limit only; the last day the new allowance applies.
+        previousCreditLimit:
+          type: integer
+          format: int64
+          nullable: true
+          description: raise_ai_credit_limit only; the allowance the requester saw.
+        creditPlanCode:
+          type: string
+          nullable: true
+          description: raise_ai_credit_limit only; the org's plan the requester saw.
+        salesforceLinkStatus:
+          type: string
+          enum: [linked, failed, null]
+          nullable: true
+          description: An approved customer upgrade's Salesforce link; null until it is tried.
+        salesforceLinkError:
+          type: string
+          nullable: true
+          description: Why the link failed, written for the person who will put it right.
+        salesforceLinkedOn:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: '#/components/schemas/WSO2CloudRequestStatus'
+        requestedBy:
+          type: string
+        requestedOn:
+          type: string
+          format: date-time
+        resolvedBy:
+          type: string
+          nullable: true
+        resolvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        remark:
+          type: string
+          nullable: true
+          description: The approver's comment; always present on a rejected request.
+        applyClaimedBy:
+          type: string
+          nullable: true
+          description: Who is applying an approval of this request in WSO2 Cloud; null when nobody is.
+        applyClaimedUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: When that claim lapses. Until then the request cannot be rejected or cancelled.
+    CreateWSO2CloudRequestRequest:
+      type: object
+      additionalProperties: false
+      required: [type, targetId]
+      properties:
+        type:
+          $ref: '#/components/schemas/WSO2CloudRequestType'
+        targetId:
+          type: string
+          maxLength: 255
+        reason:
+          type: string
+          maxLength: 2000
+        customerConsent:
+          type: string
+          maxLength: 1000
+        product:
+          type: string
+          maxLength: 100
+        subscriptionId:
+          type: string
+          maxLength: 255
+          description: Required for upgrade_organization.
+        planCode:
+          type: string
+          maxLength: 100
+          description: Required for upgrade_organization; not the subscription's current plan.
+        previousPlanCode:
+          type: string
+          maxLength: 100
+        upgradeKind:
+          allOf:
+            - $ref: '#/components/schemas/WSO2CloudUpgradeKind'
+          description: Required for upgrade_organization.
+        salesforceAccountId:
+          type: string
+          description: Required for a customer upgrade; an Account with an active opportunity.
+        salesforceProjectId:
+          type: string
+          pattern: '^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$'
+          description: >
+            Required for a customer upgrade; refused on an internal one. One of the account's projects
+            (see projects on the account check) with no other org linked to it.
+        region:
+          type: string
+          pattern: '^([Uu][Ss]|[Ee][Uu])$'
+          description: Required for upgrade_organization (both kinds) and raise_ai_credit_limit; us or eu, matched without regard to case and stored lower-case.
+        contractEnd:
+          type: string
+          format: date
+          description: Optional, upgrade_organization only; the last day of the contract, after today and at most ten years ahead.
+        creditLimit:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000
+          description: Required for raise_ai_credit_limit; the full new monthly allowance of AI credits.
+        creditLimitExpiresOn:
+          type: string
+          format: date
+          description: Required for raise_ai_credit_limit; the last day it applies, today or later and at most a year ahead.
+        previousCreditLimit:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Optional, raise_ai_credit_limit only; the allowance the requester saw.
+        creditPlanCode:
+          type: string
+          maxLength: 100
+          description: Optional, raise_ai_credit_limit only; the org's plan the requester saw.
+    WSO2CloudUpgradeKind:
+      type: string
+      enum: [customer, internal]
+    WSO2CloudSalesforceOpportunity:
+      type: object
+      required: [id, name, endDate]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          nullable: true
+        endDate:
+          type: string
+          nullable: true
+          description: When the support it sold ends (YYYY-MM-DD).
+    RecordWSO2CloudMAURequest:
+      type: object
+      required: [month, computedAt, items]
+      properties:
+        month:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}$'
+          description: The month, YYYY-MM (UTC). Not after the current month.
+        computedAt:
+          type: string
+          format: date-time
+          description: When the counts were read from Moesif.
+        final:
+          type: boolean
+          default: false
+          description: >-
+            True on the computation's last batch. A month is read only once a final batch has arrived, so a run that
+            stopped part way through leaves a month never computed before unknown rather than 0.
+        items:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [orgId, activeUsers]
+            properties:
+              orgId:
+                type: string
+                description: The org id (Moesif's company id); stored lower-cased.
+              activeUsers:
+                type: integer
+                minimum: 0
+                maximum: 100000000
+    RecordWSO2CloudMAUResponse:
+      type: object
+      properties:
+        month:
+          type: string
+        recorded:
+          type: integer
+          description: How many org counts the batch wrote.
+    WSO2CloudOrgMAU:
+      type: object
+      properties:
+        orgId:
+          type: string
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month:
+                type: string
+                description: YYYY-MM.
+              activeUsers:
+                type: integer
+                description: Different people who used the console for the org that month; 0 when none.
+              computedAt:
+                type: string
+                format: date-time
+                description: When the count was last read from Moesif.
+    WSO2CloudSalesforceAccount:
+      type: object
+      nullable: true
+      required: [id, name, hasActiveSubscription, activeOpportunities, projects]
+      properties:
+        id:
+          type: string
+          description: The Account Id, 18 characters.
+        name:
+          type: string
+          nullable: true
+        hasActiveSubscription:
+          type: boolean
+        activeOpportunities:
+          type: array
+          items:
+            $ref: '#/components/schemas/WSO2CloudSalesforceOpportunity'
+        projects:
+          type: array
+          description: The account's projects (at most 100); a customer upgrade links the org to one of them.
+          items:
+            $ref: '#/components/schemas/WSO2CloudSalesforceProject'
+    WSO2CloudSalesforceProject:
+      type: object
+      required: [id, name, key, organization]
+      properties:
+        id:
+          type: string
+          description: The Project Id, 18 characters.
+        name:
+          type: string
+          nullable: true
+        key:
+          type: string
+          nullable: true
+        organization:
+          type: object
+          nullable: true
+          description: The WSO2 Cloud org already linked to this project (a project has at most one); null when none.
+          required: [organizationId, handle]
+          properties:
+            organizationId:
+              type: string
+              description: The org's UUID, lower-case.
+            handle:
+              type: string
+              nullable: true
+    WSO2CloudSalesforceRecord:
+      type: object
+      nullable: true
+      required: [id, handle, region, projectId]
+      properties:
+        id:
+          type: string
+        handle:
+          type: string
+          nullable: true
+        region:
+          type: string
+          nullable: true
+        projectId:
+          type: string
+          nullable: true
+    WSO2CloudSalesforceStatus:
+      type: object
+      required: [record, account]
+      properties:
+        record:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/WSO2CloudSalesforceRecord'
+        account:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/WSO2CloudSalesforceAccount'
+
+    SetWSO2CloudBillingAccountRequest:
+      type: object
+      additionalProperties: false
+      required: [billingAccountId]
+      properties:
+        billingAccountId:
+          type: string
+          maxLength: 255
+    ResolveWSO2CloudRequestRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [approved, rejected]
+        remark:
+          type: string
+          maxLength: 2000
+          description: Required to reject.
+    SearchWSO2CloudRequestsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        filters:
+          type: object
+          additionalProperties: false
+          properties:
+            statuses:
+              type: array
+              items:
+                $ref: '#/components/schemas/WSO2CloudRequestStatus'
+            types:
+              type: array
+              items:
+                $ref: '#/components/schemas/WSO2CloudRequestType'
+            targetId:
+              type: string
+            requestedBy:
+              type: string
+              description: Matched ignoring case.
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    SearchWSO2CloudRequestsResponse:
+      type: object
+      required: [requests, total, limit, offset]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/WSO2CloudRequest'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
     Runbook:
       type: object
       required: [id, number, name, runbookUrl, alerts, createdOn, createdBy, updatedOn, updatedBy]
@@ -44694,7 +46837,15 @@ components:
             template for no project or for a project of another customer than the template's, or a PATCH
             that moves such a change request to another customer's project, in any state, or Request
             Approval of one whose project the Salesforce project sync has since moved to another
-            customer; nothing written).
+            customer; nothing written). On the approval flow (/approval-requests,
+            PUT /portal-banners/{id}, POST /portal-banners, the announcement approve route):
+            `approval_required` (409: a banner published without an approved request for its
+            current content), `approval_not_applicable` (409: a request for a published banner),
+            `approval_already_pending` (409), `approval_not_pending` (409: already decided),
+            `approval_content_changed` (409: the banner changed after approval was asked),
+            `approval_self_decision` (403: the requester approving or rejecting their own
+            request, or an announcement's author or submitter approving it) and
+            `approval_requester_only` (403: someone else cancelling).
             The list grows, so this is
             deliberately not a closed enum: a value not listed here is a newer server's.
           example: change_request_on_hold
@@ -50714,6 +52865,14 @@ components:
         actorEmail:
           type: string
           description: Optional display-only companion to actorId — see AnnouncementRequest.createdByEmail.
+        notifyEmails:
+          type: array
+          maxItems: 70
+          items:
+            type: string
+          description: >-
+            Approvers to email about the approval request this submit opens (event
+            approval.requested), resolved by the CSM portal backend. Optional.
 
     AnnouncementRequestActorRequest:
       type: object
@@ -52331,7 +54490,7 @@ components:
       properties:
         dimension:
           type: string
-          enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
+          enum: [region, entryProduct, activatedProduct, utmCampaign, emailClassification, qualification, qualifiedByCampaign, registrationTrend]
         label:
           type: string
           maxLength: 255
@@ -52339,7 +54498,7 @@ components:
         outcome:
           type: string
           enum: [ELIGIBLE, MONITOR, EXCLUDED, NOT_ASSESSED]
-          description: Only for qualifiedByUtm.
+          description: Only for qualifiedByCampaign.
         series:
           type: string
           maxLength: 255
@@ -52357,6 +54516,52 @@ components:
               type: integer
             offset:
               type: integer
+    PlgEligibleRegistrationsRequest:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        limit:
+          type: integer
+          description: Rows to return, default 200, at most 1000.
+    PlgEligibleRegistrationsResponse:
+      type: object
+      properties:
+        registrations:
+          type: array
+          items:
+            type: object
+            properties:
+              moesifCompanyId:
+                nullable: true
+                type: string
+              ownerUserId:
+                nullable: true
+                type: string
+                description: The owner's Cloud user id.
+              region:
+                nullable: true
+                type: string
+                description: The organisation's signup region, lower-cased.
+              registeredOn:
+                type: string
+                format: date-time
+              entryProduct:
+                type: string
+              utmCampaign:
+                nullable: true
+                type: string
+              subscriptionTier:
+                nullable: true
+                type: string
+        total:
+          type: integer
+        limit:
+          type: integer
     PlgDashboardDrilldownResponse:
       type: object
       properties:
@@ -52394,7 +54599,7 @@ components:
               region:
                 nullable: true
                 type: string
-              utmSource:
+              utmCampaign:
                 nullable: true
                 type: string
               emailClassification:
@@ -52768,9 +54973,19 @@ components:
                     type: array
                     items:
                       type: integer
-        utmSources:
+        activationsByProduct:
           type: array
-          description: Entry registrations by utm_source of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Organisations that first opened each product's console in the period (the pairing's activated_on, set from console events within the organisation's trial), busiest first.
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              count:
+                type: integer
+        utmCampaigns:
+          type: array
+          description: Entry registrations by utm_campaign of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -52808,9 +55023,9 @@ components:
                 type: string
               count:
                 type: integer
-        qualifiedByUtm:
+        qualifiedByCampaign:
           type: array
-          description: Eligibility outcomes per utm_source (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Eligibility outcomes per utm_campaign (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -53447,6 +55662,12 @@ components:
             type: string
         subscriptionTiers:
           type: array
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `SUSPENDED` (the trial ended and nothing was bought), `PAYG` or `ENTERPRISE`."
+          items:
+            type: string
+        healthStates:
+          type: array
+          description: "`NONE`, `HEALTHY` or `AT_RISK`. The organisation search matches an organisation with a pairing in any of them; the registration search matches the row's own."
           items:
             type: string
         ownerIds:
@@ -54023,7 +56244,7 @@ components:
           format: int64
           minimum: 1
           description: >-
-            The file's size. Checked against ATTACHMENT_MAX_MB (type comment:
+            The file's size. Checked against ATTACHMENT_VIA_PORTAL_MAX_MB (type comment:
             INLINE_IMAGES_TOTAL_MAX_MB, default 1 MB, so one image is at most
             that big), and the uploaded file must match it. One comment or description may show at most 5 images and
             at most INLINE_IMAGES_TOTAL_MAX_MB (default 1 MB) together; a
@@ -54046,6 +56267,45 @@ components:
         maxBytes:
           type: integer
           format: int64
+        directUpload:
+          type: boolean
+          description: >-
+            True when the file may be sent straight to Azure through POST
+            /attachments/{id}/upload-links (a file larger than the direct-transfer size, with
+            direct transfers on). False means send it in chunks through the portal backend.
+
+    DirectUploadLinks:
+      type: object
+      required: [links, chunkBytes, expiresAt]
+      properties:
+        links:
+          type: array
+          description: One signed link per chunk. PUT chunk i to links[i].
+          items:
+            type: string
+            format: uri
+        chunkBytes:
+          type: integer
+          format: int64
+          description: The size of every chunk but the last.
+        expiresAt:
+          type: string
+          format: date-time
+          description: A request must start before this time; one that started finishes.
+
+    DirectDownloadLink:
+      type: object
+      required: [url, name, expiresAt]
+      properties:
+        url:
+          type: string
+          format: uri
+        name:
+          type: string
+          description: The file's own name.
+        expiresAt:
+          type: string
+          format: date-time
 
     DeleteStoredAttachmentRequest:
       type: object
@@ -54068,124 +56328,26 @@ components:
             did not upload. From any other caller the flag is ignored and the
             uploader-only rule applies (403).
 
-    ConfirmAttachmentUploadRequest:
+    CompleteAttachmentUploadRequest:
       type: object
-      required: [type]
+      description: >-
+        Body of POST /attachments/upload/{id}/confirm. Entity-service now holds the files, so
+        this replaces the earlier confirm body, and the authorize, locate and inline
+        location and relocated operations were removed with it. There is no compatibility
+        period: deploy entity-service first (with the AZURE_STORAGE_* settings), then the
+        CSM portal backend, the customer portal backend and the notification service in the
+        same release. An older backend calls operations that no longer exist.
+      required: [type, chunks]
       additionalProperties: false
       properties:
         type:
           $ref: '#/components/schemas/StoredAttachmentKind'
-        sizeBytes:
+        chunks:
           type: integer
-          format: int64
           minimum: 1
           description: >-
-            Required: the size of the file the portal backend committed.
-        contentType:
-          type: string
-          description: >-
-            For type comment: the type the portal backend found by reading the
-            file's leading bytes; it must be image/png, image/jpeg or image/webp.
-
-    AuthorizeAttachmentUploadRequest:
-      type: object
-      required: [type]
-      additionalProperties: false
-      properties:
-        type:
-          $ref: '#/components/schemas/StoredAttachmentKind'
-
-    AttachmentUploadTarget:
-      type: object
-      required: [attachmentId, number, name, contentType, sizeBytes, maxBytes, storageKey]
-      description: >-
-        Where the portal backend may write an upload it has been authorized to
-        receive. storageKey is internal: it must never be sent to a browser.
-      properties:
-        attachmentId:
-          type: string
-          format: uuid
-        number:
-          type: string
-        name:
-          type: string
-        contentType:
-          type: string
-          description: The type declared when the upload started.
-        sizeBytes:
-          type: integer
-          format: int64
-          description: The size declared when the upload started.
-        maxBytes:
-          type: integer
-          format: int64
-          description: The most a file of this kind may be.
-        storageKey:
-          type: string
-          description: Where to write the file, for example csm/projects/<project>/workitems/<n>/attachments/<number>_<name>.
-
-    LocateAttachmentRequest:
-      type: object
-      required: [type, id]
-      additionalProperties: false
-      properties:
-        type:
-          $ref: '#/components/schemas/StoredAttachmentKind'
-        id:
-          type: string
-          format: uuid
-          description: The attachment's id.
-
-    AttachmentLocation:
-      type: object
-      required: [id, number, name, available]
-      description: >-
-        Where an attachment's file is, once the caller's access has been checked.
-        storageKey is internal: it must never be sent to a browser.
-      properties:
-        id:
-          type: string
-          format: uuid
-        number:
-          type: string
-        name:
-          type: string
-        contentType:
-          type: string
-          nullable: true
-        sizeBytes:
-          type: integer
-          format: int64
-          nullable: true
-        available:
-          type: boolean
-          description: True when storageKey names a file that can be read.
-        reason:
-          type: string
-          enum: [NOT_STORED, FAILED, DELETED]
-          description: Why there is no file when available is false.
-        storageKey:
-          type: string
-          description: Where the file is stored. Absent when available is false.
-        relocateTo:
-          type: string
-          description: >-
-            Only on an inline image location, and only for a description image whose
-            file still sits in the project's drafts folder. The key it belongs under
-            now that it has a work item. The backend copies the file there, removes
-            the old one, then calls POST /attachments/inline/{id}/relocated. Internal,
-            like storageKey.
-        parentId:
-          type: string
-          format: uuid
-          description: >-
-            Only on an inline image location: the work item the image belongs to, or
-            the project while draft is true.
-        draft:
-          type: boolean
-          description: >-
-            Only on an inline image location: true for a description image whose
-            record does not exist yet (parentId is then the project).
+            How many chunks were sent (chunks 0 to chunks-1). At most the number the
+            largest file allowed needs.
 
     ConfirmAttachmentUploadResponse:
       type: object

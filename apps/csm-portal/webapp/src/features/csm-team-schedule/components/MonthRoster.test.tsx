@@ -1838,3 +1838,65 @@ describe("MonthRoster: a special rotation day", () => {
     expect(cols.filter((c) => c === "Day")).toHaveLength(1);
   });
 });
+
+describe("MonthRoster: a public holiday on the day header", () => {
+  const VESAK = { country: "Sri Lanka", date: "2026-09-22", title: "Vesak", source: "MANUAL" as const };
+  const header = (container: HTMLElement, dayOfMonth: number): HTMLElement =>
+    [...container.querySelectorAll<HTMLElement>("thead th.day")][dayOfMonth - 1];
+
+  it("marks a stored holiday's day and names it on hover", () => {
+    const { container } = renderRoster({
+      dayHolidays: [VESAK, { country: "India", date: "2026-09-22", title: "Onam", source: "CALENDAR" }],
+    });
+    const th = header(container, 22);
+    expect(th).toHaveClass("phd");
+    expect(within(th).getByText("PH")).toBeInTheDocument();
+    // Every country's holiday that day, in country order.
+    expect(th.title).toContain("Public holiday: Onam (India) · Vesak (Sri Lanka)");
+    // Only that day.
+    expect(header(container, 21)).not.toHaveClass("phd");
+    expect(container.querySelectorAll("thead th.day.phd")).toHaveLength(1);
+    // A public holiday is drawn in its own colour (orange), not the vacation's.
+    expect(within(th).getByText("PH")).toHaveClass("EXC");
+    expect(th).not.toHaveClass("vac");
+  });
+
+  it("draws a year-end vacation day in the vacation's own colour", () => {
+    const { container } = renderRoster({
+      dayHolidays: [{ ...VESAK, title: "Year-end vacation", kind: "YEAR_END_VACATION" }],
+    });
+    const th = header(container, 22);
+    expect(th).toHaveClass("phd", "vac");
+    expect(within(th).getByText("YE-VAC")).toHaveClass("phb", "VAC");
+  });
+
+  it("is not clickable outside edit mode, even for someone who may mark holidays", () => {
+    const onDayHoliday = vi.fn();
+    const { container } = renderRoster({ dayHolidays: [VESAK], editing: false, onDayHoliday });
+    const th = header(container, 22);
+    expect(th.querySelector("button")).toBeNull();
+    fireEvent.click(th);
+    expect(onDayHoliday).not.toHaveBeenCalled();
+  });
+
+  it("opens the day's holidays on a click in edit mode, on any day", () => {
+    const onDayHoliday = vi.fn();
+    const { container } = renderRoster({ dayHolidays: [VESAK], editing: true, onDayHoliday });
+    // The header stays a column header; the day inside it is the button.
+    const th = header(container, 22);
+    expect(th.tagName).toBe("TH");
+    expect(th).not.toHaveAttribute("role");
+    const marked = within(th).getByRole("button");
+    expect(marked).toHaveAccessibleName(/^Holiday on .*: Public holiday: Vesak \(Sri Lanka\)$/);
+    fireEvent.click(marked);
+    expect(onDayHoliday).toHaveBeenCalledWith(
+      expect.objectContaining({ date: "2026-09-22", anchor: expect.objectContaining({ top: expect.any(Number) }) }),
+    );
+
+    // A day that is not a holiday yet is where one is marked.
+    const plain = within(header(container, 23)).getByRole("button");
+    expect(plain).toHaveAccessibleName(/^Mark a holiday on /);
+    fireEvent.click(plain);
+    expect(onDayHoliday).toHaveBeenLastCalledWith(expect.objectContaining({ date: "2026-09-23" }));
+  });
+});

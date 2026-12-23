@@ -30,6 +30,10 @@ export const PORTAL_ROLE = {
   csEngineer: "cs_engineer",
   usageMetricsViewer: "usage_metrics_viewer",
   timecardApprover: "timecard_approver",
+  // Grants PermApproveRequest on the backend (internal/handler/access.go) --
+  // approving or rejecting a banner or announcement approval request, ON TOP
+  // OF the access another role gives. See canApproveRequests below.
+  approver: "approver",
   dashboardDesigner: "dashboard_designer",
   admin: "admin",
   // Grants PermCreateWorkNote on the backend (internal/handler/access.go) --
@@ -75,7 +79,9 @@ export const PORTAL_ROLE = {
   // (internal/handler/access.go) -- viewing incidents specifically (not the
   // rest of Operations) and commenting on them, except on a project whose
   // subscription type the backend's PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES
-  // names. See canViewIncidents below.
+  // names. See canViewIncidents below. It also grants PermViewSmeSchedule:
+  // reading the Team Schedule of the caller's own SME teams. See
+  // isSmeScheduleOnly below.
   productTeam: "product_team",
 } as const;
 
@@ -84,6 +90,9 @@ export const PORTAL_ROLE = {
 // write may send an announcement (see canCreateAnnouncement), so on its own it
 // grants nothing, and counting it would let a caller holding nothing else in
 // past the "no access" screen into a portal where every call is a 403.
+// approver is NOT excluded: the backend lets an approver who holds nothing else
+// open the approval requests waiting for them (PermViewApprovals), so they must
+// get past the no-access screen; every other flag stays off for them.
 // onboarding_lead is excluded too: the backend gives it no read permission,
 // only the one onboarding PATCH. project_state_manager likewise: it holds only
 // the closure-state edit. product_catalog_manager likewise: catalogue
@@ -289,10 +298,17 @@ export interface PortalAccess {
    * backend's `PermCreateAnnouncement`, which is checked on top of `PermWrite`
    * rather than instead of it. A `cs_engineer` without the role does not get
    * it (that is the point of the role), and the role on its own does not make
-   * anyone a writer. Marking a request as approved is not gated by this: it
-   * stays under {@link canWrite}.
+   * anyone a writer. Approving a request is not gated by this: it is
+   * {@link canApproveRequests}.
    */
   canCreateAnnouncement: boolean;
+  /**
+   * Approving or rejecting a banner or announcement approval request, and
+   * opening the Approvals page: `admin` or the `approver` role, mirroring the
+   * backend's `PermApproveRequest`. A requester can never decide their own
+   * request (the backend refuses it, and the page hides the buttons).
+   */
+  canApproveRequests: boolean;
   /**
    * Editing or deleting a comment the caller did NOT author. `admin`, or the
    * `comment_updater` role — mirrors the backend's `PermUpdateDeleteAnyComment`
@@ -366,13 +382,24 @@ export interface PortalAccess {
    */
   canViewStaffSections: boolean;
   /**
-   * The Team Schedule section. `cs_engineer`/`admin` (full access), or the
-   * `comment_updater` role — an explicit allow-list, independent of whether
+   * The Team Schedule section. `cs_engineer`/`admin` (full access), the
+   * `comment_updater` role, or `product_team` (its own SME teams only, see
+   * {@link isSmeScheduleOnly}) — an explicit allow-list, independent of whether
    * the caller holds `viewer` at all (unlike {@link canViewStaffSections}):
    * reported live, a `viewer` who also held `attachment_downloader` could
    * still see Team Schedule under the old exactly-`{viewer}` check.
+   *
+   * `product_team` also needs at least one SME team (`smeMembership`). The tab
+   * stays on until membership is known to be empty, so a direct link is not
+   * bounced while the catalogue loads.
    */
   canViewTeamSchedule: boolean;
+  /**
+   * The Team Schedule narrowed to the caller's own SME teams, read-only:
+   * `product_team` without `cs_engineer`, `admin` or `comment_updater`. Mirrors the backend's
+   * `ScheduleHandler.smeLimited`; the backend narrowing is the real gate.
+   */
+  isSmeScheduleOnly: boolean;
   /**
    * The Settings section (`/admin`: user management, roles, groups, teams,
    * the dashboard builder). `cs_engineer`/`admin` only — an explicit
@@ -443,7 +470,16 @@ export interface PortalAccess {
  * so if the two ever disagree the backend wins. `undefined` roles (profile not
  * loaded, or the request failed) grant nothing, so controls fail closed.
  */
-export function getPortalAccess(roles: string[] | undefined): PortalAccess {
+export function getPortalAccess(
+  roles: string[] | undefined,
+  /**
+   * Whether the caller is on at least one SME team: `true`/`false` once the
+   * (narrowed) schedule catalogue has answered, `undefined` while it has not
+   * or when it could not be read. Only a `product_team` caller without
+   * `cs_engineer`/`admin` is ever asked; for everyone else it is ignored.
+   */
+  smeMembership?: boolean,
+): PortalAccess {
   // TEMPORARY / LOCAL DEV ONLY — see authConfig.ts's devBypassAccessCheck.
   // Grants every capability regardless of the real `roles` claim, so a local
   // account the staging backend hasn't provisioned a portal role for yet can
@@ -473,6 +509,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canViewPlgOverview: true,
       canManagePlaybooks: true,
       canCreateAnnouncement: true,
+      canApproveRequests: true,
       canUpdateDeleteAnyComment: true,
       isSplAudience: true,
       canViewCustomerHealth: true,
@@ -482,6 +519,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canViewUsageMetrics: true,
       canViewStaffSections: true,
       canViewTeamSchedule: true,
+      isSmeScheduleOnly: false,
       canViewSettings: true,
       canViewSettingsSection: true,
       canViewWorkItemsStaffView: true,
@@ -533,13 +571,18 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       has(PORTAL_ROLE.securityTeam),
     canManagePlaybooks: isAdmin,
     canCreateAnnouncement: full && (isAdmin || has(PORTAL_ROLE.announcementCreator)),
+    canApproveRequests: isAdmin || has(PORTAL_ROLE.approver),
     canUpdateDeleteAnyComment: isAdmin || has(PORTAL_ROLE.commentUpdater),
     isSplAudience: has(PORTAL_ROLE.viewer),
     canViewCustomerHealth: full || has(PORTAL_ROLE.viewer),
     showCustomerHealthUnderCustomers: has(PORTAL_ROLE.viewer) && !full,
     canViewUsageMetrics: full || has(PORTAL_ROLE.usageMetricsViewer),
     canViewStaffSections: !(held.size === 1 && has(PORTAL_ROLE.viewer)),
-    canViewTeamSchedule: full || has(PORTAL_ROLE.commentUpdater),
+    canViewTeamSchedule:
+      full ||
+      has(PORTAL_ROLE.commentUpdater) ||
+      (has(PORTAL_ROLE.productTeam) && smeMembership !== false),
+    isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !full && !has(PORTAL_ROLE.commentUpdater),
     canViewSettings: full,
     canViewSettingsSection: full || has(PORTAL_ROLE.productCatalogManager),
     canViewWorkItemsStaffView: full || has(PORTAL_ROLE.timecardApprover),

@@ -90,7 +90,8 @@ import { HeadingNode, QuoteNode } from "@lexical/rich-text";
 import { CodeNode, $isCodeNode } from "@lexical/code";
 import { TableNode, TableRowNode, TableCellNode } from "@lexical/table";
 import { TablePlugin } from "@lexical/react/LexicalTablePlugin";
-import { attachmentLimitMessage, inlineImageMaxBytes } from "@config/attachmentLimitsConfig";
+import { useAttachmentLimits } from "@api/useGetAttachmentLimits";
+import { attachmentLimitMessage } from "@config/attachmentLimitsConfig";
 import { useLogger } from "@hooks/useLogger";
 import { $generateHtmlFromNodes, $generateNodesFromDOM } from "@lexical/html";
 import { $createParagraphNode, $getNodeByKey, $getRoot, $setSelection, $isTextNode, type RangeSelection } from "lexical";
@@ -654,6 +655,7 @@ const ClipboardImagePlugin = ({
   onImageUpload?: ImageUploadHandler;
 }): null => {
   const [editor] = useLexicalComposerContext();
+  const { maxInlineImagesBytes } = useAttachmentLimits();
 
   // Keep the latest callback in a ref so the paste listener (registered once
   // per editor) always calls the current onPasteError without re-registering.
@@ -701,13 +703,13 @@ const ClipboardImagePlugin = ({
             break;
           }
 
-          if (file.size > inlineImageMaxBytes()) {
+          if (file.size > maxInlineImagesBytes) {
             onPasteErrorRef.current?.("size");
             break;
           }
 
           room ??= inlineImagesInEditor(editor);
-          const refusal = inlineImageRefusal(room, file.size);
+          const refusal = inlineImageRefusal(room, file.size, maxInlineImagesBytes);
           if (refusal) {
             onPasteErrorRef.current?.(refusal);
             break;
@@ -734,7 +736,7 @@ const ClipboardImagePlugin = ({
         rootElement?.addEventListener("paste", handlePaste);
       },
     );
-  }, [editor]);
+  }, [editor, maxInlineImagesBytes]);
 
   return null;
 };
@@ -838,6 +840,7 @@ const PasteNormalizationPlugin = ({
   lineBreaks?: boolean;
 }): JSX.Element | null => {
   const [editor] = useLexicalComposerContext();
+  const { maxInlineImagesBytes } = useAttachmentLimits();
   const [pendingPaste, setPendingPaste] = useState<{
     html: string;
     text: string;
@@ -1006,7 +1009,7 @@ const PasteNormalizationPlugin = ({
           }
           if (!room) return "keep";
           const bytes = inlineImageSize(src.trim());
-          const refusal = inlineImageRefusal(room, bytes);
+          const refusal = inlineImageRefusal(room, bytes, maxInlineImagesBytes);
           if (refusal) {
             result.refused ??= refusal;
             return "text";
@@ -1034,7 +1037,7 @@ const PasteNormalizationPlugin = ({
       { tag: PASTE_TAG },
     );
     setPendingPaste(null);
-  }, [editor, pendingPaste, lineBreaks, limitImages, onPasteError]);
+  }, [editor, pendingPaste, lineBreaks, limitImages, onPasteError, maxInlineImagesBytes]);
 
   /**
    * "Remove Formatting" -- discards all structure and treats the paste
@@ -1245,6 +1248,7 @@ const Editor = ({
   const oxygenTheme = useTheme();
   const lineBreakMode = enterInsertsLineBreak && !enterToSubmit;
   const logger = useLogger();
+  const { maxInlineImagesBytes } = useAttachmentLimits();
   // Without an `onPasteError` handler a refused pasted image is said right
   // below the editor, for a few seconds.
   const [imageNotice, setImageNotice] = useState<string | null>(null);
@@ -1255,8 +1259,8 @@ const Editor = ({
   }, [imageNotice]);
   const onImageRefused = useMemo(
     () =>
-      onPasteError ?? ((reason: ImagePasteRefusal) => setImageNotice(imagePasteRefusalMessage(reason))),
-    [onPasteError],
+      onPasteError ?? ((reason: ImagePasteRefusal) => setImageNotice(imagePasteRefusalMessage(reason, maxInlineImagesBytes))),
+    [onPasteError, maxInlineImagesBytes],
   );
 
   const memoizedEditorConfig = useMemo(

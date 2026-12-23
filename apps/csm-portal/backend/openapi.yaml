@@ -22,8 +22,10 @@ info:
     | `upload_attachment` | `POST /attachments/upload` and its chunk/confirm routes — a product-team-only caller may only upload onto an incident, and not on a restricted project | product-team, cs-engineer, admin |
     | `create_incident_comment` | `POST /incidents/{id}/comments` — a product-team-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` | product-team, cs-engineer, admin |
     | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates; any other field in that body still needs `write` | onboarding-lead, admin |
+    | `view_approvals` | `GET /approval-requests`, `GET /approval-requests/{id}` | every role that holds `view`, plus approver |
+    | `approve_request` | `POST /approval-requests/{id}/approve`, `.../reject`, `POST /announcement-requests/{id}/approve` (the requester can never decide their own request) | approver, admin |
     | `write` | every other `POST`/`PATCH`/`DELETE`, including change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
-    | `admin` | `POST /users`, `GET /portal-banners/manage`, `POST /portal-banners`, `PUT /portal-banners/{id}`, `GET /sla-status/manage`, `POST /sla-engine/recalculate`, `POST /cases/{id}/sla/recalculate` | admin only |
+    | `admin` | `POST /users`, `GET /portal-banners/manage`, `POST /portal-banners`, `PUT /portal-banners/{id}`, `POST /approval-requests`, `GET /sla-status/manage`, `POST /sla-engine/recalculate`, `POST /cases/{id}/sla/recalculate` | admin only |
     | `security_center` | `POST /products/vulnerabilities/search`, `GET /products/vulnerabilities/{id}`, `GET /products/vulnerabilities/meta`, and a `POST /cases/search`/`GET /cases/{id}` naming case type security_report_analysis | cs-engineer, admin |
 security:
   - bearerAuth: []
@@ -50,9 +52,10 @@ paths:
         Aggregating dependency health check. Distinct from GET /health (a pure
         liveness probe): this checks SCIM Service, Updates Service, CSM
         Notification Service, CSM Integration Service, Engineering Entity
-        Service and CSM AI Integration Service (each optional except
-        SCIM/Updates). This backend's own core
-        entity-service is not checked here. Do not wire this up as the
+        Service, CSM AI Integration Service and this backend's own core
+        Entity Service (each optional except SCIM/Updates/Entity Service).
+        The Entity Service check hits its dependency-free GET /health, so it
+        proves the service is up, not that its database is. Do not wire this up as the
         liveness/restart probe — a downstream blip here must not restart or
         drain an otherwise-healthy instance.
       operationId: getHealthDependencies
@@ -1184,6 +1187,93 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /attachments/{id}/download-links:
+    post:
+      summary: Create a signed link to download a large file straight from Azure Blob Storage.
+      description: >-
+        A read-only link that answers as a download of the file's own name. It expires at
+        expiresAt (a download that started before then finishes; a resumed one asks for a new
+        link), and the answer is never cacheable. If the link cannot be used, download through
+        the content route instead.
+      operationId: createAttachmentDownloadLink
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [work_item, comment, deployment]
+      responses:
+        "200":
+          description: The link.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                    format: uri
+                  name:
+                    type: string
+                  expiresAt:
+                    type: string
+                    format: date-time
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "410":
+          description: Gone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "429":
+          description: TooManyRequests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: ServiceUnavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
   /attachments/download/{id}/content:
     get:
       summary: Download an attachment.
@@ -1384,7 +1474,7 @@ paths:
                   format: int64
       responses:
         "201":
-          description: The attachment id and number, expiresAt (when an unconfirmed upload may be cleaned up) and maxBytes; never cacheable.
+          description: The attachment id and number, expiresAt (when an unconfirmed upload may be cleaned up), maxBytes and directUpload (true when the file may go straight to Azure through POST /attachments/{id}/upload-links); never cacheable.
           content:
             application/json:
               schema:
@@ -1599,6 +1689,146 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /attachments/limits:
+    get:
+      summary: Get the attachment size limits.
+      description: >-
+        The largest file and the largest total of inline images entity-service accepts, so the
+        upload dialogs can show and check them. The same for every caller; the answer may be
+        kept for five minutes.
+      operationId: getAttachmentLimits
+      responses:
+        "200":
+          description: The limits, in bytes.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: private, max-age=300
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  maxFileBytes:
+                    type: integer
+                    format: int64
+                  maxInlineImagesTotalBytes:
+                    type: integer
+                    format: int64
+                  directTransferThresholdBytes:
+                    type: integer
+                    format: int64
+                    description: Size above which a file goes straight to Azure; 0 when direct transfers are off.
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: ServiceUnavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /attachments/{id}/upload-links:
+    post:
+      summary: Get signed links to send a large file straight to Azure Blob Storage.
+      description: >-
+        For a file the upload start marked directUpload: one write-only link per chunk. PUT
+        chunk i (chunkBytes long, the last one shorter) to links[i], then confirm the upload as
+        usual; confirm checks the real size. The links are credentials that expire at
+        expiresAt (a request that started before then finishes), and the answer is never
+        cacheable. If a link cannot be used, a file within the ordinary size limit may be sent through the chunk route instead; a larger one cannot, so ask for new links or report the failure.
+      operationId: createAttachmentUploadLinks
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [work_item, comment, deployment]
+      responses:
+        "200":
+          description: One link per chunk.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  links:
+                    type: array
+                    items:
+                      type: string
+                      format: uri
+                  chunkBytes:
+                    type: integer
+                    format: int64
+                  expiresAt:
+                    type: string
+                    format: date-time
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: ServiceUnavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
   /attachments/upload/{id}/confirm:
     post:
       summary: Finish an upload after its chunks were sent. Only the uploader can confirm.
@@ -2046,7 +2276,7 @@ paths:
       description: >
         Returns the user row plus every group they belong to, the subset of those that are
         teams, and for external contacts their per-project access with the reason access is
-        or is not granted. Available on both data sources. A deactivated user is still
+        or is not granted. A deactivated user is still
         returned — that state is usually the answer the caller is looking for. For an
         internal (WSO2 staff) target, `roles` is replaced with the same portal-role
         vocabulary `GET /users/me` reports (sourced from that user's own SCIM role
@@ -2066,7 +2296,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SNUserDetail'
+                $ref: '#/components/schemas/UserDetail'
         "400":
           description: Bad request.
           content:
@@ -3606,9 +3836,7 @@ paths:
     post:
       summary: Search users with optional filters, sort, and pagination.
       description: >
-        Returns a paginated list of users. When the entity-service data source is
-        ServiceNow the response uses SNUser (name, timeZone, active, roles); for
-        the postgres data source it uses User (firstName, lastName, userType).
+        Returns a paginated list of users (firstName, lastName, userType, roles).
         A `filters.searchQuery` in UUID form also matches the user with that id, and
         the user whose Asgardeo ID it is (resolved through SCIM; if SCIM cannot
         answer, only the id match applies).
@@ -3626,9 +3854,7 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/UserSearchResponse'
-                  - $ref: '#/components/schemas/SNUserSearchResponse'
+                $ref: '#/components/schemas/UserSearchResponse'
         "400":
           description: Bad request — invalid filter value, sort field, or pagination limit.
           content:
@@ -4860,9 +5086,12 @@ paths:
         POST /announcements/audience/search resolution — and freezes it as
         the request's resolvedProjectIds snapshot. Rejected unless the
         request is currently a draft and a dry run has already been
-        recorded (see .../dry-run above). Takes no body — everything this
-        needs is already stored on the request itself, plus the
-        authenticated caller as actorId.
+        recorded (see .../dry-run above). The body is optional and may name
+        more people to email (extraRecipients); everything else this needs is
+        already stored on the request itself, plus the authenticated caller as
+        actorId. Submitting also opens an approval
+        request (see /approval-requests) and the members of the approver role
+        are emailed.
       operationId: submitAnnouncementRequest
       parameters:
         - name: id
@@ -4871,6 +5100,21 @@ paths:
           schema:
             type: string
             format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                extraRecipients:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                    format: email
+                  description: More people to email, beyond the approvers. Only @wso2.com and @choreolabs.com addresses.
       responses:
         "200":
           description: Ok
@@ -4920,11 +5164,10 @@ paths:
     post:
       summary: Approve a request pending approval (Phase 2 draft/approval workflow).
       description: >-
-        There is no approver-role check here — the real approval decision
-        already happened over email, outside the platform entirely; this
-        call only records that whoever's working the request says it's
-        been approved. Takes no body — actorId is always the authenticated
-        caller.
+        Approver or admin only. The person who created the request cannot
+        approve it (403, errorCode approval_self_decision); the refusal reason
+        is shown. The requester is emailed. Takes no body — actorId is always
+        the authenticated caller.
       operationId: approveAnnouncementRequest
       parameters:
         - name: id
@@ -5729,6 +5972,78 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /projects/{id}/registry-tokens:
+    get:
+      summary: "List a project's container registry tokens (read-only)."
+      description: >-
+        Every registry token the container registry service holds for this project,
+        unfiltered: disabled and expired tokens are listed too (a token revoked
+        through the customer portal is deleted upstream and is not listed), and
+        `tokenType` is passed through as the registry service sends it. Read-only:
+        nothing here creates, changes or revokes a token, and no token secret is ever
+        returned. The project is read first (an unknown project is a 404) and its
+        account id is sent to the registry service. Answers 503 when the deployment
+        has no `REGISTRY_BASE_URL`. A failure of the registry service is an error
+        (502, 503 or 500), never an empty list.
+      operationId: getProjectsIdRegistryTokens
+      parameters:
+        - name: id
+          in: path
+          description: "UUID of the project."
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectRegistryTokensResponse'
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: "BadGateway: the registry service refused this backend or does not know the route."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "ServiceUnavailable: the registry service is unavailable, or no registry service is configured."
           content:
             application/json:
               schema:
@@ -17961,7 +18276,8 @@ paths:
       summary: List schedule teams, roles and slots.
       operationId: getTeamScheduleCatalogue
       description: >
-        Response is the entity service's payload, forwarded unchanged.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
+        For any other caller the response is the entity service's payload, forwarded unchanged.
       responses:
         "200":
           description: Ok.
@@ -21793,7 +22109,8 @@ paths:
       summary: Search rota assignments.
       operationId: searchTeamScheduleAssignments
       description: >
-        Body forwarded unchanged to the entity service.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
+        For any other caller the body is forwarded unchanged to the entity service; for product_team it is first rewritten to `family: SME` and `teamKeys` of their own teams.
       requestBody:
         required: true
         content:
@@ -21845,7 +22162,8 @@ paths:
       summary: Search absences.
       operationId: searchTeamScheduleAbsences
       description: >
-        Body forwarded unchanged to the entity service.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
+        For any other caller the body is forwarded unchanged to the entity service; for product_team it is first rewritten to `teamKeys` of their own teams.
       requestBody:
         required: true
         content:
@@ -21981,7 +22299,9 @@ paths:
                         date: { type: string, format: date }
                         title: { type: string }
                         source: { type: string, enum: [CALENDAR, MANUAL] }
+                        kind: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
                         updatedBy: { type: string }
+                        updatedByName: { type: string, description: "The person's name, when known." }
                   countries: { type: array, items: { type: string } }
                   canEdit: { type: boolean }
         "400":
@@ -22026,6 +22346,10 @@ paths:
               required: [country, holidays]
               properties:
                 country: { type: string, maxLength: 100 }
+                kind:
+                  type: string
+                  enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION]
+                  description: "What the days are (the PH or YE-VAC tag). When absent, a day already stored keeps its kind and a new one is PUBLIC_HOLIDAY."
                 holidays:
                   type: array
                   maxItems: 200
@@ -22080,6 +22404,13 @@ paths:
       parameters:
         - { name: country, in: path, required: true, schema: { type: string } }
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Remove the day only while it is stored as this kind; a day that is
+            another kind now is a 404 and stays. Any kind when absent.
+          schema: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
       responses:
         "204":
           description: Removed.
@@ -22102,7 +22433,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
-          description: No such day is stored.
+          description: "No such day is stored (as the kind asked for)."
           content:
             application/json:
               schema:
@@ -22118,6 +22449,7 @@ paths:
       summary: Public holidays of the given engineers over a date window.
       operationId: searchTeamSchedulePublicHolidays
       description: >
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         Each engineer's public holidays (their own location's, else their
         team's country: India for the India team, Sri Lanka otherwise), for the
         roster to shade. Not leave; moves no shift. Body is validated by the
@@ -22157,6 +22489,7 @@ paths:
                         title: { type: string }
                         country: { type: string, description: 'e.g. "Sri Lanka", "India".' }
                         countrySource: { type: string, enum: [EMPLOYEE, TEAM] }
+                        kind: { type: string, enum: [PUBLIC_HOLIDAY, YEAR_END_VACATION] }
                   count: { type: integer }
         "400":
           description: Bad request.
@@ -22339,6 +22672,7 @@ paths:
       summary: Search confirmed customer engagement allocations.
       operationId: searchTeamScheduleEngagementAllocations
       description: >
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         The confirmed customer engagement allocations of the given engineers
         over a date window, shown read-only on the team schedule. Body is
         validated by the entity service and forwarded unchanged; the response
@@ -22753,6 +23087,8 @@ paths:
     get:
       summary: Who changed the rota within a range.
       operationId: getTeamScheduleEditMarkers
+      description: >
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
       parameters:
         - name: from
           in: query
@@ -24932,6 +25268,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: errorCode approval_required. A banner is saved as a draft first and published once an approval request for its current content is approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
           content:
@@ -25038,6 +25380,413 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
           description: No banner with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: errorCode approval_required. Publishing needs an approved approval request whose recorded content matches what is saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests:
+    get:
+      summary: List approval requests.
+      description: >
+        Banners and announcements waiting for, or decided by, an approver, newest
+        first. Every view holder, plus the approver role. Responses are
+        Cache-Control no-store.
+      operationId: listApprovalRequests
+      parameters:
+        - name: status
+          in: query
+          description: One or more of pending, approved, rejected, cancelled; comma separated or repeated.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [pending, approved, rejected, cancelled]
+          style: form
+          explode: false
+        - name: entityType
+          in: query
+          schema:
+            type: string
+            enum: [banner, announcement]
+        - name: entityId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: A page of requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestList'
+        "400":
+          description: Invalid status, entity type, id or paging value.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+    post:
+      summary: Send a banner for approval.
+      description: >
+        A CSM admin asks for approval of a draft or unpublished banner. The banner
+        cannot be published until an approver approves a request for its current
+        content. The members of the approver role are emailed. An announcement is
+        not created here: submitting it (POST /announcement-requests/{id}/submit)
+        opens its request. Responses are Cache-Control no-store.
+      operationId: createApprovalRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApprovalRequestBody'
+      responses:
+        "201":
+          description: The pending request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Unknown field, entity type other than banner, or a bad id or length.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — only a CSM admin can send a banner for approval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No banner with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — a request for this banner is already pending, or the banner is not a draft or unpublished (errorCode approval_already_pending, approval_not_applicable).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests/{id}:
+    get:
+      summary: One approval request, with a preview of what is being approved.
+      operationId: getApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No request with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests/{id}/approve:
+    post:
+      summary: Approve a pending request.
+      description: >
+        Approver or admin. The person who asked cannot approve their own request
+        (403, errorCode approval_self_decision). Only a pending request can be
+        decided (409). The requester is emailed.
+      operationId: approveApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionBody'
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid id or note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — not an approver, or the requester deciding their own request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No request with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the request is not pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests/{id}/reject:
+    post:
+      summary: Reject a pending request.
+      description: >
+        Approver or admin, with a reason. Same rules as approve. The requester is
+        emailed with the reason.
+      operationId: rejectApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionBody'
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid id, or no note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — not an approver, or the requester deciding their own request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No request with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the request is not pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests/{id}/cancel:
+    post:
+      summary: Withdraw a pending request.
+      description: Only the person who asked can cancel, and only while it is pending.
+      operationId: cancelApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — only the requester can cancel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No request with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the request is not pending.
           content:
             application/json:
               schema:
@@ -28094,6 +28843,65 @@ components:
       properties:
         lastTestStatus: { type: string, enum: [delivered, failed] }
         lastTestAt: { type: string, format: date-time }
+    ProjectRegistryTokensResponse:
+      type: object
+      description: "The registry tokens of one project."
+      required:
+        - tokens
+        - total
+      properties:
+        tokens:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectRegistryToken'
+        total:
+          type: integer
+          description: "Number of tokens returned."
+    ProjectRegistryToken:
+      type: object
+      description: "One registry token. Never carries a secret."
+      required:
+        - name
+        - disable
+        - duration
+        - permissions
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        displayName:
+          type: string
+        creationTime:
+          type: string
+          description: "When the token was created, as the registry service reports it."
+        tokenType:
+          type: string
+          description: "The token's type as the registry service sends it (for example `User` or `Service`). Not restricted to a fixed set."
+        createdFor:
+          type: string
+        createdBy:
+          type: string
+        expiresAt:
+          type: integer
+          format: int64
+          description: "Expiry as Unix seconds; -1 when the token has none."
+        disable:
+          type: boolean
+          description: "True when the token is disabled."
+        duration:
+          type: integer
+          description: "Validity period in days."
+        permissions:
+          type: array
+          items:
+            type: object
+            required:
+              - namespace
+            properties:
+              namespace:
+                type: string
     ErrorPayload:
       type: object
       description: >-
@@ -28148,17 +28956,15 @@ components:
             properties:
               name:
                 type: string
-                enum: [SCIM Service, Updates Service, CSM Notification Service, CSM Integration Service, Engineering Entity Service, CSM AI Integration Service]
+                enum: [SCIM Service, Updates Service, CSM Notification Service, CSM Integration Service, Engineering Entity Service, CSM AI Integration Service, Entity Service]
               status:
                 type: string
                 description: >-
                   "down" only ever means a real check failed; "not_configured"
                   means this deployment has no base URL for that dependency
-                  (SCIM/Updates are always configured, so only see "ok"/"down").
+                  (SCIM/Updates/Entity Service are always configured, so only see "ok"/"down").
                   No failure detail is included — this endpoint is
-                  unauthenticated and public. This backend's own core
-                  entity-service is never listed here — see this path's own
-                  summary for why.
+                  unauthenticated and public.
                 enum: [ok, down, not_configured]
 
     PatchChangeRequestPayload:
@@ -29328,7 +30134,7 @@ components:
             type: string
           maxItems: 500
           description: |
-            Optional, `case` type only. People to add as watchers when the case is created.
+            Optional; not used for `announcement`. People to add as watchers when the case is created.
             Every entry must be an email address, or every entry a user ID (UUID); mixing the
             two is rejected. Registered contacts of the case's project are always eligible; a
             caller who is an internal user may also add internal users. Any ineligible entry
@@ -31146,8 +31952,8 @@ components:
     UserType:
       type: string
       description: >
-        Whether the user is staff or a customer/partner contact. The ServiceNow data source
-        emits internal or external; the postgres source emits internal, customer or system.
+        Whether the user is staff or a customer/partner contact. Values are internal,
+        customer, system or external.
         Callers branching on staff-vs-not must treat customer and external alike.
       enum: [internal, external, customer, system]
 
@@ -31393,63 +32199,87 @@ components:
         grantsCaseAccess:
           type: boolean
 
-    SNUserDetail:
+    UserDetail:
       type: object
       description: >
         One user's full profile. The membership, project-access, and externalAccount blocks
         are best-effort: each is empty/absent rather than failing the whole request when its
         upstream lookup fails.
-      allOf:
-        - $ref: '#/components/schemas/SNUser'
-        - type: object
-          properties:
-            sfId:
-              type: string
-              description: Id of the user's contact record in Salesforce. Omitted when the user has none.
-            salesforceUrl:
-              type: string
-              format: uri
-              description: >
-                Link to this record in Salesforce, built from sfId and the deployment's
-                SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
-            groups:
-              type: array
-              items:
-                $ref: '#/components/schemas/UserGroupRef'
-            teams:
-              type: array
-              items:
-                $ref: '#/components/schemas/UserTeamRef'
-            projectAccess:
-              type: array
-              description: Present for external contacts only.
-              items:
-                $ref: '#/components/schemas/UserProjectAccess'
-            externalAccount:
-              allOf:
-                - $ref: '#/components/schemas/ExternalAccountStatus'
-              description: >
-                SCIM "external" org existence/lock status. Present for external contacts only
-                (userType other than internal); absent when the SCIM lookup itself failed.
-            csmPlatformRoles:
-              type: array
-              items:
-                type: string
-              description: >
-                The CSM portal's own Asgardeo-backed role assignment (viewer, escalator,
-                cs_engineer, admin, ...), the same vocabulary GET /users/me reports for the
-                caller -- a separate field from this object's own `roles`, which is
-                entity-service's role vocabulary (admin, commenter, customer, ...) and is
-                left untouched. Present only for a wso2.com-email target, regardless of its
-                recorded userType; absent when the target's email is not wso2.com, when no
-                AccessGuard is configured, or when the SCIM lookup itself failed.
-            asgardeoUserId:
-              type: string
-              description: >
-                The user's own Asgardeo UUID, for support to copy. Taken from the SCIM
-                "internal" org lookup for a wso2.com-email target and from the "external" org
-                lookup for any other; omitted when the user has no account there or the lookup
-                failed.
+      properties:
+        id:
+          type: string
+          format: uuid
+        userName:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+          nullable: true
+          description: >
+            The number the on-call escalation flow dials, the only phone field the platform
+            surfaces. Omitted when unset.
+        userType:
+          $ref: '#/components/schemas/UserType'
+        active:
+          type: boolean
+        createdOn:
+          type: string
+        updatedOn:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        sfId:
+          type: string
+          description: Id of the user's contact record in Salesforce. Omitted when the user has none.
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserGroupRef'
+        teams:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserTeamRef'
+        projectAccess:
+          type: array
+          description: Present for external contacts only.
+          items:
+            $ref: '#/components/schemas/UserProjectAccess'
+        externalAccount:
+          allOf:
+            - $ref: '#/components/schemas/ExternalAccountStatus'
+          description: >
+            SCIM "external" org existence/lock status. Present for external contacts only
+            (userType other than internal); absent when the SCIM lookup itself failed.
+        csmPlatformRoles:
+          type: array
+          items:
+            type: string
+          description: >
+            The CSM portal's own Asgardeo-backed role assignment (viewer, escalator,
+            cs_engineer, admin, ...), the same vocabulary GET /users/me reports for the
+            caller -- a separate field from this object's own `roles`, which is
+            entity-service's role vocabulary (admin, commenter, customer, ...) and is
+            left untouched. Present only for a wso2.com-email target, regardless of its
+            recorded userType; absent when the target's email is not wso2.com, when no
+            AccessGuard is configured, or when the SCIM lookup itself failed.
+        asgardeoUserId:
+          type: string
+          description: >
+            The user's own Asgardeo UUID, for support to copy. Taken from the SCIM
+            "internal" org lookup for a wso2.com-email target and from the "external" org
+            lookup for any other; omitted when the user has no account there or the lookup
+            failed.
 
     ExternalAccountStatus:
       type: object
@@ -31478,7 +32308,7 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/RoleId'
-          description: Filter by one or more roles. ServiceNow data source only.
+          description: "Filter by one or more roles."
         userIds:
           type: array
           maxItems: 200
@@ -31486,15 +32316,15 @@ components:
             type: string
             format: uuid
           description: >
-            Restrict to specific users. Intersects with the other filters. Supplying this
-            also lifts the active-only default, so a deactivated user stays retrievable by
-            id. ServiceNow data source only.
+            Restrict to specific users. Intersects with the other filters. Users are
+            filtered by activeness only when `active` is set, so a deactivated user stays
+            retrievable by id.
         groupIds:
           type: array
           items:
             type: string
             format: uuid
-          description: Restrict to members of these groups. ServiceNow data source only.
+          description: "Restrict to members of these groups."
         teamIds:
           type: array
           maxItems: 50
@@ -31504,7 +32334,7 @@ components:
             Restrict to members of these teams, by team key, as returned by POST
             /teams/search. Each key is resolved to its group name from the startup-resolved
             registry before the membership query runs; a key that is not in the registry is
-            a 400, not an empty result. ServiceNow data source only.
+            a 400, not an empty result.
         userNames:
           type: array
           maxItems: 50
@@ -31520,7 +32350,7 @@ components:
         active:
           type: boolean
           nullable: true
-          description: When set, restricts results to active or inactive users. ServiceNow data source only.
+          description: "When set, restricts results to active or inactive users."
 
     UserSortBy:
       type: object
@@ -31528,7 +32358,7 @@ components:
         field:
           type: string
           enum: [name, createdOn, updatedOn]
-          description: Column to sort by. ServiceNow data source only.
+          description: "Column to sort by."
         order:
           type: string
           enum: [asc, desc]
@@ -31536,7 +32366,7 @@ components:
 
     UserSearchResponse:
       type: object
-      description: Paginated user list from the postgres data source.
+      description: "Paginated user list."
       required: [users, total, limit, offset, hasMore]
       properties:
         users:
@@ -31553,57 +32383,6 @@ components:
         hasMore:
           type: boolean
 
-    SNUser:
-      type: object
-      description: User as returned by the ServiceNow data source.
-      properties:
-        id:
-          type: string
-          format: uuid
-        userName:
-          type: string
-        name:
-          type: string
-        email:
-          type: string
-        timeZone:
-          type: string
-          nullable: true
-        mobilePhone:
-          type: string
-          nullable: true
-          description: >
-            The number the on-call escalation flow dials — the only phone field the platform
-            surfaces.
-        userType:
-          $ref: '#/components/schemas/UserType'
-        active:
-          type: boolean
-        createdOn:
-          type: string
-        updatedOn:
-          type: string
-        roles:
-          type: array
-          items:
-            type: string
-
-    SNUserSearchResponse:
-      type: object
-      description: Paginated user list from the ServiceNow data source.
-      required: [users, total, limit, offset]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: '#/components/schemas/SNUser'
-        total:
-          type: integer
-        limit:
-          type: integer
-        offset:
-          type: integer
-
     User:
       type: object
       properties:
@@ -31619,11 +32398,12 @@ components:
           type: string
         phone:
           type: string
+          nullable: true
         timezone:
           type: string
+          nullable: true
         userType:
-          type: string
-          enum: [internal, customer]
+          $ref: '#/components/schemas/UserType'
         createdOn:
           type: string
           format: date-time
@@ -38794,9 +39574,19 @@ components:
                     type: array
                     items:
                       type: integer
-        utmSources:
+        activationsByProduct:
           type: array
-          description: Entry registrations by utm_source of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Organisations that first opened each product's console in the period (the pairing's activated_on, set from console events within the organisation's trial), busiest first.
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              count:
+                type: integer
+        utmCampaigns:
+          type: array
+          description: Entry registrations by utm_campaign of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -38834,9 +39624,9 @@ components:
                 type: string
               count:
                 type: integer
-        qualifiedByUtm:
+        qualifiedByCampaign:
           type: array
-          description: Eligibility outcomes per utm_source (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Eligibility outcomes per utm_campaign (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -38995,7 +39785,7 @@ components:
       properties:
         dimension:
           type: string
-          enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
+          enum: [region, entryProduct, activatedProduct, utmCampaign, emailClassification, qualification, qualifiedByCampaign, registrationTrend]
         label:
           type: string
           maxLength: 255
@@ -39003,7 +39793,7 @@ components:
         outcome:
           type: string
           enum: [ELIGIBLE, MONITOR, EXCLUDED, NOT_ASSESSED]
-          description: Only for qualifiedByUtm.
+          description: Only for qualifiedByCampaign.
         series:
           type: string
           maxLength: 255
@@ -39058,7 +39848,7 @@ components:
               region:
                 nullable: true
                 type: string
-              utmSource:
+              utmCampaign:
                 nullable: true
                 type: string
               emailClassification:
@@ -39328,6 +40118,12 @@ components:
             type: string
         subscriptionTiers:
           type: array
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `SUSPENDED` (the trial ended and nothing was bought), `PAYG` or `ENTERPRISE`."
+          items:
+            type: string
+        healthStates:
+          type: array
+          description: "`NONE`, `HEALTHY` or `AT_RISK`. The organisation search matches an organisation with a pairing in any of them; the registration search matches the row's own."
           items:
             type: string
         ownerIds:
@@ -39500,7 +40296,7 @@ components:
           description: "`NONE` (not yet marked), `HEALTHY` or `AT_RISK`."
         subscriptionTier:
           type: string
-          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED` or `PAYG`."
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `SUSPENDED` (the trial ended and nothing was bought), `PAYG` or `ENTERPRISE`."
         reason:
           type: string
           description: Required whenever a tracked axis changes. Must not be blank.
@@ -40590,6 +41386,164 @@ components:
         lastName:
           type: string
 
+    ApprovalRequest:
+      type: object
+      required: [id, entityType, entityId, title, status, requestedBy, requestedOn, stale]
+      properties:
+        id:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+          enum: [banner, announcement]
+        entityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        summary:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, approved, rejected, cancelled]
+        requestedBy:
+          type: string
+          description: The requester's email.
+        requestedByName:
+          type: string
+          nullable: true
+        requestedOn:
+          type: string
+          format: date-time
+        approvedBy:
+          type: string
+          nullable: true
+        approvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        rejectedBy:
+          type: string
+          nullable: true
+        rejectedOn:
+          type: string
+          format: date-time
+          nullable: true
+        decisionNote:
+          type: string
+          nullable: true
+        cancelledOn:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+          description: Approved, but the banner's content changed since, so it must be approved again.
+        banner:
+          type: object
+          nullable: true
+          description: Only on GET /approval-requests/{id}, for a banner request, a preview of what is being approved.
+          required: [html, visibleInCustomerPortal, visibleInCsmPortal]
+          properties:
+            html:
+              type: string
+            visibleInCustomerPortal:
+              type: boolean
+            visibleInCsmPortal:
+              type: boolean
+            startsAt:
+              type: string
+              format: date-time
+              nullable: true
+            expiresAt:
+              type: string
+              format: date-time
+              nullable: true
+        announcement:
+          type: object
+          nullable: true
+          description: Only on GET /approval-requests/{id}, for an announcement request, a preview of what is being approved.
+          properties:
+            subject:
+              type: string
+            description:
+              type: string
+            isSecurityAnnouncement:
+              type: boolean
+            dryRunCaseId:
+              type: string
+              format: uuid
+              description: The sample case the dry run created, when there is one.
+    ApprovalRequestList:
+      type: object
+      required: [requests, total, limit, offset]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalRequest'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    CreateApprovalRequestBody:
+      type: object
+      required: [entityType, entityId]
+      additionalProperties: false
+      properties:
+        entityType:
+          type: string
+          enum: [banner]
+        entityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 200
+        summary:
+          type: string
+          maxLength: 2000
+        extraRecipients:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: email
+          description: More people to email, beyond the approvers. Only @wso2.com and @choreolabs.com addresses.
+    ApprovalDecisionBody:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: string
+          maxLength: 2000
+          description: Required to reject.
+    PortalBannerApproval:
+      type: object
+      required: [id, status, stale]
+      description: The latest approval request for a banner.
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, approved, rejected, cancelled]
+        approvedBy:
+          type: string
+          nullable: true
+        approvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+        decisionNote:
+          type: string
+          nullable: true
     PortalBanner:
       type: object
       required: [id, status, sortOrder, visibleInCustomerPortal, visibleInCsmPortal, html, startsAt, expiresAt, createdOn, createdBy, updatedOn, updatedBy]
@@ -40629,6 +41583,11 @@ components:
           format: date-time
         updatedBy:
           type: string
+        approval:
+          allOf:
+            - $ref: '#/components/schemas/PortalBannerApproval'
+          nullable: true
+          description: The banner's latest approval request, or null if none was made. Only on the Settings list.
     PortalBannerList:
       type: object
       required: [banners]

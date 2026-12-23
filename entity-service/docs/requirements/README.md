@@ -35,10 +35,11 @@ tests, so a requirement can be traced to both.
 | `SLA` | Service levels |
 | `CHG` | Change requests, incidents, problems |
 | `CUS` | Portal features: banners, dashboards, knowledge base, outages, growth, health |
+| `APR` | Approvals of banners and announcements |
 | `INT` | Salesforce ingest, events, data sources, scheduled tasks |
 | `PLT` | Platform: authentication, conventions, health, settings, security |
 
-## Documents (1578 requirements)
+## Documents (1589 requirements)
 
 ### Cases
 
@@ -95,13 +96,14 @@ tests, so a requirement can be traced to both.
 |---|---|---|
 | [Change requests](change-requests.md) | `CHG` | 75 |
 | [Incidents, problems, incident tasks and conversations](incidents-and-problems.md) | `CHG` | 62 |
-| [Incident follow-up automation and paging ranks](incident-reports.md) | `CHG` | 31 |
+| [Incident follow-up automation and paging ranks](incident-reports.md) | `CHG` | 32 |
 
 ### Portal features
 
 | Document | Prefix | Requirements |
 |---|---|---|
-| [Portal banners](portal-banners.md) | `CUS` | 22 |
+| [Portal banners](portal-banners.md) | `CUS` | 23 |
+| [Approvals](approvals.md) | `APR` | 10 |
 | [Saved dashboards and saved filter views](custom-dashboards.md) | `CUS` | 34 |
 | [Reference data and service lookups](reference-data-and-search.md) | `CUS` | 12 |
 | [Case alert settings and public holidays](alert-settings-holidays-and-health.md) | `CUS` | 28 |

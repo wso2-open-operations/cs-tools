@@ -20,31 +20,30 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
-// smartDemo is D1, the narrated demo of the smart incident creator: S16's three alerts of one deployment, followed
-// step by step from the monitoring source to the smart incident, which is left open so it can be shown in the portal
-// and in Google Chat. Each step is read from the database as it happens, never assumed. Locally (`alert-e2e.sh demo`)
-// it runs against the local stack; on the dev target (`alert-e2e.sh demo-dev`) it sends through dev's alert API and
-// reads dev's database, and the window's length and timing are dev's own.
-func (h *alertE2E) smartDemo(t *testing.T) {
-	ctx := context.Background()
-	d := newDemoSettings(h.dev, h.run, os.Getenv)
-	service, env := d.service, d.env
-	n := 0
-	step := func(format string, args ...any) {
-		n++
-		fmt.Printf("\n[%s] STEP %d  %s\n", time.Now().Format("15:04:05"), n, fmt.Sprintf(format, args...))
-	}
+// demoLateAlerts are D1's second batch: two more alert types of the same deployment and cause, fired while its window
+// is still open, so the demo shows alerts joining an open window and the analysis covering all of them. Synthetic.
+var demoLateAlerts = []struct{ name, severity, summary string }{
+	{"DatabaseSlowQueries", "major", "orders database queries above 2 seconds while waiting for a connection"},
+	{"OrderQueueBacklogHigh", "minor", "order processing queue backlog above 1000 messages"},
+}
 
-	step("A monitoring source (Prometheus) fires %d alerts for service %s, environment %s", len(smartScenarioAlerts), service, env)
+// demoLateAfter is how long after the window opened D1 fires its second batch: well inside a 2m window, so the batch
+// joins it, and late enough to show the window already holding the first.
+const demoLateAfter = 40 * time.Second
+
+// prometheusFiring is an Alertmanager webhook body firing alerts for one service and environment.
+func prometheusFiring(t *testing.T, service, env string, specs []struct{ name, severity, summary string }) []byte {
+	t.Helper()
 	var alerts []map[string]any
 	now := time.Now().UTC().Format(time.RFC3339)
-	for _, a := range smartScenarioAlerts {
+	for _, a := range specs {
 		say("%-32s %-8s %s", a.name, a.severity, a.summary)
 		alerts = append(alerts, map[string]any{
 			"status": "firing",
@@ -58,6 +57,32 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return body
+}
+
+// noteText is a work note as plain text for the terminal: line breaks for <br>, no other markup.
+func noteText(note string) string {
+	return html.UnescapeString(strings.ReplaceAll(note, "<br>", "\n"))
+}
+
+// smartDemo is D1, the narrated demo of the smart incident creator: S16's three alerts of one deployment, then two more
+// of it while its window is still open, followed step by step from the monitoring source to the smart incident, its
+// analysis note and the notes on each alert's own incident. The smart incident is left open so it can be shown in the
+// portal and in Google Chat. Each step is read from the database as it happens, never assumed. Locally (`alert-e2e.sh demo`)
+// it runs against the local stack; on the dev target (`alert-e2e.sh demo-dev`) it sends through dev's alert API and
+// reads dev's database, and the window's length and timing are dev's own.
+func (h *alertE2E) smartDemo(t *testing.T) {
+	ctx := context.Background()
+	d := newDemoSettings(h.dev, h.run, os.Getenv)
+	service, env := d.service, d.env
+	n := 0
+	step := func(format string, args ...any) {
+		n++
+		fmt.Printf("\n[%s] STEP %d  %s\n", time.Now().Format("15:04:05"), n, fmt.Sprintf(format, args...))
+	}
+
+	step("A monitoring source (Prometheus) fires %d alerts for service %s, environment %s", len(smartScenarioAlerts), service, env)
+	body := prometheusFiring(t, service, env, smartScenarioAlerts)
 
 	if h.dev {
 		step("Dev's alert API (APIM) takes the request and its gateway puts it on a queue")
@@ -90,25 +115,53 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 		return err == nil, "no window yet (the creator windows new alerts every poll)"
 	})
 	var types []string
-	eventually(t, time.Minute, "alert types windowed", func() (bool, string) {
-		types = types[:0]
-		rs, err := h.db.Query(ctx, `SELECT a.number, a.metric_name, a.severity FROM smart_incident_window_alert wa
-			JOIN alert a ON a.id = wa.alert_id WHERE wa.window_id = $1::uuid ORDER BY a.number`, windowID)
-		if err != nil {
-			return false, err.Error()
-		}
-		defer rs.Close()
-		for rs.Next() {
-			var num, metric, sev string
-			if err := rs.Scan(&num, &metric, &sev); err != nil {
+	windowed := func(want int) {
+		eventually(t, time.Minute, "alert types windowed", func() (bool, string) {
+			types = types[:0]
+			rs, err := h.db.Query(ctx, `SELECT a.number, a.metric_name, a.severity FROM smart_incident_window_alert wa
+				JOIN alert a ON a.id = wa.alert_id WHERE wa.window_id = $1::uuid ORDER BY a.number`, windowID)
+			if err != nil {
 				return false, err.Error()
 			}
-			types = append(types, fmt.Sprintf("%s  %s (%s)", num, metric, sev))
-		}
-		return len(types) == len(stored), fmt.Sprintf("%d of %d alerts windowed", len(types), len(stored))
-	})
+			defer rs.Close()
+			for rs.Next() {
+				var num, metric, sev string
+				if err := rs.Scan(&num, &metric, &sev); err != nil {
+					return false, err.Error()
+				}
+				types = append(types, fmt.Sprintf("%s  %s (%s)", num, metric, sev))
+			}
+			return len(types) == want, fmt.Sprintf("%d of %d alerts windowed", len(types), want)
+		})
+	}
+	windowed(len(stored))
 	say("window %s, %s long, closes at %s", windowID, closes.Sub(opened).Round(time.Second), closes.Local().Format("15:04:05"))
 	say("alert types found in the window: %d", len(types))
+	for _, ty := range types {
+		say("  %s", ty)
+	}
+
+	// An alert joins the window that covers the time its gateway received it, so the second batch only has to reach the
+	// gateway before the window closes; the margin covers the hop to it.
+	length := closes.Sub(opened)
+	lateAt := opened.Add(min(demoLateAfter, length/3))
+	if wait := time.Until(lateAt); wait > 0 {
+		say("the window is open; the next alerts fire at %s", lateAt.Local().Format("15:04:05"))
+		time.Sleep(wait)
+	}
+	if left, margin := time.Until(closes), min(10*time.Second, length/4); left < margin {
+		t.Fatalf("only %s left in window %s: too little for the second batch to join it", left.Round(time.Second), windowID)
+	}
+	step("While the window is open (%s left), the source fires %d more alerts of the same deployment", time.Until(closes).Round(time.Second), len(demoLateAlerts))
+	late := h.send(t, e2eCloudSQS, e2eTierPriority, "prometheus", service, prometheusFiring(t, service, env, demoLateAlerts))
+	say("%s", edgeHop(late))
+	lateStored := h.waitStored(t, time.Minute, late)[late.deliveryID]
+	for _, r := range h.waitLinked(t, time.Minute, late)[late.deliveryID] {
+		own[r.ID] = str(r.IncidentID)
+		say("stored %s -> its own incident %s (the default flow)", r.ID, h.number(t, str(r.IncidentID)))
+	}
+	windowed(len(stored) + len(lateStored))
+	say("they join the same window %s: it now holds %d alert types", windowID, len(types))
 	for _, ty := range types {
 		say("  %s", ty)
 	}
@@ -185,6 +238,39 @@ func (h *alertE2E) smartDemo(t *testing.T) {
 				t.Errorf("member %s links incident %s, want its own incident %s", m.alertNumber, h.number(t, m.incidentID), h.number(t, want))
 			}
 			say("  %s -> its incident %s", m.alertNumber, h.number(t, m.incidentID))
+		}
+	}
+
+	step("The creator writes the analysis as an internal note on the smart incident, and on each alert's own incident a note naming it (Activities tab)")
+	for _, si := range smart {
+		number := h.number(t, si.incidentID)
+		var analysisNote string
+		eventually(t, 30*time.Second, "analysis note", func() (bool, string) {
+			for _, n := range h.workNotes(t, si.incidentID) {
+				if strings.HasPrefix(n, "Smart incident analysis") {
+					analysisNote = n
+				}
+			}
+			return analysisNote != "", "no analysis note yet on " + number
+		})
+		say("%s: %s", number, strings.SplitN(noteText(analysisNote), "\n", 2)[0])
+		noted := map[string]bool{}
+		for _, m := range h.smartMembers(t, si.id) {
+			if noted[m.incidentID] {
+				continue
+			}
+			noted[m.incidentID] = true
+			var memberNote string
+			for _, n := range h.workNotes(t, m.incidentID) {
+				if strings.Contains(n, "into smart incident "+number) {
+					memberNote = n
+				}
+			}
+			if memberNote == "" {
+				t.Errorf("incident %s has no note naming smart incident %s", h.number(t, m.incidentID), number)
+				continue
+			}
+			say("%s: %s", h.number(t, m.incidentID), strings.SplitN(noteText(memberNote), "\n", 2)[0])
 		}
 	}
 

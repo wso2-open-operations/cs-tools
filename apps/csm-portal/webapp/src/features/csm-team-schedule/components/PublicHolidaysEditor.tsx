@@ -19,6 +19,7 @@
 import { useId, useMemo, useRef, useState, type ChangeEvent, type JSX } from "react";
 import { useAddPublicHolidays, usePublicHolidayList, useRemovePublicHoliday } from "../api/usePublicHolidayEditor";
 import { holidayFileToLines, MAX_HOLIDAY_FILE_BYTES } from "../utils/holidayFile";
+import { holidayKindOf, holidaySourceLabel } from "../utils/publicHolidays";
 import { parseHolidayLines } from "../utils/holidayLines";
 
 /** What the Import file picker offers: a calendar, a table, or plain text lines. */
@@ -232,8 +233,11 @@ export default function PublicHolidaysEditor(): JSX.Element | null {
                   <td className="phe-date">
                     {h.date} <span className="phe-wd">{weekday(h.date)}</span>
                   </td>
-                  <td>{h.title}</td>
-                  <td className="phe-src">{h.source === "MANUAL" ? `By hand${h.updatedBy ? ` (${h.updatedBy})` : ""}` : "From the calendar"}</td>
+                  <td>
+                    {h.title}
+                    {holidayKindOf(h) === "YEAR_END_VACATION" ? <span className="phe-kind"> · Year-end vacation</span> : null}
+                  </td>
+                  <td className="phe-src">{holidaySourceLabel(h)}</td>
                   <td>
                     <button
                       type="button"
