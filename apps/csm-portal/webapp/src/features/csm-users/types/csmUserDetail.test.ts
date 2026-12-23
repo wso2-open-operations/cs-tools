@@ -64,3 +64,17 @@ describe("normalizeUserDetail (postgres profile)", () => {
     expect(n.active).toBe(true);
   });
 });
+
+describe("normalizeUserDetail (phone)", () => {
+  it("reads the by-id profile's phone field", () => {
+    const detail = normalizeUserDetail({
+      ...postgresProfile,
+      phone: "+15550100000",
+    } as unknown as SnUserDetail);
+    expect(detail.phone).toBe("+15550100000");
+  });
+
+  it("is null when no phone is sent", () => {
+    expect(normalizeUserDetail(postgresProfile).phone).toBeNull();
+  });
+});

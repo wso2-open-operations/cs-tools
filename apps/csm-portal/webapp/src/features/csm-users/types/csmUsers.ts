@@ -82,6 +82,12 @@ export interface SnUser {
   email: string;
   timeZone?: string | null;
   mobilePhone?: string | null;
+  /**
+   * The postgres source's by-id profile (`GET /users/{id}`) also carries
+   * `name` and `active`, so it lands in this shape but sends the number as
+   * `phone`.
+   */
+  phone?: string | null;
   userType?: UserType;
   active: boolean;
   /**
@@ -295,7 +301,7 @@ export function normalizeUser(u: User | SnUser): NormalizedUser {
       active: u.active,
       lockedOut: u.lockedOut,
       roles: u.roles,
-      phone: u.mobilePhone ?? null,
+      phone: u.mobilePhone ?? u.phone ?? null,
       createdOn: u.createdOn,
       updatedOn: u.updatedOn,
     };
