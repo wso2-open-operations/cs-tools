@@ -373,3 +373,24 @@ failure class turns up during review that isn't on this list, add it here in the
       for another reason: changing the day's kind forgot it, so the person was tagged and taken off the rota again (caught in review).
 - [ ] A bulk delete built from a list the client read earlier sends what it expects each row to be, and the `DELETE` itself
       checks it: clearing a vacation from a minute-old list could remove a day that had become a public holiday (caught in review).
+- [ ] Data read before a slow outside call (an AI analysis) that another worker can change meanwhile is read again
+      before it is acted on: a smart incident's member notes missed an incident the processor linked during the analysis.
+      The refresh reaches every copy that is acted on, the saved record included: the note then promised a resolve the
+      record, still without that incident, would not have done. Text that promises what a record does is written after
+      that record commits: the notes went out before it, and a later group's failed create left them untrue until a retry.
+      It is also written only about what the record holds, and only if the record can still do it: a retry noted an alert
+      that joined after the plan was stored, and a smart incident resolved before its members were recorded resolved none.
+- [ ] A worker that holds a row under a lease names its own claim in every later write, and stops when the write matches no
+      row: checking only that the row is still open lets a worker past its lease overwrite what the next one recorded (the
+      smart incident window). Name the claim by a value a new claim always changes, not a counter that is given back.
+- [ ] An upsert that a retry repeats never clears or replaces an identity an earlier attempt already recorded: a smart
+      incident recorded before its window closed lost its incident id when the last attempt could not look it up again.
+      A check made beside it reads the identity that is kept, not the one the retry brings: whether the incident had
+      ended was read from the wrong one (found in review).
+- [ ] A record published before its work is finished can be acted on before the retry that rewrites it: every later write
+      (the close included) checks whether that happened and adds nothing the action should have covered. A retry listed an
+      incident linked after the smart incident was resolved as its member, so it stayed open under a resolved one (found in
+      review).
+- [ ] A script that stops a service or changes shared state sets the trap that undoes it before doing so, and clears it
+      only after the undo: an interrupt between the two left the AI service stopped (alert-e2e.sh's fallback demo).
+      A failed undo fails the script: the demo ended as passed with the service still stopped.

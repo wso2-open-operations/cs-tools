@@ -78,6 +78,9 @@ type SmartWindow struct {
 	OpenedOn    time.Time
 	ClosesOn    time.Time
 	Attempts    int
+	// ClaimedUntil is when the claim that returned this window runs out. It also names that claim: every write for the
+	// window carries it, and is refused once another claim has replaced it.
+	ClaimedUntil time.Time
 	// Plan is the window's grouping, stored before any incident is created (on), so a retry creates the same groups;
 	// nil until the window has been analysed.
 	Plan *SmartWindowPlan
@@ -140,7 +143,9 @@ type SmartWindowPlan struct {
 
 // SmartWindowResult closes a window.
 type SmartWindowResult struct {
-	WindowID       string
+	WindowID string
+	// ClaimedUntil is the claim's, from SmartWindow.
+	ClaimedUntil   time.Time
 	Outcome        string
 	AnalysisStatus string
 	Mode           SmartIncidentMode

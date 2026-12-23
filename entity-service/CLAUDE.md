@@ -915,9 +915,14 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`ALERT_SMART_GROUP_WINDOW`), except those of the Default service (a source's fill-in for no service, or
   `INCIDENT_DEFAULT_SERVICE_ID`'s service); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
-  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it adds the
-  analysis as a second internal note on it and a note naming it on each of its alerts' own incidents (`addNotes`; a
-  retry that finds it by its tag adds none). Resolving it resolves the open incidents its alerts raised
+  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it records it with
+  its alerts' incidents (`RecordSmartIncidents`, so resolving it already works while the window waits for a retry; if that
+  record fails, those incidents get no note, and resolving it reaches them only once a retry or the window's close has
+  recorded it; a recorded group keeps its incident whatever a retry brings, and takes no new member incident once that one
+  has ended), then
+  adds the analysis as a second internal note on it and a note naming it on each of those incidents (`addNotes`; a
+  retry that finds it by its tag adds none). Every write for a claimed window names its claim (`ClaimedUntil`), so a worker
+  past its lease cannot overwrite the one that took over (`ErrSmartWindowClaimLost`). Resolving it resolves the open incidents its alerts raised
   (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry
   raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/smart-incident-creator.md`; the
@@ -934,7 +939,7 @@ without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go`, `alert
 `sre_alert_deployment_integration_test.go` (the deployment panel).
 
 **End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
-`internal/server/alert_e2e_harness_test.go` (S1-S15, and S16-S19 for smart incidents with the real model, `alert-e2e.sh smart`; narrated step by step; `alert-e2e.sh demo` runs D1, the smart incident demo, wired to the local portal and a Chat space; `alert-e2e.sh demo-dev` runs D1 against dev, through its alert API, after `ALERT_E2E_DEV_CONFIRM=yes`) through the three flow diagrams: alerts are
+`internal/server/alert_e2e_harness_test.go` (S1-S15, and S16-S19 for smart incidents with the real model, `alert-e2e.sh smart`; narrated step by step; `alert-e2e.sh demo` lists the narrated smart incident demos D1-D5 by number and runs the one picked (Enter repeats the last one), wired to the local portal and a Chat space; `alert-e2e.sh demo-dev` does the same against dev, through its alert API, after `ALERT_E2E_DEV_CONFIRM=yes`, D5 excepted; their order is `demoScenarios`, which the script's `DEMOS` must match; how to present one: `docs/specs/smart-incident-demo-runbook.md`) through the three flow diagrams: alerts are
 POSTed to the Alert Edge (locally a stand-in, `alert_e2e_edge_test.go`, since the real edge is Cloudflare and gateway
 configuration outside cs-tools), queued, stored by the consumer and decided by the processor up to the incident. It runs
 locally (`postgres` from the base stack, LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as

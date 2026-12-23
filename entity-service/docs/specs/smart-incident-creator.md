@@ -31,7 +31,9 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   the CMDB is still grouped under its own name. A window that opens right after the last one of
   its deployment points to it, and its incident's note names the earlier smart incidents.
 - **Alert type = fingerprint** (the processor's identity). A type's last alert decides whether it is still firing.
-- **Closing** (30s after `closes_on`, claimed with a 5 min lease, so two replicas never close one window):
+- **Closing** (30s after `closes_on`, claimed with a 5 min lease, so two replicas never close one window; a
+  worker that outlives its lease and is taken over is refused every later write for the window, its plan and groups
+  included, `ErrSmartWindowClaimLost`, and stops):
   no firing type = `AUTO_RESOLVED`; one = `SINGLE_ALERT`, no AI call; two or more are sent to
   csm-ai-integration-service (`POST /ai/smart-incidents/analyse`), which groups them by root cause and ranks the
   causes with a confidence (0-100) and evidence alert ids. A group needs two or more firing types: one firing type,
@@ -54,7 +56,7 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   and the attempt is not counted.
 - **Create failure.** A create that fails is tried again on the same wait, against the same attempts; on the
   window's last attempt the window is closed `FAILED` with its error (`last_error`), each group recorded with the
-  incident made for it, if any.
+  incident made for it, if any. `last_error` is the latest attempt's: claiming the window clears the one before.
 - **The incident** (`on`): `CreateIncident` as the alert processor's caller, subject = the group's title, impact and
   urgency from its worst firing alert (never from the model), category `SECURITY` when an alert says so, else
   `SERVICE_INTERRUPTION`, the window's service (else `INCIDENT_DEFAULT_SERVICE_ID`). Correlation id
@@ -63,7 +65,17 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   alerts (linked like the processor's notes) and their incidents, and says when the grouping is AI generated; it
   carries none of the model's text. The AI's title, summary, reasoning and root causes are kept in `smart_incident`
   and shown by the portal.
-- **Notes on the Activities tabs** (`addNotes`, `on` only): right after the create, the run that raised the smart
+- **Recorded at once** (`RecordSmartIncidents`): each smart incident is recorded with its members right after its
+  create, before its notes, and again when the window closes. So the resolve cascade works from the moment the notes
+  promise it, also while a later group's failed create is waiting to be retried. A recorded group keeps its incident: a
+  retry that cannot look it up, or finds another with the same tag, never clears or replaces it. The record locks the
+  incident the group keeps first: one that already ended (someone resolved it before its members were recorded) resolved
+  none of them, so their incidents get no note and stay open. Nor do they when a retry raised another incident than the
+  one the group keeps: resolving that one reaches none of them. For the same reason a group whose incident has ended
+  takes no member incident it did not have, neither from a retry nor when the window closes: the alert stays a member, but
+  an incident the processor linked to it after that resolve stays open on its own instead of being listed under a smart
+  incident that is over.
+- **Notes on the Activities tabs** (`addNotes`, `on` only): right after the record, the run that raised the smart
   incident adds the analysis as a second internal note on it (summary, reasoning, ranked root causes with confidence
   and evidence alert numbers, marked AI-generated, the model's text HTML-escaped; none for a group with no analysis,
   such as a leftover one), and on each of its alerts' own incidents, once per incident, an internal note naming it and
@@ -71,7 +83,13 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   the Alerts tab's banner). Both go through `UpdateIncident`, so like the processor's attach notes they are
   stored under the system user (the creation note names `smart-incident`). A run that finds the incident by its tag writes none, so a
   retry never repeats them; a note that fails is logged and skipped (the window still closes `CREATED`), so a crash
-  between the create and the notes leaves them unwritten.
+  between the create and the notes leaves them unwritten. If the group could not be recorded, its alerts' incidents get
+  no note (the analysis note is still added), and resolving the smart incident reaches them only once a retry or the
+  window's close has recorded it. An alert that joined the window after the plan was stored is not in the
+  group: a retry neither names it nor notes its incident. The alerts' incidents are read again after the analysis
+  (`refreshIncidents`), so one the processor linked while it ran is in the creation note, gets its note and is recorded
+  as a member (`withCurrentIncidents`, for a stored plan too), so it resolves with the smart incident; if that
+  read fails, the ones known before it are used.
 - **Calls** (`ALERT_SMART_INCIDENT_BY_CALL`: `on` or `off`, `true`/`false` accepted, default off; it replaced
   `ALERT_SMART_INCIDENT_PAGE`, which is no longer read): off, `incident.created` carries `suppressPaging: true`, so
   csm-notification-service posts the Chat card and starts the SLA clocks but places no call and starts no ladder. A
