@@ -5045,10 +5045,9 @@ paths:
       summary: Get one user's full profile.
       description: >
         Returns the user row plus group and team membership, and for external contacts
-        their per-project access with the reason access is or is not granted. Served by
-        both data sources: `SNUserDetail` on ServiceNow, `UserDetail` on postgres (which
+        their per-project access with the reason access is or is not granted. The profile
         has no lock-out, time zone or per-project notification data, so those fields are
-        omitted rather than reported). A deactivated user is still returned — that state
+        omitted rather than reported. A deactivated user is still returned — that state
         is usually the answer the caller is looking for.
       operationId: getUser
       tags: [Users]
@@ -5065,9 +5064,7 @@ paths:
           content:
             application/json:
               schema:
-                anyOf:
-                  - $ref: '#/components/schemas/SNUserDetail'
-                  - $ref: '#/components/schemas/UserDetail'
+                $ref: '#/components/schemas/UserDetail'
         '400':
           description: Bad request.
           content:
@@ -5166,10 +5163,8 @@ paths:
     post:
       summary: Search users with optional filters, sort, and pagination.
       description: >
-        Returns a paginated list of users. When the data source is ServiceNow
-        the response uses `SNUser` (name, timeZone, active, roles); when the
-        data source is postgres it uses `User` (firstName, lastName, userType).
-        Both data sources accept `sortBy`; on postgres `name` sorts
+        Returns a paginated list of users, each a `User` (firstName, lastName,
+        userType). `sortBy` is accepted; `name` sorts
         case-insensitively on the display name, falling back to first + last name
         and then the user name for the few rows with no display name, and the
         default with no `sortBy` is newest first.
@@ -5186,9 +5181,7 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/SearchUsersResponse'
-                  - $ref: '#/components/schemas/SearchSNUsersResponse'
+                $ref: '#/components/schemas/SearchUsersResponse'
         "400":
           description: Bad request — invalid filter value, sort field, or pagination limit.
           content:
@@ -31151,47 +31144,13 @@ components:
         an external-type user via this endpoint is temporarily disabled.
         Postgres-only.
 
-    SNUser:
-      type: object
-      description: User as returned by the ServiceNow data source.
-      properties:
-        id:
-          type: string
-          format: uuid
-        userName:
-          type: string
-        name:
-          type: string
-        email:
-          type: string
-        timeZone:
-          type: string
-          nullable: true
-        mobilePhone:
-          type: string
-          nullable: true
-          description: >
-            The number the on-call escalation flow dials — the only phone field the
-            platform surfaces.
-        userType:
-          $ref: '#/components/schemas/UserType'
-        active:
-          type: boolean
-        createdOn:
-          type: string
-        updatedOn:
-          type: string
-        roles:
-          type: array
-          items:
-            type: string
-
     UserType:
       type: string
       description: >
-        Whether the user is staff or a customer/partner contact. The ServiceNow data source
-        emits internal or external; the postgres source emits internal, customer or system.
-        Callers branching on staff-vs-not must treat customer and external alike.
+        Whether the user is staff or a customer/partner contact. The service emits
+        internal, customer or system; older stored data may carry external, which means
+        the same as customer. Callers branching on staff-vs-not must treat customer and
+        external alike.
       enum: [internal, external, customer, system]
 
     UserGroupRef:
@@ -31249,9 +31208,9 @@ components:
     UserDetail:
       type: object
       description: >
-        One user's full profile on the postgres data source. Unlike `SNUserDetail` it
-        never sends `lockedOut`, `timeZone` or `notificationsEnabled`: this schema has
-        no column for them, and a value would be a guess.
+        One user's full profile on the postgres data source. It never sends `lockedOut`,
+        `timeZone` or `notificationsEnabled`: this schema has no column for them, and a
+        value would be a guess.
       required: [id, userName, name, email, active, createdOn, updatedOn, roles, groups]
       properties:
         id:
@@ -31341,26 +31300,6 @@ components:
             True when the contact is REGISTERED, which is the rule this service enforces
             when it scopes a customer's projects and cases.
 
-    SNUserDetail:
-      type: object
-      description: >
-        One user's full profile. The membership and project-access blocks are best-effort:
-        each is empty rather than absent when its upstream lookup fails, so a partial
-        profile still renders.
-      allOf:
-        - $ref: '#/components/schemas/SNUser'
-        - type: object
-          properties:
-            groups:
-              type: array
-              items:
-                $ref: '#/components/schemas/UserGroupRef'
-            projectAccess:
-              type: array
-              description: Present for external contacts only.
-              items:
-                $ref: '#/components/schemas/UserProjectAccess'
-
     SearchUsersResponse:
       type: object
       description: Paginated user list from the postgres data source.
@@ -31378,22 +31317,6 @@ components:
           type: integer
         hasMore:
           type: boolean
-
-    SearchSNUsersResponse:
-      type: object
-      description: Paginated user list from the ServiceNow data source.
-      required: [users, total, limit, offset]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: '#/components/schemas/SNUser'
-        total:
-          type: integer
-        limit:
-          type: integer
-        offset:
-          type: integer
 
     SearchAccountsRequest:
       type: object
