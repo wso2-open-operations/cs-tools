@@ -54,6 +54,13 @@ export default function CopyButton({
   // The outcome belongs to the text it was for: once the text changes, the
   // button reads as idle again, and a copy that finishes for older text is ignored.
   const [outcome, setOutcome] = useState<{ status: CopyState; text: string }>({ status: "idle", text: "" });
+  // Clear the stored outcome as soon as the text changes. Hiding it is not enough:
+  // A, then B, then A again would otherwise show "Copied" for a clipboard that no longer holds A.
+  const [seenText, setSeenText] = useState(text);
+  if (seenText !== text) {
+    setSeenText(text);
+    setOutcome({ status: "idle", text: "" });
+  }
   const state: CopyState = outcome.text === text ? outcome.status : "idle";
   const currentText = useRef(text);
   useEffect(() => {

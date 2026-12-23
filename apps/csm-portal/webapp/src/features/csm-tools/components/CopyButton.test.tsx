@@ -48,4 +48,16 @@ describe("CopyButton", () => {
     expect(screen.getByRole("button", { name: "Copy output" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
   });
+
+  it("does not show Copied again when the text goes A to B and back to A", async () => {
+    const { rerender } = render(<CopyButton label="Copy output" text="A" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+    await act(async () => resolveWrite?.());
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    rerender(<CopyButton label="Copy output" text="B" />);
+    rerender(<CopyButton label="Copy output" text="A" />);
+    expect(screen.getByRole("button", { name: "Copy output" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("");
+  });
 });
