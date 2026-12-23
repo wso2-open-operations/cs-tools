@@ -416,6 +416,8 @@ the steps until the code or documentation is reconciled.
 |---|---|---|---|
 | `CLOUD_STATUS_WEBHOOK_URLS` | unset (events reported undelivered for a scheduler to retry) | JSON object of cloud slug to base URL (`https` only; posts to `<url>/api/v1/webhook`). A new cloud is onboarded by adding its slug here and in the secrets; a well-formed slug with no URL is reported as a failed attempt for the scheduler to retry. An unparseable value stops startup. | `{"cloud-a":"https://status.example.com"}` |
 | `CLOUD_STATUS_WEBHOOK_SECRETS` | none | JSON object of secrets; the whole `X-Webhook-Signature` header value, with a `default` entry as fallback. Required to parse when URLs are set. | `{"default":"Secret <token>"}` |
+| `CLOUD_STATUS_SNAPSHOT_WEBHOOK_URLS` | unset (snapshots consumed and dropped) | JSON object of cloud slug to base URL for the status pages that take `cloud_status.snapshot`, a cloud's complete state, instead of polling (`https` only; posts to `<url>/api/v1/webhook` with `"event":"snapshot"`). Separate from `CLOUD_STATUS_WEBHOOK_URLS` on purpose: the two kinds of page share no event, URL or secret. A snapshot is posted at most once; the next one supersedes it. An unparseable value stops startup. | `{"choreo":"https://status.example.com/hooks/csm"}` |
+| `CLOUD_STATUS_SNAPSHOT_WEBHOOK_SECRETS` | unset | JSON object of cloud slug to the `X-Webhook-Signature` value for the snapshot pages, with `default` for clouds not named. Required with `CLOUD_STATUS_SNAPSHOT_WEBHOOK_URLS`. | `{"default":"Secret <token>"}` |
 
 ### SLA engine and Redis
 
