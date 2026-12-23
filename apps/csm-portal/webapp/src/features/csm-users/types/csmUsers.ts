@@ -208,7 +208,7 @@ export interface UserSearchFilters {
 }
 
 export interface UserSortBy {
-  /** Supported by the user search only. */
+  /** Backing data source only. */
   field: UserSortField;
   order?: UserSortOrder;
 }
