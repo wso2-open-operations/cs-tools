@@ -47,6 +47,9 @@ const (
 	plMemberBR   = "9a6e1000-0000-4000-8000-000000000006"
 	plMemberTgt  = "9a6e1000-0000-4000-8000-000000000007"
 	plMemberHome = "9a6e1000-0000-4000-8000-000000000008"
+	plOtherID    = "9a6e1000-0000-4000-8000-000000000009" // another CRE team
+	plOtherKey   = "pclendother"
+	plMemberOth  = "9a6e1000-0000-4000-8000-00000000000a" // plUserBR's second membership, on it
 	plKindCode   = "PCLEND_TEST"
 )
 
@@ -72,12 +75,12 @@ func newPagingLendFixture(t *testing.T) plFixture {
 		mustExec(t, pool, `DELETE FROM team_schedule_absence WHERE user_id = ANY($1::uuid[])`, users)
 		mustExec(t, pool, `DELETE FROM team_schedule_absence_kind WHERE code = $1`, plKindCode)
 		mustExec(t, pool, `DELETE FROM team_member WHERE user_id = ANY($1::uuid[])`, users)
-		mustExec(t, pool, `DELETE FROM team WHERE id IN ($1, $2)`, plTargetID, plHomeID)
+		mustExec(t, pool, `DELETE FROM team WHERE id IN ($1, $2, $3)`, plTargetID, plHomeID, plOtherID)
 		mustExec(t, pool, `DELETE FROM "user" WHERE id = ANY($1::uuid[])`, users)
 	}
 	clean()
 	t.Cleanup(clean)
-	for _, tm := range [][2]string{{plTargetID, plTargetKey}, {plHomeID, plHomeKey}} {
+	for _, tm := range [][2]string{{plTargetID, plTargetKey}, {plHomeID, plHomeKey}, {plOtherID, plOtherKey}} {
 		mustExec(t, pool, `
 			INSERT INTO team (id, created_on, updated_on, created_by, updated_by, name, key, type)
 			VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, $2, 'cre-abt')`, tm[0], tm[1])
@@ -125,7 +128,7 @@ func (f plFixture) rotationRow(t *testing.T) (domain.PagingChainMember, bool) {
 	}
 	var found []domain.PagingChainMember
 	for _, m := range all {
-		if m.UserID == plUserBR && m.TeamKey == plTargetKey {
+		if m.UserID == plUserBR && m.TeamKey == plTargetKey && m.HomeTeamKey != "" { // a rotation row, not an own one
 			found = append(found, m)
 		}
 	}
@@ -336,5 +339,81 @@ func TestPagingLendIntegration_ReadinessCountsTheLentSlot(t *testing.T) {
 	}
 	if !slices.Equal(target, []string{"T1"}) || !slices.Equal(home, []string{""}) {
 		t.Fatalf("readiness rows: target %v home %v; want [T1] and [\"\"]", target, home)
+	}
+}
+
+// A person holds one responder slot whichever membership it sits on: with a
+// slot on one membership, a lent slot on their other membership is refused,
+// and so is an own slot while a lent one is held. A refusal changes nothing.
+func TestPagingLendIntegration_OneSlotPerPersonAcrossMemberships(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	f.startRotation(t)
+	mustExec(t, f.pool, `
+		INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+		VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, $3, 'engineer')`, plMemberOth, plOtherID, plUserBR)
+
+	// An own slot on the other team, then a lent slot from the home row.
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberOth, 1, ""); err != nil {
+		t.Fatalf("own T1 on the other team: %v", err)
+	}
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 2, plTargetID); err == nil {
+		t.Fatalf("a lent slot was stored while the person holds a slot on another membership")
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "" || team != "" {
+		t.Fatalf("refused lend changed the home row: %q for %q", tier, team)
+	}
+	if tier, _ := f.slot(t, plMemberOth); tier != "T1" {
+		t.Fatalf("refused lend changed the other slot: %q", tier)
+	}
+
+	// The other way: a lent slot held, then an own slot on the other membership.
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberOth, 0, ""); err != nil {
+		t.Fatalf("clear own: %v", err)
+	}
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 2, plTargetID); err != nil {
+		t.Fatalf("lend T2: %v", err)
+	}
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberOth, 1, ""); err == nil {
+		t.Fatalf("an own slot was stored on another membership while a lent one is held")
+	}
+	if tier, _ := f.slot(t, plMemberOth); tier != "" {
+		t.Fatalf("refused own pick stored %q", tier)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "T2" || team != plTargetID {
+		t.Fatalf("refused own pick changed the lent slot: %q for %q", tier, team)
+	}
+	// Rota Settings refuses that own tier too.
+	t1 := "T1"
+	if _, err := NewRotaAccessRepository(f.pool).UpdateTeamMember(ctx, plUserBR, plOtherKey, pcActor,
+		domain.TeamMemberPatch{AlertTierSet: true, AlertTier: &t1}); err == nil {
+		t.Fatalf("Rota Settings stored an own tier on another membership while a lent one is held")
+	}
+	if tier, _ := f.slot(t, plMemberOth); tier != "" {
+		t.Fatalf("refused Rota Settings tier stored %q", tier)
+	}
+}
+
+// Someone who holds a lent slot and is then made a member of that team stays
+// listed with the slot, so Case Paging can still show and clear it.
+func TestPagingLendIntegration_HolderStaysListedAfterJoiningTheTeam(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	f.startRotation(t)
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 1, plTargetID); err != nil {
+		t.Fatalf("lend T1: %v", err)
+	}
+	mustExec(t, f.pool, `
+		INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+		VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, $3, 'engineer')`, plMemberOth, plTargetID, plUserBR)
+	row, ok := f.rotationRow(t)
+	if !ok || row.ResponderRank != 1 || row.MembershipID != plMemberBR || row.HomeTeamKey != plHomeKey {
+		t.Fatalf("slot holder after joining the team = %+v (found %v), want the home row with rank 1", row, ok)
+	}
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 0, plTargetID); err != nil {
+		t.Fatalf("clear lent: %v", err)
+	}
+	if _, ok := f.rotationRow(t); ok {
+		t.Fatalf("a member with no lent slot is still listed as a rotation row")
 	}
 }

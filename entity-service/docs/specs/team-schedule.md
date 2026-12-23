@@ -686,8 +686,10 @@ member. Case Paging still offers them as an Americas L0 responder:
 
 - **Listed** under Americas on their own membership (`homeTeamKey`/`homeTeamName`
   on the row; `rotationMembers`): an engineer or sub lead of a CRE team with a
-  current or coming span onto it, or holding its slot already (so a slot stays
-  visible and clearable after the span ends). Never one of its leads.
+  current or coming span onto it (not a member of it), or holding its slot
+  already (so a slot stays visible and clearable after the span ends or after
+  they are made a member). Never one of its leads. Picking checks the home team
+  is a CRE ABT or CRE team too.
 - **Picked** with `PATCH .../members/{id}` `{responderRank, teamKey}`: the slot
   is held on the home row, `team_member.alert_tier` with `alert_tier_team_id` =
   that team. The unique index is on `COALESCE(alert_tier_team_id, team_id)`, so
@@ -698,9 +700,12 @@ member. Case Paging still offers them as an Americas L0 responder:
   readiness check counts it there. A plain member list (Rota Settings) is
   unchanged.
 - **One slot per person**: their own team's or the rotation team's, never both
-  (409 naming the other). A promotion clears it; Rota Settings keeps it on a role
-  change and refuses an own tier over it. Memberships, rotas and the worklog are
-  untouched.
+  (409 naming the other), across all their memberships: a lent slot needs every
+  other membership free, an own slot (Case Paging or Rota Settings) needs none
+  holding a lent one. Both writes lock all the person's memberships first, in
+  id order (`oneSlotWithALentOne`), so two at once cannot both pass or deadlock. Own slots on two
+  teams are left as before. A promotion clears it; Rota Settings keeps it on a
+  role change. Memberships, rotas and the worklog are untouched.
 
 ## Case Alerts settings (0233)
 

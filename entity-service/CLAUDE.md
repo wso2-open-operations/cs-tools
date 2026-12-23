@@ -125,8 +125,10 @@ Americas) holds that team's responder slot on their **own** membership row: `ale
 must decide which: the slot's team is `COALESCE(alert_tier_team_id, team_id)` (the unique index,
 the team-members read the pager uses, readiness), and a row's own tier is `alert_tier` only where
 `alert_tier_team_id IS NULL` (Rota Settings, the own-team Case Paging row). Reading `alert_tier`
-alone pages the person for the wrong team. Details: `docs/specs/team-schedule.md`, "Responders on
-a rotation".
+alone pages the person for the wrong team. A new writer of a tier goes through
+`oneSlotWithALentOne` (locks all the person's memberships in id order): a person holds one slot
+wherever a lent one is involved, across all their teams. Details: `docs/specs/team-schedule.md`,
+"Responders on a rotation".
 
 ## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
 

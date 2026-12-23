@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -198,7 +199,8 @@ func (r *pagingChainRepository) ListMembers(ctx context.Context, family string) 
 // CRE paging team who are not its members: one row per team and person, on the
 // team's key, carrying their own (home) membership's id, so they can be picked
 // as that team's responder. Also anyone holding a slot for the team, so a slot
-// stays visible, and clearable, after the span has ended. Only a membership
+// stays visible, and clearable, after the span has ended or after they were
+// made a member of the team (their own row there then shows no rank). Only a membership
 // that may respond (engineer, sub_lead) of a CRE team; a slot holder's own row
 // first.
 func (r *pagingChainRepository) rotationMembers(ctx context.Context) ([]domain.PagingChainMember, error) {
@@ -217,8 +219,9 @@ func (r *pagingChainRepository) rotationMembers(ctx context.Context) ([]domain.P
 		   AND lower(t.type) <> 'cre-leadership'
 		   AND h.key IS NOT NULL AND lower(COALESCE(h.type, '')) IN ('cre-abt', 'cre')
 		   AND m.role IN ('engineer', 'sub_lead')
-		   AND NOT EXISTS (SELECT 1 FROM team_member x WHERE x.team_id = t.id AND x.user_id = m.user_id)
-		   AND (m.alert_tier_team_id = t.id OR `+fmt.Sprintf(rotationSpanWhere, "m.user_id")+`)
+		   AND (m.alert_tier_team_id = t.id
+		        OR (NOT EXISTS (SELECT 1 FROM team_member x WHERE x.team_id = t.id AND x.user_id = m.user_id)
+		            AND `+fmt.Sprintf(rotationSpanWhere, "m.user_id")+`))
 		 ORDER BY t.id, u.id, (m.alert_tier_team_id = t.id) DESC NULLS LAST,
 		          (lower(COALESCE(h.type, '')) = 'cre-abt') DESC, m.id`)
 	if err != nil {
@@ -379,6 +382,9 @@ func (r *pagingChainRepository) SetResponderRank(ctx context.Context, actorEmail
 				 WHERE id = $1::uuid AND alert_tier_team_id = $2::uuid`, membershipID, lendTeamID, actorEmail)
 			return err
 		}
+		if err := oneSlotWithALentOne(ctx, tx, membershipID, lendTeamID); err != nil {
+			return err
+		}
 		// Take the slot off whoever holds it for the team first, an own member
 		// or someone holding it from their home team: one person per slot per
 		// team is a unique index (migrations 0171, 0391).
@@ -406,6 +412,44 @@ func (r *pagingChainRepository) SetResponderRank(ctx context.Context, actorEmail
 		}
 		return nil
 	})
+}
+
+// oneSlotWithALentOne keeps a person to one responder slot wherever a slot
+// held for another team (0391) is involved, across all their memberships: a
+// lent slot needs every other membership free, and an own slot needs none of
+// them to hold a lent one. Own slots on two teams of one person are left as
+// they always were. The person's rows are locked first, in id order, so two
+// writes for the same person serialize and neither can pass the check unseen.
+func oneSlotWithALentOne(ctx context.Context, tx pgx.Tx, membershipID, lendTeamID string) error {
+	if _, err := tx.Exec(ctx, `
+		SELECT id FROM team_member
+		 WHERE user_id = (SELECT user_id FROM team_member WHERE id = $1::uuid)
+		 ORDER BY id
+		   FOR UPDATE`, membershipID); err != nil {
+		return fmt.Errorf("lock the person's memberships: %w", err)
+	}
+	var name, team string
+	err := tx.QueryRow(ctx, `
+		SELECT `+engineerName+`, COALESCE(NULLIF(t.name, ''), t.key, '')
+		  FROM team_member o
+		  JOIN team t   ON t.id = COALESCE(o.alert_tier_team_id, o.team_id)
+		  JOIN "user" u ON u.id = o.user_id
+		 WHERE o.user_id = (SELECT user_id FROM team_member WHERE id = $1::uuid)
+		   AND o.id <> $1::uuid
+		   AND o.alert_tier IS NOT NULL
+		   AND ($2 <> '' OR o.alert_tier_team_id IS NOT NULL)
+		 ORDER BY o.id
+		 LIMIT 1`, membershipID, lendTeamID).Scan(&name, &team)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check the person's other responder slots: %w", err)
+	}
+	if strings.TrimSpace(name) == "" {
+		name = "This person"
+	}
+	return &apierror.ConflictError{Msg: fmt.Sprintf("%s is already a responder for %s; clear that first", name, team)}
 }
 
 func (r *pagingChainRepository) SetRole(ctx context.Context, actorEmail, membershipID, role string) error {

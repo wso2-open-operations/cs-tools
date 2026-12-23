@@ -424,6 +424,12 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 		if err != nil {
 			return fmt.Errorf("lock team: %w", err)
 		}
+		// All the person's memberships, in id order, before any one of them: the
+		// Case Paging write locks them the same way (oneSlotWithALentOne), so
+		// the two cannot deadlock on a person with memberships on two teams.
+		if _, err := tx.Exec(ctx, `SELECT id FROM team_member WHERE user_id = $1::uuid ORDER BY id FOR UPDATE`, userID); err != nil {
+			return fmt.Errorf("lock the person's memberships: %w", err)
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, role, COALESCE(CASE WHEN alert_tier_team_id IS NULL THEN alert_tier END, ''),
 			       alert_tier_team_id IS NOT NULL
@@ -483,6 +489,12 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 		// rotation (migration 0391, the Case Paging tab) must be cleared first.
 		if tier != "" && lent {
 			return &apierror.ConflictError{Msg: "they are a responder for another team on a rotation; clear that on the Case Paging tab first"}
+		}
+		// Nor one held from their membership of another team, when this sets a tier.
+		if patch.AlertTierSet && tier != "" {
+			if err := oneSlotWithALentOne(ctx, tx, firstID, ""); err != nil {
+				return err
+			}
 		}
 		if tier != "" {
 			err := tx.QueryRow(ctx, `

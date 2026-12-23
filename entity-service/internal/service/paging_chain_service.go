@@ -371,6 +371,10 @@ func (s *pagingChainService) lendResponderRank(ctx context.Context, a pagingAuth
 	switch {
 	case t.Role != memberRoleEngineer && t.Role != memberRoleSubLead:
 		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: "a Team lead or head cannot also be a responder"}
+	case !strings.EqualFold(t.TeamType, "cre-abt") && !strings.EqualFold(t.TeamType, "cre"):
+		// The same home teams the tab lists a rotation person from (rotationMembers).
+		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: fmt.Sprintf(
+			"%s is not a member of a CRE team, so cannot be picked as a responder for %s", personName(t), lt.TeamName)}
 	case lt.IsMember:
 		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: fmt.Sprintf(
 			"%s is a member of %s: pick them from its own members", personName(t), lt.TeamName)}

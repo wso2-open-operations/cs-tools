@@ -34,6 +34,12 @@ const americasTeamID = "10000000-0000-0000-0000-000000000001"
 
 func lendFixture() *stubPagingRepo {
 	r := pagingFixture()
+	// The rotation's people are engineers and sub-leads of a CRE ABT.
+	for _, id := range []string{idVegaEng, idVegaLead} {
+		m := r.members[id]
+		m.TeamType = "cre-abt"
+		r.members[id] = m
+	}
 	r.lends = map[string]repository.PagingLendTarget{
 		"americas": {TeamID: americasTeamID, TeamKey: "americas", TeamName: "Americas", Family: "CRE", OnChain: true, HasHead: true, OnRotation: true},
 	}
@@ -89,6 +95,11 @@ func TestUpdatePagingMember_LendRefusals(t *testing.T) {
 			lt := r.lends["americas"]
 			lt.IsMember = true
 			r.lends["americas"] = lt
+		}, &apierror.ValidationError{}},
+		{"the home team is not a CRE team", "amhead@wso2.com", lendReq(idVegaEng, "americas", 1), func(r *stubPagingRepo) {
+			m := r.members[idVegaEng]
+			m.TeamType = "sre"
+			r.members[idVegaEng] = m
 		}, &apierror.ValidationError{}},
 		{"a Team lead cannot respond", "amhead@wso2.com", lendReq(idVegaLead, "americas", 1), nil, &apierror.ValidationError{}},
 		{"holds a slot on their own team", "amhead@wso2.com", lendReq(idVegaEng, "americas", 1), func(r *stubPagingRepo) {
