@@ -37,6 +37,9 @@
 # Optional input `modules`: a JSON array of module directories. When it is
 # not empty, only the discovered modules in that list are tested (the pull
 # request gate passes the modules a PR touches). Empty means every module.
+# A requested module that discovery does not find fails the run: the caller
+# and this workflow disagree about the tree, and passing with nothing tested
+# would hide it.
 name: PR Go services tests
 
 on:
@@ -109,15 +112,19 @@ jobs:
           ONLY_MODULES: ${{ inputs.modules }}
         run: |
           matrix=$(python3 suite/.github/scripts/go-tests/discover-modules.py pr entity-service)
-          # Optional narrowing. The list only ever removes discovered modules;
-          # a directory that was not discovered is ignored.
+          # Optional narrowing. The list only ever removes discovered modules.
+          # Fail closed: every requested module must have been discovered.
           matrix=$(printf '%s' "$matrix" | python3 -c '
           import json, os, sys
           m = json.load(sys.stdin)
           only = json.loads(os.environ.get("ONLY_MODULES") or "[]")
-          if not isinstance(only, list):
-              sys.exit("modules must be a JSON array")
+          if not isinstance(only, list) or not all(isinstance(x, str) for x in only):
+              sys.exit("modules must be a JSON array of strings")
           if only:
+              found = {x["dir"] for x in m["include"]}
+              missing = sorted(set(only) - found)
+              if missing:
+                  sys.exit("%d requested module(s) were not discovered in the tree under test; refusing to pass with nothing run" % len(missing))
               m["include"] = [x for x in m["include"] if x["dir"] in only]
           print(json.dumps(m))')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"

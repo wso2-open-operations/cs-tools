@@ -37,6 +37,14 @@
 # scope is the pull request's own merge ref, never a base branch. Nothing here
 # reads or writes a cache.
 #
+# Events that cannot change the verdict: `edited` fires for a title or body
+# edit as well as for a base branch change, and `labeled` fires for every
+# label. Only a base change (github.event.changes.base is set) and the label
+# full-suite are real work. For the others the run is a no-op: it sits in its
+# own concurrency group, so it never cancels a real run, every job is skipped,
+# and its last job is NOT named `gate`, so it creates no `gate` check and the
+# verdict of the real run for the same commit stands untouched.
+#
 # Commit under test: github.sha, GitHub's test merge of the pull request into
 # its base. The reusable workflows also take their scripts and lists from
 # github.sha, so a pull request that edits .github/ is judged by its own
@@ -47,7 +55,7 @@ name: "PR gate"
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, edited]
     branches:
       - main
       - dev-app-csm-portal
@@ -55,14 +63,16 @@ on:
 permissions:
   contents: read
 
-# One run per pull request; a new push or event replaces the running one.
+# One real run per pull request; a new push or real event replaces the
+# running one. No-op events (see above) use a second group.
 concurrency:
-  group: pr-gate-${{ github.event.pull_request.number }}
+  group: pr-gate-${{ github.event.pull_request.number }}${{ (github.event.action == 'edited' && github.event.changes.base.ref.from == '' || github.event.action == 'labeled' && github.event.label.name != 'full-suite') && '-noop' || '' }}
   cancel-in-progress: true
 
 jobs:
   changes:
     name: "changes"
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.base.ref.from == '' || github.event.action == 'labeled' && github.event.label.name != 'full-suite') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -94,6 +104,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          RETARGETED: ${{ github.event.action == 'edited' }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
           parents=$(git rev-list --parents -n 1 HEAD | wc -w)
@@ -108,9 +121,26 @@ jobs:
             echo "::error::the merge commit does not contain the pull request head"
             exit 1
           fi
+          # After a base branch change GitHub recomputes the test merge in
+          # the background. Fail closed if this merge commit is still the one
+          # for the old base: its first parent must be the new base branch's
+          # tip (as the event or the remote reports it).
+          if [ "$RETARGETED" = "true" ]; then
+            remote_tip=$(git ls-remote "$REPO_URL" "refs/heads/$BASE_REF" | cut -f1)
+            parent=$(git rev-parse HEAD^1)
+            if [ "$parent" != "$BASE_SHA" ] && [ "$parent" != "$remote_tip" ]; then
+              echo "::error::the test merge commit is not based on the new base branch yet; re-run this job"
+              exit 1
+            fi
+          fi
           git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
           git ls-tree -r -z --name-only HEAD > "$RUNNER_TEMP/tree.txt"
           echo "changed paths: $(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c | tr -d ' ')"
+
+      # The classifier's own tests, so a broken rule change fails here and
+      # not silently. Well under a second.
+      - name: Unit tests of the classifier
+        run: python3 -m unittest discover -s .github/scripts/pr-gate -p 'test_*.py'
 
       # Labels and the base branch reach the script through env, never
       # through the command line of the shell.
@@ -202,7 +232,7 @@ jobs:
   # have been skipped. Anything else (failed, cancelled, or a job that ran
   # without being selected) fails the gate.
   gate:
-    name: "gate"
+    name: ${{ (github.event.action == 'edited' && github.event.changes.base.ref.from == '' || github.event.action == 'labeled' && github.event.label.name != 'full-suite') && 'no-op event (earlier gate verdict stands)' || 'gate' }}
     needs: [changes, go-fast, webapps, openapi, entity-service, go-services]
     if: always()
     runs-on: ubuntu-latest
@@ -221,8 +251,14 @@ jobs:
           S_OPENAPI: ${{ needs.changes.outputs.run_openapi }}
           S_ENTITY_SERVICE: ${{ needs.changes.outputs.run_entity_service }}
           S_GO_SERVICES: ${{ needs.changes.outputs.run_go_services }}
+          NOOP: ${{ github.event.action == 'edited' && github.event.changes.base.ref.from == '' || github.event.action == 'labeled' && github.event.label.name != 'full-suite' }}
+          ACTION: ${{ github.event.action }}
         run: |
           set -u
+          if [ "$NOOP" = "true" ]; then
+            printf '## No-op event\n\nEvent `%s` cannot change the verdict (a title or body edit, or a label other than `full-suite`). Nothing ran and this run reports no `gate` check: the verdict of the last real run for this commit stands.\n' "$ACTION" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           failed=0
           {
             printf '## Gate\n\n'

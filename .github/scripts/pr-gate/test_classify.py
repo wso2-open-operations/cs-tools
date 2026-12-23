@@ -48,6 +48,14 @@ TREE = [
     "apps/git-internals-dashboard/backend/go.mod",
     "apps/git-internals-dashboard/backend/internal/db/db.go",
     "apps/git-internals-dashboard/backend/internal/db/db_test.go",
+    "integrations/sre-alert-core-service/go.mod",
+    "integrations/sre-alert-core-service/internal/muterule/sync_test.go",
+    "integrations/csm-ai-integration-service/go.mod",
+    "integrations/csm-ai-integration-service/internal/catalogue/catalogue.go",
+    "integrations/csm-ai-integration-service/internal/catalogue/catalogue.md",
+    "integrations/csm-ai-integration-service/internal/catalogue/catalogue_test.go",
+    "integrations/csm-notification-service/go.mod",
+    "integrations/csm-notification-service/internal/paging/config_test.go",
     "scripts/csm-compose/mock-oidc/go.mod",
     "scripts/csm-compose/mock-oidc/main.go",
     "apps/csm-portal/webapp/package.json",
@@ -101,6 +109,63 @@ class ModuleDiscoveryTest(unittest.TestCase):
 
     def test_prefix_is_a_directory_boundary(self):
         self.assertIsNone(c.owning_module("entity-service-old/x.go", {"entity-service"}))
+
+    def test_skipped_directories_hold_no_module_and_no_tests(self):
+        tree = ["a/go.mod", "a/x.go", "a/testdata/fix/go.mod", "a/testdata/fix/x_test.go",
+                "a/vendor/v/go.mod", "a/vendor/v/v_test.go", "a/node_modules/n/go.mod",
+                "b/go.mod", "b/testdata/b_test.go"]
+        self.assertEqual(c.discover_modules(tree), {"a": False, "b": False})
+        # A changed file under such a directory belongs to the enclosing module.
+        out, _ = c.classify(["a/testdata/fix/x_test.go"], tree, "dev-app-csm-portal", [])
+        self.assertEqual(fast_dirs(out), ["a"])
+
+    def test_skip_dirs_equal_the_full_suite_discovery(self):
+        import ast
+        import re as _re
+        with open(os.path.join(HERE, "..", "go-tests", "discover-modules.py")) as f:
+            src = f.read()
+        m = _re.search(r"^SKIP_DIRS = (\{.*\})$", src, _re.M)
+        self.assertIsNotNone(m, "SKIP_DIRS not found in discover-modules.py")
+        self.assertEqual(set(ast.literal_eval(m.group(1))), set(c.SKIP_DIRS))
+
+    def test_agrees_with_full_suite_discovery_on_a_hostile_tree(self):
+        files = ["a/go.mod", "a/x_test.go", "a/testdata/fix/go.mod", "a/testdata/fix/y_test.go",
+                 "a/sub/go.mod", "a/sub/z.go", "b/go.mod", "b/vendor/v/go.mod", "b/vendor/v/v_test.go",
+                 "c/node_modules/n/go.mod", "c/node_modules/n/n_test.go", "d/go.mod", "d/testdata/d_test.go",
+                 "entity-service/go.mod", "entity-service/e_test.go"]
+        with tempfile.TemporaryDirectory() as d:
+            for f in files:
+                os.makedirs(os.path.dirname(os.path.join(d, f)), exist_ok=True)
+                open(os.path.join(d, f), "w").close()
+            res = subprocess.run(
+                [sys.executable, os.path.join(HERE, "..", "go-tests", "discover-modules.py"), d, "entity-service"],
+                capture_output=True, text=True, check=True)
+        theirs = sorted(m["dir"] for m in json.loads(res.stdout)["include"])
+        ours = sorted(m for m, has_tests in c.discover_modules(files).items()
+                      if has_tests and m != c.ENTITY_SERVICE)
+        self.assertEqual(ours, theirs)
+        self.assertEqual(ours, ["a"])
+
+    def test_agrees_with_full_suite_discovery_on_this_repository(self):
+        root = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+        if not os.path.exists(os.path.join(root, "entity-service", "go.mod")):
+            self.skipTest("not a full checkout")
+        listed = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True)
+        if listed.returncode != 0:
+            self.skipTest("git not available")
+        tree = [p for p in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+        res = subprocess.run(
+            [sys.executable, os.path.join(HERE, "..", "go-tests", "discover-modules.py"), root, "entity-service"],
+            capture_output=True, text=True, check=True)
+        theirs = sorted(m["dir"] for m in json.loads(res.stdout)["include"])
+        mods = c.discover_modules(tree)
+        ours = sorted(m for m, has_tests in mods.items() if has_tests and m != c.ENTITY_SERVICE)
+        self.assertEqual(ours, theirs)
+        # Every module the cross-module table names exists here.
+        for pattern, readers in c.CROSS_MODULE_READERS:
+            for m in readers:
+                self.assertIn(m, mods, f"{pattern}: reader module is gone")
+            self.assertTrue(any(c.matches(p, pattern) for p in tree), f"{pattern}: matches no file")
 
     def test_unusual_module_directory_is_refused(self):
         with self.assertRaises(ValueError):
@@ -234,11 +299,68 @@ class TierTest(unittest.TestCase):
         out, _ = run(["apps/csm-portal/webapp/src/App.tsx"], base="main")
         self.assertTrue(out["webapp_build"])
 
-    def test_spec_change_runs_openapi_and_not_go(self):
+    def test_spec_change_runs_openapi_and_its_owning_module(self):
+        out, _ = run(["apps/git-internals-dashboard/backend/openapi.yaml"])
+        self.assertTrue(out["run_openapi"])
+        self.assertEqual(fast_dirs(out), ["apps/git-internals-dashboard/backend"])
+        self.assertFalse(out["full_tier"])
+
+    def test_entity_service_spec_also_selects_the_modules_whose_tests_read_it(self):
         out, _ = run(["entity-service/openapi.yaml"])
         self.assertTrue(out["run_openapi"])
-        self.assertFalse(out["run_go_fast"])
+        self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend", "entity-service",
+                                          "integrations/sre-alert-core-service"])
         self.assertFalse(out["run_entity_service"])
+
+    def test_entity_service_spec_into_main_runs_the_readers_in_full(self):
+        out, _ = run(["entity-service/openapi.yaml"], base="main")
+        self.assertTrue(out["run_entity_service"])
+        self.assertEqual(out["go_services_modules"],
+                         ["apps/csm-portal/backend", "integrations/sre-alert-core-service"])
+        self.assertFalse(out["run_go_fast"])
+
+    def test_markdown_embedded_in_a_go_module_touches_it_and_its_reader(self):
+        out, why = run(["integrations/csm-ai-integration-service/internal/catalogue/catalogue.md"])
+        self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend",
+                                          "integrations/csm-ai-integration-service"])
+        self.assertEqual(why["ignored"], 0)
+
+    def test_other_markdown_inside_a_component_touches_it(self):
+        out, _ = run(["entity-service/review.md"])
+        self.assertEqual(fast_dirs(out), ["entity-service"])
+        out, _ = run(["apps/csm-portal/webapp/src/features/help/content/overview.md"])
+        self.assertEqual(out["webapp_apps"], ["csm-portal"])
+
+    def test_only_the_narrow_documentation_set_is_ignored(self):
+        for path in ("README.md", "pull_request_template.md", "entity-service/README.md",
+                     "entity-service/CLAUDE.md", "entity-service/docs/a/b.md",
+                     ".github/workflows/README-pr-test-suite.md", "apps/csm-portal/webapp/README.md"):
+            _, why = run([path])
+            self.assertEqual(why["ignored"], 1, path)
+            self.assertTrue(why["nothing"], path)
+        # Not Markdown: a file under docs/ is not ignored.
+        out, _ = run(["entity-service/docs/gen.go"])
+        self.assertEqual(fast_dirs(out), ["entity-service"])
+
+    def test_webapp_file_read_by_a_backend_test_touches_both(self):
+        out, _ = run(["apps/csm-portal/webapp/src/features/csm-cases/utils/githubIssueOptions.json"])
+        self.assertEqual(out["webapp_apps"], ["csm-portal"])
+        self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend"])
+
+    def test_unowned_fixture_read_by_a_module_touches_the_reader(self):
+        out, why = run(["scripts/csm-compose/paging-alert.minimal.yaml"])
+        self.assertEqual(fast_dirs(out), ["integrations/csm-notification-service"])
+        self.assertEqual(why["unowned"], 0)
+
+    def test_unowned_risky_fixture_passes_its_risk_to_the_reader(self):
+        out, why = run(["scripts/csm-compose/seed-entity-service.sql"])
+        self.assertTrue(out["run_entity_service"])
+        self.assertEqual(why["risky_unowned"], [])
+
+    def test_reader_missing_from_the_tree_is_not_selected(self):
+        tree = [p for p in TREE if not p.startswith("integrations/sre-alert-core-service/")]
+        out, _ = c.classify(["entity-service/openapi.yaml"], tree, "dev-app-csm-portal", [])
+        self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend", "entity-service"])
 
     def test_sql_outside_tested_components_is_reported_not_run(self):
         out, why = run(["scripts/csm-compose/fixtures/seed.sql"])

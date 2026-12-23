@@ -55,10 +55,16 @@ FULL_LABEL = "full-suite"
 # component it touches.
 FULL_BASE_BRANCHES = ("main",)
 
-# Paths that never start a tier on their own.
+# Paths that never start a tier on their own. Deliberately narrow: Markdown
+# is NOT ignored in general, because some of it is compiled in (a catalogue
+# embedded with go:embed, webapp help pages) or read by tests. Any other
+# Markdown file inside a Go module or a tested webapp touches that component.
 IGNORED_PATHS = (
-    "**/*.md",
-    "**/*.mdx",
+    "*.md",  # repository root only: README, issue and pull request templates
+    "**/README.md",
+    "**/CLAUDE.md",
+    "**/docs/**/*.md",
+    ".github/**/*.md",
     "**/LICENSE",
     "**/.gitignore",
     ".github/ISSUE_TEMPLATE/**",
@@ -116,6 +122,34 @@ WEBAPPS = {
 # The Go module with its own Postgres-backed workflow.
 ENTITY_SERVICE = "entity-service"
 
+# Files that tests of ANOTHER Go module read from disk: (pattern, modules
+# whose tests read it). A match touches those modules as well as the file's
+# own component, so a contract or fixture change cannot skip the tests that
+# pin it. A file with no owning component (a compose fixture) passes its risk
+# on to the readers. Found by searching the tests for "../" paths that leave
+# their module; add a row when a test starts reading a file of another module.
+CROSS_MODULE_READERS = (
+    ("entity-service/openapi.yaml",
+     ("apps/csm-portal/backend", "integrations/sre-alert-core-service")),
+    ("entity-service/internal/service/testdata/**",
+     ("apps/csm-portal/backend", "operations/csm-scheduled-tasks")),
+    ("entity-service/internal/handler/schedule_reminder_handler.go",
+     ("operations/csm-scheduled-tasks",)),
+    ("integrations/csm-ai-integration-service/internal/catalogue/**",
+     ("apps/csm-portal/backend",)),
+    ("apps/csm-portal/webapp/src/features/csm-cases/utils/githubIssueOptions.json",
+     ("apps/csm-portal/backend",)),
+    ("scripts/csm-compose/paging-alert*.yaml",
+     ("integrations/csm-notification-service",)),
+    ("scripts/csm-compose/seed-entity-service.sql",
+     ("entity-service",)),
+)
+
+# Directories that never hold a module or count towards "has tests". Must
+# stay equal to SKIP_DIRS in go-tests/discover-modules.py (a unit test checks
+# it), so this script and the full suite agree on what a module is.
+SKIP_DIRS = frozenset({".git", "node_modules", "vendor", "testdata"})
+
 OPENAPI_PATHS = ("**/*openapi*.yaml", "**/*openapi*.yml")
 
 # ---------------------------------------------------------------------------
@@ -172,8 +206,17 @@ def owning_module(path, modules):
     return best
 
 
+def in_skipped_dir(path):
+    return any(seg in SKIP_DIRS for seg in path.split("/")[:-1])
+
+
 def discover_modules(tree):
-    """Returns {module_dir: has_tests} for the tree under test."""
+    """Returns {module_dir: has_tests} for the tree under test.
+
+    Same rules as go-tests/discover-modules.py: a go.mod under a SKIP_DIRS
+    directory is not a module, and a _test.go under one does not count.
+    """
+    tree = [p for p in tree if not in_skipped_dir(p)]
     modules = set()
     for p in tree:
         if p == "go.mod":
@@ -220,11 +263,18 @@ def classify(changed, tree, base_ref, labels):
         if is_spec:
             openapi = True
 
+        # The owning component. A spec touches its module too: route and
+        # contract tests read it.
         webapp = next((n for n, prefix in WEBAPPS.items() if path.startswith(prefix)), None)
-        # A spec is not compiled into any Go module, so it does not touch one.
-        module = None if (webapp or is_spec) else owning_module(path, modules)
+        module = None if webapp else owning_module(path, modules)
+        # Modules whose tests read this file from outside their own tree.
+        readers = sorted({
+            m for pat, mods in CROSS_MODULE_READERS if matches(path, pat)
+            for m in mods if m in modules and m != module
+        })
         reason = next((why for pat, why in RISKY_PATHS if matches(path, pat)), None)
 
+        touched_modules.update(readers)
         if webapp:
             touched_webapps.add(webapp)
             if reason:
@@ -233,6 +283,10 @@ def classify(changed, tree, base_ref, labels):
             touched_modules.add(module)
             if reason:
                 risky_modules.setdefault(module, f"{reason}: {path}")
+        elif readers:
+            if reason:
+                for m in readers:
+                    risky_modules.setdefault(m, f"{reason}: {path}")
         else:
             if not is_spec:
                 unowned += 1

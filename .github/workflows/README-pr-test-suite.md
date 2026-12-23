@@ -11,7 +11,7 @@ Three entry points share the same reusable workflows (`_pr-*.yml`):
 ## Automatic gate (`pr-gate.yml`)
 
 Runs on `pull_request` (opened, synchronize, reopened, ready_for_review,
-labeled). The `changes` job lists the paths the pull request changes and
+labeled, edited). The `changes` job lists the paths the pull request changes and
 `.github/scripts/pr-gate/classify.py` decides which tiers run. The decision
 and its reasons are written to the run summary. Tiering is by path and risk,
 never by diff size: a one-line change to a migration is the risky kind.
@@ -20,15 +20,26 @@ never by diff size: a one-line change to a migration is the risky kind.
 
 | Change | Fast tier | Full tier |
 |---|---|---|
-| Documentation only (`*.md`, `LICENSE`, issue templates), or paths outside every tested component | nothing | nothing |
+| Documentation only (`README.md`, `CLAUDE.md`, Markdown under `docs/`, at the repository root or under `.github/`, `LICENSE`, issue templates), or paths outside every tested component | nothing | nothing |
 | A Go module (any directory with a `go.mod`) | Per touched module: `go build ./...`, `go vet ./...`, `go test` with no database. Tests that need a database skip, and skips do not fail this tier. | The Postgres-backed entity-service suite, or the Go services suite with its strict skip allow-lists, for the touched module only. Replaces the fast tier for that module. |
 | A tested webapp (`apps/csm-portal/webapp`, `apps/customer-portal/webapp`) | Per touched webapp: frozen install, typecheck, lint, unit tests, skip allow-list. | The same plus the production build. |
-| An OpenAPI spec (`*openapi*.yaml`) | The spec check over every spec. | Same. |
+| An OpenAPI spec (`*openapi*.yaml`) | The spec check over every spec, plus the Go tier of the module that owns the spec (its route and contract tests read it). | Same. |
+
+Markdown is not ignored in general. Some of it is compiled into a service or
+a webapp, so any other Markdown file inside a Go module or a tested webapp
+touches that component.
+
+Some tests read files of another module (a contract test of a backend reading
+the entity-service spec, a parity fixture, a compose config). Those files are
+listed in `CROSS_MODULE_READERS` in `classify.py` and also touch the modules
+whose tests read them. Add a row when a test starts reading a file outside
+its own module; the nightly run is the backstop for a row that is missing.
 
 The full tier runs when at least one of these holds:
 
 1. The base branch is `main`: full tier for every component the pull request
-   touches.
+   touches. Changing the base of an open pull request to `main` starts a new
+   run with the new base.
 2. The pull request carries the label `full-suite`: full tier for every
    component, touched or not. Adding the label starts a new run.
 3. A risky path changed: full tier for the component that owns the path.
@@ -53,6 +64,14 @@ always runs. It fails when a job that `changes` selected failed or was
 cancelled, when `changes` itself did not succeed, or when a job ran without
 being selected. It passes when jobs were skipped by design, including a
 documentation-only pull request where only `changes` and `gate` run.
+
+Events that cannot change the verdict (a title or body edit, a label other
+than `full-suite`) start a no-op run. It uses its own concurrency group, so
+it never cancels a real run; every job is skipped; and its last job is named
+"no-op event (earlier gate verdict stands)", not `gate`, so it creates no
+`gate` check. The `gate` check of the last real run for the commit stays the
+verdict. A base branch change is not a no-op: it is classified again against
+the new base.
 
 ### What the gate tests
 
@@ -221,9 +240,11 @@ is the verdict. Failure logs and reports are attached as artifacts.
   and the nightly run are what exercise them.
 - Webapps other than the two listed, and anything that is not a Go module, a
   tested webapp or an OpenAPI spec, start no tier.
-- Any label added by a person starts a new gate run, which replaces the one
-  in progress. Removing `full-suite` does not start a run; the next push
-  picks the change up.
+- Removing `full-suite` does not start a run; the next push picks the change
+  up.
+- The gate and the Go services workflow discover Go modules by the same rules
+  (a unit test compares them). If the gate asks for a module the workflow does
+  not find, the run fails instead of passing with nothing tested.
 - `openapi-spec-check.yml` still runs on its own for spec changes; the gate's
   OpenAPI job performs the same check.
 
