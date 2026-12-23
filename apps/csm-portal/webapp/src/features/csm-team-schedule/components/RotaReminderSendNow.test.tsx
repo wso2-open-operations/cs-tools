@@ -29,14 +29,23 @@ const roster: { data: ScheduleAssignmentsResponse | undefined; isLoading: boolea
   isLoading: false,
   isError: false,
 };
+/** The SRE family's rota, which only the weekend reads. */
+const sre: typeof roster = { data: undefined, isLoading: false, isError: false };
 const sending = { pending: false };
 const mutate = vi.fn();
 const previewArgs = vi.fn();
+const sreArgs = vi.fn();
 
 vi.mock("../api/useRotaReminderRequests", () => ({
   useRotaReminderRequests: () => ({ data: requests.data }),
   useSendRotaReminder: () => ({ mutate, isPending: sending.pending }),
-  useReminderPreview: (from: string, to: string, enabled: boolean) => {
+  useReminderPreview: (family: string, from: string, to: string, enabled: boolean) => {
+    if (family === "SRE") {
+      sreArgs(from, to, enabled);
+      return enabled
+        ? { data: sre.data, isLoading: sre.isLoading, isError: sre.isError }
+        : { data: undefined, isLoading: false, isError: false };
+    }
     previewArgs(from, to, enabled);
     return { data: roster.data, isLoading: roster.isLoading, isError: roster.isError };
   },
@@ -83,6 +92,15 @@ const ROSTERED: ScheduleAssignment[] = [
   assignment("Hal", "CRE_EVENING", THU),
 ];
 
+/** An SRE turn, which carries the person's tier. */
+function sreTurn(name: string, tier: "L1" | "L2" | "L3", shiftCode: string, rotaDate: string): ScheduleAssignment {
+  return { ...assignment(name, shiftCode, rotaDate), teamKey: "sre", tier };
+}
+
+function setSre(assignments: ScheduleAssignment[]): void {
+  sre.data = { assignments, count: assignments.length };
+}
+
 function setRoster(assignments: ScheduleAssignment[]): void {
   roster.data = { assignments, count: assignments.length };
 }
@@ -122,11 +140,15 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   mutate.mockReset();
   previewArgs.mockReset();
+  sreArgs.mockReset();
   sending.pending = false;
   requests.data = [];
   roster.isLoading = false;
   roster.isError = false;
   setRoster(ROSTERED);
+  sre.isLoading = false;
+  sre.isError = false;
+  setSre([]);
 });
 
 afterEach(() => {
@@ -200,9 +222,13 @@ describe("RotaReminderSendNow", () => {
       ["Saturday, 24 October", "LK Weekend", "3 · Ann, Ben, Cid"],
       ["Saturday, 24 October", "Americas Weekend", "1 · Dee"],
       ["Saturday, 24 October", "Americas On-call", "nobody"],
+      ["Saturday, 24 October", "SRE Weekend", "nobody"],
+      ["Saturday, 24 October", "SRE Night", "nobody"],
       ["Sunday, 25 October", "LK Weekend", "2 · Ann, Ben"],
       ["Sunday, 25 October", "Americas Weekend", "1 · Dee"],
       ["Sunday, 25 October", "Americas On-call", "1 · Eve"],
+      ["Sunday, 25 October", "SRE Weekend", "nobody"],
+      ["Sunday, 25 October", "SRE Night", "nobody"],
     ]);
 
     expect(
@@ -214,6 +240,100 @@ describe("RotaReminderSendNow", () => {
     // Ann, Ben, Cid, Dee and Eve: five people, though some are listed twice.
     fireEvent.click(sendButton());
     expect(screen.getByText("Email 5 people now?")).toBeInTheDocument();
+  });
+
+  describe("the SRE people the weekend summary also goes to", () => {
+    const SRE_NOTE = "The SRE people get the weekend summary email only, with no calendar invitation.";
+    const rowsOf = (label: string): string[][] =>
+      bodyRows(screen.getByRole("table", { name: "Who gets it" })).filter((r) => r[1] === label);
+
+    it("lists them per day with their tier, by tier then name, and counts each once", () => {
+      setSre([
+        sreTurn("Moe", "L2", "SRE_WE_TZ1", SAT),
+        sreTurn("Lia", "L1", "SRE_WE_TZ1", SAT),
+        sreTurn("Kim", "L1", "SRE_WE_TZ1", SAT),
+        sreTurn("Nia", "L1", "SRE_TZ3", SAT),
+        sreTurn("Kim", "L1", "SRE_WE_TZ1", SUN),
+        // IaaS and regular hours are not in the summary.
+        sreTurn("Ola", "L1", "SRE_IAAS_DAY", SAT),
+      ]);
+      render(<RotaReminderSendNow />);
+      pickWeekend();
+      expect(sreArgs).toHaveBeenLastCalledWith(SAT, SUN, true);
+      expect(rowsOf("SRE Weekend")).toEqual([
+        ["Saturday, 24 October", "SRE Weekend", "3 · Kim (L1), Lia (L1), Moe (L2)"],
+        ["Sunday, 25 October", "SRE Weekend", "1 · Kim (L1)"],
+      ]);
+      expect(rowsOf("SRE Night")).toEqual([
+        ["Saturday, 24 October", "SRE Night", "1 · Nia (L1)"],
+        ["Sunday, 25 October", "SRE Night", "nobody"],
+      ]);
+      expect(screen.getByText(SRE_NOTE)).toBeInTheDocument();
+      // Five on the CRE rota, and Kim, Lia, Moe and Nia.
+      fireEvent.click(sendButton());
+      expect(screen.getByText("Email 9 people now?")).toBeInTheDocument();
+    });
+
+    it("lists the Day and Night weekend windows on the same two rows", () => {
+      setSre([sreTurn("Kim", "L1", "SRE_WE_DAY", SAT), sreTurn("Nia", "L3", "SRE_WE_NIGHT", SAT)]);
+      render(<RotaReminderSendNow />);
+      pickWeekend();
+      expect(rowsOf("SRE Weekend")[0]?.[2]).toBe("1 · Kim (L1)");
+      expect(rowsOf("SRE Night")[0]?.[2]).toBe("1 · Nia (L3)");
+    });
+
+    it("does not read or list them for the Morning and the Evening", () => {
+      setSre([sreTurn("Nia", "L1", "SRE_TZ3", THU)]);
+      render(<RotaReminderSendNow />);
+      expect(rowsOf("SRE Night")).toEqual([]);
+      fireEvent.click(screen.getByRole("radio", { name: "Evening" }));
+      expect(rowsOf("SRE Night")).toEqual([]);
+      expect(sreArgs.mock.calls.every((c) => c[2] === false)).toBe(true);
+      expect(screen.queryByText(SRE_NOTE)).not.toBeInTheDocument();
+    });
+
+    it("leaves them out on a day with nobody from CRE, which the summary does not cover", () => {
+      setRoster(ROSTERED.filter((a) => a.rotaDate === SAT));
+      setSre([sreTurn("Kim", "L1", "SRE_WE_TZ1", SAT), sreTurn("Moe", "L1", "SRE_WE_TZ1", SUN)]);
+      render(<RotaReminderSendNow />);
+      pickWeekend();
+      expect(rowsOf("SRE Weekend")).toEqual([["Saturday, 24 October", "SRE Weekend", "1 · Kim (L1)"]]);
+      fireEvent.click(sendButton());
+      expect(screen.getByText("Email 5 people now?")).toBeInTheDocument();
+    });
+
+    it("does not let the weekend be sent when only SRE is rostered", () => {
+      setRoster([]);
+      setSre([sreTurn("Kim", "L1", "SRE_WE_TZ1", SAT)]);
+      render(<RotaReminderSendNow />);
+      pickWeekend();
+      expect(screen.getByText("Nobody is on these rotations, so nothing would be sent.")).toBeInTheDocument();
+      expect(sendButton()).toBeDisabled();
+    });
+
+    it("waits for the SRE rota before it says who gets it", () => {
+      sre.data = undefined;
+      sre.isLoading = true;
+      render(<RotaReminderSendNow />);
+      pickWeekend();
+      expect(screen.getByText("Loading who is on the rota…")).toBeInTheDocument();
+      expect(screen.queryByRole("table", { name: "Who gets it" })).not.toBeInTheDocument();
+      expect(sendButton()).toBeDisabled();
+    });
+
+    it("says so when the SRE rota could not be read, and still lets the reminder go", () => {
+      sre.data = undefined;
+      sre.isError = true;
+      render(<RotaReminderSendNow />);
+      pickWeekend();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Could not load the SRE weekend rota, so the SRE people who also get the summary are not listed or counted.",
+      );
+      expect(rowsOf("LK Weekend")).toHaveLength(2);
+      expect(rowsOf("SRE Weekend")).toEqual([]);
+      expect(screen.queryByText(SRE_NOTE)).not.toBeInTheDocument();
+      expect(sendButton()).toBeEnabled();
+    });
   });
 
   it("says nobody is rostered, and does not let anything be sent", () => {
