@@ -216,7 +216,7 @@ func TestRegistryTokensRoute_PermViewGate(t *testing.T) {
 
 func TestRegistryLogError_DropsUpstreamBody(t *testing.T) {
 	up := &apierror.Error{StatusCode: http.StatusInternalServerError, Body: `{"email":"jane.doe@example.com"}`}
-	got := registryLogError(fmt.Errorf("wrapped: %w", up))
+	got := upstreamLogError(fmt.Errorf("wrapped: %w", up))
 	text := fmt.Sprint(got)
 	if strings.Contains(text, "jane.doe@example.com") {
 		t.Fatalf("upstream body leaked into the log value: %q", text)
@@ -226,7 +226,7 @@ func TestRegistryLogError_DropsUpstreamBody(t *testing.T) {
 	}
 
 	plain := errors.New("dial tcp: timeout")
-	if registryLogError(plain) != plain {
+	if upstreamLogError(plain) != plain {
 		t.Fatal("a non-upstream error should be logged as is")
 	}
 }

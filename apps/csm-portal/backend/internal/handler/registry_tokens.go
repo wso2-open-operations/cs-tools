@@ -88,7 +88,7 @@ func (h *RegistryTokenHandler) GetProjectRegistryTokens(w http.ResponseWriter, r
 
 	raw, err := h.entity.GetProject(r.Context(), id)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", id, "err", err)
+		slog.ErrorContext(r.Context(), "entity GetProject failed", "userID", user.UserID, "projectID", id, "err", upstreamLogError(err))
 		mapUpstreamErrorGeneric(w, err, "Failed to retrieve project.")
 		return
 	}
@@ -107,7 +107,7 @@ func (h *RegistryTokenHandler) GetProjectRegistryTokens(w http.ResponseWriter, r
 		AccountID: project.Account.ID, ProjectID: id, IsAdmin: true,
 	})
 	if err != nil {
-		slog.ErrorContext(r.Context(), "registry SearchTokens failed", "userID", user.UserID, "projectID", id, "err", registryLogError(err))
+		slog.ErrorContext(r.Context(), "registry SearchTokens failed", "userID", user.UserID, "projectID", id, "err", upstreamLogError(err))
 		mapRegistryError(w, err, "Failed to retrieve registry tokens.")
 		return
 	}
@@ -122,11 +122,11 @@ func (h *RegistryTokenHandler) GetProjectRegistryTokens(w http.ResponseWriter, r
 	writeJSONValue(w, http.StatusOK, RegistryTokenListResponse{Tokens: tokens, Total: len(tokens)})
 }
 
-// registryLogError is the registry error reduced to what is safe to log. An
-// *apierror.Error carries the registry's whole response body, which can hold
+// upstreamLogError is an upstream error reduced to what is safe to log. An
+// *apierror.Error carries the upstream's whole response body, which can hold
 // user metadata, so only its status is kept; any other failure (transport,
 // timeout) has no upstream body and is logged as is.
-func registryLogError(err error) any {
+func upstreamLogError(err error) any {
 	var apiErr *apierror.Error
 	if errors.As(err, &apiErr) {
 		return fmt.Sprintf("registry returned %d", apiErr.StatusCode)
