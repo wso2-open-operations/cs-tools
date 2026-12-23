@@ -31826,8 +31826,10 @@ components:
           type: string
         phone:
           type: string
+          nullable: true
         timezone:
           type: string
+          nullable: true
         userType:
           $ref: '#/components/schemas/UserType'
         createdOn:
