@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { clampSearchQuery } from "@utils/searchQuery";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
@@ -110,7 +111,7 @@ export function useQuickCaseSearch(
 ): UseQueryResult<QuickCaseHit[], Error> {
   const api = useBackendApi();
   const { canViewSecurityReportCases } = usePortalAccess();
-  const q = query.trim();
+  const q = clampSearchQuery(query);
   const scope = options?.forceFreeText ? "text" : classifyQuickCaseQuery(q);
 
   return useQuery<QuickCaseHit[], Error>({
