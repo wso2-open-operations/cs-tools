@@ -225,6 +225,22 @@ describe("WorkItemSlaTable", () => {
       expect(screen.queryByText(/counting until|resumes/i)).not.toBeInTheDocument();
     });
 
+    it("hides the note when a boundary passes before the effect runs, with no timer firing", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-19T04:59:55Z"));
+      mockResult({ data: { count: 1, slas: [COUNTING_ROW] } });
+      const { rerender } = render(<WorkItemSlaTable workItemId="case-1" workItemLabel="case" />);
+      expect(screen.getByText(/counting until/i)).toBeInTheDocument();
+      // The clock moves past the boundary without any timer firing (a throttled
+      // background tab), then the rows change to a new array with the same data.
+      vi.setSystemTime(new Date("2026-12-19T05:00:05Z"));
+      mockResult({ data: { count: 1, slas: [{ ...COUNTING_ROW }] } });
+      act(() => {
+        rerender(<WorkItemSlaTable workItemId="case-1" workItemLabel="case" />);
+      });
+      expect(screen.queryByText(/counting until|resumes/i)).not.toBeInTheDocument();
+    });
+
     it("clears the boundary timer on unmount", () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-12-19T04:59:55Z"));
