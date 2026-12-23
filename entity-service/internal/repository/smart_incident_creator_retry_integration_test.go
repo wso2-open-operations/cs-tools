@@ -530,12 +530,7 @@ func TestSmartIncidentRepositoryIntegration_TheCloseLocksItsIncidentsInIDOrder(t
 			return err
 		}
 		go func() { closed <- repo.CompleteWindow(ctx, res) }()
-		select {
-		case err := <-closed:
-			t.Errorf("closed (%v) while one of its incidents was being resolved; want it to wait", err)
-			closed <- err
-		case <-time.After(300 * time.Millisecond):
-		}
+		waitSmartCloseBlocked(t, ctx, tx, db, closed)
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM incident WHERE id = $1::uuid FOR UPDATE NOWAIT`, itSmartLateIncident); err != nil {
 			t.Errorf("the close holds the incident with the higher id while it waits for the lower one: %v", err)
 		}
@@ -543,12 +538,94 @@ func TestSmartIncidentRepositoryIntegration_TheCloseLocksItsIncidentsInIDOrder(t
 	}); err != nil && !t.Failed() {
 		t.Fatal(err)
 	}
+	waitSmartClosed(t, closed)
+}
+
+// A smart incident can be the parent of another one of its window. Resolving it locks it before the incidents under it,
+// whatever their ids, so the close, holding one while it waits for the other, lets go and starts over: the resolve goes
+// through, and the close then sees both ended.
+func TestSmartIncidentRepositoryIntegration_TheCloseGivesWayToAResolveOfAParentSmartIncident(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-1", "Orders DB saturated")
+	insertSmartTestIncident(t, ctx, db, itSmartLateIncident, "INC-IT-SMART-4", "Orders disk full")
+	insertSmartTestIncident(t, ctx, db, itSmartMemberIncident, "INC-IT-SMART-M", "cpu high")
+	// The child has the lower id, so the close locks it first and the resolve last.
+	if _, err := db.Exec(ctx, `UPDATE incident SET parent_incident_id = $2::uuid WHERE id = $1::uuid`, itSmartIncident, itSmartLateIncident); err != nil {
+		t.Fatal(err)
+	}
+	a1 := storeSmartAlert(t, ctx, db, "p1", "it-smart-parent", "prod", itSmartAt)
+	a2 := storeSmartAlert(t, ctx, db, "p2", "it-smart-parent", "prod", itSmartAt.Add(time.Second))
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-parent", a1, a2)
+	res := domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID),
+		Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn,
+		Incidents: []domain.SmartIncidentRecord{
+			{GroupIndex: 0, IncidentID: itSmartIncident, Title: "Orders DB saturated", Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1", IncidentID: itSmartMemberIncident}}},
+			{GroupIndex: 1, IncidentID: itSmartLateIncident, Title: "Orders disk full", Members: []domain.SmartMember{{AlertID: a2, Fingerprint: "fp2"}}}}}
+	closed := make(chan error, 1)
+	if err := db.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE incident SET state = 'RESOLVED' WHERE id = $1::uuid`, itSmartLateIncident); err != nil {
+			return err
+		}
+		go func() { closed <- repo.CompleteWindow(ctx, res) }()
+		waitSmartCloseBlocked(t, ctx, tx, db, closed)
+		resolved, err := cascadeChildIncidentResolution(ctx, tx, itSmartLateIncident, "it", map[string]bool{itSmartLateIncident: true}, 1)
+		if err == nil && (len(resolved) != 1 || resolved[0].ID != itSmartIncident) {
+			t.Errorf("the resolve took %+v with it, want the smart incident under it", resolved)
+		}
+		return err
+	}); err != nil {
+		t.Errorf("the resolve failed: %v", err)
+	}
+	waitSmartClosed(t, closed)
+	var state string
+	var groups, linked int
+	if err := db.QueryRow(ctx, `SELECT w.state::text, count(DISTINCT s.id), count(m.incident_id) FROM smart_incident_window w
+		LEFT JOIN smart_incident s ON s.window_id = w.id LEFT JOIN smart_incident_member m ON m.smart_incident_id = s.id
+		WHERE w.id = $1::uuid GROUP BY w.state`, windowID).Scan(&state, &groups, &linked); err != nil {
+		t.Fatal(err)
+	}
+	if state != "DONE" || groups != 2 || linked != 0 {
+		t.Errorf("window %s with %d groups and %d member incidents, want DONE with 2 and none (both had ended)", state, groups, linked)
+	}
+}
+
+// waitSmartCloseBlocked waits until the window's close is waiting for a lock tx holds.
+func waitSmartCloseBlocked(t *testing.T, ctx context.Context, tx pgx.Tx, db *Scoped, closed <-chan error) {
+	t.Helper()
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		var blocked bool
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND $1::int = ANY (pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			return
+		}
+		select {
+		case err := <-closed:
+			t.Fatalf("closed (%v) while one of its incidents was being resolved; want it to wait", err)
+		default:
+		}
+	}
+	t.Fatal("the close never waited for the incident being resolved")
+}
+
+// waitSmartClosed waits for the window's close to end without an error.
+func waitSmartClosed(t *testing.T, closed <-chan error) {
+	t.Helper()
 	select {
 	case err := <-closed:
 		if err != nil {
-			t.Error(err)
+			t.Errorf("the close failed: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("the close never finished")
 	}
 }
