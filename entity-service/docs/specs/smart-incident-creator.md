@@ -68,9 +68,10 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
 - **Recorded at once** (`RecordSmartIncidents`): each smart incident is recorded with its members right after its
   create, before its notes, and again when the window closes. So the resolve cascade works from the moment the notes
   promise it, also while a later group's failed create is waiting to be retried. A recorded group keeps its incident: a
-  retry that cannot look it up, or finds another with the same tag, never clears or replaces it. The record locks the smart incident
-  first: one that already ended (someone resolved it before its members were recorded) resolved none of them, so their
-  incidents get no note and stay open.
+  retry that cannot look it up, or finds another with the same tag, never clears or replaces it. The record locks the
+  incident the group keeps first: one that already ended (someone resolved it before its members were recorded) resolved
+  none of them, so their incidents get no note and stay open. Nor do they when a retry raised another incident than the
+  one the group keeps: resolving that one reaches none of them.
 - **Notes on the Activities tabs** (`addNotes`, `on` only): right after the record, the run that raised the smart
   incident adds the analysis as a second internal note on it (summary, reasoning, ranked root causes with confidence
   and evidence alert numbers, marked AI-generated, the model's text HTML-escaped; none for a group with no analysis,

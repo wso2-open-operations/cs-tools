@@ -341,6 +341,47 @@ func TestSmartIncidentRepositoryIntegration_RecordSaysWhenTheIncidentEndedFirst(
 	}
 }
 
+// Recording a group answers for the incident the group keeps, which the resolve cascade goes by, not for the one a retry
+// brings: the member notes promise that resolving the brought one resolves theirs, so any other answer is no.
+func TestSmartIncidentRepositoryIntegration_RecordAnswersForTheIncidentItKeeps(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-K", "Orders DB saturated")
+	insertSmartTestIncident(t, ctx, db, itSmartMemberIncident, "INC-IT-SMART-B", "Orders DB saturated")
+	a1 := storeSmartAlert(t, ctx, db, "b1", "it-smart-kept", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-kept", a1)
+	for _, step := range []struct {
+		name, brought, keptState, broughtState string
+		want                                   bool
+	}{
+		{"its first incident, open", itSmartIncident, "NEW", "NEW", true},
+		{"the same one on a retry", itSmartIncident, "NEW", "NEW", true},
+		{"none on a retry, the kept one open", "", "NEW", "NEW", true},
+		{"none on a retry, the kept one ended", "", "RESOLVED", "NEW", false},
+		{"another one, the kept one ended", itSmartMemberIncident, "RESOLVED", "NEW", false},
+		{"another one, both open", itSmartMemberIncident, "NEW", "NEW", false},
+		{"another one that ended, the kept one open", itSmartMemberIncident, "NEW", "RESOLVED", false},
+	} {
+		for id, state := range map[string]string{itSmartIncident: step.keptState, itSmartMemberIncident: step.broughtState} {
+			if _, err := db.Exec(ctx, `UPDATE incident SET state = $2::incident_state_enum WHERE id = $1::uuid`, id, state); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := repo.RecordSmartIncidents(ctx, domain.SmartWindowResult{WindowID: windowID,
+			ClaimedUntil: holdSmartWindow(t, ctx, db, windowID), AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn,
+			Incidents: []domain.SmartIncidentRecord{{IncidentID: step.brought, Title: "Orders DB saturated",
+				Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}}}})
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if got != step.want {
+			t.Errorf("%s: %v, want %v", step.name, got, step.want)
+		}
+	}
+}
+
 // last_error is the last attempt's: a released window keeps the error until it is claimed again, and the new attempt
 // starts without it, so a running retry never reads as a failed one.
 func TestSmartIncidentRepositoryIntegration_AClaimClearsTheLastError(t *testing.T) {

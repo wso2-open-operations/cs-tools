@@ -162,9 +162,10 @@ from the list. Set the confirmation on this one command only, not with `export`,
 Nothing is cleaned up for you. In the dev portal:
 
 - **Demos 1, 3, 6 and 7:** resolve each smart incident. The alert incidents it grouped resolve with it; the portal names them
-  first. The AI can leave an alert out of the group, and the demo still passes: open every alert incident the run printed
-  (`-> incident INC...` or `its own incident INC...`) and resolve any that is still open. In demo 7 one always is: the
-  unrelated alert's.
+  first. The AI can leave alerts out of the group, and the demo still passes: open every alert incident the run printed
+  (`-> incident INC...` or `its own incident INC...`). If it names a smart incident that is still open, resolve that one
+  first: alerts the AI left out can get a smart incident of their own, which only demo 7 lists. Then resolve any alert
+  incident that is still open. In demo 7 one always is: the unrelated alert's.
 - **Demos 2 and 4:** resolve each alert incident the run listed.
 - **A demo you stopped, or that failed before it listed the incidents:** alerts already sent still raise theirs. Wait a few
   minutes, so that the window can close too. Then search the portal's alert list (`/operations/alerts`) for each service name

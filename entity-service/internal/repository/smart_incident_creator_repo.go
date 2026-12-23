@@ -58,9 +58,10 @@ type SmartIncidentCreatorRepository interface {
 	ReleaseWindow(ctx context.Context, win domain.SmartWindow, retryAt time.Time, lastError string) error
 	// RecordSmartIncidents records groups of a window that is still open, with the window's analysis status, in one
 	// transaction: from then on resolving a group's incident resolves its members' incidents. CompleteWindow records
-	// them again when the window closes. open is false when one of the groups' incidents had already ended (resolved,
-	// closed or canceled): its resolve ran before the members were recorded, so it did not resolve theirs.
-	RecordSmartIncidents(ctx context.Context, result domain.SmartWindowResult) (open bool, err error)
+	// them again when the window closes. resolves is false when resolving a group's incident, as given, will not reach
+	// its members: the group keeps another incident, recorded before, or the one it keeps had already ended (resolved,
+	// closed or canceled), so its resolve ran before the members were recorded.
+	RecordSmartIncidents(ctx context.Context, result domain.SmartWindowResult) (resolves bool, err error)
 	// CompleteWindow closes a window and records its smart incidents, in one transaction. Recording a group again
 	// replaces it. The window keeps result.LastError (a FAILED window's), else none.
 	CompleteWindow(ctx context.Context, result domain.SmartWindowResult) error
@@ -213,6 +214,10 @@ const completeSmartWindowQuery = `UPDATE smart_incident_window
 SET state = 'DONE', outcome = $3, analysis_status = $4, closed_on = now(), claimed_until = NULL,
   last_error = nullif(left($5, 1000), '')
 WHERE ` + smartWindowClaimed
+
+// recordedSmartIncidentQuery reads the incident a group already has, empty for none.
+const recordedSmartIncidentQuery = `SELECT coalesce(incident_id::text, '') FROM smart_incident
+WHERE window_id = $1::uuid AND group_index = $2`
 
 // upsertSmartIncidentQuery keeps the incident a group already has: a retry can bring none (its lookup failed on the
 // window's last attempt) or another one (the correlation id is not unique), and the portal and the resolve cascade go by it.
@@ -413,29 +418,39 @@ func (r *smartIncidentRepository) ReleaseWindow(ctx context.Context, win domain.
 }
 
 func (r *smartIncidentRepository) RecordSmartIncidents(ctx context.Context, res domain.SmartWindowResult) (bool, error) {
-	open := true
+	resolves := true
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 		if err := writeClaimedWindow(ctx, tx, "set smart window analysis", setSmartWindowAnalysisQuery, res.WindowID,
 			res.ClaimedUntil, res.AnalysisStatus); err != nil {
 			return err
 		}
 		// Locked before the members are written, as a resolve locks it before it reads them: either that resolve sees
-		// the members, or this sees that the incident has ended.
+		// the members, or this sees that the incident has ended. It is the one the group keeps, which a retry's may not
+		// be. No other worker changes it meanwhile: the window's claim is held.
 		for _, rec := range res.Incidents {
-			if rec.IncidentID == "" {
+			var kept string
+			err := tx.QueryRow(ctx, recordedSmartIncidentQuery, res.WindowID, rec.GroupIndex).Scan(&kept)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("read recorded smart incident: %w", err)
+			}
+			if kept == "" {
+				kept = rec.IncidentID
+			}
+			if kept == "" {
 				continue
 			}
-			_, state, found, err := lockIncidentState(ctx, tx, rec.IncidentID)
+			_, state, found, err := lockIncidentState(ctx, tx, kept)
 			if err != nil {
 				return fmt.Errorf("record smart incident: %w", err)
 			}
-			if found && (state == "RESOLVED" || state == "CLOSED" || state == "CANCELED") {
-				open = false
+			ended := found && (state == "RESOLVED" || state == "CLOSED" || state == "CANCELED")
+			if ended || (rec.IncidentID != "" && rec.IncidentID != kept) {
+				resolves = false
 			}
 		}
 		return recordSmartIncidents(ctx, tx, res)
 	})
-	return open && err == nil, err
+	return resolves && err == nil, err
 }
 
 func (r *smartIncidentRepository) CompleteWindow(ctx context.Context, res domain.SmartWindowResult) error {
