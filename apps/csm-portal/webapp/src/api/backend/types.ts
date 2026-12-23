@@ -3338,7 +3338,7 @@ export interface BeTeamMember {
 
 /** `GET`/`PATCH /teams/{id}` response — the team's own id/name/type plus its
  * configured Google Chat space link, `null` when unset. A single generic
- * team resource (mirroring `BeSnUserDetail`/`GET /users/{id}`) rather than a
+ * team resource (mirroring `GET /users/{id}`) rather than a
  * dedicated `/teams/{id}/chat-webhook` shape — `chatWebhookUrl` is the only
  * settable field today. */
 export interface BeTeamDetail {
@@ -4826,9 +4826,8 @@ export interface BeDeleteTimeCardResponse {
 /**
  * Minimal shape read out of `POST /users/search`'s response for the
  * email-to-id resolution lookup (see `useResolvedUserId`). The full response
- * is a `oneOf` (postgres `User` vs ServiceNow `SnUser` — see
- * `features/csm-users/types/csmUsers.ts`), but `id`/`email` are common to
- * both and are all this lookup reads.
+ * rows are `User` (see `features/csm-users/types/csmUsers.ts`), but `id`/`email`
+ * are all this lookup reads.
  */
 export interface BeUserSearchByEmailResponse {
   users?: Array<{ id: string; email: string }>;
