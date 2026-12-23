@@ -902,7 +902,8 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it records it with
   its alerts' incidents (`RecordSmartIncidents`, so resolving it already works while the window waits for a retry; if that
   record fails, those incidents get no note, and resolving it reaches them only once a retry or the window's close has
-  recorded it; a recorded group keeps its incident whatever a retry brings), then
+  recorded it; a recorded group keeps its incident whatever a retry brings, and takes no new member incident once that one
+  has ended), then
   adds the analysis as a second internal note on it and a note naming it on each of those incidents (`addNotes`; a
   retry that finds it by its tag adds none). Every write for a claimed window names its claim (`ClaimedUntil`), so a worker
   past its lease cannot overwrite the one that took over (`ErrSmartWindowClaimLost`). Resolving it resolves the open incidents its alerts raised

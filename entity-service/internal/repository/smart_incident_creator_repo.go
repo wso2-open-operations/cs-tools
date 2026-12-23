@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,7 +61,8 @@ type SmartIncidentCreatorRepository interface {
 	// transaction: from then on resolving a group's incident resolves its members' incidents. CompleteWindow records
 	// them again when the window closes. resolves is false when resolving a group's incident, as given, will not reach
 	// its members: the group keeps another incident, recorded before, or the one it keeps had already ended (resolved,
-	// closed or canceled), so its resolve ran before the members were recorded.
+	// closed or canceled), so its resolve ran before the members were recorded. A group whose incident has ended keeps the
+	// member incidents it had and takes no new one.
 	RecordSmartIncidents(ctx context.Context, result domain.SmartWindowResult) (resolves bool, err error)
 	// CompleteWindow closes a window and records its smart incidents, in one transaction. Recording a group again
 	// replaces it. The window keeps result.LastError (a FAILED window's), else none.
@@ -418,37 +420,15 @@ func (r *smartIncidentRepository) ReleaseWindow(ctx context.Context, win domain.
 }
 
 func (r *smartIncidentRepository) RecordSmartIncidents(ctx context.Context, res domain.SmartWindowResult) (bool, error) {
-	resolves := true
+	var resolves bool
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 		if err := writeClaimedWindow(ctx, tx, "set smart window analysis", setSmartWindowAnalysisQuery, res.WindowID,
 			res.ClaimedUntil, res.AnalysisStatus); err != nil {
 			return err
 		}
-		// Locked before the members are written, as a resolve locks it before it reads them: either that resolve sees
-		// the members, or this sees that the incident has ended. It is the one the group keeps, which a retry's may not
-		// be. No other worker changes it meanwhile: the window's claim is held.
-		for _, rec := range res.Incidents {
-			var kept string
-			err := tx.QueryRow(ctx, recordedSmartIncidentQuery, res.WindowID, rec.GroupIndex).Scan(&kept)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read recorded smart incident: %w", err)
-			}
-			if kept == "" {
-				kept = rec.IncidentID
-			}
-			if kept == "" {
-				continue
-			}
-			_, state, found, err := lockIncidentState(ctx, tx, kept)
-			if err != nil {
-				return fmt.Errorf("record smart incident: %w", err)
-			}
-			ended := found && (state == "RESOLVED" || state == "CLOSED" || state == "CANCELED")
-			if ended || (rec.IncidentID != "" && rec.IncidentID != kept) {
-				resolves = false
-			}
-		}
-		return recordSmartIncidents(ctx, tx, res)
+		var err error
+		resolves, err = recordSmartIncidents(ctx, tx, res)
+		return err
 	})
 	return resolves && err == nil, err
 }
@@ -459,21 +439,66 @@ func (r *smartIncidentRepository) CompleteWindow(ctx context.Context, res domain
 			res.Outcome, res.AnalysisStatus, res.LastError); err != nil {
 			return err
 		}
-		return recordSmartIncidents(ctx, tx, res)
+		_, err := recordSmartIncidents(ctx, tx, res)
+		return err
 	})
 }
 
+// lockKeptSmartIncidents locks the incident each group keeps: the one recorded before, which a retry's may not be, else
+// the given one. Locked before the members are written, as a resolve locks it before it reads them: either that resolve
+// sees the members, or this sees that the incident has ended. No other worker changes it meanwhile: the window's claim is
+// held. They are locked in id order, as the resolve cascade locks incidents, so the two never deadlock. ended says, per
+// group, whether its incident was resolved, closed or canceled; resolves is RecordSmartIncidents'.
+func lockKeptSmartIncidents(ctx context.Context, tx pgx.Tx, res domain.SmartWindowResult) (ended []bool, resolves bool, err error) {
+	kept := make([]string, len(res.Incidents))
+	order := make([]int, len(res.Incidents))
+	resolves = true
+	for i, rec := range res.Incidents {
+		order[i] = i
+		if err := tx.QueryRow(ctx, recordedSmartIncidentQuery, res.WindowID, rec.GroupIndex).Scan(&kept[i]); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, fmt.Errorf("read recorded smart incident: %w", err)
+		}
+		if kept[i] == "" {
+			kept[i] = rec.IncidentID
+		}
+		if rec.IncidentID != "" && rec.IncidentID != kept[i] {
+			resolves = false
+		}
+	}
+	slices.SortFunc(order, func(a, b int) int { return strings.Compare(kept[a], kept[b]) })
+	ended = make([]bool, len(res.Incidents))
+	for _, i := range order {
+		if kept[i] == "" {
+			continue
+		}
+		_, state, found, err := lockIncidentState(ctx, tx, kept[i])
+		if err != nil {
+			return nil, false, fmt.Errorf("record smart incident: %w", err)
+		}
+		if found && (state == "RESOLVED" || state == "CLOSED" || state == "CANCELED") {
+			ended[i], resolves = true, false
+		}
+	}
+	return ended, resolves, nil
+}
+
 // recordSmartIncidents writes a window's groups with their root causes and members, replacing what a group had but its
-// incident, which stays once recorded.
-func recordSmartIncidents(ctx context.Context, tx pgx.Tx, res domain.SmartWindowResult) error {
-	for _, rec := range res.Incidents {
+// incident, which stays once recorded. A group whose incident has ended takes no member incident it did not have: that
+// one was not resolved with it, so it stays an incident of its own instead of an open member of an incident that is over.
+// resolves is RecordSmartIncidents'.
+func recordSmartIncidents(ctx context.Context, tx pgx.Tx, res domain.SmartWindowResult) (resolves bool, err error) {
+	ended, resolves, err := lockKeptSmartIncidents(ctx, tx, res)
+	if err != nil {
+		return false, err
+	}
+	for i, rec := range res.Incidents {
 		var id string
 		if err := tx.QueryRow(ctx, upsertSmartIncidentQuery, res.WindowID, rec.GroupIndex, rec.IncidentID, rec.Title,
 			rec.Summary, rec.Reasoning, rec.AIGenerated, rec.Leftover, string(res.Mode)).Scan(&id); err != nil {
-			return fmt.Errorf("record smart incident: %w", err)
+			return false, fmt.Errorf("record smart incident: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM smart_incident_root_cause WHERE smart_incident_id = $1::uuid`, id); err != nil {
-			return fmt.Errorf("replace smart incident root causes: %w", err)
+			return false, fmt.Errorf("replace smart incident root causes: %w", err)
 		}
 		for _, rc := range rec.RootCauses {
 			evidence := rc.EvidenceAlertIDs
@@ -482,20 +507,52 @@ func recordSmartIncidents(ctx context.Context, tx pgx.Tx, res domain.SmartWindow
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO smart_incident_root_cause (smart_incident_id, rank, description, confidence_score, evidence_alert_ids)
 VALUES ($1::uuid, $2, $3, $4, $5)`, id, rc.Rank, rc.Description, rc.ConfidenceScore, evidence); err != nil {
-				return fmt.Errorf("record smart incident root cause: %w", err)
+				return false, fmt.Errorf("record smart incident root cause: %w", err)
+			}
+		}
+		members := rec.Members
+		if ended[i] {
+			if members, err = withRecordedIncidents(ctx, tx, id, members); err != nil {
+				return false, err
 			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM smart_incident_member WHERE smart_incident_id = $1::uuid`, id); err != nil {
-			return fmt.Errorf("replace smart incident members: %w", err)
+			return false, fmt.Errorf("replace smart incident members: %w", err)
 		}
-		for _, m := range rec.Members {
+		for _, m := range members {
 			if _, err := tx.Exec(ctx, `INSERT INTO smart_incident_member (smart_incident_id, alert_id, fingerprint, incident_id)
 VALUES ($1::uuid, $2::uuid, $3, nullif($4, '')::uuid)`, id, m.AlertID, m.Fingerprint, m.IncidentID); err != nil {
-				return fmt.Errorf("record smart incident member: %w", err)
+				return false, fmt.Errorf("record smart incident member: %w", err)
 			}
 		}
 	}
-	return nil
+	return resolves, nil
+}
+
+// withRecordedIncidents returns members, each with the incident it is already recorded with in the smart incident, or none.
+func withRecordedIncidents(ctx context.Context, tx pgx.Tx, smartIncidentID string, members []domain.SmartMember) ([]domain.SmartMember, error) {
+	rows, err := tx.Query(ctx, `SELECT alert_id::text, coalesce(incident_id::text, '') FROM smart_incident_member
+WHERE smart_incident_id = $1::uuid`, smartIncidentID)
+	if err != nil {
+		return nil, fmt.Errorf("read smart incident members: %w", err)
+	}
+	defer rows.Close()
+	recorded := map[string]string{}
+	for rows.Next() {
+		var alertID, incidentID string
+		if err := rows.Scan(&alertID, &incidentID); err != nil {
+			return nil, fmt.Errorf("scan smart incident member: %w", err)
+		}
+		recorded[alertID] = incidentID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read smart incident members: %w", err)
+	}
+	out := slices.Clone(members)
+	for i := range out {
+		out[i].IncidentID = recorded[out[i].AlertID]
+	}
+	return out, nil
 }
 
 func (r *smartIncidentRepository) IncidentByCorrelationID(ctx context.Context, correlationID string) (string, bool, error) {

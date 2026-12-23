@@ -71,7 +71,10 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   retry that cannot look it up, or finds another with the same tag, never clears or replaces it. The record locks the
   incident the group keeps first: one that already ended (someone resolved it before its members were recorded) resolved
   none of them, so their incidents get no note and stay open. Nor do they when a retry raised another incident than the
-  one the group keeps: resolving that one reaches none of them.
+  one the group keeps: resolving that one reaches none of them. For the same reason a group whose incident has ended
+  takes no member incident it did not have, neither from a retry nor when the window closes: the alert stays a member, but
+  an incident the processor linked to it after that resolve stays open on its own instead of being listed under a smart
+  incident that is over.
 - **Notes on the Activities tabs** (`addNotes`, `on` only): right after the record, the run that raised the smart
   incident adds the analysis as a second internal note on it (summary, reasoning, ranked root causes with confidence
   and evidence alert numbers, marked AI-generated, the model's text HTML-escaped; none for a group with no analysis,

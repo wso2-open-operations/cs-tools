@@ -37,6 +37,7 @@ const (
 	itSmartIncident       = "22222222-0000-4000-8000-0000000000c1"
 	itSmartMemberIncident = "22222222-0000-4000-8000-0000000000c2"
 	itSmartDefaultService = "22222222-0000-4000-8000-0000000000c3"
+	itSmartLateIncident   = "22222222-0000-4000-8000-0000000000c4"
 )
 
 var itSmartAt = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
@@ -50,8 +51,8 @@ func newSmartIntegrationPool(t *testing.T) *pgxpool.Pool {
 		for _, q := range []string{
 			`DELETE FROM smart_incident_window WHERE service LIKE 'it-smart%'`,
 			`DELETE FROM alert WHERE delivery_id LIKE 'it-alert-smart-%'`,
-			`DELETE FROM incident WHERE id IN ('` + itSmartIncident + `', '` + itSmartMemberIncident + `')`,
-			`DELETE FROM work_item WHERE id IN ('` + itSmartIncident + `', '` + itSmartMemberIncident + `')`,
+			`DELETE FROM incident WHERE id IN ('` + itSmartIncident + `', '` + itSmartMemberIncident + `', '` + itSmartLateIncident + `')`,
+			`DELETE FROM work_item WHERE id IN ('` + itSmartIncident + `', '` + itSmartMemberIncident + `', '` + itSmartLateIncident + `')`,
 		} {
 			if _, err := db.Exec(ctx, q); err != nil {
 				t.Fatalf("clean: %v", err)
