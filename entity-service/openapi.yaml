@@ -17966,6 +17966,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only internal callers may use this operation."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: Referenced resource not found (e.g. configuration item or incident).
           content:
@@ -18014,6 +18020,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only internal callers may use this operation."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -18036,6 +18048,12 @@ paths:
                 $ref: '#/components/schemas/OutageMetadataResponse'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only internal callers may use this operation."
           content:
             application/json:
               schema:
@@ -18067,6 +18085,12 @@ paths:
                 $ref: '#/components/schemas/OutageDetail'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only internal callers may use this operation."
           content:
             application/json:
               schema:
@@ -18117,6 +18141,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only internal callers may use this operation."
           content:
             application/json:
               schema:
@@ -18427,6 +18457,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only internal callers may use this operation."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: Outage not found.
           content:
@@ -18478,6 +18514,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only internal callers may use this operation."
           content:
             application/json:
               schema:

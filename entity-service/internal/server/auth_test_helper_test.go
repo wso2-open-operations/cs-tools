@@ -39,6 +39,14 @@ import (
 // auth.NewValidator load at least one key and not panic.
 func testAuthConfig(t *testing.T) (issuer, jwksURL string) {
 	t.Helper()
+	issuer, jwksURL, _ = testAuthConfigWithKey(t)
+	return issuer, jwksURL
+}
+
+// testAuthConfigWithKey is testAuthConfig for a test that does send tokens:
+// it also returns the signing key (published under kid "k1").
+func testAuthConfigWithKey(t *testing.T) (issuer, jwksURL string, key *rsa.PrivateKey) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +59,7 @@ func testAuthConfig(t *testing.T) (issuer, jwksURL string) {
 		}}})
 	}))
 	t.Cleanup(srv.Close)
-	return "https://test-issuer.invalid/oauth2/token", srv.URL
+	return "https://test-issuer.invalid/oauth2/token", srv.URL, key
 }
 
 // withTestAuth fills in cfg's Auth* fields in place via testAuthConfig.

@@ -2295,14 +2295,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("GET /outages/{number}/communication-log", outageCommunicationHandler.GetOutageCommunicationLog)
 	}
 
+	// internalOnly: the outage tables have no row-level security and the
+	// service takes no caller scope, so the route is the boundary.
 	if outageHandler != nil {
-		mux.HandleFunc("POST /outages", outageHandler.CreateOutage)
-		mux.HandleFunc("POST /outages/search", outageHandler.SearchOutages)
-		mux.HandleFunc("GET /outages/metadata", outageHandler.GetOutageMetadata)
-		mux.HandleFunc("GET /outages/{id}", outageHandler.GetOutage)
-		mux.HandleFunc("PATCH /outages/{id}", outageHandler.PatchOutage)
-		mux.HandleFunc("POST /outages/{id}/communications", outageHandler.AddOutageCommunication)
-		mux.HandleFunc("POST /outages/{id}/communications/search", outageHandler.SearchOutageCommunications)
+		mux.HandleFunc("POST /outages", internalOnly(accessSvc, outageHandler.CreateOutage))
+		mux.HandleFunc("POST /outages/search", internalOnly(accessSvc, outageHandler.SearchOutages))
+		mux.HandleFunc("GET /outages/metadata", internalOnly(accessSvc, outageHandler.GetOutageMetadata))
+		mux.HandleFunc("GET /outages/{id}", internalOnly(accessSvc, outageHandler.GetOutage))
+		mux.HandleFunc("PATCH /outages/{id}", internalOnly(accessSvc, outageHandler.PatchOutage))
+		mux.HandleFunc("POST /outages/{id}/communications", internalOnly(accessSvc, outageHandler.AddOutageCommunication))
+		mux.HandleFunc("POST /outages/{id}/communications/search", internalOnly(accessSvc, outageHandler.SearchOutageCommunications))
 	}
 
 	// Cloud status webhooks: service-to-service, called by csm-scheduled-tasks.
