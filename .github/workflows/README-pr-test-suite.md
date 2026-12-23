@@ -22,8 +22,20 @@ never by diff size: a one-line change to a migration is the risky kind.
 |---|---|---|
 | Documentation only (`README.md`, `CLAUDE.md`, Markdown under `docs/`, at the repository root or under `.github/`, `LICENSE`, issue templates), or paths outside every tested component | nothing | nothing |
 | A Go module (any directory with a `go.mod`) | Per touched module: `go build ./...`, `go vet ./...`, `go test` with no database. Tests that need a database skip, and skips do not fail this tier. | The Postgres-backed entity-service suite, or the Go services suite with its strict skip allow-lists, for the touched module only. Replaces the fast tier for that module. |
-| A tested webapp (`apps/csm-portal/webapp`, `apps/customer-portal/webapp`) | Per touched webapp: frozen install, typecheck, lint, unit tests, skip allow-list. | The same plus the production build. |
+| A tested webapp (`apps/csm-portal/webapp`, `apps/customer-portal/webapp`) | Per touched webapp: frozen install, typecheck, lint, and only the unit tests related to the changed source files. | Per touched webapp: the whole unit test suite, the skip allow-list and the production build. Decided per webapp. |
 | An OpenAPI spec (`*openapi*.yaml`) | The spec check over every spec, plus the Go tier of the module that owns the spec (its route and contract tests read it). | Same. |
+
+Webapp fast tier, "related" tests: the classifier hands the changed files
+under `src/` of the webapp to `vitest related`, which follows imports from
+those files to the test files that reach them (a changed test file is related
+to itself) and runs only those. The run summary lists the test files that
+ran. When no changed file is under `src/`, or no test imports the changed
+files, no unit test runs and the summary says so. Limits worth knowing: a
+widely imported file reaches many tests, so the related run is not always
+short; only static imports are followed; and a red test elsewhere in the
+suite is not seen. A webapp runs its full tier instead when more than 40 of
+its source files changed (`WEBAPP_RELATED_MAX_FILES`), when its dependencies,
+build or test configuration changed, or for any of the reasons below.
 
 Markdown is not ignored in general. Some of it is compiled into a service or
 a webapp, so any other Markdown file inside a Go module or a tested webapp
@@ -50,7 +62,7 @@ The full tier runs when at least one of these holds:
 Risky paths are listed in one place, `RISKY_PATHS` in
 `.github/scripts/pr-gate/classify.py`: database migrations, data access
 packages, SQL files, authentication and access middleware, route wiring,
-`go.mod` and `go.sum`, and webapp dependency and build config files. Edit that
+`go.mod` and `go.sum`, and webapp dependency, build and test config files. Edit that
 list, the label name or the base branches there, and run the unit tests:
 
 ```sh
@@ -210,7 +222,8 @@ Optional inputs, used by the gate and defaulting to the full behaviour:
 | Workflow | Input | Default | Meaning |
 |---|---|---|---|
 | `_pr-webapps.yml` | `apps` | `["csm-portal", "customer-portal"]` | JSON array of the webapps to test. |
-| `_pr-webapps.yml` | `build` | `true` | `false` leaves out the production build. |
+| `_pr-webapps.yml` | `fast_apps` | `[]` | JSON array of the webapps that run the fast tier (typecheck, lint, related tests only). |
+| `_pr-webapps.yml` | `related_files` | `{}` | JSON object, webapp name to the changed source files whose related tests the fast tier runs. |
 | `_pr-go-services.yml` | `modules` | `[]` | JSON array of module directories to keep; empty tests every discovered module. |
 
 ## Components

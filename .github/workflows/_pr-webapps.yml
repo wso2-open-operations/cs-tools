@@ -4,9 +4,17 @@ name: PR Webapps (reusable)
 # run. Never triggered directly.
 # Per webapp: frozen install (lifecycle scripts disabled), typecheck, lint,
 # vitest unit tests, production build.
-# Optional inputs, both defaulting to the full behaviour: `apps` narrows the
-# webapps tested and `build: false` leaves out the production build (the fast
-# tier of the pull request gate).
+# Optional inputs, all defaulting to the full behaviour above:
+#   apps           narrows the webapps tested.
+#   fast_apps      webapps (out of `apps`) that run the FAST tier of the pull
+#                  request gate: install, typecheck, lint, and only the unit
+#                  tests related to the changed source files. The whole unit
+#                  test run, the skip allow-list and the production build are
+#                  left to the full tier.
+#   related_files  per webapp, the changed source files handed to
+#                  `vitest related` in the fast tier. The gate's classifier
+#                  computes them from the pull request diff; nothing here
+#                  derives them from git state in the job.
 # Playwright specs under tests/e2e are NOT run (they target a live staging
 # environment); they are only type-checked here.
 #
@@ -32,11 +40,16 @@ on:
         required: false
         default: '["csm-portal", "customer-portal"]'
         type: string
-      build:
-        description: "Run the production build (false leaves it out)"
+      fast_apps:
+        description: "JSON array of the webapps (out of apps) that run the fast tier"
         required: false
-        default: true
-        type: boolean
+        default: "[]"
+        type: string
+      related_files:
+        description: "JSON object: webapp name to the changed source files (relative to the webapp) whose related tests the fast tier runs"
+        required: false
+        default: "{}"
+        type: string
 
 permissions:
   contents: read
@@ -60,7 +73,8 @@ jobs:
       WEBAPP_DIR: ${{ github.workspace }}/pr/apps/${{ matrix.app }}/webapp
       BASELINES: ${{ github.workspace }}/suite/.github/scripts/webapp-tests
       PR_SHA: ${{ inputs.ref }}
-      RUN_BUILD: ${{ inputs.build }}
+      TIER: ${{ contains(fromJSON(inputs.fast_apps), matrix.app) && 'fast' || 'full' }}
+      RELATED_FILES: ${{ inputs.related_files }}
     steps:
       # The app name selects the baseline lists and the directory under test.
       - name: Validate webapp name
@@ -167,9 +181,19 @@ jobs:
           pnpm exec eslint . -f json -o "$RESULTS/eslint.json" || code=$?
           python3 "$BASELINES/check-baseline.py" lint "$RESULTS/eslint.json" "$BASELINES/lint-baseline/$APP.txt" --exit-code "$code"
 
+      # Fast tier only. Runs the tests the import graph reaches from the
+      # changed source files; says so when there are none.
+      - name: Related unit tests (fast tier)
+        id: related
+        if: steps.install.outcome == 'success' && env.TIER == 'fast'
+        continue-on-error: true
+        working-directory: ${{ env.WEBAPP_DIR }}
+        run: |
+          "$BASELINES/../pr-gate/webapp-related-tests.sh"
+
       - name: Unit tests (vitest run, once)
         id: tests
-        if: steps.install.outcome == 'success'
+        if: steps.install.outcome == 'success' && env.TIER == 'full'
         continue-on-error: true
         working-directory: ${{ env.WEBAPP_DIR }}
         run: |
@@ -203,7 +227,7 @@ jobs:
 
       - name: Production build (vite build)
         id: build
-        if: steps.install.outcome == 'success' && inputs.build
+        if: steps.install.outcome == 'success' && env.TIER == 'full'
         continue-on-error: true
         working-directory: ${{ env.WEBAPP_DIR }}
         run: |
@@ -227,8 +251,8 @@ jobs:
               "tests": "${{ steps.tests.outcome }}", "skips": "${{ steps.skips.outcome }}",
               "build": "${{ steps.build.outcome }}",
           }
-          if os.environ.get("RUN_BUILD") != "true" and o["build"] == "skipped":
-              o["build"] = "not requested"
+          tier = os.environ.get("TIER", "full")
+          related_outcome = "${{ steps.related.outcome }}"
           counts = {"passed": "n/a", "failed": "n/a", "skipped": "n/a"}
           vj = R / "vitest.json"
           if vj.exists():
@@ -237,15 +261,33 @@ jobs:
                         "skipped": d["numPendingTests"] + d.get("numTodoTests", 0)}
           skipfile = R / "skip-count"
           static_skips = skipfile.read_text().strip() if skipfile.exists() else "n/a"
-          out = {"app": os.environ["APP"], "outcomes": {k: oc(v) for k, v in o.items()},
+          outcomes = {k: oc(v) for k, v in o.items()}
+          note = ""
+          if tier == "fast":
+              # The whole test run, the skip allow-list and the build belong
+              # to the full tier; the related run stands in the tests column.
+              for k in ("skips", "build"):
+                  outcomes[k] = "full tier only"
+              outcomes["tests"] = oc(related_outcome) + " (related only)"
+              rs = R / "related-summary.json"
+              if rs.exists():
+                  d = json.loads(rs.read_text())
+                  counts = {"passed": d["passed"], "failed": d["failed"], "skipped": d["skipped"]}
+              rn = R / "related-note.md"
+              note = rn.read_text() if rn.exists() else "Related unit tests: no report was written.\n"
+          out = {"app": os.environ["APP"], "tier": tier, "outcomes": outcomes,
                  "counts": counts, "static_skips": static_skips}
           (R / "leg.json").write_text(json.dumps(out))
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write(f"### {out['app']}\n\n| Check | Result |\n|---|---|\n")
+              f.write(f"### {out['app']} ({tier} tier)\n\n| Check | Result |\n|---|---|\n")
               for k, v in out["outcomes"].items():
                   f.write(f"| {k} | {v} |\n")
-              f.write(f"\nTests: {counts['passed']} passed, {counts['failed']} failed (known-failure list applied), "
-                      f"{counts['skipped']} skipped at runtime; {static_skips} skip markers in source.\n")
+              if tier == "fast":
+                  f.write("\n" + note + "\nThe whole unit test suite, the skip allow-list and the "
+                          "production build run in the full tier only.\n")
+              else:
+                  f.write(f"\nTests: {counts['passed']} passed, {counts['failed']} failed (known-failure list applied), "
+                          f"{counts['skipped']} skipped at runtime; {static_skips} skip markers in source.\n")
           PY
 
       - name: Upload report and logs
@@ -261,17 +303,20 @@ jobs:
         if: always()
         run: |
           fail=0
-          # With build: false the build step is skipped on purpose, but only
-          # when the install it depends on passed.
-          build="${{ steps.build.outcome }}"
-          if [ "$RUN_BUILD" != "true" ] && [ "$build" = "skipped" ] && [ "${{ steps.install.outcome }}" = "success" ]; then
-            build=success
-            echo "Production build not requested for this run."
+          # Fast tier: install, typecheck, lint and the related tests must
+          # pass. The whole test run, the skip allow-list and the build are
+          # not part of it. Full tier: every check, as before.
+          if [ "$TIER" = "fast" ]; then
+            checks=("install:${{ steps.install.outcome }}" "tsc:${{ steps.tsc.outcome }}"
+                    "tsc-e2e:${{ steps.tsc_e2e.outcome }}" "lint:${{ steps.lint.outcome }}"
+                    "related-tests:${{ steps.related.outcome }}")
+          else
+            checks=("install:${{ steps.install.outcome }}" "tsc:${{ steps.tsc.outcome }}"
+                    "tsc-e2e:${{ steps.tsc_e2e.outcome }}" "lint:${{ steps.lint.outcome }}"
+                    "tests:${{ steps.tests.outcome }}" "skips:${{ steps.skips.outcome }}"
+                    "build:${{ steps.build.outcome }}")
           fi
-          for pair in "install:${{ steps.install.outcome }}" "tsc:${{ steps.tsc.outcome }}" \
-                      "tsc-e2e:${{ steps.tsc_e2e.outcome }}" "lint:${{ steps.lint.outcome }}" \
-                      "tests:${{ steps.tests.outcome }}" "skips:${{ steps.skips.outcome }}" \
-                      "build:$build"; do
+          for pair in "${checks[@]}"; do
             if [ "${pair#*:}" != "success" ]; then
               echo "::error::${pair%%:*} did not pass (${pair#*:})"
               fail=1
@@ -298,7 +343,7 @@ jobs:
           rows = []
           for p in sorted(pathlib.Path("legs").glob("*/leg.json")):
               d = json.loads(p.read_text()); o = d["outcomes"]; c = d["counts"]
-              rows.append(f"| {d['app']} | {o['install']} | {o['tsc']} | {o['tsc_e2e']} | {o['lint']} | "
+              rows.append(f"| {d['app']} ({d.get('tier', 'full')}) | {o['install']} | {o['tsc']} | {o['tsc_e2e']} | {o['lint']} | "
                           f"{c['passed']} / {c['failed']} / {c['skipped']} | {d['static_skips']} | {o['skips']} | {o['build']} |")
           with open("summary.md", "w") as f:
               f.write("## Webapps\n\n")

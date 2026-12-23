@@ -110,6 +110,10 @@ RISKY_PATHS = (
     ("apps/*/webapp/pnpm-workspace.yaml", "webapp dependency change"),
     ("apps/*/webapp/vite.config.*", "webapp build config"),
     ("apps/*/webapp/tsconfig*.json", "webapp compiler config"),
+    # Test harness: these are not imported by any test, so "related tests"
+    # would find nothing for them.
+    ("apps/*/webapp/vitest.config.*", "webapp test config"),
+    ("apps/*/webapp/src/vitest.setup.*", "webapp test setup"),
 )
 
 # Webapps the suite knows how to test (they have baseline lists under
@@ -118,6 +122,15 @@ WEBAPPS = {
     "csm-portal": "apps/csm-portal/webapp/",
     "customer-portal": "apps/customer-portal/webapp/",
 }
+
+# Webapp fast tier: only the unit tests related to the changed source files
+# run (the test runner follows imports from these files to the tests). Only
+# files under this directory of the webapp are handed over.
+WEBAPP_SOURCE_DIR = "src/"
+
+# Above this many changed source files in one webapp the related set is close
+# to the whole suite, so the webapp runs its full tier instead.
+WEBAPP_RELATED_MAX_FILES = 40
 
 # The Go module with its own Postgres-backed workflow.
 ENTITY_SERVICE = "entity-service"
@@ -245,6 +258,8 @@ def classify(changed, tree, base_ref, labels):
 
     touched_modules = set()  # module dirs
     touched_webapps = set()  # webapp names
+    webapp_sources = {}  # webapp name -> changed source files that still exist
+    tree_set = set(tree)
     openapi = False
     risky_modules = {}  # module dir -> first reason
     risky_webapps = {}  # webapp name -> first reason
@@ -277,6 +292,11 @@ def classify(changed, tree, base_ref, labels):
         touched_modules.update(readers)
         if webapp:
             touched_webapps.add(webapp)
+            rel = path[len(WEBAPPS[webapp]):]
+            # A deleted file cannot be handed to the test runner; whatever
+            # imported it changed too, or the typecheck fails.
+            if rel.startswith(WEBAPP_SOURCE_DIR) and path in tree_set:
+                webapp_sources.setdefault(webapp, []).append(rel)
             if reason:
                 risky_webapps.setdefault(webapp, f"{reason}: {path}")
         elif module is not None:
@@ -327,10 +347,21 @@ def classify(changed, tree, base_ref, labels):
     covered = set(go_full) | ({ENTITY_SERVICE} if entity_full else set())
     go_fast = sorted(m for m in touched_modules if m not in covered)
 
-    # Webapps: the fast tier is install, typecheck, lint and unit tests; the
-    # full tier adds the production build.
+    # Webapps, decided per webapp. Fast tier: install, typecheck, lint and
+    # only the unit tests related to the changed source files. Full tier: the
+    # whole unit test suite, the skip allow-list and the production build.
     apps = sorted(WEBAPPS) if everything else sorted(touched_webapps)
-    webapp_build = bool(apps) and (full_touched or bool(risky_webapps))
+    webapp_full_why = {}
+    for a in apps:
+        if full_touched:
+            webapp_full_why[a] = why_full(None)
+        elif a in risky_webapps:
+            webapp_full_why[a] = f"risky path ({risky_webapps[a]})"
+        elif len(webapp_sources.get(a, [])) > WEBAPP_RELATED_MAX_FILES:
+            webapp_full_why[a] = (f"{len(webapp_sources[a])} changed source files "
+                                  f"(more than {WEBAPP_RELATED_MAX_FILES})")
+    fast_apps = [a for a in apps if a not in webapp_full_why]
+    related_files = {a: sorted(webapp_sources.get(a, [])) for a in fast_apps}
 
     run_openapi = openapi or everything
 
@@ -342,9 +373,10 @@ def classify(changed, tree, base_ref, labels):
         "go_services_modules": go_full_filter,
         "run_webapps": bool(apps),
         "webapp_apps": apps,
-        "webapp_build": webapp_build,
+        "webapp_fast_apps": fast_apps,
+        "webapp_related_files": related_files,
         "run_openapi": run_openapi,
-        "full_tier": bool(entity_full or go_full or webapp_build),
+        "full_tier": bool(entity_full or go_full or webapp_full_why),
     }
 
     rows = []
@@ -368,14 +400,20 @@ def classify(changed, tree, base_ref, labels):
     else:
         rows.append(("Go services full tier (strict skips, Postgres where set up)", "skipped",
                      "no full tier condition holds for a Go module with tests"))
-    if apps:
-        if webapp_build:
-            specific = next(iter(risky_webapps.values()), None)
-            detail = f"with production build: {why_full(specific)}"
+    for a in apps:
+        if a in webapp_full_why:
+            rows.append((f"Webapp `{a}`", "runs",
+                         "full tier (whole unit test suite, skip allow-list, production build): "
+                         + webapp_full_why[a]))
+        elif related_files[a]:
+            rows.append((f"Webapp `{a}`", "runs",
+                         f"fast tier: typecheck, lint, and the unit tests related to "
+                         f"{len(related_files[a])} changed source file(s)"))
         else:
-            detail = "typecheck, lint and unit tests only"
-        rows.append(("Webapps", "runs", ", ".join(f"`{a}`" for a in apps) + "; " + detail))
-    else:
+            rows.append((f"Webapp `{a}`", "runs",
+                         "fast tier: typecheck and lint; no unit tests, because no changed file "
+                         f"under `{WEBAPP_SOURCE_DIR}` maps to tests"))
+    if not apps:
         rows.append(("Webapps", "skipped", "no tested webapp touched"))
     if run_openapi:
         rows.append(("OpenAPI specs", "runs",

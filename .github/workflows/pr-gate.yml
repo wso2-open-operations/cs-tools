@@ -23,10 +23,12 @@
 #                   .github/scripts/pr-gate/classify.py which tiers run. The
 #                   rules (risky paths, label, base branches) live there.
 #   fast tier       per touched Go module: build, vet, tests with no database.
-#                   Per touched webapp: typecheck, lint, unit tests.
+#                   Per touched webapp: typecheck, lint, and only the unit
+#                   tests related to the changed source files.
 #                   OpenAPI check when a spec changed.
 #   full tier       the Postgres-backed entity-service suite, the strict Go
-#                   services suite and the webapp production build, for the
+#                   services suite, and the whole webapp unit test suite with
+#                   its skip allow-list and production build, for the
 #                   touched components, only when the base is main, the label
 #                   full-suite is present, or a risky path changed.
 #   gate            the single verdict. Fails when a selected job failed or
@@ -83,7 +85,8 @@ jobs:
       go_services_modules: ${{ steps.classify.outputs.go_services_modules }}
       run_webapps: ${{ steps.classify.outputs.run_webapps }}
       webapp_apps: ${{ steps.classify.outputs.webapp_apps }}
-      webapp_build: ${{ steps.classify.outputs.webapp_build }}
+      webapp_fast_apps: ${{ steps.classify.outputs.webapp_fast_apps }}
+      webapp_related_files: ${{ steps.classify.outputs.webapp_related_files }}
       run_openapi: ${{ steps.classify.outputs.run_openapi }}
     steps:
       # The test merge commit and its two parents: the base tip and the pull
@@ -197,7 +200,8 @@ jobs:
       repository: ${{ github.repository }}
       ref: ${{ github.sha }}
       apps: ${{ needs.changes.outputs.webapp_apps }}
-      build: ${{ needs.changes.outputs.webapp_build == 'true' }}
+      fast_apps: ${{ needs.changes.outputs.webapp_fast_apps }}
+      related_files: ${{ needs.changes.outputs.webapp_related_files }}
 
   openapi:
     name: "OpenAPI specs"

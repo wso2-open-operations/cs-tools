@@ -60,6 +60,11 @@ TREE = [
     "scripts/csm-compose/mock-oidc/main.go",
     "apps/csm-portal/webapp/package.json",
     "apps/csm-portal/webapp/src/App.tsx",
+    "apps/csm-portal/webapp/src/utils/formatBytes.ts",
+    "apps/csm-portal/webapp/src/utils/formatBytes.test.ts",
+    "apps/csm-portal/webapp/src/vitest.setup.ts",
+    "apps/csm-portal/webapp/public/favicon.svg",
+    "apps/csm-portal/webapp/eslint.config.js",
     "apps/customer-portal/webapp/package.json",
     "apps/customer-portal/webapp/src/App.tsx",
     "apps/knowledge-portal/webapp/src/App.tsx",
@@ -256,7 +261,8 @@ class TierTest(unittest.TestCase):
         self.assertTrue(out["run_go_services"])
         self.assertEqual(out["go_services_modules"], [])  # empty filter: every module
         self.assertEqual(out["webapp_apps"], ["csm-portal", "customer-portal"])
-        self.assertTrue(out["webapp_build"])
+        self.assertEqual(out["webapp_fast_apps"], [])
+        self.assertEqual(out["webapp_related_files"], {})
         self.assertTrue(out["run_openapi"])
         self.assertFalse(out["run_go_fast"])
         self.assertIn("label `full-suite`", why["rows"][1][2])
@@ -274,7 +280,8 @@ class TierTest(unittest.TestCase):
             out, why = run([path])
             self.assertTrue(out["run_entity_service"], path)
             self.assertTrue(out["run_go_services"], path)
-            self.assertTrue(out["webapp_build"], path)
+            self.assertEqual(out["webapp_fast_apps"], [], path)
+            self.assertEqual(out["webapp_apps"], ["csm-portal", "customer-portal"], path)
             self.assertTrue(out["run_openapi"], path)
             self.assertIn("CI workflows", why["rows"][1][2])
 
@@ -282,22 +289,74 @@ class TierTest(unittest.TestCase):
         _, why = run([".github/ISSUE_TEMPLATE/bug_report.yml"])
         self.assertTrue(why["nothing"])
 
-    def test_webapp_change_is_fast_without_build(self):
-        out, _ = run(["apps/csm-portal/webapp/src/App.tsx"])
+    def test_webapp_source_change_is_fast_with_related_files(self):
+        out, why = run(["apps/csm-portal/webapp/src/utils/formatBytes.ts",
+                        "apps/csm-portal/webapp/src/App.tsx"])
         self.assertTrue(out["run_webapps"])
         self.assertEqual(out["webapp_apps"], ["csm-portal"])
-        self.assertFalse(out["webapp_build"])
+        self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_related_files"],
+                         {"csm-portal": ["src/App.tsx", "src/utils/formatBytes.ts"]})
         self.assertFalse(out["run_go_fast"])
         self.assertFalse(out["full_tier"])
+        self.assertIn("related to 2 changed source file", why["rows"][-2][2])
 
-    def test_webapp_dependency_change_adds_build(self):
-        out, _ = run(["apps/customer-portal/webapp/pnpm-lock.yaml"])
+    def test_changed_test_file_is_itself_a_related_file(self):
+        out, _ = run(["apps/csm-portal/webapp/src/utils/formatBytes.test.ts"])
+        self.assertEqual(out["webapp_related_files"], {"csm-portal": ["src/utils/formatBytes.test.ts"]})
+
+    def test_deleted_webapp_source_file_is_not_handed_to_the_runner(self):
+        out, why = run(["apps/csm-portal/webapp/src/removed.ts"])
+        self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_related_files"], {"csm-portal": []})
+        self.assertIn("no unit tests", why["rows"][-2][2])
+
+    def test_webapp_change_outside_src_runs_no_tests_and_says_so(self):
+        out, why = run(["apps/csm-portal/webapp/public/favicon.svg",
+                        "apps/csm-portal/webapp/eslint.config.js"])
+        self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_related_files"], {"csm-portal": []})
+        self.assertIn("no unit tests", c.render_summary(why))
+
+    def test_webapp_tiers_are_decided_per_webapp(self):
+        out, _ = run(["apps/customer-portal/webapp/pnpm-lock.yaml",
+                      "apps/csm-portal/webapp/src/App.tsx"])
+        self.assertEqual(out["webapp_apps"], ["csm-portal", "customer-portal"])
+        self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_related_files"], {"csm-portal": ["src/App.tsx"]})
+        self.assertTrue(out["full_tier"])
+
+    def test_webapp_dependency_change_is_full(self):
+        out, why = run(["apps/customer-portal/webapp/pnpm-lock.yaml"])
         self.assertEqual(out["webapp_apps"], ["customer-portal"])
-        self.assertTrue(out["webapp_build"])
+        self.assertEqual(out["webapp_fast_apps"], [])
+        self.assertIn("webapp dependency change", why["rows"][-2][2])
 
-    def test_webapp_into_main_adds_build(self):
+    def test_webapp_test_setup_change_is_full(self):
+        out, _ = run(["apps/csm-portal/webapp/src/vitest.setup.ts"])
+        self.assertEqual(out["webapp_fast_apps"], [])
+        self.assertTrue(out["full_tier"])
+
+    def test_webapp_into_main_is_full(self):
         out, _ = run(["apps/csm-portal/webapp/src/App.tsx"], base="main")
-        self.assertTrue(out["webapp_build"])
+        self.assertEqual(out["webapp_fast_apps"], [])
+        self.assertTrue(out["full_tier"])
+
+    def test_many_changed_webapp_source_files_run_the_full_tier(self):
+        n = c.WEBAPP_RELATED_MAX_FILES
+        files = [f"apps/csm-portal/webapp/src/gen/f{i}.ts" for i in range(n + 1)]
+        out, why = c.classify(files, TREE + files, "dev-app-csm-portal", [])
+        self.assertEqual(out["webapp_fast_apps"], [])
+        self.assertIn(f"more than {n}", why["rows"][-2][2])
+        out, _ = c.classify(files[:n], TREE + files, "dev-app-csm-portal", [])
+        self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
+        self.assertEqual(len(out["webapp_related_files"]["csm-portal"]), n)
+
+    def test_related_file_names_survive_the_output_format(self):
+        odd = "apps/csm-portal/webapp/src/pages/[id] page.tsx"
+        out, _ = c.classify([odd], TREE + [odd], "dev-app-csm-portal", [])
+        line = next(l for l in c.format_outputs(out).splitlines() if l.startswith("webapp_related_files="))
+        self.assertEqual(json.loads(line.split("=", 1)[1]), {"csm-portal": ["src/pages/[id] page.tsx"]})
 
     def test_spec_change_runs_openapi_and_its_owning_module(self):
         out, _ = run(["apps/git-internals-dashboard/backend/openapi.yaml"])
@@ -345,6 +404,7 @@ class TierTest(unittest.TestCase):
     def test_webapp_file_read_by_a_backend_test_touches_both(self):
         out, _ = run(["apps/csm-portal/webapp/src/features/csm-cases/utils/githubIssueOptions.json"])
         self.assertEqual(out["webapp_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
         self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend"])
 
     def test_unowned_fixture_read_by_a_module_touches_the_reader(self):
