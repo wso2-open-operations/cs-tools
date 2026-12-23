@@ -5980,6 +5980,78 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /projects/{id}/registry-tokens:
+    get:
+      summary: "List a project's container registry tokens (read-only)."
+      description: >-
+        Every registry token the container registry service holds for this project,
+        unfiltered: disabled and expired tokens are listed too (a token revoked
+        through the customer portal is deleted upstream and is not listed), and
+        `tokenType` is passed through as the registry service sends it. Read-only:
+        nothing here creates, changes or revokes a token, and no token secret is ever
+        returned. The project is read first (an unknown project is a 404) and its
+        account id is sent to the registry service. Answers 503 when the deployment
+        has no `REGISTRY_BASE_URL`. A failure of the registry service is an error
+        (502, 503 or 500), never an empty list.
+      operationId: getProjectsIdRegistryTokens
+      parameters:
+        - name: id
+          in: path
+          description: "UUID of the project."
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectRegistryTokensResponse'
+        "400":
+          description: BadRequest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "502":
+          description: "BadGateway: the registry service refused this backend or does not know the route."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "ServiceUnavailable: the registry service is unavailable, or no registry service is configured."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
   /cases/search:
     post:
       summary: Search cases.
@@ -28332,6 +28404,65 @@ components:
           type: integer
         limit:
           type: integer
+    ProjectRegistryTokensResponse:
+      type: object
+      description: "The registry tokens of one project."
+      required:
+        - tokens
+        - total
+      properties:
+        tokens:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectRegistryToken'
+        total:
+          type: integer
+          description: "Number of tokens returned."
+    ProjectRegistryToken:
+      type: object
+      description: "One registry token. Never carries a secret."
+      required:
+        - name
+        - disable
+        - duration
+        - permissions
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        displayName:
+          type: string
+        creationTime:
+          type: string
+          description: "When the token was created, as the registry service reports it."
+        tokenType:
+          type: string
+          description: "The token's type as the registry service sends it (for example `User` or `Service`). Not restricted to a fixed set."
+        createdFor:
+          type: string
+        createdBy:
+          type: string
+        expiresAt:
+          type: integer
+          format: int64
+          description: "Expiry as Unix seconds; -1 when the token has none."
+        disable:
+          type: boolean
+          description: "True when the token is disabled."
+        duration:
+          type: integer
+          description: "Validity period in days."
+        permissions:
+          type: array
+          items:
+            type: object
+            required:
+              - namespace
+            properties:
+              namespace:
+                type: string
     ErrorPayload:
       type: object
       description: >-
