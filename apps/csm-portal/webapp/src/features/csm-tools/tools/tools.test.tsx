@@ -680,6 +680,22 @@ describe("Image Editor", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
   });
 
+  it("does not let a second primary pointer of another type replace an active drag", async () => {
+    render(<ImageEditorTool />);
+    open();
+    const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
+    const mouse = { pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0 };
+    const touch = { pointerId: 2, pointerType: "touch", isPrimary: true, button: 0 };
+    fireEvent.pointerDown(canvas, { ...mouse, clientX: 10, clientY: 10 });
+    // A touch contact is also primary: its press must be ignored while the mouse drag is active.
+    fireEvent.pointerDown(canvas, { ...touch, clientX: 80, clientY: 80 });
+    fireEvent.pointerUp(canvas, { ...touch, clientX: 90, clientY: 90 });
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    fireEvent.pointerUp(canvas, { ...mouse, clientX: 60, clientY: 40 });
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+
   describe("a drag that is not committed", () => {
     const press = { clientX: 10, clientY: 10, pointerId: 1, isPrimary: true, button: 0 };
 

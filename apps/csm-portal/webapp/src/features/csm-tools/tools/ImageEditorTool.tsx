@@ -374,6 +374,8 @@ export default function ImageEditorTool(): JSX.Element {
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>): void => {
     // Only the primary button or contact draws; a second finger or the right button must not start or replace a drag.
     if (!baseRef.current || e.button !== 0 || !e.isPrimary) return;
+    // A mouse and a touch contact can both be primary: a drag that is already active is never replaced.
+    if (dragRef.current) return;
     const p = position(e);
     if (tool === "text") {
       setTextAt(p);
