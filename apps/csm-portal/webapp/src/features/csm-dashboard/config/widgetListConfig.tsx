@@ -89,7 +89,7 @@ import { productDiscussionStatusColor, productDiscussionStatusLabel } from "@fea
 import { ProductDiscussionSlaChip } from "@features/csm-cases/components/ProductDiscussionSlaStanding";
 import ClosureStateChip from "@features/csm-projects/components/ClosureStateChip";
 import ProjectPreviewDrawer from "@features/csm-projects/components/ProjectPreviewDrawer";
-import { normalizeUser, type User, type SnUser } from "@features/csm-users/types/csmUsers";
+import { normalizeUser, type User } from "@features/csm-users/types/csmUsers";
 import UserPreviewDrawer from "@features/csm-users/components/UserPreviewDrawer";
 import { vulnerabilityPriorityColor } from "@features/csm-security-center/utils/vulnerabilities";
 import ProductVulnerabilityPreviewDrawer from "@features/csm-security-center/components/ProductVulnerabilityPreviewDrawer";
@@ -754,7 +754,7 @@ function ProjectWidgetList({ items, isLoading, filters }: WidgetListRendererProp
 }
 
 function UserWidgetList({ items, isLoading }: WidgetListRendererProps): JSX.Element {
-  const users = items.map((item) => normalizeUser(item as unknown as User | SnUser));
+  const users = items.map((item) => normalizeUser(item as unknown as User));
   const dashboardReturnState = useDashboardReturnState();
   const navigate = useNavTransition();
   const [previewUser, setPreviewUser] = useState<(typeof users)[number] | null>(null);
