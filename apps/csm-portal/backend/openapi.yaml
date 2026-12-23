@@ -2275,7 +2275,7 @@ paths:
       description: >
         Returns the user row plus every group they belong to, the subset of those that are
         teams, and for external contacts their per-project access with the reason access is
-        or is not granted. Available on both data sources. A deactivated user is still
+        or is not granted. A deactivated user is still
         returned — that state is usually the answer the caller is looking for. For an
         internal (WSO2 staff) target, `roles` is replaced with the same portal-role
         vocabulary `GET /users/me` reports (sourced from that user's own SCIM role
@@ -2295,7 +2295,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SNUserDetail'
+                $ref: '#/components/schemas/UserDetail'
         "400":
           description: Bad request.
           content:
@@ -3835,9 +3835,7 @@ paths:
     post:
       summary: Search users with optional filters, sort, and pagination.
       description: >
-        Returns a paginated list of users. When the entity-service data source is
-        ServiceNow the response uses SNUser (name, timeZone, active, roles); for
-        the postgres data source it uses User (firstName, lastName, userType).
+        Returns a paginated list of users (firstName, lastName, userType, roles).
         A `filters.searchQuery` in UUID form also matches the user with that id, and
         the user whose Asgardeo ID it is (resolved through SCIM; if SCIM cannot
         answer, only the id match applies).
@@ -3855,9 +3853,7 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/UserSearchResponse'
-                  - $ref: '#/components/schemas/SNUserSearchResponse'
+                $ref: '#/components/schemas/UserSearchResponse'
         "400":
           description: Bad request — invalid filter value, sort field, or pagination limit.
           content:
@@ -31384,8 +31380,8 @@ components:
     UserType:
       type: string
       description: >
-        Whether the user is staff or a customer/partner contact. The ServiceNow data source
-        emits internal or external; the postgres source emits internal, customer or system.
+        Whether the user is staff or a customer/partner contact. Values are internal,
+        customer, system or external.
         Callers branching on staff-vs-not must treat customer and external alike.
       enum: [internal, external, customer, system]
 
@@ -31631,63 +31627,87 @@ components:
         grantsCaseAccess:
           type: boolean
 
-    SNUserDetail:
+    UserDetail:
       type: object
       description: >
         One user's full profile. The membership, project-access, and externalAccount blocks
         are best-effort: each is empty/absent rather than failing the whole request when its
         upstream lookup fails.
-      allOf:
-        - $ref: '#/components/schemas/SNUser'
-        - type: object
-          properties:
-            sfId:
-              type: string
-              description: Id of the user's contact record in Salesforce. Omitted when the user has none.
-            salesforceUrl:
-              type: string
-              format: uri
-              description: >
-                Link to this record in Salesforce, built from sfId and the deployment's
-                SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
-            groups:
-              type: array
-              items:
-                $ref: '#/components/schemas/UserGroupRef'
-            teams:
-              type: array
-              items:
-                $ref: '#/components/schemas/UserTeamRef'
-            projectAccess:
-              type: array
-              description: Present for external contacts only.
-              items:
-                $ref: '#/components/schemas/UserProjectAccess'
-            externalAccount:
-              allOf:
-                - $ref: '#/components/schemas/ExternalAccountStatus'
-              description: >
-                SCIM "external" org existence/lock status. Present for external contacts only
-                (userType other than internal); absent when the SCIM lookup itself failed.
-            csmPlatformRoles:
-              type: array
-              items:
-                type: string
-              description: >
-                The CSM portal's own Asgardeo-backed role assignment (viewer, escalator,
-                cs_engineer, admin, ...), the same vocabulary GET /users/me reports for the
-                caller -- a separate field from this object's own `roles`, which is
-                entity-service's role vocabulary (admin, commenter, customer, ...) and is
-                left untouched. Present only for a wso2.com-email target, regardless of its
-                recorded userType; absent when the target's email is not wso2.com, when no
-                AccessGuard is configured, or when the SCIM lookup itself failed.
-            asgardeoUserId:
-              type: string
-              description: >
-                The user's own Asgardeo UUID, for support to copy. Taken from the SCIM
-                "internal" org lookup for a wso2.com-email target and from the "external" org
-                lookup for any other; omitted when the user has no account there or the lookup
-                failed.
+      properties:
+        id:
+          type: string
+          format: uuid
+        userName:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+          nullable: true
+          description: >
+            The number the on-call escalation flow dials, the only phone field the platform
+            surfaces. Omitted when unset.
+        userType:
+          $ref: '#/components/schemas/UserType'
+        active:
+          type: boolean
+        createdOn:
+          type: string
+        updatedOn:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        sfId:
+          type: string
+          description: Id of the user's contact record in Salesforce. Omitted when the user has none.
+        salesforceUrl:
+          type: string
+          format: uri
+          description: >
+            Link to this record in Salesforce, built from sfId and the deployment's
+            SALESFORCE_WEB_BASE_URL. Omitted when either is missing.
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserGroupRef'
+        teams:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserTeamRef'
+        projectAccess:
+          type: array
+          description: Present for external contacts only.
+          items:
+            $ref: '#/components/schemas/UserProjectAccess'
+        externalAccount:
+          allOf:
+            - $ref: '#/components/schemas/ExternalAccountStatus'
+          description: >
+            SCIM "external" org existence/lock status. Present for external contacts only
+            (userType other than internal); absent when the SCIM lookup itself failed.
+        csmPlatformRoles:
+          type: array
+          items:
+            type: string
+          description: >
+            The CSM portal's own Asgardeo-backed role assignment (viewer, escalator,
+            cs_engineer, admin, ...), the same vocabulary GET /users/me reports for the
+            caller -- a separate field from this object's own `roles`, which is
+            entity-service's role vocabulary (admin, commenter, customer, ...) and is
+            left untouched. Present only for a wso2.com-email target, regardless of its
+            recorded userType; absent when the target's email is not wso2.com, when no
+            AccessGuard is configured, or when the SCIM lookup itself failed.
+        asgardeoUserId:
+          type: string
+          description: >
+            The user's own Asgardeo UUID, for support to copy. Taken from the SCIM
+            "internal" org lookup for a wso2.com-email target and from the "external" org
+            lookup for any other; omitted when the user has no account there or the lookup
+            failed.
 
     ExternalAccountStatus:
       type: object
@@ -31716,7 +31736,7 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/RoleId'
-          description: Filter by one or more roles. ServiceNow data source only.
+          description: "Filter by one or more roles."
         userIds:
           type: array
           maxItems: 200
@@ -31724,15 +31744,15 @@ components:
             type: string
             format: uuid
           description: >
-            Restrict to specific users. Intersects with the other filters. Supplying this
-            also lifts the active-only default, so a deactivated user stays retrievable by
-            id. ServiceNow data source only.
+            Restrict to specific users. Intersects with the other filters. Users are
+            filtered by activeness only when `active` is set, so a deactivated user stays
+            retrievable by id.
         groupIds:
           type: array
           items:
             type: string
             format: uuid
-          description: Restrict to members of these groups. ServiceNow data source only.
+          description: "Restrict to members of these groups."
         teamIds:
           type: array
           maxItems: 50
@@ -31742,7 +31762,7 @@ components:
             Restrict to members of these teams, by team key, as returned by POST
             /teams/search. Each key is resolved to its group name from the startup-resolved
             registry before the membership query runs; a key that is not in the registry is
-            a 400, not an empty result. ServiceNow data source only.
+            a 400, not an empty result.
         userNames:
           type: array
           maxItems: 50
@@ -31758,7 +31778,7 @@ components:
         active:
           type: boolean
           nullable: true
-          description: When set, restricts results to active or inactive users. ServiceNow data source only.
+          description: "When set, restricts results to active or inactive users."
 
     UserSortBy:
       type: object
@@ -31766,7 +31786,7 @@ components:
         field:
           type: string
           enum: [name, createdOn, updatedOn]
-          description: Column to sort by. ServiceNow data source only.
+          description: "Column to sort by."
         order:
           type: string
           enum: [asc, desc]
@@ -31774,7 +31794,7 @@ components:
 
     UserSearchResponse:
       type: object
-      description: Paginated user list from the postgres data source.
+      description: "Paginated user list."
       required: [users, total, limit, offset, hasMore]
       properties:
         users:
@@ -31790,57 +31810,6 @@ components:
           type: integer
         hasMore:
           type: boolean
-
-    SNUser:
-      type: object
-      description: User as returned by the ServiceNow data source.
-      properties:
-        id:
-          type: string
-          format: uuid
-        userName:
-          type: string
-        name:
-          type: string
-        email:
-          type: string
-        timeZone:
-          type: string
-          nullable: true
-        mobilePhone:
-          type: string
-          nullable: true
-          description: >
-            The number the on-call escalation flow dials — the only phone field the platform
-            surfaces.
-        userType:
-          $ref: '#/components/schemas/UserType'
-        active:
-          type: boolean
-        createdOn:
-          type: string
-        updatedOn:
-          type: string
-        roles:
-          type: array
-          items:
-            type: string
-
-    SNUserSearchResponse:
-      type: object
-      description: Paginated user list from the ServiceNow data source.
-      required: [users, total, limit, offset]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: '#/components/schemas/SNUser'
-        total:
-          type: integer
-        limit:
-          type: integer
-        offset:
-          type: integer
 
     User:
       type: object
