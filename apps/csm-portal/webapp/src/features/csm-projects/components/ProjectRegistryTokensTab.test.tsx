@@ -99,6 +99,17 @@ describe("ProjectRegistryTokensTab", () => {
     expect(screen.queryByText(/Showing/)).not.toBeInTheDocument();
   });
 
+  it("announces a retry in the live region while a failed query refetches", () => {
+    mockResult({
+      data: undefined,
+      isError: true,
+      isFetching: true,
+      error: new Error("Registry token listing is not configured."),
+    });
+    render(<ProjectRegistryTokensTab projectId="p1" />);
+    expect(screen.getByRole("status")).toHaveTextContent("Retrying registry tokens.");
+  });
+
   it("flips a token to Expired when its expiry passes while the tab stays open", () => {
     vi.useFakeTimers();
     try {

@@ -29,6 +29,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/registry"
+	"golang.org/x/oauth2"
 )
 
 type fakeRegistryProject struct {
@@ -228,5 +229,17 @@ func TestRegistryLogError_DropsUpstreamBody(t *testing.T) {
 	plain := errors.New("dial tcp: timeout")
 	if upstreamLogError(plain) != plain {
 		t.Fatal("a non-upstream error should be logged as is")
+	}
+}
+
+func TestRegistryLogError_DropsTokenEndpointBody(t *testing.T) {
+	tokenErr := &oauth2.RetrieveError{
+		Response:         &http.Response{StatusCode: http.StatusUnauthorized},
+		Body:             []byte("secret-detail"),
+		ErrorDescription: "secret-detail",
+	}
+	got := upstreamLogError(fmt.Errorf("registry: search tokens: %w", tokenErr))
+	if got != "token endpoint returned 401" {
+		t.Fatalf("want status only, got %v", got)
 	}
 }

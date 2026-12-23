@@ -74,7 +74,7 @@ export default function ProjectRegistryTokensTab({
 }: {
   projectId: string;
 }): JSX.Element {
-  const { data, isLoading, isError, error, refetch } = useGetProjectRegistryTokens(projectId);
+  const { data, isLoading, isError, isFetching, error, refetch } = useGetProjectRegistryTokens(projectId);
   const [query, setQuery] = useState("");
 
   const sorted = useMemo(() => sortRegistryTokensNewestFirst(data?.tokens ?? []), [data]);
@@ -142,7 +142,13 @@ export default function ProjectRegistryTokensTab({
           sx={{ minWidth: 280 }}
         />
         <Typography variant="body2" color="text.secondary" role="status" aria-live="polite">
-          {hasLoaded ? `Showing ${shown.length} of ${total} tokens` : isError ? errorMessage : ""}
+          {hasLoaded
+            ? `Showing ${shown.length} of ${total} tokens`
+            : isError
+              ? isFetching
+                ? "Retrying registry tokens."
+                : errorMessage
+              : ""}
         </Typography>
       </Box>
       <Paper variant="outlined">

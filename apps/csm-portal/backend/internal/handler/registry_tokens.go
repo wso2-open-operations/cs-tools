@@ -27,6 +27,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/registry"
+	"golang.org/x/oauth2"
 )
 
 // ErrMsgRegistryNotConfigured is the 503 body when REGISTRY_BASE_URL is unset.
@@ -124,12 +125,20 @@ func (h *RegistryTokenHandler) GetProjectRegistryTokens(w http.ResponseWriter, r
 
 // upstreamLogError is an upstream error reduced to what is safe to log. An
 // *apierror.Error carries the upstream's whole response body, which can hold
-// user metadata, so only its status is kept; any other failure (transport,
+// user metadata, so only its status is kept. The same goes for a token
+// endpoint failure (*oauth2.RetrieveError). Any other failure (transport,
 // timeout) has no upstream body and is logged as is.
 func upstreamLogError(err error) any {
 	var apiErr *apierror.Error
 	if errors.As(err, &apiErr) {
 		return fmt.Sprintf("registry returned %d", apiErr.StatusCode)
+	}
+	var tokenErr *oauth2.RetrieveError
+	if errors.As(err, &tokenErr) {
+		if tokenErr.Response != nil {
+			return fmt.Sprintf("token endpoint returned %d", tokenErr.Response.StatusCode)
+		}
+		return "token request failed"
 	}
 	return err
 }
