@@ -31,7 +31,12 @@
 # A changed test file is related to itself. When there is no file to hand
 # over, or no test imports the changed files, no test runs and the summary
 # says so: that is a pass for this tier, and the full tier (the whole suite)
-# is what covers the rest. Failures are judged with the same known-failures
+# is what covers the rest.
+#
+# The runner does not follow an import with a query suffix ("./x.css?raw"),
+# so query_importers.py first adds the files that import a changed file that
+# way. If that search is not reliable (a source file cannot be read), the
+# whole unit test suite runs here instead of a related subset. Failures are judged with the same known-failures
 # list as the full suite. Skipped tests are not checked here.
 set -u
 
@@ -74,11 +79,28 @@ if [ "$count" = "0" ]; then
   exit 0
 fi
 
+here=$(cd "$(dirname "$0")" && pwd)
+mode=related
+python3 "$here/query_importers.py" --files-from "$list" --out "$RESULTS/related-files-all.nul"
+case $? in
+  0) list="$RESULTS/related-files-all.nul" ;;
+  2) mode=all ;;
+  *) echo "the importer search failed"; exit 1 ;;
+esac
+
 rm -f "$RESULTS/related.json"
-xargs -0 pnpm exec vitest related --run --passWithNoTests \
-  --reporter=default --reporter=json --outputFile.json="$RESULTS/related.json" \
-  < "$list" 2>&1 | tee "$RESULTS/related.log"
-code=${PIPESTATUS[0]}
+if [ "$mode" = all ]; then
+  echo "The importer search is not reliable for this change: running the whole unit test suite."
+  pnpm exec vitest run \
+    --reporter=default --reporter=json --outputFile.json="$RESULTS/related.json" \
+    2>&1 | tee "$RESULTS/related.log"
+  code=${PIPESTATUS[0]}
+else
+  xargs -0 pnpm exec vitest related --run --passWithNoTests \
+    --reporter=default --reporter=json --outputFile.json="$RESULTS/related.json" \
+    < "$list" 2>&1 | tee "$RESULTS/related.log"
+  code=${PIPESTATUS[0]}
+fi
 
 # How many test files did the import graph reach?
 python3 - "$RESULTS/related.json" "$count" "$note" "$RESULTS/related-summary.json" "$RESULTS/related-tests.txt" \

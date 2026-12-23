@@ -33,7 +33,10 @@ ran. When no changed file is under `src/`, or no test imports the changed
 files, no unit test runs and the summary says so. Limits worth knowing: a
 widely imported file reaches many tests, so the related run is not always
 short; only static imports are followed; and a red test elsewhere in the
-suite is not seen. A webapp runs its full tier instead when more than 40 of
+suite is not seen. The runner does not follow an import with a query suffix
+(`./theme.css?raw`), so `query_importers.py` first adds the files that import
+a changed file that way; if that search cannot read a source file, the whole
+unit test suite runs instead. A webapp runs its full tier instead when more than 40 of
 its source files changed (`WEBAPP_RELATED_MAX_FILES`), when its dependencies,
 build or test configuration changed, or for any of the reasons below.
 
@@ -46,6 +49,9 @@ the entity-service spec, a parity fixture, a compose config). Those files are
 listed in `CROSS_MODULE_READERS` in `classify.py` and also touch the modules
 whose tests read them. Add a row when a test starts reading a file outside
 its own module; the nightly run is the backstop for a row that is missing.
+Webapp unit tests that read files outside the webapp are listed the same way
+in `CROSS_WEBAPP_READERS`: a change to such a file runs the reading tests in
+the webapp fast tier, or the webapp full tier if a listed test is gone.
 
 The full tier runs when at least one of these holds:
 
@@ -129,6 +135,12 @@ the default branch, and it uses the default branch's copy of the suite
 scripts and lists while testing the code of `dev-app-csm-portal`. Scheduled
 runs are limited to the upstream repository; a manual dispatch (with an
 optional `branch` input) works anywhere the file is on the default branch.
+
+The nightly run executes the head of the integration branch in the default
+branch's Actions context. It only ever resolves a branch of this repository,
+never a fork, so the code it runs has passed the same review and merge as any
+other code on that branch. A job on the default branch still holds that
+branch's cache scope, even though this workflow has no cache steps.
 
 ## Manual suite (`pr-test-suite.yml`)
 

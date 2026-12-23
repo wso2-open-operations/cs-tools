@@ -132,7 +132,7 @@ jobs:
             remote_tip=$(git ls-remote "$REPO_URL" "refs/heads/$BASE_REF" | cut -f1)
             parent=$(git rev-parse HEAD^1)
             if [ "$parent" != "$BASE_SHA" ] && [ "$parent" != "$remote_tip" ]; then
-              echo "::error::the test merge commit is not based on the new base branch yet; re-run this job"
+              echo "::error::The test merge commit is not based on the new base branch yet. Re-running this job will not help: it keeps the same commit. Wait until GitHub has recomputed the merge (the pull request shows it can be merged), then start a fresh run with a new push or by closing and reopening the pull request."
               exit 1
             fi
           fi

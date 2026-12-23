@@ -158,6 +158,24 @@ CROSS_MODULE_READERS = (
      ("entity-service",)),
 )
 
+# Files outside a tested webapp that the webapp's unit tests read from disk
+# (a contract test importing a Go source or a spec with "?raw", a parity
+# fixture): (pattern, webapp, test files relative to the webapp). A match
+# touches the webapp and hands those test files to the related-tests run
+# (a test file handed to the runner runs itself). If none of the listed test
+# files exists any more, the webapp runs its full tier: a fast tier with
+# nothing to run must never be the outcome for these files. Found by
+# resolving every "../" path in both webapps' sources; the customer portal
+# has none in its unit tests.
+CROSS_WEBAPP_READERS = (
+    ("integrations/sre-alert-core-service/internal/muterule/muterule.go", "csm-portal",
+     ("src/features/csm-operations/utils/alertMuteRuleFields.contract.test.ts",)),
+    ("entity-service/openapi.yaml", "csm-portal",
+     ("src/features/csm-operations/utils/alertMuteRuleFields.contract.test.ts",)),
+    ("entity-service/internal/service/testdata/relative_date_parity.json", "csm-portal",
+     ("src/utils/resolveRelativeDatePlaceholder.parity.test.ts",)),
+)
+
 # Directories that never hold a module or count towards "has tests". Must
 # stay equal to SKIP_DIRS in go-tests/discover-modules.py (a unit test checks
 # it), so this script and the full suite agree on what a module is.
@@ -259,6 +277,7 @@ def classify(changed, tree, base_ref, labels):
     touched_modules = set()  # module dirs
     touched_webapps = set()  # webapp names
     webapp_sources = {}  # webapp name -> changed source files that still exist
+    webapp_reader_lost = {}  # webapp name -> why its reader tests cannot be run
     tree_set = set(tree)
     openapi = False
     risky_modules = {}  # module dir -> first reason
@@ -289,6 +308,20 @@ def classify(changed, tree, base_ref, labels):
         })
         reason = next((why for pat, why in RISKY_PATHS if matches(path, pat)), None)
 
+        # Webapps whose unit tests read this file from outside their tree.
+        webapp_readers = False
+        for pat, app, test_files in CROSS_WEBAPP_READERS:
+            if app == webapp or not matches(path, pat):
+                continue
+            webapp_readers = True
+            touched_webapps.add(app)
+            present = [t for t in test_files if WEBAPPS[app] + t in tree_set]
+            if present:
+                webapp_sources.setdefault(app, []).extend(present)
+            else:
+                webapp_reader_lost.setdefault(
+                    app, f"a test that reads {path} is listed in CROSS_WEBAPP_READERS but is not in the tree")
+
         touched_modules.update(readers)
         if webapp:
             touched_webapps.add(webapp)
@@ -308,7 +341,7 @@ def classify(changed, tree, base_ref, labels):
                 for m in readers:
                     risky_modules.setdefault(m, f"{reason}: {path}")
         else:
-            if not is_spec:
+            if not is_spec and not webapp_readers:
                 unowned += 1
             if reason:
                 risky_unowned.append((path, reason))
@@ -357,11 +390,13 @@ def classify(changed, tree, base_ref, labels):
             webapp_full_why[a] = why_full(None)
         elif a in risky_webapps:
             webapp_full_why[a] = f"risky path ({risky_webapps[a]})"
+        elif a in webapp_reader_lost:
+            webapp_full_why[a] = webapp_reader_lost[a]
         elif len(webapp_sources.get(a, [])) > WEBAPP_RELATED_MAX_FILES:
             webapp_full_why[a] = (f"{len(webapp_sources[a])} changed source files "
                                   f"(more than {WEBAPP_RELATED_MAX_FILES})")
     fast_apps = [a for a in apps if a not in webapp_full_why]
-    related_files = {a: sorted(webapp_sources.get(a, [])) for a in fast_apps}
+    related_files = {a: sorted(set(webapp_sources.get(a, []))) for a in fast_apps}
 
     run_openapi = openapi or everything
 

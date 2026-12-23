@@ -63,6 +63,10 @@ TREE = [
     "apps/csm-portal/webapp/src/utils/formatBytes.ts",
     "apps/csm-portal/webapp/src/utils/formatBytes.test.ts",
     "apps/csm-portal/webapp/src/vitest.setup.ts",
+    "apps/csm-portal/webapp/src/features/csm-operations/utils/alertMuteRuleFields.contract.test.ts",
+    "apps/csm-portal/webapp/src/utils/resolveRelativeDatePlaceholder.parity.test.ts",
+    "integrations/sre-alert-core-service/internal/muterule/muterule.go",
+    "entity-service/internal/service/testdata/relative_date_parity.json",
     "apps/csm-portal/webapp/public/favicon.svg",
     "apps/csm-portal/webapp/eslint.config.js",
     "apps/customer-portal/webapp/package.json",
@@ -171,6 +175,14 @@ class ModuleDiscoveryTest(unittest.TestCase):
             for m in readers:
                 self.assertIn(m, mods, f"{pattern}: reader module is gone")
             self.assertTrue(any(c.matches(p, pattern) for p in tree), f"{pattern}: matches no file")
+        # Every webapp reader row: the file read, the webapp and each reading
+        # test exist here.
+        tree_set = set(tree)
+        for pattern, app, tests in c.CROSS_WEBAPP_READERS:
+            self.assertIn(app, c.WEBAPPS, pattern)
+            self.assertTrue(any(c.matches(p, pattern) for p in tree), f"{pattern}: matches no file")
+            for t in tests:
+                self.assertIn(c.WEBAPPS[app] + t, tree_set, f"{pattern}: reading test is gone")
 
     def test_unusual_module_directory_is_refused(self):
         with self.assertRaises(ValueError):
@@ -370,6 +382,49 @@ class TierTest(unittest.TestCase):
         self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend", "entity-service",
                                           "integrations/sre-alert-core-service"])
         self.assertFalse(out["run_entity_service"])
+
+    CONTRACT_TEST = "src/features/csm-operations/utils/alertMuteRuleFields.contract.test.ts"
+    PARITY_TEST = "src/utils/resolveRelativeDatePlaceholder.parity.test.ts"
+
+    def test_entity_service_spec_runs_the_webapp_contract_test_that_reads_it(self):
+        out, why = run(["entity-service/openapi.yaml"])
+        self.assertEqual(out["webapp_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_related_files"], {"csm-portal": [self.CONTRACT_TEST]})
+        self.assertNotIn("no unit tests", c.render_summary(why))
+
+    def test_go_source_read_by_a_webapp_test_touches_module_and_webapp(self):
+        out, _ = run(["integrations/sre-alert-core-service/internal/muterule/muterule.go"])
+        self.assertEqual(fast_dirs(out), ["integrations/sre-alert-core-service"])
+        self.assertEqual(out["webapp_related_files"], {"csm-portal": [self.CONTRACT_TEST]})
+
+    def test_parity_fixture_runs_the_webapp_parity_test(self):
+        out, _ = run(["entity-service/internal/service/testdata/relative_date_parity.json"])
+        self.assertEqual(out["webapp_related_files"], {"csm-portal": [self.PARITY_TEST]})
+        self.assertIn("apps/csm-portal/backend", fast_dirs(out))
+
+    def test_reader_tests_are_merged_with_changed_webapp_sources_without_duplicates(self):
+        out, _ = run(["entity-service/openapi.yaml",
+                      "integrations/sre-alert-core-service/internal/muterule/muterule.go",
+                      "apps/csm-portal/webapp/src/App.tsx",
+                      "apps/csm-portal/webapp/" + self.CONTRACT_TEST])
+        self.assertEqual(out["webapp_related_files"],
+                         {"csm-portal": sorted(["src/App.tsx", self.CONTRACT_TEST])})
+
+    def test_webapp_reader_never_ends_as_a_fast_tier_with_nothing_to_run(self):
+        # The listed test is gone from the tree: full tier, not an empty list.
+        tree = [p for p in TREE if not p.endswith("alertMuteRuleFields.contract.test.ts")]
+        out, why = c.classify(["entity-service/openapi.yaml"], tree, "dev-app-csm-portal", [])
+        self.assertEqual(out["webapp_apps"], ["csm-portal"])
+        self.assertEqual(out["webapp_fast_apps"], [])
+        self.assertTrue(out["full_tier"])
+        self.assertIn("CROSS_WEBAPP_READERS", c.render_summary(why))
+        for pattern, app, _ in c.CROSS_WEBAPP_READERS:
+            path = next(p for p in TREE if c.matches(p, pattern))
+            out, _ = run([path])
+            self.assertIn(app, out["webapp_apps"], pattern)
+            if app in out["webapp_fast_apps"]:
+                self.assertTrue(out["webapp_related_files"][app], pattern)
 
     def test_entity_service_spec_into_main_runs_the_readers_in_full(self):
         out, _ = run(["entity-service/openapi.yaml"], base="main")
