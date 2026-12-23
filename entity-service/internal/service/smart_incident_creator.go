@@ -515,18 +515,18 @@ func (w *SmartIncidentCreator) raise(ctx context.Context, win domain.SmartWindow
 		rec.IncidentID = id
 		// Recorded now, not only when the window closes: a later group's failed create puts that off to a retry, and
 		// the member notes promise that resolving this incident resolves theirs, which the record makes true.
-		open, recordErr := w.repo.RecordSmartIncidents(ctx, domain.SmartWindowResult{WindowID: win.ID, ClaimedUntil: win.ClaimedUntil,
+		resolves, recordErr := w.repo.RecordSmartIncidents(ctx, domain.SmartWindowResult{WindowID: win.ID, ClaimedUntil: win.ClaimedUntil,
 			Mode: w.cfg.Mode, AnalysisStatus: plan.AnalysisStatus, Incidents: []domain.SmartIncidentRecord{rec}})
 		switch {
-		case recordErr == nil && !open:
-			slog.InfoContext(ctx, "smart incident: a smart incident ended before its alerts were recorded, their incidents stay as they are and get no note",
+		case recordErr == nil && !resolves:
+			slog.InfoContext(ctx, "smart incident: resolving a smart incident will not resolve its alerts' incidents (it ended before they were recorded, or its group keeps an earlier one), they get no note",
 				"windowId", win.ID, "group", rec.GroupIndex, "incidentId", id)
 		case recordErr != nil:
 			slog.WarnContext(ctx, "smart incident: recording a smart incident before its notes failed, its alerts' incidents get no note",
 				"windowId", win.ID, "group", rec.GroupIndex, "incidentId", id, "err", recordErr)
 		}
 		if created {
-			w.addNotes(ctx, win, rec, id, number, groupTypes, open)
+			w.addNotes(ctx, win, rec, id, number, groupTypes, resolves)
 		}
 		if errors.Is(recordErr, repository.ErrSmartWindowClaimLost) {
 			return recordErr
@@ -585,8 +585,8 @@ func withCurrentIncidents(plan domain.SmartWindowPlan, types []*smartAlertType) 
 // addNotes writes, once, by the run that raised the smart incident: the analysis as a second internal note on it, and
 // on each of its alerts' own incidents an internal note naming it, so both Activities tabs show the link. A note that
 // fails is logged and skipped: the incident exists, and a retry would find it by its tag and write nothing. The alerts'
-// incidents get none unless resolving the smart incident will resolve them (resolves): its group is recorded, and it had
-// not already ended by then.
+// incidents get none unless resolving the smart incident will resolve them (resolves): its group is recorded with it, and
+// it had not already ended by then.
 func (w *SmartIncidentCreator) addNotes(ctx context.Context, win domain.SmartWindow, rec domain.SmartIncidentRecord, id, number string, types []*smartAlertType, resolves bool) {
 	noteCtx := auth.WithIdentity(ctx, auth.Identity{ClientID: smartIncidentActor})
 	add := func(incidentID, note, kind string) {

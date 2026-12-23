@@ -171,6 +171,54 @@ func TestSmartIncidentRepositoryIntegration_RecordsAGroupOfAnOpenWindow(t *testi
 	}
 }
 
+// A recorded smart incident keeps its incident whatever a later write of its group brings: none (a retry that could not
+// look it up on the window's last attempt) or another one (the correlation id is not unique). Losing it would hide the
+// smart incident from the portal and stop its resolve reaching its alerts' incidents. A group recorded with none still
+// takes the first one it gets.
+func TestSmartIncidentRepositoryIntegration_ARecordedIncidentIsKept(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	a1 := storeSmartAlert(t, ctx, db, "k1", "it-smart-keep", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-keep", a1)
+	result := func(incidentID string) domain.SmartWindowResult {
+		return domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID),
+			AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn, Incidents: []domain.SmartIncidentRecord{{
+				Title: "Orders DB saturated", AIGenerated: true, IncidentID: incidentID,
+				Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}}}}
+	}
+	for _, step := range []struct{ name, incidentID, want string }{
+		{"recorded with none", "", ""},
+		{"its first incident", itSmartIncident, itSmartIncident},
+		{"none on a retry", "", itSmartIncident},
+		{"another one on a retry", itSmartMemberIncident, itSmartIncident},
+	} {
+		if _, err := repo.RecordSmartIncidents(ctx, result(step.incidentID)); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		var got string
+		if err := db.QueryRow(ctx, `SELECT coalesce(incident_id::text, '') FROM smart_incident WHERE window_id = $1::uuid`, windowID).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != step.want {
+			t.Errorf("%s: incident %q, want %q", step.name, got, step.want)
+		}
+	}
+	failed := result("")
+	failed.Outcome, failed.LastError = domain.SmartOutcomeFailed, "find incident by correlation id: timeout"
+	if err := repo.CompleteWindow(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := db.QueryRow(ctx, `SELECT coalesce(incident_id::text, '') FROM smart_incident WHERE window_id = $1::uuid`, windowID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != itSmartIncident {
+		t.Errorf("closed FAILED without it: incident %q, want %q", got, itSmartIncident)
+	}
+}
+
 // A worker whose claim ran out and was taken over writes nothing more for the window: not its plan, a group, a release,
 // an interruption or the close, neither while the next worker holds it nor after that one closed it. The next worker's
 // record stands.
@@ -290,6 +338,218 @@ func TestSmartIncidentRepositoryIntegration_RecordSaysWhenTheIncidentEndedFirst(
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the record never finished")
+	}
+}
+
+// Recording a group answers for the incident the group keeps, which the resolve cascade goes by, not for the one a retry
+// brings: the member notes promise that resolving the brought one resolves theirs, so any other answer is no.
+func TestSmartIncidentRepositoryIntegration_RecordAnswersForTheIncidentItKeeps(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-K", "Orders DB saturated")
+	insertSmartTestIncident(t, ctx, db, itSmartMemberIncident, "INC-IT-SMART-B", "Orders DB saturated")
+	a1 := storeSmartAlert(t, ctx, db, "b1", "it-smart-kept", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-kept", a1)
+	for _, step := range []struct {
+		name, brought, keptState, broughtState string
+		want                                   bool
+	}{
+		{"its first incident, open", itSmartIncident, "NEW", "NEW", true},
+		{"the same one on a retry", itSmartIncident, "NEW", "NEW", true},
+		{"none on a retry, the kept one open", "", "NEW", "NEW", true},
+		{"none on a retry, the kept one ended", "", "RESOLVED", "NEW", false},
+		{"another one, the kept one ended", itSmartMemberIncident, "RESOLVED", "NEW", false},
+		{"another one, both open", itSmartMemberIncident, "NEW", "NEW", false},
+		{"another one that ended, the kept one open", itSmartMemberIncident, "NEW", "RESOLVED", false},
+	} {
+		for id, state := range map[string]string{itSmartIncident: step.keptState, itSmartMemberIncident: step.broughtState} {
+			if _, err := db.Exec(ctx, `UPDATE incident SET state = $2::incident_state_enum WHERE id = $1::uuid`, id, state); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := repo.RecordSmartIncidents(ctx, domain.SmartWindowResult{WindowID: windowID,
+			ClaimedUntil: holdSmartWindow(t, ctx, db, windowID), AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn,
+			Incidents: []domain.SmartIncidentRecord{{IncidentID: step.brought, Title: "Orders DB saturated",
+				Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}}}})
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if got != step.want {
+			t.Errorf("%s: %v, want %v", step.name, got, step.want)
+		}
+	}
+}
+
+// A smart incident can end while its window waits for a retry of a later group. An incident the processor links to one of
+// its alerts meanwhile was not resolved with it, so no later write of the group, the window's close included, takes it as a
+// member's: an open incident is never listed under a smart incident that is over. The members recorded before stay as they
+// were, and a smart incident that is still open takes the late one.
+func TestSmartIncidentRepositoryIntegration_AnEndedSmartIncidentTakesNoNewMemberIncident(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		// recorded: the group was recorded before its incident ended.
+		recorded              bool
+		wantFirst, wantSecond string
+	}{
+		{"still open", "NEW", true, itSmartMemberIncident, itSmartLateIncident},
+		{"resolved", "RESOLVED", true, itSmartMemberIncident, ""},
+		{"closed", "CLOSED", true, itSmartMemberIncident, ""},
+		{"canceled", "CANCELED", true, itSmartMemberIncident, ""},
+		{"resolved before the group was recorded", "RESOLVED", false, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newSmartIntegrationPool(t)
+			ctx := WithSystemIdentity(context.Background())
+			db := NewScoped(pool)
+			repo := NewSmartIncidentCreatorRepository(db)
+			insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-S", "Orders DB saturated")
+			insertSmartTestIncident(t, ctx, db, itSmartMemberIncident, "INC-IT-SMART-M", "cpu high")
+			insertSmartTestIncident(t, ctx, db, itSmartLateIncident, "INC-IT-SMART-L", "disk full")
+			a1 := storeSmartAlert(t, ctx, db, "l1", "it-smart-late", "prod", itSmartAt)
+			a2 := storeSmartAlert(t, ctx, db, "l2", "it-smart-late", "prod", itSmartAt.Add(time.Second))
+			windowID := openSmartWindow(t, ctx, repo, "it-smart-late", a1, a2)
+			result := func(second string) domain.SmartWindowResult {
+				return domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID),
+					Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn,
+					Incidents: []domain.SmartIncidentRecord{{IncidentID: itSmartIncident, Title: "Orders DB saturated",
+						Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1", IncidentID: itSmartMemberIncident},
+							{AlertID: a2, Fingerprint: "fp2", IncidentID: second}}}}}
+			}
+			check := func(when string) {
+				t.Helper()
+				got := map[string]string{}
+				rows, err := db.Query(ctx, `SELECT m.alert_id::text, coalesce(m.incident_id::text, '') FROM smart_incident_member m
+					JOIN smart_incident s ON s.id = m.smart_incident_id WHERE s.window_id = $1::uuid`, windowID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var alert, incident string
+					if err := rows.Scan(&alert, &incident); err != nil {
+						t.Fatal(err)
+					}
+					got[alert] = incident
+				}
+				if err := rows.Err(); err != nil {
+					t.Fatal(err)
+				}
+				if len(got) != 2 || got[a1] != tc.wantFirst || got[a2] != tc.wantSecond {
+					t.Errorf("%s: member incidents %v, want %s: %q, %s: %q", when, got, a1, tc.wantFirst, a2, tc.wantSecond)
+				}
+			}
+
+			if tc.recorded {
+				if resolves, err := repo.RecordSmartIncidents(ctx, result("")); err != nil || !resolves {
+					t.Fatalf("first record = %v, %v; want that resolving it resolves its members", resolves, err)
+				}
+			}
+			if err := db.InTx(ctx, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `UPDATE incident SET state = $2::incident_state_enum WHERE id = $1::uuid`, itSmartIncident, tc.state); err != nil {
+					return err
+				}
+				if tc.state != "RESOLVED" {
+					return nil // only a resolve cascades
+				}
+				_, err := cascadeChildIncidentResolution(ctx, tx, itSmartIncident, "it", map[string]bool{itSmartIncident: true}, 1)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if resolves, err := repo.RecordSmartIncidents(ctx, result(itSmartLateIncident)); err != nil || resolves != (tc.state == "NEW") {
+				t.Fatalf("the retry's record = %v, %v; want %v", resolves, err, tc.state == "NEW")
+			}
+			check("recorded by the retry")
+			if err := repo.CompleteWindow(ctx, result(itSmartLateIncident)); err != nil {
+				t.Fatal(err)
+			}
+			check("closed")
+			var late string
+			if err := db.QueryRow(ctx, `SELECT state::text FROM incident WHERE id = $1::uuid`, itSmartLateIncident).Scan(&late); err != nil {
+				t.Fatal(err)
+			}
+			if late != "NEW" {
+				t.Errorf("the late incident is %s, want it left NEW", late)
+			}
+		})
+	}
+}
+
+// The window's close applies the same rule on its own, when the group's record before it had failed.
+func TestSmartIncidentRepositoryIntegration_TheCloseTakesNoMemberIncidentOfAnEndedSmartIncident(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-S", "Orders DB saturated")
+	insertSmartTestIncident(t, ctx, db, itSmartMemberIncident, "INC-IT-SMART-M", "cpu high")
+	a1 := storeSmartAlert(t, ctx, db, "c1", "it-smart-close", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-close", a1)
+	if _, err := db.Exec(ctx, `UPDATE incident SET state = 'RESOLVED' WHERE id = $1::uuid`, itSmartIncident); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CompleteWindow(ctx, domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID),
+		Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn,
+		Incidents: []domain.SmartIncidentRecord{{IncidentID: itSmartIncident, Title: "Orders DB saturated",
+			Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1", IncidentID: itSmartMemberIncident}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	var members, linked int
+	if err := db.QueryRow(ctx, `SELECT count(*), count(m.incident_id) FROM smart_incident_member m
+		JOIN smart_incident s ON s.id = m.smart_incident_id WHERE s.window_id = $1::uuid`, windowID).Scan(&members, &linked); err != nil {
+		t.Fatal(err)
+	}
+	if members != 1 || linked != 0 {
+		t.Errorf("%d members, %d with an incident; want the alert kept without its open incident", members, linked)
+	}
+}
+
+// Closing a window locks its smart incidents in the order the resolve cascade locks incidents (by id), whatever the order
+// of its groups, so closing it while an incident both hang under is resolved waits instead of deadlocking.
+func TestSmartIncidentRepositoryIntegration_TheCloseLocksItsIncidentsInIDOrder(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-1", "Orders DB saturated")
+	insertSmartTestIncident(t, ctx, db, itSmartLateIncident, "INC-IT-SMART-4", "Orders disk full")
+	a1 := storeSmartAlert(t, ctx, db, "x1", "it-smart-order", "prod", itSmartAt)
+	a2 := storeSmartAlert(t, ctx, db, "x2", "it-smart-order", "prod", itSmartAt.Add(time.Second))
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-order", a1, a2)
+	res := domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID),
+		Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn,
+		Incidents: []domain.SmartIncidentRecord{ // the first group's incident has the higher id
+			{GroupIndex: 0, IncidentID: itSmartLateIncident, Title: "Orders disk full", Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}},
+			{GroupIndex: 1, IncidentID: itSmartIncident, Title: "Orders DB saturated", Members: []domain.SmartMember{{AlertID: a2, Fingerprint: "fp2"}}}}}
+	closed := make(chan error, 1)
+	if err := db.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM incident WHERE id = $1::uuid FOR UPDATE`, itSmartIncident); err != nil {
+			return err
+		}
+		go func() { closed <- repo.CompleteWindow(ctx, res) }()
+		select {
+		case err := <-closed:
+			t.Errorf("closed (%v) while one of its incidents was being resolved; want it to wait", err)
+			closed <- err
+		case <-time.After(300 * time.Millisecond):
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM incident WHERE id = $1::uuid FOR UPDATE NOWAIT`, itSmartLateIncident); err != nil {
+			t.Errorf("the close holds the incident with the higher id while it waits for the lower one: %v", err)
+		}
+		return nil
+	}); err != nil && !t.Failed() {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the close never finished")
 	}
 }
 

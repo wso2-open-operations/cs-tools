@@ -323,6 +323,14 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A worker that holds a row under a lease names its own claim in every later write, and stops when the write matches no
       row: checking only that the row is still open lets a worker past its lease overwrite what the next one recorded (the
       smart incident window). Name the claim by a value a new claim always changes, not a counter that is given back.
+- [ ] An upsert that a retry repeats never clears or replaces an identity an earlier attempt already recorded: a smart
+      incident recorded before its window closed lost its incident id when the last attempt could not look it up again.
+      A check made beside it reads the identity that is kept, not the one the retry brings: whether the incident had
+      ended was read from the wrong one (found in review).
+- [ ] A record published before its work is finished can be acted on before the retry that rewrites it: every later write
+      (the close included) checks whether that happened and adds nothing the action should have covered. A retry listed an
+      incident linked after the smart incident was resolved as its member, so it stayed open under a resolved one (found in
+      review).
 - [ ] A script that stops a service or changes shared state sets the trap that undoes it before doing so, and clears it
       only after the undo: an interrupt between the two left the AI service stopped (alert-e2e.sh's fallback demo).
       A failed undo fails the script: the demo ended as passed with the service still stopped.
