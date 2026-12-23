@@ -17,6 +17,12 @@
 export const CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"] as const;
 export type CorsMethod = (typeof CORS_METHODS)[number];
 
+/** Max-Age is a count of whole seconds: digits only, or empty to leave the header out. */
+export function isValidMaxAge(raw: string): boolean {
+  const v = raw.trim();
+  return v === "" || /^\d+$/.test(v);
+}
+
 export interface CorsOptions {
   origin: string;
   methods: ReadonlyArray<CorsMethod>;
@@ -39,7 +45,7 @@ export function buildCorsHeaders(o: CorsOptions): string {
   if (methods) out += `Access-Control-Allow-Methods: ${methods}\n`;
   if (allowHeaders) out += `Access-Control-Allow-Headers: ${allowHeaders}\n`;
   if (expose) out += `Access-Control-Expose-Headers: ${expose}\n`;
-  if (maxAge) out += `Access-Control-Max-Age: ${maxAge}\n`;
+  if (maxAge && isValidMaxAge(maxAge)) out += `Access-Control-Max-Age: ${maxAge}\n`;
   if (o.credentials) out += "Access-Control-Allow-Credentials: true\n";
   return out.trim();
 }

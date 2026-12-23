@@ -49,3 +49,12 @@ describe("filterHttpStatuses", () => {
     expect(filterHttpStatuses("zzzz")).toEqual([]);
   });
 });
+
+describe("httpStatusData 203", () => {
+  it("describes 203 as RFC 9110 does", async () => {
+    const { HTTP_STATUSES } = await import("./httpStatusData");
+    expect(HTTP_STATUSES.find((s) => s.code === 203)?.description).toBe(
+      "A proxy modified the content of the origin server's successful response.",
+    );
+  });
+});

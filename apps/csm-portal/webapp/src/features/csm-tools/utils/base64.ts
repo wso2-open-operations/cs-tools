@@ -29,7 +29,8 @@ export function toBase64(str: string): string {
 
 /** Inverse of {@link toBase64}. Throws on malformed Base64. */
 export function fromBase64(b64: string): string {
-  return new TextDecoder().decode(base64ToBytes(b64));
+  // ignoreBOM keeps a leading U+FEFF in the text instead of dropping it.
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(base64ToBytes(b64));
 }
 
 /** Raw bytes of a standard Base64 string. Throws on malformed Base64. */
@@ -42,7 +43,9 @@ export function base64ToBytes(b64: string): Uint8Array {
 
 /** Turns a Base64URL string into standard padded Base64. */
 export function base64UrlToBase64(str: string): string {
-  let out = str.replace(/-/g, "+").replace(/_/g, "/");
+  // Line breaks and spaces are not part of the data: strip them before the
+  // length is measured for padding, so wrapped input decodes.
+  let out = str.replace(/[\t\n\f\r ]+/g, "").replace(/-/g, "+").replace(/_/g, "/");
   while (out.length % 4) out += "=";
   return out;
 }

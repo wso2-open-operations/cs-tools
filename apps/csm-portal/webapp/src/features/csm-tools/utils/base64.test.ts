@@ -78,3 +78,15 @@ describe("base64", () => {
     });
   });
 });
+
+describe("base64 robustness", () => {
+  it("keeps a leading byte order mark when decoding", () => {
+    const text = "\uFEFFhello";
+    expect(fromBase64(toBase64(text))).toBe(text);
+  });
+
+  it("decodes wrapped Base64URL by ignoring line breaks before padding", () => {
+    expect(decodeBase64UrlText("PHIv\nPg")).toEqual({ ok: true, value: "<r/>" });
+    expect(decodeBase64UrlText("PHIv\r\n Pg==")).toMatchObject({ ok: true });
+  });
+});

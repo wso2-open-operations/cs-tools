@@ -45,3 +45,27 @@ describe("json", () => {
     expect(minifyJson("[1,").ok).toBe(false);
   });
 });
+
+describe("json numbers are never changed", () => {
+  it("keeps a large integer and an out-of-range exponent when beautifying", () => {
+    expect(beautifyJson('{"id":9007199254740993,"x":1e400,"y":1.0,"z":-0}')).toEqual({
+      ok: true,
+      value: '{\n  "id": 9007199254740993,\n  "x": 1e400,\n  "y": 1.0,\n  "z": -0\n}',
+    });
+  });
+
+  it("keeps them when minifying", () => {
+    expect(minifyJson('{ "id" : 9007199254740993 , "x" : [ 1e400 , 2.50 ] , "e": {} , "a": [ ] }')).toEqual({
+      ok: true,
+      value: '{"id":9007199254740993,"x":[1e400,2.50],"e":{},"a":[]}',
+    });
+  });
+
+  it("keeps string escapes and structural characters inside strings", () => {
+    expect(minifyJson('{"a":"x\\"{,}\\\\","b":"\\u00e9"}')).toEqual({
+      ok: true,
+      value: '{"a":"x\\"{,}\\\\","b":"\\u00e9"}',
+    });
+    expect(beautifyJson("5")).toEqual({ ok: true, value: "5" });
+  });
+});

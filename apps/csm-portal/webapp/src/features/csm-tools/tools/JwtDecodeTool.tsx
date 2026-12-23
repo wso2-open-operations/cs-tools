@@ -15,11 +15,13 @@
 // under the License.
 
 import { Alert, Box, Button, Paper, Typography } from "@wso2/oxygen-ui";
-import { useMemo, useState, type JSX } from "react";
+import { useEffect, useMemo, useState, type JSX } from "react";
 import CopyButton from "@features/csm-tools/components/CopyButton";
 import ToolPanel from "@features/csm-tools/components/ToolPanel";
 import ToolTextField from "@features/csm-tools/components/ToolTextField";
 import { decodeJwt, type JwtExpiry } from "@features/csm-tools/utils/jwt";
+
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 function formatDate(at: Date): string {
   return `${at.toLocaleString()} (${at.toISOString()})`;
@@ -95,14 +97,25 @@ export default function JwtDecodeTool(): JSX.Element {
   const [now, setNow] = useState(() => new Date());
   const result = useMemo(() => (token.trim() ? decodeJwt(token, now) : null), [token, now]);
 
+  const decodedExpiry = result?.ok ? result.value.expiry : null;
+  const activeUntil = decodedExpiry?.kind === "active" ? decodedExpiry.at.getTime() : null;
+  // One timer, set for the moment the token expires, so the notice turns to
+  // "Expired" by itself. A delay past the timer limit is taken in steps.
+  useEffect(() => {
+    if (activeUntil === null) return undefined;
+    const delay = Math.min(Math.max(0, activeUntil - Date.now()) + 1, MAX_TIMER_MS);
+    const timer = window.setTimeout(() => setNow(new Date()), delay);
+    return () => window.clearTimeout(timer);
+  }, [activeUntil, now]);
+
   const onChange = (value: string): void => {
     setNow(new Date());
     setToken(value);
   };
 
   const decoded = result?.ok ? result.value : null;
-  const header = decoded ? JSON.stringify(decoded.header, null, 2) : "";
-  const payload = decoded ? JSON.stringify(decoded.payload, null, 2) : "";
+  const header = decoded ? decoded.headerText : "";
+  const payload = decoded ? decoded.payloadText : "";
 
   return (
     <ToolPanel

@@ -19,7 +19,7 @@ import { useState, type ChangeEvent, type JSX } from "react";
 import CopyButton from "@features/csm-tools/components/CopyButton";
 import ToolPanel from "@features/csm-tools/components/ToolPanel";
 import ToolTextField from "@features/csm-tools/components/ToolTextField";
-import { buildCorsHeaders, CORS_METHODS, type CorsMethod, type CorsOptions } from "@features/csm-tools/utils/cors";
+import { buildCorsHeaders, CORS_METHODS, isValidMaxAge, type CorsMethod, type CorsOptions } from "@features/csm-tools/utils/cors";
 
 const INITIAL: CorsOptions = {
   origin: "*",
@@ -86,6 +86,8 @@ export default function CorsBuilderTool(): JSX.Element {
         <TextField
           label="Access-Control-Max-Age (seconds)"
           type="number"
+          error={!isValidMaxAge(options.maxAge)}
+          helperText={isValidMaxAge(options.maxAge) ? undefined : "Use a whole number of seconds, such as 86400. The header is left out until it is."}
           value={options.maxAge}
           onChange={text("maxAge")}
           sx={{ width: 220 }}

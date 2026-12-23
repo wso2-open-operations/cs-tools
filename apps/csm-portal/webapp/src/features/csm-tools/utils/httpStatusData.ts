@@ -28,7 +28,7 @@ export const HTTP_STATUSES: ReadonlyArray<HttpStatus> = [
   { code: 200, name: "OK", description: "Request succeeded." },
   { code: 201, name: "Created", description: "Request succeeded and a new resource was created." },
   { code: 202, name: "Accepted", description: "Request received but not yet acted upon." },
-  { code: 203, name: "Non-Authoritative Information", description: "Returned metadata is from a third-party copy." },
+  { code: 203, name: "Non-Authoritative Information", description: "A proxy modified the content of the origin server's successful response." },
   { code: 204, name: "No Content", description: "No content to send for this request." },
   { code: 205, name: "Reset Content", description: "Client should reset the document view." },
   { code: 206, name: "Partial Content", description: "Only part of the resource is being delivered (range requests)." },

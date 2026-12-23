@@ -63,3 +63,13 @@ describe("uuid", () => {
     });
   });
 });
+
+describe("clampUuidCount numeric forms", () => {
+  it("reads exponents, truncates fractions, and falls back to 1 for non-numbers", () => {
+    expect(clampUuidCount("1e2")).toBe(100);
+    expect(clampUuidCount("2.9")).toBe(2);
+    expect(clampUuidCount("1e400")).toBe(1);
+    expect(clampUuidCount("5abc")).toBe(1);
+    expect(clampUuidCount(" 7 ")).toBe(7);
+  });
+});

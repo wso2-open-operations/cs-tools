@@ -16,7 +16,7 @@
 
 import { base64ToBytes, base64UrlToBase64 } from "./base64";
 import { fail, ok, type ToolResult } from "./result";
-import { formatXmlNode } from "./xml";
+import { formatXmlDocument, xmlParseError } from "./xml";
 
 async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream("deflate-raw");
@@ -76,5 +76,5 @@ export async function decodeSaml(input: string): Promise<ToolResult> {
   if (!xml.trim().startsWith("<")) return fail("Decoded content does not appear to be XML.");
 
   const doc = new DOMParser().parseFromString(xml, "application/xml");
-  return ok(doc.querySelector("parsererror") ? xml : formatXmlNode(doc.documentElement, 0, "  "));
+  return ok(xmlParseError(doc) !== null ? xml : formatXmlDocument(doc, "  "));
 }

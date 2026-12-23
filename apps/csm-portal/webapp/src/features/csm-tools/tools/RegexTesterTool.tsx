@@ -15,10 +15,11 @@
 // under the License.
 
 import { alpha, Alert, Box, Checkbox, FormControlLabel, FormGroup, TextField, Typography } from "@wso2/oxygen-ui";
-import { useMemo, useState, type ChangeEvent, type JSX } from "react";
+import { useState, type ChangeEvent, type JSX } from "react";
+import { REGEX_TIMEOUT_MS, useRegexRun } from "@features/csm-tools/hooks/useRegexRun";
 import ToolPanel from "@features/csm-tools/components/ToolPanel";
 import ToolTextField from "@features/csm-tools/components/ToolTextField";
-import { REGEX_MAX_MATCHES, runRegex, type RegexFlags } from "@features/csm-tools/utils/regex";
+import { REGEX_MAX_MATCHES, type RegexFlags } from "@features/csm-tools/utils/regex";
 
 const FLAG_LABELS: ReadonlyArray<{ flag: keyof RegexFlags; label: string }> = [
   { flag: "g", label: "g (global)" },
@@ -32,7 +33,8 @@ export default function RegexTesterTool(): JSX.Element {
   const [text, setText] = useState("");
   const [flags, setFlags] = useState<RegexFlags>({ g: true, i: false, m: false, s: false });
 
-  const result = useMemo(() => (pattern ? runRegex(pattern, flags, text) : null), [pattern, flags, text]);
+  const outcome = useRegexRun(pattern, flags, text);
+  const result = outcome.status === "done" ? outcome.result : null;
   const run = result?.ok ? result.value : null;
 
   return (
@@ -68,6 +70,17 @@ export default function RegexTesterTool(): JSX.Element {
         minRows={6}
         maxRows={16}
       />
+      {outcome.status === "running" && (
+        <Typography variant="body2" color="text.secondary" role="status">
+          Testing...
+        </Typography>
+      )}
+      {outcome.status === "timeout" && (
+        <Alert severity="warning" role="alert">
+          This pattern took longer than {REGEX_TIMEOUT_MS / 1000} seconds on this text and was stopped. It may backtrack
+          without end (for example nested repeats such as (a+)+); simplify it or shorten the text.
+        </Alert>
+      )}
       {result && !result.ok && (
         <Alert severity="error" role="alert">
           {result.error}

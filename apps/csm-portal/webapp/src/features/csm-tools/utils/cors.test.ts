@@ -15,7 +15,7 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { buildCorsHeaders, type CorsOptions } from "./cors";
+import { buildCorsHeaders, isValidMaxAge, type CorsOptions } from "./cors";
 
 const DEFAULTS: CorsOptions = {
   origin: "*",
@@ -57,5 +57,16 @@ describe("buildCorsHeaders", () => {
     expect(out).toContain("Access-Control-Allow-Methods: GET, DELETE, HEAD\n");
     expect(out).toContain("Access-Control-Expose-Headers: X-Request-Id\n");
     expect(out.endsWith("Access-Control-Allow-Credentials: true")).toBe(true);
+  });
+});
+
+describe("buildCorsHeaders Max-Age", () => {
+  it("emits digits only and leaves out anything else", () => {
+    expect(buildCorsHeaders({ ...DEFAULTS, maxAge: " 600 " })).toContain("Access-Control-Max-Age: 600");
+    for (const bad of ["1e3", "-5", "1.5", "60\nX-Evil: 1", "abc"]) {
+      expect(buildCorsHeaders({ ...DEFAULTS, maxAge: bad })).not.toContain("Max-Age");
+    }
+    expect(isValidMaxAge("")).toBe(true);
+    expect(isValidMaxAge("1e3")).toBe(false);
   });
 });

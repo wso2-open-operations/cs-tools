@@ -44,6 +44,20 @@ export interface RegexRun {
   truncated: boolean;
 }
 
+/** What the page sends the worker. */
+export interface RegexRequest {
+  id: number;
+  pattern: string;
+  flags: RegexFlags;
+  text: string;
+}
+
+/** What the worker sends back for the request with the same id. */
+export interface RegexResponse {
+  id: number;
+  result: ToolResult<RegexRun>;
+}
+
 /** A pattern like `.` over a long text would otherwise yield an unrenderable number of matches. */
 export const REGEX_MAX_MATCHES = 5000;
 

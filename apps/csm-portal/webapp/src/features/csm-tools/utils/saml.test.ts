@@ -83,3 +83,19 @@ describe("decodeSaml", () => {
     });
   });
 });
+
+describe("decodeSaml fidelity", () => {
+  it("decodes Base64 that was wrapped across lines", async () => {
+    const b64 = toBase64("<a><b>x</b></a>");
+    const wrapped = `${b64.slice(0, 8)}\n${b64.slice(8)}`;
+    expect(await decodeSaml(wrapped)).toEqual({ ok: true, value: "<a>\n  <b>x</b>\n</a>" });
+  });
+
+  it("keeps CDATA and escapes text in the formatted output", async () => {
+    const xml = "<a><b><![CDATA[ <x> ]]></b><c>1 &lt; 2</c></a>";
+    expect(await decodeSaml(toBase64(xml))).toEqual({
+      ok: true,
+      value: "<a>\n  <b><![CDATA[ <x> ]]></b>\n  <c>1 &lt; 2</c>\n</a>",
+    });
+  });
+});

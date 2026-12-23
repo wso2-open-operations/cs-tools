@@ -60,3 +60,14 @@ describe("htmlEntities", () => {
     });
   });
 });
+
+describe("decodeHtmlText leading whitespace", () => {
+  it("keeps whitespace that a reference decodes to at the start", () => {
+    expect(decodeHtmlText("&#32;hello")).toEqual({ ok: true, value: " hello" });
+    expect(decodeHtmlText("&#10;&#9;x")).toEqual({ ok: true, value: "\n\tx" });
+  });
+
+  it("still leaves pasted tags as text", () => {
+    expect(decodeHtmlText("<b>&#32;x")).toEqual({ ok: true, value: "<b> x" });
+  });
+});

@@ -16,7 +16,7 @@
 
 import { Box, Button } from "@wso2/oxygen-ui";
 import { Check, Copy } from "@wso2/oxygen-ui-icons-react";
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 
 interface CopyButtonProps {
   /** What is copied, so the button's name is specific ("Copy output"). */
@@ -51,21 +51,30 @@ export default function CopyButton({
   size = "small",
   variant = "outlined",
 }: CopyButtonProps): JSX.Element {
-  const [state, setState] = useState<CopyState>("idle");
+  // The outcome belongs to the text it was for: once the text changes, the
+  // button reads as idle again, and a copy that finishes for older text is ignored.
+  const [outcome, setOutcome] = useState<{ status: CopyState; text: string }>({ status: "idle", text: "" });
+  const state: CopyState = outcome.text === text ? outcome.status : "idle";
+  const currentText = useRef(text);
+  useEffect(() => {
+    currentText.current = text;
+  });
 
   useEffect(() => {
-    if (state === "idle") return undefined;
-    const timer = window.setTimeout(() => setState("idle"), RESET_MS);
+    if (outcome.status === "idle") return undefined;
+    const timer = window.setTimeout(() => setOutcome({ status: "idle", text: "" }), RESET_MS);
     return () => window.clearTimeout(timer);
-  }, [state]);
+  }, [outcome]);
 
   const copy = async (): Promise<void> => {
+    const requested = text;
+    let status: CopyState = "copied";
     try {
-      await navigator.clipboard.writeText(text);
-      setState("copied");
+      await navigator.clipboard.writeText(requested);
     } catch {
-      setState("failed");
+      status = "failed";
     }
+    if (currentText.current === requested) setOutcome({ status, text: requested });
   };
 
   return (

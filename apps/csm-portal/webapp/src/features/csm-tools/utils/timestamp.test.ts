@@ -81,3 +81,19 @@ describe("relativeTime", () => {
     expect(relativeTime(-31_536_000_000)).toBe("1 years from now");
   });
 });
+
+describe("convertTimestamp signed values", () => {
+  it("reads a negative number as seconds before 1970", () => {
+    expect(rows("-86400")["ISO 8601"]).toBe("1969-12-31T00:00:00.000Z");
+    expect(rows("-1000")["Unix (seconds)"]).toBe("-1000");
+  });
+
+  it("picks milliseconds by absolute size, and accepts a plus sign", () => {
+    expect(rows("-1700000000000")["Unix (ms)"]).toBe("-1700000000000");
+    expect(rows("+86400")["ISO 8601"]).toBe("1970-01-02T00:00:00.000Z");
+  });
+
+  it("still reads an ISO date", () => {
+    expect(rows("2030-01-01T00:00:00Z")["Unix (seconds)"]).toBe("1893456000");
+  });
+});

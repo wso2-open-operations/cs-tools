@@ -23,12 +23,13 @@ import { useAsyncTransform } from "@features/csm-tools/hooks/useAsyncTransform";
 import { hashAll, type HashRow } from "@features/csm-tools/utils/hash";
 import { ok, type ToolResult } from "@features/csm-tools/utils/result";
 
+// Only an empty box is blank here: spaces and line breaks are text with a hash of their own.
 async function hashResult(input: string): Promise<ToolResult<HashRow[]>> {
   return ok(await hashAll(input));
 }
 
 export default function HashTool(): JSX.Element {
-  const { input, result, setInput } = useAsyncTransform(hashResult);
+  const { input, result, setInput } = useAsyncTransform(hashResult, (value) => value === "");
   const rows = result?.ok ? result.value : [];
   return (
     <ToolPanel

@@ -1,8 +1,9 @@
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { toBase64 } from "@features/csm-tools/utils/base64";
+import { runRegex, type RegexRequest } from "@features/csm-tools/utils/regex";
 import Base64DecodeTool from "./Base64DecodeTool";
 import ChartDesignerTool from "./ChartDesignerTool";
 import CorsBuilderTool from "./CorsBuilderTool";
@@ -29,7 +30,35 @@ let setItemSpy: ReturnType<typeof vi.spyOn>;
 let consoleSpies: Array<ReturnType<typeof vi.spyOn>>;
 let xhrOpen: ReturnType<typeof vi.spyOn>;
 
+/**
+ * jsdom has no Worker. This stands in for the regex worker: it runs the same
+ * pure function on a microtask, or never answers when `hang` is set. It is
+ * local, like the real one: it makes no network call.
+ */
+const workers: Array<{ terminated: boolean }> = [];
+let hangWorkers = false;
+class FakeRegexWorker {
+  terminated = false;
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor() {
+    workers.push(this);
+  }
+  postMessage(req: RegexRequest): void {
+    if (hangWorkers) return;
+    queueMicrotask(() => {
+      if (!this.terminated) this.onmessage?.({ data: { id: req.id, result: runRegex(req.pattern, req.flags, req.text) } });
+    });
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
 beforeEach(() => {
+  workers.length = 0;
+  hangWorkers = false;
+  vi.stubGlobal("Worker", FakeRegexWorker);
   vi.stubGlobal("fetch", fetchSpy);
   Object.defineProperty(navigator, "sendBeacon", { value: beaconSpy, configurable: true });
   xhrOpen = vi.spyOn(XMLHttpRequest.prototype, "open");
@@ -145,6 +174,30 @@ describe("JWT decode", () => {
     expect(screen.getByText(/signature is not verified/i)).toBeInTheDocument();
   });
 
+  it("turns the notice to Expired by itself when exp passes, and shows big numbers unchanged", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
+      render(<JwtDecodeTool />);
+      const exp = Math.floor(Date.now() / 1000) + 60;
+      const raw = `${segment({ alg: "none" })}.${toBase64(`{"id":9007199254740993,"exp":${exp}}`).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.c2ln`;
+      type("JWT token", raw);
+      expect(screen.getByText(/^Not expired:/)).toBeInTheDocument();
+      expect(screen.getByLabelText("Payload")).toHaveTextContent('"id": 9007199254740993');
+      act(() => {
+        vi.advanceTimersByTime(59_000);
+      });
+      expect(screen.getByText(/^Not expired:/)).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      expect(screen.getByText(/^Expired:/)).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reports no exp and a malformed token", () => {
     render(<JwtDecodeTool />);
     type("JWT token", token({ sub: "x" }));
@@ -166,6 +219,16 @@ describe("generators", () => {
       within(list).getByText("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
     ).toBeInTheDocument();
     expectNothingLeft();
+  });
+
+  it("hashes whitespace-only input, and Clear resets", async () => {
+    render(<HashTool />);
+    type("Input", " ");
+    const list = await screen.findByLabelText("Hashes");
+    // MD5 of a single space.
+    await waitFor(() => expect(within(list).getByText("7215ee9c7d9dc229d2921a40e899ec5f")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByLabelText("Hashes")).not.toBeInTheDocument();
   });
 
   it("makes several UUIDs and offers Copy all", () => {
@@ -234,18 +297,57 @@ describe("utilities", () => {
     );
   });
 
-  it("highlights regex matches with elements, not markup", () => {
+  it("highlights regex matches with elements, not markup", async () => {
     const { container } = render(<RegexTesterTool />);
     type("Pattern", "<b>|\\d+");
     type("Test string", "x <b>bold</b> 42");
-    expect(screen.getByRole("status")).toHaveTextContent("2 matches found");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("2 matches found"));
     const marks = Array.from(container.querySelectorAll("mark")).map((m) => m.textContent);
     expect(marks).toEqual(["<b>", "42"]);
     // The pasted "<b>" is text: no <b> element exists in the output.
     expect(container.querySelector("b")).toBeNull();
     type("Pattern", "(");
-    expect(screen.getByRole("alert")).toHaveTextContent(/^Invalid regex: /);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Invalid regex: /);
     expectNothingLeft();
+  });
+
+  it("stops a regex that does not finish, shows a timeout, and recovers on new input", async () => {
+    vi.useFakeTimers();
+    try {
+      hangWorkers = true;
+      render(<RegexTesterTool />);
+      type("Pattern", "^(a+)+$");
+      type("Test string", "aaaaaaaaaaaaaaaaaaaaaaaaaaaa!");
+      expect(screen.getByRole("status")).toHaveTextContent("Testing...");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent(/took longer than 2 seconds/);
+      expect(workers[workers.length - 1].terminated).toBe(true);
+      // The page is still usable: a new input starts a fresh run.
+      hangWorkers = false;
+      type("Pattern", "a+");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.queryByText(/took longer/)).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("1 match found");
+      expectNothingLeft();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops the worker of an earlier input so its result cannot show", async () => {
+    hangWorkers = true;
+    render(<RegexTesterTool />);
+    type("Pattern", "a");
+    type("Test string", "aaa");
+    const first = workers[workers.length - 1];
+    hangWorkers = false;
+    type("Test string", "bbb");
+    expect(first.terminated).toBe(true);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("0 matches found"));
   });
 
   it("shows a line diff with its counts", () => {
@@ -435,10 +537,82 @@ describe("Image Editor", () => {
     render(<ImageEditorTool />);
     open();
     const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
-    fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10, pointerId: 1 });
-    fireEvent.pointerUp(canvas, { clientX: 60, clientY: 40, pointerId: 1 });
+    fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10, pointerId: 1, isPrimary: true, button: 0 });
+    fireEvent.pointerUp(canvas, { clientX: 60, clientY: 40, pointerId: 1, isPrimary: true, button: 0 });
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
     expectNothingLeft();
+  });
+
+  describe("a drag that is not committed", () => {
+    const press = { clientX: 10, clientY: 10, pointerId: 1, isPrimary: true, button: 0 };
+
+    it("is abandoned on pointer cancel and on lost capture: no preview stays and nothing is added", async () => {
+      const drawImage = vi.fn();
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+        return new Proxy(fakeContext(this), {
+          get: (t, prop) => (prop === "drawImage" ? drawImage : (t as never)[prop]),
+        });
+      } as never);
+      render(<ImageEditorTool />);
+      open();
+      const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
+      for (const end of [fireEvent.pointerCancel, fireEvent.lostPointerCapture]) {
+        fireEvent.pointerDown(canvas, press);
+        fireEvent.pointerMove(canvas, { ...press, clientX: 60, clientY: 40 });
+        expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+        const before = drawImage.mock.calls.length;
+        end(canvas, press);
+        // The display was repainted from the committed picture, and export is back.
+        expect(drawImage.mock.calls.length).toBeGreaterThan(before);
+        expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+        expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+        // A late pointer up has no drag to commit.
+        fireEvent.pointerUp(canvas, { ...press, clientX: 60, clientY: 40 });
+        expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+      }
+    });
+
+    it("ignores a non-primary pointer or a non-primary button", async () => {
+      render(<ImageEditorTool />);
+      open();
+      const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
+      fireEvent.pointerDown(canvas, { ...press, isPrimary: false });
+      expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+      fireEvent.pointerUp(canvas, { ...press, clientX: 60, clientY: 40, isPrimary: false });
+      fireEvent.pointerDown(canvas, { ...press, button: 2 });
+      expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+      fireEvent.pointerUp(canvas, { ...press, clientX: 60, clientY: 40, button: 2 });
+      expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    });
+
+    it("cannot export while a drag is active, and exports again once it ends", async () => {
+      render(<ImageEditorTool />);
+      open();
+      const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
+      fireEvent.pointerDown(canvas, press);
+      expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Download" }));
+      expect(anchorClick).not.toHaveBeenCalled();
+      fireEvent.pointerUp(canvas, { ...press, clientX: 60, clientY: 40 });
+      expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+    });
+
+    it("exports the committed canvas, never the display canvas that holds the preview", async () => {
+      const exported: HTMLCanvasElement[] = [];
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, cb: BlobCallback) {
+        exported.push(this);
+        cb(new Blob(["x"]));
+      } as never);
+      render(<ImageEditorTool />);
+      open();
+      const display = await screen.findByRole("img", { name: /^Image being edited/ });
+      fireEvent.click(screen.getByRole("button", { name: "Download" }));
+      expect(exported.length).toBeGreaterThan(0);
+      expect(exported).not.toContain(display);
+    });
   });
 
   it("adds a text label through a dialog, not a browser prompt", async () => {
@@ -447,7 +621,7 @@ describe("Image Editor", () => {
     open();
     const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
     fireEvent.click(screen.getByRole("button", { name: "Text" }));
-    fireEvent.pointerDown(canvas, { clientX: 5, clientY: 5, pointerId: 1 });
+    fireEvent.pointerDown(canvas, { clientX: 5, clientY: 5, pointerId: 1, isPrimary: true, button: 0 });
     type("Label text", "Jane Doe");
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled());

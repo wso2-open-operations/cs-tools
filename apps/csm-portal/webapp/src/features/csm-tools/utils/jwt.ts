@@ -15,6 +15,7 @@
 // under the License.
 
 import { fromBase64Url } from "./base64";
+import { layoutJson } from "./json";
 import { fail, ok, type ToolResult } from "./result";
 
 /** Where the token's `exp` claim puts it relative to a given moment. */
@@ -27,6 +28,10 @@ export type JwtExpiry =
 export interface DecodedJwt {
   header: unknown;
   payload: unknown;
+  /** The header as pretty-printed JSON with every number exactly as in the token. */
+  headerText: string;
+  /** The payload as pretty-printed JSON with every number exactly as in the token. */
+  payloadText: string;
   /** The third segment exactly as pasted. It is never checked. */
   signature: string;
   expiry: JwtExpiry;
@@ -40,12 +45,12 @@ function expiryOf(payload: unknown, now: Date): JwtExpiry {
   if (typeof exp !== "number" || !Number.isFinite(exp)) return { kind: "invalid" };
   const at = new Date(exp * 1000);
   if (Number.isNaN(at.getTime())) return { kind: "invalid" };
-  return now > at ? { kind: "expired", at } : { kind: "active", at };
+  return now.getTime() >= at.getTime() ? { kind: "expired", at } : { kind: "active", at };
 }
 
 /**
  * Reads a JWT's header and payload and works out where its `exp` claim
- * stands. The signature is not verified and nothing here says the token is
+ * stands (a token is expired from the instant `exp` is reached). The signature is not verified and nothing here says the token is
  * genuine: an unexpired token is only one whose `exp` is in the future.
  */
 export function decodeJwt(input: string, now: Date): ToolResult<DecodedJwt> {
@@ -56,17 +61,23 @@ export function decodeJwt(input: string, now: Date): ToolResult<DecodedJwt> {
   if (parts.length !== 3) return fail("Invalid JWT: expected 3 parts separated by dots.");
 
   let header: unknown;
+  let headerText: string;
   try {
-    header = JSON.parse(fromBase64Url(parts[0]));
+    const raw = fromBase64Url(parts[0]);
+    header = JSON.parse(raw);
+    headerText = layoutJson(raw.trim(), 2);
   } catch (e) {
     return fail(`Failed to decode JWT header: ${e instanceof Error ? e.message : "parse error"}`);
   }
   let payload: unknown;
+  let payloadText: string;
   try {
-    payload = JSON.parse(fromBase64Url(parts[1]));
+    const raw = fromBase64Url(parts[1]);
+    payload = JSON.parse(raw);
+    payloadText = layoutJson(raw.trim(), 2);
   } catch (e) {
     return fail(`Failed to decode JWT payload: ${e instanceof Error ? e.message : "parse error"}`);
   }
 
-  return ok({ header, payload, signature: parts[2], expiry: expiryOf(payload, now) });
+  return ok({ header, payload, headerText, payloadText, signature: parts[2], expiry: expiryOf(payload, now) });
 }

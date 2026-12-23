@@ -30,7 +30,11 @@ export interface AsyncTransform<T> {
  * changed is dropped. The conversion runs in the event handler, not in an
  * effect, and nothing is stored beyond component state.
  */
-export function useAsyncTransform<T>(convert: (input: string) => Promise<ToolResult<T>>): AsyncTransform<T> {
+export function useAsyncTransform<T>(
+  convert: (input: string) => Promise<ToolResult<T>>,
+  /** Input for which no conversion is run. Blank (whitespace only) input by default. */
+  isBlank: (value: string) => boolean = (value) => !value.trim(),
+): AsyncTransform<T> {
   const [input, setInputState] = useState("");
   const [result, setResult] = useState<ToolResult<T> | null>(null);
   const latest = useRef(0);
@@ -39,7 +43,7 @@ export function useAsyncTransform<T>(convert: (input: string) => Promise<ToolRes
     const id = ++latest.current;
     setInputState(value);
     setResult(null);
-    if (!value.trim()) return;
+    if (isBlank(value)) return;
     void convert(value).then((r) => {
       if (id === latest.current) setResult(r);
     });

@@ -34,7 +34,7 @@ export function relativeTime(diffMs: number): string {
 }
 
 /**
- * Reads digits as Unix seconds (or milliseconds when larger than 1e11) and
+ * Reads a signed whole number as Unix seconds (or milliseconds when its size exceeds 1e11) and
  * anything else as a date string, then lists it in several forms.
  * `nowMs` is passed in so the "Relative" row is the caller's to refresh.
  */
@@ -43,9 +43,10 @@ export function convertTimestamp(input: string, nowMs: number): ToolResult<Times
   if (!val) return fail("Please enter a timestamp or date string.");
 
   let date: Date;
-  if (/^\d+$/.test(val)) {
-    const n = parseInt(val, 10);
-    date = new Date(n > 1e11 ? n : n * 1000);
+  if (/^[+-]?\d+$/.test(val)) {
+    // Seconds or milliseconds by size alone, so a negative (pre-1970) value works too.
+    const n = Number(val);
+    date = new Date(Math.abs(n) > 1e11 ? n : n * 1000);
   } else {
     date = new Date(val);
   }

@@ -162,6 +162,9 @@ export default function ImageEditorTool(): JSX.Element {
   const estimateRef = useRef(0);
 
   const [hasImage, setHasImage] = useState(false);
+  // True while a drag shows a preview that is not yet in the picture. Export is
+  // off meanwhile: it only ever reads the committed canvas, never the preview.
+  const [dragging, setDragging] = useState(false);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // Bumped whenever the pixels change, to redraw and to re-estimate the file size.
   const [revision, setRevision] = useState(0);
@@ -359,7 +362,8 @@ export default function ImageEditorTool(): JSX.Element {
   };
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>): void => {
-    if (!baseRef.current) return;
+    // Only the primary button or contact draws; a second finger or the right button must not start or replace a drag.
+    if (!baseRef.current || e.button !== 0 || !e.isPrimary) return;
     const p = position(e);
     if (tool === "text") {
       setTextAt(p);
@@ -367,7 +371,16 @@ export default function ImageEditorTool(): JSX.Element {
       return;
     }
     dragRef.current = { start: p, pts: [p] };
+    setDragging(true);
     e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  /** Abandons a drag that will never be committed, and with it the preview. */
+  const cancelDrag = (): void => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDragging(false);
+    redraw();
   };
 
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>): void => {
@@ -394,6 +407,7 @@ export default function ImageEditorTool(): JSX.Element {
     const base = baseRef.current;
     if (!drag || !base) return;
     dragRef.current = null;
+    setDragging(false);
     const p = position(e);
     const ctx = context2d(base);
 
@@ -492,7 +506,7 @@ export default function ImageEditorTool(): JSX.Element {
 
   const download = (): void => {
     const base = baseRef.current;
-    if (!base) return;
+    if (!base || dragRef.current) return;
     base.toBlob(
       (blob) => {
         if (!blob) {
@@ -514,7 +528,7 @@ export default function ImageEditorTool(): JSX.Element {
 
   const copy = (): void => {
     const base = baseRef.current;
-    if (!base) return;
+    if (!base || dragRef.current) return;
     if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
       setNotice("Copying an image is not supported in this browser. Use Download.");
       return;
@@ -533,6 +547,7 @@ export default function ImageEditorTool(): JSX.Element {
     historyRef.current = [];
     indexRef.current = -1;
     dragRef.current = null;
+    setDragging(false);
     estimateRef.current++;
     setHasImage(false);
     setCrop(null);
@@ -701,10 +716,10 @@ export default function ImageEditorTool(): JSX.Element {
               </Typography>
             )}
             <Box sx={{ flexGrow: 1 }} />
-            <Button variant="contained" size="small" onClick={download}>
+            <Button variant="contained" size="small" disabled={dragging} onClick={download}>
               Download
             </Button>
-            <Button variant="outlined" size="small" onClick={copy}>
+            <Button variant="outlined" size="small" disabled={dragging} onClick={copy}>
               Copy
             </Button>
             <Button color="error" variant="text" size="small" onClick={reset}>
@@ -741,6 +756,8 @@ export default function ImageEditorTool(): JSX.Element {
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
+              onPointerCancel={cancelDrag}
+              onLostPointerCapture={cancelDrag}
               style={{ maxWidth: "100%", height: "auto", cursor: tool === "text" ? "text" : "crosshair", touchAction: "none" }}
             />
           </Box>

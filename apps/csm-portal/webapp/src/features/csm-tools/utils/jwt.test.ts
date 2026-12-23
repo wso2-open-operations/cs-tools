@@ -50,8 +50,8 @@ describe("decodeJwt", () => {
   });
 
   it("reports a token whose exp is ahead as active", () => {
-    const r = decodeJwt(makeToken({ exp: 1893456000 }), NOW);
-    expect(r.ok && r.value.expiry).toEqual({ kind: "active", at: new Date(1893456000 * 1000) });
+    const r = decodeJwt(makeToken({ exp: 4102444800 }), NOW);
+    expect(r.ok && r.value.expiry).toEqual({ kind: "active", at: new Date(4102444800 * 1000) });
   });
 
   it("reports no expiry when there is no exp claim", () => {
@@ -89,5 +89,24 @@ describe("decodeJwt", () => {
     expect(!badHeader.ok && badHeader.error.startsWith("Failed to decode JWT header")).toBe(true);
     const badPayload = decodeJwt(`${segment({})}.${segment("not json")}.x`, NOW);
     expect(!badPayload.ok && badPayload.error.startsWith("Failed to decode JWT payload")).toBe(true);
+  });
+});
+
+describe("decodeJwt expiry boundary and numbers", () => {
+  it("treats the instant of exp as expired (exclusive)", () => {
+    const r = decodeJwt(makeToken({ exp: 1893456000 }), NOW);
+    expect(r.ok && r.value.expiry).toEqual({ kind: "expired", at: new Date(1893456000 * 1000) });
+  });
+
+  it("is still active one millisecond before exp", () => {
+    const r = decodeJwt(makeToken({ exp: 1893456000 }), new Date(NOW.getTime() - 1));
+    expect(r.ok && r.value.expiry).toEqual({ kind: "active", at: new Date(1893456000 * 1000) });
+  });
+
+  it("shows header and payload numbers exactly as in the token", () => {
+    const token = `${segment('{"alg":"none","big":1.50}')}.${segment('{"id":9007199254740993,"x":1e400}')}.c2ln`;
+    const r = decodeJwt(token, NOW);
+    expect(r.ok && r.value.payloadText).toBe('{\n  "id": 9007199254740993,\n  "x": 1e400\n}');
+    expect(r.ok && r.value.headerText).toBe('{\n  "alg": "none",\n  "big": 1.50\n}');
   });
 });

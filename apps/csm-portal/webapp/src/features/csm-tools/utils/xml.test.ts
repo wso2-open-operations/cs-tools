@@ -58,3 +58,47 @@ describe("xml", () => {
     expect(minifyXml("<a>\n  <b>x</b>\n  <c/>\n</a>")).toEqual({ ok: true, value: "<a><b>x</b><c/></a>" });
   });
 });
+
+describe("xml fidelity", () => {
+  it("keeps CDATA content untouched when beautifying and minifying", () => {
+    const src = "<a><b><![CDATA[  <x> & y  ]]></b><c>t</c></a>";
+    expect(beautifyXml(src)).toEqual({ ok: true, value: "<a>\n  <b><![CDATA[  <x> & y  ]]></b>\n  <c>t</c>\n</a>" });
+    expect(minifyXml("<a>\n  <b><![CDATA[ \n <x> \n ]]></b>\n</a>")).toEqual({
+      ok: true,
+      value: "<a><b><![CDATA[ \n <x> \n ]]></b></a>",
+    });
+  });
+
+  it("escapes attribute values and text when writing", () => {
+    const r = beautifyXml('<a q="say &quot;hi&quot; &amp; &lt;go&gt;"><b>1 &lt; 2 &amp; 3</b><c>x</c></a>');
+    expect(r).toEqual({
+      ok: true,
+      value: '<a q="say &quot;hi&quot; &amp; &lt;go>">\n  <b>1 &lt; 2 &amp; 3</b>\n  <c>x</c>\n</a>',
+    });
+    const lone = beautifyXml("<a><b>1 &lt; 2</b></a>");
+    expect(lone).toEqual({ ok: true, value: "<a>\n  <b>1 &lt; 2</b>\n</a>" });
+  });
+
+  it("does not strip whitespace under xml:space=preserve, in either mode", () => {
+    const src = '<a><p xml:space="preserve">  keep \n me  <i>  x </i></p> <q/></a>';
+    expect(beautifyXml(src)).toEqual({
+      ok: true,
+      value: '<a>\n  <p xml:space="preserve">  keep \n me  <i>  x </i></p>\n  <q/>\n</a>',
+    });
+    expect(minifyXml(src)).toEqual({ ok: true, value: '<a><p xml:space="preserve">  keep \n me  <i>  x </i></p><q/></a>' });
+  });
+
+  it("keeps the space between inline elements in mixed content", () => {
+    expect(minifyXml("<p>a <b>x</b> <i>y</i></p>")).toEqual({ ok: true, value: "<p>a <b>x</b> <i>y</i></p>" });
+  });
+
+  it("accepts a valid element called parsererror and still rejects broken XML", () => {
+    expect(beautifyXml("<parsererror/>")).toEqual({ ok: true, value: "<parsererror/>" });
+    expect(minifyXml("<a><parsererror>x</parsererror></a>")).toEqual({
+      ok: true,
+      value: "<a><parsererror>x</parsererror></a>",
+    });
+    expect(beautifyXml("<parsererror><b></parsererror>").ok).toBe(false);
+    expect(minifyXml("<a><b></a>").ok).toBe(false);
+  });
+});

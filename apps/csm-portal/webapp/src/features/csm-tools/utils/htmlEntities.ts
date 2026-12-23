@@ -38,6 +38,8 @@ export function encodeHtmlText(input: string): ToolResult {
 export function decodeHtmlText(input: string): ToolResult {
   const val = input.trim();
   if (!val) return fail("Please enter an HTML-encoded string to decode.");
-  const doc = new DOMParser().parseFromString(val.replace(/</g, "&lt;"), "text/html");
+  // An explicit body container: without it the parser drops whitespace that a
+  // reference such as &#32; decodes to at the very start of the text.
+  const doc = new DOMParser().parseFromString(`<!doctype html><body>${val.replace(/</g, "&lt;")}`, "text/html");
   return ok(doc.body.textContent ?? "");
 }

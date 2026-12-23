@@ -20,7 +20,9 @@ export const UUID_MAX_COUNT = 100;
 
 /** How many UUIDs to make from the field's text: 1 to {@link UUID_MAX_COUNT}, 1 when unreadable. */
 export function clampUuidCount(raw: string): number {
-  return Math.min(UUID_MAX_COUNT, Math.max(1, parseInt(raw, 10) || 1));
+  const n = Number(raw.trim());
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(UUID_MAX_COUNT, Math.max(1, Math.trunc(n)));
 }
 
 /** Random (version 4) UUIDs from the browser's crypto source. */
