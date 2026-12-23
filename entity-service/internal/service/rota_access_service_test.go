@@ -630,7 +630,9 @@ func TestMoveTeamMemberRefusals(t *testing.T) {
 		"a non-member":      {&fakeRotaAccessRepo{internal: true}, "iaas", "kiwi", someoneID, "notfound", ""},
 		"a lead":            {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, Role: "lead", Lead: true}}, "iaas", "kiwi", someoneID, "conflict", "lead"},
 		"a responder tier":  {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, Role: "engineer", AlertTier: "T3"}}, "iaas", "kiwi", someoneID, "conflict", "T3 responder"},
-		"on both teams":     {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, OnTarget: true}}, "iaas", "kiwi", someoneID, "conflict", "both"},
+		// A slot held for another team on a rotation (migration 0391) names that team.
+		"another team's slot": {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, Role: "engineer", AlertTier: "T1", AlertTierTeam: "lyra"}}, "iaas", "kiwi", someoneID, "conflict", "T1 responder of lyra"},
+		"on both teams":       {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, OnTarget: true}}, "iaas", "kiwi", someoneID, "conflict", "both"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.repo.teamFamily = teams

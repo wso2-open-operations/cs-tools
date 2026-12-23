@@ -18,8 +18,8 @@ import { Box, Skeleton, Typography, alpha, useTheme } from "@wso2/oxygen-ui";
 import { Inbox } from "@wso2/oxygen-ui-icons-react";
 import { Bar, BarChart, Cell, XAxis } from "@wso2/oxygen-ui-charts-react";
 import { useState, type JSX, type SyntheticEvent } from "react";
-import type { BeWidgetPaletteColor } from "@api/backend/types";
 import type { PieSliceResult } from "@features/csm-dashboard/api/useWidgetPieData";
+import { distinctSliceColors } from "@features/csm-dashboard/utils/distinctSliceColors";
 import { useDarkMode } from "@utils/useDarkMode";
 
 // Taller than a plain single-line-label bar chart would need: the extra
@@ -94,16 +94,6 @@ function wrapAxisLabel(label: string): string[] {
   return lines;
 }
 
-/** Used in order when a slice's own config omits `color`. */
-const DEFAULT_COLOR_ROTATION: BeWidgetPaletteColor[] = [
-  "primary",
-  "warning",
-  "secondary",
-  "info",
-  "success",
-  "error",
-];
-
 interface DashboardBarChartProps {
   slices: PieSliceResult[];
   total: number;
@@ -141,10 +131,8 @@ export default function DashboardBarChart({
   const isDarkMode = useDarkMode();
   const [activeIndex, setActiveIndex] = useState<number | undefined>(undefined);
 
-  const colorFor = (slice: PieSliceResult, i: number): string => {
-    const key = slice.color ?? DEFAULT_COLOR_ROTATION[i % DEFAULT_COLOR_ROTATION.length];
-    return theme.palette[key].main;
-  };
+  // One colour per slice, never repeated while the palette has a spare.
+  const sliceColors = distinctSliceColors(slices, theme.palette);
 
   const axisTickColor = isDarkMode ? theme.palette.grey[400] : theme.palette.text.secondary;
 
@@ -303,8 +291,8 @@ export default function DashboardBarChart({
             {slices.map((slice, i) => (
               <Cell
                 key={slice.label}
-                fill={colorFor(slice, i)}
-                stroke={activeIndex === i ? colorFor(slice, i) : "none"}
+                fill={sliceColors[i]}
+                stroke={activeIndex === i ? sliceColors[i] : "none"}
                 strokeWidth={activeIndex === i ? 2 : 0}
               />
             ))}

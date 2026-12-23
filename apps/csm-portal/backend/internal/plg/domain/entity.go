@@ -254,21 +254,26 @@ const (
 	// thing to know about a conversation that is running long.
 	TierTrialExtended SubscriptionTier = "TRIAL_EXTENDED"
 	TierPayg          SubscriptionTier = "PAYG"
+	// TierSuspended is a customer whose trial has ended and who has not bought a
+	// subscription. It has no dates to record: the trial's own are kept.
+	TierSuspended SubscriptionTier = "SUSPENDED"
+	// TierEnterprise is a customer on a negotiated contract. It has no trial dates.
+	TierEnterprise SubscriptionTier = "ENTERPRISE"
 )
 
 // SubscriptionTierOrder is the display order for filters and the donut. It is
-// the commercial progression: arrive, try, try a bit longer, pay.
+// the commercial progression: arrive, try, try a bit longer, lapse, pay.
 var SubscriptionTierOrder = []SubscriptionTier{
-	TierFree, TierTrial, TierTrialExtended, TierPayg,
+	TierFree, TierTrial, TierTrialExtended, TierSuspended, TierPayg, TierEnterprise,
 }
 
 // ValidSubscriptionTier is the allow-list checked in the service layer.
 var ValidSubscriptionTier = map[SubscriptionTier]bool{
-	TierFree: true, TierTrial: true, TierTrialExtended: true, TierPayg: true,
+	TierFree: true, TierTrial: true, TierTrialExtended: true, TierSuspended: true, TierPayg: true, TierEnterprise: true,
 }
 
 // DatedTier reports whether a tier has an end date to record. Only TRIAL and
-// TRIAL_EXTENDED do; FREE and PAYG do not run out.
+// TRIAL_EXTENDED do; FREE, SUSPENDED and PAYG do not run out.
 func DatedTier(t SubscriptionTier) bool {
 	return t == TierTrial || t == TierTrialExtended
 }
@@ -422,6 +427,9 @@ type OrganizationSearchFilters struct {
 	PlaybookTask       string   `json:"playbookTask,omitempty"`
 	PlaybookAnswers    []string `json:"playbookAnswers,omitempty"`
 	PlaybookUnanswered *bool    `json:"playbookUnanswered,omitempty"`
+	// HealthStates matches an organisation with a pairing in any of these
+	// health states; a registration matches by its own. entity-service checks it.
+	HealthStates []HealthState `json:"healthStates,omitempty"`
 }
 
 // SearchOrganizationsRequest is the body of POST /organizations/search.
@@ -874,7 +882,7 @@ type ProductDetail struct {
 	TrialExtendedDate     *time.Time        `json:"trialExtendedDate"`
 	// CurrentPeriodEndDate is whichever of the two dates the CURRENT tier makes
 	// live, resolved in SQL by plg_current_period_end_date so the rule has one
-	// home. NULL on FREE and PAYG, which have no period that ends.
+	// home. NULL on FREE, SUSPENDED and PAYG, which have no period that ends.
 	CurrentPeriodEndDate *time.Time `json:"currentPeriodEndDate"`
 
 	// Acknowledgement.
@@ -996,13 +1004,14 @@ type RegistrationPlatform struct {
 
 // Dashboard drill-down dimensions: one per clickable overview chart.
 const (
-	DrilldownRegion         = "region"
-	DrilldownEntryProduct   = "entryProduct"
-	DrilldownUTMSource      = "utmSource"
-	DrilldownEmailClass     = "emailClassification"
-	DrilldownQualification  = "qualification"
-	DrilldownQualifiedByUTM = "qualifiedByUtm"
-	DrilldownTrend          = "registrationTrend"
+	DrilldownRegion              = "region"
+	DrilldownEntryProduct        = "entryProduct"
+	DrilldownActivatedProduct    = "activatedProduct"
+	DrilldownUTMCampaign         = "utmCampaign"
+	DrilldownEmailClass          = "emailClassification"
+	DrilldownQualification       = "qualification"
+	DrilldownQualifiedByCampaign = "qualifiedByCampaign"
+	DrilldownTrend               = "registrationTrend"
 )
 
 // DashboardDrilldownRequest is the body of POST /analytics/dashboard/registrations:
@@ -1028,7 +1037,7 @@ type DrilldownRegistration struct {
 	LifecycleStage      LifecycleStage `json:"lifecycleStage"`
 	StageName           string         `json:"stageName"`
 	Region              *string        `json:"region"`
-	UTMSource           *string        `json:"utmSource"`
+	UTMCampaign         *string        `json:"utmCampaign"`
 	EmailClassification *string        `json:"emailClassification"`
 	EligibilityOutcome  *string        `json:"eligibilityOutcome"`
 }
@@ -1303,21 +1312,24 @@ type DashboardAnalytics struct {
 	RegistrationsOverTime         TimeSeries       `json:"registrationsOverTime"`
 	// RegistrationsByEntryProduct counts each organisation once, under its earliest registration's product.
 	RegistrationsByEntryProduct []CountByLabel `json:"registrationsByEntryProduct"`
-	// UTMSources counts entry registrations by the utm_source of the landing URL.
-	UTMSources []CountByLabel `json:"utmSources"`
+	// ActivationsByProduct counts, per product, the organisations that first opened its
+	// console in the period.
+	ActivationsByProduct []CountByLabel `json:"activationsByProduct"`
+	// UTMCampaigns counts entry registrations by the utm_campaign of the landing URL.
+	UTMCampaigns []CountByLabel `json:"utmCampaigns"`
 	// RegistrationsByRegion counts entry registrations by the region they were registered in.
 	RegistrationsByRegion []CountByLabel `json:"registrationsByRegion"`
 	// EmailClassification counts entry registrations by the owner's email classification.
 	EmailClassification []CountByLabel `json:"emailClassification"`
 	// QualificationOverview counts entry registrations by eligibility outcome.
 	QualificationOverview []CountByLabel `json:"qualificationOverview"`
-	// QualifiedByUTM breaks the outcomes down by utm_source, entry registrations only;
-	// sources past the 10th are added together as OTHER.
-	QualifiedByUTM []UTMQualification `json:"qualifiedByUtm"`
+	// QualifiedByCampaign breaks the outcomes down by utm_campaign, entry registrations only;
+	// campaigns past the 10th are added together as OTHER.
+	QualifiedByCampaign []CampaignQualification `json:"qualifiedByCampaign"`
 }
 
-// UTMQualification is one utm_source's registrations by eligibility outcome.
-type UTMQualification struct {
+// CampaignQualification is one utm_campaign's registrations by eligibility outcome.
+type CampaignQualification struct {
 	Label       string `json:"label"`
 	Eligible    int    `json:"eligible"`
 	Monitor     int    `json:"monitor"`

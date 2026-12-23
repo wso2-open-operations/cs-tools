@@ -37,6 +37,8 @@ import {
 } from "@features/csm-cases/api/usePreCreateInlineImages";
 import RequiredMark from "@components/RequiredMark";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
+import CaseWatchListSection from "@features/csm-cases/components/CaseWatchListSection";
+import { useCreateWatchList } from "@features/csm-cases/hooks/useCreateWatchList";
 import ProjectSelectionField from "@features/csm-cases/components/ProjectSelectionField";
 import { useSearchDeployments } from "@features/csm-cases/api/useSearchDeployments";
 import { useDeployedProductOptions } from "@features/csm-cases/api/useDeployedProductOptions";
@@ -79,6 +81,7 @@ export default function CsmEngagementCreatePage(): JSX.Element {
   const backTarget = backState?.from ?? "/engagements";
 
   const [projectId, setProjectId] = useState(lockedProjectId);
+  const watchList = useCreateWatchList({ projectId });
   const [deploymentId, setDeploymentId] = useState("");
   const [deployedProductId, setDeployedProductId] = useState("");
   const [engagementType, setEngagementType] = useState<BeEngagementType | "">("");
@@ -110,6 +113,8 @@ export default function CsmEngagementCreatePage(): JSX.Element {
       !!engagementPaymentType &&
       subject.trim().length > 0 &&
       !isEmptyHtml(description) &&
+      // Hold submit until the project's contacts load so pre-filled watchers are not dropped.
+      !watchList.contactsLoading &&
       !submitting,
     [
       projectId,
@@ -120,11 +125,13 @@ export default function CsmEngagementCreatePage(): JSX.Element {
       subject,
       description,
       submitting,
+      watchList.contactsLoading,
     ],
   );
 
   const onProjectChange = (next: string): void => {
     setProjectId(next);
+    watchList.reset();
     setDeploymentId("");
     setDeployedProductId("");
   };
@@ -150,6 +157,7 @@ export default function CsmEngagementCreatePage(): JSX.Element {
     try {
       const created = await postCase.mutateAsync({
         type: "engagement",
+        ...watchList.watchListPayload,
         projectId,
         deploymentId,
         deployedProductId,
@@ -364,6 +372,22 @@ export default function CsmEngagementCreatePage(): JSX.Element {
                 ariaRequired
               />
             </Box>
+          </Grid>
+          <Grid size={{ xs: 12 }}>
+            <CaseWatchListSection
+              projectId={projectId}
+              watchers={watchList.watchers}
+              edits={watchList.edits}
+              onEditsChange={watchList.setEdits}
+              contacts={{
+                isLoading: watchList.contacts.isLoading,
+                isError: watchList.contacts.isError,
+                refetch: () => void watchList.contacts.refetch(),
+              }}
+              noEligibleContacts={watchList.noEligibleContacts}
+              disabled={submitting}
+              noun="engagement"
+            />
           </Grid>
         </Grid>
 

@@ -521,6 +521,9 @@ and `sme_rota_admin`. No schema change: the family of a team is read from
   appoint the head above them. Neither runs an SRE or SME rota by being a head.
 - **Reads are not limited by family**, for anyone: the catalogue, turns, leave,
   on-duty, edit markers and every Case Paging chain.
+  The one exception is in the CSM portal backend, not here: a caller holding only
+  `product_team` reads the catalogue, turns, leave, allocations, public holidays
+  and edit markers of the SME teams they belong to, and nothing else.
 - **Writes** go through `requireRotaWriter`: a lead edits their own team, a rota
   admin the teams of their family, a rota manager their own team.
 - **A rota manager is not a lead.** The tags, Generate month, Case Paging and
@@ -566,6 +569,41 @@ admins and rota managers are granted and taken back.
 - `GET /team-schedule/my-lead-teams` also returns `markerOnlyTeamKeys`, the
   teams held only as marker, so the page offers Generate month, the tags and
   Case Paging only where the reader leads the team or runs its family.
+
+## Responders on a rotation (0391)
+
+A Brazil rotation (`ALLO_BR`, or any kind whose `moves_to_team_key` names a CRE
+team on the chain) moves someone onto Americas for a span without making them a
+member. Case Paging still offers them as an Americas L0 responder:
+
+- **Listed** under Americas on their own membership (`homeTeamKey`/`homeTeamName`
+  on the row; `rotationMembers`): an engineer or sub lead of a CRE team with a
+  current or coming span onto it (not a member of it), or holding its slot
+  already (so a slot stays visible and clearable after the span ends or after
+  they are made a member). Never one of its leads. Picking checks the home team
+  is a CRE ABT or CRE team too.
+- **Picked** with `PATCH .../members/{id}` `{responderRank, teamKey}`: the slot
+  is held on the home row, `team_member.alert_tier` with `alert_tier_team_id` =
+  that team. The unique index is on `COALESCE(alert_tier_team_id, team_id)`, so
+  the home team's own slot of the same rank is a different one. Who may pick is
+  that team's rule (`canSetResponders`).
+- **Paged** as that team's: the team-members read reports the slot under that
+  team when tiers are asked for (as csm-notification-service asks), and the
+  readiness check counts it there. A plain member list (Rota Settings) is
+  unchanged.
+- **One slot per person**: their own team's or the rotation team's, never both
+  (409 naming the other), across all their memberships: a lent slot needs every
+  other membership free, an own slot (Case Paging or Rota Settings) needs none
+  holding a lent one. Both writes lock all the person's memberships first, in
+  id order (`oneSlotWithALentOne`), so two at once cannot both pass. Two
+  people's slots swapped at once can still deadlock; the write is retried
+  (3 tries, then a 409). Being made a lead or head of the team (Case Paging's
+  role change or the team's assign lead) clears the lent slot for it; assign
+  lead also clears the promoted row's own slots (a lead holds none) and is
+  retried on a deadlock like the paging writes. A lend checks again, under the
+  person's lock, that they are not a member of the team. Own slots on two
+  teams are left as before. A promotion clears it; Rota Settings keeps it on a
+  role change. Memberships, rotas and the worklog are untouched.
 
 ## Case Alerts settings (0233)
 
@@ -773,6 +811,51 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **0391 Responders on a rotation.** `team_member.alert_tier_team_id` (nullable,
+  references `team`), a check that it is never the row's own team and needs a
+  tier, and `team_member_alert_tier_unique` rebuilt on
+  `(COALESCE(alert_tier_team_id, team_id), alert_tier)`. Re-runnable; no row
+  changes. See "Responders on a rotation".
+
+- **Catalogue says who is active (no migration).** Each catalogue `members` and
+  `heads` entry carries `isActive` (`"user".is_active`; no recorded state counts
+  as active). Nobody is dropped, so the roster still shows somebody who left;
+  csm-scheduled-tasks leaves inactive leads off the rota-not-complete emails.
+  Each team also carries `leads`: every `lead` and `americas_team_lead` holder,
+  with no management filter, because somebody who leads one team and holds a
+  management role on another is in neither its `members` nor its `heads`.
+- **Product SME roster: access and board ties (no migration).** Product SME
+  leads lead their team and members' Rota Manager grants work; only active
+  internal members are on the roster or called; turn writes hold the member
+  row against a removal; a new team's type may not be taken; the team member
+  writes refuse these teams. Board events at the same second fail toward the
+  calls going on, held events past 3 days are not applied, a renamed Status
+  field stops counting, and a draft's Status carries over on conversion.
+- **0322 SME Git issue board events held.** `sme_git_issue_board_pending` (one
+  row per board event whose issue is not recorded yet; deleted when applied or
+  after 3 days), written only by GitHub's webhooks, so not audited. Additive
+  and re-runnable; see "What stops the calls, from the webhook".
+- **0321 SME Git issue team rotas.** The function
+  `team_schedule_ensure_sme_git_issue_rota` and, for every team in
+  `sme_git_issue_team`, a rota with a Day and a Night window. Additive and
+  re-runnable; see "The SME roster" under "SME leads for CRE case Git issues".
+- **0315 SME Git issue state from the webhook.** `sme_git_issue_state` (one row
+  per lower-case repository and issue number, with its node id),
+  `sme_git_issue_board_item` (one row per board item of such an issue) and
+  `sme_git_issue_board_value` (one row per item and single-select field),
+  written only by GitHub's webhooks, so not audited. Additive and re-runnable; see "What stops the calls,
+  from the webhook".
+- **0313 SME team members.** `sme_git_issue_member` (team, user, unique
+  together, audited), with every existing lead added as a member. Additive and
+  re-runnable.
+- **0312 Git issues filed from a case.** `case_github_issue` (one row per
+  repository and number, audited), recorded by the CSM portal backend; a new
+  row publishes `case.github_issue_opened` on the operations topic, queued in
+  `event_outbox` so a failed publish is retried. Additive and re-runnable.
+- **0311 SME leads for CRE case Git issues.** Adds the three `sme-*` product teams (`sme-integration`, `sme-apim`, `sme-iam`)
+  (only when no team holds the key), `sme_git_issue_team` (seeded with the three
+  repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,
+  all audited. Re-runnable; see "SME leads for CRE case Git issues".
 - **Rota import: replace cuts leave, template from the catalogue (no migration).** A `replace` also cuts the time away of each person in the file on the days their entries are worked (never a move); the response counts it as `leaveWrittenOver` and lists each cut in `leaveCuts`. `merge` is unchanged. The downloadable template is built from the catalogue for the rota on screen. `cutAbsencesTx` is the absence-cutting core `ApplyAbsence` and the import share.
 - **Rota import (no migration).** `POST /team-schedule/rotas/{code}/import` writes a whole SRE rota for a period from one JSON file (schema version 1, people by email), all or nothing, `?dryRun=true` to preview; see "Rota import (SRE)". `ApplyRange` / `ApplyAbsence` were split into a transaction-taking core and a begin/commit wrapper so the import reuses their rules unchanged.
 - **0238 Case Alerts: SME ladder values.** `paging_ladder_value` takes ladder

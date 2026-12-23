@@ -72,6 +72,7 @@ func TestEveryPlgRouteRequiresAnInternalCaller(t *testing.T) {
 		"POST /plg/ingest-failures":                                 true,
 		"POST /plg/registrations/validation-queue":                  true,
 		"PUT /plg/pairings/{orgPlatformId}/registration-validation": true,
+		"POST /plg/analytics/eligible-corporate-registrations":      true,
 	}
 	customer := fakeAccess{scope: service.AccessScope{ViewerEmail: "customer@example.com"}}
 	internal := fakeAccess{scope: service.AccessScope{Unrestricted: true}}

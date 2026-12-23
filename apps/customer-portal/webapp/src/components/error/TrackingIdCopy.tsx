@@ -24,6 +24,8 @@ interface TrackingIdCopyProps {
    *  `correlationId` field via `getErrorReferenceId`. Renders nothing when
    *  absent, so it's always safe to render unconditionally. */
   error?: unknown;
+  /** Text size of the ID. Defaults to the compact "caption". */
+  textVariant?: "caption" | "body2";
 }
 
 /**
@@ -34,6 +36,7 @@ interface TrackingIdCopyProps {
  */
 export default function TrackingIdCopy({
   error,
+  textVariant = "caption",
 }: TrackingIdCopyProps): JSX.Element | null {
   const referenceId = getErrorReferenceId(error);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
@@ -77,7 +80,7 @@ export default function TrackingIdCopy({
       }}
     >
       <Typography
-        variant="caption"
+        variant={textVariant}
         color="text.secondary"
         sx={{ fontFamily: "monospace" }}
       >

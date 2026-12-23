@@ -209,7 +209,7 @@ export function MultiLineChart({
   );
 }
 
-/** One bar per label, for free-text labels such as UTM sources. Zero rows are dropped. */
+/** One bar per label, for free-text labels such as UTM campaigns. Zero rows are dropped. */
 export function CountBarChart<T extends CountByLabel = CountByLabel>({
   data,
   humanize,

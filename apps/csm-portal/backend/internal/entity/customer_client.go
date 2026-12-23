@@ -151,6 +151,14 @@ func NewCustomerEntityClient(cfg CustomerEntityConfig) *CustomerEntityClient {
 // reached the portal as the generic "Invalid request payload." instead.
 const maxEntityErrBody = 4096
 
+// Health calls the entity service's own dependency-free GET /health (served on
+// its main port) and returns an error unless it answers 2xx. Used by the
+// portal's aggregating dependency health check, never on the request path.
+func (c *CustomerEntityClient) Health(ctx context.Context) error {
+	_, err := c.do(ctx, http.MethodGet, "/health", nil)
+	return err
+}
+
 // do executes an authenticated HTTP request against the entity service and
 // returns the raw JSON response body. The caller owns the returned slice.
 func (c *CustomerEntityClient) do(ctx context.Context, method, path string, body []byte) ([]byte, error) {

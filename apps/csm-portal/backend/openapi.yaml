@@ -52,9 +52,10 @@ paths:
         Aggregating dependency health check. Distinct from GET /health (a pure
         liveness probe): this checks SCIM Service, Updates Service, CSM
         Notification Service, CSM Integration Service, Engineering Entity
-        Service and CSM AI Integration Service (each optional except
-        SCIM/Updates). This backend's own core
-        entity-service is not checked here. Do not wire this up as the
+        Service, CSM AI Integration Service and this backend's own core
+        Entity Service (each optional except SCIM/Updates/Entity Service).
+        The Entity Service check hits its dependency-free GET /health, so it
+        proves the service is up, not that its database is. Do not wire this up as the
         liveness/restart probe — a downstream blip here must not restart or
         drain an otherwise-healthy instance.
       operationId: getHealthDependencies
@@ -18275,7 +18276,8 @@ paths:
       summary: List schedule teams, roles and slots.
       operationId: getTeamScheduleCatalogue
       description: >
-        Response is the entity service's payload, forwarded unchanged.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
+        For any other caller the response is the entity service's payload, forwarded unchanged.
       responses:
         "200":
           description: Ok.
@@ -21802,7 +21804,8 @@ paths:
       summary: Search rota assignments.
       operationId: searchTeamScheduleAssignments
       description: >
-        Body forwarded unchanged to the entity service.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
+        For any other caller the body is forwarded unchanged to the entity service; for product_team it is first rewritten to `family: SME` and `teamKeys` of their own teams.
       requestBody:
         required: true
         content:
@@ -21854,7 +21857,8 @@ paths:
       summary: Search absences.
       operationId: searchTeamScheduleAbsences
       description: >
-        Body forwarded unchanged to the entity service.
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
+        For any other caller the body is forwarded unchanged to the entity service; for product_team it is first rewritten to `teamKeys` of their own teams.
       requestBody:
         required: true
         content:
@@ -22140,6 +22144,7 @@ paths:
       summary: Public holidays of the given engineers over a date window.
       operationId: searchTeamSchedulePublicHolidays
       description: >
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         Each engineer's public holidays (their own location's, else their
         team's country: India for the India team, Sri Lanka otherwise), for the
         roster to shade. Not leave; moves no shift. Body is validated by the
@@ -22362,6 +22367,7 @@ paths:
       summary: Search confirmed customer engagement allocations.
       operationId: searchTeamScheduleEngagementAllocations
       description: >
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
         The confirmed customer engagement allocations of the given engineers
         over a date window, shown read-only on the team schedule. Body is
         validated by the entity service and forwarded unchanged; the response
@@ -22776,6 +22782,8 @@ paths:
     get:
       summary: Who changed the rota within a range.
       operationId: getTeamScheduleEditMarkers
+      description: >
+        A caller holding product_team without cs_engineer, admin or comment_updater (a viewer beside it does not lift this; comment_updater is never narrowed) sees just the SME teams they belong to: the response is narrowed to them, a request naming another team is 403, and a search by user ids (public holidays, engagement allocations) naming anyone off those teams is 403.
       parameters:
         - name: from
           in: query
@@ -28513,17 +28521,15 @@ components:
             properties:
               name:
                 type: string
-                enum: [SCIM Service, Updates Service, CSM Notification Service, CSM Integration Service, Engineering Entity Service, CSM AI Integration Service]
+                enum: [SCIM Service, Updates Service, CSM Notification Service, CSM Integration Service, Engineering Entity Service, CSM AI Integration Service, Entity Service]
               status:
                 type: string
                 description: >-
                   "down" only ever means a real check failed; "not_configured"
                   means this deployment has no base URL for that dependency
-                  (SCIM/Updates are always configured, so only see "ok"/"down").
+                  (SCIM/Updates/Entity Service are always configured, so only see "ok"/"down").
                   No failure detail is included — this endpoint is
-                  unauthenticated and public. This backend's own core
-                  entity-service is never listed here — see this path's own
-                  summary for why.
+                  unauthenticated and public.
                 enum: [ok, down, not_configured]
 
     PatchChangeRequestPayload:
@@ -29693,7 +29699,7 @@ components:
             type: string
           maxItems: 500
           description: |
-            Optional, `case` type only. People to add as watchers when the case is created.
+            Optional; not used for `announcement`. People to add as watchers when the case is created.
             Every entry must be an email address, or every entry a user ID (UUID); mixing the
             two is rejected. Registered contacts of the case's project are always eligible; a
             caller who is an internal user may also add internal users. Any ineligible entry
@@ -39133,9 +39139,19 @@ components:
                     type: array
                     items:
                       type: integer
-        utmSources:
+        activationsByProduct:
           type: array
-          description: Entry registrations by utm_source of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Organisations that first opened each product's console in the period (the pairing's activated_on, set from console events within the organisation's trial), busiest first.
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              count:
+                type: integer
+        utmCampaigns:
+          type: array
+          description: Entry registrations by utm_campaign of the landing URL, lower-cased; NOT_RECORDED when the signup carried none. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -39173,9 +39189,9 @@ components:
                 type: string
               count:
                 type: integer
-        qualifiedByUtm:
+        qualifiedByCampaign:
           type: array
-          description: Eligibility outcomes per utm_source (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest sources are listed and the rest are added together as OTHER.
+          description: Eligibility outcomes per utm_campaign (lower-cased) over each organisation's entry registration only, busiest first. The 10 busiest campaigns are listed and the rest are added together as OTHER.
           items:
             type: object
             properties:
@@ -39334,7 +39350,7 @@ components:
       properties:
         dimension:
           type: string
-          enum: [region, entryProduct, utmSource, emailClassification, qualification, qualifiedByUtm, registrationTrend]
+          enum: [region, entryProduct, activatedProduct, utmCampaign, emailClassification, qualification, qualifiedByCampaign, registrationTrend]
         label:
           type: string
           maxLength: 255
@@ -39342,7 +39358,7 @@ components:
         outcome:
           type: string
           enum: [ELIGIBLE, MONITOR, EXCLUDED, NOT_ASSESSED]
-          description: Only for qualifiedByUtm.
+          description: Only for qualifiedByCampaign.
         series:
           type: string
           maxLength: 255
@@ -39397,7 +39413,7 @@ components:
               region:
                 nullable: true
                 type: string
-              utmSource:
+              utmCampaign:
                 nullable: true
                 type: string
               emailClassification:
@@ -39667,6 +39683,12 @@ components:
             type: string
         subscriptionTiers:
           type: array
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `SUSPENDED` (the trial ended and nothing was bought), `PAYG` or `ENTERPRISE`."
+          items:
+            type: string
+        healthStates:
+          type: array
+          description: "`NONE`, `HEALTHY` or `AT_RISK`. The organisation search matches an organisation with a pairing in any of them; the registration search matches the row's own."
           items:
             type: string
         ownerIds:
@@ -39839,7 +39861,7 @@ components:
           description: "`NONE` (not yet marked), `HEALTHY` or `AT_RISK`."
         subscriptionTier:
           type: string
-          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED` or `PAYG`."
+          description: "`FREE`, `TRIAL`, `TRIAL_EXTENDED`, `SUSPENDED` (the trial ended and nothing was bought), `PAYG` or `ENTERPRISE`."
         reason:
           type: string
           description: Required whenever a tracked axis changes. Must not be blank.

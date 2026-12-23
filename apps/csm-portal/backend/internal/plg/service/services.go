@@ -516,8 +516,8 @@ func NewAnalyticsService(repo repository.AnalyticsRepository) AnalyticsService {
 
 // drilldownDimensions are the chart segments entity-service can list.
 var drilldownDimensions = map[string]bool{
-	"region": true, "entryProduct": true, "utmSource": true, "emailClassification": true,
-	"qualification": true, "qualifiedByUtm": true, "registrationTrend": true,
+	"region": true, "entryProduct": true, "activatedProduct": true, "utmCampaign": true, "emailClassification": true,
+	"qualification": true, "qualifiedByCampaign": true, "registrationTrend": true,
 }
 
 var drilldownOutcomes = map[string]bool{"ELIGIBLE": true, "MONITOR": true, "EXCLUDED": true, "NOT_ASSESSED": true}
@@ -539,8 +539,8 @@ func (s *analyticsService) DashboardDrilldown(ctx context.Context, req domain.Da
 	if strings.TrimSpace(req.Label) == "" || utf8.RuneCountInString(req.Label) > maxDrilldownLabelRunes {
 		return nil, apierror.Validation("label is required and at most 255 characters")
 	}
-	if req.Outcome != "" && (req.Dimension != "qualifiedByUtm" || !drilldownOutcomes[req.Outcome]) {
-		return nil, apierror.Validation("outcome applies only to qualifiedByUtm: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED")
+	if req.Outcome != "" && (req.Dimension != "qualifiedByCampaign" || !drilldownOutcomes[req.Outcome]) {
+		return nil, apierror.Validation("outcome applies only to qualifiedByCampaign: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED")
 	}
 	if req.Series != "" && (req.Dimension != "registrationTrend" || utf8.RuneCountInString(req.Series) > maxDrilldownLabelRunes) {
 		return nil, apierror.Validation("series applies only to registrationTrend, at most 255 characters")

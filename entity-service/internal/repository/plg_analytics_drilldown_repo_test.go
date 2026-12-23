@@ -48,14 +48,14 @@ func TestFoldedPredicateMatchesTheDashboardsFolding(t *testing.T) {
 }
 
 // Stored sources are lower-cased and every synthetic label is upper-case, and
-// the label is matched case-sensitively, so a real source can never be taken for
+// the label is matched case-sensitively, so a real campaign can never be taken for
 // a synthetic bucket, even one spelled like it.
-func TestUTMPredicateNeverMistakesARealSourceForABucket(t *testing.T) {
-	for _, label := range []string{"other", "other (utm_source)", "not_recorded"} {
+func TestUTMPredicateNeverMistakesARealCampaignForABucket(t *testing.T) {
+	for _, label := range []string{"other", "other (utm_campaign)", "not_recorded"} {
 		b := &argBuilder{}
 		got := utmPredicate(b, label)
 		if !strings.Contains(got, "= $1") || strings.Contains(got, "NOT IN") || b.list()[0] != label {
-			t.Fatalf("real source %q became %q with args %v", label, got, b.list())
+			t.Fatalf("real campaign %q became %q with args %v", label, got, b.list())
 		}
 	}
 }
