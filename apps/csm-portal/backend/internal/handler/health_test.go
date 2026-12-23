@@ -105,7 +105,7 @@ func TestHealthHandler_GetHealthDependencies_NotConfiguredIsNotDown(t *testing.T
 	}
 	for _, d := range resp.Dependencies {
 		switch d.Name {
-		case "CSM Notification Service", "CSM Integration Service", "Engineering Entity Service", "CSM AI Integration Service", "Entity Service":
+		case "CSM Notification Service", "CSM Integration Service", "Engineering Entity Service", "CSM AI Integration Service", "Customer Entity Service":
 			if d.Status != "not_configured" {
 				t.Errorf("%s status = %q, want not_configured", d.Name, d.Status)
 			}
@@ -130,7 +130,7 @@ func TestHealthHandler_GetHealthDependencies_EntityService(t *testing.T) {
 		resp := decodeJSON[HealthDependenciesResponse](t, w)
 		found := false
 		for _, d := range resp.Dependencies {
-			if d.Name == "Entity Service" {
+			if d.Name == "Customer Entity Service" {
 				found = true
 				if d.Status != tc.want {
 					t.Errorf("%s: status = %q, want %q", tc.name, d.Status, tc.want)
@@ -138,7 +138,7 @@ func TestHealthHandler_GetHealthDependencies_EntityService(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("%s: no Entity Service entry", tc.name)
+			t.Errorf("%s: no Customer Entity Service entry", tc.name)
 		}
 	}
 }
