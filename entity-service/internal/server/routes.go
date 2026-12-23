@@ -2139,24 +2139,30 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// construction above) -- matches the eventPublishFailureHandler
 	// pattern below: referencing a method on a nil handler here would
 	// panic at server startup, before any request ever arrives.
+	//
+	// Writes, and the manager and history reads, are internalOnly: these
+	// tables have no row-level security and the services take no caller
+	// scope. The three reads left open (the knowledge-base list, article
+	// search and article by id) are also made by the public knowledge
+	// portal's backend with its own service credential.
 	if kbArticleHandler != nil {
-		mux.HandleFunc("POST /kb-articles", kbArticleHandler.CreateKBArticle)
+		mux.HandleFunc("POST /kb-articles", internalOnly(accessSvc, kbArticleHandler.CreateKBArticle))
 		mux.HandleFunc("GET /kb-articles/{id}", kbArticleHandler.GetKBArticle)
 		mux.HandleFunc("POST /kb-articles/search", kbArticleHandler.SearchKBArticles)
-		mux.HandleFunc("PATCH /kb-articles/{id}/state", kbArticleHandler.PatchKBArticleState)
-		mux.HandleFunc("POST /kb-manager-users/search", kbManagerUserHandler.SearchKBManagerUsers)
-		mux.HandleFunc("POST /kb-manager-users", kbManagerUserHandler.CreateKBManagerUser)
-		mux.HandleFunc("DELETE /kb-manager-users", kbManagerUserHandler.DeleteKBManagerUser)
-		mux.HandleFunc("POST /kb-manager-groups/search", kbManagerGroupHandler.SearchKBManagerGroups)
-		mux.HandleFunc("POST /kb-manager-groups", kbManagerGroupHandler.CreateKBManagerGroup)
-		mux.HandleFunc("DELETE /kb-manager-groups", kbManagerGroupHandler.DeleteKBManagerGroup)
-		mux.HandleFunc("PATCH /kb-articles/{id}", kbArticleHandler.PatchKBArticleContent)
+		mux.HandleFunc("PATCH /kb-articles/{id}/state", internalOnly(accessSvc, kbArticleHandler.PatchKBArticleState))
+		mux.HandleFunc("POST /kb-manager-users/search", internalOnly(accessSvc, kbManagerUserHandler.SearchKBManagerUsers))
+		mux.HandleFunc("POST /kb-manager-users", internalOnly(accessSvc, kbManagerUserHandler.CreateKBManagerUser))
+		mux.HandleFunc("DELETE /kb-manager-users", internalOnly(accessSvc, kbManagerUserHandler.DeleteKBManagerUser))
+		mux.HandleFunc("POST /kb-manager-groups/search", internalOnly(accessSvc, kbManagerGroupHandler.SearchKBManagerGroups))
+		mux.HandleFunc("POST /kb-manager-groups", internalOnly(accessSvc, kbManagerGroupHandler.CreateKBManagerGroup))
+		mux.HandleFunc("DELETE /kb-manager-groups", internalOnly(accessSvc, kbManagerGroupHandler.DeleteKBManagerGroup))
+		mux.HandleFunc("PATCH /kb-articles/{id}", internalOnly(accessSvc, kbArticleHandler.PatchKBArticleContent))
 		mux.HandleFunc("GET /knowledge-bases", knowledgeBaseHandler.ListKnowledgeBases)
-		mux.HandleFunc("POST /knowledge-bases", knowledgeBaseHandler.CreateKnowledgeBase)
-		mux.HandleFunc("PATCH /knowledge-bases/{id}", knowledgeBaseHandler.UpdateKnowledgeBaseName)
-		mux.HandleFunc("PATCH /knowledge-bases/{id}/active", knowledgeBaseHandler.SetKnowledgeBaseActive)
-		mux.HandleFunc("DELETE /kb-articles/{id}", kbArticleHandler.DeleteKBArticle)
-		mux.HandleFunc("GET /kb-articles/{id}/history", kbArticleHandler.ListKBArticleHistory)
+		mux.HandleFunc("POST /knowledge-bases", internalOnly(accessSvc, knowledgeBaseHandler.CreateKnowledgeBase))
+		mux.HandleFunc("PATCH /knowledge-bases/{id}", internalOnly(accessSvc, knowledgeBaseHandler.UpdateKnowledgeBaseName))
+		mux.HandleFunc("PATCH /knowledge-bases/{id}/active", internalOnly(accessSvc, knowledgeBaseHandler.SetKnowledgeBaseActive))
+		mux.HandleFunc("DELETE /kb-articles/{id}", internalOnly(accessSvc, kbArticleHandler.DeleteKBArticle))
+		mux.HandleFunc("GET /kb-articles/{id}/history", internalOnly(accessSvc, kbArticleHandler.ListKBArticleHistory))
 	}
 
 	mux.HandleFunc("POST /call-requests", callRequestHandler.CreateCallRequest)
