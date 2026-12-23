@@ -31829,8 +31829,7 @@ components:
         timezone:
           type: string
         userType:
-          type: string
-          enum: [internal, customer]
+          $ref: '#/components/schemas/UserType'
         createdOn:
           type: string
           format: date-time
