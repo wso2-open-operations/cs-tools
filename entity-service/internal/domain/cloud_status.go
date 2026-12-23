@@ -263,3 +263,16 @@ type ClaimCloudStatusWebhookRequest struct {
 	ID         string `json:"-"`
 	ClaimToken string `json:"claimToken"`
 }
+
+// CloudStatusSnapshotPublishResponse is the outcome of publishing every
+// registered cloud's snapshot (POST /internal/cloud-status/snapshots and the
+// heartbeat).
+type CloudStatusSnapshotPublishResponse struct {
+	// Clouds is how many registered clouds were attempted.
+	Clouds int `json:"clouds"`
+	// Published is how many snapshots left this service.
+	Published int `json:"published"`
+	// Failed names the clouds whose snapshot could not be built or
+	// published, sorted.
+	Failed []string `json:"failed"`
+}

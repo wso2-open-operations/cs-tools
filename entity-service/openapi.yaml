@@ -3364,6 +3364,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /internal/cloud-status/snapshots:
+    post:
+      summary: >-
+        Internal-caller-only. Publishes every registered cloud's complete
+        public status as a cloud_status.snapshot event on the operations
+        topic: the monitors, incidents and availabilities documents the
+        /cloud-status endpoints serve, in one message per cloud, for the
+        status pages that take snapshots instead of polling. The same
+        snapshot is published for the clouds an outage write touches, and
+        for every cloud on the CLOUD_STATUS_SNAPSHOT_INTERVAL heartbeat;
+        this endpoint publishes on demand, to make a page current now or to
+        try the path out. One cloud's failure does not stop the others.
+      operationId: publishCloudStatusSnapshots
+      responses:
+        "200":
+          description: Every cloud was attempted. Failed names those whose snapshot could not be built or published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudStatusSnapshotPublishResult'
+        "401":
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Not an internal caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: InternalServerError, including no operations topic configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /internal/cloud-status/pending:
     get:
       summary: >-
@@ -52564,6 +52602,21 @@ components:
           description: >-
             Subjects whose computation errored. Non-zero is a fault; the
             entity-service log names each one and its commitment.
+    CloudStatusSnapshotPublishResult:
+      type: object
+      required: [clouds, published, failed]
+      properties:
+        clouds:
+          type: integer
+          description: Registered clouds attempted.
+        published:
+          type: integer
+          description: Snapshots that left this service.
+        failed:
+          type: array
+          description: Clouds whose snapshot could not be built or published, sorted.
+          items:
+            type: string
     CloudStatusSweepResult:
       type: object
       properties:
