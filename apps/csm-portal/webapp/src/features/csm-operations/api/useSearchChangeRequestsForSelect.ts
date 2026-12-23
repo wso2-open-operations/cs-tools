@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { clampSearchQuery } from "@utils/searchQuery";
 import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
@@ -40,7 +41,7 @@ export function useSearchChangeRequestsForSelect(
   enabled: boolean,
 ): UseQueryResult<BeChangeRequestSearchView[], Error> {
   const api = useBackendApi();
-  const q = query.trim();
+  const q = clampSearchQuery(query);
 
   return useQuery<BeChangeRequestSearchView[], Error>({
     queryKey: [ApiQueryKeys.CHANGE_REQUESTS_SEARCH_FOR_SELECT, q],
