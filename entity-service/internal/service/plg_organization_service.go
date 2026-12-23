@@ -46,6 +46,9 @@ func validateOrganizationFilters(f *domain.OrganizationSearchFilters) error {
 	if err := validateEnums("subscriptionTier", f.SubscriptionTiers, domain.ValidSubscriptionTier); err != nil {
 		return err
 	}
+	if err := validateEnums("healthState", f.HealthStates, domain.ValidHealthState); err != nil {
+		return err
+	}
 	if err := plgValidateUUIDs("filters.ownerIds", f.OwnerIDs); err != nil {
 		return err
 	}

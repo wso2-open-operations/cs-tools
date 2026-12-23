@@ -46,6 +46,25 @@ export interface ChatDto {
   state: EntityReference | null;
 }
 
+/** GET /conversations/{id}/messages. */
+export interface ChatMessagesDto {
+  comments: ChatMessageDto[] | null;
+  totalRecords: number;
+  limit: number;
+  offset: number;
+  hasMore?: boolean;
+}
+
+export interface ChatMessageDto {
+  id: string;
+  content: string | null;
+  type?: string | null;
+  createdOn: string | null;
+  createdBy?: string | null;
+  createdByFirstName?: string | null;
+  createdByLastName?: string | null;
+}
+
 export interface GetChatsRequestDto {
   filters?: {
     stateKeys?: number[];

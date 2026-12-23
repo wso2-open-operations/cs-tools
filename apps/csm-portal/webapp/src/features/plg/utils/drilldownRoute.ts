@@ -26,10 +26,11 @@ export type DrilldownQuery = Omit<DashboardDrilldownRequest, "pagination" | "fro
 const DIMENSIONS: ReadonlySet<string> = new Set<DrilldownDimension>([
   "region",
   "entryProduct",
-  "utmSource",
+  "activatedProduct",
+  "utmCampaign",
   "emailClassification",
   "qualification",
-  "qualifiedByUtm",
+  "qualifiedByCampaign",
   "registrationTrend",
 ]);
 

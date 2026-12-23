@@ -131,6 +131,11 @@ type Attachment struct {
 	ContentType string
 	// Content is the raw file.
 	Content []byte
+	// Inline marks the file as part of the message body, shown where the HTML refers to it as
+	// <img src="cid:<ContentID>">, instead of as an attachment. It needs a ContentID.
+	Inline bool
+	// ContentID names an inline file (without angle brackets), referenced from the HTML as cid:<ContentID>.
+	ContentID string
 }
 
 // MarshalJSON writes the content as a JSON array of byte values. The email
@@ -146,7 +151,9 @@ func (a Attachment) MarshalJSON() ([]byte, error) {
 		ContentName string `json:"contentName"`
 		ContentType string `json:"contentType"`
 		Attachment  []int  `json:"attachment"`
-	}{a.ContentName, a.ContentType, values})
+		Inline      bool   `json:"inline,omitempty"`
+		ContentID   string `json:"contentId,omitempty"`
+	}{a.ContentName, a.ContentType, values, a.Inline, a.ContentID})
 }
 
 // maxSendEmailResponse caps how much of a send-email response is read:

@@ -14,7 +14,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { NESTED_LIST_SX } from "@components/rich-text-editor/nestedListSx";
 import type { CaseDetailsDetailsPanelProps } from "@features/support/types/supportComponents";
 import {
   Autocomplete,
@@ -54,8 +53,6 @@ import { useGetCaseFeedback } from "@features/support/api/useGetCaseFeedback";
 import { customerWatcherEmails, diffWatchList, isCustomerWatcher, isRegisteredContact } from "@features/support/utils/watchList";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useSuccessBanner } from "@context/success-banner/SuccessBannerContext";
-import DOMPurify from "dompurify";
-import { DESCRIPTION_PURIFY_CONFIG } from "@utils/common";
 import { getSeverityLegendColor } from "@features/dashboard/utils/dashboard";
 import AssignedEngineerDisplay from "@case-details-details/AssignedEngineerDisplay";
 import CaseDetailsCard from "@case-details-details/CaseDetailsCard";
@@ -487,57 +484,22 @@ export default function CaseDetailsDetailsPanel({
         </Box>
       </CaseDetailsCard>
 
-      {isServiceRequest ? (
+      {!isServiceRequest && data?.variables && data.variables.length > 0 && (
         <CaseDetailsCard
-          title="Description"
+          title="Request details"
           icon={<FileText size={20} aria-hidden />}
         >
-          {data?.description ? (
-            <Box
-              component="div"
-              sx={{
-                typography: "body2",
-                color: "text.primary",
-                "& p": { mb: 0.5 },
-                "& p:last-child": { mb: 0 },
-                ...NESTED_LIST_SX,
-                "& code": {
-                  display: "block",
-                  p: 1,
-                  bgcolor: "action.hover",
-                  fontSize: "0.875rem",
-                  whiteSpace: "pre-wrap",
-                  overflowWrap: "break-word",
-                },
-              }}
-              // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized with DOMPurify
-              dangerouslySetInnerHTML={{
-                __html: DOMPurify.sanitize(data.description, DESCRIPTION_PURIFY_CONFIG),
-              }}
-            />
-          ) : (
-            <Typography {...valueSx}>Nothing</Typography>
-          )}
+          <Stack spacing={2}>
+            {data.variables.map((v, i) => (
+              <Box key={`${v.name}-${i}`}>
+                <Typography {...labelSx}>{formatValue(v.name)}</Typography>
+                <Typography {...valueSx} sx={{ whiteSpace: "pre-wrap" }}>
+                  {stripHtml(v.value ?? "") || formatValue(v.value)}
+                </Typography>
+              </Box>
+            ))}
+          </Stack>
         </CaseDetailsCard>
-      ) : (
-        data?.variables &&
-        data.variables.length > 0 && (
-          <CaseDetailsCard
-            title="Request details"
-            icon={<FileText size={20} aria-hidden />}
-          >
-            <Stack spacing={2}>
-              {data.variables.map((v, i) => (
-                <Box key={`${v.name}-${i}`}>
-                  <Typography {...labelSx}>{formatValue(v.name)}</Typography>
-                  <Typography {...valueSx} sx={{ whiteSpace: "pre-wrap" }}>
-                    {stripHtml(v.value ?? "") || formatValue(v.value)}
-                  </Typography>
-                </Box>
-              ))}
-            </Stack>
-          </CaseDetailsCard>
-        )
       )}
 
       {/* Section 2: Escalation Levels */}

@@ -447,6 +447,12 @@ export interface PagingChainMember {
   role: string;
   /** 1, 2 or 3 for the team's 1st, 2nd or 3rd responder (Tier 1); 0 for none. */
   responderRank: number;
+  /** Set on a person a rotation (the Brazil rotation) moves onto this team
+   *  who is not its member: their own team, whose membership `membershipId`
+   *  is. They may be picked as this team's responder only; a pick sends
+   *  `teamKey` so it is held for this team. */
+  homeTeamKey?: string;
+  homeTeamName?: string;
   /** Whether the reader may change or remove this person's paging number. */
   canEditPhone?: boolean;
   pagingPhone?: PagingPhone | null;
@@ -481,7 +487,7 @@ export type PagingRole =
 
 /** Exactly one change to one membership. */
 export type PagingMemberChange =
-  | { membershipId: string; responderRank: number }
+  | { membershipId: string; responderRank: number; teamKey?: string }
   | { membershipId: string; role: PagingRole };
 
 /** The paging chains the readiness check answers for. */

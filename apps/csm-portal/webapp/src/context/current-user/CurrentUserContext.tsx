@@ -28,6 +28,8 @@ import {
   useGetUsersMe,
   type UsersMeResponse,
 } from "@features/settings/api/useGetUsersMe";
+import { useScheduleCatalogue } from "@features/csm-team-schedule/api/useTeamSchedule";
+import { getPortalAccess } from "@context/current-user/portalAccess";
 import { setUserPreferredTimeZone } from "@utils/dateTime";
 
 interface CurrentUserContextType {
@@ -43,6 +45,13 @@ interface CurrentUserContextType {
   error: Error | null;
   /** Re-runs the `/users/me` fetch (the "Try again" of a failed load). */
   refetch: () => void;
+  /**
+   * Whether the caller is on at least one SME team, read from the schedule
+   * catalogue (which the backend narrows to a `product_team` caller's own SME
+   * teams). Only asked for such a caller; `undefined` for everyone else and
+   * while it loads or if it failed. Feeds `canViewTeamSchedule`.
+   */
+  smeMembership: boolean | undefined;
 }
 
 const CurrentUserContext = createContext<CurrentUserContextType | undefined>(
@@ -74,6 +83,16 @@ export function CurrentUserProvider({
     setUserPreferredTimeZone(data?.timeZone);
   }, [data?.timeZone]);
 
+  // A product_team caller sees Team Schedule only when they are on an SME team.
+  // The catalogue is the backend's own answer (it keeps just their SME teams),
+  // and the same query Team Schedule itself reads, so it is fetched once.
+  const asksMembership = getPortalAccess(data?.roles).isSmeScheduleOnly;
+  const catalogue = useScheduleCatalogue(asksMembership);
+  const smeMembership =
+    asksMembership && catalogue.data && !catalogue.isError
+      ? catalogue.data.teams.some((t) => t.family === "SME")
+      : undefined;
+
   const value = useMemo<CurrentUserContextType>(
     () => ({
       user: data,
@@ -81,8 +100,9 @@ export function CurrentUserProvider({
       isError,
       error: error ?? null,
       refetch: () => void refetch(),
+      smeMembership,
     }),
-    [data, isLoading, isError, error, refetch],
+    [data, isLoading, isError, error, refetch, smeMembership],
   );
 
   return (

@@ -315,7 +315,7 @@ func TestParseGenerated_RejectsPlgWidgetsItCannotRun(t *testing.T) {
 		{"slice with a bad date", reg("bar", `,"query":{},"slices":[{"label":"Sep","query":{"registeredFrom":"September"}}]`), "slices[0].query.registeredFrom must be a date"},
 		{"unknown product", org("count", `,"query":{"productCodes":["CHOREO"]}`), `"CHOREO" is not a PLG organisation product`},
 		{"lower-case stage", org("count", `,"query":{"lifecycleStages":["activated"]}`), `"activated" is not a PLG organisation lifecycle stage`},
-		{"unknown tier", org("count", `,"query":{"subscriptionTiers":["ENTERPRISE"]}`), `"ENTERPRISE" is not a PLG organisation subscription tier`},
+		{"unknown tier", org("count", `,"query":{"subscriptionTiers":["GOLD"]}`), `"GOLD" is not a PLG organisation subscription tier`},
 		{"owner ids", org("count", `,"query":{"ownerIds":["5e636a12-0000-4000-8000-000000000001"]}`), `query.ownerIds can only be ["__current_user__"]`},
 		{"an owner email as a string", org("count", `,"query":{"ownerEmails":"bob@example.com"}`), "ownerEmails must be a list of strings"},
 		{"no owner emails", reg("count", `,"query":{"ownerEmails":[]}`), "ownerEmails must be a list of 1 to 20 email addresses"},

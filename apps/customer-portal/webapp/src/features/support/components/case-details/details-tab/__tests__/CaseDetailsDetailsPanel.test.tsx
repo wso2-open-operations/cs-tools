@@ -395,7 +395,7 @@ describe("CaseDetailsDetailsPanel", () => {
     expect(img).toBeInTheDocument();
   });
 
-  it("should render service request overview and request detail fields when isServiceRequest", () => {
+  it("should render service request overview without a description card when isServiceRequest", () => {
     renderDetailsPanel({
       isServiceRequest: true,
       data: {
@@ -413,8 +413,8 @@ describe("CaseDetailsDetailsPanel", () => {
     expect(screen.getByText("Sequence ID")).toBeInTheDocument();
     expect(screen.getByText("Duration")).toBeInTheDocument();
     expect(screen.getAllByText("Assigned team").length).toBeGreaterThan(0);
-    expect(screen.getByText("Description")).toBeInTheDocument();
-    expect(screen.getByText("deploy jar")).toBeInTheDocument();
+    expect(screen.queryByText("Description")).not.toBeInTheDocument();
+    expect(screen.queryByText("deploy jar")).not.toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "View related change request" }),
     ).toHaveAttribute("href", "/projects/p1/support/change-requests/cr-1");

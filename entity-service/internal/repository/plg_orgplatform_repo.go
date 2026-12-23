@@ -1087,6 +1087,10 @@ func buildRegistrationConditions(f *domain.OrganizationSearchFilters, b *argBuil
 		conds = append(conds, `v.subscription_tier::TEXT = ANY(`+
 			b.add(stringsOf(f.SubscriptionTiers))+`::TEXT[])`)
 	}
+	if len(f.HealthStates) > 0 {
+		conds = append(conds, `v.health_state::TEXT = ANY(`+
+			b.add(stringsOf(f.HealthStates))+`::TEXT[])`)
+	}
 	if len(f.OwnerIDs) > 0 {
 		conds = append(conds, `v.plg_cs_owner::TEXT = ANY(`+b.add(f.OwnerIDs)+`::TEXT[])`)
 	}

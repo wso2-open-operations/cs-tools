@@ -15,10 +15,11 @@
 // under the License.
 
 import { Box, pxToRem, styled } from "@wso2/oxygen-ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { openUrl } from "../microapp-bridge";
-import { useQueryClient } from "@tanstack/react-query";
-import { cases } from "@root/src/services/cases";
+import { useQueries } from "@tanstack/react-query";
+import { cases, ImageRemovedError } from "@root/src/services/cases";
+import { extractInlineImageIds, resolveInlineImages, type InlineImageState } from "@utils/inlineImages";
 
 export const RichTextBase = styled(Box)(({ theme }) => ({
   fontSize: pxToRem(13),
@@ -69,7 +70,8 @@ export const RichTextBase = styled(Box)(({ theme }) => ({
 
 export const RichText = (props: React.ComponentProps<typeof RichTextBase>) => {
   const ref = useRef<HTMLDivElement>(null);
-  const queryClient = useQueryClient();
+  const rawHtml = props.dangerouslySetInnerHTML?.__html;
+  const html = typeof rawHtml === "string" ? rawHtml : undefined;
 
   useEffect(() => {
     const el = ref.current;
@@ -91,32 +93,25 @@ export const RichText = (props: React.ComponentProps<typeof RichTextBase>) => {
     return () => el.removeEventListener("click", handler);
   }, []);
 
-  useEffect(() => {
-    if (!ref.current) return;
+  // As the webapp's useResolvedInlineImageHtml: the images are resolved into the
+  // HTML React renders, never patched into the page afterwards, so a re-render
+  // cannot put the unusable original src back.
+  const imageIds = useMemo(() => extractInlineImageIds(html ?? ""), [html]);
+  const imageQueries = useQueries({ queries: imageIds.map((id) => cases.inlineImage(id)) });
+  const states = new Map<string, InlineImageState>(
+    imageIds.map((id, index) => {
+      const query = imageQueries[index];
+      if (query.isError) return [id, query.error instanceof ImageRemovedError ? "removed" : null];
+      return [id, query.isSuccess ? query.data : undefined];
+    }),
+  );
+  const resolvedHtml = imageIds.length > 0 ? resolveInlineImages(html ?? "", states) : html;
 
-    const images = Array.from(ref.current.querySelectorAll<HTMLImageElement>("img[src]"));
-
-    Promise.all(
-      images.map(async (image) => {
-        image.style.visibility = "hidden";
-
-        const originalSrc = image.getAttribute("src");
-        if (!originalSrc) return;
-        if (originalSrc.startsWith("blob:") || originalSrc.startsWith("data:")) return;
-
-        const id = originalSrc.split("/").pop()?.split(".")[0];
-        if (!id) return;
-
-        try {
-          const { content: data } = await queryClient.fetchQuery(cases.attachment(id));
-          if (!data) return;
-          image.src = data;
-        } finally {
-          image.style.visibility = "visible";
-        }
-      }),
-    );
-  }, [props.dangerouslySetInnerHTML]);
-
-  return <RichTextBase ref={ref} {...props} />;
+  return (
+    <RichTextBase
+      ref={ref}
+      {...props}
+      {...(resolvedHtml !== undefined ? { dangerouslySetInnerHTML: { __html: resolvedHtml } } : {})}
+    />
+  );
 };

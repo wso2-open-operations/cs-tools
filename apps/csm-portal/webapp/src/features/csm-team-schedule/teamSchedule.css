@@ -3901,3 +3901,4 @@
 .csm-ts .dhd-kind input { margin: 0; }
 .csm-ts .dhd-add input[readonly] { background: var(--surface-2); color: var(--muted); }
 .csm-ts .phe-kind { color: var(--muted); font-size: 11.5px; }
+.csm-ts .emptystate { padding: 32px 16px; text-align: center; font-size: 13px; color: var(--muted); }

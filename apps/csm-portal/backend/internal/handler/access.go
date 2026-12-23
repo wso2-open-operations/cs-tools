@@ -363,6 +363,16 @@ const (
 	// incident tasks, outages, alerts) stays on PermViewOperations alone, which is
 	// what keeps product_team scoped to incidents, not the whole area.
 	PermViewIncidents
+	// PermViewSmeSchedule is the route floor of the Team Schedule's own reads
+	// (the catalogue and the assignment, absence, engagement-allocation,
+	// public-holiday and edit-marker searches): every PermView holder, plus
+	// product_team. A product_team holder without PermWrite (on its own, or
+	// beside viewer and the like) is narrowed in the handler to the SME teams
+	// they belong to -- see
+	// ScheduleHandler.smeScopeFor. Every other Team Schedule route stays on
+	// PermView, so product_team reaches nothing else of it, and the writes
+	// stay PermWrite.
+	PermViewSmeSchedule
 	// PermCreateIncidentComment is the route-level floor for POST
 	// /incidents/{id}/comments -- ProductTeam ∪ CsEngineer ∪ Admin, the
 	// same "specialised role, or a CS Portal role that already dominates it"
@@ -503,7 +513,9 @@ type AccessConfig struct {
 	// (see each permission's own doc comment) -- viewing incidents specifically
 	// (not the rest of the Operations area) and commenting on them, except on a
 	// project whose subscription type is named in
-	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES. Like
+	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES. It also grants
+	// PermViewSmeSchedule: reading the Team Schedule of the caller's own SME
+	// teams only. Like
 	// worknote_creator/comment_updater, an unset variable is a normal,
 	// supported state, not a lockout: this role only ADDS access cs_engineer/
 	// admin already have.
@@ -726,6 +738,11 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// Identical to PermViewOperations' own set, plus product_team --
 			// see PermViewIncidents' own doc comment.
 			PermViewIncidents: build(cfg.CsEngineer, cfg.Admin, cfg.SecurityTeam, cfg.ProductTeam),
+			// Every PermView holder, plus product_team -- see
+			// PermViewSmeSchedule's own doc comment.
+			PermViewSmeSchedule: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
+				cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin, cfg.TimecardApprover, cfg.DashboardDesigner,
+				cfg.SecurityTeam, cfg.ProductTeam),
 			// The route-level floor for POST /incidents/{id}/comments -- see
 			// PermCreateIncidentComment's own doc comment.
 			PermCreateIncidentComment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
