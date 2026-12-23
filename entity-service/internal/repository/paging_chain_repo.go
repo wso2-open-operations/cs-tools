@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -330,8 +331,35 @@ func (r *pagingChainRepository) CallerAuthority(ctx context.Context, email strin
 	return c, rows.Err()
 }
 
+// pagingChainTxAttempts is how often a paging chain write is tried when
+// Postgres aborts it as a deadlock victim.
+const pagingChainTxAttempts = 3
+
 // inTx runs fn in one transaction with the actor named for the audit trigger.
+// A transaction Postgres aborts as a deadlock victim is run again from the
+// start, checks included: two people's slots swapped at once (each write locks
+// its own person's memberships, then the other's displaced row) is a lock
+// cycle the lock order cannot rule out.
 func (r *pagingChainRepository) inTx(ctx context.Context, actorEmail string, fn func(pgx.Tx) error) error {
+	var err error
+	for attempt := 1; attempt <= pagingChainTxAttempts; attempt++ {
+		err = r.inTxOnce(ctx, actorEmail, fn)
+		if !isDeadlock(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	if isDeadlock(err) {
+		return &apierror.ConflictError{Msg: "someone else changed these responders at the same time; reload and try again"}
+	}
+	return err
+}
+
+func isDeadlock(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "40P01"
+}
+
+func (r *pagingChainRepository) inTxOnce(ctx context.Context, actorEmail string, fn func(pgx.Tx) error) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin paging chain change: %w", err)
@@ -452,6 +480,26 @@ func oneSlotWithALentOne(ctx context.Context, tx pgx.Tx, membershipID, lendTeamI
 	return &apierror.ConflictError{Msg: fmt.Sprintf("%s is already a responder for %s; clear that first", name, team)}
 }
 
+// clearLentSlotOnPromotion takes off the slot userID holds, from another of
+// their memberships, for teamID, the team they are being made a lead or head
+// of: a team's lead is never also its responder. The promoted row's own slot
+// is the promotion's to clear. The person's memberships are locked first, in
+// id order, as every responder write locks them (oneSlotWithALentOne).
+// actorEmail may be empty, which keeps the row's updated_by.
+func clearLentSlotOnPromotion(ctx context.Context, tx pgx.Tx, userID, teamID, actorEmail string) error {
+	if _, err := tx.Exec(ctx, `SELECT id FROM team_member WHERE user_id = $1::uuid ORDER BY id FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("lock the person's memberships: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE team_member
+		   SET alert_tier = NULL, alert_tier_team_id = NULL,
+		       updated_on = now(), updated_by = COALESCE(NULLIF($3, ''), updated_by)
+		 WHERE user_id = $1::uuid AND alert_tier_team_id = $2::uuid`, userID, teamID, actorEmail); err != nil {
+		return fmt.Errorf("clear the lent slot of a new lead: %w", err)
+	}
+	return nil
+}
+
 func (r *pagingChainRepository) SetRole(ctx context.Context, actorEmail, membershipID, role string) error {
 	return r.inTx(ctx, actorEmail, func(tx pgx.Tx) error {
 		switch role {
@@ -473,6 +521,19 @@ func (r *pagingChainRepository) SetRole(ctx context.Context, actorEmail, members
 				 WHERE team_id = (SELECT team_id FROM team_member WHERE id = $1::uuid)
 				   AND role = 'americas_team_lead' AND id <> $1::uuid`, membershipID, actorEmail); err != nil {
 				return fmt.Errorf("step down previous America lead: %w", err)
+			}
+		}
+		if slices.Contains(leadTypeRoles, role) {
+			var userID, teamID string
+			if err := tx.QueryRow(ctx, `SELECT user_id::text, team_id::text FROM team_member WHERE id = $1::uuid`,
+				membershipID).Scan(&userID, &teamID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return &apierror.NotFoundError{Msg: "team membership not found"}
+				}
+				return fmt.Errorf("read the membership: %w", err)
+			}
+			if err := clearLentSlotOnPromotion(ctx, tx, userID, teamID, actorEmail); err != nil {
+				return err
 			}
 		}
 		// A lead or head holds no responder slot (constraint

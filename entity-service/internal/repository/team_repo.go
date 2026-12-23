@@ -289,6 +289,12 @@ func (r *teamRepo) AssignTeamLead(ctx context.Context, teamID, userID string) er
 		return &apierror.ValidationError{Msg: "userId does not refer to an existing user"}
 	}
 
+	// A lent responder slot the new lead holds for this team goes: a team's
+	// lead is never also its responder.
+	if err := clearLentSlotOnPromotion(ctx, tx, userID, teamID, ""); err != nil {
+		return fmt.Errorf("assign team lead: %w", err)
+	}
+
 	// Demote whoever else currently holds 'lead' on this team -- never
 	// touches userID's own row, which the next step either updates or
 	// inserts as the new lead.

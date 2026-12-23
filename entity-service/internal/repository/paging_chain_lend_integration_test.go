@@ -27,6 +27,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -50,6 +51,8 @@ const (
 	plOtherID    = "9a6e1000-0000-4000-8000-000000000009" // another CRE team
 	plOtherKey   = "pclendother"
 	plMemberOth  = "9a6e1000-0000-4000-8000-00000000000a" // plUserBR's second membership, on it
+	plMemberOthH = "9a6e1000-0000-4000-8000-00000000000b" // plUserHome's second membership, on plOtherID
+	plMemberTgBR = "9a6e1000-0000-4000-8000-00000000000c" // plUserBR made a member of the target team
 	plKindCode   = "PCLEND_TEST"
 )
 
@@ -416,4 +419,93 @@ func TestPagingLendIntegration_HolderStaysListedAfterJoiningTheTeam(t *testing.T
 	if _, ok := f.rotationRow(t); ok {
 		t.Fatalf("a member with no lent slot is still listed as a rotation row")
 	}
+}
+
+// Two people on the same two teams swapping slots at once each lock their own
+// memberships and then wait on the other's: Postgres aborts one with a
+// deadlock, and the write is retried instead of failing. tx2 stands in for the
+// other write, holding B's rows and then reaching for A's, with a long
+// deadlock_timeout so the write under test is the one Postgres aborts.
+func TestPagingLendIntegration_DeadlockIsRetried(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	// A = plUserBR on home (X) and other (Y), holding Y/T1; B = plUserHome on
+	// both, holding X/T1.
+	for _, m := range [][3]string{{plMemberOth, plOtherID, plUserBR}, {plMemberOthH, plOtherID, plUserHome}} {
+		mustExec(t, f.pool, `
+			INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+			VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, $3, 'engineer')`, m[0], m[1], m[2])
+	}
+	mustExec(t, f.pool, `UPDATE team_member SET alert_tier = 'T1' WHERE id IN ($1, $2)`, plMemberOth, plMemberHome)
+
+	tx2, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx2.Rollback(ctx) }()
+	if _, err := tx2.Exec(ctx, `SET LOCAL deadlock_timeout = '10s'`); err != nil {
+		t.Fatalf("deadlock_timeout: %v", err)
+	}
+	if _, err := tx2.Exec(ctx, `SELECT id FROM team_member WHERE user_id = $1 ORDER BY id FOR UPDATE`, plUserHome); err != nil {
+		t.Fatalf("lock B: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 1, "") }() // A takes X/T1 from B
+	time.Sleep(300 * time.Millisecond)                                               // A's rows locked, waiting on B's X row
+	// tx2 reaches for A's Y row: a lock cycle, and the write under test is aborted.
+	if _, err := tx2.Exec(ctx, `UPDATE team_member SET alert_tier = NULL WHERE id = $1`, plMemberOth); err != nil {
+		t.Fatalf("tx2 update: %v", err)
+	}
+	if err := tx2.Commit(ctx); err != nil {
+		t.Fatalf("tx2 commit: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the write was not retried after the deadlock: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the write did not finish")
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "T1" || team != "" {
+		t.Fatalf("A's X slot = %q for %q, want own T1", tier, team)
+	}
+	if tier, _ := f.slot(t, plMemberHome); tier != "" {
+		t.Fatalf("B still holds X's T1: %q", tier)
+	}
+}
+
+// Someone holding a team's lent slot who is made that team's lead loses the
+// slot, whichever path makes them lead: a team's lead is never also its responder.
+func TestPagingLendIntegration_PromotionToLeadClearsTheLentSlot(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	f.startRotation(t)
+
+	// Case Paging's role change on their new membership of the team.
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 1, plTargetID); err != nil {
+		t.Fatalf("lend T1: %v", err)
+	}
+	mustExec(t, f.pool, `
+		INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+		VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, $3, 'engineer')`, plMemberTgBR, plTargetID, plUserBR)
+	if err := f.repo.SetRole(ctx, pcActor, plMemberTgBR, "lead"); err != nil {
+		t.Fatalf("promote on the team: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "" || team != "" {
+		t.Fatalf("a lead of the team kept its lent slot: %q for %q", tier, team)
+	}
+
+	// The team's assign-lead write, which may also add them as a new member.
+	mustExec(t, f.pool, `DELETE FROM team_member WHERE id = $1`, plMemberTgBR)
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 2, plTargetID); err != nil {
+		t.Fatalf("lend T2: %v", err)
+	}
+	if err := NewTeamRepository(f.pool).AssignTeamLead(ctx, plTargetID, plUserBR); err != nil {
+		t.Fatalf("assign team lead: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "" || team != "" {
+		t.Fatalf("an assigned lead of the team kept its lent slot: %q for %q", tier, team)
+	}
+	// A lent slot for another team is not touched by a promotion here.
 }

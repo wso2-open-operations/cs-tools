@@ -127,7 +127,8 @@ the team-members read the pager uses, readiness), and a row's own tier is `alert
 `alert_tier_team_id IS NULL` (Rota Settings, the own-team Case Paging row). Reading `alert_tier`
 alone pages the person for the wrong team. A new writer of a tier goes through
 `oneSlotWithALentOne` (locks all the person's memberships in id order): a person holds one slot
-wherever a lent one is involved, across all their teams. Details: `docs/specs/team-schedule.md`,
+wherever a lent one is involved, across all their teams. A new write that makes someone a team's
+lead or head calls `clearLentSlotOnPromotion`, or they stay that team's responder. Details: `docs/specs/team-schedule.md`,
 "Responders on a rotation".
 
 ## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)

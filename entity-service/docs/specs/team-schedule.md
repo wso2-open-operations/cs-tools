@@ -703,7 +703,10 @@ member. Case Paging still offers them as an Americas L0 responder:
   (409 naming the other), across all their memberships: a lent slot needs every
   other membership free, an own slot (Case Paging or Rota Settings) needs none
   holding a lent one. Both writes lock all the person's memberships first, in
-  id order (`oneSlotWithALentOne`), so two at once cannot both pass or deadlock. Own slots on two
+  id order (`oneSlotWithALentOne`), so two at once cannot both pass. Two
+  people's slots swapped at once can still deadlock; the write is retried
+  (3 tries, then a 409). Being made a lead or head of the team (Case Paging's
+  role change or the team's assign lead) clears the lent slot for it. Own slots on two
   teams are left as before. A promotion clears it; Rota Settings keeps it on a
   role change. Memberships, rotas and the worklog are untouched.
 
