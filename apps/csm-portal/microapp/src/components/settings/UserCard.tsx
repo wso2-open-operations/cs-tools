@@ -20,7 +20,7 @@ import { INTERNAL_USER_ROLES } from "./config";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
 
 // Mobile-card equivalent of the webapp's CsmUsersPage table row: username, name, email, role
-// chips (or the postgres-source userType when roles aren't present), active/inactive status, and
+// chips (or the userType when roles are empty), active/inactive status, and
 // timezone — same fields, same fallbacks ("—").
 export function UserCard({ user }: { user: AdminUser }) {
   return (

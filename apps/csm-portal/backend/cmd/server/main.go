@@ -46,6 +46,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/notifications"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg"
 	plgconfig "github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/config"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/registry"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/risk"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/updates"
@@ -171,6 +172,26 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
+	// Optional: the container registry (robot-account) service, which backs the
+	// read-only GET /projects/{id}/registry-tokens. It authenticates as the same
+	// shared OAuth2 app as every other upstream; only its base URL and scopes are
+	// its own. Unset leaves the route answering 503. Must be https.
+	var registryClient *registry.Client
+	if registryBaseURL := strings.TrimSpace(os.Getenv("REGISTRY_BASE_URL")); registryBaseURL != "" {
+		registryBaseURL = mustHTTPSBaseURL("REGISTRY_BASE_URL", registryBaseURL)
+		c, err := registry.NewClient(registry.Config{
+			BaseURL:      registryBaseURL,
+			TokenURL:     oauth2TokenURL,
+			ClientID:     oauth2ClientID,
+			ClientSecret: oauth2ClientSecret,
+			Scopes:       splitComma(os.Getenv("REGISTRY_SCOPES")),
+		})
+		if err != nil {
+			slog.Error("invalid environment variable", "key", "REGISTRY_BASE_URL", "err", err)
+			os.Exit(1)
+		}
+		registryClient = c
+	}
 	// Optional: a Component Log Request starts the log collection pipeline.
 	logCollectionCfg, logCollectionEnabled, err := loadLogCollectionConfig(os.Getenv)
 	if err != nil {
@@ -191,6 +212,15 @@ func main() {
 	}
 	accountHandler := handler.NewAccountHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	// A nil *registry.Client must not become a non-nil interface: the handler
+	// checks for nil to answer 503 when REGISTRY_BASE_URL is unset.
+	var registrySearcher interface {
+		SearchTokens(ctx context.Context, req registry.SearchPayload) ([]registry.Token, error)
+	}
+	if registryClient != nil {
+		registrySearcher = registryClient
+	}
+	registryTokenHandler := handler.NewRegistryTokenHandler(customerEntityClient, registrySearcher)
 	internalAccountHandler := handler.NewInternalAccountHandler(customerEntityClient)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	salesforceResyncHandler := handler.NewSalesforceResyncHandler(customerEntityClient)
@@ -733,6 +763,10 @@ func main() {
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)
 	route("GET /projects/{id}/metadata", handler.PermView, projectHandler.GetProjectMetadata)
+	// Read-only list of a project's registry tokens, for staff who cannot hold
+	// the project's admin contact role. PermView, the same floor as the project
+	// metadata and onboarding-status reads; nothing here creates or revokes one.
+	route("GET /projects/{id}/registry-tokens", handler.PermView, registryTokenHandler.GetProjectRegistryTokens)
 	route("POST /projects/search", handler.PermViewSharedEntity, projectHandler.SearchProjects)
 	route("POST /projects/aggregate", handler.PermViewSharedEntity, projectHandler.AggregateProjects)
 	route("POST /announcements/audience/search", handler.PermView, announcementHandler.SearchCustomerAnnouncementAudience)

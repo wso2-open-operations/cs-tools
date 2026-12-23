@@ -45,6 +45,7 @@ import ProjectOnboardingOwnerValue from "@features/csm-projects/components/Proje
 import ProjectClosureTab from "@features/csm-projects/components/ProjectClosureTab";
 import ProjectOnboardingTab from "@features/csm-projects/components/ProjectOnboardingTab";
 import ProjectContactsTab from "@features/csm-projects/components/ProjectContactsTab";
+import ProjectRegistryTokensTab from "@features/csm-projects/components/ProjectRegistryTokensTab";
 import { formatUsdAmount } from "@features/csm-projects/utils/formatUsdAmount";
 import { isOnboardingEnabled } from "@features/csm-projects/utils/projectOnboardingEnabled";
 import ProjectOnboardingStatusChip from "@features/csm-projects/components/ProjectOnboardingStatusChip";
@@ -64,6 +65,7 @@ type ProjectTabId =
   | "closure"
   | "deployments"
   | "contacts"
+  | "registryTokens"
   | "workItems";
 const PROJECT_TAB_IDS: readonly ProjectTabId[] = [
   "overview",
@@ -71,6 +73,7 @@ const PROJECT_TAB_IDS: readonly ProjectTabId[] = [
   "closure",
   "deployments",
   "contacts",
+  "registryTokens",
   "workItems",
 ];
 // A sub-tab selection only means something under the project tab that owns
@@ -404,6 +407,7 @@ export default function CsmProjectDetailPage(): JSX.Element {
           <Tab value="closure" label="Closure" />
           <Tab value="deployments" label="Deployments" />
           <Tab value="contacts" label="Project contacts" />
+          <Tab value="registryTokens" label="Registry tokens" />
           {/* A caller without the staff view never sees Chats inside this tab
               (see WorkItemsTab's own canViewWorkItemsStaffView gate), so for
               them it's just the case list -- labelled accordingly. */}
@@ -523,6 +527,8 @@ export default function CsmProjectDetailPage(): JSX.Element {
       {activeTab === "deployments" && <DeploymentsTab projectId={p.id} />}
 
       {activeTab === "contacts" && <ProjectContactsTab projectId={p.id} />}
+
+      {activeTab === "registryTokens" && <ProjectRegistryTokensTab projectId={p.id} />}
 
       {activeTab === "workItems" && <WorkItemsTab projectId={p.id} />}
 

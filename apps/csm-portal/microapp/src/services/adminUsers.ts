@@ -31,7 +31,7 @@ export interface AdminUserSearchResult {
 const searchUsers = async (payload: UserSearchPayloadDto = {}): Promise<AdminUserSearchResult> => {
   const { data } = await apiClient.post<UserSearchResponseDto>(USERS_SEARCH_ENDPOINT, payload);
   const users = data.users.map(toAdminUser);
-  // The ServiceNow envelope omits `hasMore`; derive it the same way the webapp's
+  // Derive `hasMore` when the envelope omits it, the same way the webapp's
   // normalizeUserSearchResponse does (csmUsers.ts).
   const hasMore = data.hasMore ?? data.offset + users.length < data.total;
   return { users, total: data.total, limit: data.limit, offset: data.offset, hasMore };
@@ -43,8 +43,8 @@ const ADMIN_USERS_PAGE_LIMIT = 20;
 // TIMECARD_APPROVER_GROUP (csm-timecards/constants/timeCardConstants.ts). Filtering on the
 // generic internal-user roles ("internal"/"agent"/"admin") instead — the webapp's own past bug,
 // since fixed there — let a submitter pick literally anyone at the company; here it did the
-// opposite, since none of the ServiceNow accounts actually eligible to approve carry those
-// generic role tags, so the search always came back empty (digiops-cs#2805).
+// opposite, since none of the accounts actually eligible to approve carry those generic
+// role tags, so the search always came back empty.
 const TIMECARD_APPROVER_GROUP = "timecard_approver";
 const APPROVER_SEARCH_LIMIT = 6;
 

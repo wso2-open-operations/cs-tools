@@ -21,9 +21,8 @@ import { requestUserIdByEmail } from "@features/csm-users/api/userEmailResolutio
 import { isPlausibleEmail } from "@features/csm-users/utils/isPlausibleEmail";
 
 /**
- * `emails` search results carry a `oneOf` shape (postgres `User` vs
- * ServiceNow `SnUser`), but `id`/`email` are common to both — that's all this
- * lookup needs.
+ * `emails` search results are full user rows, but only `id`/`email` are
+ * needed — that's all this lookup reads.
  */
 async function fetchUserIdsByEmail(
   api: ReturnType<typeof useBackendApi>,

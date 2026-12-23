@@ -714,7 +714,7 @@ describe("UserProfilePage", () => {
   });
 
   // A wso2.com contact can be tagged with a customer-facing userType/role in
-  // ServiceNow (e.g. for testing) despite never being able to exist in the
+  // the directory (e.g. for testing) despite never being able to exist in the
   // SCIM "external" org, which is reserved for WSO2 staff. The field/alert
   // must stay hidden even when externalAccount data is present.
   it("does not render the External account field or locked alert for a wso2.com email, even if externalAccount data is present", () => {

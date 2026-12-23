@@ -14,13 +14,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import type { AdminUserType, SnUserDto, UserDto } from "./adminUser.dto";
+import type { AdminUserType, UserDto } from "./adminUser.dto";
 import { joinStaffName, stripStaffNameMarker } from "@utils/staffNameMarker";
 
 /**
- * Source-agnostic row the UI renders. Both {@link UserDto} and {@link SnUserDto}
- * normalize into this so the list doesn't branch on the live data source —
- * mirrors the webapp's NormalizedUser (csmUsers.ts).
+ * Row the UI renders, normalized from {@link UserDto} (mirrors the webapp's NormalizedUser,
+ * csmUsers.ts).
  */
 export interface AdminUser {
   id: string;
@@ -28,36 +27,22 @@ export interface AdminUser {
   name: string;
   email: string;
   timezone: string | null;
-  /** Present only from the postgres source. */
   userType?: AdminUserType;
-  /** Present only from the ServiceNow source. */
+  /** Present only when the response carries an activeness flag. */
   active?: boolean;
-  /** Present only from the ServiceNow source. */
   roles?: string[];
 }
 
-function isSnUser(u: UserDto | SnUserDto): u is SnUserDto {
-  return "name" in u || "active" in u || "roles" in u;
-}
-
-export function toAdminUser(u: UserDto | SnUserDto): AdminUser {
-  if (isSnUser(u)) {
-    return {
-      id: u.id,
-      userName: u.userName,
-      name: stripStaffNameMarker(u.name),
-      email: u.email,
-      timezone: u.timeZone ?? null,
-      active: u.active,
-      roles: u.roles,
-    };
-  }
+export function toAdminUser(u: UserDto): AdminUser {
   return {
     id: u.id,
     userName: u.userName,
-    name: joinStaffName(u.firstName, u.lastName),
+    // Prefer first + last; fall back to a single display `name` when a response carries only that.
+    name: u.firstName || u.lastName ? joinStaffName(u.firstName, u.lastName) : stripStaffNameMarker(u.name),
     email: u.email,
     timezone: u.timezone ?? null,
     userType: u.userType,
+    active: u.active,
+    roles: u.roles,
   };
 }

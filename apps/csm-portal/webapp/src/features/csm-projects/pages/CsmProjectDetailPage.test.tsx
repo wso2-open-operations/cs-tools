@@ -32,6 +32,9 @@ vi.mock("@features/csm-projects/components/DeploymentsTab", () => ({
 vi.mock("@features/csm-projects/components/ProjectContactsTab", () => ({
   default: ({ projectId }: { projectId: string }) => <div>Contacts for {projectId}</div>,
 }));
+vi.mock("@features/csm-projects/components/ProjectRegistryTokensTab", () => ({
+  default: ({ projectId }: { projectId: string }) => <div>Registry tokens for {projectId}</div>,
+}));
 vi.mock("@features/csm-projects/components/WorkItemsTab", () => ({
   default: ({ projectId }: { projectId: string }) => <div>Work items for {projectId}</div>,
 }));
@@ -752,8 +755,14 @@ describe("CsmProjectDetailPage — Onboarding tab", () => {
       "Closure",
       "Deployments",
       "Project contacts",
+      "Registry tokens",
       "Work items",
     ]);
+  });
+
+  it("selects the Registry tokens tab from ?tab=registryTokens", () => {
+    renderPage("/customers/projects/proj-1?tab=registryTokens");
+    expect(screen.getByText("Registry tokens for proj-1")).toBeInTheDocument();
   });
 
   it("selects the tab from ?tab=onboarding and renders its fields read-only", () => {
