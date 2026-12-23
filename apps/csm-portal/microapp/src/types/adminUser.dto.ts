@@ -14,9 +14,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-export type AdminUserType = "internal" | "customer";
+export type AdminUserType = "internal" | "customer" | "system";
 
-// Mirrors the webapp's SnUserRole (apps/csm-portal/webapp/src/features/csm-users/types/csmUsers.ts).
+/** Role names as stored by the platform. Also the values the users-list role filter sends. */
 export type AdminUserRole =
   | "internal"
   | "agent"
@@ -31,7 +31,7 @@ export type AdminUserRole =
 export type AdminUserSortField = "name" | "createdOn" | "updatedOn";
 export type AdminUserSortOrder = "asc" | "desc";
 
-/** User shape returned by the postgres data source. */
+/** User row returned by `POST /users/search`. */
 export interface UserDto {
   id: string;
   userName: string;
@@ -41,35 +41,23 @@ export interface UserDto {
   phone?: string | null;
   timezone?: string | null;
   userType: AdminUserType;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/**
- * User shape returned by the ServiceNow data source. No `firstName`/`lastName`
- * (use `name`), no `userType` (use `roles`), no `hasMore` on the envelope.
- */
-export interface SnUserDto {
-  id: string;
-  userName: string;
-  name: string;
-  email: string;
-  timeZone?: string | null;
-  active: boolean;
+  /** Role names assigned to the user; an empty array when none. */
+  roles: string[];
   createdOn: string;
   updatedOn: string;
-  roles: string[];
+  /** Not part of the search row today; read when a response carries it. */
+  active?: boolean;
+  /** Not part of the search row today; used instead of `firstName`/`lastName` when a response carries it. */
+  name?: string;
 }
 
 export interface UserSearchFiltersDto {
   searchQuery?: string;
-  /** ServiceNow data source only. Named `roleIds` (not `roles`) to match the backend contract —
-   * a role's "id" is its key (e.g. "agent"), not a separate numeric identifier. Plain `string[]`
-   * rather than `AdminUserRole[]` because this also carries permission-group ids (e.g.
-   * "timecard_approver" — see adminUsers.ts's approver search) that aren't part of the
-   * `AdminUserRole` enum. Mirrors the webapp's UserSearchFilters.roleIds. */
+  /** Named `roleIds` (not `roles`) to match the backend contract — a role's "id" is its key
+   * (e.g. "agent"), not a separate numeric identifier. Plain `string[]` rather than
+   * `AdminUserRole[]` because this also carries permission-group ids (e.g. "timecard_approver" —
+   * see adminUsers.ts's approver search) that aren't part of the `AdminUserRole` enum. */
   roleIds?: string[];
-  /** ServiceNow data source only. */
   active?: boolean;
 }
 
@@ -85,12 +73,12 @@ export interface UserSearchPayloadDto {
   };
 }
 
-/** `/users/search` returns a `oneOf` (postgres `UserDto` vs ServiceNow `SnUserDto`). */
+/** Paged envelope returned by `POST /users/search`. */
 export interface UserSearchResponseDto {
-  users: (UserDto | SnUserDto)[];
+  users: UserDto[];
   total: number;
   limit: number;
   offset: number;
-  /** Absent from the ServiceNow envelope; derived from `offset`/`total` when missing. */
+  /** Sent by the backend; derived from `offset`/`total` when missing. */
   hasMore?: boolean;
 }
