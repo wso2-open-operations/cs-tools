@@ -85,8 +85,15 @@ describe("feature visibility by portal access", () => {
       "plg",
       // Updates is read-only, so the viewer role keeps it (Time cards stay hidden).
       "updates",
+      // Tools read no platform data, so every internal role keeps them.
+      "tools",
       "help",
     ]);
+  });
+
+  it("opens Tools and every tool path to a view-only role", () => {
+    expect(featureStateForPath("/tools", viewer)).toBe("enabled");
+    expect(featureStateForPath("/tools/jwt-decode", viewer)).toBe("enabled");
   });
 
   // PLG: every internal role may read the Overview dashboard (counts only); the
