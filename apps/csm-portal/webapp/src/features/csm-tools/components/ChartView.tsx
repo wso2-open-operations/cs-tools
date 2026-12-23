@@ -34,6 +34,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  baselineMax,
   baselineMin,
   categoryRows,
   gridColor,
@@ -205,7 +206,7 @@ function Plot({ type, parsed, appearance, width, height }: PlotProps): JSX.Eleme
         ? { value, angle: -90, position: "insideLeft" as const, style: { textAnchor: "middle" as const, fill: text, fontSize } }
         : { value, position: "insideBottom" as const, offset: 0, style: { fill: text, fontSize } }
       : undefined;
-  const valueDomain: [number | "auto", number | "auto"] = [yMin ?? baselineMin(type, parsed), yMax ?? "auto"];
+  const valueDomain: [number | "auto", number | "auto"] = [yMin ?? baselineMin(type, parsed), yMax ?? baselineMax(type, parsed)];
   const xAxisHeight = xLabel ? fontSize * 3.4 : undefined;
   const valueAxisWidth = yLabel ? 40 + fontSize * 2 : undefined;
 
@@ -251,7 +252,8 @@ function Plot({ type, parsed, appearance, width, height }: PlotProps): JSX.Eleme
 
   const rows = categoryRows(parsed);
   const horizontal = type === "horizontalBar";
-  const categoryWidth = Math.min(180, Math.max(...parsed.labels.map((l) => l.length), 1) * fontSize * 0.6 + 24) + (xLabel ? fontSize * 1.6 : 0);
+  const longestLabel = parsed.labels.reduce((longest, l) => Math.max(longest, l.length), 1);
+  const categoryWidth = Math.min(180, longestLabel * fontSize * 0.6 + 24) + (xLabel ? fontSize * 1.6 : 0);
   const xAxis = horizontal ? (
     <XAxis type="number" tick={tick} stroke={text} domain={valueDomain} height={yLabel ? fontSize * 3.4 : undefined} label={axisLabel(yLabel, false)} />
   ) : (

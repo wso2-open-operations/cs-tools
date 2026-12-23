@@ -49,7 +49,11 @@ export function fitWithin(
   const longest = Math.max(width, height);
   if (longest <= max) return { width, height, scaled: false };
   const scale = max / longest;
-  return { width: Math.round(width * scale), height: Math.round(height * scale), scaled: true };
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+    scaled: true,
+  };
 }
 
 export function humanSize(bytes: number): string {
@@ -68,11 +72,18 @@ export function linkedDimension(changed: "w" | "h", value: number, width: number
   return Math.round(changed === "w" ? value / ratio : value * ratio);
 }
 
+/** A typed whole number, read in full: `NaN` for empty, fractional or trailing-text input. */
+export function parseWholeNumber(text: string): number {
+  if (text.trim() === "") return Number.NaN;
+  const n = Number(text);
+  return Number.isInteger(n) ? n : Number.NaN;
+}
+
 /** The size typed into the resize boxes, checked against the limits. */
 export function parseDimensions(width: string, height: string): ToolResult<{ w: number; h: number }> {
-  const w = parseInt(width, 10);
-  const h = parseInt(height, 10);
-  if (!w || !h || w < 1 || h < 1) return fail("Enter a valid width and height.");
+  const w = parseWholeNumber(width);
+  const h = parseWholeNumber(height);
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1) return fail("Enter a valid width and height.");
   if (w > IMAGE_MAX_DIM || h > IMAGE_MAX_DIM) return fail(`Max dimension is ${IMAGE_MAX_DIM}px.`);
   return ok({ w, h });
 }
@@ -82,10 +93,14 @@ export function parseDimensions(width: string, height: string): ToolResult<{ w: 
  * image. `null` when nothing of it is left.
  */
 export function clampRegion(rect: Rect, width: number, height: number): Rect | null {
-  const x = Math.max(0, Math.round(rect.x));
-  const y = Math.max(0, Math.round(rect.y));
-  const w = Math.min(width - x, Math.round(rect.w));
-  const h = Math.min(height - y, Math.round(rect.h));
+  const left = Math.round(rect.x);
+  const top = Math.round(rect.y);
+  const x = Math.max(0, left);
+  const y = Math.max(0, top);
+  // The right and bottom edges come from the original rectangle, so a part
+  // that hangs off the left or top is cut away rather than made up elsewhere.
+  const w = Math.min(width, Math.round(rect.x + rect.w)) - x;
+  const h = Math.min(height, Math.round(rect.y + rect.h)) - y;
   if (w <= 0 || h <= 0) return null;
   return { x, y, w, h };
 }

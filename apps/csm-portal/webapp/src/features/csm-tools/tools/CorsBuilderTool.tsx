@@ -85,7 +85,9 @@ export default function CorsBuilderTool(): JSX.Element {
         />
         <TextField
           label="Access-Control-Max-Age (seconds)"
-          type="number"
+          type="text"
+          // Text, so the raw typed string (such as "1e") reaches the validator; a number input hides it.
+          slotProps={{ htmlInput: { inputMode: "numeric" } }}
           error={!isValidMaxAge(options.maxAge)}
           helperText={isValidMaxAge(options.maxAge) ? undefined : "Use a whole number of seconds, such as 86400. The header is left out until it is."}
           value={options.maxAge}

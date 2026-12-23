@@ -22,8 +22,17 @@ const CDATA_NODE = 4;
 
 const XML_WS_ONLY = /^[ \t\r\n]*$/;
 
+function isXmlWs(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0a;
+}
+
+/** Trims XML whitespace (space, tab, CR, LF) from both ends with linear scans. */
 function trimXmlWs(text: string): string {
-  return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  let start = 0;
+  let end = text.length;
+  while (start < end && isXmlWs(text.charCodeAt(start))) start++;
+  while (end > start && isXmlWs(text.charCodeAt(end - 1))) end--;
+  return text.slice(start, end);
 }
 
 function escapeText(text: string): string {

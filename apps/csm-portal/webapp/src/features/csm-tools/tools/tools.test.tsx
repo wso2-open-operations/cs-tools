@@ -297,6 +297,17 @@ describe("utilities", () => {
     );
   });
 
+  it("shows the Max-Age error for incomplete numeric input and leaves the header out", () => {
+    render(<CorsBuilderTool />);
+    type("Access-Control-Max-Age (seconds)", "1e");
+    expect(screen.getByText(/Use a whole number of seconds/)).toBeInTheDocument();
+    expect((screen.getByLabelText("Response headers") as HTMLTextAreaElement).value).not.toContain("Max-Age");
+    type("Access-Control-Max-Age (seconds)", "");
+    expect(screen.queryByText(/Use a whole number of seconds/)).not.toBeInTheDocument();
+    type("Access-Control-Max-Age (seconds)", "600");
+    expect((screen.getByLabelText("Response headers") as HTMLTextAreaElement).value).toContain("Max-Age: 600");
+  });
+
   it("highlights regex matches with elements, not markup", async () => {
     const { container } = render(<RegexTesterTool />);
     type("Pattern", "<b>|\\d+");
@@ -541,6 +552,67 @@ describe("Image Editor", () => {
     fireEvent.pointerUp(canvas, { clientX: 60, clientY: 40, pointerId: 1, isPrimary: true, button: 0 });
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
     expectNothingLeft();
+  });
+
+  it("does not bring the editor back when an older load ends after Clear", async () => {
+    const pending: Array<{ onload: (() => void) | null; onerror: (() => void) | null }> = [];
+    render(<ImageEditorTool />);
+    open();
+    await screen.findByRole("img", { name: /^Image being edited/ });
+    vi.stubGlobal(
+      "Image",
+      class {
+        naturalWidth = 200;
+        naturalHeight = 100;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor() {
+          pending.push(this);
+        }
+        set src(_value: string) {
+          // Settled by the test, later.
+        }
+      },
+    );
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByRole("button", { name: "Choose image" })).toBeInTheDocument();
+    act(() => pending[0].onload?.());
+    expect(screen.queryByRole("img", { name: /^Image being edited/ })).not.toBeInTheDocument();
+    act(() => pending[0].onerror?.());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(revoked).toEqual(expect.arrayContaining(created));
+  });
+
+  it("resizes by the whole typed number, and refuses a partial one", async () => {
+    render(<ImageEditorTool />);
+    open();
+    await screen.findByRole("img", { name: /^Image being edited/ });
+    fireEvent.click(screen.getByLabelText("Lock ratio"));
+    type("Width", "1e3");
+    type("Height", "20");
+    fireEvent.click(screen.getByRole("button", { name: "Resize" }));
+    expect(screen.getByText("Current size: 1000 by 20")).toBeInTheDocument();
+    type("Width", "12abc");
+    fireEvent.click(screen.getByRole("button", { name: "Resize" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a valid width and height.");
+  });
+
+  it("lets only the pointer that started a drag move, end or cancel it", async () => {
+    render(<ImageEditorTool />);
+    open();
+    const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
+    const first = { pointerId: 1, isPrimary: true, button: 0 };
+    fireEvent.pointerDown(canvas, { ...first, clientX: 10, clientY: 10 });
+    // A second finger touches and lifts: the first drag stays active and uncommitted.
+    fireEvent.pointerDown(canvas, { pointerId: 2, isPrimary: false, button: 0, clientX: 50, clientY: 50 });
+    fireEvent.pointerUp(canvas, { pointerId: 2, isPrimary: false, button: 0, clientX: 50, clientY: 50 });
+    fireEvent.pointerCancel(canvas, { pointerId: 2 });
+    fireEvent.lostPointerCapture(canvas, { pointerId: 2 });
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    fireEvent.pointerUp(canvas, { ...first, clientX: 60, clientY: 40 });
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
   });
 
   describe("a drag that is not committed", () => {

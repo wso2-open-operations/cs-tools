@@ -22,6 +22,11 @@ import {
   type RegexRun,
 } from "@features/csm-tools/utils/regex";
 import { fail, type ToolResult } from "@features/csm-tools/utils/result";
+// Inlined into the bundle and started from a blob address, so the worker's
+// script belongs to the page that runs it. A worker script fetched from the
+// portal's own origin would be refused when the portal runs as a remote inside
+// a host on another origin.
+import RegexWorker from "../utils/regexWorker?worker&inline";
 
 /** How long a match may run before it is stopped. */
 export const REGEX_TIMEOUT_MS = 2000;
@@ -56,7 +61,7 @@ export function useRegexRun(pattern: string, flags: RegexFlags, text: string): R
       return () => window.clearTimeout(t);
     }
     const id = 1;
-    const worker = new Worker(new URL("../utils/regexWorker.ts", import.meta.url), { type: "module" });
+    const worker = new RegexWorker();
     const finish = (outcome: Settled["outcome"]): void => {
       window.clearTimeout(timer);
       worker.terminate();

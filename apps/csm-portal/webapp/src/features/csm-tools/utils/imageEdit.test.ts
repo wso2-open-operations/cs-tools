@@ -27,6 +27,7 @@ import {
   parseDimensions,
   pixelate,
   pushHistory,
+  parseWholeNumber,
 } from "./imageEdit";
 
 describe("normRect", () => {
@@ -39,6 +40,8 @@ describe("fitWithin", () => {
   it("leaves a small image alone and scales a large one by its longest side", () => {
     expect(fitWithin(800, 600)).toEqual({ width: 800, height: 600, scaled: false });
     expect(fitWithin(8000, 4000)).toEqual({ width: 4000, height: 2000, scaled: true });
+    expect(fitWithin(1, 10000)).toEqual({ width: 1, height: 4000, scaled: true });
+    expect(fitWithin(10000, 1)).toEqual({ width: 4000, height: 1, scaled: true });
     expect(fitWithin(3000, 6000, 3000)).toEqual({ width: 1500, height: 3000, scaled: true });
   });
 });
@@ -64,6 +67,15 @@ describe("parseDimensions", () => {
   it("accepts whole sizes within the limit", () => {
     expect(parseDimensions("640", "480")).toEqual({ ok: true, value: { w: 640, h: 480 } });
   });
+  it("reads the whole string: 1e3 is 1000, partial or fractional input is rejected", () => {
+    expect(parseDimensions("1e3", "20")).toEqual({ ok: true, value: { w: 1000, h: 20 } });
+    expect(parseDimensions("12abc", "20")).toMatchObject({ ok: false });
+    expect(parseDimensions("1.5", "20")).toMatchObject({ ok: false });
+    expect(parseDimensions("1e", "20")).toMatchObject({ ok: false });
+    expect(parseWholeNumber("1e3")).toBe(1000);
+    expect(parseWholeNumber("12abc")).toBeNaN();
+    expect(parseWholeNumber("")).toBeNaN();
+  });
   it("rejects empty, zero and oversized values", () => {
     expect(parseDimensions("", "10")).toEqual({ ok: false, error: "Enter a valid width and height." });
     expect(parseDimensions("0", "10")).toMatchObject({ ok: false });
@@ -73,9 +85,14 @@ describe("parseDimensions", () => {
 
 describe("clampRegion", () => {
   it("rounds and trims a region to the image", () => {
-    expect(clampRegion({ x: -5.4, y: 2.2, w: 50.6, h: 500 }, 100, 40)).toEqual({ x: 0, y: 2, w: 51, h: 38 });
+    expect(clampRegion({ x: -5.4, y: 2.2, w: 50.6, h: 500 }, 100, 40)).toEqual({ x: 0, y: 2, w: 45, h: 38 });
+  });
+  it("keeps only the visible part of a drag that starts off the image", () => {
+    expect(clampRegion({ x: -20, y: 0, w: 50, h: 10 }, 100, 40)).toEqual({ x: 0, y: 0, w: 30, h: 10 });
+    expect(clampRegion({ x: 0, y: -8, w: 10, h: 20 }, 100, 40)).toEqual({ x: 0, y: 0, w: 10, h: 12 });
   });
   it("returns null when nothing is inside the image", () => {
+    expect(clampRegion({ x: -30, y: 0, w: 20, h: 10 }, 100, 40)).toBeNull();
     expect(clampRegion({ x: 120, y: 0, w: 10, h: 10 }, 100, 40)).toBeNull();
     expect(clampRegion({ x: 0, y: 0, w: 0.2, h: 10 }, 100, 40)).toBeNull();
   });

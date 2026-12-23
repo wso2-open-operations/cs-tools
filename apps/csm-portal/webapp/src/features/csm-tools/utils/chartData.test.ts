@@ -16,7 +16,10 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  baselineMax,
   baselineMin,
+  colorCount,
+  distinctColors,
   categoryRows,
   CHART_EXAMPLES,
   CHART_PALETTES,
@@ -136,6 +139,45 @@ describe("colours and options", () => {
   });
   it("counts non-blank rows", () => {
     expect(countRows("a\n\n b \n")).toBe(2);
+  });
+});
+
+describe("baselineMax", () => {
+  const category = (values: number[]) => ({ kind: "category" as const, labels: ["a"], series: [{ name: "s", values }] });
+  it("keeps zero as the top of a bar chart whose values are all negative", () => {
+    expect(baselineMax("bar", category([-8, -3]))).toBe(0);
+    expect(baselineMax("horizontalBar", category([-8, -3]))).toBe(0);
+  });
+  it("is the highest value otherwise, and automatic for other charts", () => {
+    expect(baselineMax("bar", category([-5, 7]))).toBe(7);
+    expect(baselineMax("line", category([-8, -3]))).toBe("auto");
+    expect(baselineMax("scatter", { kind: "scatter", points: [{ x: 1, y: 2 }] })).toBe("auto");
+  });
+  it("copes with a very large dataset", () => {
+    const values = Array.from({ length: 300000 }, (_, i) => (i % 2 ? -i : i));
+    expect(baselineMax("bar", category(values))).toBe(299998);
+    expect(baselineMin("bar", category(values))).toBe(-299999);
+  });
+});
+
+describe("distinctColors", () => {
+  it("keeps the palette's colours and makes more, all different, when it runs out", () => {
+    const out = distinctColors(CHART_PALETTES.Default, 20);
+    expect(out.slice(0, 8)).toEqual([...CHART_PALETTES.Default]);
+    expect(new Set(out.map((c) => c.toUpperCase())).size).toBe(20);
+    for (const c of out) expect(c).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+  it("replaces a colour that repeats an earlier one", () => {
+    const out = distinctColors(["#FF0000", "#00ff00", "#FF0000"], 3);
+    expect(out[0]).toBe("#FF0000");
+    expect(out[1]).toBe("#00ff00");
+    expect(new Set(out.map((c) => c.toUpperCase())).size).toBe(3);
+  });
+  it("is the same on every call, and the legend uses the same list", () => {
+    expect(distinctColors(CHART_PALETTES.Warm, 12)).toEqual(distinctColors(CHART_PALETTES.Warm, 12));
+    const parsed = { kind: "single" as const, labels: Array.from({ length: 10 }, (_, i) => `s${i}`), values: Array(10).fill(1) };
+    const colors = distinctColors(CHART_PALETTES.Default, colorCount(parsed));
+    expect(new Set(legendEntries(parsed, colors).map((e) => e.color)).size).toBe(10);
   });
 });
 

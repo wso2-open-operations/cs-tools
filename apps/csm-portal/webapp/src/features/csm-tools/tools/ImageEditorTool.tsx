@@ -49,6 +49,7 @@ import {
   linkedDimension,
   normRect,
   parseDimensions,
+  parseWholeNumber,
   pixelate,
   pushHistory,
   type Point,
@@ -157,7 +158,9 @@ export default function ImageEditorTool(): JSX.Element {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const historyRef = useRef<ImageData[]>([]);
   const indexRef = useRef(-1);
-  const dragRef = useRef<{ start: Point; pts: Point[] } | null>(null);
+  const dragRef = useRef<{ start: Point; pts: Point[]; pointerId: number } | null>(null);
+  // Identity of the newest image load: Clear, a newer load or unmount makes an older one stale.
+  const loadRef = useRef(0);
   const pendingUrlRef = useRef<string | null>(null);
   const estimateRef = useRef(0);
 
@@ -271,6 +274,7 @@ export default function ImageEditorTool(): JSX.Element {
     }
     setError("");
     if (pendingUrlRef.current) URL.revokeObjectURL(pendingUrlRef.current);
+    const request = ++loadRef.current;
     const url = URL.createObjectURL(file);
     pendingUrlRef.current = url;
     const image = new Image();
@@ -279,15 +283,17 @@ export default function ImageEditorTool(): JSX.Element {
       if (pendingUrlRef.current === url) pendingUrlRef.current = null;
     };
     image.onload = () => {
-      try {
-        loadImage(image);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not load that image.");
+      if (request === loadRef.current) {
+        try {
+          loadImage(image);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "Could not load that image.");
+        }
       }
       release();
     };
     image.onerror = () => {
-      setError("Could not load that image.");
+      if (request === loadRef.current) setError("Could not load that image.");
       release();
     };
     image.src = url;
@@ -328,11 +334,15 @@ export default function ImageEditorTool(): JSX.Element {
         redoRef.current();
       }
     };
+    const invalidateLoads = (): void => {
+      loadRef.current++;
+    };
     window.addEventListener("paste", onPaste);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("paste", onPaste);
       window.removeEventListener("keydown", onKey);
+      invalidateLoads();
       if (pendingUrlRef.current) URL.revokeObjectURL(pendingUrlRef.current);
     };
   }, []);
@@ -370,14 +380,14 @@ export default function ImageEditorTool(): JSX.Element {
       setTextValue("");
       return;
     }
-    dragRef.current = { start: p, pts: [p] };
+    dragRef.current = { start: p, pts: [p], pointerId: e.pointerId };
     setDragging(true);
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
 
   /** Abandons a drag that will never be committed, and with it the preview. */
-  const cancelDrag = (): void => {
-    if (!dragRef.current) return;
+  const cancelDrag = (e: PointerEvent<HTMLCanvasElement>): void => {
+    if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
     dragRef.current = null;
     setDragging(false);
     redraw();
@@ -386,7 +396,7 @@ export default function ImageEditorTool(): JSX.Element {
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>): void => {
     const drag = dragRef.current;
     const display = displayRef.current;
-    if (!drag || !display || !baseRef.current) return;
+    if (!drag || drag.pointerId !== e.pointerId || !display || !baseRef.current) return;
     const ctx = context2d(display);
     const p = position(e);
     ctx.clearRect(0, 0, display.width, display.height);
@@ -405,7 +415,7 @@ export default function ImageEditorTool(): JSX.Element {
   const onPointerUp = (e: PointerEvent<HTMLCanvasElement>): void => {
     const drag = dragRef.current;
     const base = baseRef.current;
-    if (!drag || !base) return;
+    if (!drag || drag.pointerId !== e.pointerId || !base) return;
     dragRef.current = null;
     setDragging(false);
     const p = position(e);
@@ -476,13 +486,13 @@ export default function ImageEditorTool(): JSX.Element {
   const changeWidth = (value: string): void => {
     setWInput(value);
     if (!lockRatio) return;
-    const h = linkedDimension("w", parseInt(value, 10), size.w, size.h);
+    const h = linkedDimension("w", parseWholeNumber(value), size.w, size.h);
     if (h !== null) setHInput(String(h));
   };
   const changeHeight = (value: string): void => {
     setHInput(value);
     if (!lockRatio) return;
-    const w = linkedDimension("h", parseInt(value, 10), size.w, size.h);
+    const w = linkedDimension("h", parseWholeNumber(value), size.w, size.h);
     if (w !== null) setWInput(String(w));
   };
 
@@ -543,6 +553,11 @@ export default function ImageEditorTool(): JSX.Element {
   };
 
   const reset = (): void => {
+    loadRef.current++;
+    if (pendingUrlRef.current) {
+      URL.revokeObjectURL(pendingUrlRef.current);
+      pendingUrlRef.current = null;
+    }
     baseRef.current = null;
     historyRef.current = [];
     indexRef.current = -1;

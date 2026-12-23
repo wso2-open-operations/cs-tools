@@ -101,4 +101,13 @@ describe("xml fidelity", () => {
     expect(beautifyXml("<parsererror><b></parsererror>").ok).toBe(false);
     expect(minifyXml("<a><b></a>").ok).toBe(false);
   });
+
+  it("trims XML whitespace in linear time and only the XML set", () => {
+    const t0 = performance.now();
+    const r = beautifyXml(`<a>a${" ".repeat(60000)}b</a>`);
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(r.ok).toBe(true);
+    expect(beautifyXml(" \t<a> x \r\n</a>\n")).toEqual({ ok: true, value: "<a>x</a>" });
+    expect(beautifyXml("<a>\u00a0x\u00a0</a>")).toEqual({ ok: true, value: "<a>\u00a0x\u00a0</a>" });
+  });
 });

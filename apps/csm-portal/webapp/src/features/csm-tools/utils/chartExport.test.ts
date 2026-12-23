@@ -14,8 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { describe, expect, it } from "vitest";
-import { legendLayout, serializeSvg } from "./chartExport";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { legendLayout, renderChartPng, serializeSvg } from "./chartExport";
 
 describe("legendLayout", () => {
   const items = [{ textWidth: 40 }, { textWidth: 60 }, { textWidth: 50 }];
@@ -54,5 +54,62 @@ describe("serializeSvg", () => {
     expect([out.width, out.height]).toEqual([320, 200]);
     expect(out.markup).toContain('xmlns="http://www.w3.org/2000/svg"');
     expect(out.markup).toContain('font-family="sans-serif"');
+  });
+});
+
+describe("renderChartPng canvas size", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function canvasHeight(position: "top" | "left", entries: number, fontSize: number): Promise<number> {
+    const canvases: HTMLCanvasElement[] = [];
+    const ctx = new Proxy({ measureText: () => ({ width: 40 }) } as unknown as CanvasRenderingContext2D, {
+      get: (t, p) => (p in t ? (t as never)[p] : () => undefined),
+      set: () => true,
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      canvases.push(this);
+      return ctx;
+    } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb: BlobCallback) => cb(new Blob(["x"])));
+    Object.defineProperty(URL, "createObjectURL", { value: () => "blob:test/1", configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: () => undefined, configurable: true });
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_v: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", "400");
+    svg.setAttribute("height", "360");
+    await renderChartPng({
+      svg,
+      title: "",
+      legend: Array.from({ length: entries }, (_, i) => ({ label: `s${i}`, color: "#000000" })),
+      legendPosition: position,
+      showLegend: true,
+      background: "#ffffff",
+      textColor: "#000000",
+      fontSize,
+    });
+    vi.unstubAllGlobals();
+    return canvases[0].height;
+  }
+
+  it("grows to hold a side legend taller than the plot", async () => {
+    // 12 entries at 24px: 12 * 38 + 24 = 480, taller than the 360px plot (scaled by the export factor).
+    const tall = await canvasHeight("left", 12, 24);
+    const short = await canvasHeight("left", 2, 12);
+    expect(tall / short).toBeCloseTo(480 / 360, 5);
+  });
+
+  it("still adds a top legend to the plot's height", async () => {
+    const withLegend = await canvasHeight("top", 2, 12);
+    const side = await canvasHeight("left", 2, 12);
+    expect(withLegend).toBeGreaterThan(side);
   });
 });

@@ -138,7 +138,8 @@ export async function renderChartPng(options: ChartImageOptions): Promise<Blob> 
   const titleBand = title ? Math.round((fontSize + 4) * 1.8) : 0;
   const sideLegend = legendPosition === "left" || legendPosition === "right";
   const totalW = chartW + (sideLegend ? layout.width : 0);
-  const totalH = titleBand + chartH + (sideLegend ? 0 : layout.height);
+  // A side legend sits beside the plot, so it may be taller than the plot; top and bottom ones add to it.
+  const totalH = titleBand + (sideLegend ? Math.max(chartH, layout.height) : chartH + layout.height);
 
   canvas.width = totalW * EXPORT_SCALE;
   canvas.height = totalH * EXPORT_SCALE;

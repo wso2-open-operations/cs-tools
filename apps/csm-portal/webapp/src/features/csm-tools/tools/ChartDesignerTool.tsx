@@ -47,7 +47,9 @@ import {
   CHART_PALETTES,
   CHART_TYPES,
   chartFileName,
+  colorCount,
   defaultChartColors,
+  distinctColors,
   isSingleSeries,
   legendEntries,
   parseBound,
@@ -98,6 +100,7 @@ export default function ChartDesignerTool(): JSX.Element {
 
   const defaults = defaultChartColors(dark);
   const colors = palette === "Custom" ? custom : CHART_PALETTES[palette];
+  const resolvedColors = generated ? distinctColors(colors, colorCount(generated.parsed)) : colors;
   const appearance: ChartAppearance = {
     title,
     showLegend,
@@ -111,7 +114,8 @@ export default function ChartDesignerTool(): JSX.Element {
     yLabel: yLabel.trim(),
     yMin: parseBound(yMin),
     yMax: parseBound(yMax),
-    colors,
+    // One colour per series or slice, all different, shared by the preview and the exported legend.
+    colors: resolvedColors,
   };
 
   const single = isSingleSeries(type);
@@ -154,7 +158,7 @@ export default function ChartDesignerTool(): JSX.Element {
       const blob = await renderChartPng({
         svg,
         title: appearance.title,
-        legend: legendEntries(generated.parsed, colors),
+        legend: legendEntries(generated.parsed, appearance.colors),
         legendPosition: legendPos,
         showLegend,
         background: appearance.bg,

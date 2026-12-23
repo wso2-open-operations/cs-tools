@@ -195,6 +195,72 @@ export function countRows(text: string): number {
  */
 export function baselineMin(type: ChartType, parsed: ParsedChart): number | "auto" {
   if (parsed.kind !== "category" || !(type === "bar" || type === "horizontalBar" || type === "area")) return "auto";
-  const lowest = Math.min(...parsed.series.flatMap((s) => s.values));
-  return Math.min(0, lowest);
+  return Math.min(0, extremeValue(parsed, "min"));
+}
+
+/**
+ * The value axis' upper bound when the user has not typed one. Bars are read by
+ * their length from zero, so when every value is negative the top must stay at
+ * zero rather than at whatever tick the chart library picks; otherwise it is
+ * left automatic.
+ */
+export function baselineMax(type: ChartType, parsed: ParsedChart): number | "auto" {
+  if (parsed.kind !== "category" || !(type === "bar" || type === "horizontalBar")) return "auto";
+  return Math.max(0, extremeValue(parsed, "max"));
+}
+
+/** The lowest or highest value across all series, by a loop: a spread into Math.min throws on a very large dataset. */
+function extremeValue(parsed: Extract<ParsedChart, { kind: "category" }>, which: "min" | "max"): number {
+  let best = which === "min" ? Infinity : -Infinity;
+  for (const s of parsed.series) {
+    for (const v of s.values) {
+      if (which === "min" ? v < best : v > best) best = v;
+    }
+  }
+  return best;
+}
+
+/** How many distinct colours a chart needs: a series or slice each, one for scatter. */
+export function colorCount(parsed: ParsedChart): number {
+  if (parsed.kind === "category") return parsed.series.length;
+  if (parsed.kind === "single") return parsed.labels.length;
+  return 1;
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  const a = s * Math.min(l, 1 - l);
+  const channel = (n: number): string => {
+    const k = (n + h / 30) % 12;
+    const v = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(v * 255).toString(16).padStart(2, "0");
+  };
+  return `#${channel(0)}${channel(8)}${channel(4)}`.toUpperCase();
+}
+
+/**
+ * `count` colours that are all different: the palette's own, in order, then
+ * ones made by rotating the hue (the golden angle apart, so neighbours differ)
+ * where the palette runs out or repeats an earlier colour. The same list is
+ * for the chart and its legend so they agree.
+ */
+export function distinctColors(palette: readonly string[], count: number): string[] {
+  const out: string[] = [];
+  const used = new Set<string>();
+  let step = 0;
+  for (let i = 0; i < count; i++) {
+    const own = palette[i]?.toUpperCase();
+    if (own && !used.has(own)) {
+      out.push(palette[i]);
+      used.add(own);
+      continue;
+    }
+    let made = "";
+    do {
+      made = hslToHex((step * 137.508) % 360, 0.65, step % 2 === 0 ? 0.5 : 0.38);
+      step++;
+    } while (used.has(made));
+    out.push(made);
+    used.add(made);
+  }
+  return out;
 }
