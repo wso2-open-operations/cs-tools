@@ -19,14 +19,17 @@ import {
   CircularProgress,
   List,
   ListItemButton,
+  ListItemIcon,
   ListItemText,
   ListSubheader,
   Paper,
   Typography,
 } from "@wso2/oxygen-ui";
+import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
 import { Suspense, type JSX } from "react";
 import { Link, Navigate, useParams } from "react-router";
-import { TOOL_GROUPS, TOOLS, toolById, toolsInGroup } from "@features/csm-tools/toolRegistry";
+import ToolsHome from "@features/csm-tools/components/ToolsHome";
+import { TOOL_GROUPS, toolById, toolsInGroup } from "@features/csm-tools/toolRegistry";
 
 /**
  * Small developer and support utilities (encoders, decoders, formatters,
@@ -36,9 +39,21 @@ import { TOOL_GROUPS, TOOLS, toolById, toolsInGroup } from "@features/csm-tools/
  */
 export default function CsmToolsPage(): JSX.Element {
   const { toolId } = useParams<{ toolId?: string }>();
-  const active = toolId ? toolById(toolId) : TOOLS[0];
 
-  // An id that is no longer (or never was) a tool goes to the first one.
+  // Bare /tools is the tile home: no tool is opened for the user.
+  if (!toolId) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <Typography variant="h5" component="h1">
+          Tools
+        </Typography>
+        <ToolsHome />
+      </Box>
+    );
+  }
+
+  const active = toolById(toolId);
+  // An id that is no longer (or never was) a tool goes to the tile home.
   if (!active) return <Navigate to="/tools" replace />;
   const Tool = active.component;
 
@@ -54,6 +69,14 @@ export default function CsmToolsPage(): JSX.Element {
           variant="outlined"
           sx={{ width: { xs: "100%", md: 240 }, flexShrink: 0, pb: 1 }}
         >
+          <List dense disablePadding>
+            <ListItemButton component={Link} to="/tools">
+              <ListItemIcon sx={{ minWidth: 28 }}>
+                <ArrowLeft size={16} aria-hidden />
+              </ListItemIcon>
+              <ListItemText primary="All tools" />
+            </ListItemButton>
+          </List>
           {TOOL_GROUPS.map((group) => (
             <List
               key={group.id}

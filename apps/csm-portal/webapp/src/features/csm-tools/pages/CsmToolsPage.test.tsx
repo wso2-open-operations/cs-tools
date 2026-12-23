@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import type { JSX } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import CsmToolsPage from "@features/csm-tools/pages/CsmToolsPage";
 import { TOOL_GROUPS, TOOLS } from "@features/csm-tools/toolRegistry";
@@ -24,8 +24,9 @@ function renderAt(path: string): void {
 }
 
 describe("CsmToolsPage", () => {
-  it("lists every tool under its group, in the four groups", () => {
-    renderAt("/tools");
+  it("lists every tool under its group, in the four groups, inside a tool", async () => {
+    renderAt("/tools/uuid");
+    await screen.findByRole("heading", { name: "UUID Generator" });
     const nav = screen.getByRole("navigation", { name: "Tools" });
     for (const group of TOOL_GROUPS) {
       expect(within(nav).getByRole("heading", { name: group.label })).toBeInTheDocument();
@@ -42,8 +43,9 @@ describe("CsmToolsPage", () => {
     for (const tool of TOOLS) expect(groups.has(tool.group)).toBe(true);
   });
 
-  it("offers the Image Editor and Chart Designer under Utilities", () => {
-    renderAt("/tools");
+  it("offers the Image Editor and Chart Designer under Utilities", async () => {
+    renderAt("/tools/uuid");
+    await screen.findByRole("heading", { name: "UUID Generator" });
     const nav = screen.getByRole("navigation", { name: "Tools" });
     expect(within(nav).getByRole("link", { name: "Image Editor" })).toHaveAttribute("href", "/tools/image-editor");
     expect(within(nav).getByRole("link", { name: "Chart Designer" })).toHaveAttribute("href", "/tools/chart-designer");
@@ -57,10 +59,11 @@ describe("CsmToolsPage", () => {
     expect(await screen.findByRole("heading", { name: "Image Editor" })).toBeInTheDocument();
   });
 
-  it("opens the first tool when no tool is in the path", async () => {
+  it("opens no tool when no tool is in the path", () => {
     renderAt("/tools");
-    expect(await screen.findByRole("heading", { name: "Base64 Encode" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Base64 Encode" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("navigation", { name: "Tools" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Base64 Encode" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/tools$/);
   });
 
   it("opens the tool named in the path", async () => {
@@ -69,9 +72,20 @@ describe("CsmToolsPage", () => {
     expect(screen.getByRole("link", { name: "UUID" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("sends an unknown tool back to /tools", async () => {
+  it("sends an unknown tool back to the tile home at /tools", async () => {
     renderAt("/tools/no-such-tool");
-    expect(await screen.findByRole("heading", { name: "Base64 Encode" })).toBeInTheDocument();
+    expect(await screen.findByRole("searchbox", { name: "Search tools" })).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/tools$/);
+    expect(screen.queryByRole("heading", { name: "Base64 Encode" })).not.toBeInTheDocument();
+  });
+
+  it("goes back to the tile home from the All tools link", async () => {
+    renderAt("/tools/uuid");
+    await screen.findByRole("heading", { name: "UUID Generator" });
+    const link = screen.getByRole("link", { name: "All tools" });
+    expect(link).toHaveAttribute("href", "/tools");
+    fireEvent.click(link);
+    expect(await screen.findByRole("searchbox", { name: "Search tools" })).toBeInTheDocument();
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/tools$/);
   });
 
@@ -86,5 +100,83 @@ describe("CsmToolsPage", () => {
     expect(screen.getByLabelText("Input (plain text)")).toHaveValue("");
     // Only the tool id is in the address; nothing typed is.
     expect(screen.getByTestId("where")).toHaveTextContent("/tools/base64url-encode");
+  });
+});
+
+describe("Tools tile home", () => {
+  it("shows a tile for every tool under the four group headings, each linking to its tool", () => {
+    renderAt("/tools");
+    expect(screen.getByRole("heading", { level: 1, name: "Tools" })).toBeInTheDocument();
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Encode / Decode", "Format", "Generate", "Utilities"]);
+    for (const tool of TOOLS) {
+      const link = screen.getByRole("link", { name: tool.label });
+      expect(link).toHaveAttribute("href", `/tools/${tool.id}`);
+      expect(link).toHaveAccessibleDescription(tool.description);
+      expect(link.querySelector("svg")).not.toBeNull();
+    }
+  });
+
+  it("puts each tile under its own group", () => {
+    renderAt("/tools");
+    for (const group of TOOL_GROUPS) {
+      const section = screen.getByRole("heading", { name: group.label }).closest("section") as HTMLElement;
+      const ids = within(section)
+        .getAllByRole("link")
+        .map((a) => a.getAttribute("href"));
+      expect(ids).toEqual(TOOLS.filter((t) => t.group === group.id).map((t) => `/tools/${t.id}`));
+    }
+  });
+
+  it("filters by label or description, ignoring case, and hides groups with no match", () => {
+    renderAt("/tools");
+    const box = screen.getByRole("searchbox", { name: "Search tools" });
+    fireEvent.change(box, { target: { value: "  UUID " } });
+    expect(screen.getByRole("link", { name: "UUID" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Base64 Encode" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Format" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Generate" })).toBeInTheDocument();
+
+    // A word that is only in a description.
+    fireEvent.change(box, { target: { value: "redact" } });
+    expect(screen.getByRole("link", { name: "Image Editor" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+
+    fireEvent.change(box, { target: { value: "" } });
+    expect(screen.getAllByRole("link")).toHaveLength(TOOLS.length);
+  });
+
+  it("says so when nothing matches", () => {
+    renderAt("/tools");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tools" }), { target: { value: "zzzzqqq" } });
+    expect(screen.getByText("No tools match your search.")).toBeInTheDocument();
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
+  });
+
+  it("keeps the search text out of the address and out of storage", () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    renderAt("/tools");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tools" }), { target: { value: "jwt" } });
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/tools$/);
+    expect(window.location.search).toBe("");
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
+  });
+
+  it("opens the tool from its tile", async () => {
+    renderAt("/tools");
+    fireEvent.click(screen.getByRole("link", { name: "UUID" }));
+    expect(await screen.findByRole("heading", { name: "UUID Generator" })).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/tools\/uuid$/);
+  });
+});
+
+describe("tool registry", () => {
+  it("gives every tool a description and an icon", () => {
+    for (const tool of TOOLS) {
+      expect(tool.description.trim().length, tool.id).toBeGreaterThan(0);
+      expect(tool.icon, tool.id).toBeTruthy();
+    }
   });
 });
