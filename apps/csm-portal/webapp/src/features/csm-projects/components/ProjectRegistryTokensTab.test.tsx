@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { RegistryToken } from "@features/csm-projects/types/registryTokens";
@@ -91,9 +91,29 @@ describe("ProjectRegistryTokensTab", () => {
       error: new Error("Registry token listing is not configured."),
     });
     render(<ProjectRegistryTokensTab projectId="p1" />);
-    expect(screen.getByText("Registry token listing is not configured.")).toBeInTheDocument();
+    // Once in the visible error state, once in the polite live region so a
+    // screen reader announces the failure while focus stays on the filter.
+    expect(screen.getAllByText("Registry token listing is not configured.")).toHaveLength(2);
+    expect(screen.getByRole("status")).toHaveTextContent("Registry token listing is not configured.");
     expect(screen.queryByText("No registry tokens for this project.")).not.toBeInTheDocument();
     expect(screen.queryByText(/Showing/)).not.toBeInTheDocument();
+  });
+
+  it("flips a token to Expired when its expiry passes while the tab stays open", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-06-01T00:00:00Z"));
+      const expiresAt = Math.floor(Date.now() / 1000) + 90;
+      mockTokens([token({ id: 1, name: "soon-one", expiresAt })]);
+      render(<ProjectRegistryTokensTab projectId="p1" />);
+      expect(within(rowFor("soon-one")).getByText("Active")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(120_000);
+      });
+      expect(within(rowFor("soon-one")).getByText("Expired")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renders tokens: unknown type as-is, disabled, expired, active and no-expiry", () => {

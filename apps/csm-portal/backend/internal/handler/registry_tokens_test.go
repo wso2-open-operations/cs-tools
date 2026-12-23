@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -210,5 +211,22 @@ func TestRegistryTokensRoute_PermViewGate(t *testing.T) {
 				t.Errorf("status=%d reached=%v, want %d", w.Code, reached, tc.want)
 			}
 		})
+	}
+}
+
+func TestRegistryLogError_DropsUpstreamBody(t *testing.T) {
+	up := &apierror.Error{StatusCode: http.StatusInternalServerError, Body: `{"email":"jane.doe@example.com"}`}
+	got := registryLogError(fmt.Errorf("wrapped: %w", up))
+	text := fmt.Sprint(got)
+	if strings.Contains(text, "jane.doe@example.com") {
+		t.Fatalf("upstream body leaked into the log value: %q", text)
+	}
+	if !strings.Contains(text, "500") {
+		t.Fatalf("expected the upstream status in the log value, got %q", text)
+	}
+
+	plain := errors.New("dial tcp: timeout")
+	if registryLogError(plain) != plain {
+		t.Fatal("a non-upstream error should be logged as is")
 	}
 }

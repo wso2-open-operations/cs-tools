@@ -69,8 +69,14 @@ export function RegistryTokenSkeletonRows(): JSX.Element {
   );
 }
 
-export function RegistryTokenRow({ token }: { token: RegistryToken }): JSX.Element {
-  const status = deriveRegistryTokenStatus(token);
+export function RegistryTokenRow({
+  token,
+  nowMs,
+}: {
+  token: RegistryToken;
+  nowMs?: number;
+}): JSX.Element {
+  const status = deriveRegistryTokenStatus(token, nowMs);
   const expiryIso = registryTokenExpiryIso(token.expiresAt);
   return (
     <TableRow hover>

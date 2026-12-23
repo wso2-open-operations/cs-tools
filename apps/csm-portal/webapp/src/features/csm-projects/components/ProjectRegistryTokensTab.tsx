@@ -26,7 +26,7 @@ import {
   TextField,
   Typography,
 } from "@wso2/oxygen-ui";
-import { useMemo, useState, type JSX } from "react";
+import { useEffect, useMemo, useState, type JSX } from "react";
 import QueryErrorState from "@components/QueryErrorState";
 import { useGetProjectRegistryTokens } from "@features/csm-projects/api/useGetProjectRegistryTokens";
 import {
@@ -38,6 +38,16 @@ import {
   filterRegistryTokens,
   sortRegistryTokensNewestFirst,
 } from "@features/csm-projects/utils/registryTokens";
+
+/** Current time in ms, refreshed every `intervalMs`; the timer is cleared on unmount. */
+function useNowMs(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(t);
+  }, [intervalMs]);
+  return now;
+}
 
 const COLUMN_COUNT = REGISTRY_TOKEN_COLUMNS.length;
 
@@ -72,6 +82,13 @@ export default function ProjectRegistryTokensTab({
 
   const hasLoaded = !isLoading && !isError;
   const total = sorted.length;
+  const errorMessage =
+    error instanceof Error && error.message.trim()
+      ? error.message
+      : "Failed to load registry tokens.";
+  // A minute tick so a token that expires while the tab stays open flips to
+  // Expired without another registry request.
+  const nowMs = useNowMs(60_000);
 
   let body: JSX.Element;
   if (isLoading) {
@@ -80,11 +97,7 @@ export default function ProjectRegistryTokensTab({
     body = (
       <MessageRow>
         <QueryErrorState
-          message={
-            error instanceof Error && error.message.trim()
-              ? error.message
-              : "Failed to load registry tokens."
-          }
+          message={errorMessage}
           error={error}
           onRetry={() => void refetch()}
         />
@@ -110,7 +123,7 @@ export default function ProjectRegistryTokensTab({
     body = (
       <>
         {shown.map((t, i) => (
-          <RegistryTokenRow key={t.id ?? `${t.name}-${i}`} token={t} />
+          <RegistryTokenRow key={t.id ?? `${t.name}-${i}`} token={t} nowMs={nowMs} />
         ))}
       </>
     );
@@ -129,7 +142,7 @@ export default function ProjectRegistryTokensTab({
           sx={{ minWidth: 280 }}
         />
         <Typography variant="body2" color="text.secondary" role="status" aria-live="polite">
-          {hasLoaded ? `Showing ${shown.length} of ${total} tokens` : ""}
+          {hasLoaded ? `Showing ${shown.length} of ${total} tokens` : isError ? errorMessage : ""}
         </Typography>
       </Box>
       <Paper variant="outlined">
