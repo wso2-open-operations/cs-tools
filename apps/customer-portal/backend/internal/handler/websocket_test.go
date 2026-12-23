@@ -361,6 +361,7 @@ type stubStreamer struct {
 	lastSessionID string
 	lastPayload   string
 	streamCalls   int
+	sideCalls     int
 	streamErr     error
 	result        map[string]json.RawMessage
 }
@@ -389,7 +390,16 @@ func (s *stubStreamer) StreamChat(_ context.Context, sessionID, payload string, 
 }
 
 func (s *stubStreamer) SendSideChannel(_ context.Context, _ string, _ string, _ aichatagent.BrowserConn) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sideCalls++
 	return nil
+}
+
+func (s *stubStreamer) getSideCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sideCalls
 }
 
 func (s *stubStreamer) getCalls() int {

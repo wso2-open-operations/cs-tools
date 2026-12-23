@@ -394,6 +394,13 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 			})
 			return
 		}
+		if !h.conversationAllowed(ctx, user, projectID, conversationID, activeConvID) {
+			_ = writeWSJSON(conn, wsEvent{
+				Type:    "error",
+				Message: "Conversation not found.",
+			})
+			return
+		}
 		if activeConvID != nil {
 			*activeConvID = conversationID
 		}
@@ -529,6 +536,22 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 	}
 }
 
+// conversationAllowed reports whether a conversation id supplied by the client
+// may be used on this connection: it has to belong to the connection's project
+// and be readable by the caller (see requireConversationInProject). The
+// connection's active conversation is only ever set to an id that was created
+// here or has already passed this check, so it is not read again.
+func (h *WebSocketHandler) conversationAllowed(ctx context.Context, user *middleware.UserInfo, projectID, conversationID string, activeConvID *string) bool {
+	if activeConvID != nil && *activeConvID != "" && strings.EqualFold(*activeConvID, conversationID) {
+		return true
+	}
+	if err := requireConversationInProject(ctx, h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(ctx, "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		return false
+	}
+	return true
+}
+
 // handleSideChannel forwards a rating or token-increase request to the AI agent
 // and pipes the acknowledgement back, bypassing the chat-turn path entirely.
 //
@@ -551,6 +574,9 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 		// resumable state. Dropped rather than surfaced: a failed rating must not
 		// interrupt the chat.
 		slog.ErrorContext(ctx, "discarding side-channel message: no usable conversation id", "userID", user.UserID, "msgType", msgType)
+		return
+	}
+	if !h.conversationAllowed(ctx, user, projectID, conversationID, activeConvID) {
 		return
 	}
 
