@@ -444,20 +444,26 @@ func (r *smartIncidentRepository) CompleteWindow(ctx context.Context, res domain
 	})
 }
 
-// smartRecordLockTimeout is how long one attempt to record a window waits for an incident another transaction is updating.
+// smartRecordLockTimeout is how long one attempt to record a window waits for a row another transaction is updating.
 // Well under deadlock_timeout (1s by default), so when a resolve and the record wait for each other the record lets go
-// first and PostgreSQL never aborts the resolve. smartRecordLockWait is how long the attempts go on.
+// first and PostgreSQL never aborts the resolve. No attempt starts once smartRecordLockWait has passed.
 const (
 	smartRecordLockTimeout = "300ms"
 	smartRecordLockWait    = 10 * time.Second
 	smartRecordLockPause   = 50 * time.Millisecond
 )
 
-// inRecordTx runs fn, which records smart incidents, in a transaction, and runs it again in a new one when an incident it
-// locks stays busy for smartRecordLockTimeout: it then holds none while the other transaction goes on.
+// inRecordTx runs fn, which records smart incidents, in a transaction, and runs it again in a new one when a row it needs
+// (the window's or an incident's) stays busy for smartRecordLockTimeout: it then holds none while the other goes on.
 func (r *smartIncidentRepository) inRecordTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	for deadline := time.Now().Add(smartRecordLockWait); ; {
-		err := r.db.InTx(ctx, fn)
+		err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+			// Before anything else, so that every wait of fn is bounded.
+			if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, smartRecordLockTimeout); err != nil {
+				return fmt.Errorf("record smart incidents: set lock timeout: %w", err)
+			}
+			return fn(tx)
+		})
 		var pgErr interface{ SQLState() string }
 		if !errors.As(err, &pgErr) || pgErr.SQLState() != "55P03" || time.Now().After(deadline) {
 			return err
@@ -492,9 +498,6 @@ func lockKeptSmartIncidents(ctx context.Context, tx pgx.Tx, res domain.SmartWind
 		if rec.IncidentID != "" && rec.IncidentID != kept[i] {
 			resolves = false
 		}
-	}
-	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, smartRecordLockTimeout); err != nil {
-		return nil, false, fmt.Errorf("record smart incident: set lock timeout: %w", err)
 	}
 	slices.SortFunc(order, func(a, b int) int { return strings.Compare(kept[a], kept[b]) })
 	ended = make([]bool, len(res.Incidents))

@@ -530,11 +530,25 @@ func TestSmartIncidentRepositoryIntegration_TheCloseLocksItsIncidentsInIDOrder(t
 			return err
 		}
 		go func() { closed <- repo.CompleteWindow(ctx, res) }()
-		waitSmartCloseBlocked(t, ctx, tx, db, closed)
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM incident WHERE id = $1::uuid FOR UPDATE NOWAIT`, itSmartLateIncident); err != nil {
-			t.Errorf("the close holds the incident with the higher id while it waits for the lower one: %v", err)
+		// The close lets go and starts over while it waits, so a probe counts only if one attempt waited throughout it.
+		for {
+			attempt := waitSmartCloseBlocked(t, ctx, tx, db, closed)
+			probe, err := tx.Begin(ctx) // a savepoint: undone, it keeps no lock the next attempt would wait for
+			if err != nil {
+				return err
+			}
+			_, held := probe.Exec(ctx, `SELECT 1 FROM incident WHERE id = $1::uuid FOR UPDATE NOWAIT`, itSmartLateIncident)
+			if err := probe.Rollback(ctx); err != nil {
+				return err
+			}
+			if held != nil {
+				t.Errorf("the close holds the incident with the higher id while it waits for the lower one: %v", held)
+				return nil
+			}
+			if smartBlockedAttempt(t, ctx, tx, db) == attempt {
+				return nil
+			}
 		}
-		return nil
 	}); err != nil && !t.Failed() {
 		t.Fatal(err)
 	}
@@ -592,29 +606,71 @@ func TestSmartIncidentRepositoryIntegration_TheCloseGivesWayToAResolveOfAParentS
 	}
 }
 
-// waitSmartCloseBlocked waits until the window's close is waiting for a lock tx holds.
-func waitSmartCloseBlocked(t *testing.T, ctx context.Context, tx pgx.Tx, db *Scoped, closed <-chan error) {
+// Every wait of a record is bounded, the one for the window's own row included: it gives up and starts over until the row
+// is free.
+func TestSmartIncidentRepositoryIntegration_ARecordWaitsForItsWindowInShortAttempts(t *testing.T) {
+	pool := newSmartIntegrationPool(t)
+	ctx := WithSystemIdentity(context.Background())
+	db := NewScoped(pool)
+	repo := NewSmartIncidentCreatorRepository(db)
+	insertSmartTestIncident(t, ctx, db, itSmartIncident, "INC-IT-SMART-S", "Orders DB saturated")
+	a1 := storeSmartAlert(t, ctx, db, "w1", "it-smart-busy", "prod", itSmartAt)
+	windowID := openSmartWindow(t, ctx, repo, "it-smart-busy", a1)
+	res := domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID),
+		Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn,
+		Incidents: []domain.SmartIncidentRecord{{IncidentID: itSmartIncident, Title: "Orders DB saturated",
+			Members: []domain.SmartMember{{AlertID: a1, Fingerprint: "fp1"}}}}}
+	closed := make(chan error, 1)
+	if err := db.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM smart_incident_window WHERE id = $1::uuid FOR UPDATE`, windowID); err != nil {
+			return err
+		}
+		go func() { closed <- repo.CompleteWindow(ctx, res) }()
+		first := waitSmartCloseBlocked(t, ctx, tx, db, closed)
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if smartBlockedAttempt(t, ctx, tx, db) != first {
+				return nil
+			}
+		}
+		t.Error("the close waited for its window's row without a limit")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitSmartClosed(t, closed)
+}
+
+// smartBlockedAttempt names the transaction that is waiting for a lock tx holds, or is empty when none is.
+func smartBlockedAttempt(t *testing.T, ctx context.Context, tx pgx.Tx, db *Scoped) string {
 	t.Helper()
 	var pid int
 	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
+	var attempt string
+	if err := db.QueryRow(ctx, `SELECT coalesce((SELECT pid || ' ' || xact_start FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND $1::int = ANY (pg_blocking_pids(pid)) LIMIT 1), '')`,
+		pid).Scan(&attempt); err != nil {
+		t.Fatal(err)
+	}
+	return attempt
+}
+
+// waitSmartCloseBlocked waits until the window's close is waiting for a lock tx holds, and names its attempt.
+func waitSmartCloseBlocked(t *testing.T, ctx context.Context, tx pgx.Tx, db *Scoped, closed <-chan error) string {
+	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		var blocked bool
-		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-			AND wait_event_type = 'Lock' AND $1::int = ANY (pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
-			t.Fatal(err)
-		}
-		if blocked {
-			return
+		if attempt := smartBlockedAttempt(t, ctx, tx, db); attempt != "" {
+			return attempt
 		}
 		select {
 		case err := <-closed:
-			t.Fatalf("closed (%v) while one of its incidents was being resolved; want it to wait", err)
+			t.Fatalf("closed (%v) while a row it needs was locked; want it to wait", err)
 		default:
 		}
 	}
-	t.Fatal("the close never waited for the incident being resolved")
+	t.Fatal("the close never waited for the locked row")
+	return ""
 }
 
 // waitSmartClosed waits for the window's close to end without an error.
