@@ -2329,10 +2329,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /internal/availability/sweep", internalOnly(accessSvc, availabilityHandler.Sweep))
 	}
 	if cloudStatusHandler != nil {
-		mux.HandleFunc("POST /internal/cloud-status/sweep", cloudStatusHandler.Sweep)
-		mux.HandleFunc("GET /internal/cloud-status/pending", cloudStatusHandler.Pending)
-		mux.HandleFunc("POST /internal/cloud-status/{id}/delivery", cloudStatusHandler.RecordDelivery)
-		mux.HandleFunc("POST /internal/cloud-status/{id}/claim", cloudStatusHandler.Claim)
+		// serviceOnly: the scheduled tasks and the notification service call
+		// these with a service credential; no person does.
+		mux.HandleFunc("POST /internal/cloud-status/sweep", serviceOnly(accessSvc, cloudStatusHandler.Sweep))
+		mux.HandleFunc("GET /internal/cloud-status/pending", serviceOnly(accessSvc, cloudStatusHandler.Pending))
+		mux.HandleFunc("POST /internal/cloud-status/{id}/delivery", serviceOnly(accessSvc, cloudStatusHandler.RecordDelivery))
+		mux.HandleFunc("POST /internal/cloud-status/{id}/claim", serviceOnly(accessSvc, cloudStatusHandler.Claim))
 	}
 
 	mux.HandleFunc("POST /problems", internalOnly(accessSvc, problemHandler.CreateProblem))

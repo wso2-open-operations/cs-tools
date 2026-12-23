@@ -2767,6 +2767,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CloudStatusSweepResult'
+        "403":
+          description: "Forbidden. Only a service credential may call this operation."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: InternalServerError.
           content:
@@ -2790,6 +2796,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PendingCloudStatusWebhooks'
+        "403":
+          description: "Forbidden. Only a service credential may call this operation."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: InternalServerError.
           content:
@@ -2823,6 +2835,12 @@ paths:
           description: >-
             BadRequest — invalid id, or a failure reported with no error
             message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only a service credential may call this operation."
           content:
             application/json:
               schema:
@@ -2874,6 +2892,12 @@ paths:
           description: Claimed -- post it, then report the outcome with the same claimToken.
         "400":
           description: BadRequest — invalid id or claimToken.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only a service credential may call this operation."
           content:
             application/json:
               schema:
