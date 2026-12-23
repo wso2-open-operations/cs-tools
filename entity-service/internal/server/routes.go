@@ -1565,6 +1565,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// The cloud status port's sweep reads the Postgres outage table, so a
 	// portal-created outage has to land there to be seen.
 	var outageHandler *handler.OutageHandler
+	// cloudStatusSnapshots is set with the outage write hook below when the
+	// operations topic is configured; nil leaves the snapshot endpoint off.
+	var cloudStatusSnapshots service.CloudStatusSnapshotService
 	if cfg.HasDatabase() {
 		outageSvc := service.NewOutageService(repository.NewOutageRepository(repository.NewScoped(db)))
 		// The status page hears about a declared or ended outage from the
@@ -1573,10 +1576,34 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// status-page scope; without either, csm-scheduled-tasks posts on
 		// its tick as before.
 		if srEventPublisher != nil && len(cfg.CloudStatusServiceIDs) > 0 {
-			outageSvc = service.WithOutageCloudStatus(outageSvc, service.WithCloudStatusPublisher(
-				service.NewCloudStatusService(repository.NewCloudStatusRepository(db), cfg.CloudStatusServiceIDs),
-				srEventPublisher))
-			slog.Info("cloud status: outage writes publish outage.status_page_due", "topic", cfg.SREEventHubTopic)
+			cloudStatusRepo := repository.NewCloudStatusRepository(db)
+			var cloudStatus service.CloudStatusService = service.WithCloudStatusPublisher(
+				service.NewCloudStatusService(cloudStatusRepo, cfg.CloudStatusServiceIDs),
+				srEventPublisher)
+			// Snapshots: the same write also publishes the complete state of
+			// every cloud the outage touches, for the status pages that take
+			// snapshots (cloud_status.snapshot). The existing notification
+			// above is untouched; the two are separate events with separate
+			// receivers.
+			dashboardRepo := repository.NewCloudStatusDashboardRepository(db)
+			catalog := service.NewCloudCatalogLoader(dashboardRepo.Clouds)
+			cloudStatusSnapshots = service.NewCloudStatusSnapshotService(
+				service.NewCloudStatusDashboardService(dashboardRepo), catalog, srEventPublisher)
+			affected := func(ctx context.Context, outageID string) ([]string, error) {
+				return cloudStatusRepo.AffectedClouds(ctx, outageID, cfg.CloudStatusServiceIDs)
+			}
+			cloudStatus = service.WithCloudStatusSnapshots(cloudStatus, cloudStatusSnapshots, affected, catalog)
+			outageSvc = service.WithOutageCloudStatus(outageSvc, cloudStatus)
+			slog.Info("cloud status: outage writes publish outage.status_page_due and cloud_status.snapshot", "topic", cfg.SREEventHubTopic)
+			if cfg.CloudStatusSnapshotInterval > 0 {
+				heartbeat := &service.CloudStatusSnapshotHeartbeat{Snapshots: cloudStatusSnapshots, Interval: cfg.CloudStatusSnapshotInterval}
+				ingestRetryWG.Add(1)
+				go func() {
+					defer ingestRetryWG.Done()
+					heartbeat.Run(repository.WithSystemIdentity(ingestRetryCtx))
+				}()
+				slog.Info("cloud status: snapshot heartbeat enabled", "interval", cfg.CloudStatusSnapshotInterval.String())
+			}
 		}
 		outageHandler = handler.NewOutageHandler(outageSvc)
 	}
@@ -2674,6 +2701,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("GET /internal/cloud-status/pending", cloudStatusHandler.Pending)
 		mux.HandleFunc("POST /internal/cloud-status/{id}/delivery", cloudStatusHandler.RecordDelivery)
 		mux.HandleFunc("POST /internal/cloud-status/{id}/claim", cloudStatusHandler.Claim)
+	}
+	if cloudStatusSnapshots != nil {
+		// internalOnly: it publishes to the operations topic; a user token
+		// must not be able to flood the status pages.
+		mux.HandleFunc("POST /internal/cloud-status/snapshots", internalOnly(accessSvc, handler.NewCloudStatusSnapshotHandler(cloudStatusSnapshots).Publish))
 	}
 
 	mux.HandleFunc("POST /problems", internalOnly(accessSvc, problemHandler.CreateProblem))

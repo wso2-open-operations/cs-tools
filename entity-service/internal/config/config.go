@@ -623,6 +623,14 @@ type Config struct {
 	// and is what makes a missed drain harmless, so this interval governs
 	// promptness, not correctness.
 	CloudStatusPollInterval time.Duration
+	// CloudStatusSnapshotInterval is the cloud status snapshot heartbeat:
+	// how often every registered cloud's complete public status is
+	// published as cloud_status.snapshot for the status pages that take
+	// snapshots instead of polling (CLOUD_STATUS_SNAPSHOT_INTERVAL, Go
+	// duration, default 0 = no heartbeat). A write still publishes the
+	// clouds it touches whenever the operations topic is configured. The
+	// receiving page's push.heartbeat_interval must equal this.
+	CloudStatusSnapshotInterval time.Duration
 
 	// IncidentReportPollInterval is how often IncidentReportDrainer looks for
 	// incident changes in event_outbox (INCIDENT_REPORT_POLL_INTERVAL,
@@ -1065,6 +1073,7 @@ func Load() *Config {
 		CloudStatusServiceIDs:                     splitComma(os.Getenv("CLOUD_STATUS_SERVICE_IDS")),
 		CloudStatusDrainerEnabled:                 os.Getenv("CLOUD_STATUS_DRAINER_ENABLED") == "true",
 		CloudStatusPollInterval:                   envDuration("CLOUD_STATUS_POLL_INTERVAL", 10*time.Second),
+		CloudStatusSnapshotInterval:               envDuration("CLOUD_STATUS_SNAPSHOT_INTERVAL", 0),
 		IncidentReportPollInterval:                envDuration("INCIDENT_REPORT_POLL_INTERVAL", 5*time.Second),
 		SalesforceIngestRetryInterval:             envDurationOrOff("SALESFORCE_INGEST_RETRY_INTERVAL", 5*time.Minute),
 		SalesforceDeferredWritesEnabled:           os.Getenv("SALESFORCE_DEFERRED_WRITES_ENABLED") == "true",

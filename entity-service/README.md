@@ -500,6 +500,7 @@ synchronous with a bounded timeout, and failures are recorded in `event_publish_
 | `CLOUD_STATUS_SERVICE_IDS` | No | none | Comma-separated service UUIDs whose outages feed the public cloud status data. Empty makes the sweep a no-op. | `00000000-0000-0000-0000-000000000000` |
 | `CLOUD_STATUS_DRAINER_ENABLED` | No | `false` | Exact `true` starts the cloud status drainer (it also rewrites cloud monitor status). | `true` |
 | `CLOUD_STATUS_POLL_INTERVAL` | No | `10s` | Poll interval of that drainer. | `10s` |
+| `CLOUD_STATUS_SNAPSHOT_INTERVAL` | No | `0` (off) | Go duration. Heartbeat for the cloud status snapshots: every registered cloud's complete public status published as `cloud_status.snapshot` on the operations topic this often, for the status pages that take snapshots instead of polling. Outage writes publish the clouds they touch whenever the operations topic is configured, heartbeat or not. The receiving page's `push.heartbeat_interval` must equal this. | `4m` |
 | `INCIDENT_REPORT_POLL_INTERVAL` | No | `5s` | Poll interval of the incident report drainer. | `5s` |
 | `SERVICE_REQUEST_DEFAULT_SEVERITY` | No | `S4` | Internal severity (`S1`, `S2`, `S3` or `S4`, case-insensitive) a service request gets when it is created without an explicit one. Unset means `S4`. Any other value (including `S0`) refuses to start. | `S3` |
 | `INCIDENT_DEFAULT_SERVICE_ID` | No | none | Service UUID whose support group is used when an incident's own service has none. Must be a UUID. | `00000000-0000-0000-0000-000000000000` |

@@ -458,6 +458,30 @@ func main() {
 	} else {
 		dispatcher = dispatcher.WithStatusPage(nil, customerEntityClient)
 	}
+	// Snapshot status pages (cloud_status.snapshot on sre-events): the pages
+	// that take a cloud's complete state instead of polling. Configured
+	// apart from CLOUD_STATUS_WEBHOOK_URLS on purpose: the two kinds of page
+	// share no event, no URL and no secret, so neither can affect the other.
+	// Unset, snapshots are consumed and dropped. A value that does not parse
+	// stops startup.
+	if raw := strings.TrimSpace(os.Getenv("CLOUD_STATUS_SNAPSHOT_WEBHOOK_URLS")); raw != "" {
+		var urls, secrets map[string]string
+		if err := json.Unmarshal([]byte(raw), &urls); err != nil {
+			slog.Error("CLOUD_STATUS_SNAPSHOT_WEBHOOK_URLS is not a JSON object of cloud slug to base URL")
+			os.Exit(1)
+		}
+		if err := json.Unmarshal([]byte(os.Getenv("CLOUD_STATUS_SNAPSHOT_WEBHOOK_SECRETS")), &secrets); err != nil {
+			slog.Error(`CLOUD_STATUS_SNAPSHOT_WEBHOOK_SECRETS is not a JSON object, e.g. {"default":"Secret <token>"}`)
+			os.Exit(1)
+		}
+		snapshotPage, err := statuspage.New(urls, secrets)
+		if err != nil {
+			slog.Error("invalid snapshot status page webhook configuration", "err", err)
+			os.Exit(1)
+		}
+		dispatcher = dispatcher.WithSnapshotStatusPage(snapshotPage)
+		slog.Info("snapshot status page webhooks enabled", "clouds", len(urls))
+	}
 	dispatcher = dispatcher.WithInlineImages(inlineImages)
 	// escalationClient is a *escalation.Client, not the escalationDetector
 	// interface itself -- passing it through WithFrustrationDetection
