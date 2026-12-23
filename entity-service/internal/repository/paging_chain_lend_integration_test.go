@@ -509,3 +509,96 @@ func TestPagingLendIntegration_PromotionToLeadClearsTheLentSlot(t *testing.T) {
 	}
 	// A lent slot for another team is not touched by a promotion here.
 }
+
+// The lend write checks the person is not a member of the team under its own
+// lock: one made a member (a lead) after the service's check is refused there,
+// and nothing is written.
+func TestPagingLendIntegration_LendRefusedOnceAMember(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	f.startRotation(t)
+	mustExec(t, f.pool, `
+		INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
+		VALUES ($1, NOW(), NOW(), 'fixture', 'fixture', $2, $3, 'lead')`, plMemberTgBR, plTargetID, plUserBR)
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 1, plTargetID); err == nil {
+		t.Fatalf("a lent slot was stored for a team the person is a member of")
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "" || team != "" {
+		t.Fatalf("refused lend stored %q for %q", tier, team)
+	}
+}
+
+// The team's assign-lead write takes every responder slot off the row it makes
+// lead, own or lent (a lead holds none), instead of failing on the database's
+// rule, and is retried when Postgres aborts it as a deadlock victim.
+func TestPagingLendIntegration_AssignTeamLeadClearsTheRowsSlots(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	teams := NewTeamRepository(f.pool)
+
+	// An own tier on the row made lead.
+	mustExec(t, f.pool, `UPDATE team_member SET alert_tier = 'T1' WHERE id = $1`, plMemberHome)
+	if err := teams.AssignTeamLead(ctx, plHomeID, plUserHome); err != nil {
+		t.Fatalf("assign a lead holding an own tier: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberHome); tier != "" || team != "" {
+		t.Fatalf("the new lead kept its own tier: %q for %q", tier, team)
+	}
+
+	// A slot lent to another team on the row made lead.
+	f.startRotation(t)
+	if err := f.repo.SetResponderRank(ctx, pcActor, plMemberBR, 2, plTargetID); err != nil {
+		t.Fatalf("lend T2: %v", err)
+	}
+	if err := teams.AssignTeamLead(ctx, plHomeID, plUserBR); err != nil {
+		t.Fatalf("assign a lead holding a lent slot: %v", err)
+	}
+	if tier, team := f.slot(t, plMemberBR); tier != "" || team != "" {
+		t.Fatalf("the new lead kept its lent slot: %q for %q", tier, team)
+	}
+	var role string
+	if err := f.pool.QueryRow(ctx, `SELECT role FROM team_member WHERE id = $1`, plMemberHome).Scan(&role); err != nil || role != "engineer" {
+		t.Fatalf("the previous lead = %q, %v; want stepped back to engineer", role, err)
+	}
+}
+
+func TestPagingLendIntegration_AssignTeamLeadDeadlockIsRetried(t *testing.T) {
+	f := newPagingLendFixture(t)
+	ctx := context.Background()
+	// B (plUserHome) leads home; A (plUserBR) is made its lead, which steps B down.
+	mustExec(t, f.pool, `UPDATE team_member SET role = 'lead' WHERE id = $1`, plMemberHome)
+
+	tx2, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx2.Rollback(ctx) }()
+	if _, err := tx2.Exec(ctx, `SET LOCAL deadlock_timeout = '10s'`); err != nil {
+		t.Fatalf("deadlock_timeout: %v", err)
+	}
+	if _, err := tx2.Exec(ctx, `SELECT id FROM team_member WHERE user_id = $1 ORDER BY id FOR UPDATE`, plUserHome); err != nil {
+		t.Fatalf("lock B: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- NewTeamRepository(f.pool).AssignTeamLead(ctx, plHomeID, plUserBR) }()
+	time.Sleep(300 * time.Millisecond) // A's rows locked, waiting to step B down
+	if _, err := tx2.Exec(ctx, `UPDATE team_member SET updated_on = NOW() WHERE id = $1`, plMemberBR); err != nil {
+		t.Fatalf("tx2 update: %v", err)
+	}
+	if err := tx2.Commit(ctx); err != nil {
+		t.Fatalf("tx2 commit: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("assign team lead was not retried after the deadlock: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("assign team lead did not finish")
+	}
+	var a, b string
+	if err := f.pool.QueryRow(ctx, `SELECT (SELECT role FROM team_member WHERE id = $1), (SELECT role FROM team_member WHERE id = $2)`,
+		plMemberBR, plMemberHome).Scan(&a, &b); err != nil || a != "lead" || b != "engineer" {
+		t.Fatalf("roles after = A %q, B %q, %v; want lead and engineer", a, b, err)
+	}
+}

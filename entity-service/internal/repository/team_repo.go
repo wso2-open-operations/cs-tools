@@ -257,8 +257,25 @@ func (r *teamRepo) SetChatWebhookURL(ctx context.Context, teamID string, url *st
 	return nil
 }
 
-// AssignTeamLead implements TeamRepository.
+// AssignTeamLead implements TeamRepository. A transaction Postgres aborts as
+// a deadlock victim is run again from the start (pagingChainTxAttempts tries):
+// it locks the new lead's memberships, then steps the previous lead down, so it
+// can cross a responder write that locks them the other way round.
 func (r *teamRepo) AssignTeamLead(ctx context.Context, teamID, userID string) error {
+	var err error
+	for attempt := 1; attempt <= pagingChainTxAttempts; attempt++ {
+		err = r.assignTeamLeadOnce(ctx, teamID, userID)
+		if !isDeadlock(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	if isDeadlock(err) {
+		return &apierror.ConflictError{Msg: "someone else changed this team at the same time; reload and try again"}
+	}
+	return err
+}
+
+func (r *teamRepo) assignTeamLeadOnce(ctx context.Context, teamID, userID string) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("assign team lead: begin: %w", err)
@@ -314,7 +331,9 @@ func (r *teamRepo) AssignTeamLead(ctx context.Context, teamID, userID string) er
 	switch {
 	case err == nil:
 		if _, err := tx.Exec(ctx,
-			`UPDATE team_member SET role = 'lead', updated_on = NOW() WHERE id = $1::uuid`,
+			// A lead holds no responder slot (team_member_alert_tier_not_lead):
+			// the row's own tier or one lent to another team goes with the promotion.
+			`UPDATE team_member SET role = 'lead', alert_tier = NULL, alert_tier_team_id = NULL, updated_on = NOW() WHERE id = $1::uuid`,
 			existingMemberID,
 		); err != nil {
 			return fmt.Errorf("assign team lead: promote existing member: %w", err)

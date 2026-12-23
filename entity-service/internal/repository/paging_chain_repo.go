@@ -413,6 +413,22 @@ func (r *pagingChainRepository) SetResponderRank(ctx context.Context, actorEmail
 		if err := oneSlotWithALentOne(ctx, tx, membershipID, lendTeamID); err != nil {
 			return err
 		}
+		if lendTeamID != "" {
+			// The service checked the person is not a member of the team; again
+			// under the person's lock, as a lead made meanwhile (assign lead)
+			// must not also become its responder.
+			var member bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM team_member
+				                WHERE team_id = $2::uuid
+				                  AND user_id = (SELECT user_id FROM team_member WHERE id = $1::uuid))`,
+				membershipID, lendTeamID).Scan(&member); err != nil {
+				return fmt.Errorf("check the team membership: %w", err)
+			}
+			if member {
+				return &apierror.ValidationError{Msg: "they are a member of this team now: pick them from its own members"}
+			}
+		}
 		// Take the slot off whoever holds it for the team first, an own member
 		// or someone holding it from their home team: one person per slot per
 		// team is a unique index (migrations 0171, 0391).

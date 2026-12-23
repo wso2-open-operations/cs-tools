@@ -706,7 +706,10 @@ member. Case Paging still offers them as an Americas L0 responder:
   id order (`oneSlotWithALentOne`), so two at once cannot both pass. Two
   people's slots swapped at once can still deadlock; the write is retried
   (3 tries, then a 409). Being made a lead or head of the team (Case Paging's
-  role change or the team's assign lead) clears the lent slot for it. Own slots on two
+  role change or the team's assign lead) clears the lent slot for it; assign
+  lead also clears the promoted row's own slots (a lead holds none) and is
+  retried on a deadlock like the paging writes. A lend checks again, under the
+  person's lock, that they are not a member of the team. Own slots on two
   teams are left as before. A promotion clears it; Rota Settings keeps it on a
   role change. Memberships, rotas and the worklog are untouched.
 
