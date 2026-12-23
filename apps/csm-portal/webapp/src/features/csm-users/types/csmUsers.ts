@@ -70,7 +70,7 @@ export interface User {
 
 /**
  * User shape returned by the ServiceNow data source. No `firstName`/`lastName`
- * (use `name`), no `hasMore` on the envelope. `userType` and `mobilePhone` are
+ * (use `name`), no `hasMore` on the envelope. `userType` is
  * present on the full-profile response (`GET /users/{id}`); `userType` may be
  * absent from the search-list response on an older backend, so callers must
  * still fall back to `roles` (see `isInternalUser`).
@@ -81,11 +81,9 @@ export interface SnUser {
   name: string;
   email: string;
   timeZone?: string | null;
-  mobilePhone?: string | null;
   /**
-   * The postgres source's by-id profile (`GET /users/{id}`) also carries
-   * `name` and `active`, so it lands in this shape but sends the number as
-   * `phone`.
+   * The mobile number. The by-id profile (`GET /users/{id}`) carries `name`
+   * and `active`, so it lands in this shape, and sends the number as `phone`.
    */
   phone?: string | null;
   userType?: UserType;
@@ -301,7 +299,7 @@ export function normalizeUser(u: User | SnUser): NormalizedUser {
       active: u.active,
       lockedOut: u.lockedOut,
       roles: u.roles,
-      phone: u.mobilePhone ?? u.phone ?? null,
+      phone: u.phone ?? null,
       createdOn: u.createdOn,
       updatedOn: u.updatedOn,
     };
