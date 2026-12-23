@@ -68,7 +68,7 @@ func TestUpdatePagingMember_AmericasHeadPicksARotationPerson(t *testing.T) {
 func TestUpdatePagingMember_TeamKeyOfOwnTeamIsTheOwnSlot(t *testing.T) {
 	repo := lendFixture()
 	svc := NewPagingChainService(repo, nil, alwaysUnrestrictedAccess{}, nil, nil)
-	if _, err := svc.UpdatePagingMember(pagingCaller("vegalead@example.com"), lendReq(idVegaEng, "VEGA", 2)); err != nil {
+	if _, err := svc.UpdatePagingMember(pagingCaller("vegalead@wso2.com"), lendReq(idVegaEng, "VEGA", 2)); err != nil {
 		t.Fatalf("UpdatePagingMember: %v", err)
 	}
 	if repo.wrote != "rank" || repo.lendTeam != "" {
@@ -84,8 +84,8 @@ func TestUpdatePagingMember_LendRefusals(t *testing.T) {
 		setup  func(*stubPagingRepo)
 		want   any
 	}{
-		{"the home team's lead does not run Americas", "vegalead@example.com", lendReq(idVegaEng, "americas", 1), nil, &apierror.ForbiddenError{}},
-		{"an Americas Team lead under a head does not either", "amlead@example.com", lendReq(idVegaEng, "americas", 1), nil, &apierror.ForbiddenError{}},
+		{"the home team's lead does not run Americas", "vegalead@wso2.com", lendReq(idVegaEng, "americas", 1), nil, &apierror.ForbiddenError{}},
+		{"an Americas Team lead under a head does not either", "amlead@wso2.com", lendReq(idVegaEng, "americas", 1), nil, &apierror.ForbiddenError{}},
 		{"not on a rotation to Americas", "amhead@wso2.com", lendReq(idVegaEng, "americas", 1), func(r *stubPagingRepo) {
 			lt := r.lends["americas"]
 			lt.OnRotation = false
@@ -113,7 +113,7 @@ func TestUpdatePagingMember_LendRefusals(t *testing.T) {
 		{"an unknown team", "rota@wso2.com", lendReq(idVegaEng, "nowhere", 1), nil, &apierror.NotFoundError{}},
 		{"teamKey goes with responderRank only", "rota@wso2.com", domain.UpdatePagingMemberRequest{MembershipID: idVegaEng, Role: strp("sub_lead"), TeamKey: strp("americas")}, nil, &apierror.ValidationError{}},
 		{"rank out of range", "amhead@wso2.com", lendReq(idVegaEng, "americas", 4), nil, &apierror.ValidationError{}},
-		{"own slot while lent to Americas", "vegalead@example.com", domain.UpdatePagingMemberRequest{MembershipID: idVegaEng, ResponderRank: intp(1)}, func(r *stubPagingRepo) {
+		{"own slot while lent to Americas", "vegalead@wso2.com", domain.UpdatePagingMemberRequest{MembershipID: idVegaEng, ResponderRank: intp(1)}, func(r *stubPagingRepo) {
 			m := r.members[idVegaEng]
 			m.LentTeamKey, m.LentTeamName, m.LentRank = "americas", "Americas", 1
 			r.members[idVegaEng] = m
