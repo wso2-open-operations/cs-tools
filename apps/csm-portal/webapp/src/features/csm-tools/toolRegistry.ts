@@ -70,6 +70,8 @@ export const TOOLS: ReadonlyArray<ToolDefinition> = [
   { id: "timestamp", label: "Timestamp", group: "utilities", component: lazy(() => import("./tools/TimestampTool")) },
   { id: "http-status", label: "HTTP Status", group: "utilities", component: lazy(() => import("./tools/HttpStatusTool")) },
   { id: "cors", label: "CORS Builder", group: "utilities", component: lazy(() => import("./tools/CorsBuilderTool")) },
+  { id: "image-editor", label: "Image Editor", group: "utilities", component: lazy(() => import("./tools/ImageEditorTool")) },
+  { id: "chart-designer", label: "Chart Designer", group: "utilities", component: lazy(() => import("./tools/ChartDesignerTool")) },
 ];
 
 export function toolById(id: string | undefined): ToolDefinition | undefined {

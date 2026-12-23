@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { toBase64 } from "@features/csm-tools/utils/base64";
 import Base64DecodeTool from "./Base64DecodeTool";
+import ChartDesignerTool from "./ChartDesignerTool";
 import CorsBuilderTool from "./CorsBuilderTool";
 import DiffViewerTool from "./DiffViewerTool";
 import HashTool from "./HashTool";
 import HtmlDecodeTool from "./HtmlDecodeTool";
 import HttpStatusTool from "./HttpStatusTool";
+import ImageEditorTool from "./ImageEditorTool";
 import JsonBeautifyTool from "./JsonBeautifyTool";
 import JwtDecodeTool from "./JwtDecodeTool";
 import PasswordTool from "./PasswordTool";
@@ -261,5 +263,194 @@ describe("utilities", () => {
     fireEvent.click(screen.getByRole("button", { name: "Compare" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Please enter text in both panels.");
     expectNothingLeft();
+  });
+});
+
+describe("Chart Designer", () => {
+  it("asks for data, reports a parse error, and draws a chart from valid data without leaving the page", () => {
+    const { container } = render(<ChartDesignerTool />);
+    fireEvent.click(screen.getByRole("button", { name: "Generate chart" }));
+    expect(screen.getByRole("alert")).toHaveTextContent('Please enter data or select "Load example" first.');
+
+    type("Data (comma-separated)", "Labels, A");
+    fireEvent.click(screen.getByRole("button", { name: "Generate chart" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Parse error: Need at least 2 rows/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load example" }));
+    type("Title", "<b>Sales</b>");
+    fireEvent.click(screen.getByRole("button", { name: "Generate chart" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const chart = screen.getByRole("img", { name: "Bar chart: <b>Sales</b>. 4 categories, 3 series." });
+    expect(chart.querySelectorAll(".recharts-bar").length).toBe(3);
+    const legend = screen.getByLabelText("Legend");
+    expect(within(legend).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Products", "Services", "Support"]);
+    // The title is text, never markup.
+    expect(container.querySelector("b")).toBeNull();
+    expect(screen.getByRole("heading", { name: "<b>Sales</b>" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download PNG" })).toBeEnabled();
+    expectNothingLeft();
+  });
+
+  it("switches type, shows the pie hint and hides axis options for a single-series chart", () => {
+    render(<ChartDesignerTool />);
+    expect(screen.getByLabelText("Y min")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Doughnut" }));
+    expect(screen.getByText("Single series: two columns, Category and Value.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Y min")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load example" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate chart" }));
+    expect(screen.getByRole("img", { name: /^Doughnut chart\. 3 slices\.$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("img", { name: /Doughnut chart/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Data (comma-separated)")).toHaveValue("");
+    expectNothingLeft();
+  });
+});
+
+describe("Image Editor", () => {
+  const created: string[] = [];
+  const revoked: string[] = [];
+  let anchorClick: ReturnType<typeof vi.spyOn>;
+
+  /** A canvas context that records nothing and fails nothing; jsdom has no canvas. */
+  function fakeContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+    return new Proxy({ canvas } as unknown as CanvasRenderingContext2D, {
+      get(target, prop) {
+        if (prop in target) return (target as never)[prop];
+        if (prop === "getImageData") {
+          return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h });
+        }
+        return () => undefined;
+      },
+      set: () => true,
+    });
+  }
+
+  beforeEach(() => {
+    created.length = 0;
+    revoked.length = 0;
+    let n = 0;
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn(() => {
+        const url = `blob:test/${++n}`;
+        created.push(url);
+        return url;
+      }),
+      configurable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", { value: vi.fn((u: string) => revoked.push(u)), configurable: true });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      return fakeContext(this);
+    } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb: BlobCallback) => cb(new Blob(["x".repeat(2048)])));
+    anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    vi.stubGlobal(
+      "Image",
+      class {
+        naturalWidth = 200;
+        naturalHeight = 100;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    vi.stubGlobal("ImageData", class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
+  });
+
+  function open(type = "image/png"): void {
+    const input = screen.getByLabelText("Choose image file");
+    fireEvent.change(input, { target: { files: [new File(["x"], "shot.png", { type })] } });
+  }
+
+  it("starts with a drop zone, refuses a file that is not an image, and loads an image", async () => {
+    render(<ImageEditorTool />);
+    expect(screen.getByRole("button", { name: "Choose image" })).toBeInTheDocument();
+    open("text/plain");
+    expect(screen.getByRole("alert")).toHaveTextContent("That is not an image file.");
+    expect(created).toHaveLength(0);
+
+    open();
+    expect(await screen.findByRole("img", { name: /^Image being edited/ })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Current size: 200 by 100")).toBeInTheDocument();
+    expect(screen.getByText("Estimated file size: 2.0 KB")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    // The temporary address used to decode the file is released.
+    expect(revoked).toEqual(created);
+    expectNothingLeft();
+  });
+
+  it("resizes with a locked ratio, crops from the number boxes, and undoes and redoes", async () => {
+    render(<ImageEditorTool />);
+    open();
+    await screen.findByRole("img", { name: /^Image being edited/ });
+
+    type("Width", "100");
+    expect(screen.getByLabelText("Height")).toHaveValue(50);
+    fireEvent.click(screen.getByRole("button", { name: "Resize" }));
+    expect(screen.getByText("Current size: 100 by 50")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+
+    type("Width", "9000");
+    fireEvent.click(screen.getByRole("button", { name: "Resize" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Max dimension is 8000px.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Crop" }));
+    expect(screen.getByRole("button", { name: "Apply crop" })).toBeDisabled();
+    type("Crop width", "40");
+    type("Crop height", "20");
+    fireEvent.click(screen.getByRole("button", { name: "Apply crop" }));
+    expect(screen.getByText("Current size: 40 by 20")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByText("Current size: 100 by 50")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+    expect(screen.getByText("Current size: 40 by 20")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(screen.getByText("Current size: 100 by 50")).toBeInTheDocument();
+    expectNothingLeft();
+  });
+
+  it("downloads in the chosen format, releases the file address, and clears", async () => {
+    render(<ImageEditorTool />);
+    open();
+    await screen.findByRole("img", { name: /^Image being edited/ });
+    const before = created.length;
+    expect(screen.queryByText(/^Quality:/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(created).toHaveLength(before + 1);
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+    expect((anchorClick.mock.contexts[0] as HTMLAnchorElement).download).toBe("edited.png");
+    await waitFor(() => expect(revoked).toContain(created[before]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByRole("button", { name: "Choose image" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /^Image being edited/ })).not.toBeInTheDocument();
+    expectNothingLeft();
+  });
+
+  it("draws a redaction with the pointer and records an undo step", async () => {
+    render(<ImageEditorTool />);
+    open();
+    const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
+    fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 60, clientY: 40, pointerId: 1 });
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+    expectNothingLeft();
+  });
+
+  it("adds a text label through a dialog, not a browser prompt", async () => {
+    const prompt = vi.spyOn(window, "prompt");
+    render(<ImageEditorTool />);
+    open();
+    const canvas = await screen.findByRole("img", { name: /^Image being edited/ });
+    fireEvent.click(screen.getByRole("button", { name: "Text" }));
+    fireEvent.pointerDown(canvas, { clientX: 5, clientY: 5, pointerId: 1 });
+    type("Label text", "Jane Doe");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled());
+    expect(prompt).not.toHaveBeenCalled();
   });
 });

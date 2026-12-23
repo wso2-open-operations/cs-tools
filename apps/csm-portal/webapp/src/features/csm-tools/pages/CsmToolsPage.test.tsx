@@ -42,10 +42,19 @@ describe("CsmToolsPage", () => {
     for (const tool of TOOLS) expect(groups.has(tool.group)).toBe(true);
   });
 
-  it("does not offer the Image Editor or Chart Designer", () => {
+  it("offers the Image Editor and Chart Designer under Utilities", () => {
     renderAt("/tools");
-    expect(screen.queryByText(/image editor/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/chart designer/i)).not.toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Tools" });
+    expect(within(nav).getByRole("link", { name: "Image Editor" })).toHaveAttribute("href", "/tools/image-editor");
+    expect(within(nav).getByRole("link", { name: "Chart Designer" })).toHaveAttribute("href", "/tools/chart-designer");
+    expect(TOOLS.filter((t) => t.group === "utilities").map((t) => t.id)).toEqual(
+      expect.arrayContaining(["image-editor", "chart-designer"]),
+    );
+  });
+
+  it("opens the Image Editor from the path", async () => {
+    renderAt("/tools/image-editor");
+    expect(await screen.findByRole("heading", { name: "Image Editor" })).toBeInTheDocument();
   });
 
   it("opens the first tool when no tool is in the path", async () => {
