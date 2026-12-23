@@ -284,6 +284,17 @@ type StatusChangedPayload struct {
 	CustomerRecipients []string `json:"customerRecipients"`
 	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
 	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
+	// Team (the CRE team's display name, as on CaseCreatedPayload.Team),
+	// Severity, CaseType (both uppercase), Product and ProjectName route and
+	// fill ABT case alert cards. Deploy order: see abtFieldsOn.
+	Team        string `json:"team,omitempty"`
+	Severity    string `json:"severity,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	Product     string `json:"product,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
+	// ABTTeam and NoABT: see CaseCreatedPayload's own doc comment.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // CaseAssignedPayload is the Payload shape for TypeCaseAssigned — mirrors
@@ -404,6 +415,13 @@ type SeverityChangedPayload struct {
 	CustomerRecipients []string `json:"customerRecipients"`
 	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
 	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
+	// ProjectName is shown on ABT case alert cards; CaseType keeps an
+	// engagement's or service request's change off them. See abtFieldsOn.
+	ProjectName string `json:"projectName,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	// ABTTeam and NoABT: see CaseCreatedPayload's own doc comment.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // CaseTypeChangedPayload is the Payload shape for TypeCaseTypeChanged. No
@@ -512,6 +530,12 @@ type CaseCreatedPayload struct {
 	CustomerRecipients []string `json:"customerRecipients"`
 	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
 	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
+	// ABTTeam is the case's CRE team (ABT) name for ABT case alert routing: Team when the case view has it, else
+	// the account's from Postgres; "" when unknown or none. NoABT is true only when that lookup worked and the
+	// account has no ABT (a "No ABT assigned" space's cases). Team keeps its own value, as before. Deploy order:
+	// see abtFieldsOn.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // IncidentCreatedPayload is the Payload shape for TypeIncidentCreated —

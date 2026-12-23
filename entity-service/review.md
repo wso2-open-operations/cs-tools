@@ -26,6 +26,10 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] New/changed endpoint has an access-control check — route-level permission, or an in-handler
       check if the route is shared across audiences. Don't assume the route floor alone is enough.
 - [ ] New behavior has a test exercising it, not just a happy-path smoke test.
+- [ ] A live-database test (`ENTITY_TEST_DATABASE_URL`) deletes only the rows it created, when it
+      ends: one cleared every saved ABT space and left "Abtfix" teams in CSM Portal's dropdown.
+- [ ] Live-database tests run against a throwaway database, never a stack's working one: running the
+      whole `internal/repository` package on the local stack's `csm_platform` deleted its seed users.
 - [ ] If this diff introduces a new convention/pattern/gotcha, `CLAUDE.md` is updated in the same
       PR — don't leave the next reader to rediscover it. Keep the addition short.
 - [ ] `gosec -fmt=text ./...` and `govulncheck ./...` both clean before opening the PR (`GOTOOLCHAIN=auto`
@@ -93,6 +97,8 @@ failure class turns up during review that isn't on this list, add it here in the
       columns are unchanged or only added to. A removal/rename/tightening needs a stated migration plan.
 - [ ] Methods, variables and types are named for what they mean (`caseID`, `fetchOpenCases` — not
       `id2`, `doStuff`) and follow Go idiom (MixedCaps, no package-name stutter).
+- [ ] A new route is in `openapi.yaml` (`routes_contract_test.go`) and the file still parses as YAML:
+      that test reads paths only, so an unquoted `: ` in a description broke the document unnoticed.
 
 ## Nullability / scanning
 
@@ -146,6 +152,8 @@ failure class turns up during review that isn't on this list, add it here in the
       with a later statement using the new value).
 - [ ] A migration that defines or touches an RLS policy goes in the `1NNNNN_*.sql` track, not the
       4-digit sequence.
+- [ ] A `register_audit` (0295) table is written in a transaction that sets `app.audit_actor`
+      (`nameTheActor` sets only `app.actor`); a table holding a secret is `exclude_from_audit`ed.
 - [ ] A migration that creates a table also calls `register_audit` or `exclude_from_audit` for it (with a reason),
       guarded by `to_regprocedure(...)` so it still runs where the audit log is not installed; an exclusion can go
       before the `CREATE TABLE`, which keeps the new-table warning quiet (0323's MAU tables were first created
@@ -159,6 +167,8 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A migration with several statements that must agree (a column, then data updates that depend on it) is wrapped in `BEGIN;`/`COMMIT;`: `make migrate` applies a file with plain `psql -f`, so a failure midway otherwise leaves part of it applied (0343, caught in review).
 - [ ] Renaming an already-applied migration file is never done — the filename is the identity; a
       rename makes it look new and re-run from scratch.
+- [ ] A migration is changed in place only while it has never left the branch: a database that ran
+      it keeps the old shape silently (`CREATE TABLE IF NOT EXISTS` skips).
 
 ## Access / security
 
@@ -318,6 +328,42 @@ failure class turns up during review that isn't on this list, add it here in the
       `description: Bad request: an unknown target type...` made the whole spec unparseable, and the
       OpenAPI spec check failed on two PRs although the precommit check's Redocly step passed.
 - [ ] A new invitation-validator rejection goes through `reject` so it logs a reason code: a refused invitation was untraceable until someone dug through several systems to find the inviter's account had no domain list.
+- [ ] An update that writes a row and its secret table (a webhook URL) does both in one `inTx`,
+      or a failed second write leaves new fields beside the old URL.
+- [ ] An update re-validates a reference (a team key) only when it changes, or a sync that
+      reclassifies the target locks the row for good.
+- [ ] A create that leaves out a scope field (`teamKey`) is refused, not read as the widest scope.
+- [ ] A blank value that trims to the widest scope (`teamKey` " " → every ABT) is refused; only the explicit empty value means it.
+- [ ] A create or update returns what its own transaction saved, not a read after commit: a failed re-read told the client a committed create failed, and a retry made a second ABT space.
+- [ ] A PATCH merges absent fields into the row under its lock (`FOR UPDATE`, then a fresh read), not into a copy read earlier, or it puts back a field a concurrent change set (the ABT space's team).
+- [ ] A read that pairs rows from several tables for another service (ABT spaces with their webhook URLs and the ABT list) takes them from one snapshot, and leaves out rows whose reference no longer qualifies.
+- [ ] An `exclude_from_audit` on a table holding a secret also stores the secret column as excluded (`register_audit` first): the audit admin screen offers to turn an excluded table on with its stored columns (0392).
+- [ ] A result saved after a slow outside call is saved only if what the call used is still current (the ABT test card checks `webhook_set_at`): a URL replaced mid-test was shown as tested.
+- [ ] A claim before an outside call checks that what was read is still current too (the ABT test claim compares `webhook_set_at`): a URL replaced between the read and the claim got a card and started the cooldown.
+- [ ] A reference checked before a write's transaction is checked again inside it, with its row held (`FOR SHARE`): a sync could reclassify an ABT team between the service's read and the ABT space's insert.
+- [ ] A role that is given per team (`americas_team_lead`) grants only with the team it is on: the ABT spaces let that role on any CRE team manage every space.
+- [ ] A migration step that writes a setting an admin can change later (`exclude_from_audit`, `register_audit`) is guarded so a re-run keeps the admin's choice: re-running 0390 switched the ABT webhook table's auditing back off.
+- [ ] A live-database test of lock waiting waits until the second transaction is seen waiting (`pg_stat_activity`, its own `application_name`), never on a fixed sleep: a slow run passed or failed by timing.
+- [ ] A live-database test names its fixtures uniquely per run and registers each cleanup as soon as the row exists: fixed ids and keys let two runs on one database delete each other's rows.
+- [ ] Two screens guarded by the same right call one function for it (`managesCREAlerts`).
+- [ ] A severity on a case.* payload goes through `eventSeverity`, not `cv.Severity` (a service
+      request's severity is internal).
+- [ ] A role is matched the same way everywhere it gates access (exactly, as `authorityOf` does).
+- [ ] A routing field whose source may leave it out (ServiceNow's case view omits `creTeam`) falls back to Postgres and keeps "unknown" apart from "none": an empty ABT team would have sent an ABT's case to the "No ABT assigned" spaces.
+- [ ] A guard on a settings row that a function also copies into a trigger (`register_audit` builds `csm_audit_row_change` from its arguments, not from `audit_config`) refuses a bad value; quietly fixing the row would leave the row and the trigger disagreeing (0394).
+- [ ] An edit dialog saves against the version it opened (`expectedUpdatedOn`, compared under the row lock): a merge-only PATCH let a second editor's save overwrite the first's unseen (ABT spaces).
+- [ ] A lookup added to an existing event's publish (the ABT team from Postgres) runs on the parent context with its own short timeout, outside the publish timeout: inside it, a slow Postgres failed the status, severity and escalation events and their emails.
+- [ ] A switch that gates new event fields is off at its zero value, not only in config: the ABT fields' package default was on, so a publisher not wired through `cmd/api/main.go` sent fields an older strict consumer dead-letters.
+- [ ] A row version compared for optimistic locking (`updated_on` vs `expectedUpdatedOn`) is stamped with `clock_timestamp()`: `now()` is the transaction's start, so a change that waited on the row lock stamped a time before the change it waited for.
+- [ ] A refusal a database guard can raise on an approval path (the 0394 trigger under `register_audit`) is named (`CONSTRAINT`), mapped to a plain 4xx, and refused when the request is filed too: it reached the approver as a raw 500 and the request could never be approved.
+- [ ] A lookup added to an event's publish runs after the publisher's early returns (no project, no recipients) and on the same cancellation as the publish (`context.WithoutCancel` for `case.escalated`): it ran for unsent events, and a cancelled request lost the ABT of an event that was still sent.
+- [ ] A rate limit on sending to an outside destination is keyed on the destination too, not only on a row that
+      can be duplicated or deleted: the ABT test card's wait was per space, so spaces sharing a URL, or one removed
+      and added again, sent the same Chat space unlimited test cards.
+- [ ] A "none" routing value covers every case the feature means by it: an account whose CRE team was not an ABT got
+      `noAbt` false and a team name no ABT space matched, so its cases reached no space at all.
+- [ ] A permission that lets a person act on others' resources is scoped to their own unless the product owner has
+      signed off: any ABT's Team lead could repoint another ABT's space (and its case titles) to their own Chat space.
 - [ ] When an optional analysis (an AI call) fails beside a flow that already covers its input, it records the failure and
       raises nothing: the smart incident fallback raised one incident of every firing type on top of the alerts' own
       incidents, and resolving it would have resolved unrelated ones.

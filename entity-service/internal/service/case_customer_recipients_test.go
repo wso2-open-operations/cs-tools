@@ -120,7 +120,7 @@ func TestPublishStatusChangedEvent_MarksProjectContactsAsCustomers(t *testing.T)
 		},
 	}
 
-	publishStatusChangedEvent(context.Background(), pub, nil, cv.ID, "Work In Progress", cv)
+	publishStatusChangedEvent(context.Background(), pub, nil, nil, cv.ID, "Work In Progress", cv)
 
 	if len(pub.calls) != 1 {
 		t.Fatalf("published %d events, want 1", len(pub.calls))

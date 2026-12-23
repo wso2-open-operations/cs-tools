@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"reflect"
 	"strconv"
 	"sync"
 	"testing"
@@ -408,6 +409,94 @@ func TestStore_WipeAll_ClearsWakeClocksAndClaims(t *testing.T) {
 		t.Error("ClaimTier() after WipeAll = false, want true -- the prior claim should have been deleted")
 	}
 	_ = store.ReleaseTier(ctx, caseID, ClockResponse, 50, startedAt)
+}
+
+// GetClocks reads each clock exactly as GetClock does, across pipeline
+// chunks, with a missing clock found=false and a failed read failing only
+// its own entry.
+func TestStore_GetClocksMatchesGetClock(t *testing.T) {
+	store, closeStore := testStore(t)
+	defer closeStore()
+	ctx := context.Background()
+	caseID := testCaseID(t)
+	started := time.Now().Truncate(time.Millisecond)
+	clocks := map[string]ClockMeta{
+		ClockResponse: {CaseNumber: "CS0001", WSO2CaseID: "WSO2-1", CaseTitle: "Down", CaseType: "CASE",
+			EngagementType: "", Product: "API Manager", Team: "Draco", Priority: "CRITICAL",
+			StartedAt: started, Schedule: "24 x 7", SLAID: "sla-r"},
+		ClockWorkaround: {CaseNumber: "CS0001", Priority: "HIGH", StartedAt: started.Add(-time.Hour),
+			Schedule: "WSO2 Business days", SLAID: "sla-w", EngagementType: "migration"},
+		ClockResolution: {CaseNumber: "CS0001", StartedAt: started.Add(-2 * time.Hour)},
+	}
+	var cleanup []string
+	defer func() { _ = store.rdb.Del(ctx, cleanup...) }()
+	for ct, m := range clocks {
+		cleanup = append(cleanup, clockKey(caseID, ct))
+		if err := store.SetClock(ctx, caseID, ct, m); err != nil {
+			t.Fatalf("SetClock(%s) error = %v", ct, err)
+		}
+	}
+	if _, err := store.SetPaused(ctx, caseID, ClockWorkaround, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AdvanceAlertedTier(ctx, caseID, ClockResponse, 75, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetShiftedPauseSeconds(ctx, caseID, ClockWorkaround, 420); err != nil {
+		t.Fatal(err)
+	}
+	// A key of the wrong type fails its own read only.
+	wrongID := caseID + "-wrong|" + ClockResponse
+	cleanup = append(cleanup, clockKeyPrefix+wrongID)
+	if err := store.rdb.Set(ctx, clockKeyPrefix+wrongID, "x", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing clocks pad the list past two chunk boundaries, with the real
+	// ones spread over the chunks.
+	var ids []string
+	for i := 0; i < 2*getClocksChunk+3; i++ {
+		ids = append(ids, caseID+"-missing-"+strconv.Itoa(i)+"|"+ClockResponse)
+	}
+	ids[0] = caseID + "|" + ClockResponse
+	ids[getClocksChunk-1] = wrongID
+	ids[getClocksChunk] = caseID + "|" + ClockWorkaround
+	ids[len(ids)-1] = caseID + "|" + ClockResolution
+
+	got := store.GetClocks(ctx, ids)
+	if len(got) != len(ids) {
+		t.Fatalf("GetClocks returned %d results for %d ids", len(got), len(ids))
+	}
+	for i, id := range ids {
+		cid, ct, _ := splitClockKey(id)
+		meta, found, err := store.GetClock(ctx, cid, ct)
+		if id == wrongID {
+			if got[i].Err == nil || err == nil {
+				t.Errorf("wrong-type key: GetClocks err = %v, GetClock err = %v, want both failed", got[i].Err, err)
+			}
+			continue
+		}
+		if err != nil || got[i].Err != nil {
+			t.Fatalf("%s: GetClock err = %v, GetClocks err = %v", id, err, got[i].Err)
+		}
+		if got[i].Found != found || !reflect.DeepEqual(got[i].Meta, meta) {
+			t.Errorf("%s: GetClocks = (%+v, %v), GetClock = (%+v, %v)", id, got[i].Meta, got[i].Found, meta, found)
+		}
+	}
+	for _, i := range []int{0, getClocksChunk, len(ids) - 1} {
+		if !got[i].Found {
+			t.Errorf("%s not found", ids[i])
+		}
+	}
+	if w := got[getClocksChunk].Meta; !w.Paused || w.ShiftedPauseSeconds != 420 || w.EngagementType != "migration" {
+		t.Errorf("workaround clock = %+v, want paused, 420s shifted, migration", w)
+	}
+	if r := got[0].Meta; r.AlertedTier != 75 || !r.StartedAt.Equal(started) || r.Team != "Draco" {
+		t.Errorf("response clock = %+v, want tier 75, its startedAt and team", r)
+	}
+	if got[1].Found || got[1].Err != nil {
+		t.Errorf("missing clock = %+v, want not found, no error", got[1])
+	}
 }
 
 // miniredisStore is a Store over an in-process Redis that runs the real Lua

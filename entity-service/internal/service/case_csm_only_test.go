@@ -265,7 +265,7 @@ func TestPublishCaseCreatedEvent_InternalCaseEmailsStaffOnly(t *testing.T) {
 		return []string{"am@wso2.com", "owner@example.com"}, nil
 	}
 
-	publishCaseCreatedEvent(context.Background(), pub, getCase, nil, defaultWatchers, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, getCase, nil, defaultWatchers, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
 
 	if len(pub.calls) != 1 {
 		t.Fatalf("published %v, want one case.created", publishedTypes(pub.calls))
@@ -296,7 +296,7 @@ func publishAnnouncementCreated(t *testing.T, roleContacts, defaultWatchers []st
 	byRole := func(context.Context, string, string) ([]string, error) { return roleContacts, nil }
 	defaults := func(context.Context, string) ([]string, error) { return defaultWatchers, nil }
 
-	publishCaseCreatedEvent(context.Background(), pub, getCase, announcementResolver(byRole, nil), defaults, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1"}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, getCase, announcementResolver(byRole, nil), defaults, nil, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1"}, cv.ID)
 
 	if len(pub.calls) == 0 {
 		return nil, false
@@ -348,7 +348,7 @@ func TestPublishCaseCreatedEvent_NonAnnouncementStillUsesWatchList(t *testing.T)
 	}
 	getCase := func(context.Context, string) (domain.CaseView, error) { return cv, nil }
 
-	publishCaseCreatedEvent(context.Background(), pub, getCase, nil, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, getCase, nil, nil, nil, nil, domain.CreateCaseRequest{Type: "service_request"}, cv.ID)
 
 	if len(pub.calls) != 1 {
 		t.Fatalf("published %v, want one case.created", publishedTypes(pub.calls))
@@ -532,7 +532,7 @@ func publishSecurityAnnouncementCreated(t *testing.T, security bool, contactsByR
 	}
 	defaults := func(context.Context, string) ([]string, error) { return defaultWatchers, nil }
 
-	publishCaseCreatedEvent(context.Background(), pub, getCase, announcementResolver(byRole, hasSecurityContact), defaults, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1", IsSecurityAnnouncement: security}, cv.ID)
+	publishCaseCreatedEvent(context.Background(), pub, getCase, announcementResolver(byRole, hasSecurityContact), defaults, nil, nil, domain.CreateCaseRequest{Type: "announcement", ProjectID: "proj-1", IsSecurityAnnouncement: security}, cv.ID)
 
 	if len(pub.calls) == 0 {
 		return nil, false, roles
