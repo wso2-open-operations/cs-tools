@@ -81,10 +81,6 @@ export interface SnUser {
   name: string;
   email: string;
   timeZone?: string | null;
-  /**
-   * The mobile number. The by-id profile (`GET /users/{id}`) carries `name`
-   * and `active`, so it lands in this shape, and sends the number as `phone`.
-   */
   phone?: string | null;
   userType?: UserType;
   active: boolean;
