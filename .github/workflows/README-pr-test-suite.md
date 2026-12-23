@@ -1,9 +1,111 @@
-# PR test suite (manual)
+# PR test suite
 
-Nothing in this suite runs automatically. A person dispatches one workflow,
-`pr-test-suite.yml`, and it tests a pull request merged into its base branch.
+Three entry points share the same reusable workflows (`_pr-*.yml`):
 
-## Dispatch
+| Entry point | Trigger | What it runs |
+|---|---|---|
+| `pr-gate.yml` | Automatic, every pull request into `main` or `dev-app-csm-portal` | Tiered by changed paths and risk. See "Automatic gate". |
+| `nightly-full-suite.yml` | Schedule (20:30 UTC daily) and manual dispatch | Every component, in full, on the head of `dev-app-csm-portal`. |
+| `pr-test-suite.yml` | Manual dispatch only | The components you select, in full, for one pull request. See "Manual suite". |
+
+## Automatic gate (`pr-gate.yml`)
+
+Runs on `pull_request` (opened, synchronize, reopened, ready_for_review,
+labeled). The `changes` job lists the paths the pull request changes and
+`.github/scripts/pr-gate/classify.py` decides which tiers run. The decision
+and its reasons are written to the run summary. Tiering is by path and risk,
+never by diff size: a one-line change to a migration is the risky kind.
+
+### Tiers
+
+| Change | Fast tier | Full tier |
+|---|---|---|
+| Documentation only (`*.md`, `LICENSE`, issue templates), or paths outside every tested component | nothing | nothing |
+| A Go module (any directory with a `go.mod`) | Per touched module: `go build ./...`, `go vet ./...`, `go test` with no database. Tests that need a database skip, and skips do not fail this tier. | The Postgres-backed entity-service suite, or the Go services suite with its strict skip allow-lists, for the touched module only. Replaces the fast tier for that module. |
+| A tested webapp (`apps/csm-portal/webapp`, `apps/customer-portal/webapp`) | Per touched webapp: frozen install, typecheck, lint, unit tests, skip allow-list. | The same plus the production build. |
+| An OpenAPI spec (`*openapi*.yaml`) | The spec check over every spec. | Same. |
+
+The full tier runs when at least one of these holds:
+
+1. The base branch is `main`: full tier for every component the pull request
+   touches.
+2. The pull request carries the label `full-suite`: full tier for every
+   component, touched or not. Adding the label starts a new run.
+3. A risky path changed: full tier for the component that owns the path.
+4. Anything under `.github/workflows/` or `.github/scripts/` changed (other
+   than Markdown): full tier for every component, because the pull request
+   changes how it is judged.
+
+Risky paths are listed in one place, `RISKY_PATHS` in
+`.github/scripts/pr-gate/classify.py`: database migrations, data access
+packages, SQL files, authentication and access middleware, route wiring,
+`go.mod` and `go.sum`, and webapp dependency and build config files. Edit that
+list, the label name or the base branches there, and run the unit tests:
+
+```sh
+python3 -m unittest discover -s .github/scripts/pr-gate -p 'test_*.py' -v
+```
+
+### The `gate` job
+
+`gate` is the single verdict and the only check meant to be made required. It
+always runs. It fails when a job that `changes` selected failed or was
+cancelled, when `changes` itself did not succeed, or when a job ran without
+being selected. It passes when jobs were skipped by design, including a
+documentation-only pull request where only `changes` and `gate` run.
+
+### What the gate tests
+
+`github.sha` of the `pull_request` event: GitHub's test merge of the pull
+request into its base. `changes` diffs that merge commit against its first
+parent (the base tip), which is exactly what merging would change. GitHub does
+not start `pull_request` workflows for a pull request with merge conflicts, so
+a conflicted pull request gets no gate run until the conflict is resolved.
+
+### Trust model for `pull_request` runs
+
+- The trigger is `pull_request`, never `pull_request_target`. For a pull
+  request from a fork GitHub gives the run a read-only token and no secrets,
+  whatever the workflow asks for. The workflow asks for `contents: read` only.
+- Cache scope: a `pull_request` run can only write Actions cache entries
+  scoped to its own merge ref (`refs/pull/<n>/merge`). It cannot write into
+  the scope of `main` or any other base branch, so it cannot plant a cache
+  entry that release workflows later restore. The gate itself reads and
+  writes no cache.
+- The pull request's own code runs on the runner (its tests, its build). With
+  a read-only token, no secrets and no base branch cache scope, that is the
+  intended exposure.
+- The gate judges a pull request with the pull request's own copy of
+  `.github/`. Workflows and scripts both come from the test merge commit, so a
+  pull request can edit an allow-list, a baseline or the gate itself. This
+  cannot leak anything, but it can turn the check green. The guard is review:
+  a change under `.github/workflows/` or `.github/scripts/` forces the full
+  tier for every component and says so in the summary. Review such a pull
+  request as a change to the gate. A CODEOWNERS rule on `.github/` is the
+  structural fix and is not part of this suite.
+- First-time contributors from forks may need a maintainer to approve the
+  workflow run, depending on the repository's Actions settings.
+
+### Nightly run (`nightly-full-suite.yml`)
+
+Resolves the head of `dev-app-csm-portal` to one commit sha and runs all four
+components in full against it. It catches what the fast tier leaves out, for
+example a database-backed test broken by a change outside the risky paths.
+
+GitHub only fires `schedule` from the workflow file on the repository's
+default branch. The nightly run therefore starts only once this file is on
+the default branch, and it uses the default branch's copy of the suite
+scripts and lists while testing the code of `dev-app-csm-portal`. Scheduled
+runs are limited to the upstream repository; a manual dispatch (with an
+optional `branch` input) works anywhere the file is on the default branch.
+
+## Manual suite (`pr-test-suite.yml`)
+
+A person dispatches it and it tests a pull request merged into its base
+branch, with every selected component in full. Use it for a pull request the
+gate only ran the fast tier for, or for a pull request into another branch.
+
+### Dispatch
 
 From the UI: Actions tab, "PR test suite", "Run workflow", pick the branch the
 suite lives on, fill in the inputs.
@@ -22,7 +124,7 @@ gh workflow run pr-test-suite.yml -R <owner>/<repo> --ref <suite-ref> \
 | `components` | `all` | `all`, or a comma list of `entity-service`, `go-services`, `webapps`, `openapi`. There is no path filtering: what you select is what runs, so runs are comparable. |
 | `repository` | `wso2-open-operations/cs-tools` | Repository the bare PR number belongs to. |
 
-## What is tested
+### What is tested
 
 The `resolve` job turns the PR into ONE exact 40-hex commit sha (the "tested
 commit") and passes only that sha to every component as `ref`. The PR moving
@@ -40,7 +142,7 @@ during the run changes nothing.
 `repository` must be the upstream repository or a fork of it (checked through
 the API `parent` and `source` fields); anything else fails immediately.
 
-## Trust model
+### Trust model of the manual suite
 
 - Suite code vs code under test. The `uses: ./.github/workflows/...` lines and
   every gate script the suite runs come from the suite's own checkout, which is
@@ -55,7 +157,7 @@ the API `parent` and `source` fields); anything else fails immediately.
   no caching of any kind.
 - The PR title is untrusted and is only written to the summary as escaped text.
 
-### What the suite cannot protect against
+### What the manual suite cannot protect against
 
 The tests of the pull request run its own code on the runner. The suite
 itself writes no cache, but a job started from the default branch also holds
@@ -65,8 +167,12 @@ cache entry directly. The release and end-to-end workflows
 from that scope. Dispatching the suite on a pull request you have not read is
 therefore comparable to letting its author write to the default branch cache.
 
+This applies to dispatched runs only. The automatic gate runs on
+`pull_request`, whose cache scope is the pull request's own merge ref.
+
 - Read the diff before you dispatch, and dispatch only for authors you trust.
-- Treat the result as advisory, not as a merge gate.
+- Treat the result of a dispatched run as advisory. The check meant to gate
+  merges is the `gate` job of `pr-gate.yml`.
 - A structural fix is outside this change: stop restoring dependency caches in
   workflows that hold secrets, or run the tests on a runner with no cache
   access.
@@ -75,7 +181,18 @@ therefore comparable to letting its author write to the default branch cache.
 
 Each `_pr-*.yml` is `workflow_call` only, with two required string inputs:
 `repository` (owner/name) and `ref` (an exact 40-hex commit sha). They must
-validate the sha format before checkout.
+validate the sha format before checkout. Each checks out its scripts and lists
+from `github.sha` of the calling run: the dispatching ref for the manual
+suite, the default branch for the nightly run, the test merge commit for the
+gate.
+
+Optional inputs, used by the gate and defaulting to the full behaviour:
+
+| Workflow | Input | Default | Meaning |
+|---|---|---|---|
+| `_pr-webapps.yml` | `apps` | `["csm-portal", "customer-portal"]` | JSON array of the webapps to test. |
+| `_pr-webapps.yml` | `build` | `true` | `false` leaves out the production build. |
+| `_pr-go-services.yml` | `modules` | `[]` | JSON array of module directories to keep; empty tests every discovered module. |
 
 ## Components
 
@@ -99,6 +216,17 @@ is the verdict. Failure logs and reports are attached as artifacts.
 
 ## Limits and known behaviour
 
+- The gate's fast tier proves nothing about database-backed tests: about a
+  fifth of the entity-service tests skip without a database. The full tier
+  and the nightly run are what exercise them.
+- Webapps other than the two listed, and anything that is not a Go module, a
+  tested webapp or an OpenAPI spec, start no tier.
+- Any label added by a person starts a new gate run, which replaces the one
+  in progress. Removing `full-suite` does not start a run; the next push
+  picks the change up.
+- `openapi-spec-check.yml` still runs on its own for spec changes; the gate's
+  OpenAPI job performs the same check.
+
 - Dispatch limitation, measured on a fork: GitHub only lets you dispatch a
   `workflow_dispatch` workflow by name (UI or `gh workflow run`) when the file
   is on the repository's default branch, or has already been registered by an
@@ -107,7 +235,7 @@ is the verdict. Failure logs and reports are attached as artifacts.
   `HTTP 404: workflow <file> not found on the default branch`. Deliver the suite
   by merging it to the default branch. After that, `--ref <branch>` runs the
   suite code of that branch.
-- The suite checkout is whatever the dispatching ref contains. Dispatching from
+- The manual suite's checkout is whatever the dispatching ref contains. Dispatching from
   `main` uses main's suite; dispatching from another ref uses that ref's.
 - Concurrency is per `repository` plus `pr` input string. A URL and a bare
   number for the same PR run in separate groups.

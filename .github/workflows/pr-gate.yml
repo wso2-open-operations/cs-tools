@@ -1,0 +1,261 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Automatic pull request gate. Every pull request into main or
+# dev-app-csm-portal gets this check; what it runs depends on the paths the
+# pull request changes and on how risky they are, never on the size of the
+# diff. See README-pr-test-suite.md.
+#
+#   changes         lists the changed paths with plain git and asks
+#                   .github/scripts/pr-gate/classify.py which tiers run. The
+#                   rules (risky paths, label, base branches) live there.
+#   fast tier       per touched Go module: build, vet, tests with no database.
+#                   Per touched webapp: typecheck, lint, unit tests.
+#                   OpenAPI check when a spec changed.
+#   full tier       the Postgres-backed entity-service suite, the strict Go
+#                   services suite and the webapp production build, for the
+#                   touched components, only when the base is main, the label
+#                   full-suite is present, or a risky path changed.
+#   gate            the single verdict. Fails when a selected job failed or
+#                   was cancelled; passes when jobs were skipped by design.
+#
+# Trust: this is `pull_request`, never `pull_request_target`. A run for a pull
+# request from a fork gets a read-only token and no secrets, and its cache
+# scope is the pull request's own merge ref, never a base branch. Nothing here
+# reads or writes a cache.
+#
+# Commit under test: github.sha, GitHub's test merge of the pull request into
+# its base. The reusable workflows also take their scripts and lists from
+# github.sha, so a pull request that edits .github/ is judged by its own
+# version of them. That is why any change under .github/workflows or
+# .github/scripts runs the full tier for every component and must be reviewed
+# as a change to the gate itself.
+name: "PR gate"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    branches:
+      - main
+      - dev-app-csm-portal
+
+permissions:
+  contents: read
+
+# One run per pull request; a new push or event replaces the running one.
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: "changes"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_go_fast: ${{ steps.classify.outputs.run_go_fast }}
+      go_fast_matrix: ${{ steps.classify.outputs.go_fast_matrix }}
+      run_entity_service: ${{ steps.classify.outputs.run_entity_service }}
+      run_go_services: ${{ steps.classify.outputs.run_go_services }}
+      go_services_modules: ${{ steps.classify.outputs.go_services_modules }}
+      run_webapps: ${{ steps.classify.outputs.run_webapps }}
+      webapp_apps: ${{ steps.classify.outputs.webapp_apps }}
+      webapp_build: ${{ steps.classify.outputs.webapp_build }}
+      run_openapi: ${{ steps.classify.outputs.run_openapi }}
+    steps:
+      # The test merge commit and its two parents: the base tip and the pull
+      # request head. Only .github/scripts is written to disk; the diff and
+      # the file list below need tree objects, not file contents.
+      - name: Checkout merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      # First parent of the merge commit is the base branch tip, so this diff
+      # is exactly what merging the pull request would change. Renames are
+      # listed as a delete plus an add, so both paths are classified.
+      - name: List changed paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          parents=$(git rev-list --parents -n 1 HEAD | wc -w)
+          if [ "$parents" -ne 3 ]; then
+            echo "::error::github.sha is not a merge commit with two parents"
+            exit 1
+          fi
+          echo "merge commit: $(git rev-parse HEAD)"
+          echo "base parent:  $(git rev-parse HEAD^1) (event base sha: $BASE_SHA)"
+          echo "head parent:  $(git rev-parse HEAD^2) (event head sha: $HEAD_SHA)"
+          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ]; then
+            echo "::error::the merge commit does not contain the pull request head"
+            exit 1
+          fi
+          git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          git ls-tree -r -z --name-only HEAD > "$RUNNER_TEMP/tree.txt"
+          echo "changed paths: $(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c | tr -d ' ')"
+
+      # Labels and the base branch reach the script through env, never
+      # through the command line of the shell.
+      - name: Classify
+        id: classify
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          python3 .github/scripts/pr-gate/classify.py \
+            --changed-from "$RUNNER_TEMP/changed.txt" \
+            --tree-from "$RUNNER_TEMP/tree.txt" \
+            --base-ref "$BASE_REF" \
+            --labels-json "$LABELS_JSON"
+
+  go-fast:
+    name: "Go fast (${{ matrix.name }})"
+    needs: changes
+    if: needs.changes.outputs.run_go_fast == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.go_fast_matrix) }}
+    steps:
+      - name: Checkout merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.dir }}/go.mod
+          cache: false
+
+      # No database variable is set, so tests that need one skip; this tier
+      # reports the skips and does not fail on them. Module name and dir are
+      # passed through env, never interpolated into the script.
+      - name: Build, vet and test without a database
+        env:
+          MODULE_NAME: ${{ matrix.name }}
+          MODULE_DIR: ${{ matrix.dir }}
+        run: |
+          .github/scripts/pr-gate/go-fast.sh "$MODULE_NAME" "$MODULE_DIR" "$RUNNER_TEMP/go-fast"
+
+  webapps:
+    name: "Webapps"
+    needs: changes
+    if: needs.changes.outputs.run_webapps == 'true'
+    uses: ./.github/workflows/_pr-webapps.yml
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ github.sha }}
+      apps: ${{ needs.changes.outputs.webapp_apps }}
+      build: ${{ needs.changes.outputs.webapp_build == 'true' }}
+
+  openapi:
+    name: "OpenAPI specs"
+    needs: changes
+    if: needs.changes.outputs.run_openapi == 'true'
+    uses: ./.github/workflows/_pr-openapi.yml
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ github.sha }}
+
+  entity-service:
+    name: "Entity service (full)"
+    needs: changes
+    if: needs.changes.outputs.run_entity_service == 'true'
+    uses: ./.github/workflows/_pr-entity-service.yml
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ github.sha }}
+
+  go-services:
+    name: "Go services (full)"
+    needs: changes
+    if: needs.changes.outputs.run_go_services == 'true'
+    uses: ./.github/workflows/_pr-go-services.yml
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ github.sha }}
+      modules: ${{ needs.changes.outputs.go_services_modules }}
+
+  # The single verdict, and the only check meant to be made required. A job
+  # that `changes` selected must have succeeded; a job it did not select must
+  # have been skipped. Anything else (failed, cancelled, or a job that ran
+  # without being selected) fails the gate.
+  gate:
+    name: "gate"
+    needs: [changes, go-fast, webapps, openapi, entity-service, go-services]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verdict
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          R_GO_FAST: ${{ needs.go-fast.result }}
+          R_WEBAPPS: ${{ needs.webapps.result }}
+          R_OPENAPI: ${{ needs.openapi.result }}
+          R_ENTITY_SERVICE: ${{ needs.entity-service.result }}
+          R_GO_SERVICES: ${{ needs.go-services.result }}
+          S_GO_FAST: ${{ needs.changes.outputs.run_go_fast }}
+          S_WEBAPPS: ${{ needs.changes.outputs.run_webapps }}
+          S_OPENAPI: ${{ needs.changes.outputs.run_openapi }}
+          S_ENTITY_SERVICE: ${{ needs.changes.outputs.run_entity_service }}
+          S_GO_SERVICES: ${{ needs.changes.outputs.run_go_services }}
+        run: |
+          set -u
+          failed=0
+          {
+            printf '## Gate\n\n'
+            printf '| Job | Selected | Result | Verdict |\n|---|---|---|---|\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CHANGES" != "success" ]; then
+            printf '| changes | yes | %s | **fail** |\n' "$CHANGES" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::changes did not succeed ($CHANGES), so nothing can be trusted as skipped by design."
+            failed=1
+          else
+            printf '| changes | yes | success | ok |\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          row() { # <job> <selected> <result>
+            local verdict=ok
+            if [ "$2" = "true" ]; then
+              [ "$3" = "success" ] || verdict=fail
+            else
+              [ "$3" = "skipped" ] || verdict=fail
+            fi
+            if [ "$verdict" = fail ]; then
+              printf '| %s | %s | %s | **fail** |\n' "$1" "${2:-unknown}" "$3" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::$1: selected=${2:-unknown}, result=$3"
+              return 1
+            fi
+            printf '| %s | %s | %s | ok |\n' "$1" "$2" "$3" >> "$GITHUB_STEP_SUMMARY"
+          }
+          row go-fast "$S_GO_FAST" "$R_GO_FAST" || failed=1
+          row webapps "$S_WEBAPPS" "$R_WEBAPPS" || failed=1
+          row openapi "$S_OPENAPI" "$R_OPENAPI" || failed=1
+          row entity-service "$S_ENTITY_SERVICE" "$R_ENTITY_SERVICE" || failed=1
+          row go-services "$S_GO_SERVICES" "$R_GO_SERVICES" || failed=1
+          if [ "$failed" -ne 0 ]; then
+            printf '\nThe gate failed: a selected job did not pass.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf '\nEvery selected job passed. Jobs that were not selected were skipped by design.\n' >> "$GITHUB_STEP_SUMMARY"

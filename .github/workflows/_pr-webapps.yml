@@ -1,8 +1,12 @@
 name: PR Webapps (reusable)
 
-# Called by the manual PR test suite. Never triggered directly.
+# Called by the manual PR test suite, the pull request gate and the nightly
+# run. Never triggered directly.
 # Per webapp: frozen install (lifecycle scripts disabled), typecheck, lint,
 # vitest unit tests, production build.
+# Optional inputs, both defaulting to the full behaviour: `apps` narrows the
+# webapps tested and `build: false` leaves out the production build (the fast
+# tier of the pull request gate).
 # Playwright specs under tests/e2e are NOT run (they target a live staging
 # environment); they are only type-checked here.
 #
@@ -23,6 +27,16 @@ on:
         description: "Exact 40-hex commit sha to test (the PR merged into its base)"
         required: true
         type: string
+      apps:
+        description: "JSON array of the webapps to test"
+        required: false
+        default: '["csm-portal", "customer-portal"]'
+        type: string
+      build:
+        description: "Run the production build (false leaves it out)"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -39,14 +53,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [csm-portal, customer-portal]
+        app: ${{ fromJSON(inputs.apps) }}
     env:
       CI: "true"
       APP: ${{ matrix.app }}
       WEBAPP_DIR: ${{ github.workspace }}/pr/apps/${{ matrix.app }}/webapp
       BASELINES: ${{ github.workspace }}/suite/.github/scripts/webapp-tests
       PR_SHA: ${{ inputs.ref }}
+      RUN_BUILD: ${{ inputs.build }}
     steps:
+      # The app name selects the baseline lists and the directory under test.
+      - name: Validate webapp name
+        run: |
+          if ! printf '%s' "$APP" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'; then
+            echo "::error::apps must be a JSON array of webapp directory names"
+            exit 1
+          fi
+
       - name: Validate ref is an exact commit sha
         run: |
           if ! printf '%s' "$PR_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
@@ -180,7 +203,7 @@ jobs:
 
       - name: Production build (vite build)
         id: build
-        if: steps.install.outcome == 'success'
+        if: steps.install.outcome == 'success' && inputs.build
         continue-on-error: true
         working-directory: ${{ env.WEBAPP_DIR }}
         run: |
@@ -204,6 +227,8 @@ jobs:
               "tests": "${{ steps.tests.outcome }}", "skips": "${{ steps.skips.outcome }}",
               "build": "${{ steps.build.outcome }}",
           }
+          if os.environ.get("RUN_BUILD") != "true" and o["build"] == "skipped":
+              o["build"] = "not requested"
           counts = {"passed": "n/a", "failed": "n/a", "skipped": "n/a"}
           vj = R / "vitest.json"
           if vj.exists():
@@ -236,10 +261,17 @@ jobs:
         if: always()
         run: |
           fail=0
+          # With build: false the build step is skipped on purpose, but only
+          # when the install it depends on passed.
+          build="${{ steps.build.outcome }}"
+          if [ "$RUN_BUILD" != "true" ] && [ "$build" = "skipped" ] && [ "${{ steps.install.outcome }}" = "success" ]; then
+            build=success
+            echo "Production build not requested for this run."
+          fi
           for pair in "install:${{ steps.install.outcome }}" "tsc:${{ steps.tsc.outcome }}" \
                       "tsc-e2e:${{ steps.tsc_e2e.outcome }}" "lint:${{ steps.lint.outcome }}" \
                       "tests:${{ steps.tests.outcome }}" "skips:${{ steps.skips.outcome }}" \
-                      "build:${{ steps.build.outcome }}"; do
+                      "build:$build"; do
             if [ "${pair#*:}" != "success" ]; then
               echo "::error::${pair%%:*} did not pass (${pair#*:})"
               fail=1

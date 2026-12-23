@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Unit tests for classify.py.
+
+Run from the repository root:
+  python3 -m unittest discover -s .github/scripts/pr-gate -p 'test_*.py' -v
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import classify as c  # noqa: E402
+
+# A small tree shaped like the repository: the entity service, a backend with
+# tests, a database-backed backend, a module without tests, two webapps.
+TREE = [
+    "entity-service/go.mod",
+    "entity-service/internal/handler/case.go",
+    "entity-service/internal/handler/case_test.go",
+    "entity-service/internal/repository/case.go",
+    "entity-service/migrations/0001_init.up.sql",
+    "entity-service/openapi.yaml",
+    "apps/csm-portal/backend/go.mod",
+    "apps/csm-portal/backend/internal/handler/h.go",
+    "apps/csm-portal/backend/internal/handler/h_test.go",
+    "apps/csm-portal/backend/internal/middleware/auth.go",
+    "apps/csm-portal/backend/openapi.yaml",
+    "apps/git-internals-dashboard/backend/go.mod",
+    "apps/git-internals-dashboard/backend/internal/db/db.go",
+    "apps/git-internals-dashboard/backend/internal/db/db_test.go",
+    "scripts/csm-compose/mock-oidc/go.mod",
+    "scripts/csm-compose/mock-oidc/main.go",
+    "apps/csm-portal/webapp/package.json",
+    "apps/csm-portal/webapp/src/App.tsx",
+    "apps/customer-portal/webapp/package.json",
+    "apps/customer-portal/webapp/src/App.tsx",
+    "apps/knowledge-portal/webapp/src/App.tsx",
+    "README.md",
+]
+
+
+def run(changed, base="dev-app-csm-portal", labels=()):
+    return c.classify(list(changed), TREE, base, list(labels))
+
+
+def fast_dirs(outputs):
+    return [m["dir"] for m in outputs["go_fast_matrix"]["include"]]
+
+
+class GlobTest(unittest.TestCase):
+    def test_single_star_stays_in_one_segment(self):
+        self.assertTrue(c.matches("apps/csm-portal/webapp/package.json", "apps/*/webapp/package.json"))
+        self.assertFalse(c.matches("apps/a/b/webapp/package.json", "apps/*/webapp/package.json"))
+
+    def test_double_star_slash_matches_zero_directories(self):
+        self.assertTrue(c.matches("go.mod", "**/go.mod"))
+        self.assertTrue(c.matches("a/b/go.mod", "**/go.mod"))
+        self.assertFalse(c.matches("a/b/go.modx", "**/go.mod"))
+
+    def test_trailing_double_star_matches_any_depth(self):
+        self.assertTrue(c.matches("entity-service/migrations/a/b.sql", "entity-service/migrations/**"))
+        self.assertFalse(c.matches("entity-service/migrationsX/b.sql", "entity-service/migrations/**"))
+
+    def test_dot_is_literal(self):
+        self.assertFalse(c.matches("a/goXmod", "**/go.mod"))
+
+
+class ModuleDiscoveryTest(unittest.TestCase):
+    def test_modules_and_test_presence(self):
+        mods = c.discover_modules(TREE)
+        self.assertEqual(mods["entity-service"], True)
+        self.assertEqual(mods["scripts/csm-compose/mock-oidc"], False)
+        self.assertNotIn("apps/csm-portal/webapp", mods)
+
+    def test_nearest_module_wins(self):
+        mods = {"a", "a/b", "."}
+        self.assertEqual(c.owning_module("a/b/x.go", mods), "a/b")
+        self.assertEqual(c.owning_module("a/x.go", mods), "a")
+        self.assertEqual(c.owning_module("z/x.go", mods), ".")
+        self.assertIsNone(c.owning_module("z/x.go", {"a"}))
+
+    def test_prefix_is_a_directory_boundary(self):
+        self.assertIsNone(c.owning_module("entity-service-old/x.go", {"entity-service"}))
+
+    def test_unusual_module_directory_is_refused(self):
+        with self.assertRaises(ValueError):
+            c.classify([], ["bad dir;x/go.mod"], "dev-app-csm-portal", [])
+
+
+class TierTest(unittest.TestCase):
+    def test_docs_only_runs_nothing(self):
+        out, why = run(["README.md", "entity-service/docs/design.md", ".github/workflows/README-pr-test-suite.md"])
+        self.assertFalse(any(v for k, v in out.items() if k.startswith("run_")))
+        self.assertFalse(out["full_tier"])
+        self.assertTrue(why["nothing"])
+        self.assertEqual(why["ignored"], 3)
+
+    def test_empty_change_runs_nothing(self):
+        out, why = run([])
+        self.assertTrue(why["nothing"])
+
+    def test_unrelated_path_runs_nothing(self):
+        out, why = run(["apps/knowledge-portal/webapp/src/App.tsx", "docker-compose.yml"])
+        self.assertTrue(why["nothing"])
+        self.assertEqual(why["unowned"], 2)
+
+    def test_plain_go_change_is_fast_only(self):
+        out, _ = run(["entity-service/internal/handler/case.go"])
+        self.assertTrue(out["run_go_fast"])
+        self.assertEqual(fast_dirs(out), ["entity-service"])
+        self.assertFalse(out["run_entity_service"])
+        self.assertFalse(out["run_go_services"])
+        self.assertFalse(out["run_webapps"])
+        self.assertFalse(out["run_openapi"])
+        self.assertFalse(out["full_tier"])
+
+    def test_fast_matrix_names_match_the_full_suite(self):
+        out, _ = run(["apps/csm-portal/backend/internal/handler/h.go"])
+        self.assertEqual(out["go_fast_matrix"]["include"],
+                         [{"name": "apps-csm-portal-backend", "dir": "apps/csm-portal/backend"}])
+
+    def test_one_line_migration_is_full_for_entity_service_only(self):
+        out, why = run(["entity-service/migrations/0002_x.up.sql", "apps/csm-portal/backend/internal/handler/h.go"])
+        self.assertTrue(out["run_entity_service"])
+        self.assertFalse(out["run_go_services"])
+        self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend"])
+        self.assertTrue(out["full_tier"])
+        row = next(r for r in why["rows"] if r[0].startswith("Entity service"))
+        self.assertIn("database migration", row[2])
+
+    def test_entity_service_risky_directories(self):
+        for path in ("entity-service/internal/repository/case.go",
+                     "entity-service/internal/auth/validator.go",
+                     "entity-service/internal/server/routes.go",
+                     "entity-service/internal/db/postgres.go",
+                     "entity-service/go.mod", "entity-service/go.sum"):
+            out, _ = run([path])
+            self.assertTrue(out["run_entity_service"], path)
+            self.assertFalse(out["run_go_fast"], path)
+
+    def test_risky_path_in_other_module_runs_that_module_in_full(self):
+        out, _ = run(["apps/git-internals-dashboard/backend/internal/db/db.go"])
+        self.assertTrue(out["run_go_services"])
+        self.assertEqual(out["go_services_modules"], ["apps/git-internals-dashboard/backend"])
+        self.assertFalse(out["run_go_fast"])
+        self.assertFalse(out["run_entity_service"])
+
+    def test_backend_auth_middleware_is_risky(self):
+        out, _ = run(["apps/csm-portal/backend/internal/middleware/auth.go"])
+        self.assertEqual(out["go_services_modules"], ["apps/csm-portal/backend"])
+
+    def test_go_mod_of_module_without_tests_stays_fast(self):
+        out, _ = run(["scripts/csm-compose/mock-oidc/go.mod"])
+        self.assertFalse(out["run_go_services"])
+        self.assertEqual(fast_dirs(out), ["scripts/csm-compose/mock-oidc"])
+
+    def test_base_main_is_full_for_touched_components_only(self):
+        out, _ = run(["entity-service/internal/handler/case.go"], base="main")
+        self.assertTrue(out["run_entity_service"])
+        self.assertFalse(out["run_go_services"])
+        self.assertFalse(out["run_webapps"])
+        self.assertFalse(out["run_go_fast"])
+
+    def test_base_main_docs_only_runs_nothing(self):
+        _, why = run(["README.md"], base="main")
+        self.assertTrue(why["nothing"])
+
+    def test_label_runs_everything_even_for_docs(self):
+        out, why = run(["README.md"], labels=["App/CSM Portal", "full-suite"])
+        self.assertTrue(out["run_entity_service"])
+        self.assertTrue(out["run_go_services"])
+        self.assertEqual(out["go_services_modules"], [])  # empty filter: every module
+        self.assertEqual(out["webapp_apps"], ["csm-portal", "customer-portal"])
+        self.assertTrue(out["webapp_build"])
+        self.assertTrue(out["run_openapi"])
+        self.assertFalse(out["run_go_fast"])
+        self.assertIn("label `full-suite`", why["rows"][1][2])
+
+    def test_other_labels_change_nothing(self):
+        out, _ = run(["README.md"], labels=["full-suite-please", "Full-Suite"])
+        self.assertFalse(out["full_tier"])
+
+    def test_label_leaves_touched_module_without_tests_to_fast(self):
+        out, _ = run(["scripts/csm-compose/mock-oidc/main.go"], labels=["full-suite"])
+        self.assertEqual(fast_dirs(out), ["scripts/csm-compose/mock-oidc"])
+
+    def test_ci_change_runs_everything(self):
+        for path in (".github/workflows/pr-gate.yml", ".github/scripts/go-tests/skip-allowlists/x.txt"):
+            out, why = run([path])
+            self.assertTrue(out["run_entity_service"], path)
+            self.assertTrue(out["run_go_services"], path)
+            self.assertTrue(out["webapp_build"], path)
+            self.assertTrue(out["run_openapi"], path)
+            self.assertIn("CI workflows", why["rows"][1][2])
+
+    def test_issue_template_is_ignored(self):
+        _, why = run([".github/ISSUE_TEMPLATE/bug_report.yml"])
+        self.assertTrue(why["nothing"])
+
+    def test_webapp_change_is_fast_without_build(self):
+        out, _ = run(["apps/csm-portal/webapp/src/App.tsx"])
+        self.assertTrue(out["run_webapps"])
+        self.assertEqual(out["webapp_apps"], ["csm-portal"])
+        self.assertFalse(out["webapp_build"])
+        self.assertFalse(out["run_go_fast"])
+        self.assertFalse(out["full_tier"])
+
+    def test_webapp_dependency_change_adds_build(self):
+        out, _ = run(["apps/customer-portal/webapp/pnpm-lock.yaml"])
+        self.assertEqual(out["webapp_apps"], ["customer-portal"])
+        self.assertTrue(out["webapp_build"])
+
+    def test_webapp_into_main_adds_build(self):
+        out, _ = run(["apps/csm-portal/webapp/src/App.tsx"], base="main")
+        self.assertTrue(out["webapp_build"])
+
+    def test_spec_change_runs_openapi_and_not_go(self):
+        out, _ = run(["entity-service/openapi.yaml"])
+        self.assertTrue(out["run_openapi"])
+        self.assertFalse(out["run_go_fast"])
+        self.assertFalse(out["run_entity_service"])
+
+    def test_sql_outside_tested_components_is_reported_not_run(self):
+        out, why = run(["scripts/csm-compose/fixtures/seed.sql"])
+        self.assertTrue(why["nothing"])
+        self.assertEqual(why["risky_unowned"], [("scripts/csm-compose/fixtures/seed.sql", "SQL file")])
+
+    def test_deleted_module_file_maps_to_nothing(self):
+        out, why = run(["integrations/removed-service/main.go"])
+        self.assertTrue(why["nothing"])
+
+
+class OutputTest(unittest.TestCase):
+    def test_output_format(self):
+        out, _ = run(["entity-service/internal/handler/case.go"])
+        text = c.format_outputs(out)
+        self.assertIn("run_go_fast=true\n", text)
+        self.assertIn('go_fast_matrix={"include":[{"name":"entity-service","dir":"entity-service"}]}\n', text)
+        self.assertIn("go_services_modules=[]\n", text)
+        for line in text.splitlines():
+            self.assertRegex(line, r"^[a-z_]+=\S")
+
+    def test_summary_escapes_hostile_file_names(self):
+        hostile = "scripts/x|y<img src=a>\n::error::boom.sql"
+        _, why = run([hostile])
+        text = c.render_summary(why)
+        self.assertNotIn("<img", text)
+        self.assertNotIn("\n::error::", text)
+        self.assertIn("x\\|y", text)
+
+    def test_summary_says_when_nothing_runs(self):
+        _, why = run(["README.md"])
+        self.assertIn("No tier runs", c.render_summary(why))
+
+    def test_cli_writes_outputs_and_summary_and_keeps_file_names_off_stdout(self):
+        with tempfile.TemporaryDirectory() as d:
+            changed, tree = os.path.join(d, "changed"), os.path.join(d, "tree")
+            hostile = "entity-service/internal/handler/::error::x.go"
+            with open(changed, "wb") as f:
+                f.write(hostile.encode() + b"\0")
+            with open(tree, "wb") as f:
+                f.write(b"\0".join(p.encode() for p in TREE) + b"\0")
+            env = dict(os.environ, GITHUB_OUTPUT=os.path.join(d, "out"), GITHUB_STEP_SUMMARY=os.path.join(d, "sum"))
+            res = subprocess.run(
+                [sys.executable, os.path.join(HERE, "classify.py"), "--changed-from", changed,
+                 "--tree-from", tree, "--base-ref", "dev-app-csm-portal", "--labels-json", '["x"]'],
+                env=env, capture_output=True, text=True, check=True)
+            self.assertNotIn("::error::", res.stdout)
+            self.assertTrue(json.loads(res.stdout)["run_go_fast"])
+            with open(env["GITHUB_OUTPUT"]) as f:
+                self.assertIn("run_go_fast=true", f.read())
+            with open(env["GITHUB_STEP_SUMMARY"]) as f:
+                self.assertIn("what runs and why", f.read())
+
+    def test_cli_rejects_labels_that_are_not_a_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "empty")
+            open(p, "wb").close()
+            res = subprocess.run(
+                [sys.executable, os.path.join(HERE, "classify.py"), "--changed-from", p, "--tree-from", p,
+                 "--base-ref", "main", "--labels-json", '{"a":1}'], capture_output=True, text=True)
+            self.assertNotEqual(res.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

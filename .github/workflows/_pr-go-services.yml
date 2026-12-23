@@ -33,6 +33,10 @@
 #   test-flags/<name>.txt       extra `go test` flags
 #   services/<name>.sh          prepares a Postgres container for the leg
 # A module with no files in the suite gets empty lists: every skip fails it.
+#
+# Optional input `modules`: a JSON array of module directories. When it is
+# not empty, only the discovered modules in that list are tested (the pull
+# request gate passes the modules a PR touches). Empty means every module.
 name: PR Go services tests
 
 on:
@@ -45,6 +49,11 @@ on:
       ref:
         description: Exact 40-hex commit sha to test
         required: true
+        type: string
+      modules:
+        description: "JSON array of module directories to test (empty: every discovered module)"
+        required: false
+        default: "[]"
         type: string
 
 permissions:
@@ -96,8 +105,21 @@ jobs:
       # Reads which legs need Postgres from suite/ (the trusted scripts).
       - name: Find modules
         id: find
+        env:
+          ONLY_MODULES: ${{ inputs.modules }}
         run: |
           matrix=$(python3 suite/.github/scripts/go-tests/discover-modules.py pr entity-service)
+          # Optional narrowing. The list only ever removes discovered modules;
+          # a directory that was not discovered is ignored.
+          matrix=$(printf '%s' "$matrix" | python3 -c '
+          import json, os, sys
+          m = json.load(sys.stdin)
+          only = json.loads(os.environ.get("ONLY_MODULES") or "[]")
+          if not isinstance(only, list):
+              sys.exit("modules must be a JSON array")
+          if only:
+              m["include"] = [x for x in m["include"] if x["dir"] in only]
+          print(json.dumps(m))')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "count=$(echo "$matrix" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]))')" >> "$GITHUB_OUTPUT"
           echo "$matrix" | python3 -m json.tool
