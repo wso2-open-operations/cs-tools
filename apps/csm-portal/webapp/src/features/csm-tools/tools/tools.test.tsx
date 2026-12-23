@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { toBase64 } from "@features/csm-tools/utils/base64";
 import { runRegex, type RegexRequest } from "@features/csm-tools/utils/regex";
-import Base64DecodeTool from "./Base64DecodeTool";
+import Base64Tool from "./Base64Tool";
+import Base64UrlTool from "./Base64UrlTool";
 import ChartDesignerTool from "./ChartDesignerTool";
 import CorsBuilderTool from "./CorsBuilderTool";
 import DiffViewerTool from "./DiffViewerTool";
 import HashTool from "./HashTool";
-import HtmlDecodeTool from "./HtmlDecodeTool";
+import HtmlTool from "./HtmlTool";
 import HttpStatusTool from "./HttpStatusTool";
 import ImageEditorTool from "./ImageEditorTool";
 import JsonBeautifyTool from "./JsonBeautifyTool";
@@ -18,6 +19,7 @@ import PasswordTool from "./PasswordTool";
 import RegexTesterTool from "./RegexTesterTool";
 import SamlDecodeTool from "./SamlDecodeTool";
 import TimestampTool from "./TimestampTool";
+import UrlTool from "./UrlTool";
 import UuidTool from "./UuidTool";
 import XmlBeautifyTool from "./XmlBeautifyTool";
 
@@ -91,9 +93,72 @@ function segment(value: unknown): string {
   return toBase64(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+const CODECS = [
+  { name: "Base64", Tool: Base64Tool, plain: "Jane Doe \u00e9", encoded: "SmFuZSBEb2Ugw6k=" },
+  { name: "URL", Tool: UrlTool, plain: "a b&c=d/\u00e9", encoded: "a%20b%26c%3Dd%2F%C3%A9" },
+  { name: "HTML", Tool: HtmlTool, plain: "<b>Tom & \"Jerry\"</b>", encoded: null },
+  { name: "Base64URL", Tool: Base64UrlTool, plain: "???>>>", encoded: "Pz8_Pj4-" },
+] as const;
+
+describe("encode / decode tools", () => {
+  it.each(CODECS)("$name: defaults to Encode and shows the toggle state", ({ Tool }) => {
+    render(<Tool />);
+    const group = screen.getByRole("group", { name: "Direction" });
+    expect(within(group).getByRole("button", { name: "Encode" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: "Decode" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it.each(CODECS)("$name: switches direction and round-trips the output through the input", ({ Tool, plain, encoded }) => {
+    render(<Tool />);
+    type(/^Input/, plain);
+    const encodedOutput = (screen.getByLabelText(/^Output/) as HTMLTextAreaElement).value;
+    expect(encodedOutput).not.toBe("");
+    if (encoded) expect(encodedOutput).toBe(encoded);
+
+    fireEvent.click(screen.getByRole("button", { name: "Decode" }));
+    expect(screen.getByRole("button", { name: "Decode" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText(/^Input/)).toHaveValue(encodedOutput);
+    expect(screen.getByLabelText(/^Output/)).toHaveValue(plain);
+
+    fireEvent.click(screen.getByRole("button", { name: "Encode" }));
+    expect(screen.getByLabelText(/^Input/)).toHaveValue(plain);
+    expect(screen.getByLabelText(/^Output/)).toHaveValue(encodedOutput);
+    expectNothingLeft();
+  });
+
+  it("clears the input on a switch when the output is empty or an error", () => {
+    render(<Base64Tool initialMode="decode" />);
+    fireEvent.click(screen.getByRole("button", { name: "Encode" }));
+    expect(screen.getByLabelText("Input (plain text)")).toHaveValue("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Decode" }));
+    type("Input (Base64)", "***");
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Encode" }));
+    expect(screen.getByLabelText("Input (plain text)")).toHaveValue("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expectNothingLeft();
+  });
+
+  it("starts in the requested mode and uses that direction's labels", () => {
+    render(<UrlTool initialMode="decode" />);
+    expect(screen.getByRole("button", { name: "Decode" })).toHaveAttribute("aria-pressed", "true");
+    type("Input (encoded)", "a%20b");
+    expect(screen.getByLabelText("Output (plain text)")).toHaveValue("a b");
+  });
+
+  it("toggles from the keyboard-reachable buttons without touching the address or storage", () => {
+    render(<Base64UrlTool />);
+    const decode = screen.getByRole("button", { name: "Decode" });
+    expect(decode.tagName).toBe("BUTTON");
+    fireEvent.click(decode);
+    expectNothingLeft();
+  });
+});
+
 describe("converter tools", () => {
   it("decodes as you type, shows an error for bad input, and clears", () => {
-    render(<Base64DecodeTool />);
+    render(<Base64Tool initialMode="decode" />);
     type("Input (Base64)", "SmFuZSBEb2U=");
     expect(screen.getByLabelText("Output (plain text)")).toHaveValue("Jane Doe");
     type("Input (Base64)", "***");
@@ -108,7 +173,7 @@ describe("converter tools", () => {
   it("copies the output", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    render(<Base64DecodeTool />);
+    render(<Base64Tool initialMode="decode" />);
     expect(screen.getByRole("button", { name: "Copy output" })).toBeDisabled();
     type("Input (Base64)", "SmFuZSBEb2U=");
     fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
@@ -117,7 +182,7 @@ describe("converter tools", () => {
   });
 
   it("shows decoded HTML as text, never as markup", () => {
-    const { container } = render(<HtmlDecodeTool />);
+    const { container } = render(<HtmlTool initialMode="decode" />);
     type("Input (HTML-encoded)", "&lt;img src=x onerror=alert(1)&gt; &amp; done");
     expect(screen.getByLabelText("Output (plain text)")).toHaveValue("<img src=x onerror=alert(1)> & done");
     expect(container.querySelector("img")).toBeNull();

@@ -62,7 +62,7 @@ describe("CsmToolsPage", () => {
   it("opens no tool when no tool is in the path", () => {
     renderAt("/tools");
     expect(screen.queryByRole("navigation", { name: "Tools" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Base64 Encode" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Base64" })).not.toBeInTheDocument();
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/tools$/);
   });
 
@@ -76,7 +76,45 @@ describe("CsmToolsPage", () => {
     renderAt("/tools/no-such-tool");
     expect(await screen.findByRole("searchbox", { name: "Search tools" })).toBeInTheDocument();
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/tools$/);
-    expect(screen.queryByRole("heading", { name: "Base64 Encode" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Base64" })).not.toBeInTheDocument();
+  });
+
+  it("has four merged encode and decode tools plus JWT and SAML in the group", () => {
+    const ids = TOOLS.filter((t) => t.group === "encode-decode").map((t) => t.id);
+    expect(ids).toEqual(["base64", "url", "html", "base64url", "jwt-decode", "saml-decode"]);
+    expect(TOOLS.filter((t) => t.group === "encode-decode").map((t) => t.label)).toEqual([
+      "Base64", "URL", "HTML", "Base64URL", "JWT Decode", "SAML Decode",
+    ]);
+  });
+
+  it.each([
+    ["base64-encode", "base64", "Base64", "Encode"],
+    ["base64-decode", "base64", "Base64", "Decode"],
+    ["url-encode", "url", "URL", "Encode"],
+    ["url-decode", "url", "URL", "Decode"],
+    ["html-encode", "html", "HTML", "Encode"],
+    ["html-decode", "html", "HTML", "Decode"],
+    ["base64url-encode", "base64url", "Base64URL", "Encode"],
+    ["base64url-decode", "base64url", "Base64URL", "Decode"],
+  ])("redirects the old id %s to /tools/%s with %s mode preselected", async (oldId, newId, title, mode) => {
+    renderAt(`/tools/${oldId}`);
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(new RegExp(`^/tools/${newId}$`));
+    for (const m of ["Encode", "Decode"]) {
+      expect(screen.getByRole("button", { name: m })).toHaveAttribute("aria-pressed", String(m === mode));
+    }
+  });
+
+  it("opens a merged tool in Encode mode when there is no redirect state", async () => {
+    renderAt("/tools/url");
+    await screen.findByRole("heading", { name: "URL" });
+    expect(screen.getByRole("button", { name: "Encode" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("does not treat object prototype names as old ids", async () => {
+    renderAt("/tools/constructor");
+    expect(await screen.findByRole("searchbox", { name: "Search tools" })).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/tools$/);
   });
 
   it("goes back to the tile home from the All tools link", async () => {
@@ -90,16 +128,16 @@ describe("CsmToolsPage", () => {
   });
 
   it("switches tools from the list and starts the next one empty", async () => {
-    renderAt("/tools/base64-encode");
+    renderAt("/tools/base64");
     const input = await screen.findByLabelText("Input (plain text)");
     fireEvent.change(input, { target: { value: "Jane Doe" } });
     expect(screen.getByLabelText("Output (Base64)")).toHaveValue("SmFuZSBEb2U=");
 
-    fireEvent.click(screen.getByRole("link", { name: "Base64URL Encode" }));
-    expect(await screen.findByRole("heading", { name: "Base64URL Encode" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Base64URL" }));
+    expect(await screen.findByRole("heading", { name: "Base64URL" })).toBeInTheDocument();
     expect(screen.getByLabelText("Input (plain text)")).toHaveValue("");
     // Only the tool id is in the address; nothing typed is.
-    expect(screen.getByTestId("where")).toHaveTextContent("/tools/base64url-encode");
+    expect(screen.getByTestId("where")).toHaveTextContent("/tools/base64url");
   });
 });
 
@@ -133,7 +171,7 @@ describe("Tools tile home", () => {
     const box = screen.getByRole("searchbox", { name: "Search tools" });
     fireEvent.change(box, { target: { value: "  UUID " } });
     expect(screen.getByRole("link", { name: "UUID" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Base64 Encode" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Base64" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Format" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Generate" })).toBeInTheDocument();
 

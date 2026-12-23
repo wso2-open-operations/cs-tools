@@ -20,6 +20,7 @@ import {
   type ComponentType,
   type LazyExoticComponent,
 } from "react";
+import type { CodecMode } from "@features/csm-tools/utils/codecMode";
 
 export type ToolGroupId = "encode-decode" | "format" | "generate" | "utilities";
 
@@ -45,8 +46,29 @@ export interface ToolDefinition {
   description: string;
   icon: LucideIcon;
   /** Loaded when the tool is first opened, so the page itself stays small. */
-  component: LazyExoticComponent<ComponentType>;
+  component: LazyExoticComponent<ComponentType<ToolComponentProps>>;
 }
+
+/** Props the page may pass a tool. Only the encode / decode tools read them. */
+export interface ToolComponentProps {
+  initialMode?: CodecMode;
+}
+
+/**
+ * Ids of the encode and decode tools before each pair became one tool. An old
+ * link or bookmark to `/tools/<old id>` goes to the merged tool with the
+ * matching direction preselected.
+ */
+export const LEGACY_TOOL_REDIRECTS: Readonly<Record<string, { id: string; mode: CodecMode }>> = {
+  "base64-encode": { id: "base64", mode: "encode" },
+  "base64-decode": { id: "base64", mode: "decode" },
+  "url-encode": { id: "url", mode: "encode" },
+  "url-decode": { id: "url", mode: "decode" },
+  "html-encode": { id: "html", mode: "encode" },
+  "html-decode": { id: "html", mode: "decode" },
+  "base64url-encode": { id: "base64url", mode: "encode" },
+  "base64url-decode": { id: "base64url", mode: "decode" },
+};
 
 /**
  * Every tool. Adding one is a file under `tools/` (a default-exported
@@ -55,68 +77,36 @@ export interface ToolDefinition {
  */
 export const TOOLS: ReadonlyArray<ToolDefinition> = [
   {
-    id: "base64-encode",
-    label: "Base64 Encode",
+    id: "base64",
+    label: "Base64",
     group: "encode-decode",
-    description: "Turn plain text into Base64.",
+    description: "Encode text to Base64 or decode it back (UTF-8).",
     icon: Binary,
-    component: lazy(() => import("./tools/Base64EncodeTool")),
+    component: lazy(() => import("./tools/Base64Tool")),
   },
   {
-    id: "base64-decode",
-    label: "Base64 Decode",
+    id: "url",
+    label: "URL",
     group: "encode-decode",
-    description: "Turn Base64 back into plain text.",
-    icon: Binary,
-    component: lazy(() => import("./tools/Base64DecodeTool")),
-  },
-  {
-    id: "url-encode",
-    label: "URL Encode",
-    group: "encode-decode",
-    description: "Percent-encode text for use in a URL.",
+    description: "Percent-encode text for a URL or decode it back.",
     icon: Link,
-    component: lazy(() => import("./tools/UrlEncodeTool")),
+    component: lazy(() => import("./tools/UrlTool")),
   },
   {
-    id: "url-decode",
-    label: "URL Decode",
+    id: "html",
+    label: "HTML",
     group: "encode-decode",
-    description: "Decode percent-encoded URL text.",
-    icon: Link,
-    component: lazy(() => import("./tools/UrlDecodeTool")),
-  },
-  {
-    id: "html-encode",
-    label: "HTML Encode",
-    group: "encode-decode",
-    description: "Escape text so it is safe to show as HTML.",
+    description: "Escape text as HTML entities or turn entities back into text.",
     icon: Code,
-    component: lazy(() => import("./tools/HtmlEncodeTool")),
+    component: lazy(() => import("./tools/HtmlTool")),
   },
   {
-    id: "html-decode",
-    label: "HTML Decode",
+    id: "base64url",
+    label: "Base64URL",
     group: "encode-decode",
-    description: "Turn HTML entities back into plain text.",
-    icon: Code,
-    component: lazy(() => import("./tools/HtmlDecodeTool")),
-  },
-  {
-    id: "base64url-encode",
-    label: "Base64URL Encode",
-    group: "encode-decode",
-    description: "Encode text as URL-safe Base64 (no padding).",
+    description: "Encode text as URL-safe Base64 (no padding) or decode it back.",
     icon: Binary,
-    component: lazy(() => import("./tools/Base64UrlEncodeTool")),
-  },
-  {
-    id: "base64url-decode",
-    label: "Base64URL Decode",
-    group: "encode-decode",
-    description: "Decode URL-safe Base64 into plain text.",
-    icon: Binary,
-    component: lazy(() => import("./tools/Base64UrlDecodeTool")),
+    component: lazy(() => import("./tools/Base64UrlTool")),
   },
   {
     id: "jwt-decode",

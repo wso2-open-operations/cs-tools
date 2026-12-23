@@ -27,9 +27,10 @@ import {
 } from "@wso2/oxygen-ui";
 import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
 import { Suspense, type JSX } from "react";
-import { Link, Navigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useParams } from "react-router";
 import ToolsHome from "@features/csm-tools/components/ToolsHome";
-import { TOOL_GROUPS, toolById, toolsInGroup } from "@features/csm-tools/toolRegistry";
+import { isCodecMode } from "@features/csm-tools/utils/codecMode";
+import { LEGACY_TOOL_REDIRECTS, TOOL_GROUPS, toolById, toolsInGroup } from "@features/csm-tools/toolRegistry";
 
 /**
  * Small developer and support utilities (encoders, decoders, formatters,
@@ -39,6 +40,7 @@ import { TOOL_GROUPS, toolById, toolsInGroup } from "@features/csm-tools/toolReg
  */
 export default function CsmToolsPage(): JSX.Element {
   const { toolId } = useParams<{ toolId?: string }>();
+  const location = useLocation();
 
   // Bare /tools is the tile home: no tool is opened for the user.
   if (!toolId) {
@@ -53,9 +55,17 @@ export default function CsmToolsPage(): JSX.Element {
   }
 
   const active = toolById(toolId);
+  // An old encode or decode id opens the merged tool in the same direction. The
+  // direction travels in router state, not the URL.
+  const legacy = toolId && Object.hasOwn(LEGACY_TOOL_REDIRECTS, toolId) ? LEGACY_TOOL_REDIRECTS[toolId] : undefined;
+  if (!active && legacy) {
+    return <Navigate to={`/tools/${legacy.id}`} replace state={{ mode: legacy.mode }} />;
+  }
   // An id that is no longer (or never was) a tool goes to the tile home.
   if (!active) return <Navigate to="/tools" replace />;
   const Tool = active.component;
+  const stateMode = (location.state as { mode?: unknown } | null)?.mode;
+  const initialMode = isCodecMode(stateMode) ? stateMode : undefined;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -118,7 +128,7 @@ export default function CsmToolsPage(): JSX.Element {
           >
             {/* Keyed by tool so switching starts from empty boxes: nothing pasted
                 into one tool carries over into another. */}
-            <Tool key={active.id} />
+            <Tool key={active.id} initialMode={initialMode} />
           </Suspense>
         </Box>
       </Box>
