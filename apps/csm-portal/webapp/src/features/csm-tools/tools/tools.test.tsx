@@ -140,6 +140,50 @@ describe("encode / decode tools", () => {
     expectNothingLeft();
   });
 
+  it("restores an input that could not be converted when switching straight back", () => {
+    render(<UrlTool initialMode="decode" />);
+    type(/^Input/, "%");
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Encode" }));
+    expect(screen.getByLabelText(/^Input/)).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Decode" }));
+    expect(screen.getByLabelText(/^Input/)).toHaveValue("%");
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expectNothingLeft();
+  });
+
+  it("discards the stashed input once the input is edited", () => {
+    render(<UrlTool initialMode="decode" />);
+    type(/^Input/, "%");
+    fireEvent.click(screen.getByRole("button", { name: "Encode" }));
+    type(/^Input/, "a b");
+    fireEvent.click(screen.getByRole("button", { name: "Decode" }));
+    expect(screen.getByLabelText(/^Input/)).toHaveValue("a%20b");
+    fireEvent.click(screen.getByRole("button", { name: "Encode" }));
+    expect(screen.getByLabelText(/^Input/)).toHaveValue("a b");
+
+    // Editing right after the switch also drops the stash.
+    fireEvent.click(screen.getByRole("button", { name: "Decode" }));
+    type(/^Input/, "%");
+    fireEvent.click(screen.getByRole("button", { name: "Encode" }));
+    type(/^Input/, "x");
+    type(/^Input/, "");
+    fireEvent.click(screen.getByRole("button", { name: "Decode" }));
+    expect(screen.getByLabelText(/^Input/)).toHaveValue("");
+    expectNothingLeft();
+  });
+
+  it("keeps boundary whitespace through the HTML encode, decode, encode round trip", () => {
+    render(<HtmlTool />);
+    type(/^Input/, " x ");
+    fireEvent.click(screen.getByRole("button", { name: "Decode" }));
+    expect(screen.getByLabelText(/^Input/)).toHaveValue(" x ");
+    expect(screen.getByLabelText(/^Output/)).toHaveValue(" x ");
+    fireEvent.click(screen.getByRole("button", { name: "Encode" }));
+    expect(screen.getByLabelText(/^Input/)).toHaveValue(" x ");
+    expectNothingLeft();
+  });
+
   it("starts in the requested mode and uses that direction's labels", () => {
     render(<UrlTool initialMode="decode" />);
     expect(screen.getByRole("button", { name: "Decode" })).toHaveAttribute("aria-pressed", "true");
@@ -466,6 +510,21 @@ describe("Chart Designer", () => {
     expect(container.querySelector("b")).toBeNull();
     expect(screen.getByRole("heading", { name: "<b>Sales</b>" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download PNG" })).toBeEnabled();
+    expectNothingLeft();
+  });
+
+  it("rejects a huge pie with an input error before any colour work, and Clear still works", () => {
+    render(<ChartDesignerTool />);
+    fireEvent.click(screen.getByRole("button", { name: "Pie" }));
+    const rows = Array.from({ length: 2000 }, (_, i) => `s${i},1`).join("\n");
+    type("Data (comma-separated)", rows);
+    const started = performance.now();
+    fireEvent.click(screen.getByRole("button", { name: "Generate chart" }));
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(screen.getByRole("alert")).toHaveTextContent("Parse error: Too many slices: 2000. A chart can show at most 200.");
+    expect(screen.queryByRole("img", { name: /^Pie chart/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByLabelText("Data (comma-separated)")).toHaveValue("");
     expectNothingLeft();
   });
 

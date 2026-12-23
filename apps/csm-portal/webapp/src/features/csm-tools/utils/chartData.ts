@@ -68,6 +68,13 @@ export const CHART_HINTS: Readonly<Record<ChartType, string>> = {
   scatter: "Two columns, X and Y (numbers; a non-numeric header row is ignored).",
 };
 
+/**
+ * The most series (or pie slices) one chart takes. Every one needs its own
+ * colour and legend entry, and {@link distinctColors} can always supply this
+ * many apart from each other; far beyond it a chart is unreadable anyway.
+ */
+export const MAX_CHART_SERIES = 200;
+
 export interface ChartSeries {
   name: string;
   values: number[];
@@ -83,6 +90,17 @@ export type ParsedChart =
  * trimmed (no quoting). A missing or non-numeric value in a multi-series row is 0.
  */
 export function parseChartData(text: string, type: ChartType): ToolResult<ParsedChart> {
+  const parsed = parseRows(text, type);
+  if (!parsed.ok) return parsed;
+  const count = colorCount(parsed.value);
+  if (count > MAX_CHART_SERIES) {
+    const what = parsed.value.kind === "single" ? "slices" : "series";
+    return fail(`Too many ${what}: ${count}. A chart can show at most ${MAX_CHART_SERIES}.`);
+  }
+  return parsed;
+}
+
+function parseRows(text: string, type: ChartType): ToolResult<ParsedChart> {
   const lines = text
     .trim()
     .split("\n")
@@ -237,16 +255,31 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${channel(0)}${channel(8)}${channel(4)}`.toUpperCase();
 }
 
+/** Saturation and lightness values the generator cycles through; their lengths are coprime, so the pairs do not repeat soon. */
+const SATURATIONS = [0.85, 0.65, 0.45] as const;
+const LIGHTNESSES = [0.5, 0.38, 0.62, 0.3, 0.72] as const;
+
+/** The `step`-th generated colour: the hue advances by the golden angle, saturation and lightness cycle. */
+function generatedColor(step: number): string {
+  return hslToHex((step * 137.508) % 360, SATURATIONS[step % SATURATIONS.length], LIGHTNESSES[step % LIGHTNESSES.length]);
+}
+
 /**
  * `count` colours that are all different: the palette's own, in order, then
  * ones made by rotating the hue (the golden angle apart, so neighbours differ)
- * where the palette runs out or repeats an earlier colour. The same list is
- * for the chart and its legend so they agree.
+ * while cycling saturation and lightness, where the palette runs out or
+ * repeats an earlier colour. The same list is for the chart and its legend so
+ * they agree. The search is bounded: after a fixed number of tries it walks
+ * the RGB cube instead, so it always ends. Callers keep `count` to
+ * {@link MAX_CHART_SERIES}, far below what the generated space supplies.
  */
 export function distinctColors(palette: readonly string[], count: number): string[] {
   const out: string[] = [];
   const used = new Set<string>();
+  const maxTries = count * 20 + 1000;
   let step = 0;
+  let tries = 0;
+  let walk = 0;
   for (let i = 0; i < count; i++) {
     const own = palette[i]?.toUpperCase();
     if (own && !used.has(own)) {
@@ -254,11 +287,15 @@ export function distinctColors(palette: readonly string[], count: number): strin
       used.add(own);
       continue;
     }
-    let made = "";
-    do {
-      made = hslToHex((step * 137.508) % 360, 0.65, step % 2 === 0 ? 0.5 : 0.38);
-      step++;
-    } while (used.has(made));
+    let made = generatedColor(step++);
+    while (used.has(made) && tries < maxTries) {
+      tries++;
+      made = generatedColor(step++);
+    }
+    // Only reached if the tries ran out: take the next unused colour in RGB order.
+    while (used.has(made)) {
+      made = `#${(walk++ & 0xffffff).toString(16).padStart(6, "0")}`.toUpperCase();
+    }
     out.push(made);
     used.add(made);
   }

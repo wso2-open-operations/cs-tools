@@ -20,6 +20,7 @@ import {
   baselineMin,
   colorCount,
   distinctColors,
+  MAX_CHART_SERIES,
   categoryRows,
   CHART_EXAMPLES,
   CHART_PALETTES,
@@ -178,6 +179,42 @@ describe("distinctColors", () => {
     const parsed = { kind: "single" as const, labels: Array.from({ length: 10 }, (_, i) => `s${i}`), values: Array(10).fill(1) };
     const colors = distinctColors(CHART_PALETTES.Default, colorCount(parsed));
     expect(new Set(legendEntries(parsed, colors).map((e) => e.color)).size).toBe(10);
+  });
+});
+
+describe("chart size limits", () => {
+  const rows = (n: number): string => Array.from({ length: n }, (_, i) => `s${i},1`).join("\n");
+
+  it("gives the maximum count all different colours quickly", () => {
+    const started = performance.now();
+    const out = distinctColors(CHART_PALETTES.Default, MAX_CHART_SERIES);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(out).toHaveLength(MAX_CHART_SERIES);
+    expect(new Set(out.map((c) => c.toUpperCase())).size).toBe(MAX_CHART_SERIES);
+    for (const c of out) expect(c).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
+  it("still ends, with all different colours, far beyond the limit", () => {
+    const started = performance.now();
+    const out = distinctColors([], 5000);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(new Set(out.map((c) => c.toUpperCase())).size).toBe(5000);
+  });
+
+  it("rejects 2000 slices quickly, and accepts exactly the maximum", () => {
+    const started = performance.now();
+    const r = parseChartData(rows(2000), "pie");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(r).toEqual({ ok: false, error: `Too many slices: 2000. A chart can show at most ${MAX_CHART_SERIES}.` });
+    expect(parseChartData(rows(MAX_CHART_SERIES), "pie").ok).toBe(true);
+    expect(parseChartData(rows(MAX_CHART_SERIES + 1), "doughnut").ok).toBe(false);
+  });
+
+  it("rejects too many series in a multi-series chart", () => {
+    const header = `Labels,${Array.from({ length: MAX_CHART_SERIES + 1 }, (_, i) => `S${i}`).join(",")}`;
+    const r = parseChartData(`${header}\nQ1,${Array(MAX_CHART_SERIES + 1).fill(1).join(",")}`, "bar");
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toMatch(/^Too many series: 201/);
   });
 });
 

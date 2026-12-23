@@ -71,3 +71,14 @@ describe("decodeHtmlText leading whitespace", () => {
     expect(decodeHtmlText("<b>&#32;x")).toEqual({ ok: true, value: "<b> x" });
   });
 });
+
+describe("boundary whitespace", () => {
+  it("survives encode, decode, encode", () => {
+    const text = "  x \n";
+    const encoded = encodeHtmlText(text);
+    expect(encoded).toEqual({ ok: true, value: text });
+    const decoded = encoded.ok ? decodeHtmlText(encoded.value) : encoded;
+    expect(decoded).toEqual({ ok: true, value: text });
+    expect(decoded.ok && encodeHtmlText(decoded.value)).toEqual({ ok: true, value: text });
+  });
+});

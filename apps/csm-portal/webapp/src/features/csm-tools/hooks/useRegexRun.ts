@@ -61,6 +61,13 @@ export function useRegexRun(pattern: string, flags: RegexFlags, text: string): R
       return () => window.clearTimeout(t);
     }
     const id = 1;
+    // Known, accepted leak: the inline wrapper owns the blob address and
+    // revokes it only from the worker's first statement or on an error event,
+    // so a worker terminated before it starts keeps one small Blob until the
+    // page unloads. The hook cannot reach that address, and owning it here would
+    // mean rebuilding the worker source outside the bundler's inline loading
+    // (the cross-origin-safe path above). The cost is bounded by the number of
+    // workers cancelled in that startup window and never affects results.
     const worker = new RegexWorker();
     const finish = (outcome: Settled["outcome"]): void => {
       window.clearTimeout(timer);

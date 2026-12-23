@@ -36,10 +36,11 @@ export function encodeHtmlText(input: string): ToolResult {
  * into a textarea.
  */
 export function decodeHtmlText(input: string): ToolResult {
-  const val = input.trim();
-  if (!val) return fail("Please enter an HTML-encoded string to decode.");
+  // Trimming only detects blank input: the original text is decoded, so
+  // boundary whitespace survives an encode, decode, encode round trip.
+  if (!input.trim()) return fail("Please enter an HTML-encoded string to decode.");
   // An explicit body container: without it the parser drops whitespace that a
   // reference such as &#32; decodes to at the very start of the text.
-  const doc = new DOMParser().parseFromString(`<!doctype html><body>${val.replace(/</g, "&lt;")}`, "text/html");
+  const doc = new DOMParser().parseFromString(`<!doctype html><body>${input.replace(/</g, "&lt;")}`, "text/html");
   return ok(doc.body.textContent ?? "");
 }

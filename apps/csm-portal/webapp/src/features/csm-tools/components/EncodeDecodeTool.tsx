@@ -42,7 +42,8 @@ export interface EncodeDecodeToolProps {
  * One tool for both directions of a codec. The Encode / Decode toggle swaps
  * the direction and carries the current output over as the new input, so
  * encoding and then decoding gives back the original. An empty or failed
- * output just clears the input. The mode and the text are component state
+ * output clears the input, but the input it replaced is kept for one step:
+ * switching straight back restores it, and any edit drops it. The mode and the text are component state
  * only: never in the URL, storage or logs.
  */
 export default function EncodeDecodeTool({
@@ -54,6 +55,8 @@ export default function EncodeDecodeTool({
 }: EncodeDecodeToolProps): JSX.Element {
   const [mode, setMode] = useState<CodecMode>(initialMode);
   const [input, setInput] = useState("");
+  // The input a switch could not carry over, for an immediate switch back.
+  const [stash, setStash] = useState<string | null>(null);
   const direction = mode === "encode" ? encode : decode;
   const labelId = useId();
 
@@ -63,8 +66,19 @@ export default function EncodeDecodeTool({
 
   const switchMode = (next: CodecMode): void => {
     if (next === mode) return;
-    setInput(output);
+    if (stash !== null) {
+      setInput(stash);
+      setStash(null);
+    } else {
+      setInput(output);
+      setStash(output === "" && input !== "" ? input : null);
+    }
     setMode(next);
+  };
+
+  const editInput = (value: string): void => {
+    setStash(null);
+    setInput(value);
   };
 
   return (
@@ -92,7 +106,7 @@ export default function EncodeDecodeTool({
         inputPlaceholder={direction.inputPlaceholder}
         outputPlaceholder={direction.outputPlaceholder}
         input={input}
-        onInputChange={setInput}
+        onInputChange={editInput}
         output={output}
         error={error}
       />
