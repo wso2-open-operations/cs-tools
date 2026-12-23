@@ -2000,12 +2000,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /users/me/memberships/register", membershipRegistrationHandler.RegisterInvitedMemberships)
 	}
 
-	mux.HandleFunc("GET /users/{id}", userHandler.GetUser)
+	// internalOnly on the by-id reads and on create: the user repository is
+	// not scoped by caller and only the internal portal backend calls them.
+	// POST /users/search stays open because the customer portal backend
+	// resolves watch-list emails with it.
+	mux.HandleFunc("GET /users/{id}", internalOnly(accessSvc, userHandler.GetUser))
 	mux.HandleFunc("GET /users/me", userHandler.GetMe)
 	mux.HandleFunc("PATCH /users/me", userHandler.PatchMe)
 	mux.HandleFunc("POST /users/search", userHandler.SearchUsers)
-	mux.HandleFunc("POST /users/by-ids", userHandler.GetUsersByIDs)
-	mux.HandleFunc("POST /users", userHandler.CreateUser)
+	mux.HandleFunc("POST /users/by-ids", internalOnly(accessSvc, userHandler.GetUsersByIDs))
+	mux.HandleFunc("POST /users", internalOnly(accessSvc, userHandler.CreateUser))
 	mux.HandleFunc("PATCH /users/{id}", userHandler.UpdateUser)
 	mux.HandleFunc("GET /accounts/{id}", internalOnly(accessSvc, accountHandler.GetAccount))
 	mux.HandleFunc("POST /accounts/search", internalOnly(accessSvc, accountHandler.SearchAccounts))

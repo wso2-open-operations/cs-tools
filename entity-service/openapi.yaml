@@ -4448,6 +4448,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "Forbidden. Only internal callers may use this operation."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Not available.
           content:
@@ -4503,6 +4509,12 @@ paths:
                   - $ref: '#/components/schemas/UserDetail'
         '400':
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "Forbidden. Only internal callers may use this operation."
           content:
             application/json:
               schema:
@@ -23450,6 +23462,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "Forbidden. Only internal callers may use this operation."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
