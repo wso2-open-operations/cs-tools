@@ -24,12 +24,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/csmai"
 )
 
 type fakePinger struct {
@@ -109,6 +113,20 @@ func TestHealthHandler_GetHealthDependencies_LogsWhyADependencyFailed(t *testing
 			err:       fmt.Errorf("wrapped: %w", &apierror.Error{StatusCode: http.StatusServiceUnavailable, Body: "upstream-body-excerpt"}),
 			wantInLog: []string{"dependency health check failed", `dependency="Updates Service"`, "upstreamStatus=503", "timeout=false", "elapsedMs="},
 			wantNotIn: []string{"upstream-body-excerpt"},
+		},
+		{
+			name: "failed token fetch logs the status, not the token response body",
+			err: &url.Error{Op: "Get", URL: "https://updates.example.test/updates/health-check", Err: &oauth2.RetrieveError{
+				Response: &http.Response{StatusCode: http.StatusServiceUnavailable},
+				Body:     []byte("token-endpoint-body"),
+			}},
+			wantInLog: []string{`dependency="Updates Service"`, "source=token", "upstreamStatus=503"},
+			wantNotIn: []string{"token-endpoint-body"},
+		},
+		{
+			name:      "AI integration non-200 logs the status",
+			err:       &csmai.Error{StatusCode: http.StatusBadGateway},
+			wantInLog: []string{`dependency="Updates Service"`, "upstreamStatus=502"},
 		},
 		{
 			name:      "deadline is flagged as a timeout",
