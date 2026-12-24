@@ -14,13 +14,14 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { Box, LinearProgress } from "@wso2/oxygen-ui";
+import { Box } from "@wso2/oxygen-ui";
 import { type JSX } from "react";
+import WheelLoader from "@components/wheel-loader/WheelLoader";
 
 /**
  * Fallback rendered while a lazily-loaded route chunk is being fetched. Sits
  * inside the persistent app shell so only the content region shows progress,
- * mirroring the primary-coloured LinearProgress used elsewhere in the layout.
+ * with the brand's wheel loader centred in it.
  */
 export default function RouteSuspenseFallback(): JSX.Element {
   return (
@@ -33,12 +34,10 @@ export default function RouteSuspenseFallback(): JSX.Element {
         alignItems: "center",
         justifyContent: "center",
         gap: 2,
+        color: "text.primary",
       }}
     >
-      <LinearProgress
-        color="inherit"
-        sx={{ color: "primary.main", width: "80%", maxWidth: 400, height: 4 }}
-      />
+      <WheelLoader />
     </Box>
   );
 }

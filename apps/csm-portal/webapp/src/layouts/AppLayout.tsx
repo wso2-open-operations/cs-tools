@@ -42,6 +42,7 @@ import PortalBanners from "@components/portal-banners/PortalBanners";
 import Header from "@components/header/Header";
 import CsmSideBar from "@components/side-nav-bar/CsmSideBar";
 import RouteSuspenseFallback from "@components/route-fallback/RouteSuspenseFallback";
+import WheelLoader from "@components/wheel-loader/WheelLoader";
 import AppShellLayout from "@layouts/AppShellLayout";
 import { useHost } from "@context/host/HostContext";
 
@@ -300,12 +301,10 @@ export default function AppLayout({
                       alignItems: "center",
                       justifyContent: "center",
                       gap: 2,
+                      color: "text.primary",
                     }}
                   >
-                    <LinearProgress
-                      color="inherit"
-                      sx={{ color: "primary.main", width: "80%", maxWidth: 400, height: 4 }}
-                    />
+                    <WheelLoader />
                     <Typography variant="body2" color="text.secondary">
                       {loadingMessage}
                     </Typography>

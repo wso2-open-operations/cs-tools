@@ -57,50 +57,23 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 20px;
         background: #ffffff;
-        font-family:
-          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
-          Arial, sans-serif;
       }
       @media (prefers-color-scheme: dark) {
         #csm-boot-loader {
           background: #16181d;
         }
       }
-      #csm-boot-loader .csm-boot-track {
-        width: 220px;
-        height: 4px;
-        border-radius: 2px;
-        background: rgba(127, 127, 127, 0.25);
-        overflow: hidden;
+      #csm-boot-loader .csm-boot-wheel {
+        display: block;
+        height: 48px;
+        width: 47px;
+        fill: #0b1633;
       }
-      #csm-boot-loader .csm-boot-bar {
-        height: 100%;
-        width: 0%;
-        border-radius: 2px;
-        background: #ff7300;
-        transition: width 0.15s ease-out;
-      }
-      /* Indeterminate motion, not a real byte-progress percentage — see the
-         boot script's comment for why a duplicate-fetch progress tracker was
-         rejected. */
-      #csm-boot-loader .csm-boot-track.csm-boot-indeterminate .csm-boot-bar {
-        width: 40%;
-        transition: none;
-        animation: csm-boot-indeterminate 1.1s ease-in-out infinite;
-      }
-      @keyframes csm-boot-indeterminate {
-        0% {
-          transform: translateX(-100%);
+      @media (prefers-color-scheme: dark) {
+        #csm-boot-loader .csm-boot-wheel {
+          fill: #ffffff;
         }
-        100% {
-          transform: translateX(350%);
-        }
-      }
-      #csm-boot-loader .csm-boot-label {
-        font-size: 13px;
-        color: #6b7280;
       }
       #csm-boot-loader.csm-boot-hidden {
         opacity: 0;
@@ -112,13 +85,13 @@
   <body>
     <div id="root"></div>
 
-    <div id="csm-boot-loader" role="status" aria-live="polite">
-      <div class="csm-boot-track" id="csm-boot-track">
-        <div class="csm-boot-bar" id="csm-boot-bar"></div>
-      </div>
-      <div class="csm-boot-label" id="csm-boot-label">
-        We're getting things ready…
-      </div>
+    <div id="csm-boot-loader" role="status" aria-label="Loading">
+      <svg
+        class="csm-boot-wheel"
+        id="csm-boot-wheel"
+        viewBox="-20 0 1375 1402"
+        aria-hidden="true"
+      ></svg>
     </div>
 
     <script>
@@ -127,18 +100,71 @@
       // needs is inline here or in the <style> block above.
       (function () {
         var loader = document.getElementById("csm-boot-loader");
-        var bar = document.getElementById("csm-boot-bar");
-        var track = document.getElementById("csm-boot-track");
-        var label = document.getElementById("csm-boot-label");
-        if (!loader || !bar || !track || !label) return;
+        var wheel = document.getElementById("csm-boot-wheel");
+        if (!loader || !wheel) return;
 
-        function goIndeterminate() {
-          track.classList.add("csm-boot-indeterminate");
+        // The brand's wheel loader, the same one the app shows once it has
+        // mounted (src/components/wheel-loader): the mark's ovals step
+        // clockwise round its ring, one slot every 460ms, in a 300ms move
+        // that overshoots a little and settles. Ten slots, the fourth being
+        // the invisible gap on the right. Still when motion is reduced.
+        var SLOTS = [
+          [742.48, 38.71, 223.72, 38.71, 1],
+          [994.89, 214.11, 205.12, 81.09, 1],
+          [1121.72, 446.86, 213.06, 96.05, 1],
+          [1180, 700, 150, 8, 0],
+          [1121.72, 954.99, 213.06, 96.05, 1],
+          [994.89, 1187.74, 205.12, 81.09, 1],
+          [742.48, 1363.14, 223.72, 38.71, 1],
+          [287.14, 933.67, 173.98, 81.09, 1],
+          [213.06, 700.92, 213.06, 96.05, 1],
+          [287.14, 468.17, 173.98, 81.09, 1],
+        ];
+        var NAMES = ["cx", "cy", "rx", "ry", "opacity"];
+        var ovals = SLOTS.map(function (slot) {
+          var el = document.createElementNS("http://www.w3.org/2000/svg", "ellipse");
+          slot.forEach(function (v, k) {
+            el.setAttribute(NAMES[k], String(v));
+          });
+          wheel.appendChild(el);
+          return el;
+        });
+
+        function ease(x) {
+          return 1 + 2.9 * Math.pow(x - 1, 3) + 1.9 * Math.pow(x - 1, 2);
+        }
+
+        var reduced =
+          window.matchMedia &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        var frame = 0;
+        if (!reduced) {
+          var start = performance.now();
+          var tick = function (now) {
+            var elapsed = now - start;
+            var step = Math.floor(elapsed / 460);
+            var within = elapsed - step * 460;
+            var p = within < 300 ? ease(within / 300) : 1;
+            var intro = Math.min(1, elapsed / 500);
+            ovals.forEach(function (el, i) {
+              var from = SLOTS[(i + step) % 10];
+              var to = SLOTS[(i + step + 1) % 10];
+              for (var k = 0; k < 5; k++) {
+                var v = from[k] + (to[k] - from[k]) * p;
+                if (k === 2) v *= 0.6 + 0.4 * intro;
+                if (k === 4) v = Math.min(1, Math.max(0, v)) * intro;
+                el.setAttribute(NAMES[k], String(v));
+              }
+            });
+            frame = window.requestAnimationFrame(tick);
+          };
+          frame = window.requestAnimationFrame(tick);
         }
 
         function hideLoader() {
           if (!loader) return;
           loader.classList.add("csm-boot-hidden");
+          window.cancelAnimationFrame(frame);
           window.setTimeout(function () {
             loader.remove();
           }, 250);
@@ -151,17 +177,6 @@
         // place rather than hidden on a guess — an app that never mounted
         // has nothing useful to show underneath it anyway.
         window.addEventListener("csm:app-mounted", hideLoader, { once: true });
-
-        // A separate fetch() of the entry script (to track real byte
-        // progress) races the browser's own <script type="module"> fetch of
-        // the same URL — the Fetch API gives no guaranteed dedup of
-        // concurrent identical requests, so on a cold cache this could
-        // download the ~multi-MB single bundle twice, doubling load time and
-        // defeating the point of this loader (CodeRabbit catch on the PR
-        // that introduced it). Indeterminate motion plus the real
-        // csm:app-mounted completion signal is the correct tradeoff: still
-        // real activity, no risk of a duplicate transfer.
-        goIndeterminate();
       })();
     </script>
 
