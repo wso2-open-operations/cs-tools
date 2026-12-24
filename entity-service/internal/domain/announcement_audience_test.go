@@ -34,10 +34,11 @@ func TestDescribeAnnouncementAudience(t *testing.T) {
 			"customer", `{"scope":"all","excludeSubscriptionTypes":["cloud_support","cloud_evaluation_support","internal_app_support"],"excludeClosureStates":["Restricted","Suspended"]}`, 1, "",
 			"All customer projects, excluding Cloud Support / Cloud Evaluation Support projects, Internal App Support projects, Restricted / Suspended projects (1 project)",
 		},
-		"specific":        {"customer", `{"scope":"specific","projectIds":["a","b","c"]}`, 3, "", "Specific projects (3 selected)"},
-		"eol with a name": {"eol", `{"productId":"p","productVersionId":"v"}`, 12, "WSO2 API Manager 4.0.0", "Customers using WSO2 API Manager 4.0.0 (12 projects)"},
-		"eol no name":     {"eol", `{}`, -1, "", "Customers using the selected product version"},
-		"count unknown":   {"customer", `{"scope":"all"}`, -1, "", "All customer projects"},
+		"only one cloud type": {"customer", `{"scope":"all","excludeSubscriptionTypes":["cloud_support"]}`, 5, "", "All customer projects, excluding Cloud Support projects (5 projects)"},
+		"specific":            {"customer", `{"scope":"specific","projectIds":["a","b","c"]}`, 3, "", "Specific projects (3 selected)"},
+		"eol with a name":     {"eol", `{"productId":"p","productVersionId":"v"}`, 12, "WSO2 API Manager 4.0.0", "Customers using WSO2 API Manager 4.0.0 (12 projects)"},
+		"eol no name":         {"eol", `{}`, -1, "", "Customers using the selected product version"},
+		"count unknown":       {"customer", `{"scope":"all"}`, -1, "", "All customer projects"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := DescribeAnnouncementAudience(tc.kind, json.RawMessage(tc.def), tc.count, tc.product); got != tc.want {

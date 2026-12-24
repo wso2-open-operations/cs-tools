@@ -359,6 +359,9 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
 
       <Box sx={{ mt: 2.5, maxWidth: 560 }}>
         <ApprovalRecipientsField value={extraRecipients} onChange={setExtraRecipients} disabled={busy} />
+        <Typography variant="caption" color="text.secondary">
+          Added people are used when you submit for approval. They are not saved with a draft.
+        </Typography>
       </Box>
 
       <Box

@@ -74,7 +74,7 @@ describe("CsmApprovalDetailPage", () => {
     renderPage();
     expect(screen.getByText("All customer projects (12 projects)")).toBeInTheDocument();
     expect(screen.getByTestId("approval-sample-link")).toHaveAttribute("href", "/cases/case-1");
-    expect(screen.queryByText("Raw html summary")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Raw html summary/)).not.toBeInTheDocument();
     expect(screen.getByText("Changes requested by")).toBeInTheDocument();
     expect(screen.getByText("What needs to change")).toBeInTheDocument();
   });
