@@ -22,7 +22,11 @@ import "@testing-library/jest-dom/vitest";
 import type { ApprovalRequest } from "@features/csm-approvals/types/approvalRequests";
 import CsmApprovalDetailPage from "./CsmApprovalDetailPage";
 
-const mocks = vi.hoisted(() => ({ request: undefined as unknown }));
+const mocks = vi.hoisted(() => ({ request: undefined as unknown, canViewProjects: true }));
+
+vi.mock("@context/current-user/usePortalAccess", () => ({
+  usePortalAccess: () => ({ canViewPlgOverview: mocks.canViewProjects }),
+}));
 
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class extends Error {},
@@ -54,7 +58,12 @@ const base: ApprovalRequest = {
     subject: "Version end of life",
     description: "<p>Body</p>",
     dryRunCaseId: "case-1",
-    audience: "All customer projects (12 projects)",
+    audience: "Specific projects (2 selected)",
+    projects: [
+      { id: "p-1", key: "ACME-1" },
+      { id: "p-2", key: "BETA-2" },
+    ],
+    projectsMore: 3,
   },
 };
 
@@ -72,11 +81,23 @@ describe("CsmApprovalDetailPage", () => {
   it("shows who it is sent to and the sample link, not the html summary, and says changes were requested", () => {
     mocks.request = base;
     renderPage();
-    expect(screen.getByText("All customer projects (12 projects)")).toBeInTheDocument();
+    expect(screen.getByText("Specific projects (2 selected)")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ACME-1" })).toHaveAttribute("href", "/customers/projects/p-1");
+    expect(screen.getByRole("link", { name: "BETA-2" })).toHaveAttribute("href", "/customers/projects/p-2");
+    expect(screen.getByTestId("approval-projects")).toHaveTextContent("and 3 more");
     expect(screen.getByTestId("approval-sample-link")).toHaveAttribute("href", "/cases/case-1");
     expect(screen.queryByText(/Raw html summary/)).not.toBeInTheDocument();
     expect(screen.getByText("Changes requested by")).toBeInTheDocument();
     expect(screen.getByText("What needs to change")).toBeInTheDocument();
+  });
+
+  it("shows the project keys as plain text to someone who cannot open projects", () => {
+    mocks.request = base;
+    mocks.canViewProjects = false;
+    renderPage();
+    expect(screen.getByTestId("approval-projects")).toHaveTextContent("ACME-1, BETA-2");
+    expect(screen.queryByRole("link", { name: "ACME-1" })).not.toBeInTheDocument();
+    mocks.canViewProjects = true;
   });
 
   it("shows no sample link when the dry run has not made one", () => {

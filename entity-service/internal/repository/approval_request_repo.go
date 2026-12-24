@@ -236,6 +236,7 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 			count = *projectCount
 		}
 		p.Audience = domain.DescribeAnnouncementAudience(kind, definition, count, r.eolProductLabel(ctx, definition))
+		p.Projects, p.ProjectsMore = r.selectedProjects(ctx, definition)
 		return nil, &p, nil
 	}
 	return nil, nil, nil

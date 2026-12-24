@@ -44173,6 +44173,20 @@ components:
                 audience:
                   type: string
                   description: Who the announcement is sent to, in plain words - the criteria chosen and how many projects they resolve to.
+                projects:
+                  type: array
+                  description: For an audience of specific projects, the ones chosen, so each can be opened.
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      key:
+                        type: string
+                projectsMore:
+                  type: integer
+                  description: How many chosen projects are not listed in projects.
     CreateApprovalRequestRequest:
       type: object
       required: [entityType, entityId]
