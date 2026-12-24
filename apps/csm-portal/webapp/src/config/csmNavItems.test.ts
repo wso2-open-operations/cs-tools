@@ -99,11 +99,22 @@ describe("top-level nav order", () => {
       "time-cards",
       "team-schedule",
       "skills",
+      "tools",
       "customer-health",
       "usage-metrics",
       "admin",
       "help",
     ]);
+  });
+});
+
+describe("Tools", () => {
+  it("is a top-level section with no access requirement, just above Customer Health", () => {
+    const tools = navNodeById("tools");
+    expect(tools).toMatchObject({ label: "Tools", href: "/tools" });
+    expect(tools?.requires).toBeUndefined();
+    const ids = CSM_NAV_ITEMS.map((section) => section.id);
+    expect(ids.indexOf("customer-health")).toBe(ids.indexOf("tools") + 1);
   });
 });
 

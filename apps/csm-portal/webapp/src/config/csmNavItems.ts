@@ -50,6 +50,7 @@ import {
   UserCog,
   Users,
   UsersRound,
+  Wrench,
 } from "@wso2/oxygen-ui-icons-react";
 import type { ComponentType } from "react";
 import type { PortalAccess } from "@context/current-user/portalAccess";
@@ -545,6 +546,14 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     // (see CsmSkillsPage), not on a role.
     requires: "canWrite",
     icon: Award,
+  },
+  {
+    id: "tools",
+    label: "Tools",
+    href: "/tools",
+    // Encoders, decoders, formatters and generators that run in the browser on
+    // pasted text. They read no platform data, so there is nothing to gate.
+    icon: Wrench,
   },
   {
     id: "customer-health",

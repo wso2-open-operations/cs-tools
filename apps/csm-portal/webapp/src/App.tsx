@@ -143,6 +143,7 @@ import CsmAnnouncementCreatePage from "@features/csm-announcements/pages/CsmAnno
 import CsmApprovalsPage from "@features/csm-approvals/pages/CsmApprovalsPage";
 import CsmApprovalDetailPage from "@features/csm-approvals/pages/CsmApprovalDetailPage";
 import HelpPage from "@features/help/pages/HelpPage";
+import CsmToolsPage from "@features/csm-tools/pages/CsmToolsPage";
 import CsmKBArticlesLayout from "@features/csm-kb-articles/pages/CsmKBArticlesLayout";
 import ProductsLayout from "@features/csm-products/pages/ProductsLayout";
 import ProductCatalogPage from "@features/csm-products/pages/ProductCatalogPage";
@@ -807,6 +808,8 @@ export default function App(): JSX.Element {
                       (canViewCustomerHealth) — see each flag's own doc
                       comment. */}
                   <Route path="usage-metrics" element={<UsageMetricsTabsPage />} />
+                  {/* Tools: browser-only utilities; the open tool is the path segment. */}
+                  <Route path="tools/:toolId?" element={<CsmToolsPage />} />
 
                   <Route
                     path="customer-health"
