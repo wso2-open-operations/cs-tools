@@ -19,9 +19,16 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
+
+	"golang.org/x/oauth2"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/csmai"
 )
 
 // HealthPinger is satisfied by any upstream client that exposes a health
@@ -213,8 +220,49 @@ func checkDependency(ctx context.Context, name string, pinger HealthPinger) Depe
 	}
 	ctx, cancel := context.WithTimeout(ctx, dependencyHealthCheckTimeout)
 	defer cancel()
+	start := time.Now()
 	if err := pinger.Health(ctx); err != nil {
+		logDependencyDown(name, err, time.Since(start))
 		return DependencyHealth{Name: name, Status: dependencyStatusDown}
 	}
 	return DependencyHealth{Name: name, Status: dependencyStatusOK}
+}
+
+// logDependencyDown records server-side why one dependency check failed, so a
+// blip can be told apart: a timeout, a refused or reset connection, or a
+// non-2xx answer. The public response stays detail-free (see
+// GetHealthDependencies); only this log carries the reason. Success is not
+// logged, since the check runs on every cache miss.
+//
+// A non-2xx answer is logged as its status code only, never the error text:
+// *apierror.Error embeds an excerpt of the upstream body, and a failed token
+// fetch (*oauth2.RetrieveError) embeds the token endpoint's response body. The
+// same rule other handlers here follow for upstream bodies. Any other error
+// (transport, timeout) is logged as is; its text can name the upstream URL,
+// which is fine for a server log.
+func logDependencyDown(name string, err error, elapsed time.Duration) {
+	attrs := []any{
+		"dependency", name,
+		"elapsedMs", elapsed.Milliseconds(),
+		"timeout", errors.Is(err, context.DeadlineExceeded),
+	}
+	var (
+		apiErr   *apierror.Error
+		aiErr    *csmai.Error
+		tokenErr *oauth2.RetrieveError
+	)
+	switch {
+	case errors.As(err, &tokenErr):
+		attrs = append(attrs, "source", "token")
+		if tokenErr.Response != nil {
+			attrs = append(attrs, "upstreamStatus", tokenErr.Response.StatusCode)
+		}
+	case errors.As(err, &apiErr):
+		attrs = append(attrs, "upstreamStatus", apiErr.StatusCode)
+	case errors.As(err, &aiErr):
+		attrs = append(attrs, "upstreamStatus", aiErr.StatusCode)
+	default:
+		attrs = append(attrs, "err", err)
+	}
+	slog.Warn("dependency health check failed", attrs...)
 }
