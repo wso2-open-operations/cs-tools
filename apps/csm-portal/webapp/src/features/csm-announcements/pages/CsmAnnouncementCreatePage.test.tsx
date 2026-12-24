@@ -285,7 +285,7 @@ describe("CsmAnnouncementCreatePage", () => {
     await waitFor(() =>
       expect(recordDryRunMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", caseId: "case-test-1" }),
     );
-    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1" }));
+    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", extraRecipients: [] }));
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/announcements?tab=pending", undefined));
   });
 
@@ -370,7 +370,7 @@ describe("CsmAnnouncementCreatePage", () => {
     await waitFor(() =>
       expect(recordDryRunMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", caseId: "case-test-1" }),
     );
-    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1" }));
+    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", extraRecipients: [] }));
   });
 
   it("surfaces an error and does not navigate when Save as draft fails", async () => {
@@ -677,7 +677,7 @@ describe("CsmAnnouncementCreatePage", () => {
       await waitFor(() =>
         expect(recordDryRunMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", caseId: "case-eol-test-1" }),
       );
-      await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1" }));
+      await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", extraRecipients: [] }));
       await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/announcements?tab=pending", undefined));
     });
 

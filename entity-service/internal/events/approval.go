@@ -54,6 +54,9 @@ type ApprovalRequestedPayload struct {
 	// CreatedBy is the email of whoever created the banner or wrote the
 	// announcement, who is copied on the email.
 	CreatedBy string `json:"createdBy"`
+	// Audience words, for an announcement, who it is sent to: the criteria chosen
+	// and how many projects they resolve to.
+	Audience string `json:"audience"`
 	// VisibleInCustomerPortal and VisibleInCsmPortal are, for a banner, the
 	// portals it shows on, so the email can link to each.
 	VisibleInCustomerPortal bool `json:"visibleInCustomerPortal"`

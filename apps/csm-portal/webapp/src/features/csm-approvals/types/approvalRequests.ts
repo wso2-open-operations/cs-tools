@@ -30,6 +30,10 @@ export interface ApprovalBannerPreview {
 export interface ApprovalAnnouncementPreview {
   subject: string;
   description: string;
+  /** The sample case the dry run created, when there is one. */
+  dryRunCaseId?: string;
+  /** Who it is sent to, in plain words: the criteria chosen and how many projects they resolve to. */
+  audience?: string;
 }
 
 /** `GET /approval-requests/{id}` and the rows of the search. */

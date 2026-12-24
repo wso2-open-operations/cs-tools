@@ -89,23 +89,23 @@ describe("ApprovalDecisionPanel", () => {
     );
   });
 
-  it("needs a reason before it rejects", async () => {
+  it("needs a note before it asks for changes", async () => {
     renderPanel(request());
-    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
     expect(mocks.post).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText(/reason for rejecting/i), { target: { value: "Wrong date" } });
-    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(screen.getByRole("button", { name: "Request changes" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/what needs to change/i), { target: { value: "Wrong date" } });
+    fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
     await waitFor(() =>
       expect(mocks.post).toHaveBeenCalledWith("/approval-requests/req-1/reject", { note: "Wrong date" }),
     );
   });
 
-  it("hides Approve and Reject from the requester, who can cancel", async () => {
+  it("hides Approve and Request changes from the requester, who can cancel", async () => {
     mocks.email = "Requester@example.com";
     renderPanel(request());
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request changes" })).not.toBeInTheDocument();
     expect(screen.getByText(/someone else has to approve/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel request" }));
     await waitFor(() => expect(mocks.postEmpty).toHaveBeenCalledWith("/approval-requests/req-1/cancel"));

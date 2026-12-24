@@ -41475,6 +41475,9 @@ components:
               type: string
               format: uuid
               description: The sample case the dry run created, when there is one.
+            audience:
+              type: string
+              description: Who the announcement is sent to, in plain words - the criteria chosen and how many projects they resolve to.
     ApprovalRequestList:
       type: object
       required: [requests, total, limit, offset]

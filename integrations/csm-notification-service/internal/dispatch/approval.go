@@ -55,6 +55,7 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		Requester: firstNonBlank(p.RequestedByName, p.RequestedBy),
 		Creator:   strings.TrimSpace(p.CreatedBy),
 		Link:      d.links.ApprovalLink(p.ApprovalID),
+		Audience:  strings.TrimSpace(p.Audience),
 	}
 	// An announcement links to its sample (the dry-run case); a banner to the
 	// start page of each portal it shows on, where the approver can see it.
@@ -86,7 +87,7 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 	}
 	outcome := "Approved"
 	if p.Decision == events.ApprovalDecisionRejected {
-		outcome = "Rejected"
+		outcome = "Changes requested"
 	}
 	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
 		approvalSubjectPrefix+outcome+": "+p.Title,
