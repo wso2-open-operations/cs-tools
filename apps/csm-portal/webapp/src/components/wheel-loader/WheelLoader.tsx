@@ -14,23 +14,24 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useEffect, useRef, type JSX } from "react";
+import { type JSX, useMemo } from "react";
+import { keyframes } from "@emotion/react";
 import { Box } from "@wso2/oxygen-ui";
-import { ASPECT, SLOTS, VIEW_BOX, wheelFrame } from "./wheelFrame";
+import { ASPECT, OVAL_PX, PERIOD_MS, SLOTS, slotDelay, slotStyle, wheelKeyframes } from "./wheelFrame";
 
 /**
  * The brand's standard loader, the "Wheel": the mark's ovals step round its ring.
  *
  * The ring has ten slots, the mark's nine ovals and the gap on its right, where
  * an oval is invisible. Every period each oval moves one slot clockwise, in a
- * short move that overshoots a little and settles. When the OS asks for
- * reduced motion the mark stands still.
+ * short move that overshoots a little and settles. It is drawn whole from its
+ * first frame, since it takes over from the boot screen's wheel in index.html.
+ *
+ * It is CSS animation of transform and opacity only, which the browser runs off
+ * the main thread: a wheel moved by script froze whenever the page was busy,
+ * such as while the app renders after sign-in. When the OS asks for reduced
+ * motion the animation is paused, so each oval holds its own slot.
  */
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-}
-
 export interface WheelLoaderProps {
   /** Height in px; the width follows the mark's proportions. */
   size?: number;
@@ -39,59 +40,35 @@ export interface WheelLoaderProps {
 }
 
 export default function WheelLoader({ size = 48, label = "Loading" }: WheelLoaderProps): JSX.Element {
-  const ovals = useRef<(SVGEllipseElement | null)[]>([]);
-
-  useEffect(() => {
-    if (prefersReducedMotion()) return;
-    let frame = 0;
-    const start = performance.now();
-    const tick = (now: number) => {
-      wheelFrame(now - start).forEach((s, i) => {
-        const el = ovals.current[i];
-        if (!el) return;
-        el.setAttribute("cx", String(s.cx));
-        el.setAttribute("cy", String(s.cy));
-        el.setAttribute("rx", String(s.rx));
-        el.setAttribute("ry", String(s.ry));
-        el.setAttribute("opacity", String(s.opacity));
-      });
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, []);
-
-  // The first paint is the still mark: the whole of it when motion is reduced,
-  // and the frame the wheel starts from otherwise.
-  const still = prefersReducedMotion() ? SLOTS : wheelFrame(0);
+  const turn = useMemo(() => keyframes(wheelKeyframes(size)), [size]);
   return (
     <Box
-      component="svg"
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox={VIEW_BOX}
       role="progressbar"
       aria-label={label}
-      // The Oxygen theme's text colours, whatever theme the app has: the same
-      // mark as the boot screen in index.html, so the two hand over unseen.
-      sx={(theme) => ({
-        height: size,
-        width: size * ASPECT,
-        display: "block",
-        fill: "#0B1633",
-        ...theme.applyStyles("dark", { fill: "#FFFFFF" }),
-      })}
+      sx={{ position: "relative", display: "block", height: size, width: size * ASPECT, flexShrink: 0 }}
     >
-      {still.map((s, i) => (
-        <ellipse
+      {SLOTS.map((slot, i) => (
+        <Box
           key={i}
-          ref={(el) => {
-            ovals.current[i] = el;
-          }}
-          cx={s.cx}
-          cy={s.cy}
-          rx={s.rx}
-          ry={s.ry}
-          opacity={s.opacity}
+          component="span"
+          data-wheel-oval=""
+          // The oval's own slot, for the first paint and for reduced motion.
+          style={{ ...slotStyle(slot, size), animationDelay: slotDelay(i) }}
+          sx={(theme) => ({
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: OVAL_PX,
+            height: OVAL_PX,
+            borderRadius: "50%",
+            willChange: "transform, opacity",
+            animation: `${turn} ${(PERIOD_MS * SLOTS.length) / 1000}s infinite`,
+            "@media (prefers-reduced-motion: reduce)": { animationPlayState: "paused" },
+            // The Oxygen theme's text colours, whatever theme the app has: the
+            // same mark as the boot screen, so the two hand over unseen.
+            bgcolor: "#0B1633",
+            ...theme.applyStyles("dark", { bgcolor: "#FFFFFF" }),
+          })}
         />
       ))}
     </Box>

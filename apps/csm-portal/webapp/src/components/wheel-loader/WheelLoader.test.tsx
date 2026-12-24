@@ -18,14 +18,26 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import RouteSuspenseFallback from "@components/route-fallback/RouteSuspenseFallback";
 import WheelLoader from "./WheelLoader";
-import { wheelEase, wheelFrame } from "./wheelFrame";
+import { MOVE_EASING, SLOTS, slotDelay, slotStyle, wheelKeyframes } from "./wheelFrame";
 
 describe("WheelLoader", () => {
   it("draws the mark's ten ring slots, named for screen readers", () => {
     const { container } = render(<WheelLoader label="Loading cases" />);
 
     expect(screen.getByRole("progressbar", { name: "Loading cases" })).toBeTruthy();
-    expect(container.querySelectorAll("ellipse")).toHaveLength(10);
+    expect(container.querySelectorAll("[data-wheel-oval]")).toHaveLength(10);
+  });
+
+  it("shows the whole mark from its first frame: nine ovals and the gap, each in its own slot", () => {
+    const { container } = render(<WheelLoader />);
+    const ovals = [...container.querySelectorAll<HTMLElement>("[data-wheel-oval]")];
+
+    expect(ovals.filter((o) => o.style.opacity === "1")).toHaveLength(9);
+    expect(ovals.filter((o) => o.style.opacity === "0")).toHaveLength(1);
+    ovals.forEach((o, i) => {
+      expect(o.style.transform).toBe(slotStyle(SLOTS[i], 48).transform);
+      expect(o.style.animationDelay).toBe(slotDelay(i));
+    });
   });
 
   it("is what a page shows while it loads", () => {
@@ -35,26 +47,30 @@ describe("WheelLoader", () => {
   });
 });
 
-describe("wheelFrame", () => {
-  it("shows nine ovals and the gap from its first frame", () => {
-    for (const at of [0, 800]) {
-      const frame = wheelFrame(at);
-      expect(frame.filter((s) => s.opacity === 1)).toHaveLength(9);
-      expect(frame.filter((s) => s.opacity === 0)).toHaveLength(1);
+describe("wheelKeyframes", () => {
+  const frames = wheelKeyframes(48);
+
+  it("animates only transform and opacity, so it runs off the main thread", () => {
+    for (const frame of Object.values(frames)) {
+      expect(Object.keys(frame).filter((k) => k !== "animationTimingFunction").sort()).toEqual([
+        "opacity",
+        "transform",
+      ]);
     }
   });
 
-  it("moves each oval one slot clockwise per step", () => {
-    const before = wheelFrame(920);
-    const after = wheelFrame(920 + 460);
-    expect(after[0].cx).toBeCloseTo(before[1].cx);
-    expect(after[0].cy).toBeCloseTo(before[1].cy);
+  it("moves an oval to the next slot with the overshooting curve, then holds it there", () => {
+    expect(frames["0%"]).toMatchObject({ ...slotStyle(SLOTS[0], 48), animationTimingFunction: MOVE_EASING });
+    // 300ms of each 460ms slot is the move.
+    expect(frames["6.522%"]).toMatchObject({ ...slotStyle(SLOTS[1], 48), animationTimingFunction: "linear" });
+    expect(frames["10%"]).toMatchObject(slotStyle(SLOTS[1], 48));
+    expect(frames["100%"]).toEqual(slotStyle(SLOTS[0], 48));
   });
 
-  it("eases each step past its slot a little before it settles", () => {
-    expect(wheelEase(0)).toBeCloseTo(0);
-    expect(wheelEase(1)).toBeCloseTo(1);
-    expect(Math.max(...[0.5, 0.6, 0.7, 0.8].map(wheelEase))).toBeGreaterThan(1);
+  it("starts each oval a slot later than the one before", () => {
+    expect(slotDelay(0)).toBe("-0.00s");
+    expect(slotDelay(1)).toBe("-0.46s");
+    expect(slotDelay(9)).toBe("-4.14s");
   });
 });
 

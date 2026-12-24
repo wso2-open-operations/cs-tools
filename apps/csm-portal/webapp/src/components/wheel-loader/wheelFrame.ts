@@ -14,12 +14,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// The wheel loader's geometry and timing. See WheelLoader.tsx.
+// The wheel loader's geometry and timing, as CSS keyframes. See WheelLoader.tsx.
 
 export type Slot = { cx: number; cy: number; rx: number; ry: number; opacity: number };
 
-export const VIEW_BOX = "-20 0 1375 1402";
-export const ASPECT = 1375 / 1402;
+/** The mark's drawing area, in its own units: x from -20, y from 0. */
+const MARK_WIDTH = 1375;
+const MARK_HEIGHT = 1402;
+const MARK_LEFT = -20;
+export const ASPECT = MARK_WIDTH / MARK_HEIGHT;
 
 /** Ring order, clockwise from the top. The fourth is the gap. */
 export const SLOTS: readonly Slot[] = [
@@ -35,33 +38,50 @@ export const SLOTS: readonly Slot[] = [
   { cx: 287.14, cy: 468.17, rx: 173.98, ry: 81.09, opacity: 1 },
 ];
 
-const PERIOD_MS = 460;
+/** One slot per period; the move takes the first `MOVE_MS` of it. */
+export const PERIOD_MS = 460;
 const MOVE_MS = 300;
+/** A back-out curve: the move passes the next slot a little, then settles. */
+export const MOVE_EASING = "cubic-bezier(0.3, 1.5, 0.5, 1)";
 
-/** Back-out easing for each step: it passes the next slot slightly, then settles. */
-export function wheelEase(x: number): number {
-  const c = 1.9;
-  return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2);
+/** Each oval is a circle of this size, scaled into its ellipse. */
+export const OVAL_PX = 10;
+
+/** The transform and opacity that put an oval in `slot`, for a mark `size` px high. */
+export function slotStyle(slot: Slot, size: number): { transform: string; opacity: number } {
+  const unit = size / MARK_HEIGHT;
+  const x = (slot.cx - MARK_LEFT) * unit - OVAL_PX / 2;
+  const y = slot.cy * unit - OVAL_PX / 2;
+  const sx = (2 * slot.rx * unit) / OVAL_PX;
+  const sy = Math.max((2 * slot.ry * unit) / OVAL_PX, 0.01);
+  return {
+    transform: `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`,
+    opacity: slot.opacity,
+  };
 }
 
-/** Where each oval is `elapsed` ms after the loader appeared. */
-// No fade-in: the wheel is drawn whole from its first frame, since it takes
-// over from the boot screen's wheel, and a wait shorter than a fade would
-// otherwise show nothing at all.
-export function wheelFrame(elapsed: number): Slot[] {
-  const step = Math.floor(elapsed / PERIOD_MS);
-  const within = elapsed - step * PERIOD_MS;
-  const p = within < MOVE_MS ? wheelEase(within / MOVE_MS) : 1;
-  return SLOTS.map((_, i) => {
-    const from = SLOTS[(i + step) % SLOTS.length];
-    const to = SLOTS[(i + step + 1) % SLOTS.length];
-    const at = (a: number, b: number) => a + (b - a) * p;
-    return {
-      cx: at(from.cx, to.cx),
-      cy: at(from.cy, to.cy),
-      rx: at(from.rx, to.rx),
-      ry: at(from.ry, to.ry),
-      opacity: Math.min(1, Math.max(0, at(from.opacity, to.opacity))),
-    };
+type Frames = Record<string, { transform: string; opacity: number; animationTimingFunction?: string }>;
+
+/**
+ * Keyframes for one full turn of an oval that starts at the top slot. Every
+ * oval runs the same keyframes, each started a slot later (see `slotDelay`).
+ * Only transform and opacity change, so the browser animates them off the
+ * main thread and the wheel keeps turning while the page is busy.
+ */
+export function wheelKeyframes(size: number): Frames {
+  const frames: Frames = {};
+  const step = 100 / SLOTS.length;
+  const move = (MOVE_MS / PERIOD_MS) * step;
+  SLOTS.forEach((slot, k) => {
+    const next = SLOTS[(k + 1) % SLOTS.length];
+    frames[`${+(k * step).toFixed(3)}%`] = { ...slotStyle(slot, size), animationTimingFunction: MOVE_EASING };
+    frames[`${+(k * step + move).toFixed(3)}%`] = { ...slotStyle(next, size), animationTimingFunction: "linear" };
   });
+  frames["100%"] = slotStyle(SLOTS[0], size);
+  return frames;
+}
+
+/** The negative delay that puts oval `i` at slot `i` when the wheel appears. */
+export function slotDelay(i: number): string {
+  return `-${((i * PERIOD_MS) / 1000).toFixed(2)}s`;
 }
