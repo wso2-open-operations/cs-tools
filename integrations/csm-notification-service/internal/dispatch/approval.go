@@ -117,7 +117,11 @@ func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalI
 			cc = kept
 		}
 	}
-	if len(to) == 0 {
+	// In debug mode an approval request nobody was resolved for still goes to
+	// the debug recipients, who stand in as the approvers, so the flow can be
+	// tried end to end without a populated approver role.
+	standInForApprovers := len(to) == 0 && eventType == string(events.TypeApprovalRequested) && d.emailDebugMode && len(d.emailDebugRecipients) > 0
+	if len(to) == 0 && !standInForApprovers {
 		slog.WarnContext(ctx, "dispatch: "+eventType+" has no internal recipient, no email sent", logAttrs...)
 		return nil
 	}
@@ -131,6 +135,9 @@ func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalI
 			return nil
 		}
 		data.IntendedFor = strings.Join(to, ", ")
+		if standInForApprovers {
+			data.IntendedFor = "the approvers (none were resolved)"
+		}
 		to = d.emailDebugRecipients
 	}
 	if err := d.email.SendEmail(ctx, to, cc, nil, nil, subject, render(data), nil); err != nil {

@@ -238,3 +238,39 @@ func TestDispatcher_ApprovalRequested_SampleFallsBackToTheCSMPortal(t *testing.T
 		t.Error("without the sample's project the link should fall back to the CSM portal")
 	}
 }
+
+func TestDispatcher_ApprovalRequested_DebugModeStandsInForMissingApprovers(t *testing.T) {
+	for name, recipients := range map[string]string{"no approvers": `[]`, "only outsiders": `["outsider@elsewhere.org"]`} {
+		t.Run(name, func(t *testing.T) {
+			email := &mockEmailSender{}
+			d := NewDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, true, true, []string{"debug@example.com"}, true, "", nil).
+				WithACPReactivation(nil, []string{"@example.com"})
+			if err := d.Handle(context.Background(), approvalRequestedRecord(recipients)); err != nil {
+				t.Fatal(err)
+			}
+			if len(email.calls) != 1 || !reflect.DeepEqual(email.calls[0].to, []string{"debug@example.com"}) {
+				t.Fatalf("calls = %+v, want one email to the debug inbox", email.calls)
+			}
+			if !strings.Contains(email.calls[0].htmlBody, "the approvers (none were resolved)") {
+				t.Error("the debug copy does not say it stands in for the approvers")
+			}
+		})
+	}
+	t.Run("not in debug mode nothing is sent", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+		if err := d.Handle(context.Background(), approvalRequestedRecord(`[]`)); err != nil || len(email.calls) != 0 {
+			t.Errorf("err = %v sent = %d", err, len(email.calls))
+		}
+	})
+	t.Run("a decided email is not redirected without a requester", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := NewDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, true, true, []string{"debug@example.com"}, true, "", nil).
+			WithACPReactivation(nil, []string{"@example.com"})
+		rec := approvalDecidedRecord("approved", "")
+		rec.Value = []byte(strings.Replace(string(rec.Value), `"recipients":["req@example.com"]`, `"recipients":[]`, 1))
+		if err := d.Handle(context.Background(), rec); err != nil || len(email.calls) != 0 {
+			t.Errorf("err = %v sent = %d", err, len(email.calls))
+		}
+	})
+}
