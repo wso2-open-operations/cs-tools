@@ -41,6 +41,7 @@ import AudienceScopeControls, {
 } from "@features/csm-announcements/components/AudienceScopeControls";
 import ResolvedAudienceList from "@features/csm-announcements/components/ResolvedAudienceList";
 import type { CustomerAudienceDefinition } from "@features/csm-announcements/types/announcementRequests";
+import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { hasVisibleContent } from "@utils/sanitizeHtml";
 
@@ -117,6 +118,7 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
   const [savingDraft, setSavingDraft] = useState(false);
   const [submittingForApproval, setSubmittingForApproval] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
+  const [extraRecipients, setExtraRecipients] = useState<string[]>([]);
 
   const createDraft = useCreateAnnouncementRequest();
   const updateDraft = useUpdateAnnouncementRequest();
@@ -248,7 +250,7 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
       }
 
       await recordDryRun.mutateAsync({ id, caseId: result.caseId });
-      await submitRequest.mutateAsync({ id });
+      await submitRequest.mutateAsync({ id, extraRecipients });
       navigate(PENDING_TARGET);
     } catch (error) {
       showError(
@@ -354,6 +356,10 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
           </Box>
         </Grid>
       </Grid>
+
+      <Box sx={{ mt: 2.5, maxWidth: 560 }}>
+        <ApprovalRecipientsField value={extraRecipients} onChange={setExtraRecipients} disabled={busy} />
+      </Box>
 
       <Box
         sx={{

@@ -26,6 +26,9 @@ type ApprovalEmailData struct {
 	Title     string
 	// Note is an optional row.
 	Note string
+	// Audience is, for an announcement, who it will be sent to (the criteria
+	// chosen and how many projects they resolve to). Optional.
+	Audience string
 	// Requester is who asked, on the approvers' email.
 	Requester string
 	// Creator is who created the banner or wrote the announcement (a name or an
@@ -65,11 +68,14 @@ func RenderApprovalDecidedEmail(d ApprovalEmailData) string {
 	who := firstNonEmpty(d.DecidedBy, "An approver")
 	w := approvalWording{ButtonLabel: "View request"}
 	if strings.EqualFold(strings.TrimSpace(d.Decision), "rejected") {
-		w.Headline = "Your " + kind + " was not approved"
-		w.Lead = "Your " + kind + " has been reviewed by " + who + " and was not approved this time."
-		w.NextSteps = "Please read the note below, make the changes and request approval again."
+		w.Headline = "Changes were requested on your " + kind
+		w.Lead = "Your " + kind + " has been reviewed by " + who + ", who asked for a few changes before it can go ahead."
+		w.NextSteps = "Please read the note below and make the changes, then send it for approval again."
 		if strings.TrimSpace(d.Note) == "" {
-			w.NextSteps = "Please make the changes that were asked for and request approval again."
+			w.NextSteps = "Please make the changes that were asked for, then send it for approval again."
+		}
+		if kind == "announcement" {
+			w.NextSteps += " It is back in Drafted, so you can edit it."
 		}
 	} else {
 		w.Headline = "Your " + kind + " was approved"
@@ -113,6 +119,7 @@ func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string 
 	tmpl = applyOptionalBlock(tmpl, "INTENDED_FOR", d.IntendedFor)
 	tmpl = applyOptionalBlock(tmpl, "NOTE", d.Note)
 	tmpl = applyOptionalBlock(tmpl, "CREATED_BY", d.Creator)
+	tmpl = applyOptionalBlock(tmpl, "AUDIENCE", d.Audience)
 	tmpl = applyOptionalBlock(tmpl, "NEXT_STEPS", w.NextSteps)
 	tmpl = applyOptionalBlock(tmpl, "SAMPLE", d.SampleLink)
 	portalLinks := approvalPortalLinksHTML(d.PortalLinks)
@@ -128,6 +135,7 @@ func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string 
 		"<!-- [NOTE] -->", escapeHTML(d.Note),
 		"<!-- [REQUESTER] -->", escapeHTML(d.Requester),
 		"<!-- [CREATED_BY] -->", escapeHTML(d.Creator),
+		"<!-- [AUDIENCE] -->", escapeHTML(d.Audience),
 		"<!-- [DECISION] -->", escapeHTML(decisionLabel(d.Decision)),
 		"<!-- [DECIDED_BY] -->", escapeHTML(d.DecidedBy),
 		"<!-- [LINK] -->", escapeHTML(d.Link),
@@ -142,7 +150,7 @@ func decisionLabel(decision string) string {
 	case "approved":
 		return "Approved"
 	case "rejected":
-		return "Rejected"
+		return "Changes requested"
 	}
 	return decision
 }

@@ -42,6 +42,7 @@ import ResolvedAudienceList from "@features/csm-announcements/components/Resolve
 import type { EolAudienceDefinition } from "@features/csm-announcements/types/announcementRequests";
 import { useSearchProducts } from "@features/csm-projects/api/useSearchProducts";
 import { useSearchProductVersions } from "@features/csm-projects/api/useSearchProductVersions";
+import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { formatDateOnlyForDisplay } from "@utils/dateTime";
 import { hasVisibleContent } from "@utils/sanitizeHtml";
@@ -75,6 +76,7 @@ export default function CreateEolAnnouncementForm(): JSX.Element {
   const [savingDraft, setSavingDraft] = useState(false);
   const [submittingForApproval, setSubmittingForApproval] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
+  const [extraRecipients, setExtraRecipients] = useState<string[]>([]);
 
   const createDraft = useCreateAnnouncementRequest();
   const updateDraft = useUpdateAnnouncementRequest();
@@ -176,7 +178,7 @@ export default function CreateEolAnnouncementForm(): JSX.Element {
       }
 
       await recordDryRun.mutateAsync({ id, caseId: result.caseId });
-      await submitRequest.mutateAsync({ id });
+      await submitRequest.mutateAsync({ id, extraRecipients });
       navigate(PENDING_TARGET);
     } catch (error) {
       showError(
@@ -311,6 +313,10 @@ export default function CreateEolAnnouncementForm(): JSX.Element {
           </Box>
         </Grid>
       </Grid>
+
+      <Box sx={{ mt: 2.5, maxWidth: 560 }}>
+        <ApprovalRecipientsField value={extraRecipients} onChange={setExtraRecipients} disabled={busy} />
+      </Box>
 
       <Box
         sx={{

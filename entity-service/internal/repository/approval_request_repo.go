@@ -18,6 +18,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -210,9 +211,13 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 	case domain.ApprovalEntityAnnouncement:
 		var p domain.ApprovalAnnouncementPreview
 		var dryRunCaseID, createdBy *string
-		err := r.db.QueryRow(ctx, `SELECT subject, description, announcement_type::TEXT = 'SECURITY', dry_run_case_id::TEXT, created_by_email
+		var kind string
+		var definition []byte
+		var projectCount *int
+		err := r.db.QueryRow(ctx, `SELECT subject, description, announcement_type::TEXT = 'SECURITY', dry_run_case_id::TEXT, created_by_email,
+				kind::TEXT, audience_definition, resolved_project_count
 			FROM announcement_requests WHERE id = $1::uuid`, req.EntityID).
-			Scan(&p.Subject, &p.Description, &p.IsSecurityAnnouncement, &dryRunCaseID, &createdBy)
+			Scan(&p.Subject, &p.Description, &p.IsSecurityAnnouncement, &dryRunCaseID, &createdBy, &kind, &definition, &projectCount)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil
 		}
@@ -226,6 +231,11 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 			p.CreatedBy = *createdBy
 		}
 		p.DryRunProjectID = r.sampleCaseProjectID(ctx, p.DryRunCaseID)
+		count := -1
+		if projectCount != nil {
+			count = *projectCount
+		}
+		p.Audience = domain.DescribeAnnouncementAudience(kind, definition, count, r.eolProductLabel(ctx, definition))
 		return nil, &p, nil
 	}
 	return nil, nil, nil
@@ -537,4 +547,22 @@ func (r *approvalRequestRepo) CurrentBannerHashes(ctx context.Context, bannerIDs
 		out[id] = domain.BannerContentHash(html, customer, csm, startsOn, expiresOn)
 	}
 	return out, rows.Err()
+}
+
+// eolProductLabel names the product version an end-of-life audience targets, or
+// "" when the audience has none or it cannot be read; the audience text then
+// falls back to a generic wording rather than failing the preview.
+func (r *approvalRequestRepo) eolProductLabel(ctx context.Context, definition []byte) string {
+	var def struct {
+		ProductVersionID string `json:"productVersionId"`
+	}
+	if json.Unmarshal(definition, &def) != nil || def.ProductVersionID == "" {
+		return ""
+	}
+	var name, version string
+	if err := r.db.QueryRow(ctx, `SELECT p.name, pv.version FROM product_version pv JOIN product p ON p.id = pv.product_id
+		WHERE pv.id = $1::uuid`, def.ProductVersionID).Scan(&name, &version); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(name + " " + version)
 }
