@@ -1,0 +1,194 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+import { useEffect, useRef } from "react";
+import { useAsgardeo } from "@asgardeo/react";
+import { useLogger } from "@hooks/useLogger";
+import { trySilentSignInOnce } from "@hooks/silentSignIn";
+import {
+  getTokenExpiryMs,
+  isLocalClockUntrusted,
+  isTokenKnownExpired,
+  recoverToken,
+  whenRecoverySettled,
+  type RecoveryDeps,
+} from "@hooks/tokenRecovery";
+import { useTokenSource } from "@hooks/useTokenSource";
+import { useIsIdle } from "@providers/IdleStateContext";
+
+// A token this close to its `exp` gets the light refresh.
+const REFRESH_MARGIN_MS = 60_000;
+// Never schedule sooner than this, so a very short-lived token cannot make the
+// timer spin.
+const MIN_TIMER_DELAY_MS = 5_000;
+// The check after `exp` runs this long after it, so the expiry is certain.
+const AFTER_EXPIRY_DELAY_MS = 1_000;
+// Largest delay setTimeout honours (about 24.8 days).
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+// A wake-up that finds the same token still due, right after an attempt that
+// did not replace it, does not try again for this long.
+const RETRY_AFTER_FAILED_REFRESH_MS = 15_000;
+
+/**
+ * Keeps the access token fresh while the user is signed in, so a tab that
+ * slept or lost its network does not wake up holding a dead token and send a
+ * burst of requests that are all refused.
+ *
+ * Two tiers, because silent sign-in loads the whole app in a hidden iframe and
+ * must not run while a token still works (back-to-back attempts have left an
+ * in-flight mutation stuck):
+ * - LIGHT: the token is inside the refresh margin but not expired. Wait for
+ *   any recovery in flight, then ask the token source once, naming the current
+ *   token. A host re-exchanges; on its own the SDK gets a chance to renew and
+ *   otherwise nothing happens. Never silent sign-in, and never the shared
+ *   recovery promise, so a request that overlaps it is not told a recovery
+ *   failed.
+ * - FULL: the token's `exp` has already passed. This runs the shared
+ *   single-flight recovery, the same one any request would start for that
+ *   token anyway; it only moves it ahead of the wake-up fan-out.
+ *
+ * Checks run from a timer set for the margin (and, inside the margin, for just
+ * after `exp`) and on a tab becoming visible, the window gaining focus and the
+ * network coming back. Timers in background tabs are throttled, so the
+ * wake-up check is what matters after a long sleep. Every check re-reads the
+ * token. Nothing runs while signed out, while the session-warning prompt says
+ * the tab is abandoned, or once the device clock proved wrong.
+ *
+ * Only `exp` is read from the token; this is token lifecycle, not authorization.
+ */
+export function useProactiveTokenRefresh(): void {
+  const { isSignedIn, signInSilently } = useAsgardeo();
+  const { getAccessToken } = useTokenSource();
+  const isIdle = useIsIdle();
+  const logger = useLogger();
+
+  // The provider recreates some of these on every render; reading them through
+  // a ref keeps the effect below from tearing down its timer and listeners.
+  const depsRef = useRef<RecoveryDeps | null>(null);
+  useEffect(() => {
+    depsRef.current = {
+      getAccessToken,
+      trySilentSignIn: () =>
+        trySilentSignInOnce(signInSilently, (message) =>
+          logger.debug("[auth] silent sign-in failed", message),
+        ),
+      log: (message) => logger.debug(`[auth] ${message}`),
+    };
+  }, [getAccessToken, signInSilently, logger]);
+
+  const active = isSignedIn && !isIdle;
+  useEffect(() => {
+    if (!active) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The last token each tier acted on, and when, so a token that does not
+    // change is not retried in a tight loop by timers or repeated wake-ups.
+    const last = {
+      light: { token: undefined as string | undefined, at: 0 },
+      full: { token: undefined as string | undefined, at: 0 },
+    };
+
+    const throttled = (tier: "light" | "full", token: string | undefined): boolean => {
+      const entry = last[tier];
+      if (token === entry.token && Date.now() - entry.at < RETRY_AFTER_FAILED_REFRESH_MS) {
+        return true;
+      }
+      entry.token = token;
+      entry.at = Date.now();
+      return false;
+    };
+
+    const readToken = async (): Promise<string | undefined> => {
+      try {
+        return (await depsRef.current?.getAccessToken()) || undefined;
+      } catch {
+        return undefined;
+      }
+    };
+
+    // Sets the next check, from the token as it is now. An expired token gets
+    // no timer: it is either replaced (and then re-armed) or left to the
+    // wake-up events and to the requests themselves.
+    const arm = (token: string | undefined): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      const expiryMs = getTokenExpiryMs(token);
+      if (expiryMs === undefined || isLocalClockUntrusted()) return;
+      if (isTokenKnownExpired(token)) return;
+      const remaining = expiryMs - Date.now();
+      // Healthy: check when the margin starts. Inside the margin: one check
+      // just after `exp`, so the full tier runs if the light read did not
+      // rotate the token.
+      const delay =
+        remaining > REFRESH_MARGIN_MS
+          ? Math.max(remaining - REFRESH_MARGIN_MS, MIN_TIMER_DELAY_MS)
+          : Math.max(remaining, 0) + AFTER_EXPIRY_DELAY_MS;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void check();
+      }, Math.min(delay, MAX_TIMER_DELAY_MS));
+    };
+
+    // Runs from the timer, the wake-up events and mount. Always re-reads the
+    // token and always re-arms afterwards.
+    const check = async (): Promise<void> => {
+      let token = await readToken();
+      if (cancelled || isLocalClockUntrusted()) return;
+      const expiryMs = getTokenExpiryMs(token);
+      if (expiryMs === undefined) return;
+
+      const deps = depsRef.current;
+      if (deps && isTokenKnownExpired(token)) {
+        if (!throttled("full", token)) {
+          await recoverToken(token, deps, { proactive: true });
+        }
+      } else if (deps && expiryMs - Date.now() <= REFRESH_MARGIN_MS) {
+        if (!throttled("light", token)) {
+          await whenRecoverySettled();
+          try {
+            await deps.getAccessToken(token);
+          } catch {
+            // The next request recovers if the token really is dead.
+          }
+        }
+      }
+      if (cancelled) return;
+      token = await readToken();
+      if (!cancelled) arm(token);
+    };
+
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === "visible") void check();
+    };
+    const onWake = (): void => {
+      void check();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
+    void check();
+
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
+    };
+  }, [active]);
+}
