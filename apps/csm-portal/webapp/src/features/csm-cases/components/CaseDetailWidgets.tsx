@@ -946,6 +946,9 @@ export function WatchersWidget({
             // option here is guaranteed to have one.
             getId={(u) => u.id!}
             getLabel={userLabel}
+            getOptionIcon={(u) =>
+              u.userType === "internal" ? <TechnicalTeamBadge /> : <User size={14} />
+            }
             excludeIds={watcherIds}
             helperText={`Notified on updates to this ${rules.noun}.`}
           />

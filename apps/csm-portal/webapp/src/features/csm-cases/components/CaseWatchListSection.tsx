@@ -19,6 +19,7 @@ import { User, X } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, type JSX } from "react";
 import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import AsyncEntitySelect from "@components/AsyncEntitySelect";
+import TechnicalTeamBadge from "@components/TechnicalTeamBadge";
 import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
 import {
   addWatcherEdit,
@@ -77,6 +78,8 @@ const useSearchSecurityWatcherCandidates = (query: string, enabled: boolean, pro
 
 const getCandidateId = (c: WatcherCandidate): string => watcherKey(c.email);
 const getCandidateLabel = (c: WatcherCandidate): string => watcherLabel(c);
+const getCandidateIcon = (c: WatcherCandidate): JSX.Element =>
+  c.kind === "internal" ? <TechnicalTeamBadge /> : <User size={14} />;
 
 export interface CaseWatchListSectionProps {
   /** Selected project id ("" when none). */
@@ -187,7 +190,7 @@ export default function CaseWatchListSection({
                   "&:last-of-type": { borderBottom: 0 },
                 }}
               >
-                <User size={14} />
+                {getCandidateIcon(w)}
                 <Typography
                   variant="body2"
                   component="span"
@@ -233,6 +236,7 @@ export default function CaseWatchListSection({
           searchExtra={projectId}
           getId={getCandidateId}
           getLabel={getCandidateLabel}
+          getOptionIcon={getCandidateIcon}
           excludeIds={excludeIds}
           helperText="Offers this project's registered contacts and internal users."
         />
