@@ -15,7 +15,7 @@
 // under the License.
 
 import { notificationBannerConfig } from "@config/notificationBannerConfig";
-import { Box, useAppShell, LinearProgress, Typography } from "@wso2/oxygen-ui";
+import { Box, useAppShell, LinearProgress } from "@wso2/oxygen-ui";
 import {
   type JSX,
   type ReactNode,
@@ -147,15 +147,7 @@ export default function AppLayout({
   });
 
   const { isVisible } = useLoader();
-  const isLoginCallback =
-    new URLSearchParams(location.search).has("code") &&
-    new URLSearchParams(location.search).has("state");
-
   const [hasInitialized, setHasInitialized] = useState(false);
-  const [loadingMessage, setLoadingMessage] = useState<string>(
-    isLoginCallback ? "Authenticating…" : "Loading…",
-  );
-
   useEffect(() => {
     if (!isAuthLoading) {
       // One-way init latch: flips to true once auth settles and stays there.
@@ -164,21 +156,6 @@ export default function AppLayout({
       setHasInitialized(true);
     }
   }, [isAuthLoading]);
-
-  useEffect(() => {
-    if (!isAuthLoading || !isLoginCallback) return;
-
-    // Re-asserts the message when the callback effect (re)runs; the staged
-    // timers below legitimately setState from async callbacks.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncs message to auth/callback state
-    setLoadingMessage("Authenticating…");
-    const t1 = setTimeout(() => setLoadingMessage("Fetching user info…"), 1500);
-    const t2 = setTimeout(() => setLoadingMessage("Please wait…"), 3000);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    };
-  }, [isAuthLoading, isLoginCallback]);
 
   useEffect(() => {
     setSidebarCollapsed(shellState.sidebarCollapsed);
@@ -300,14 +277,9 @@ export default function AppLayout({
                       flexDirection: "column",
                       alignItems: "center",
                       justifyContent: "center",
-                      gap: 2,
-                      color: "text.primary",
                     }}
                   >
                     <WheelLoader />
-                    <Typography variant="body2" color="text.secondary">
-                      {loadingMessage}
-                    </Typography>
                   </Box>
                 ) : (
                   <Suspense fallback={<RouteSuspenseFallback />}>

@@ -34,7 +34,6 @@ export default function RouteSuspenseFallback(): JSX.Element {
         alignItems: "center",
         justifyContent: "center",
         gap: 2,
-        color: "text.primary",
       }}
     >
       <WheelLoader />

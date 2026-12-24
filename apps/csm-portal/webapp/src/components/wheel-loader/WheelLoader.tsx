@@ -15,6 +15,7 @@
 // under the License.
 
 import { useEffect, useRef, type JSX } from "react";
+import { Box } from "@wso2/oxygen-ui";
 import { ASPECT, SLOTS, VIEW_BOX, wheelFrame } from "./wheelFrame";
 
 /**
@@ -64,13 +65,21 @@ export default function WheelLoader({ size = 48, label = "Loading" }: WheelLoade
   // and the frame the wheel starts from otherwise.
   const still = prefersReducedMotion() ? SLOTS : wheelFrame(0);
   return (
-    <svg
+    <Box
+      component="svg"
       xmlns="http://www.w3.org/2000/svg"
       viewBox={VIEW_BOX}
       role="progressbar"
       aria-label={label}
-      fill="currentColor"
-      style={{ height: size, width: size * ASPECT, display: "block" }}
+      // The Oxygen theme's text colours, whatever theme the app has: the same
+      // mark as the boot screen in index.html, so the two hand over unseen.
+      sx={(theme) => ({
+        height: size,
+        width: size * ASPECT,
+        display: "block",
+        fill: "#0B1633",
+        ...theme.applyStyles("dark", { fill: "#FFFFFF" }),
+      })}
     >
       {still.map((s, i) => (
         <ellipse
@@ -85,6 +94,6 @@ export default function WheelLoader({ size = 48, label = "Loading" }: WheelLoade
           opacity={s.opacity}
         />
       ))}
-    </svg>
+    </Box>
   );
 }
