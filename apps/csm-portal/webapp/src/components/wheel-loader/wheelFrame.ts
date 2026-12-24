@@ -37,7 +37,6 @@ export const SLOTS: readonly Slot[] = [
 
 const PERIOD_MS = 460;
 const MOVE_MS = 300;
-const INTRO_MS = 500;
 
 /** Back-out easing for each step: it passes the next slot slightly, then settles. */
 export function wheelEase(x: number): number {
@@ -46,11 +45,13 @@ export function wheelEase(x: number): number {
 }
 
 /** Where each oval is `elapsed` ms after the loader appeared. */
+// No fade-in: the wheel is drawn whole from its first frame, since it takes
+// over from the boot screen's wheel, and a wait shorter than a fade would
+// otherwise show nothing at all.
 export function wheelFrame(elapsed: number): Slot[] {
   const step = Math.floor(elapsed / PERIOD_MS);
   const within = elapsed - step * PERIOD_MS;
   const p = within < MOVE_MS ? wheelEase(within / MOVE_MS) : 1;
-  const intro = Math.min(1, elapsed / INTRO_MS);
   return SLOTS.map((_, i) => {
     const from = SLOTS[(i + step) % SLOTS.length];
     const to = SLOTS[(i + step + 1) % SLOTS.length];
@@ -58,9 +59,9 @@ export function wheelFrame(elapsed: number): Slot[] {
     return {
       cx: at(from.cx, to.cx),
       cy: at(from.cy, to.cy),
-      rx: at(from.rx, to.rx) * (0.6 + 0.4 * intro),
+      rx: at(from.rx, to.rx),
       ry: at(from.ry, to.ry),
-      opacity: Math.min(1, Math.max(0, at(from.opacity, to.opacity))) * intro,
+      opacity: Math.min(1, Math.max(0, at(from.opacity, to.opacity))),
     };
   });
 }

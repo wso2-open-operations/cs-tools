@@ -57,7 +57,7 @@ function AuthPendingShell(): JSX.Element {
     // throws outside the provider. Same crash the children-suppression above
     // already guards against, just via a different render path.
     <AppLayout showCaseTabs={false}>
-      <RouteSuspenseFallback />
+      <RouteSuspenseFallback centerOnWindow />
     </AppLayout>
   );
 }
@@ -194,7 +194,7 @@ function AuthorizedAppShell(): JSX.Element {
   if (isLoading) {
     return (
       <AppLayout minimalHeader>
-        <RouteSuspenseFallback />
+        <RouteSuspenseFallback centerOnWindow />
       </AppLayout>
     );
   }

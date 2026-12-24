@@ -36,11 +36,12 @@ describe("WheelLoader", () => {
 });
 
 describe("wheelFrame", () => {
-  it("starts invisible, then shows nine ovals and the gap", () => {
-    expect(wheelFrame(0).every((s) => s.opacity === 0)).toBe(true);
-    const settled = wheelFrame(800);
-    expect(settled.filter((s) => s.opacity === 1)).toHaveLength(9);
-    expect(settled.filter((s) => s.opacity === 0)).toHaveLength(1);
+  it("shows nine ovals and the gap from its first frame", () => {
+    for (const at of [0, 800]) {
+      const frame = wheelFrame(at);
+      expect(frame.filter((s) => s.opacity === 1)).toHaveLength(9);
+      expect(frame.filter((s) => s.opacity === 0)).toHaveLength(1);
+    }
   });
 
   it("moves each oval one slot clockwise per step", () => {
@@ -54,5 +55,16 @@ describe("wheelFrame", () => {
     expect(wheelEase(0)).toBeCloseTo(0);
     expect(wheelEase(1)).toBeCloseTo(1);
     expect(Math.max(...[0.5, 0.6, 0.7, 0.8].map(wheelEase))).toBeGreaterThan(1);
+  });
+});
+
+describe("RouteSuspenseFallback", () => {
+  it("centres the wheel on the window for a full-page load, and on its area otherwise", () => {
+    const { rerender } = render(<RouteSuspenseFallback centerOnWindow />);
+    const frame = () => screen.getByRole("progressbar").parentElement as HTMLElement;
+    expect(getComputedStyle(frame()).position).toBe("fixed");
+
+    rerender(<RouteSuspenseFallback />);
+    expect(getComputedStyle(frame()).position).not.toBe("fixed");
   });
 });

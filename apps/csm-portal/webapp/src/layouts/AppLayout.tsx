@@ -42,7 +42,6 @@ import PortalBanners from "@components/portal-banners/PortalBanners";
 import Header from "@components/header/Header";
 import CsmSideBar from "@components/side-nav-bar/CsmSideBar";
 import RouteSuspenseFallback from "@components/route-fallback/RouteSuspenseFallback";
-import WheelLoader from "@components/wheel-loader/WheelLoader";
 import AppShellLayout from "@layouts/AppShellLayout";
 import { useHost } from "@context/host/HostContext";
 
@@ -269,18 +268,7 @@ export default function AppLayout({
                 }}
               >
                 {!hasInitialized ? (
-                  <Box
-                    sx={{
-                      flex: 1,
-                      minHeight: 0,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <WheelLoader />
-                  </Box>
+                  <RouteSuspenseFallback centerOnWindow />
                 ) : (
                   <Suspense fallback={<RouteSuspenseFallback />}>
                     {/* Every open case tab's page, kept alive and hidden via

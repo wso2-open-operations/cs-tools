@@ -23,8 +23,8 @@ import { ASPECT, SLOTS, VIEW_BOX, wheelFrame } from "./wheelFrame";
  *
  * The ring has ten slots, the mark's nine ovals and the gap on its right, where
  * an oval is invisible. Every period each oval moves one slot clockwise, in a
- * short move that overshoots a little and settles. It fades and grows in at the
- * start. When the OS asks for reduced motion the mark stands still.
+ * short move that overshoots a little and settles. When the OS asks for
+ * reduced motion the mark stands still.
  */
 
 function prefersReducedMotion(): boolean {
