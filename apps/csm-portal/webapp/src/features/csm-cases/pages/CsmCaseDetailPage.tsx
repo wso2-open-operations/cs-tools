@@ -3242,6 +3242,8 @@ export default function CsmCaseDetailPage(): JSX.Element {
           <Box ref={watchersCardRef} id="case-watchers" tabIndex={-1} sx={{ outline: "none" }}>
             <WatchersWidget
               entityKind="case"
+              projectId={c.projectId}
+              includeSecurityContacts={isSecurityReport}
               watchers={c.watchers}
               showCount
               onChange={canWrite ? onChangeWatchers : undefined}
@@ -3405,6 +3407,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
           <WatchersWidget
             entityKind="case"
             projectId={c.projectId}
+            includeSecurityContacts={isSecurityReport}
             watchers={c.watchers}
             onChange={canWrite ? onChangeWatchers : undefined}
             isSaving={patchCase.isPending}

@@ -71,7 +71,11 @@ import { formatBytes } from "@utils/formatBytes";
 import DirectoryEntityChip from "@features/csm-admin/components/DirectoryEntityChip";
 import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
-import { isEligibleWatcher, watcherLabel } from "@features/csm-cases/utils/createCaseWatchList";
+import {
+  isEligibleSecurityContactWatcher,
+  isEligibleWatcher,
+  watcherLabel,
+} from "@features/csm-cases/utils/createCaseWatchList";
 import { userLabel } from "@features/csm-operations/utils/incidentFormOptions";
 import AttachmentPreviewDialog from "@features/csm-cases/components/AttachmentPreviewDialog";
 import {
@@ -695,44 +699,73 @@ interface WatcherPick {
  * Watcher candidates for a record in a project: the project's eligible
  * registered contacts (filtered locally by the typed term) followed by internal
  * users (searched on the server). Users outside the project are never offered.
- * `projectId` arrives through AsyncEntitySelect's `searchExtra`.
+ * A security report also offers its registered security contacts, as its
+ * create form does (`includeSecurityContacts`).
  */
-function useSearchProjectWatchers(
+function useProjectWatcherCandidates(
   query: string,
   enabled: boolean,
-  projectId?: string,
+  projectId: string | undefined,
+  includeSecurityContacts: boolean,
 ): { data: WatcherPick[] | undefined; isFetching: boolean; isError: boolean } {
   const contacts = useSearchProjectContacts(projectId || undefined);
   const internal = useSearchInternalUsersByName(query, enabled);
   const data = useMemo(() => {
     const q = query.trim().toLowerCase();
     const out: WatcherPick[] = [];
-    const seen = new Set<string>();
+    const byId = new Map<string, WatcherPick>();
     for (const c of contacts.data ?? []) {
       const email = (c.email ?? "").trim();
-      if (!c.id || seen.has(c.id) || !isEligibleWatcher(c)) continue;
+      const allowed =
+        isEligibleWatcher(c) || (includeSecurityContacts && isEligibleSecurityContactWatcher(c));
+      if (!c.id || byId.has(c.id) || !allowed) continue;
       const name = (c.name ?? "").trim();
       if (q && !name.toLowerCase().includes(q) && !email.toLowerCase().includes(q)) continue;
-      seen.add(c.id);
-      out.push({ id: c.id, label: watcherLabel({ name, email }), internal: false });
+      const pick: WatcherPick = { id: c.id, label: watcherLabel({ name, email }), internal: false };
+      byId.set(c.id, pick);
+      out.push(pick);
     }
     for (const u of internal.data ?? []) {
-      if (!u.id || seen.has(u.id)) continue;
-      seen.add(u.id);
-      out.push({ id: u.id, label: userWithEmailLabel(u), internal: true });
+      if (!u.id) continue;
+      const existing = byId.get(u.id);
+      if (existing) {
+        // An internal user who is also a project contact keeps the internal marker.
+        existing.internal = true;
+        continue;
+      }
+      const pick: WatcherPick = { id: u.id, label: userWithEmailLabel(u), internal: true };
+      byId.set(u.id, pick);
+      out.push(pick);
     }
     return out;
-  }, [contacts.data, internal.data, query]);
+  }, [contacts.data, internal.data, query, includeSecurityContacts]);
   return {
     data,
     isFetching: contacts.isFetching || internal.isFetching,
-    isError: contacts.isError && internal.isError,
+    // Either source failing is surfaced; the other source's results stay listed.
+    isError: contacts.isError || internal.isError,
   };
+}
+
+type WatcherSearchResult = { data: WatcherPick[] | undefined; isFetching: boolean; isError: boolean };
+
+// Stable hook references for AsyncEntitySelect; `projectId` arrives through its
+// `searchExtra`.
+function useSearchProjectWatchers(query: string, enabled: boolean, projectId?: string): WatcherSearchResult {
+  return useProjectWatcherCandidates(query, enabled, projectId, false);
+}
+function useSearchProjectWatchersWithSecurity(
+  query: string,
+  enabled: boolean,
+  projectId?: string,
+): WatcherSearchResult {
+  return useProjectWatcherCandidates(query, enabled, projectId, true);
 }
 
 export function WatchersWidget({
   entityKind,
   projectId,
+  includeSecurityContacts,
   watchers,
   onReplace,
   onChange,
@@ -754,6 +787,8 @@ export function WatchersWidget({
    * project) the picker offers internal users only.
    */
   projectId?: string;
+  /** Also offer the project's registered security contacts (security reports). */
+  includeSecurityContacts?: boolean;
   watchers: WatchListMember[];
   /**
    * Persist `nextWatcherIds` as the record's complete new watch list. Already
@@ -995,6 +1030,7 @@ export function WatchersWidget({
         <Box sx={{ mt: 1.5 }}>
           {projectId ? (
             <AsyncEntitySelect<WatcherPick>
+              key="project-watchers"
               id={`${entityKind}-watchers-add`}
               label="Add a watcher"
               placeholder="Search project contacts or internal users…"
@@ -1002,7 +1038,9 @@ export function WatchersWidget({
               value=""
               onChange={addWatcher}
               disabled={isSaving}
-              useSearch={useSearchProjectWatchers}
+              useSearch={
+                includeSecurityContacts ? useSearchProjectWatchersWithSecurity : useSearchProjectWatchers
+              }
               searchExtra={projectId}
               getId={(p) => p.id}
               getLabel={(p) => p.label}
@@ -1012,6 +1050,7 @@ export function WatchersWidget({
             />
           ) : (
             <AsyncEntitySelect<BeUser>
+              key="internal-watchers"
               id={`${entityKind}-watchers-add`}
               label="Add a watcher"
               placeholder="Search internal users…"

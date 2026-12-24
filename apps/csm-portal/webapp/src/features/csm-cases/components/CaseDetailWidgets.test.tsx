@@ -440,6 +440,50 @@ describe("WatchersWidget", () => {
     expect(onChange).toHaveBeenCalledWith({ userId: "c-1", action: "add" });
   });
 
+  it("marks an internal user who is also a project contact as internal, once", () => {
+    vi.mocked(useSearchProjectContacts).mockReturnValue({
+      data: [{ id: "i-1", name: "Ivy Staff", email: "ivy.staff@example.com", registrationState: "REGISTERED" }],
+    } as unknown as ReturnType<typeof useSearchProjectContacts>);
+    mockUseSearchInternalUsers.mockReturnValue({
+      data: [{ id: "i-1", firstName: "Ivy", lastName: "Staff", email: "ivy.staff@example.com" }],
+      isFetching: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useSearchInternalUsersByName>);
+    renderWithRouter(<WatchersWidget entityKind="case" projectId="p-1" watchers={[]} onChange={vi.fn()} />);
+    const options = openWatcherPicker();
+    expect(options).toHaveLength(1);
+    expect(within(options[0]).getByRole("img", { name: "Technical Team" })).toBeInTheDocument();
+  });
+
+  it("offers security-only contacts only when includeSecurityContacts is set", () => {
+    vi.mocked(useSearchProjectContacts).mockReturnValue({
+      data: [
+        {
+          id: "s-1",
+          name: "Sam Security",
+          email: "sam.security@example.com",
+          registrationState: "REGISTERED",
+          roles: ["SECURITY_CONTACT"],
+        },
+      ],
+    } as unknown as ReturnType<typeof useSearchProjectContacts>);
+    mockUseSearchInternalUsers.mockReturnValue({
+      data: [],
+      isFetching: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useSearchInternalUsersByName>);
+    const { unmount } = renderWithRouter(
+      <WatchersWidget entityKind="case" projectId="p-1" watchers={[]} onChange={vi.fn()} />,
+    );
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /add a watcher/i }));
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    unmount();
+    renderWithRouter(
+      <WatchersWidget entityKind="case" projectId="p-1" includeSecurityContacts watchers={[]} onChange={vi.fn()} />,
+    );
+    expect(openWatcherPicker().map((o) => o.textContent)).toEqual(["Sam Security (sam.security@example.com)"]);
+  });
+
   it("names the record type in its empty state", () => {
     renderWithRouter(<WatchersWidget entityKind="case" watchers={[]} />);
     expect(screen.getByText("No one is watching this case.")).toBeInTheDocument();

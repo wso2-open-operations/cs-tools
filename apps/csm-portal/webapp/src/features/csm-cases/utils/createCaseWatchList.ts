@@ -102,12 +102,17 @@ export function eligibleContactWatchers(
 export function securityContactWatchers(
   contacts: readonly BeProjectContact[] | undefined,
 ): WatcherCandidate[] {
-  return contactWatchers(
-    contacts,
-    (c) =>
-      isRegisteredContact(c) &&
-      watcherKey(c.email ?? "") !== "" &&
-      (c.roles ?? []).some((r) => r.trim().toUpperCase() === "SECURITY_CONTACT"),
+  return contactWatchers(contacts, isEligibleSecurityContactWatcher);
+}
+
+/** A registered security contact with an address, as {@link securityContactWatchers} keeps. */
+export function isEligibleSecurityContactWatcher(
+  contact: Pick<BeProjectContact, "registrationState" | "email" | "roles">,
+): boolean {
+  return (
+    isRegisteredContact(contact) &&
+    watcherKey(contact.email ?? "") !== "" &&
+    (contact.roles ?? []).some((r) => r.trim().toUpperCase() === "SECURITY_CONTACT")
   );
 }
 
