@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { clampSearchQuery } from "@utils/searchQuery";
 import type {
   BeChangeRequestApproval,
   BeChangeRequestCategory,
@@ -1724,6 +1725,8 @@ export function buildChangeRequestSearchFilters(
   filters: ChangeRequestFilters,
   debouncedSearch: string,
 ): NonNullable<BeChangeRequestSearchPayload["filters"]> {
+  // Never send a free-text query longer than the backend accepts.
+  debouncedSearch = clampSearchQuery(debouncedSearch);
   // SRE team and tag share the one generic `filters` array, so both entries
   // are collected here rather than each spreading its own `filters` key.
   const fieldFilters = [

@@ -591,3 +591,17 @@ describe("resolveCaseFilterDates", () => {
     );
   });
 });
+
+describe("buildCaseSearchFilters — searchQuery length cap", () => {
+  it("caps a 250 character free-text query at 200 characters", () => {
+    const result = buildCaseSearchFilters(DEFAULT_CASES_FILTERS, "word ".repeat(50), undefined);
+    expect(result.searchQuery).toHaveLength(199);
+    expect(("word ".repeat(50)).startsWith(result.searchQuery as string)).toBe(true);
+  });
+
+  it("sends a 200 character free-text query unchanged", () => {
+    const q = "w".repeat(100) + " " + "x".repeat(99);
+    expect(q).toHaveLength(200);
+    expect(buildCaseSearchFilters(DEFAULT_CASES_FILTERS, q, undefined).searchQuery).toBe(q);
+  });
+});
