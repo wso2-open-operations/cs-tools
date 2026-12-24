@@ -3404,6 +3404,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
               "Manage watchers…" in the action bar just jumps to this tab. */}
           <WatchersWidget
             entityKind="case"
+            projectId={c.projectId}
             watchers={c.watchers}
             onChange={canWrite ? onChangeWatchers : undefined}
             isSaving={patchCase.isPending}

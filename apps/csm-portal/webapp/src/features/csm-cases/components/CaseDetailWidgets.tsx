@@ -69,7 +69,9 @@ import {
 import { Link as RouterLink } from "react-router";
 import { formatBytes } from "@utils/formatBytes";
 import DirectoryEntityChip from "@features/csm-admin/components/DirectoryEntityChip";
-import { useSearchUsersByName } from "@api/useSearchUsersByName";
+import { useSearchInternalUsersByName, useSearchUsersByName } from "@api/useSearchUsersByName";
+import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
+import { isEligibleWatcher, watcherLabel } from "@features/csm-cases/utils/createCaseWatchList";
 import { userLabel } from "@features/csm-operations/utils/incidentFormOptions";
 import AttachmentPreviewDialog from "@features/csm-cases/components/AttachmentPreviewDialog";
 import {
@@ -676,8 +678,55 @@ export type WatchedEntityKind = keyof typeof WATCH_LIST_RULES;
  * `entityKind` selects the rules in {@link WATCH_LIST_RULES}; nothing else
  * about this component varies by record type.
  */
+/** One person offered by the project-scoped watcher picker. */
+interface WatcherPick {
+  id: string;
+  label: string;
+  internal: boolean;
+}
+
+/**
+ * Watcher candidates for a record in a project: the project's eligible
+ * registered contacts (filtered locally by the typed term) followed by internal
+ * users (searched on the server). Users outside the project are never offered.
+ * `projectId` arrives through AsyncEntitySelect's `searchExtra`.
+ */
+function useSearchProjectWatchers(
+  query: string,
+  enabled: boolean,
+  projectId?: string,
+): { data: WatcherPick[] | undefined; isFetching: boolean; isError: boolean } {
+  const contacts = useSearchProjectContacts(projectId || undefined);
+  const internal = useSearchInternalUsersByName(query, enabled);
+  const data = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const out: WatcherPick[] = [];
+    const seen = new Set<string>();
+    for (const c of contacts.data ?? []) {
+      const email = (c.email ?? "").trim();
+      if (!c.id || seen.has(c.id) || !isEligibleWatcher(c)) continue;
+      const name = (c.name ?? "").trim();
+      if (q && !name.toLowerCase().includes(q) && !email.toLowerCase().includes(q)) continue;
+      seen.add(c.id);
+      out.push({ id: c.id, label: watcherLabel({ name, email }), internal: false });
+    }
+    for (const u of internal.data ?? []) {
+      if (!u.id || seen.has(u.id)) continue;
+      seen.add(u.id);
+      out.push({ id: u.id, label: userLabel(u), internal: true });
+    }
+    return out;
+  }, [contacts.data, internal.data, query]);
+  return {
+    data,
+    isFetching: contacts.isFetching || internal.isFetching,
+    isError: contacts.isError && internal.isError,
+  };
+}
+
 export function WatchersWidget({
   entityKind,
+  projectId,
   watchers,
   onReplace,
   onChange,
@@ -693,6 +742,12 @@ export function WatchersWidget({
   showCount?: boolean;
   /** Which record's watch list this is. Drives the copy and the rules. */
   entityKind: WatchedEntityKind;
+  /**
+   * The record's project. When set, the add picker offers only that project's
+   * registered contacts and internal users. Without it (records that carry no
+   * project) the picker searches every user.
+   */
+  projectId?: string;
   watchers: WatchListMember[];
   /**
    * Persist `nextWatcherIds` as the record's complete new watch list. Already
@@ -932,26 +987,45 @@ export function WatchersWidget({
       )}
       {canEdit && (
         <Box sx={{ mt: 1.5 }}>
-          <AsyncEntitySelect<BeUser>
-            id={`${entityKind}-watchers-add`}
-            label="Add a watcher"
-            placeholder="Search people…"
-            // Held at "" so the field clears itself after each pick and reads
-            // as an "add another" control rather than a current selection.
-            value=""
-            onChange={addWatcher}
-            disabled={isSaving}
-            useSearch={useSearchUsersByName}
-            // useSearchUsersByName drops any user without an id, so every
-            // option here is guaranteed to have one.
-            getId={(u) => u.id!}
-            getLabel={userLabel}
-            getOptionIcon={(u) =>
-              u.userType === "internal" ? <TechnicalTeamBadge /> : <User size={14} />
-            }
-            excludeIds={watcherIds}
-            helperText={`Notified on updates to this ${rules.noun}.`}
-          />
+          {projectId ? (
+            <AsyncEntitySelect<WatcherPick>
+              id={`${entityKind}-watchers-add`}
+              label="Add a watcher"
+              placeholder="Search project contacts or internal users…"
+              // Held at "" so the field clears itself after each pick.
+              value=""
+              onChange={addWatcher}
+              disabled={isSaving}
+              useSearch={useSearchProjectWatchers}
+              searchExtra={projectId}
+              getId={(p) => p.id}
+              getLabel={(p) => p.label}
+              getOptionIcon={(p) => (p.internal ? <TechnicalTeamBadge /> : <User size={14} />)}
+              excludeIds={watcherIds}
+              helperText={`Offers this project's registered contacts and internal users. Notified on updates to this ${rules.noun}.`}
+            />
+          ) : (
+            <AsyncEntitySelect<BeUser>
+              id={`${entityKind}-watchers-add`}
+              label="Add a watcher"
+              placeholder="Search people…"
+              // Held at "" so the field clears itself after each pick and reads
+              // as an "add another" control rather than a current selection.
+              value=""
+              onChange={addWatcher}
+              disabled={isSaving}
+              useSearch={useSearchUsersByName}
+              // useSearchUsersByName drops any user without an id, so every
+              // option here is guaranteed to have one.
+              getId={(u) => u.id!}
+              getLabel={userLabel}
+              getOptionIcon={(u) =>
+                u.userType === "internal" ? <TechnicalTeamBadge /> : <User size={14} />
+              }
+              excludeIds={watcherIds}
+              helperText={`Notified on updates to this ${rules.noun}.`}
+            />
+          )}
         </Box>
       )}
       {belowFloorAfterRemoval && canEdit && watchers.length > 0 && (

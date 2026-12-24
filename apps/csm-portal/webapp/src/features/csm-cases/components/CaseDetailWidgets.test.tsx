@@ -37,7 +37,8 @@ import {
   TagsWidget,
   WatchersWidget,
 } from "@features/csm-cases/components/CaseDetailWidgets";
-import { useSearchUsersByName } from "@api/useSearchUsersByName";
+import { useSearchInternalUsersByName, useSearchUsersByName } from "@api/useSearchUsersByName";
+import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
 import type {
   DeletedAttachmentsTab,
   WatchListMember,
@@ -83,6 +84,10 @@ function AttachmentsWidgetHarness({
 
 vi.mock("@api/useSearchUsersByName", () => ({
   useSearchUsersByName: vi.fn(),
+  useSearchInternalUsersByName: vi.fn(),
+}));
+vi.mock("@features/csm-projects/api/useSearchProjectContacts", () => ({
+  useSearchProjectContacts: vi.fn(),
 }));
 
 const mockUseSearchUsersByName = vi.mocked(useSearchUsersByName);
@@ -410,6 +415,31 @@ describe("WatchersWidget", () => {
 
   beforeEach(() => {
     mockCandidates();
+  });
+
+  it("with a project, offers only its registered contacts and internal users", () => {
+    vi.mocked(useSearchProjectContacts).mockReturnValue({
+      data: [
+        { id: "c-1", name: "Pat Contact", email: "pat.contact@example.com", registrationState: "REGISTERED" },
+        { id: "c-2", name: "Unregistered One", email: "unreg@example.com", registrationState: "INVITED" },
+      ],
+      isFetching: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useSearchProjectContacts>);
+    vi.mocked(useSearchInternalUsersByName).mockReturnValue({
+      data: [{ id: "i-1", firstName: "Ivy", lastName: "Staff", email: "ivy.staff@example.com" }],
+      isFetching: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useSearchInternalUsersByName>);
+    const onChange = vi.fn();
+    renderWithRouter(
+      <WatchersWidget entityKind="case" projectId="p-1" watchers={[]} onChange={onChange} />,
+    );
+    const names = openWatcherPicker().map((o) => o.textContent);
+    expect(names).toEqual(["Pat Contact (pat.contact@example.com)", "Ivy Staff"]);
+    expect(mockUseSearchUsersByName).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("option", { name: /Pat Contact/ }));
+    expect(onChange).toHaveBeenCalledWith({ userId: "c-1", action: "add" });
   });
 
   it("names the record type in its empty state", () => {
