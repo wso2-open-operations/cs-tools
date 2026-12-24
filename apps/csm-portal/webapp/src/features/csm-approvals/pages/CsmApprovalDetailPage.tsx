@@ -19,6 +19,7 @@ import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
 import type { JSX } from "react";
 import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
+import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import SemanticChip from "@components/SemanticChip";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { sanitizeBannerHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
@@ -49,6 +50,9 @@ function Field({ label, children }: { label: string; children: string | JSX.Elem
 
 /** The banner as the portal will draw it, or the announcement's subject and description. */
 function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element | null {
+  // A project page needs a viewing role, which an approver on their own does not
+  // hold, so for them a key is shown as text rather than a link that would 403.
+  const { canViewPlgOverview: canOpenProjects } = usePortalAccess();
   const banner = request.banner;
   const announcement = request.announcement;
   if (banner) {
@@ -94,14 +98,18 @@ function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element |
               {announcement.projects.map((project, index) => (
                 <span key={project.id}>
                   {index > 0 && ", "}
-                  <Link
-                    component={RouterLink}
-                    to={`/customers/projects/${encodeURIComponent(project.id)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {project.key}
-                  </Link>
+                  {canOpenProjects ? (
+                    <Link
+                      component={RouterLink}
+                      to={`/customers/projects/${encodeURIComponent(project.id)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {project.key}
+                    </Link>
+                  ) : (
+                    project.key
+                  )}
                 </span>
               ))}
               {announcement.projectsMore ? ` and ${announcement.projectsMore} more` : ""}

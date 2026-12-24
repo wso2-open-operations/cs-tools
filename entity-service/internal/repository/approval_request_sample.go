@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
@@ -62,9 +63,13 @@ func (r *approvalRequestRepo) selectedProjects(ctx context.Context, definition [
 	if json.Unmarshal(definition, &def) != nil || def.Scope != "specific" {
 		return nil, 0
 	}
+	// Each project once, by UUID: the same id repeated must not count as more.
 	ids := make([]string, 0, len(def.ProjectIDs))
+	seen := make(map[string]bool, len(def.ProjectIDs))
 	for _, id := range def.ProjectIDs {
-		if approvalUUIDPattern.MatchString(id) {
+		key := strings.ToLower(id)
+		if approvalUUIDPattern.MatchString(id) && !seen[key] {
+			seen[key] = true
 			ids = append(ids, id)
 		}
 	}
@@ -88,6 +93,9 @@ func (r *approvalRequestRepo) selectedProjects(ctx context.Context, definition [
 			return nil, 0
 		}
 		out = append(out, p)
+	}
+	if rows.Err() != nil {
+		return nil, 0
 	}
 	return out, more
 }

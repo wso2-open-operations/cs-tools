@@ -22,7 +22,11 @@ import "@testing-library/jest-dom/vitest";
 import type { ApprovalRequest } from "@features/csm-approvals/types/approvalRequests";
 import CsmApprovalDetailPage from "./CsmApprovalDetailPage";
 
-const mocks = vi.hoisted(() => ({ request: undefined as unknown }));
+const mocks = vi.hoisted(() => ({ request: undefined as unknown, canViewProjects: true }));
+
+vi.mock("@context/current-user/usePortalAccess", () => ({
+  usePortalAccess: () => ({ canViewPlgOverview: mocks.canViewProjects }),
+}));
 
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class extends Error {},
@@ -85,6 +89,15 @@ describe("CsmApprovalDetailPage", () => {
     expect(screen.queryByText(/Raw html summary/)).not.toBeInTheDocument();
     expect(screen.getByText("Changes requested by")).toBeInTheDocument();
     expect(screen.getByText("What needs to change")).toBeInTheDocument();
+  });
+
+  it("shows the project keys as plain text to someone who cannot open projects", () => {
+    mocks.request = base;
+    mocks.canViewProjects = false;
+    renderPage();
+    expect(screen.getByTestId("approval-projects")).toHaveTextContent("ACME-1, BETA-2");
+    expect(screen.queryByRole("link", { name: "ACME-1" })).not.toBeInTheDocument();
+    mocks.canViewProjects = true;
   });
 
   it("shows no sample link when the dry run has not made one", () => {
