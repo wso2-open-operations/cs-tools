@@ -65,6 +65,8 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 	// (the notification service may accept more domains than these two) takes the
 	// places left, so it can never push a company approver out.
 	var emails, others []string
+	// Counts only, never addresses: they say where an empty list came from.
+	var roleMembers, noEmail, malformed, requesterSkipped int
 	for _, roleID := range r.roleIDs {
 		members, err := r.scim.GetRole(ctx, roleID)
 		if err != nil {
@@ -73,15 +75,22 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 			continue
 		}
 		for _, m := range members {
+			roleMembers++
 			email := strings.TrimSpace(m.Email)
 			if email == "" {
+				noEmail++
 				continue
 			}
 			if _, err := mail.ParseAddress(email); err != nil {
+				malformed++
 				continue
 			}
 			key := strings.ToLower(email)
-			if _, dup := seen[key]; dup || key == requester {
+			if key == requester {
+				requesterSkipped++
+				continue
+			}
+			if _, dup := seen[key]; dup {
 				continue
 			}
 			seen[key] = struct{}{}
@@ -98,7 +107,12 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 	if room := maxApproverEmails - len(emails); len(others) > room {
 		others = others[:room]
 	}
-	return append(emails, others...)
+	out := append(emails, others...)
+	if len(out) == 0 {
+		slog.WarnContext(ctx, "no approver email resolved; nobody will be emailed about the approval request",
+			"roleCount", len(r.roleIDs), "roleMembers", roleMembers, "withoutEmail", noEmail, "malformed", malformed, "requesterSkipped", requesterSkipped)
+	}
+	return out
 }
 
 // hasCompanyDomain reports whether a lower-cased address is in one of the
