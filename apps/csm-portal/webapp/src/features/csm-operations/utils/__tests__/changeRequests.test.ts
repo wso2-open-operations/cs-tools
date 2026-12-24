@@ -2061,3 +2061,15 @@ describe("standard changes: clone, draft key and the Schedule label", () => {
     expect(requestApprovalSchedulesDirectly(cr)).toBe(expected);
   });
 });
+
+describe("buildChangeRequestSearchFilters — searchQuery length cap", () => {
+  it("caps a 250 character query at 200 characters", () => {
+    const out = buildChangeRequestSearchFilters(DEFAULT_CR_FILTERS, "a".repeat(250));
+    expect(out.searchQuery).toBe("a".repeat(200));
+  });
+
+  it("sends a 200 character query unchanged", () => {
+    const q = "b".repeat(200);
+    expect(buildChangeRequestSearchFilters(DEFAULT_CR_FILTERS, q).searchQuery).toBe(q);
+  });
+});

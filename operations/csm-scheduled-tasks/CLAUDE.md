@@ -290,6 +290,8 @@ schedules assume `TZ=UTC` like every other here.
   toward the weekend minimums, get no invitation or cancellation, and are not in the weekend
   record; IaaS and PaaS turns are not listed. The SRE read happens only when the summary is
   being sent, and a failed read is logged and the summary goes without the SRE column.
+  The card's "Who gets it" preview lists the same codes (`SRE_WEEKEND` in the webapp's
+  `RotaReminderSendNow.tsx`): change both together.
 - **Settings saved on the Rota Settings tab win.** Every run first reads
   `GET /team-schedule/reminder-settings/{family}` (entity-service, migration 0242; the
   "CRE rota reminders" card, editable by a CSM admin or the CRE rota admin). When something

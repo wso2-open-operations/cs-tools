@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Alert,
   Box,
@@ -930,7 +931,7 @@ export default function QuickNav(): JSX.Element | null {
                   setActive(0);
                   setForceFreeText(false);
                 }}
-                inputProps={{ "aria-label": "Quick nav search" }}
+                inputProps={{ "aria-label": "Quick nav search", maxLength: SEARCH_QUERY_MAX_LENGTH }}
               />
             </Box>
 

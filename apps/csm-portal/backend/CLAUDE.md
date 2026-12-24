@@ -1018,14 +1018,14 @@ already established for its own `/health` vs `/health/database`:
   whatever orchestrator) should wire up as the restart/drain-triggering probe.
 - **`GET /health/dependencies`** (`internal/handler/health.go`) — aggregates this backend's own
   upstream integrations: `"SCIM Service"`, `"Updates Service"`, `"CSM Notification Service"`,
-  `"CSM Integration Service"`, `"Engineering Entity Service"`, `"CSM AI Integration Service"`, `"Entity Service"` — the response's `name` values are
+  `"CSM Integration Service"`, `"Engineering Entity Service"`, `"CSM AI Integration Service"`, `"Customer Entity Service"` — the response's `name` values are
   human-readable display names, not package/env-var identifiers, so use these exact strings (not
   `csm-notification-service` or similar) when checking a caller against this response. `"Entity
   Service"` is this backend's own core `entity-service`, pinged on its dependency-free `GET /health`
   (main port): it proves the service is up, not its database. Each
   listed dependency reports one of `ok`/`down`/`not_configured` — `not_configured` when that
   dependency's base URL env var is unset (`CSM_NOTIFICATION_SERVICE_BASE_URL`/
-  `CSM_INTEGRATION_SERVICE_BASE_URL`/`ENGINEERING_ENTITY_BASE_URL`/`CSM_AI_INTEGRATION_SERVICE_BASE_URL`, all optional; SCIM/Updates/Entity Service are
+  `CSM_INTEGRATION_SERVICE_BASE_URL`/`ENGINEERING_ENTITY_BASE_URL`/`CSM_AI_INTEGRATION_SERVICE_BASE_URL`, all optional; SCIM/Updates/Customer Entity Service are
   always configured so only ever report `ok`/`down`). Checks run concurrently, each bounded by its
   own 5s timeout so one slow upstream can't hang the whole response. Overall `status` is `degraded`
   (HTTP `503`) if any dependency is `down`; `not_configured` never counts as a failure on its own.

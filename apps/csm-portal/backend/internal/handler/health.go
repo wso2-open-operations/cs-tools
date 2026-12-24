@@ -90,7 +90,7 @@ type HealthDependenciesResponse struct {
 // wire it up as the restart-triggering probe.
 //
 // entity-service (this repo's own core entity service, distinct from
-// Engineering Entity Service) is checked too, as "Entity Service", through
+// Engineering Entity Service) is checked too, as "Customer Entity Service", through
 // its dependency-free GET /health on the main service port. That proves the
 // service is up and serving; it does not probe its database (that is
 // GET /health/database, on entity-service's separate health listener).
@@ -188,7 +188,7 @@ func computeHealthDependencies(ctx context.Context, h *HealthHandler) (HealthDep
 		{"CSM Integration Service", h.integration},
 		{"Engineering Entity Service", h.engineering},
 		{"CSM AI Integration Service", h.ai},
-		{"Entity Service", h.entity},
+		{"Customer Entity Service", h.entity},
 	}
 
 	deps := make([]DependencyHealth, len(checks))
