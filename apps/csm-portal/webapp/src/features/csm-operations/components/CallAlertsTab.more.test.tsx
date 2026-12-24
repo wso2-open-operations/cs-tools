@@ -89,7 +89,7 @@ describe("CallAlertsTab current level", () => {
   it("puts the Now marker and the highlight on the current level only", async () => {
     api.get.mockResolvedValue({ chains: [base] });
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
-    const section = await screen.findByRole("region", { name: "Current call chain" });
+    const section = await screen.findByRole("region", { name: "Current CRE call chain" });
     const l0 = within(section).getByRole("row", { name: /Amy Example/ });
     const l1 = within(section).getByRole("row", { name: /Bo Example/ });
     expect(within(section).getAllByText("Now")).toHaveLength(1);
@@ -103,7 +103,7 @@ describe("CallAlertsTab current level", () => {
   it("shows no Now marker on a chain that is not running", async () => {
     api.get.mockResolvedValue({ chains: [{ ...base, status: "acknowledged", endedAt: "2026-12-09T08:10:00Z" }] });
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
-    await screen.findByRole("region", { name: "Latest call chain" });
+    await screen.findByRole("region", { name: "Latest CRE call chain" });
     expect(screen.queryByText("Now")).not.toBeInTheDocument();
   });
 });
@@ -178,14 +178,14 @@ describe("CallAlertsTab levels table", () => {
   ])("labels the %s channel as '%s'", async (channel, label) => {
     api.get.mockResolvedValue({ chains: [{ ...base, channel }] });
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
-    const section = await screen.findByRole("region", { name: "Current call chain" });
+    const section = await screen.findByRole("region", { name: "Current CRE call chain" });
     expect(within(section).getByText(`CRE ladder · P1 · ${label}`)).toBeInTheDocument();
   });
 
   it("shows 'Logged only (nobody contacted)' for a called step on a log-only chain", async () => {
     api.get.mockResolvedValue({ chains: [{ ...base, channel: "log" }] });
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
-    const section = await screen.findByRole("region", { name: "Current call chain" });
+    const section = await screen.findByRole("region", { name: "Current CRE call chain" });
     const row = within(section).getByRole("row", { name: /Amy Example/ });
     expect(within(row).getByText("Logged only (nobody contacted)")).toBeInTheDocument();
     expect(within(row).queryByText("Called")).not.toBeInTheDocument();

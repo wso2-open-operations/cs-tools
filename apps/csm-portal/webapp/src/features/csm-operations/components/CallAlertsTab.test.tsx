@@ -89,6 +89,26 @@ const earlier: CallAlertChain = {
   ],
 };
 
+const sreFinished: CallAlertChain = {
+  ...earlier,
+  chainId: `SRE:case:${ID}:1765267201`,
+  ladder: "SRE",
+  priority: "CATASTROPHIC",
+  status: "finished",
+  endReason: undefined,
+  startedAt: "2026-12-09T08:00:01Z",
+  endedAt: "2026-12-09T08:05:00Z",
+  levels: [
+    { level: "L1", role: "L1 Support", at: "2026-12-09T08:00:01Z", calls: [], issues: ["NO_RECIPIENTS"] },
+    {
+      level: "L2",
+      role: "L2 Support",
+      at: "2026-12-09T08:05:00Z",
+      calls: [{ name: "Dee Example", attempt: 1, at: "2026-12-09T08:05:00Z", outcome: "called" }],
+    },
+  ],
+};
+
 beforeEach(() => {
   api.get.mockReset();
   api.post.mockReset();
@@ -106,7 +126,7 @@ describe("CallAlertsTab", () => {
   it("shows where a ringing chain is, who each level calls and how it went", async () => {
     api.get.mockResolvedValue({ chains: [running] });
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
-    const current = await screen.findByRole("region", { name: "Current call chain" });
+    const current = await screen.findByRole("region", { name: "Current CRE call chain" });
     expect(within(current).getByText("Calling · L0")).toBeInTheDocument();
     expect(within(current).getByText(/CRE ladder/)).toBeInTheDocument();
     expect(within(current).getByText(/Next call/)).toBeInTheDocument();
@@ -116,7 +136,7 @@ describe("CallAlertsTab", () => {
     expect(within(current).getByText("No phone number")).toBeInTheDocument();
     const l1 = within(current).getByRole("row", { name: /Bo Example/ });
     expect(within(l1).getByText("Scheduled")).toBeInTheDocument();
-    expect(within(current).getByRole("button", { name: "Stop calls" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled();
   });
 
   it("opens the stop dialog from the tab", async () => {
@@ -129,7 +149,7 @@ describe("CallAlertsTab", () => {
   it("says why an ended chain ended, and keeps only a quiet stop for calls the tab may not show", async () => {
     api.get.mockResolvedValue({ chains: [earlier] });
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
-    const current = await screen.findByRole("region", { name: "Latest call chain" });
+    const current = await screen.findByRole("region", { name: "Latest CRE call chain" });
     expect(within(current).getByText("Acknowledged", { selector: ".MuiChip-label" })).toBeInTheDocument();
     expect(within(current).getByText(/Ended .*: Acknowledged/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop calls" })).not.toBeInTheDocument();
@@ -170,10 +190,46 @@ describe("CallAlertsTab", () => {
     expect(await screen.findByText("You don't have access to call alerts.")).toBeInTheDocument();
   });
 
-  it("offers Stop calls when any chain is running, even if a finished one is listed first", async () => {
+  // An S0 case rings the CRE and the SRE ladder at once.
+  it.each([
+    ["SRE listed first", (cre: CallAlertChain, sre: CallAlertChain) => [sre, cre]],
+    ["CRE listed first", (cre: CallAlertChain, sre: CallAlertChain) => [cre, sre]],
+  ])("shows both ladders in full, CRE first (%s)", async (_name, order) => {
+    api.get.mockResolvedValue({ chains: order({ ...earlier, startedAt: sreFinished.startedAt }, sreFinished) });
+    wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
+    const cre = await screen.findByRole("region", { name: "Latest CRE call chain" });
+    const sre = screen.getByRole("region", { name: "Latest SRE call chain" });
+    expect(within(cre).getByText("Acknowledged", { selector: ".MuiChip-label" })).toBeInTheDocument();
+    expect(within(cre).getByText("Cal Example")).toBeInTheDocument();
+    expect(within(sre).getByText("Nobody answered")).toBeInTheDocument();
+    expect(within(sre).getByText("Dee Example")).toBeInTheDocument();
+    expect(cre.compareDocumentPosition(sre) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Earlier call chains" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Stop calls anyway" })).toHaveLength(1);
+  });
+
+  it("offers one Stop calls for the record while either ladder rings", async () => {
+    api.get.mockResolvedValue({ chains: [sreFinished, running] });
+    wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
+    await screen.findByRole("region", { name: "Current CRE call chain" });
+    expect(screen.getByRole("region", { name: "Latest SRE call chain" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Stop calls" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Stop calls anyway" })).not.toBeInTheDocument();
+  });
+
+  it("folds only the older chains of each ladder", async () => {
+    api.get.mockResolvedValue({ chains: [sreFinished, { ...sreFinished, chainId: "SRE:old", status: "replaced" }, running, earlier] });
+    wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
+    const list = await screen.findByRole("region", { name: "Earlier call chains" });
+    expect(within(list).getAllByRole("button")).toHaveLength(2);
+    expect(within(list).getByRole("button", { name: /Replaced by a newer chain.*SRE ladder/ })).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: /Acknowledged.*CRE ladder/ })).toBeInTheDocument();
+  });
+
+  it("shows a ladder's running chain in full, even if a finished one is listed first", async () => {
     api.get.mockResolvedValue({ chains: [earlier, running] });
     wrap(<CallAlertsTab targetType="case" targetId={ID} noun="case" />);
-    await screen.findByRole("region", { name: "Latest call chain" });
+    await screen.findByRole("region", { name: "Current CRE call chain" });
     expect(screen.getByRole("button", { name: "Stop calls" })).toBeEnabled();
   });
 

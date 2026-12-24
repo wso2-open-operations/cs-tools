@@ -323,7 +323,9 @@ The case and incident pages have a **Call alerts** tab, shown to the same
 people who may stop that record's calls: the portal admin and the CRE and CS
 heads on both, a CRE rota admin on a case, an SRE rota admin on an incident. It shows where the chain is (the level being
 called now, or how it ended), who each level calls, when, and how each call
-went, with **Stop calls** while it rings, and the earlier chains below.
+went, with **Stop calls** while it rings, and the earlier chains below. An S0
+case rings both ladders, so both are shown in full, CRE first, under one **Stop
+calls** that ends both.
 When no listed chain is running (or none is listed), a quieter **Stop calls
 anyway** stays: a chain can ring with no state shown here, since a report
 can be dropped, and a stop acts on the record, not on a listed chain.

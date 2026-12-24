@@ -157,7 +157,8 @@ that a call went out is kept even on an ended chain. A new chain for the same re
 marks the running one replaced.
 
 **CUS-449** The portal shall show a record's chains (newest first, at most 10) only to the people
-who may stop that record's calls (CUS-443); anyone else is refused.
+who may stop that record's calls (CUS-443); anyone else is refused. They see every ladder that
+called for it: an S0 case's CRE and SRE chains are both shown in full, the older ones folded below.
 
 ## 4. Public holidays
 
