@@ -16,7 +16,10 @@
 
 package notifications
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // ApprovalEmailData fills the approval request email (sent to approvers) and
 // the decision email (sent to the requester).
@@ -29,6 +32,10 @@ type ApprovalEmailData struct {
 	// Audience is, for an announcement, who it will be sent to (the criteria
 	// chosen and how many projects they resolve to). Optional.
 	Audience string
+	// Projects are, for an announcement sent to specific projects, the ones
+	// chosen, each linked; ProjectsMore counts any beyond those named.
+	Projects     []ApprovalProjectLink
+	ProjectsMore int
 	// Requester is who asked, on the approvers' email.
 	Requester string
 	// Creator is who created the banner or wrote the announcement (a name or an
@@ -46,6 +53,12 @@ type ApprovalEmailData struct {
 	// IntendedFor, when non-empty, shows an "Expected sent to" row — see
 	// RenderCommentAddedEmail's own doc comment for the convention.
 	IntendedFor string
+}
+
+// ApprovalProjectLink is one project, by key, linked to its page in the portal.
+type ApprovalProjectLink struct {
+	Key string
+	URL string
 }
 
 // ApprovalPortalLink is one portal's start page, labelled for the email.
@@ -120,6 +133,8 @@ func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string 
 	tmpl = applyOptionalBlock(tmpl, "NOTE", d.Note)
 	tmpl = applyOptionalBlock(tmpl, "CREATED_BY", d.Creator)
 	tmpl = applyOptionalBlock(tmpl, "AUDIENCE", d.Audience)
+	projects := approvalProjectsHTML(d.Projects, d.ProjectsMore)
+	tmpl = applyOptionalBlock(tmpl, "PROJECTS", projects)
 	tmpl = applyOptionalBlock(tmpl, "NEXT_STEPS", w.NextSteps)
 	tmpl = applyOptionalBlock(tmpl, "SAMPLE", d.SampleLink)
 	portalLinks := approvalPortalLinksHTML(d.PortalLinks)
@@ -136,6 +151,7 @@ func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string 
 		"<!-- [REQUESTER] -->", escapeHTML(d.Requester),
 		"<!-- [CREATED_BY] -->", escapeHTML(d.Creator),
 		"<!-- [AUDIENCE] -->", escapeHTML(d.Audience),
+		"<!-- [PROJECTS] -->", projects,
 		"<!-- [DECISION] -->", escapeHTML(decisionLabel(d.Decision)),
 		"<!-- [DECIDED_BY] -->", escapeHTML(d.DecidedBy),
 		"<!-- [LINK] -->", escapeHTML(d.Link),
@@ -171,4 +187,30 @@ func approvalPortalLinksHTML(links []ApprovalPortalLink) string {
 	}
 	return `<p style="margin:0 0 16px;font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;color:#344054;">Once it is published, this banner will appear on ` +
 		strings.Join(parts, " and ") + `.</p>`
+}
+
+// approvalProjectsHTML is the chosen projects' keys, each a link to the
+// project, with how many more there are. Keys and URLs are escaped here, so the
+// result is inserted as is. A project with no URL is shown as plain text.
+func approvalProjectsHTML(projects []ApprovalProjectLink, more int) string {
+	var parts []string
+	for _, p := range projects {
+		key := strings.TrimSpace(p.Key)
+		if key == "" {
+			continue
+		}
+		if strings.TrimSpace(p.URL) == "" {
+			parts = append(parts, escapeHTML(key))
+			continue
+		}
+		parts = append(parts, `<a href="`+escapeHTML(p.URL)+`" target="_blank" style="color:#1B2A49;font-weight:700;">`+escapeHTML(key)+`</a>`)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	out := strings.Join(parts, ", ")
+	if more > 0 {
+		out += " and " + strconv.Itoa(more) + " more"
+	}
+	return out
 }

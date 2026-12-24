@@ -275,3 +275,21 @@ func TestDispatcher_ApprovalRequested_DebugModeStandsInForMissingApprovers(t *te
 		}
 	})
 }
+
+func TestDispatcher_ApprovalRequested_LinksTheSelectedProjects(t *testing.T) {
+	email := &mockEmailSender{}
+	d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+	rec := eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+		`"approvalId":"` + approvalTestID + `","entityType":"announcement","entityId":"c0ffee00-0000-4000-8000-000000000001",` +
+		`"title":"Maintenance","requestedBy":"req@example.com","requestedOn":"2026-12-10T09:30:00Z","recipients":["a1@example.com"],` +
+		`"audience":"Specific projects (2 selected)","projects":[{"id":"p-1","key":"ACME-1"},{"id":"p-2","key":"BETA-2"}],"projectsMore":4}}`)}
+	if err := d.Handle(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	body := email.calls[0].htmlBody
+	for _, want := range []string{">ACME-1</a>", ">BETA-2</a>", "p-1", "p-2", "Specific projects (2 selected)", " and 4 more"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body does not contain %q", want)
+		}
+	}
+}

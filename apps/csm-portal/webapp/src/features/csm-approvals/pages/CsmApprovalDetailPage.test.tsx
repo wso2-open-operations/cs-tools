@@ -54,7 +54,12 @@ const base: ApprovalRequest = {
     subject: "Version end of life",
     description: "<p>Body</p>",
     dryRunCaseId: "case-1",
-    audience: "All customer projects (12 projects)",
+    audience: "Specific projects (2 selected)",
+    projects: [
+      { id: "p-1", key: "ACME-1" },
+      { id: "p-2", key: "BETA-2" },
+    ],
+    projectsMore: 3,
   },
 };
 
@@ -72,7 +77,10 @@ describe("CsmApprovalDetailPage", () => {
   it("shows who it is sent to and the sample link, not the html summary, and says changes were requested", () => {
     mocks.request = base;
     renderPage();
-    expect(screen.getByText("All customer projects (12 projects)")).toBeInTheDocument();
+    expect(screen.getByText("Specific projects (2 selected)")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ACME-1" })).toHaveAttribute("href", "/customers/projects/p-1");
+    expect(screen.getByRole("link", { name: "BETA-2" })).toHaveAttribute("href", "/customers/projects/p-2");
+    expect(screen.getByTestId("approval-projects")).toHaveTextContent("and 3 more");
     expect(screen.getByTestId("approval-sample-link")).toHaveAttribute("href", "/cases/case-1");
     expect(screen.queryByText(/Raw html summary/)).not.toBeInTheDocument();
     expect(screen.getByText("Changes requested by")).toBeInTheDocument();

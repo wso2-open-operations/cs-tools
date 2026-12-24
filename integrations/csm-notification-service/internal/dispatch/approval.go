@@ -57,6 +57,10 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		Link:      d.links.ApprovalLink(p.ApprovalID),
 		Audience:  strings.TrimSpace(p.Audience),
 	}
+	for _, project := range p.Projects {
+		data.Projects = append(data.Projects, notifications.ApprovalProjectLink{Key: project.Key, URL: d.links.ProjectLink(project.ID)})
+	}
+	data.ProjectsMore = p.ProjectsMore
 	// An announcement links to its sample (the dry-run case); a banner to the
 	// start page of each portal it shows on, where the approver can see it.
 	// The customer portal's link is the one that shows it as a customer will

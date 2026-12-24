@@ -85,6 +85,29 @@ function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element |
           {announcement.subject}
         </Typography>
         {announcement.audience && <Field label="Sent to">{announcement.audience}</Field>}
+        {announcement.projects && announcement.projects.length > 0 && (
+          <Box data-testid="approval-projects">
+            <Typography variant="caption" color="text.secondary">
+              Projects
+            </Typography>
+            <Typography variant="body2" component="div">
+              {announcement.projects.map((project, index) => (
+                <span key={project.id}>
+                  {index > 0 && ", "}
+                  <Link
+                    component={RouterLink}
+                    to={`/customers/projects/${encodeURIComponent(project.id)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {project.key}
+                  </Link>
+                </span>
+              ))}
+              {announcement.projectsMore ? ` and ${announcement.projectsMore} more` : ""}
+            </Typography>
+          </Box>
+        )}
         {announcement.dryRunCaseId && (
           <Typography variant="body2">
             <Link

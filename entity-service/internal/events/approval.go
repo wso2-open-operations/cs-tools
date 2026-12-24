@@ -57,6 +57,10 @@ type ApprovalRequestedPayload struct {
 	// Audience words, for an announcement, who it is sent to: the criteria chosen
 	// and how many projects they resolve to.
 	Audience string `json:"audience"`
+	// Projects are, for an announcement sent to specific projects, the ones chosen
+	// (key and id, so the email can link each); ProjectsMore counts any beyond those named.
+	Projects     []ApprovalProject `json:"projects"`
+	ProjectsMore int               `json:"projectsMore"`
 	// VisibleInCustomerPortal and VisibleInCsmPortal are, for a banner, the
 	// portals it shows on, so the email can link to each.
 	VisibleInCustomerPortal bool `json:"visibleInCustomerPortal"`
@@ -79,4 +83,10 @@ type ApprovalDecidedPayload struct {
 	// CreatedBy is the email of whoever created the banner or wrote the
 	// announcement, who is copied on the email.
 	CreatedBy string `json:"createdBy"`
+}
+
+// ApprovalProject names a project by key, with the id to link it.
+type ApprovalProject struct {
+	ID  string `json:"id"`
+	Key string `json:"key"`
 }

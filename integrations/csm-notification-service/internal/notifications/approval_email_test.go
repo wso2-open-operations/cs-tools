@@ -111,3 +111,19 @@ func TestRenderApprovalRequestedEmail_ShowsTheAudience(t *testing.T) {
 		t.Error("an empty audience still shows its row")
 	}
 }
+
+func TestRenderApprovalRequestedEmail_LinksTheSelectedProjects(t *testing.T) {
+	d := ApprovalEmailData{TypeLabel: "Announcement", Title: "T", Requester: "Sam", Link: "https://csm.example/approvals/1",
+		Projects:     []ApprovalProjectLink{{Key: "ACME-1", URL: "https://csm.example/customers/projects/p1"}, {Key: "B&B", URL: ""}},
+		ProjectsMore: 3}
+	body := RenderApprovalRequestedEmail(d)
+	for _, want := range []string{">Projects<", `<a href="https://csm.example/customers/projects/p1" target="_blank" style="color:#1B2A49;font-weight:700;">ACME-1</a>`, "B&amp;B", " and 3 more"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body does not contain %q", want)
+		}
+	}
+	d.Projects, d.ProjectsMore = nil, 0
+	if strings.Contains(RenderApprovalRequestedEmail(d), ">Projects<") {
+		t.Error("no projects still shows the row")
+	}
+}
