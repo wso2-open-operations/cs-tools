@@ -299,6 +299,8 @@ failure class turns up during review that isn't on this list, add it here in the
       The timeout is set before the transaction's first statement, so that it covers every wait. A test of lock order
       waits until the other side is seen blocked (`pg_blocking_pids`), never for a fixed time, and checks that the same
       attempt was still blocked after its probe: one that gave up in between holds nothing, so any order passed.
+- [ ] A retry loop with a time limit checks it right before it starts the next attempt, not before the pause: checked
+      first, the pause carried one more attempt past the limit the spec gives (`retryBusyRows`).
 - [ ] A rule that spans two tables (an open outage only under an open incident) is enforced in the transaction of every writer of either side, taking the parent's row lock first in both: a check made outside the transaction, or locks taken in opposite orders, lets a resolve and an outage create each pass and leave an outage open (`closeOutagesBeforeEnding`, `guardOpenUnderEndedIncident`).
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.

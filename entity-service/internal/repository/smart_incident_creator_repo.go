@@ -456,22 +456,33 @@ const (
 // inRecordTx runs fn, which records smart incidents, in a transaction, and runs it again in a new one when a row it needs
 // (the window's or an incident's) stays busy for smartRecordLockTimeout: it then holds none while the other goes on.
 func (r *smartIncidentRepository) inRecordTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	for deadline := time.Now().Add(smartRecordLockWait); ; {
-		err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+	return retryBusyRows(ctx, func() error {
+		return r.db.InTx(ctx, func(tx pgx.Tx) error {
 			// Before anything else, so that every wait of fn is bounded.
 			if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, smartRecordLockTimeout); err != nil {
 				return fmt.Errorf("record smart incidents: set lock timeout: %w", err)
 			}
 			return fn(tx)
 		})
+	})
+}
+
+// retryBusyRows runs attempt until it ends in something else than a lock timeout, pausing in between.
+func retryBusyRows(ctx context.Context, attempt func() error) error {
+	for deadline := time.Now().Add(smartRecordLockWait); ; {
+		err := attempt()
 		var pgErr interface{ SQLState() string }
-		if !errors.As(err, &pgErr) || pgErr.SQLState() != "55P03" || time.Now().After(deadline) {
+		if !errors.As(err, &pgErr) || pgErr.SQLState() != "55P03" {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return err
 		case <-time.After(smartRecordLockPause):
+		}
+		// After the pause, which may itself pass the deadline.
+		if !time.Now().Before(deadline) {
+			return err
 		}
 	}
 }
