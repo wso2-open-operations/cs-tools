@@ -89,6 +89,7 @@ type stubCaseRepo struct {
 	changeCaseWatchers            func(ctx context.Context, caseID string, addIDs, removeIDs []string, actorEmail string) ([]domain.WatchListUser, time.Time, error)
 	accountDefaultWatcherEmails   func(ctx context.Context, projectID string) ([]string, error)
 	accountSRETeam                func(ctx context.Context, projectID string) (string, string, error)
+	accountCRETeam                func(ctx context.Context, projectID, viewTeam string) (string, bool, error)
 	projectOnboardingInfo         func(ctx context.Context, projectID string) (string, bool, error)
 	getCaseEtaSharedOn            func(ctx context.Context, caseID string) (*time.Time, error)
 	getCaseWorkaroundProvidedOn   func(ctx context.Context, caseID string) (*time.Time, error)
@@ -323,6 +324,13 @@ func (s *stubCaseRepo) AccountSRETeam(ctx context.Context, projectID string) (st
 		return s.accountSRETeam(ctx, projectID)
 	}
 	return "", "", nil
+}
+
+func (s *stubCaseRepo) AccountCRETeam(ctx context.Context, projectID, viewTeam string) (string, bool, error) {
+	if s.accountCRETeam != nil {
+		return s.accountCRETeam(ctx, projectID, viewTeam)
+	}
+	return "", false, nil
 }
 
 func (s *stubCaseRepo) ProjectOnboardingInfo(ctx context.Context, projectID string) (string, bool, error) {

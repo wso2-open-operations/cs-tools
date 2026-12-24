@@ -20,6 +20,7 @@ import { useCallback, useMemo, useState, type JSX } from "react";
 import QueryErrorState from "@components/QueryErrorState";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
+import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import {
   useApplyAbsence,
   useCreateAbsenceKind,
@@ -241,6 +242,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
   const [weekFromPaging, setWeekFromPaging] = useState(false);
 
   const { user } = useCurrentUser();
+  /** A reader limited to their own SME teams, read-only (product_team): the
+   *  backend narrows what it sends them, and the reads that only a lead, a
+   *  rota admin or a paging role could use are not made for them at all --
+   *  they would be refused. */
+  const { isSmeScheduleOnly: smeOnly } = usePortalAccess();
   // The clock this reader is on: their CSM profile timezone, through the
   // portal's own resolver. Set it there once and every view follows,
   // including after a move from Colombo to San Francisco.
@@ -293,11 +299,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
 
   // Which teams this reader may edit. Asked once: it changes when somebody is
   // made a lead, not while they are looking at a rota.
-  const leadTeams = useMyLeadTeams();
+  const leadTeams = useMyLeadTeams(!smeOnly);
   /** The editable teams held only as the team's rota marker: their days may
    *  be marked, but Generate month, the tags and Case Paging are not offered
    *  for them -- those stay with the team's lead and the family's rota admin. */
-  const markerOnlyTeams = useMarkerOnlyTeams();
+  const markerOnlyTeams = useMarkerOnlyTeams(!smeOnly);
   const fullTeams = useMemo(() => {
     const markerOnly = new Set((markerOnlyTeams.data ?? []).map((k) => k.toLowerCase()));
     return (leadTeams.data ?? []).filter((k) => !markerOnly.has(k.toLowerCase()));
@@ -359,11 +365,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
    *  of the paging chain -- the CRE and CS heads, a portal admin. Engineers
    *  never see it. The probe is the CRE chain the tab opens on, so it is the
    *  same read, not a second. */
-  const pagingProbe = useGetPagingChain("CRE");
+  const pagingProbe = useGetPagingChain("CRE", !smeOnly);
   const pagingCan = pagingProbe.data?.canEdit;
   // Also offered to whoever may see the Case Alerts settings (a CSM admin who
   // leads nothing, say): the tab is where those settings live.
-  const alertSettings = useCaseAlertSettings();
+  const alertSettings = useCaseAlertSettings(!smeOnly);
   const showPaging =
     fullTeams.length > 0 ||
     (!!pagingCan &&
@@ -375,7 +381,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
 
   /** Rota access is offered to whoever the server says may change some of
    *  it: a CSM admin, or a rota admin naming their own group's markers. */
-  const rotaAccess = useRotaAccess();
+  const rotaAccess = useRotaAccess(!smeOnly);
   const showAccess = canManageRotaAccess(rotaAccess.data);
 
   /** The alert chains Case Alerts shows this reader: their own -- the chain
@@ -431,8 +437,9 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     const editable = (leadTeams.data ?? [])
       .map((k) => familyOfTeam.get(k))
       .filter((f): f is Family => Boolean(f));
+    if (smeOnly) return "SME";
     return readerFamily(user?.team?.family, user?.roles, editable);
-  }, [user?.team?.family, user?.roles, leadTeams.data, catalogue.data?.teams]);
+  }, [smeOnly, user?.team?.family, user?.roles, leadTeams.data, catalogue.data?.teams]);
 
   /** Nobody's group: a manager, who belongs to no team and runs no rota. */
   const isManager = myFamily === undefined;
@@ -444,14 +451,14 @@ export default function CsmTeamSchedulePage(): JSX.Element {
    *  rota). Read from the two reads the page already makes, so it waits on
    *  them: until both have answered the tab strip is held back, so My week
    *  never shows and then disappears. */
-  const aboveLeadsKnown = isSettled(rotaAccess) && isSettled(pagingProbe);
+  const aboveLeadsKnown = smeOnly || (isSettled(rotaAccess) && isSettled(pagingProbe));
   const aboveTeamLeads =
-    aboveLeadsKnown && sitsAboveTeamLeads(readerEmail, rotaAccess.data?.canManage.rotaAdmins, pagingProbe.data?.members);
+    !smeOnly && aboveLeadsKnown && sitsAboveTeamLeads(readerEmail, rotaAccess.data?.canManage.rotaAdmins, pagingProbe.data?.members);
 
   /** The tab the page opens on. An engineer's first question is their own
    *  rota, so they land on My week; somebody above the team leads holds none,
    *  and comes here to see who is covering, so they land on Today. */
-  const tab: ViewTab = tabChoice ?? (aboveTeamLeads ? "today" : "mine");
+  const tab: ViewTab = tabChoice ?? (aboveTeamLeads || smeOnly ? "today" : "mine");
 
   /**
    * Which tabs are on the strip at all. Somebody above the team leads holds no
@@ -472,7 +479,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     aboveTeamLeads && tab === "mine"
       ? "today"
       : (tab === "paging" && !pagingOffered) || (tab === "access" && !showAccess)
-        ? aboveTeamLeads
+        ? aboveTeamLeads || smeOnly
           ? "today"
           : "mine"
         : tab;
@@ -507,7 +514,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
   /** The groups the switch offers, the reader's own first: an SRE engineer
    *  reads "SRE | CRE", because the first thing in a pair reads as the
    *  default, and theirs is. One group means no switch at all. */
-  const families: Family[] = !crossesGroups
+  const families: Family[] = !crossesGroups || smeOnly
     ? [family]
     : (() => {
         // Only the families the catalogue has a team in: SME appears once its
@@ -621,9 +628,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     // The teams of the rotas shown (see shownTeams).
     teams: shownTeams,
     families,
-    // The rota picker, over the rotas shown (see picksRota).
-    // SME's rotas are grouped Cloud / Product, and the picker is left off the
-    // Roster and This week, where the rota would change nothing.
+    // Left off the Roster and This week, where the rota changes nothing.
     rotas:
       picksRota && rotaPickerMatters(family, view)
         ? familyRotas
@@ -1598,9 +1603,23 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     }
     return m;
   }, [rows, absences.data?.absences, teamMembers]);
+  /** Everyone the catalogue lists on a team in view. A restricted reader's
+   *  overlay reads name only these people: the backend refuses a request that
+   *  names anyone off their teams, so a past assignee who has since left would
+   *  otherwise cost the whole read. The roster keeps those rows regardless. */
+  const catalogueMemberIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of catalogue.data?.teams ?? []) for (const mem of t.members ?? []) ids.add(mem.userId);
+    return ids;
+  }, [catalogue.data?.teams]);
   const engagementUserIds = useMemo(
-    () => distinctUserIds([...engagementPeople.keys()].map((userId) => ({ userId }))),
-    [engagementPeople],
+    () =>
+      distinctUserIds(
+        [...engagementPeople.keys()]
+          .filter((userId) => !smeOnly || catalogueMemberIds.has(userId))
+          .map((userId) => ({ userId })),
+      ),
+    [engagementPeople, smeOnly, catalogueMemberIds],
   );
   // Week and roster views, over the days on screen: the week, or the roster's
   // own window (the exact days its grid draws, padding days included). A

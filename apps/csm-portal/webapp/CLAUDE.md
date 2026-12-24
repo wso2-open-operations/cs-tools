@@ -222,6 +222,52 @@ original user. Keying the component that owns the open state (not just the dialo
 resets both together — keying only the dialog would leave the open flag set and have it reopen for
 the new user with no action taken.
 
+**ABT case alert spaces** (`ABTCaseAlertSpaces.tsx`, `useABTAlertRules`): a section of Alert Settings → CRE →
+Settings, after "When each step is called". An ABT's Team lead or an America/Americas lead, who has no CRE Settings
+view, gets it on the CRE tab instead (`CasePagingTab`, `standalone`), with its own "Submit ABT changes". The tab
+renders it only once the alert settings have loaded and give no CRE settings view, and `standalone` renders nothing
+until the list has loaded with `canView` (nothing on an error either), so other readers never see it.
+
+- **Who.** entity-service decides. A CRE manager, the America lead or an Americas Team lead manages every space; an
+  ABT's Team lead only their ABTs' (`abtTeams` lists only those, `canManageEveryAbt` false, so the picker has no
+  "All ABT teams" or "No ABT assigned"; other spaces have `canEdit` false and show "View only"). Anyone
+  else gets `canView` false and empty lists (or a 403 from an older build), which the hook turns into `null`, so the
+  section renders nothing (a 404, before entity-service has the route, too). Tests that render CRE settings mock
+  `../api/useABTAlertRules`.
+- **Webhook URL.** A create or change carries it, so the space mutations use `gcTime: 0`: React Query drops them,
+  URL included, once nothing shows them, not after the default five minutes.
+- **Pending changes.** Add, change and remove are drafts (`abtSpace`, `deleteABTSpace` in `caseAlertDrafts.ts`) saved
+  by Submit; `draftKey` tells apart two new spaces for one ABT. A removal carries any pending edit (`restores`), and
+  `drop` in `CaseAlertDraftsProvider` brings it back from any list. Removing a space already removed counts as done,
+  and once the list shows it gone, no Submit bar or summary lists or counts it (`isGoneABTRemoval`).
+  CRE's Submit saves ABT changes after every other change (`submitOrder`), so a refused one (a 409) never keeps a
+  room, redirect or value change from saving; with no ABT change the order is the order they were made in.
+  Saving the dialog unchanged adds no change. A change holds only the fields that differ from the space as opened
+  (`changedFields`), so it never undoes another lead's change to the rest; `shown` keeps the whole space for display.
+  Options go whole, so each change also sends `expectedUpdatedOn` (the space's `updatedOn` when the edit began; a
+  change made on top of a pending one keeps that one's). If the space changed since, entity-service answers 409 and
+  saves nothing; Submit shows its message and keeps the change. Such a stale change reads "Changed by someone else
+  since", and Edit opens the space as it is now (`asSaved`), with a note, replacing the stale change.
+  A successful write updates the cached list before Submit clears the change, unless the cached space is newer (a
+  late answer never puts back an older space); the list is read again after every write, failed ones too. Row Undo
+  is off while Submit runs. Send test is immediate.
+- **Dialog.** A new space starts on "Choose an ABT…" (`CHOOSE_ABT`): every ABT is a choice, never the default.
+  If a list read drops the ABT a new space had chosen, the picker goes back to `CHOOSE_ABT`, so what it shows is
+  always what would be saved.
+  One grid (`.abt-matrix`): a switch per alert and a column per severity; an off row keeps its cells, disabled. Under
+  each SLA alert, `SLACheckpoints` holds 1–3 levels (`MAX_SLA_LEVELS`, any 5% from 10 to 100), added by a select plus
+  an Add button (arrow keys add nothing), starting at 50/75/100. A team a sync stopped being an ABT is kept and shown
+  as "<name> (no longer an ABT)"; never let a missing team fall back to "All ABT teams", which would widen the space.
+- **No ABT assigned.** A space for cases with no ABT team (`noAbt`, team null), offered after "All ABT teams"
+  (`NO_ABT_VALUE` in the picker) to whoever may pick every ABT, and sorted right after every ABT's spaces. Its scope
+  goes as `noAbt: true` alone, never with a `teamKey`; moving it back sends any `teamKey` ("" included), and
+  `changedFields` never sends `noAbt: false`. Sentences use `theSpace`/`spaceFor` ("the space for cases with no ABT").
+- **Table.** `optionGroups` gives a space's alerts, one line per group (cases, security reports, escalations); each row shows its last test; the summary counts changes not
+  submitted; a pending edit of a space removed elsewhere shows as such, with only Undo. A row's Undo moves focus to
+  its Edit (else Remove, else Add when the row is gone). Send test's name starts with its text ("Send test to …").
+- **Playwright:** `tests/e2e/specs/team-schedule/abt-case-alerts.spec.ts` (needs `E2E_POSTGRES_CONTAINER`). Its
+  locators are the dialog's accessible names: rename one, update it.
+
 ## `visibleCaseTypes`'s eligibility flag must mirror the exact backend permission, not a related-but-narrower one
 
 `CsmIssuesView.tsx`/`useQuickCaseSearch.ts` build an unlocked, multi-type search's "every type" fallback from
@@ -308,6 +354,15 @@ rendered at all (not a bug — it inherits "hidden" the same as it always did); 
 node(s) get resurrected.
 
 **Stop call alerts** (`features/csm-operations`: `useCallAlertStops.ts`, `StopCallAlertsDialog`, `StopCallAlertsPage`) is one more hide-it exception on top of a real backend gate. There is no header button any more: on the case and incident pages the only way is **Stop calls** inside the **Call alerts** tab. The tab (`CallAlertsTab`, `useCallAlertChains.ts`, `utils/callAlertChains.ts`) renders only when `useCallAlertStopPermission(targetType)` (`GET /call-alert-stops/permission?targetType=case|incident`) answers `canStop: true` (a 401/403 reads as false, and so does a 404, which means the backend or entity-service has no stop endpoint yet, as while a deploy is still going out; any other failure throws, so the query retries once and is never cached as a "no"; when it still errors the tab shows anyway with "We couldn't check whether you may see call alerts." and Try again, and a `?tab=call-alerts` link is kept). The backend decides per kind: the portal admin and the CRE and CS heads on both, a CRE rota admin or the Americas Team Lead on a case, an SRE rota admin on an incident, so the page asks with its own type and never the bare question. Never on an announcement, and a `?tab=call-alerts` link falls back to Activities once the answer is a definite no (while it loads the strip selects nothing). The tab is keyed by the record id so an open stop dialog never survives a move to another record, and the dialog closes (and stays closed) when its kept-alive case tab goes into the background (`useIsCaseTabVisible`, adjusted during render). The dialog posts `POST /call-alert-stops` (`targetType` case/incident/git_issue/mail_alert, `targetId`, `reason` 3-500 Unicode code points after the service's normalisation: control-character runs become one space, then trimmed; the counter uses the same count), starts with the reason "False alarm" (`DEFAULT_CALL_ALERT_STOP_REASON`, editable) and shows the backend's message inline on a refusal until the reason (or any field on the page) is edited. A 202 means the request was sent, so the success wording is "Stop request sent." The page `/operations/call-alerts/stop?type=&id=` is the landing of the Google Chat "stop calls" links (reads `type`/`id`, so a git issue id arrives URL-encoded), asks the permission for the type chosen on it (a denial or a failed check shows above the form, which stays so the type can be switched; Stop calls stays disabled), starts with the same reason, confirms with "Stop request sent." (no time promise) and is in no menu. The tab reads `GET /call-alert-chains` (every 15 s while a chain is running): the level being called, each level's people, times and outcomes, Stop calls while any chain is running, earlier chains folded below. With no chain running (or none listed) a quieter text button, **Stop calls anyway**, stays under the latest chain and in the empty state: a chain can ring with no snapshot here (its report can be dropped), and a stop acts on the record. On a log-only chain a "called" or "posted" step reads "Logged only (nobody contacted)" (`callOutcomeLabel(call, chain.channel)`).
+
+## Create forms: the watch list is shared
+
+The case, service request, engagement and security report create pages all use `useCreateWatchList`
+(`features/csm-cases/hooks`) and `CaseWatchListSection`: the list pre-fills from the project's registered
+contacts, the engineer edits it, and `watchList` (emails) goes in the create body. Submit waits for the
+contacts to load. Security reports pre-fill every registered security contact (`prefill: "security"`)
+instead of the case form's role rule. Announcements have no watch list by design. Change requests post to
+`/change-requests` and do not have one yet.
 
 ## Code organization
 
@@ -399,6 +454,10 @@ requests, problems, outages, service requests, runbooks) — mirrors the backend
   caller viewing an incident whose detail page surfaces its own tasks inline may see that one widget
   403 even though the rest of the page loads. Revisit if this role's audience turns out to need that too.
 
+## Team Schedule for `product_team`: its own SME teams, read-only (`isSmeScheduleOnly`)
+
+`product_team` without `cs_engineer`, `admin` or `comment_updater` (`viewer` and the other read roles beside it do not lift it, since they never offer Team Schedule themselves; `isSmeScheduleOnly` in `portalAccess.ts`, which mirrors the backend's `smeLimited` exactly) opens Team Schedule on the SME family only, with My week, Today, This week and the Roster, and nothing to edit. The backend narrows what it sends (the catalogue holds only their SME teams, the rota searches only those teams; see `apps/csm-portal/backend`'s `CLAUDE.md`), so the page only has to stop asking for what is refused: `useMyLeadTeams`, `useMarkerOnlyTeams`, `useRotaAccess`, `useCaseAlertSettings` and the paging probe take an `enabled` flag and `CsmTeamSchedulePage` passes `!smeOnly`. With them off the reader leads nothing, so there is no edit toggle, Case Paging or Rota Settings, the family is fixed to SME (the switch is never offered, even for a reader on no SME team, who would otherwise get the CRE | SRE fallback), and the page opens on Today. The tab itself also needs membership: for a `product_team` caller `canViewTeamSchedule` is false once the narrowed catalogue shows no SME team (`getPortalAccess(roles, smeMembership)`; `CurrentUserProvider` asks only that caller, through the same `useScheduleCatalogue` query the page uses), so a `product_team` user on no SME team gets no tab and a direct link bounces. It stays on while the catalogue loads or fails, so a member's reload of `/team-schedule` is not bounced; the backend refuses the reads either way. `admin`, `cs_engineer` and `comment_updater` keep the tab and the page exactly as before, whatever the membership and even beside `product_team`. The rota picker lists only the SME rotas the reader has a team on (the backend sends no others). A new read added to this page must be checked against the six backend routes `product_team` reaches (`team_schedule_routes_test.go`); any other one is refused for them and needs the same switch.
+
 ## Ending an incident closes its open outages
 
 An open outage can't stay under an incident that is over, and entity-service refuses the move (409 naming the outage). On the incident detail page every way of ending one (the Resolved/Closed dialog, the Cancel confirmation, the Edit dialog's save) goes through `sendPatch`, which first reads the incident's open outages (`fetchOpenIncidentOutages`, with a `beginFrom` far back because the search otherwise looks back only six months) and, when there are any, opens `CloseIncidentOutagesDialog`: each outage with an unticked "Close this outage too" and an editable end time (default now); the move goes ahead only once all are ticked and sends them as `closeOutages` in the same PATCH. A failed lookup just sends the patch, since the backend is the authority. Bulk edit needs no dialog: it shows the 409's words per incident. The outage create form requires an end time when the linked incident is over (`isIncidentOver`), and the outage page shows the backend's refusal when reopening one.
@@ -464,6 +523,10 @@ Scope per-scheme styling with `theme.applyStyles("dark", { … })` instead, whic
 Two knock-on rules:
 - **Reach for a per-scheme branch only when the two schemes genuinely need *different colors*, not a different token.** Most "make this stand out" styling should use the relative `action.*` overlay tokens (`action.hover`, `action.selected`), which MUI defines to always increase prominence against the ambient surface in *either* scheme. The absolute tokens (`background.default`, `background.paper`, `text.primary`, …) flip their real lightness between schemes and are the wrong tool for "the currently-emphasized one of several equal siblings" — using `background.default` for a selected item renders it as the *darkest* thing on screen under the dark theme.
 - **A styling helper that needs the theme has to return an `sx` callback, not an object** — and every call site then passes it through directly (`sx={helper(x)}`) or uses `sx`'s array form (`sx={[helper(x), { … }]}`) to add its own styles. Spreading a callback into an object literal (`sx={{ ...helper(x), … }}`) type-checks fine and silently drops every style it contains.
+
+## Charts: no two series or slices share a colour
+
+Every chart gives each series, slice or bar its own colour; two that look the same can't be told apart (the dashboard's escalation-level donut showed Level 1 and 2 in one blue and Level 4 and 5 in one red). Config-driven pie and bar widgets get this from `distinctSliceColors` (`features/csm-dashboard/utils/`), which keeps each slice's configured colour unless an earlier slice already shows it, compares resolved colours (two theme roles can share one), and only repeats once every main, dark and light shade is used. A new chart uses it or a fixed map of distinct hues (`CaseCompositionCharts.tsx`), never a chip's semantic-role map (`escalationLevelColor`, `SEVERITY_COLOR`), which reuses one role for several keys on purpose.
 
 ## Table conventions
 

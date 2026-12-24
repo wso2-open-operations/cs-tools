@@ -31,11 +31,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/flows"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/abtalerts"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/dispatch"
@@ -420,6 +422,16 @@ func main() {
 		// default @wso2.com): it is an internal notice.
 		WithACPReactivation(acpReactivationCC(), acpInternalEmailDomains())
 
+	// ABT case alert rules (spec.md §2.1.9), loaded by their own loop below
+	// (abtalerts.Loader). On by default: with no rule saved nothing matches.
+	var abtAlertRules *abtalerts.Store
+	if envBool("ABT_CASE_ALERTS_ENABLED", true) && os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
+		abtAlertRules = &abtalerts.Store{}
+		dispatcher = dispatcher.WithABTAlerts(abtAlertRules)
+	} else {
+		slog.Info("ABT case alerts are off: ABT_CASE_ALERTS_ENABLED=false or CUSTOMER_ENTITY_BASE_URL unset")
+	}
+
 	// Status page webhooks (outage.status_page_due on sre-events): posted here
 	// the moment entity-service publishes them, reported back to
 	// entity-service. CLOUD_STATUS_WEBHOOK_URLS / _SECRETS take exactly
@@ -724,6 +736,9 @@ func main() {
 			Scopes:       splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
 		})
 		slaEngine.SetCREHeads(paging.NewCREHeads(paging.LadderConfig{}, slaCREHeadsEntity))
+		if abtAlertRules != nil {
+			slaEngine.WithABTAlerts(abtAlertRules, googleChatClient)
+		}
 		dispatcher = dispatcher.WithSLAEngine(slaEngine)
 
 		// Durable record-level dedup, see dispatch.Dispatcher.redisDedup's
@@ -763,6 +778,22 @@ func main() {
 		// a near-zero load on Redis either way.
 		tickInterval := envDuration("SLA_TICK_INTERVAL", 5*time.Minute)
 		go slaEngine.RunTicker(ctx, tickInterval)
+
+		// ABT spaces' custom SLA levels: a separate check on the same interval
+		// that reads the engine's clocks without changing the engine; idle
+		// until a space saves a custom level. ABT_SLA_CUSTOM_LEVELS_ENABLED=false
+		// turns it off alone; ABT_CASE_ALERTS_ENABLED=false and
+		// SLA_EMAIL_SENDING_ENABLED=false turn it off with the rest.
+		if abtAlertRules != nil && envBool("ABT_SLA_CUSTOM_LEVELS_ENABLED", true) {
+			maxLookups := envInt("ABT_SLA_CUSTOM_LEVELS_MAX_LOOKUPS", slaengine.DefaultABTLevelMaxLookups)
+			abtLevels := slaengine.NewABTLevelChecker(
+				slaengine.NewStore(redisClient), slaEntityClient, abtAlertRules, googleChatClient,
+				linkResolver, slaEmailSendingEnabled, tickInterval, maxLookups,
+			)
+			go abtLevels.Run(ctx)
+		} else if abtAlertRules != nil {
+			slog.Info("ABT custom SLA levels are off: ABT_SLA_CUSTOM_LEVELS_ENABLED=false")
+		}
 	}
 
 	// Team-sourced Chat spaces: entity-service's "team" table
@@ -907,6 +938,21 @@ func main() {
 				}
 			}
 		}()
+
+		// ABT case alert rules: their own loop, started after the startup
+		// fetch above and off the team-space ticker, so a slow or hung
+		// entity-service delays neither consumer startup nor the team-space
+		// refresh. Same interval (TEAM_CHAT_SPACES_REFRESH_INTERVAL, which
+		// the abt-e2e compose override shortens); each read is bounded by
+		// abtalerts.LoadTimeout, and the first is retried a few times.
+		if abtAlertRules != nil {
+			abtLoader := &abtalerts.Loader{
+				Store:     abtAlertRules,
+				Fetch:     customerEntityClient.GetABTAlertRules,
+				SetSpaces: googleChatClient.SetABTAlertSpaces,
+			}
+			go abtLoader.Run(ctx, teamChatSpacesInterval)
+		}
 	}
 
 	// Paging-number test calls (paging.test_call_requested, on this main
@@ -1532,6 +1578,19 @@ func main() {
 	}
 	for _, c := range escalationConsumers {
 		c.Close()
+	}
+	// ABT cards still being posted (case events' and SLA ones) get the same
+	// few seconds, side by side, then are cancelled, so a slow ABT space
+	// cannot hold up the shutdown. Both are no-ops with ABT alerts off.
+	{
+		abtCtx, abtCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		var abtStops sync.WaitGroup
+		abtStops.Go(func() { dispatcher.StopABTPosts(abtCtx) })
+		if slaEngine != nil {
+			abtStops.Go(func() { slaEngine.StopABTPosts(abtCtx) })
+		}
+		abtStops.Wait()
+		abtCancel()
 	}
 	if slaProducer != nil {
 		slaProducer.Close()

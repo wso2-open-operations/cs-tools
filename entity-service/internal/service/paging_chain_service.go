@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -276,6 +277,9 @@ func (s *pagingChainService) UpdatePagingMember(ctx context.Context, req domain.
 	if set != 1 {
 		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: "send exactly one of responderRank or role"}
 	}
+	if req.TeamKey != nil && req.ResponderRank == nil {
+		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: "teamKey goes with responderRank only"}
+	}
 
 	target, err := s.repo.GetMember(ctx, req.MembershipID)
 	if err != nil {
@@ -286,6 +290,11 @@ func (s *pagingChainService) UpdatePagingMember(ctx context.Context, req domain.
 		return domain.PagingChainMember{}, err
 	}
 	a := authorityOf(caller)
+	if req.TeamKey != nil {
+		if key := strings.TrimSpace(*req.TeamKey); !strings.EqualFold(key, target.TeamKey) {
+			return s.lendResponderRank(ctx, a, target, email, key, *req.ResponderRank)
+		}
+	}
 	team := teamFacts{
 		key:     strings.ToLower(target.TeamKey),
 		family:  target.Family,
@@ -324,7 +333,94 @@ func (s *pagingChainService) setResponderRank(ctx context.Context, a pagingAutho
 	if rank > 0 && t.Role != memberRoleEngineer && t.Role != memberRoleSubLead {
 		return &apierror.ValidationError{Msg: "a Team lead or head cannot also be a responder"}
 	}
-	return s.repo.SetResponderRank(ctx, actor, t.MembershipID, rank)
+	if rank > 0 && t.LentTeamKey != "" {
+		return &apierror.ConflictError{Msg: fmt.Sprintf(
+			"%s is a responder for %s on a rotation; clear that first", personName(t), t.LentTeamName)}
+	}
+	return s.repo.SetResponderRank(ctx, actor, t.MembershipID, rank, "")
+}
+
+// lendResponderRank picks (or clears) a person as a responder of a team a
+// rotation moves them onto, the Brazil rotation onto Americas: they are not
+// its member, so the slot is held on their own membership and names the team
+// (migration 0391). Who may do it is that team's rule, as for its own members.
+// A person holds one slot: their own team's or this one's, never both.
+func (s *pagingChainService) lendResponderRank(ctx context.Context, a pagingAuthority, t repository.PagingChainTarget, actor, teamKey string, rank int) (domain.PagingChainMember, error) {
+	if rank < 0 || rank > 3 {
+		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: "responderRank must be 1, 2 or 3, or 0 to clear"}
+	}
+	lt, err := s.repo.LendTarget(ctx, t.MembershipID, teamKey)
+	if err != nil {
+		return domain.PagingChainMember{}, err
+	}
+	if lt.Family != familyCRE || !lt.OnChain {
+		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: lt.TeamName + " is not a team on the CRE alert chain"}
+	}
+	if !a.canSetResponders(teamFacts{key: strings.ToLower(lt.TeamKey), family: lt.Family, hasHead: lt.HasHead}) {
+		return domain.PagingChainMember{}, &apierror.ForbiddenError{Msg: "only this team's lead, the CRE head, the CS head or a CRE rota admin can pick its responders"}
+	}
+	holds := strings.EqualFold(t.LentTeamKey, lt.TeamKey) && t.LentRank > 0
+	if rank == 0 {
+		if holds {
+			if err := s.repo.SetResponderRank(ctx, actor, t.MembershipID, 0, lt.TeamID); err != nil {
+				return domain.PagingChainMember{}, err
+			}
+		}
+		return s.lentRow(ctx, a, t.MembershipID, lt)
+	}
+	switch {
+	case t.Role != memberRoleEngineer && t.Role != memberRoleSubLead:
+		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: "a Team lead or head cannot also be a responder"}
+	case !strings.EqualFold(t.TeamType, "cre-abt") && !strings.EqualFold(t.TeamType, "cre"):
+		// The same home teams the tab lists a rotation person from (rotationMembers).
+		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: fmt.Sprintf(
+			"%s is not a member of a CRE team, so cannot be picked as a responder for %s", personName(t), lt.TeamName)}
+	case lt.IsMember:
+		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: fmt.Sprintf(
+			"%s is a member of %s: pick them from its own members", personName(t), lt.TeamName)}
+	case !lt.OnRotation && !holds:
+		return domain.PagingChainMember{}, &apierror.ValidationError{Msg: fmt.Sprintf(
+			"%s has no current or coming rotation onto %s", personName(t), lt.TeamName)}
+	case t.ResponderRank > 0:
+		return domain.PagingChainMember{}, &apierror.ConflictError{Msg: fmt.Sprintf(
+			"%s is a responder of their own team %s; clear that first", personName(t), t.TeamName)}
+	case t.LentTeamKey != "" && !strings.EqualFold(t.LentTeamKey, lt.TeamKey):
+		return domain.PagingChainMember{}, &apierror.ConflictError{Msg: fmt.Sprintf(
+			"%s is already a responder for %s; clear that first", personName(t), t.LentTeamName)}
+	}
+	if err := s.repo.SetResponderRank(ctx, actor, t.MembershipID, rank, lt.TeamID); err != nil {
+		return domain.PagingChainMember{}, err
+	}
+	return s.lentRow(ctx, a, t.MembershipID, lt)
+}
+
+// lentRow is the membership as the tab lists it under the team it was picked
+// for: that team's key and name, its own team as the home team, and the rank
+// of the slot it holds for the team.
+func (s *pagingChainService) lentRow(ctx context.Context, a pagingAuthority, membershipID string, lt repository.PagingLendTarget) (domain.PagingChainMember, error) {
+	updated, err := s.repo.GetMember(ctx, membershipID)
+	if err != nil {
+		return domain.PagingChainMember{}, err
+	}
+	m := updated.PagingChainMember
+	m.HomeTeamKey, m.HomeTeamName = m.TeamKey, m.TeamName
+	m.TeamKey, m.TeamName, m.TeamType, m.Family = lt.TeamKey, lt.TeamName, lt.TeamType, lt.Family
+	m.ResponderRank = 0
+	if strings.EqualFold(updated.LentTeamKey, lt.TeamKey) {
+		m.ResponderRank = updated.LentRank
+	}
+	out := []domain.PagingChainMember{m}
+	if err := s.withPhones(ctx, &a, out); err != nil {
+		return domain.PagingChainMember{}, err
+	}
+	return out[0], nil
+}
+
+func personName(t repository.PagingChainTarget) string {
+	if n := strings.TrimSpace(t.Name); n != "" {
+		return n
+	}
+	return "This person"
 }
 
 func (s *pagingChainService) setRole(ctx context.Context, a pagingAuthority, team teamFacts, t repository.PagingChainTarget, actor, role string) error {

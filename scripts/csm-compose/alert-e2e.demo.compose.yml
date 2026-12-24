@@ -13,7 +13,7 @@ services:
       # The portal backend calls it as it calls entity-service, so it takes the same callers.
       AUTH_ADMIN_ROLES: cs_admin
       CUSTOMER_PORTAL_BACKEND_CLIENT_ID: customer-portal-backend-dev-client
-      M2M_CLIENT_IDS: csm-integration-service-dev-client,csm-notification-service-dev-client,legacy-product-api-dev-client
+      M2M_CLIENT_IDS: csm-integration-service-dev-client,csm-notification-service-dev-client
       # Alert links in the incidents' work notes open the local portal.
       CSM_PORTAL_BASE_URL: ${ALERT_E2E_PORTAL_URL:-http://localhost:3001}
   csm-portal-backend:

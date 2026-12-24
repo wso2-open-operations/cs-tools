@@ -88,7 +88,7 @@ export default function KBHomePage(): JSX.Element {
               color="text.secondary"
               sx={{ letterSpacing: 2, fontWeight: 700 }}
             >
-              WSO2 Knowledge Base
+              Choreo Labs Knowledge Base
             </Typography>
             <Typography
               variant="h2"
@@ -104,7 +104,7 @@ export default function KBHomePage(): JSX.Element {
               How can we help you?
             </Typography>
             <Typography variant="h6" component="p" color="text.secondary" sx={{ fontWeight: 400, maxWidth: 620 }}>
-              Troubleshooting guides, how-tos and answers for every WSO2 product, written by the
+              Troubleshooting guides, how-tos and answers for every Choreo Labs product, written by the
               engineers who support them.
             </Typography>
             <Box sx={{ width: "100%", maxWidth: 720, pt: 1.5 }}>

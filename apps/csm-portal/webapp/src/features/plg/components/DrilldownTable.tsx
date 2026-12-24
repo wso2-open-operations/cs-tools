@@ -87,7 +87,7 @@ export function DrilldownTable({ query, from }: { query: DrilldownQuery; from: s
                 <TableCell>Registered</TableCell>
                 <TableCell>Stage</TableCell>
                 <TableCell>Region</TableCell>
-                <TableCell>UTM source</TableCell>
+                <TableCell>UTM campaign</TableCell>
                 <TableCell>Email class</TableCell>
                 <TableCell>Outcome</TableCell>
                 <TableCell padding="checkbox" aria-label="Reveal" />
@@ -117,8 +117,8 @@ export function DrilldownTable({ query, from }: { query: DrilldownQuery; from: s
                     </Typography>
                   </TableCell>
                   <TableCell sx={{ maxWidth: 200 }}>
-                    <Typography variant="body2" noWrap title={row.utmSource ?? undefined}>
-                      {orDash(row.utmSource)}
+                    <Typography variant="body2" noWrap title={row.utmCampaign ?? undefined}>
+                      {orDash(row.utmCampaign)}
                     </Typography>
                   </TableCell>
                   <TableCell>{row.emailClassification ? humanizeEnum(row.emailClassification) : "—"}</TableCell>

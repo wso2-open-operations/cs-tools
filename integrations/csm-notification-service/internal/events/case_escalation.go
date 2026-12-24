@@ -45,6 +45,24 @@ type CaseEscalatedPayload struct {
 	// "Production".
 	Environment           string `json:"environment,omitempty"`
 	AssignedEngineerEmail string `json:"assignedEngineerEmail,omitempty"`
+	// Team (the case's CRE team name) through CaseType are optional, read only
+	// by ABT case alert rules. ProductName is the catalog product's name (as
+	// case.created's product); Product above stays the deployed product's
+	// display name. Strict decode: deploy this service before an
+	// entity-service that sends them.
+	Team        string `json:"team,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
+	WSO2CaseID  string `json:"wso2CaseId,omitempty"`
+	ProductName string `json:"productName,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	// ABTTeam and NoABT are read only by ABT case alert rules (sent with the
+	// other ABT fields): ABTTeam is the case's CRE team name, which
+	// entity-service fills from its database when its case view left Team
+	// out; NoABT is true only when it confirmed the account has no CRE team.
+	// Strict decode: deploy this service before an entity-service that sends
+	// them.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 
 	EscalationID string `json:"escalationId"`
 	// PreviousLevel/CurrentLevel are the level the case left (0..4) and the

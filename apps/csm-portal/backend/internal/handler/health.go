@@ -83,9 +83,10 @@ type HealthDependenciesResponse struct {
 // wire it up as the restart-triggering probe.
 //
 // entity-service (this repo's own core entity service, distinct from
-// Engineering Entity Service) is deliberately not checked here — this
-// backend depends on it for nearly every request, and checking it is out of
-// scope for this aggregation by explicit product decision.
+// Engineering Entity Service) is checked too, as "Entity Service", through
+// its dependency-free GET /health on the main service port. That proves the
+// service is up and serving; it does not probe its database (that is
+// GET /health/database, on entity-service's separate health listener).
 type HealthHandler struct {
 	scim         HealthPinger
 	updates      HealthPinger
@@ -93,6 +94,7 @@ type HealthHandler struct {
 	integration  HealthPinger // nil when CSM_INTEGRATION_SERVICE_BASE_URL is unset
 	engineering  HealthPinger // nil when ENGINEERING_ENTITY_BASE_URL is unset
 	ai           HealthPinger // nil when CSM_AI_INTEGRATION_SERVICE_BASE_URL is unset
+	entity       HealthPinger // nil only if no entity-service client was wired
 
 	// mu guards the cached result below and is held for the full duration of
 	// a cache-miss recomputation, not just the read/write of the cached
@@ -128,6 +130,13 @@ func NewHealthHandler(scim, updates, notification, integration, engineering Heal
 // optional pingers): it then reports not_configured.
 func (h *HealthHandler) WithAIIntegration(ai HealthPinger) *HealthHandler {
 	h.ai = ai
+	return h
+}
+
+// WithEntityService adds this repo's core entity-service to the checks.
+// entity may be nil (an untyped nil): it then reports not_configured.
+func (h *HealthHandler) WithEntityService(entity HealthPinger) *HealthHandler {
+	h.entity = entity
 	return h
 }
 
@@ -172,6 +181,7 @@ func computeHealthDependencies(ctx context.Context, h *HealthHandler) (HealthDep
 		{"CSM Integration Service", h.integration},
 		{"Engineering Entity Service", h.engineering},
 		{"CSM AI Integration Service", h.ai},
+		{"Entity Service", h.entity},
 	}
 
 	deps := make([]DependencyHealth, len(checks))

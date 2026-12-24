@@ -28,6 +28,7 @@ import {
   type RefObject,
 } from "react";
 import RequiredMark from "@components/RequiredMark";
+import { useABTAlertRules } from "../api/useABTAlertRules";
 import {
   useCaseAlertSettings,
   useTestCaseAlertRoom,
@@ -51,6 +52,9 @@ import {
 } from "../utils/caseAlertChainSettings";
 import {
   DraftsContext,
+  isABTChange,
+  isGoneABTRemoval,
+  submitOrder,
   useCaseAlertDrafts,
   type DraftChange,
   type SettingsFamily,
@@ -72,6 +76,7 @@ import { GroupChatSpaces, SpecialistChatSpaces } from "./CaseAlertChatSpaces";
 import CaseAlertDraftsProvider from "./CaseAlertDraftsProvider";
 import { CreTimingTable, LadderAdvanced, LadderValueGroup, LadderValueKeys } from "./CaseAlertLadderSettings";
 import CaseAlertModal from "./CaseAlertModal";
+import ABTCaseAlertSpaces from "./ABTCaseAlertSpaces";
 import CaseAlertSection from "./CaseAlertSection";
 
 /** What a new room starts as, as the alert service's file has it today: its
@@ -231,6 +236,8 @@ function SettingsPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const family = familyProp ?? (chain ? familyOfChain(chain) : "SRE");
+  // The ABT spaces, to leave out a removal of one already gone (CRE only).
+  const abtRules = useABTAlertRules(family === "CRE").data?.rules;
   const s = settings.data;
   if (!s || !s.canManage.view) return null;
 
@@ -273,7 +280,9 @@ function SettingsPanel({
   const status = statusLine(s);
   // The ladder's own channel is the file's; a team can only do less.
   const ladderChannel = s.running?.fileOnly?.[family === "CRE" ? "CRE" : "SRE"]?.channel;
-  const pending = drafts.changes.filter((c) => c.family === family);
+  // What waits for Submit: a removal of an ABT space already gone has nothing
+  // left to submit, so it is not listed or counted (Submit takes it as done).
+  const pending = drafts.changes.filter((c) => c.family === family && !isGoneABTRemoval(c, abtRules));
   const routeLadders = editable.filter((l): l is CaseAlertLadder => l !== "SME");
   const routes = s.routes.filter((r) => routeLadders.includes(r.ladder));
   const unmapped = routeLadders.includes("SRE") ? (s.unmappedGroups ?? []) : [];
@@ -301,11 +310,28 @@ function SettingsPanel({
   const submit = async () => {
     setError(null);
     setNotice(null);
+    // Saved in submitOrder (ABT spaces last), stopping at the first failure:
+    // the saved ones are its first r.saved. ABT spaces are read by the alert
+    // service on its refresh, not at a restart, so they get their own note.
+    const all = submitOrder(drafts.changes.filter((c) => c.family === family));
     const r = await drafts.submit(family);
-    if (r.saved > 0) {
-      setNotice(`✓ Saved ${r.saved} ${r.saved === 1 ? "change" : "changes"}. ${whenUsed(s)}`);
+    // A removal of a space already gone is not counted, as in the list.
+    const saved = all.slice(0, r.saved).filter((c) => !isGoneABTRemoval(c, abtRules));
+    if (saved.length > 0) {
+      const abt = saved.filter(isABTChange).length;
+      const note =
+        abt === saved.length ? ABT_APPLIED_NOTE : abt > 0 ? `${whenUsed(s)} ${ABT_APPLIED_NOTE}` : whenUsed(s);
+      setNotice(`✓ Saved ${saved.length} ${saved.length === 1 ? "change" : "changes"}. ${note}`);
     }
-    if (r.error) setError(`${r.error} Nothing after it was saved; it is still in the list.`);
+    if (r.error) {
+      // A refused ABT change comes after every other one, which may have been
+      // made after it; "nothing after it" is only true without that mix.
+      const mixed = all.some(isABTChange) && !all.every(isABTChange);
+      const rest = mixed
+        ? "It and every change not saved are still in the list."
+        : "Nothing after it was saved; it is still in the list.";
+      setError(`${r.error} ${rest}`);
+    }
   };
 
   return (
@@ -500,6 +526,7 @@ function SettingsPanel({
               )}
             </CaseAlertSection>
           ) : null}
+          {family === "CRE" ? <ABTCaseAlertSpaces onSaved={onSaved} /> : null}
           <p className="cas-sub cas-hidden-note">
             The other {family} settings (who is in each team,{family === "CRE" ? " the heads, where alerts go," : ""} how a chain climbs, the alert service&apos;s own) are not
             shown here and keep their values
@@ -927,6 +954,9 @@ function teamOutcomeFor(rooms: CaseAlertChatRoom[], ladderChannel?: string) {
 
 /** whenUsed's usual answer. */
 const DEFAULT_APPLIED_NOTE = "The alert service uses it after its next restart.";
+
+/** When the alert service starts using a saved ABT case alert space. */
+const ABT_APPLIED_NOTE = "ABT spaces apply at the alert service's next refresh (every five minutes by default).";
 
 /** When the alert service starts using a saved change. */
 function whenUsed(s: Settings): string {

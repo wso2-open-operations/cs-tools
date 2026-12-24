@@ -19,6 +19,8 @@ import { Outlet } from "react-router";
 import { Skeleton } from "@wso2/oxygen-ui";
 import Error403Page from "@components/error/Error403Page";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
+import CurrentUserLoadError from "@components/error/CurrentUserLoadError";
+import { isProfileLoadFailure } from "@utils/profileLoadFailure";
 
 function isAdmin(roles: string[] | undefined): boolean {
   return (roles ?? []).some((role) => role.toLowerCase() === "admin");
@@ -26,9 +28,12 @@ function isAdmin(roles: string[] | undefined): boolean {
 
 /** Hides /admin/banners from anyone who is not an admin. The tab filter in CsmAdminLayout is the same check. */
 export default function CsmBannersRouteGuard(): JSX.Element {
-  const { user, isLoading, isError } = useCurrentUser();
+  const { user, isLoading, isError, error } = useCurrentUser();
   if (isLoading && !isError) {
     return <Skeleton variant="rounded" height={200} />;
+  }
+  if (isProfileLoadFailure(isError, error)) {
+    return <CurrentUserLoadError />;
   }
   if (!isAdmin(user?.roles)) {
     return <Error403Page />;

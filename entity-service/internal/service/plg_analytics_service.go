@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,6 +18,7 @@ type AnalyticsService interface {
 	Dashboard(ctx context.Context, rng domain.AnalyticsRange) (*domain.DashboardAnalytics, error)
 	WorkQueue(ctx context.Context, req domain.SearchWorkQueueRequest) (*domain.WorkQueueResponse, error)
 	DashboardDrilldown(ctx context.Context, req domain.DashboardDrilldownRequest) (*domain.DashboardDrilldownResponse, error)
+	EligibleCorporateRegistrations(ctx context.Context, req domain.EligibleRegistrationsRequest) (*domain.EligibleRegistrationsResponse, error)
 }
 
 type analyticsService struct {
@@ -66,9 +68,9 @@ func (s *analyticsService) WorkQueue(ctx context.Context, req domain.SearchWorkQ
 
 // drilldownDimensions are the chart segments a drill-down can open.
 var drilldownDimensions = map[string]bool{
-	domain.DrilldownRegion: true, domain.DrilldownEntryProduct: true, domain.DrilldownUTMSource: true,
+	domain.DrilldownRegion: true, domain.DrilldownEntryProduct: true, domain.DrilldownActivatedProduct: true, domain.DrilldownUTMCampaign: true,
 	domain.DrilldownEmailClass: true, domain.DrilldownQualification: true,
-	domain.DrilldownQualifiedByUTM: true, domain.DrilldownTrend: true,
+	domain.DrilldownQualifiedByCampaign: true, domain.DrilldownTrend: true,
 }
 
 // maxDrilldownLabelRunes is the longest value ingest stores for a region or UTM source.
@@ -87,8 +89,8 @@ func (s *analyticsService) DashboardDrilldown(ctx context.Context, req domain.Da
 	if strings.TrimSpace(req.Label) == "" || utf8.RuneCountInString(req.Label) > maxDrilldownLabelRunes {
 		return nil, &apierror.ValidationError{Msg: "label is required and at most 255 characters"}
 	}
-	if req.Outcome != "" && (req.Dimension != domain.DrilldownQualifiedByUTM || !drilldownOutcomes[req.Outcome]) {
-		return nil, &apierror.ValidationError{Msg: "outcome applies only to qualifiedByUtm: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED"}
+	if req.Outcome != "" && (req.Dimension != domain.DrilldownQualifiedByCampaign || !drilldownOutcomes[req.Outcome]) {
+		return nil, &apierror.ValidationError{Msg: "outcome applies only to qualifiedByCampaign: ELIGIBLE, MONITOR, EXCLUDED or NOT_ASSESSED"}
 	}
 	if req.Series != "" && (req.Dimension != domain.DrilldownTrend || utf8.RuneCountInString(req.Series) > maxDrilldownLabelRunes) {
 		return nil, &apierror.ValidationError{Msg: "series applies only to registrationTrend, at most 255 characters"}
@@ -109,6 +111,32 @@ func (s *analyticsService) DashboardDrilldown(ctx context.Context, req domain.Da
 	}
 	return &domain.DashboardDrilldownResponse{Registrations: rows, Total: total,
 		Limit: req.Pagination.Limit, Offset: req.Pagination.Offset}, nil
+}
+
+// Default and largest number of rows the weekly report's table asks for.
+const (
+	defaultEligibleRows = 200
+	maxEligibleRows     = 1000
+)
+
+// EligibleCorporateRegistrations lists the entry registrations of the period whose owner is
+// CORPORATE and whose outcome is ELIGIBLE, newest first.
+func (s *analyticsService) EligibleCorporateRegistrations(ctx context.Context, req domain.EligibleRegistrationsRequest) (*domain.EligibleRegistrationsResponse, error) {
+	rng, err := parseRangeStrings(req.From, req.To)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case req.Limit < 0 || req.Limit > maxEligibleRows:
+		return nil, &apierror.ValidationError{Msg: fmt.Sprintf("limit must be 0 to %d", maxEligibleRows)}
+	case req.Limit == 0:
+		req.Limit = defaultEligibleRows
+	}
+	rows, total, err := s.repo.EligibleCorporateRegistrations(ctx, rng, req.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.EligibleRegistrationsResponse{Registrations: rows, Total: total, Limit: req.Limit}, nil
 }
 
 // parseRangeStrings reads the optional YYYY-MM-DD from/to, as the dashboard's

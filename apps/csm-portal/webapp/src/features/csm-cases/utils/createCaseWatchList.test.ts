@@ -23,6 +23,7 @@ import {
   isEligibleWatcher,
   removeWatcherEdit,
   resolveWatchList,
+  securityContactWatchers,
 } from "./createCaseWatchList";
 
 const jane: BeProjectContact = {
@@ -92,5 +93,18 @@ describe("watch list edits", () => {
   it("never lists the same address twice", () => {
     const edits = addWatcherEdit(NO_WATCH_LIST_EDITS, { ...a, email: "A@Example.com" });
     expect(resolveWatchList([a], edits)).toHaveLength(1);
+  });
+});
+
+describe("securityContactWatchers", () => {
+  it("suggests every registered security contact and nobody else", () => {
+    const sec = { ...jane, name: "Sec", email: "sec@example.com", roles: ["SECURITY_CONTACT"] };
+    const out = securityContactWatchers([
+      sec,
+      jane,
+      { ...sec, email: "invited@example.com", registrationState: "invited" },
+      { ...sec, email: "SEC@example.com" },
+    ]);
+    expect(out.map((c) => c.email)).toEqual(["sec@example.com"]);
   });
 });

@@ -20,7 +20,7 @@ import { useBackendApi } from "@api/backend/client";
 import {
   normalizeUserDetail,
   type NormalizedUserDetail,
-  type SnUserDetail,
+  type UserDetail,
 } from "@features/csm-users/types/csmUsers";
 
 /**
@@ -37,7 +37,7 @@ export function useUserNamesById(ids: string[]): Map<string, string> {
     queries: ids.map((id) => ({
       queryKey: ["csm-user-by-id", id],
       queryFn: async (): Promise<NormalizedUserDetail | null> => {
-        const user = await api.get<SnUserDetail>(`/users/${encodeURIComponent(id)}`);
+        const user = await api.get<UserDetail>(`/users/${encodeURIComponent(id)}`);
         return user ? normalizeUserDetail(user) : null;
       },
       staleTime: 30_000,

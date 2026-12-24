@@ -181,6 +181,11 @@ failure: the ladder treats that as a rung that reaches nobody.
 shall read it. It returns names, addresses and ranks, which belong to no project and so
 have no narrower scope a customer could be given.
 
+**CHG-478** A person a rotation moves onto a CRE team for a span, without making them a
+member (the Brazil rotation onto Americas), shall be offered as that team's first
+responder, picked by whoever may pick its responders, and paged as that team's. They
+shall hold one first-responder slot at a time: their own team's or that team's.
+
 ---
 
 ## 7. Open questions for the product owner
