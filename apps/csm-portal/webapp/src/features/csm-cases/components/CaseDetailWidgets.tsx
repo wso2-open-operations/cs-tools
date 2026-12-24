@@ -69,7 +69,7 @@ import {
 import { Link as RouterLink } from "react-router";
 import { formatBytes } from "@utils/formatBytes";
 import DirectoryEntityChip from "@features/csm-admin/components/DirectoryEntityChip";
-import { useSearchInternalUsersByName, useSearchUsersByName } from "@api/useSearchUsersByName";
+import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
 import { isEligibleWatcher, watcherLabel } from "@features/csm-cases/utils/createCaseWatchList";
 import { userLabel } from "@features/csm-operations/utils/incidentFormOptions";
@@ -678,6 +678,12 @@ export type WatchedEntityKind = keyof typeof WATCH_LIST_RULES;
  * `entityKind` selects the rules in {@link WATCH_LIST_RULES}; nothing else
  * about this component varies by record type.
  */
+/** Picker label for a user: name plus address, so similar names can't be mixed up. */
+function userWithEmailLabel(u: BeUser): string {
+  const name = userLabel(u);
+  return u.email && u.email !== name ? `${name} (${u.email})` : name;
+}
+
 /** One person offered by the project-scoped watcher picker. */
 interface WatcherPick {
   id: string;
@@ -713,7 +719,7 @@ function useSearchProjectWatchers(
     for (const u of internal.data ?? []) {
       if (!u.id || seen.has(u.id)) continue;
       seen.add(u.id);
-      out.push({ id: u.id, label: userLabel(u), internal: true });
+      out.push({ id: u.id, label: userWithEmailLabel(u), internal: true });
     }
     return out;
   }, [contacts.data, internal.data, query]);
@@ -745,7 +751,7 @@ export function WatchersWidget({
   /**
    * The record's project. When set, the add picker offers only that project's
    * registered contacts and internal users. Without it (records that carry no
-   * project) the picker searches every user.
+   * project) the picker offers internal users only.
    */
   projectId?: string;
   watchers: WatchListMember[];
@@ -1008,22 +1014,20 @@ export function WatchersWidget({
             <AsyncEntitySelect<BeUser>
               id={`${entityKind}-watchers-add`}
               label="Add a watcher"
-              placeholder="Search people…"
+              placeholder="Search internal users…"
               // Held at "" so the field clears itself after each pick and reads
               // as an "add another" control rather than a current selection.
               value=""
               onChange={addWatcher}
               disabled={isSaving}
-              useSearch={useSearchUsersByName}
-              // useSearchUsersByName drops any user without an id, so every
+              useSearch={useSearchInternalUsersByName}
+              // The search drops any user without an id, so every
               // option here is guaranteed to have one.
               getId={(u) => u.id!}
-              getLabel={userLabel}
-              getOptionIcon={(u) =>
-                u.userType === "internal" ? <TechnicalTeamBadge /> : <User size={14} />
-              }
+              getLabel={userWithEmailLabel}
+              getOptionIcon={() => <TechnicalTeamBadge />}
               excludeIds={watcherIds}
-              helperText={`Notified on updates to this ${rules.noun}.`}
+              helperText={`Internal users only. Notified on updates to this ${rules.noun}.`}
             />
           )}
         </Box>

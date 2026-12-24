@@ -37,7 +37,7 @@ import {
   TagsWidget,
   WatchersWidget,
 } from "@features/csm-cases/components/CaseDetailWidgets";
-import { useSearchInternalUsersByName, useSearchUsersByName } from "@api/useSearchUsersByName";
+import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
 import type {
   DeletedAttachmentsTab,
@@ -83,18 +83,17 @@ function AttachmentsWidgetHarness({
 }
 
 vi.mock("@api/useSearchUsersByName", () => ({
-  useSearchUsersByName: vi.fn(),
   useSearchInternalUsersByName: vi.fn(),
 }));
 vi.mock("@features/csm-projects/api/useSearchProjectContacts", () => ({
   useSearchProjectContacts: vi.fn(),
 }));
 
-const mockUseSearchUsersByName = vi.mocked(useSearchUsersByName);
+const mockUseSearchInternalUsers = vi.mocked(useSearchInternalUsersByName);
 
 /** Two searchable people, one of whom (`WATCHER_TWO_ID`) is already watching. */
 function mockCandidates(): void {
-  mockUseSearchUsersByName.mockReturnValue({
+  mockUseSearchInternalUsers.mockReturnValue({
     data: [
       {
         id: CANDIDATE_ID,
@@ -436,8 +435,7 @@ describe("WatchersWidget", () => {
       <WatchersWidget entityKind="case" projectId="p-1" watchers={[]} onChange={onChange} />,
     );
     const names = openWatcherPicker().map((o) => o.textContent);
-    expect(names).toEqual(["Pat Contact (pat.contact@example.com)", "Ivy Staff"]);
-    expect(mockUseSearchUsersByName).not.toHaveBeenCalled();
+    expect(names).toEqual(["Pat Contact (pat.contact@example.com)", "Ivy Staff (ivy.staff@example.com)"]);
     fireEvent.click(screen.getByRole("option", { name: /Pat Contact/ }));
     expect(onChange).toHaveBeenCalledWith({ userId: "c-1", action: "add" });
   });
