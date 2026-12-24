@@ -74,7 +74,7 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "CSM portal", URL: d.links.PortalHomeLink("csm")})
 	}
 	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
-		"Approval requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
+		approvalSubjectPrefix+"Approval requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
 }
 
 // handleApprovalDecided emails the requester the outcome and the approver's
@@ -89,7 +89,7 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 		outcome = "Rejected"
 	}
 	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
-		outcome+": "+p.Title,
+		approvalSubjectPrefix+outcome+": "+p.Title,
 		notifications.ApprovalEmailData{
 			TypeLabel: approvalTypeLabel(p.EntityType),
 			Creator:   strings.TrimSpace(p.CreatedBy),
@@ -100,6 +100,9 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 			Link:      d.links.ApprovalLink(p.ApprovalID),
 		}, notifications.RenderApprovalDecidedEmail)
 }
+
+// approvalSubjectPrefix marks an approval email as coming from the CSM portal.
+const approvalSubjectPrefix = "[CSM] "
 
 // sendApprovalEmail is the shared send: internal recipients only, honouring
 // EMAIL_SENDING_ENABLED and EMAIL_DEBUG_MODE. Nothing but the approval id and

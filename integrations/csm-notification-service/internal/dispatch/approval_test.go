@@ -52,7 +52,7 @@ func TestDispatcher_ApprovalRequested_EmailsTheApprovers(t *testing.T) {
 		t.Fatalf("emails sent = %d, want 1", len(email.calls))
 	}
 	got := email.calls[0]
-	if got.subject != "Approval requested: Planned maintenance" {
+	if got.subject != "[CSM] Approval requested: Planned maintenance" {
 		t.Errorf("subject = %q", got.subject)
 	}
 	if !reflect.DeepEqual(got.to, []string{"a1@example.com"}) {
@@ -69,7 +69,7 @@ func TestDispatcher_ApprovalRequested_EmailsTheApprovers(t *testing.T) {
 }
 
 func TestDispatcher_ApprovalDecided_EmailsTheRequester(t *testing.T) {
-	for decision, subject := range map[string]string{"approved": "Approved: Version end of life", "rejected": "Rejected: Version end of life"} {
+	for decision, subject := range map[string]string{"approved": "[CSM] Approved: Version end of life", "rejected": "[CSM] Rejected: Version end of life"} {
 		email := &mockEmailSender{}
 		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
 		if err := d.Handle(context.Background(), approvalDecidedRecord(decision, "Looks good")); err != nil {
