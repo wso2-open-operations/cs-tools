@@ -317,7 +317,14 @@ failure class turns up during review that isn't on this list, add it here in the
       stayed "In Progress" and stopped the SME calls once another item's edit named the field Status again.
 - [ ] Two write paths that lock the same rows (an advisory lock, then a row) take them in the same order: a
       rename wrote the board field's name before the issue lock, a Status edit took them the other way round,
-      and the two could deadlock, failing the Status delivery.
+      and the two could deadlock, failing the Status delivery. Sorting by id is not enough when the other path walks a
+      hierarchy (a resolve locks the parent incident before its children): the background side then waits under a
+      `lock_timeout` below `deadlock_timeout` and starts over (`inRecordTx`), so the user's update is never the one aborted.
+      The timeout is set before the transaction's first statement, so that it covers every wait. A test of lock order
+      waits until the other side is seen blocked (`pg_blocking_pids`), never for a fixed time, and checks that the same
+      attempt was still blocked after its probe: one that gave up in between holds nothing, so any order passed.
+- [ ] A retry loop with a time limit checks it right before it starts the next attempt, not before the pause: checked
+      first, the pause carried one more attempt past the limit the spec gives (`retryBusyRows`).
 - [ ] A rule that spans two tables (an open outage only under an open incident) is enforced in the transaction of every writer of either side, taking the parent's row lock first in both: a check made outside the transaction, or locks taken in opposite orders, lets a resolve and an outage create each pass and leave an outage open (`closeOutagesBeforeEnding`, `guardOpenUnderEndedIncident`).
 - [ ] A boolean SQL expression scanned into a Go `bool` cannot be NULL: `AND` / `OR` over a nullable column
       (`"user".is_active`) yields NULL, and one NULL row failed the whole Rota Manager list; use `IS TRUE`.

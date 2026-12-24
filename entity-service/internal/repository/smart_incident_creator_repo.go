@@ -421,7 +421,7 @@ func (r *smartIncidentRepository) ReleaseWindow(ctx context.Context, win domain.
 
 func (r *smartIncidentRepository) RecordSmartIncidents(ctx context.Context, res domain.SmartWindowResult) (bool, error) {
 	var resolves bool
-	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+	err := r.inRecordTx(ctx, func(tx pgx.Tx) error {
 		if err := writeClaimedWindow(ctx, tx, "set smart window analysis", setSmartWindowAnalysisQuery, res.WindowID,
 			res.ClaimedUntil, res.AnalysisStatus); err != nil {
 			return err
@@ -434,7 +434,7 @@ func (r *smartIncidentRepository) RecordSmartIncidents(ctx context.Context, res 
 }
 
 func (r *smartIncidentRepository) CompleteWindow(ctx context.Context, res domain.SmartWindowResult) error {
-	return r.db.InTx(ctx, func(tx pgx.Tx) error {
+	return r.inRecordTx(ctx, func(tx pgx.Tx) error {
 		if err := writeClaimedWindow(ctx, tx, "complete smart window", completeSmartWindowQuery, res.WindowID, res.ClaimedUntil,
 			res.Outcome, res.AnalysisStatus, res.LastError); err != nil {
 			return err
@@ -444,11 +444,56 @@ func (r *smartIncidentRepository) CompleteWindow(ctx context.Context, res domain
 	})
 }
 
+// smartRecordLockTimeout is how long one attempt to record a window waits for a row another transaction is updating.
+// Well under deadlock_timeout (1s by default), so when a resolve and the record wait for each other the record lets go
+// first and PostgreSQL never aborts the resolve. No attempt starts once smartRecordLockWait has passed.
+const (
+	smartRecordLockTimeout = "300ms"
+	smartRecordLockWait    = 10 * time.Second
+	smartRecordLockPause   = 50 * time.Millisecond
+)
+
+// inRecordTx runs fn, which records smart incidents, in a transaction, and runs it again in a new one when a row it needs
+// (the window's or an incident's) stays busy for smartRecordLockTimeout: it then holds none while the other goes on.
+func (r *smartIncidentRepository) inRecordTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return retryBusyRows(ctx, func() error {
+		return r.db.InTx(ctx, func(tx pgx.Tx) error {
+			// Before anything else, so that every wait of fn is bounded.
+			if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, smartRecordLockTimeout); err != nil {
+				return fmt.Errorf("record smart incidents: set lock timeout: %w", err)
+			}
+			return fn(tx)
+		})
+	})
+}
+
+// retryBusyRows runs attempt until it ends in something else than a lock timeout, pausing in between.
+func retryBusyRows(ctx context.Context, attempt func() error) error {
+	for deadline := time.Now().Add(smartRecordLockWait); ; {
+		err := attempt()
+		var pgErr interface{ SQLState() string }
+		if !errors.As(err, &pgErr) || pgErr.SQLState() != "55P03" {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(smartRecordLockPause):
+		}
+		// After the pause, which may itself pass the deadline.
+		if !time.Now().Before(deadline) {
+			return err
+		}
+	}
+}
+
 // lockKeptSmartIncidents locks the incident each group keeps: the one recorded before, which a retry's may not be, else
 // the given one. Locked before the members are written, as a resolve locks it before it reads them: either that resolve
 // sees the members, or this sees that the incident has ended. No other worker changes it meanwhile: the window's claim is
-// held. They are locked in id order, as the resolve cascade locks incidents, so the two never deadlock. ended says, per
-// group, whether its incident was resolved, closed or canceled; resolves is RecordSmartIncidents'.
+// held. They are locked in id order, as the resolve cascade locks the incidents under one. That order cannot match a
+// resolve of an incident that is the parent of another one here (it locks the parent first), so a lock that stays busy
+// fails the transaction, and inRecordTx starts over. ended says, per group, whether its incident was resolved, closed or
+// canceled; resolves is RecordSmartIncidents'.
 func lockKeptSmartIncidents(ctx context.Context, tx pgx.Tx, res domain.SmartWindowResult) (ended []bool, resolves bool, err error) {
 	kept := make([]string, len(res.Incidents))
 	order := make([]int, len(res.Incidents))

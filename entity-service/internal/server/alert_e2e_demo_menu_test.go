@@ -41,6 +41,9 @@ func TestPickDemo(t *testing.T) {
 		{"3", true, "continue"},
 		{"4", false, "default-service"},
 		{"5", false, "fallback"},
+		{"6", true, "services"},
+		{"7", true, "two-causes"},
+		{"Two-Causes", false, "two-causes"},
 		{" Recover ", false, "recover"},
 		{"DEFAULT-SERVICE", true, "default-service"},
 		{"group", true, "group"},
@@ -60,7 +63,7 @@ func TestPickDemo(t *testing.T) {
 		want   string
 	}{
 		{"0", false, "no demo"},
-		{"6", false, "no demo"},
+		{"8", false, "no demo"},
 		{"storm", false, "no demo"},
 		{"5", true, "local only"},
 		{"fallback", true, "local only"},
@@ -199,6 +202,8 @@ func TestDemoChoiceScript(t *testing.T) {
 	expect(t, "group", "\n", ask, "dev") // the last local demo is not the dev default
 	expect(t, "recover", "x\n9\n2\n", ask, "local")
 	expect(t, "default-service", "", ask, "local", "default-service")
+	expect(t, "services", "6\n", ask, "dev")
+	expect(t, "two-causes", "7\n", ask, "dev")
 	expect(t, "recover", "", ask, "local", " RECOVER ")
 	if menu := expect(t, "recover", "5\n2\n", ask, "dev"); !strings.Contains(menu, "local only") {
 		t.Errorf("dev menu does not refuse the local-only demo:\n%s", menu)
@@ -215,8 +220,8 @@ func TestDemoChoiceScript(t *testing.T) {
 	if _, menu, err := demoScript(t, state, "", ask, "demo-choice", "dev", "fallback"); err == nil || !strings.Contains(menu, "local only") {
 		t.Errorf("demo-choice dev fallback: err %v, want a refusal saying local only\n%s", err, menu)
 	}
-	if _, _, err := demoScript(t, state, "", ask, "demo-choice", "local", "7"); err == nil {
-		t.Error("demo-choice local 7: want an error, there is no seventh demo")
+	if _, _, err := demoScript(t, state, "", ask, "demo-choice", "local", "8"); err == nil {
+		t.Error("demo-choice local 8: want an error, there is no eighth demo")
 	}
 }
 
@@ -257,6 +262,53 @@ func TestDemoIsRememberedOnlyWhenItStarts(t *testing.T) {
 	}
 }
 
+// scriptFunction returns one of alert-e2e.sh's own functions, as it is written there.
+func scriptFunction(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(alertE2EScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(b), "\n"+name+"() {")
+	body, _, end := strings.Cut(rest, "\n}\n")
+	if !ok || !end {
+		t.Fatalf("alert-e2e.sh has no function %s", name)
+	}
+	return name + "() {" + body + "\n}\n"
+}
+
+// TestUsageShowsEveryModelCall: the cost summary of a run lists every call the AI service logged. A retried window
+// makes more calls than its demo expects, and each was billed.
+func TestUsageShowsEveryModelCall(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	const usage = `msg="smart incident analyse: token usage" call=`
+	for _, tc := range []struct{ name, log, want string }{
+		{"a retried call", usage + "1\nlevel=WARN msg=other\n" + usage + "2\n" + usage + "3", usage + "1\n" + usage + "2\n" + usage + "3"},
+		{"no call", "msg=started", "no model call was made"},
+		{"an empty log", "", "no model call was made"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("bash", "-c", "set -euo pipefail\ncompose() { printf '%s\\n' \"$LOG\"; }\nCOMPOSE=(compose)\n"+
+				scriptFunction(t, "ai_usage")+"ai_usage\n")
+			cmd.Env = append(os.Environ(), "LOG="+tc.log)
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(string(out)); got != tc.want {
+				t.Errorf("usage:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+	for _, name := range []string{"smart", "demo"} {
+		if body := scriptFunction(t, name); !strings.Contains(body, "\n  ai_usage\n") {
+			t.Errorf("%s does not print its model calls with ai_usage", name)
+		}
+	}
+}
+
 // TestDemoCleanupRestartsTheAIService: whatever ends the fallback demo once its cleanup is set (an interrupt, a
 // failing command), the AI service it stopped is started again, once; a demo that stopped nothing starts nothing. A
 // restart that fails is tried once more as the script ends, and the script never ends as passed after it. It runs the script's own demo_cleanup, demo_exit and demo_traps with a stand-in for docker compose.
@@ -264,18 +316,7 @@ func TestDemoCleanupRestartsTheAIService(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
-	b, err := os.ReadFile(alertE2EScript)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fn := func(name string) string {
-		_, rest, ok := strings.Cut(string(b), "\n"+name+"() {")
-		body, _, end := strings.Cut(rest, "\n}\n")
-		if !ok || !end {
-			t.Fatalf("alert-e2e.sh has no function %s", name)
-		}
-		return name + "() {" + body + "\n}\n"
-	}
+	fn := func(name string) string { return scriptFunction(t, name) }
 	prelude := "set -euo pipefail\nlog() { :; }\ncompose() { echo \"$*\"; }\nCOMPOSE=(compose)\nDEMO_FOLLOWER=\"\"\nDEMO_AI_STOPPED=\"\"\n" +
 		fn("demo_cleanup") + fn("demo_exit") + fn("demo_traps") + "demo_traps\n"
 	const start = "start csm-ai-integration-service"

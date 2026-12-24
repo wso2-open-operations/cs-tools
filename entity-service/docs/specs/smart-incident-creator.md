@@ -74,7 +74,12 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   one the group keeps: resolving that one reaches none of them. For the same reason a group whose incident has ended
   takes no member incident it did not have, neither from a retry nor when the window closes: the alert stays a member, but
   an incident the processor linked to it after that resolve stays open on its own instead of being listed under a smart
-  incident that is over.
+  incident that is over. The record gives way to a resolve: it waits 300ms at a time for a row that is being updated
+  (an incident's or the window's), then lets go of the others and starts over, with no new attempt after 10s
+  (`inRecordTx`). Without that, a resolve of a smart incident that is the parent of another one of the window could
+  deadlock with it. When the attempts run out nothing of that record is written: the one made before the notes is logged
+  and the alerts' incidents get no note; the close leaves the window open under its claim, and once the lease ends it is
+  claimed again and closed from its stored plan.
 - **Notes on the Activities tabs** (`addNotes`, `on` only): right after the record, the run that raised the smart
   incident adds the analysis as a second internal note on it (summary, reasoning, ranked root causes with confidence
   and evidence alert numbers, marked AI-generated, the model's text HTML-escaped; none for a group with no analysis,
@@ -108,6 +113,15 @@ stopped with the pipeline. Assigning and closing run in two loops, so a slow ana
   incident is kept with its groups as that incident's record, so those rows grow with the smart incidents.
 - **Not yet:** a firing alert of a type already in an open smart incident, arriving after its window closed, is not
   attached to it (late attach); it opens a new window.
+- **Known limits**, each needing a rare order of events:
+  - A worker that stalls past its lease between the tag lookup and the create can raise an incident after another worker
+    closed the window. Nothing records it, so it is an ordinary incident: not shown as smart, and resolving it resolves
+    no other.
+  - While a window waits for a retry, an alert's incident linked late can join a smart incident that is still open. A
+    resolve dialog opened before that does not name it, and the resolve takes it too.
+  - A smart incident resolved before its first record, and still resolved when the window closes, does not get its alerts'
+    incidents if it is reopened later: they stay open on their own and are resolved one by one. Reopened before a retry
+    or the close records it, it does.
 
 ## Files
 
