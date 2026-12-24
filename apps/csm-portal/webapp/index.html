@@ -57,11 +57,12 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        background: #ffffff;
+        /* Oxygen UI's Oxygen theme: its background.default, light and dark. */
+        background: #f4f6fa;
       }
       @media (prefers-color-scheme: dark) {
         #csm-boot-loader {
-          background: #16181d;
+          background: #050a1c;
         }
       }
       #csm-boot-loader .csm-boot-wheel {
@@ -77,6 +78,7 @@
         width: 10px;
         height: 10px;
         border-radius: 50%;
+        /* The Oxygen theme's text.primary, light and dark. */
         background: #0b1633;
         will-change: transform, opacity;
         animation: csm-boot-wheel 4.6s infinite;
