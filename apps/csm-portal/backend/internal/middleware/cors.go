@@ -28,7 +28,12 @@ import "net/http"
 // defense-in-depth. Content-Type is required for JSON request bodies:
 // application/json is not a CORS-safelisted value, so a POST/PATCH preflight
 // fails without it.
-const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, X-CSM-Correlation-ID, Range, Idempotency-Key"
+//
+// x-user-id-token is kept allow-listed until the browser webapps stop sending
+// this header (tracked in the webapp change); the backend already ignores its
+// value, so dropping it here before the clients stop sending it would only
+// break the browser preflight.
+const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user-id-token, X-CSM-Correlation-ID, Range, Idempotency-Key"
 
 // corsExposedHeaders lists response headers the browser's fetch API hides from
 // page JavaScript unless they are exposed. The attachment download reads the

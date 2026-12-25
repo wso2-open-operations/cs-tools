@@ -23,7 +23,12 @@ import "net/http"
 // impersonation headers Auth reads, the correlation ID header, and the
 // standard content-type/upload headers used by JSON and binary (zip upload)
 // request bodies.
-const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, X-CSM-Correlation-ID, Range"
+//
+// x-user-id-token is kept allow-listed until the browser webapps stop sending
+// this header (tracked in the webapp change); the backend already ignores its
+// value, so dropping it here before the clients stop sending it would only
+// break the browser preflight.
+const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user-id-token, X-CSM-Correlation-ID, Range"
 
 // corsExposedHeaders lists response headers the browser's fetch API hides
 // from frontend JS unless explicitly exposed via Access-Control-Expose-Headers
