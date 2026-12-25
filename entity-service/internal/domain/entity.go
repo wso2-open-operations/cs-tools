@@ -8877,13 +8877,25 @@ type DeployedProductMetricsDateRange struct {
 	End   string `json:"end"`
 }
 
+// DeployedProductInstanceCountStats is how many instances reported per day
+// over the queried range: the lowest, highest and mean (rounded to a whole
+// instance) of the chart's daily instanceCount values.
+type DeployedProductInstanceCountStats struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+	Avg int `json:"avg"`
+}
+
 // DeployedProductMetricsSummary is the summary statistics for a metrics query.
+// The core figures are per instance per day, the same basis as the chart's
+// avgCores series. InstanceCount is nil when no day has a reading.
 type DeployedProductMetricsSummary struct {
-	DateRange      DeployedProductMetricsDateRange `json:"dateRange"`
-	TotalInstances int                             `json:"totalInstances"`
-	MinCores       *int                            `json:"minCores"`
-	MaxCores       *int                            `json:"maxCores"`
-	AvgCores       *float64                        `json:"avgCores"`
+	DateRange      DeployedProductMetricsDateRange    `json:"dateRange"`
+	TotalInstances int                                `json:"totalInstances"`
+	MinCores       *int                               `json:"minCores"`
+	MaxCores       *int                               `json:"maxCores"`
+	AvgCores       *float64                           `json:"avgCores"`
+	InstanceCount  *DeployedProductInstanceCountStats `json:"instanceCount"`
 }
 
 // DeployedProductMetricsResponse is the response for
@@ -8924,12 +8936,16 @@ type DeployedProductUsageCountsChartEntry struct {
 }
 
 // CountTypeAggregation is the summary statistics for a single count type over
-// the queried date range.
+// the queried date range. Min, Max and Avg are over single instance-day
+// readings. Headline is the one number a portal shows for the count type, so
+// no portal picks among them itself: Min or Avg when Aggregation names one of
+// them, otherwise Max.
 type CountTypeAggregation struct {
 	Aggregation string  `json:"aggregation"`
 	Min         float64 `json:"min"`
 	Max         float64 `json:"max"`
 	Avg         float64 `json:"avg"`
+	Headline    float64 `json:"headline"`
 }
 
 // DeployedProductUsageCountsSummary is the summary statistics for a

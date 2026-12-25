@@ -2544,13 +2544,22 @@ type DeployedProductMetricsDateRange struct {
 	End   string `json:"end"`
 }
 
+// DeployedProductInstanceCountStats is the daily instance count over the
+// queried range: lowest, highest and mean (a whole number).
+type DeployedProductInstanceCountStats struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+	Avg int `json:"avg"`
+}
+
 // DeployedProductMetricsSummary is the summary statistics for a metrics query.
 type DeployedProductMetricsSummary struct {
-	DateRange      DeployedProductMetricsDateRange `json:"dateRange"`
-	TotalInstances int                             `json:"totalInstances"`
-	MinCores       *int                            `json:"minCores"`
-	MaxCores       *int                            `json:"maxCores"`
-	AvgCores       *float64                        `json:"avgCores"`
+	DateRange      DeployedProductMetricsDateRange    `json:"dateRange"`
+	TotalInstances int                                `json:"totalInstances"`
+	MinCores       *int                               `json:"minCores"`
+	MaxCores       *int                               `json:"maxCores"`
+	AvgCores       *float64                           `json:"avgCores"`
+	InstanceCount  *DeployedProductInstanceCountStats `json:"instanceCount"`
 }
 
 // DeployedProductMetricsResponse is entity-service's response for
@@ -2596,6 +2605,8 @@ type CountTypeAggregation struct {
 	Min         float64 `json:"min"`
 	Max         float64 `json:"max"`
 	Avg         float64 `json:"avg"`
+	// Headline is the figure to display, chosen by entity-service.
+	Headline float64 `json:"headline"`
 }
 
 // DeployedProductUsageCountsSummary is the summary statistics for a usage-counts query.

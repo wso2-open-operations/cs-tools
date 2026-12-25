@@ -106,6 +106,9 @@ func TestSearchDeployedProductMetrics_CoresFromSnapshotsAndUsageRows(t *testing.
 	if got.Summary.MinCores == nil || got.Summary.MaxCores == nil || got.Summary.AvgCores == nil {
 		t.Fatalf("summary cores missing: %+v", got.Summary)
 	}
+	if ic := got.Summary.InstanceCount; ic == nil || ic.Min > ic.Max || ic.Avg < ic.Min || ic.Avg > ic.Max {
+		t.Errorf("summary instanceCount = %+v, want min <= avg <= max", ic)
+	}
 	if *got.Summary.MinCores != 2 || *got.Summary.MaxCores != 8 || *got.Summary.AvgCores != 5.5 {
 		t.Errorf("summary min/max/avg = %d/%d/%v, want 2/8/5.5", *got.Summary.MinCores, *got.Summary.MaxCores, *got.Summary.AvgCores)
 	}

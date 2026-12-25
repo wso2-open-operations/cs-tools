@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -357,6 +358,7 @@ func (r *deployedProductRepo) SearchDeployedProductMetrics(ctx context.Context, 
 		summary.MaxCores = &max
 		summary.AvgCores = &avg
 	}
+	summary.InstanceCount = instanceCountStats(chartData)
 
 	return domain.DeployedProductMetricsResponse{DeployedProduct: dpRef, Summary: summary, ChartData: chartData}, nil
 }
@@ -461,7 +463,11 @@ func (r *deployedProductRepo) SearchDeployedProductUsageCounts(ctx context.Conte
 				max = v
 			}
 		}
-		countTypes[ct] = domain.CountTypeAggregation{Aggregation: "SUM", Min: min, Max: max, Avg: sum / float64(len(values))}
+		avg := sum / float64(len(values))
+		countTypes[ct] = domain.CountTypeAggregation{
+			Aggregation: "SUM", Min: min, Max: max, Avg: avg,
+			Headline: countTypeHeadline("SUM", min, max, avg),
+		}
 	}
 
 	return domain.DeployedProductUsageCountsResponse{
@@ -469,6 +475,42 @@ func (r *deployedProductRepo) SearchDeployedProductUsageCounts(ctx context.Conte
 		Summary:         domain.DeployedProductUsageCountsSummary{DateRange: dateRange, CountTypes: countTypes},
 		ChartData:       chartData,
 	}, nil
+}
+
+// instanceCountStats summarises the daily instance counts of a metrics chart,
+// nil for an empty chart. The mean is rounded to a whole instance.
+func instanceCountStats(chart []domain.DeployedProductMetricsChartEntry) *domain.DeployedProductInstanceCountStats {
+	if len(chart) == 0 {
+		return nil
+	}
+	min, max, total := chart[0].InstanceCount, chart[0].InstanceCount, 0
+	for _, e := range chart {
+		if e.InstanceCount < min {
+			min = e.InstanceCount
+		}
+		if e.InstanceCount > max {
+			max = e.InstanceCount
+		}
+		total += e.InstanceCount
+	}
+	return &domain.DeployedProductInstanceCountStats{
+		Min: min, Max: max, Avg: int(math.Round(float64(total) / float64(len(chart)))),
+	}
+}
+
+// countTypeHeadline is the single figure shown for a count type: its min or
+// avg when the aggregation names one, else its max. "SUM" (every count type
+// today) is not a stored statistic -- min, max and avg are over single
+// instance-day readings -- so it reads as max.
+func countTypeHeadline(aggregation string, min, max, avg float64) float64 {
+	switch strings.ToLower(aggregation) {
+	case "min":
+		return min
+	case "avg":
+		return avg
+	default:
+		return max
+	}
 }
 
 type deployedProductRepo struct {

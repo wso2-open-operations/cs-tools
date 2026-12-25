@@ -56,10 +56,7 @@ import { usePostDeploymentProductsSearchAll } from "@features/project-details/ap
 import usePostDeploymentProductMetricsSearch from "@features/project-details/api/usePostDeploymentProductMetricsSearch";
 import usePostDeploymentProductUsageCountsSearch from "@features/project-details/api/usePostDeploymentProductUsageCountsSearch";
 import useGetDeployedProductInstancesInfinite from "@features/project-details/api/useGetDeployedProductInstancesInfinite";
-import {
-  computeSeriesSummary,
-  formatUsageMetricCount,
-} from "@features/project-details/utils/usageMetrics";
+import { formatUsageMetricCount } from "@features/project-details/utils/usageMetrics";
 import type { CurrMinMaxAvg } from "@features/project-details/types/usage";
 import type {
   MetricPillProps,
@@ -72,6 +69,10 @@ import {
   METRIC_CHART_CONFIG_FALLBACK,
   getProductMetricKeys,
 } from "@features/usage-metrics/utils/usageMetricsProductClassifier";
+
+// Wide enough for the longest label ("100.0K") so the left digits are not clipped.
+// The axis maximum is left to recharts ("auto"), which rounds it to a round tick.
+const USAGE_Y_AXIS_WIDTH = 56;
 
 const ZERO_SUMMARY: CurrMinMaxAvg = { curr: 0, avg: 0, min: 0, max: 0 };
 
@@ -231,8 +232,8 @@ function ProductAccordionRow({
   }, [metricsData]);
 
   const instanceSummary = useMemo((): CurrMinMaxAvg => {
-    if (!metricsData?.chartData?.length) return ZERO_SUMMARY;
-    return computeSeriesSummary(metricsData.chartData.map((d) => d.instanceCount));
+    const stats = metricsData?.summary?.instanceCount;
+    return stats ? { curr: 0, ...stats } : ZERO_SUMMARY;
   }, [metricsData]);
 
   const countTypes = countsData?.summary?.countTypes;
@@ -253,21 +254,7 @@ function ProductAccordionRow({
       .map((key) => {
         const cfg = METRIC_CHART_CONFIG[key] ?? METRIC_CHART_CONFIG_FALLBACK;
         const stat = countTypes[key];
-        let value: number;
-        switch (stat.aggregation) {
-          case "min":
-            value = stat.min;
-            break;
-          case "avg":
-            value = stat.avg;
-            break;
-          case "max":
-          default:
-            // "sum" and any other undocumented aggregations aren't captured as a
-            // discrete stat field, so fall back to max as the most representative value.
-            value = stat.max ?? 0;
-            break;
-        }
+        const value = stat.headline;
         return { label: cfg.title, value: formatUsageMetricCount(value) };
       });
   }, [countTypes, countTypeKeys]);
@@ -509,9 +496,9 @@ function ProductAccordionRow({
                         />
                         <YAxis
                           tickMargin={4}
-                          width={36}
+                          width={USAGE_Y_AXIS_WIDTH}
                           allowDecimals={false}
-                          domain={[0, (max: number) => Math.max(1, Math.ceil(max * 1.2))]}
+                          domain={[0, "auto"]}
                           tick={{ fontSize: 12 }}
                           tickFormatter={(value: number) => formatUsageMetricCount(value)}
                         />

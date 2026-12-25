@@ -10314,6 +10314,18 @@ components:
         avgCores:
           type: number
           nullable: true
+        instanceCount:
+          type: object
+          nullable: true
+          description: Daily instance count over the range; null when no day has a reading.
+          required: [min, max, avg]
+          properties:
+            min:
+              type: integer
+            max:
+              type: integer
+            avg:
+              type: integer
 
     DeployedProductMetricsResponse:
       type: object
@@ -10366,7 +10378,7 @@ components:
 
     CountTypeAggregation:
       type: object
-      required: [aggregation, min, max, avg]
+      required: [aggregation, min, max, avg, headline]
       properties:
         aggregation:
           type: string
@@ -10376,6 +10388,9 @@ components:
           type: number
         avg:
           type: number
+        headline:
+          type: number
+          description: The figure to display for this count type, chosen by entity-service.
 
     DeployedProductUsageCountsSummary:
       type: object
