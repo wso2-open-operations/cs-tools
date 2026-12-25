@@ -33,12 +33,48 @@ var instanceDataSourceEnum = map[int]string{
 }
 
 type instanceService struct {
-	repo repository.InstanceRepository
+	repo   repository.InstanceRepository
+	access AccessService
 }
 
 // NewInstanceService constructs an InstanceService backed by Postgres.
-func NewInstanceService(repo repository.InstanceRepository) InstanceService {
-	return &instanceService{repo: repo}
+func NewInstanceService(repo repository.InstanceRepository, access AccessService) InstanceService {
+	return &instanceService{repo: repo, access: access}
+}
+
+// authorizeInstanceFilters limits a scoped caller to their own projects: every
+// supplied project / deployment / deployed-product id is resolved to its owning
+// project and checked with authorizeProject. An unrestricted caller is not
+// checked. An id that resolves to no project is refused too, so an unknown id
+// cannot be used to get past the check.
+func (s *instanceService) authorizeInstanceFilters(ctx context.Context, projectIDs, deploymentIDs, deployedProductIDs []string) error {
+	if s.access == nil {
+		return &apierror.UnauthorizedError{Msg: "x-user-id-token header is required"}
+	}
+	scope, err := s.access.ResolveScope(ctx)
+	if err != nil {
+		return err
+	}
+	if scope.Unrestricted {
+		return nil
+	}
+	if len(projectIDs)+len(deploymentIDs)+len(deployedProductIDs) == 0 {
+		// No id filter would read every project's rows.
+		return &apierror.ValidationError{Msg: "a projectIds, deploymentIds or deployedProductIds filter is required"}
+	}
+	owners, err := s.repo.ProjectIDsFor(ctx, projectIDs, deploymentIDs, deployedProductIDs)
+	if err != nil {
+		return err
+	}
+	for _, owner := range owners {
+		if owner == "" {
+			return &apierror.NotFoundError{Msg: "project not found"}
+		}
+		if _, err := authorizeProject(ctx, s.access, owner); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateInstanceIDFilters(projectIDs, deploymentIDs, deployedProductIDs []string) error {
@@ -83,6 +119,14 @@ func (s *instanceService) SearchInstances(ctx context.Context, req domain.Search
 		}
 	}
 
+	var pIDs, dIDs, dpIDs []string
+	if req.Filters != nil {
+		pIDs, dIDs, dpIDs = req.Filters.ProjectIDs, req.Filters.DeploymentIDs, req.Filters.DeployedProductIDs
+	}
+	if err := s.authorizeInstanceFilters(ctx, pIDs, dIDs, dpIDs); err != nil {
+		return domain.SearchInstancesResponse{}, err
+	}
+
 	instances, total, err := s.repo.SearchInstances(ctx, req)
 	if err != nil {
 		return domain.SearchInstancesResponse{}, err
@@ -109,6 +153,10 @@ func (s *instanceService) SearchInstanceMetrics(ctx context.Context, req domain.
 		return domain.InstanceMetricsResponse{}, err
 	}
 
+	if err := s.authorizeInstanceFilters(ctx, req.Filters.ProjectIDs, req.Filters.DeploymentIDs, req.Filters.DeployedProductIDs); err != nil {
+		return domain.InstanceMetricsResponse{}, err
+	}
+
 	metrics, total, err := s.repo.SearchInstanceMetrics(ctx, req.Filters)
 	if err != nil {
 		return domain.InstanceMetricsResponse{}, err
@@ -125,6 +173,10 @@ func (s *instanceService) SearchInstanceMetrics(ctx context.Context, req domain.
 // SearchInstanceUsage implements InstanceService.
 func (s *instanceService) SearchInstanceUsage(ctx context.Context, req domain.InstanceUsageRequest) (domain.InstanceUsageResponse, error) {
 	if err := validateInstanceDateRangeFiltersPostgres(req.Filters); err != nil {
+		return domain.InstanceUsageResponse{}, err
+	}
+
+	if err := s.authorizeInstanceFilters(ctx, req.Filters.ProjectIDs, req.Filters.DeploymentIDs, req.Filters.DeployedProductIDs); err != nil {
 		return domain.InstanceUsageResponse{}, err
 	}
 
@@ -159,12 +211,20 @@ func (s *instanceService) SearchInstanceMetricsStats(ctx context.Context, req do
 		}
 	}
 
+	if err := s.authorizeInstanceFilters(ctx, req.Filters.InstanceDateRangeFilters.ProjectIDs, req.Filters.InstanceDateRangeFilters.DeploymentIDs, req.Filters.InstanceDateRangeFilters.DeployedProductIDs); err != nil {
+		return domain.InstanceMetricsStatsResponse{}, err
+	}
+
 	return s.repo.SearchInstanceMetricsStats(ctx, req.Filters.InstanceDateRangeFilters)
 }
 
 // SearchInstanceUsageStats implements InstanceService.
 func (s *instanceService) SearchInstanceUsageStats(ctx context.Context, req domain.InstanceUsageStatsRequest) (domain.InstanceUsageStatsResponse, error) {
 	if err := validateInstanceDateRangeFiltersPostgres(req.Filters.InstanceDateRangeFilters); err != nil {
+		return domain.InstanceUsageStatsResponse{}, err
+	}
+
+	if err := s.authorizeInstanceFilters(ctx, req.Filters.InstanceDateRangeFilters.ProjectIDs, req.Filters.InstanceDateRangeFilters.DeploymentIDs, req.Filters.InstanceDateRangeFilters.DeployedProductIDs); err != nil {
 		return domain.InstanceUsageStatsResponse{}, err
 	}
 
