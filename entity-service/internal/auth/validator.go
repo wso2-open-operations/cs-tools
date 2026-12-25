@@ -19,9 +19,15 @@
 // scope by it.
 //
 // Two tokens can arrive on a request:
-//   - x-user-id-token: the end user's ID token (email claim, audience = one of
-//     the accepted application client ids). Present when a portal backend acts
-//     for a user. Fully verified: signature, issuer, expiry, audience.
+//   - x-user-id-token: the token a portal backend forwards when it acts for a
+//     user. Historically the end user's Asgardeo ID token, bound by its aud
+//     claim; during the gateway transition it may instead be the gateway
+//     minted assertion, which carries no aud but copies the originating SPA
+//     application's client_id. Fully verified: signature, expiry, its issuer
+//     against a configured set of trusted issuers, and a recipient binding:
+//     a token that names an aud must name an accepted one, and a token with no
+//     aud is accepted only for an issuer explicitly opted in to client_id/azp
+//     binding (see checkApplicationBinding).
 //   - x-jwt-assertion: the calling application's own client-credentials
 //     assertion (client_id/azp claim). Present on every service-to-service
 //     call; it is the ONLY token a machine-to-machine caller (e.g.
@@ -42,11 +48,38 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+// IssuerConfig is one trusted token issuer and the JWKS that serves its
+// signing keys.
+type IssuerConfig struct {
+	Issuer  string
+	JWKSURL string
+	// BindByClientID opts this issuer in to binding a user token that has NO
+	// aud claim by its copied SPA client_id/azp instead. It is an application
+	// binding (which app the user signed in to), not a recipient binding (whom
+	// the token was minted for): a token that DOES carry an aud is still bound
+	// by aud alone, never by client_id/azp, whatever this is set to. Keep it
+	// false for an ordinary ID-token issuer (Asgardeo), whose tokens always
+	// carry an aud. Set it true only for the gateway issuer, whose minted token
+	// carries no aud by default. The stricter end state is to configure "End
+	// User Token Audiences" on the gateway so the forwarded token carries an
+	// aud listed in UserTokenAudiences, after which this flag can be dropped.
+	BindByClientID bool
+}
+
 // Config holds token validation settings. See config.Config.Auth* for what
 // each means.
 type Config struct {
-	Issuer             string
-	JWKSURL            string
+	// Issuers are the trusted token issuers, each paired with its own JWKS. A
+	// token is verified only if its iss claim names one of these, and only
+	// against that issuer's JWKS (see parse for why selecting the key by the
+	// unverified iss is safe). The set is how one deployment trusts both the
+	// Asgardeo user token and the gateway assertion during the transition.
+	Issuers []IssuerConfig
+	// UserTokenAudiences is shared across all issuers: the accepted application
+	// client ids a user token must be bound to. A token with an aud is bound by
+	// aud; a token with no aud binds by client_id/azp only for an issuer opted
+	// in via IssuerConfig.BindByClientID. It is a binding check, not a property
+	// of any one issuer.
 	UserTokenAudiences []string
 	ClockSkew          time.Duration
 }
@@ -92,72 +125,183 @@ type tokenClaims struct {
 	jwt.RegisteredClaims
 }
 
-// Validator verifies signatures against the issuer's JWKS and checks issuer,
-// expiry and (for user tokens) audience.
-type Validator struct {
-	cfg     Config
-	keyFunc jwt.Keyfunc
+// issuerEntry is the per-issuer validation state: the key function for that
+// issuer's JWKS, and whether a no-aud token from it may bind by client_id/azp.
+type issuerEntry struct {
+	keyFunc        jwt.Keyfunc
+	bindByClientID bool
 }
 
-// NewValidator fetches the issuer's JWKS and fails unless at least one key
-// loaded, so a wrong or unreachable JWKS URL stops the process at startup.
-// That check is deliberate: keyfunc itself only logs a failed initial fetch
-// and keeps retrying in the background, which would otherwise leave a
-// misconfigured deployment up while silently rejecting every token.
+// Validator verifies signatures against the configured issuers' JWKS and
+// checks issuer, expiry and (for user tokens) a recipient binding.
+type Validator struct {
+	cfg Config
+	// issuers maps each trusted issuer string to its validation state. A
+	// token's issuer selects its entry; a token whose issuer is absent here is
+	// rejected before any signature is checked.
+	issuers map[string]issuerEntry
+}
+
+// NewValidator fetches every configured issuer's JWKS and fails unless each
+// one yields at least one key, so a wrong or unreachable JWKS URL stops the
+// process at startup. That check is deliberate: keyfunc itself only logs a
+// failed initial fetch and keeps retrying in the background, which would
+// otherwise leave a misconfigured deployment up while silently rejecting every
+// token. Each issuer's JWKS is loaded and trusted independently.
 func NewValidator(ctx context.Context, cfg Config) (*Validator, error) {
 	client := &http.Client{Transport: &x5cStrippingTransport{base: http.DefaultTransport}, Timeout: 15 * time.Second}
-	jwks, err := keyfunc.NewDefaultOverrideCtx(ctx, []string{cfg.JWKSURL}, keyfunc.Override{Client: client})
-	if err != nil {
-		return nil, fmt.Errorf("auth: initialise JWKS from %s: %w", cfg.JWKSURL, err)
+	issuers := make(map[string]issuerEntry, len(cfg.Issuers))
+	for _, ic := range cfg.Issuers {
+		jwks, err := keyfunc.NewDefaultOverrideCtx(ctx, []string{ic.JWKSURL}, keyfunc.Override{Client: client})
+		if err != nil {
+			return nil, fmt.Errorf("auth: initialise JWKS from %s: %w", ic.JWKSURL, err)
+		}
+		keys, err := jwks.Storage().KeyReadAll(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("auth: read JWKS from %s: %w", ic.JWKSURL, err)
+		}
+		if len(keys) == 0 {
+			return nil, fmt.Errorf("auth: no signing keys loaded from %s", ic.JWKSURL)
+		}
+		issuers[ic.Issuer] = issuerEntry{keyFunc: jwks.Keyfunc, bindByClientID: ic.BindByClientID}
 	}
-	keys, err := jwks.Storage().KeyReadAll(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("auth: read JWKS from %s: %w", cfg.JWKSURL, err)
-	}
-	if len(keys) == 0 {
-		return nil, fmt.Errorf("auth: no signing keys loaded from %s", cfg.JWKSURL)
-	}
-	return &Validator{cfg: cfg, keyFunc: jwks.Keyfunc}, nil
+	return &Validator{cfg: cfg, issuers: issuers}, nil
 }
 
-// NewValidatorWithKeyfunc builds a Validator around an existing key function
-// (tests supply a static key rather than a JWKS endpoint).
+// NewValidatorWithKeyfunc builds a Validator that verifies every configured
+// issuer with the same key function (tests supply a static key rather than a
+// JWKS endpoint). Use NewValidatorWithKeyfuncs for distinct per-issuer keys.
+// Each issuer's BindByClientID is carried through from cfg.
 func NewValidatorWithKeyfunc(cfg Config, kf jwt.Keyfunc) *Validator {
-	return &Validator{cfg: cfg, keyFunc: kf}
+	issuers := make(map[string]issuerEntry, len(cfg.Issuers))
+	for _, ic := range cfg.Issuers {
+		issuers[ic.Issuer] = issuerEntry{keyFunc: kf, bindByClientID: ic.BindByClientID}
+	}
+	return &Validator{cfg: cfg, issuers: issuers}
 }
 
-func (v *Validator) parse(raw string) (*tokenClaims, error) {
+// NewValidatorWithKeyfuncs builds a Validator from an explicit issuer -> key
+// function map, for tests covering several issuers with distinct keys. Each
+// issuer's BindByClientID is taken from the matching cfg.Issuers entry.
+func NewValidatorWithKeyfuncs(cfg Config, keyFuncs map[string]jwt.Keyfunc) *Validator {
+	bindByClientID := make(map[string]bool, len(cfg.Issuers))
+	for _, ic := range cfg.Issuers {
+		bindByClientID[ic.Issuer] = ic.BindByClientID
+	}
+	issuers := make(map[string]issuerEntry, len(keyFuncs))
+	for iss, kf := range keyFuncs {
+		issuers[iss] = issuerEntry{keyFunc: kf, bindByClientID: bindByClientID[iss]}
+	}
+	return &Validator{cfg: cfg, issuers: issuers}
+}
+
+// parse verifies a token against the one configured issuer its iss claim
+// names, and returns the claims together with that verified issuer string.
+//
+// The iss claim is read once UNVERIFIED, only to select which issuer's JWKS
+// (key function) to verify against. That selection is not a trust decision: a
+// forged iss can only point at one of the configured issuers (any other value
+// is rejected here before any key is consulted), and the signature must
+// then verify against THAT issuer's independently trusted JWKS, with WithIssuer
+// re-pinning the same value. So a token cannot borrow a weaker issuer's key:
+// claiming issuer A forces verification against A's keys, and a token A did not
+// sign fails. Security comes entirely from the verified ParseWithClaims below,
+// never from the unverified read. The returned issuer is therefore verified:
+// callers may key per-issuer policy off it.
+func (v *Validator) parse(raw string) (*tokenClaims, string, error) {
+	var probe tokenClaims
+	if _, _, err := new(jwt.Parser).ParseUnverified(raw, &probe); err != nil {
+		return nil, "", fmt.Errorf("validate token: %w", err)
+	}
+	issuer := strings.TrimSpace(probe.Issuer)
+	entry, ok := v.issuers[issuer]
+	if !ok {
+		return nil, "", fmt.Errorf("validate token: issuer %q is not configured", issuer)
+	}
+
 	var c tokenClaims
-	tok, err := jwt.ParseWithClaims(raw, &c, v.keyFunc,
-		jwt.WithIssuer(v.cfg.Issuer),
+	tok, err := jwt.ParseWithClaims(raw, &c, entry.keyFunc,
+		jwt.WithIssuer(issuer),
 		jwt.WithLeeway(v.cfg.ClockSkew),
 		jwt.WithExpirationRequired(),
 		jwt.WithValidMethods(signingMethods),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("validate token: %w", err)
+		return nil, "", fmt.Errorf("validate token: %w", err)
 	}
 	if !tok.Valid {
-		return nil, errors.New("invalid token")
+		return nil, "", errors.New("invalid token")
 	}
-	return &c, nil
+	return &c, issuer, nil
 }
 
-// ValidateUserToken validates an end user's ID token: signature, issuer,
-// expiry, an audience among the configured application client ids, and a
-// non-empty email claim.
+// ValidateUserToken validates a user token: signature and issuer (against the
+// configured issuers), expiry, a recipient binding to one of the accepted
+// application client ids, and a non-empty email claim.
 func (v *Validator) ValidateUserToken(raw string) (UserClaims, error) {
-	c, err := v.parse(raw)
+	c, issuer, err := v.parse(raw)
 	if err != nil {
 		return UserClaims{}, err
 	}
-	if !hasAnyAudience(c.Audience, v.cfg.UserTokenAudiences) {
-		return UserClaims{}, errors.New("token audience not accepted")
+	// Decide the binding from the SELECTED issuer's entry, looked up by the now
+	// verified iss: parse selected this entry and the signature verified
+	// against its key, so it is the entry of the issuer that actually signed
+	// the token, never a forgeable claim.
+	if err := v.checkApplicationBinding(c, issuer, v.issuers[issuer]); err != nil {
+		return UserClaims{}, err
 	}
 	if strings.TrimSpace(c.Email) == "" {
 		return UserClaims{}, errors.New("token missing email claim")
 	}
 	return UserClaims{Email: strings.TrimSpace(c.Email), Subject: c.Subject, UserID: strings.TrimSpace(c.UserID), Roles: c.Roles}, nil
+}
+
+// checkApplicationBinding enforces that a user token is bound to one of the
+// accepted application client ids (UserTokenAudiences), returning a non-nil
+// error naming why when it is not.
+//
+// A token that carries an aud is bound by aud ALONE: it must name an accepted
+// audience, and its client_id/azp are never consulted, whatever the issuer's
+// BindByClientID is. aud is a recipient binding (whom the token was minted
+// for); client_id/azp is only an application binding (which app the user signed
+// in to). Letting an application binding stand in for a recipient binding would
+// accept a validly signed token minted for a DIFFERENT audience merely because
+// it names an accepted app, which is audience (token) confusion, so it is
+// forbidden.
+//
+// A token with NO aud is accepted only when its issuer is explicitly opted in
+// (BindByClientID) and its client_id or azp is an accepted id. This path exists
+// for one reason: the gateway minted assertion carries no aud by default but
+// copies the originating SPA application's client_id. The stricter end state is
+// to configure "End User Token Audiences" on the gateway so the forwarded token
+// carries an aud, after which the issuer's flag can be dropped and this path is
+// never taken.
+//
+// The not-opted-in refusal is given a distinct message so a mis-set
+// AUTH_ISSUERS (gateway issuer added but bindByClientId forgotten) is easy to
+// diagnose from the access log. The HTTP response to the caller stays generic:
+// see middleware.reject, which logs this error but never returns it.
+func (v *Validator) checkApplicationBinding(c *tokenClaims, issuer string, entry issuerEntry) error {
+	if len(c.Audience) > 0 {
+		if hasAnyAudience(c.Audience, v.cfg.UserTokenAudiences) {
+			return nil
+		}
+		return errors.New("token audience not accepted")
+	}
+	if !entry.bindByClientID {
+		return fmt.Errorf("token audience not accepted: issuer %q sends no aud and is not opted in to client_id binding (set bindByClientId on its AUTH_ISSUERS entry)", issuer)
+	}
+	clientID := strings.TrimSpace(c.ClientID)
+	azp := strings.TrimSpace(c.AZP)
+	for _, accepted := range v.cfg.UserTokenAudiences {
+		if accepted == "" {
+			continue
+		}
+		if clientID == accepted || azp == accepted {
+			return nil
+		}
+	}
+	return errors.New("token audience not accepted")
 }
 
 // claimList is a claim the identity provider sends as one string or as an

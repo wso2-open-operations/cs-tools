@@ -18,6 +18,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -58,6 +59,25 @@ func NormalizeServiceRequestSeverity(raw string) (string, error) {
 		return v, nil
 	}
 	return "", fmt.Errorf("%q must be one of S1, S2, S3, S4 (or unset for S4)", raw)
+}
+
+// AuthIssuer is one trusted token issuer and the JWKS URL that serves its
+// signing keys: one entry of the optional AUTH_ISSUERS list. See
+// Config.AuthIssuers and ResolvedAuthIssuers.
+type AuthIssuer struct {
+	Issuer  string
+	JWKSURL string
+	// BindByClientID (JSON key "bindByClientId", default false) opts this
+	// issuer in to binding a user token that has no aud claim by its copied SPA
+	// client_id/azp instead. It is an application binding, not a recipient
+	// binding: a token that carries an aud is always bound by aud alone. Set it
+	// true only for the gateway issuer (whose minted token has no aud by
+	// default); keep it false for an ordinary Asgardeo ID-token issuer, whose
+	// tokens always carry an aud. The stricter end state is to configure "End
+	// User Token Audiences" on the gateway so the forwarded token carries an
+	// aud listed in AUTH_USER_TOKEN_AUDIENCES, after which the flag can be
+	// dropped.
+	BindByClientID bool
 }
 
 // Config holds all environment-driven settings for the service.
@@ -631,8 +651,17 @@ type Config struct {
 	// ports, it runs wherever the data is.
 	IncidentReportPollInterval time.Duration
 
-	AuthIssuer             string
-	AuthJWKSURL            string
+	AuthIssuer  string
+	AuthJWKSURL string
+	// AuthIssuers is the optional AUTH_ISSUERS list (a JSON array of
+	// {"issuer","jwksUrl"} objects): the full set of trusted token issuers,
+	// each with its own JWKS. Empty means fall back to the single
+	// AuthIssuer/AuthJWKSURL pair above, so a deployment that sets only those
+	// two is unchanged (see ResolvedAuthIssuers). It is how one deployment
+	// trusts both the legacy Asgardeo issuer and the gateway issuer during the
+	// x-jwt-assertion transition. A malformed value is a startup error (carried
+	// through loadErr), never a silent fallback.
+	AuthIssuers            []AuthIssuer
 	AuthUserTokenAudiences []string
 	AuthClockSkew          time.Duration
 	// AuthAdminRoles is AUTH_ADMIN_ROLES, comma-separated: the same variable,
@@ -1129,6 +1158,15 @@ func Load() *Config {
 		slog.Warn("CSM_PORTAL_BACKEND_CLIENT_ID is also listed in M2M_CLIENT_IDS; CSMPortalBackendClientID is still checked before M2MClientIDs and still requires a matching user-email domain, so this has no effect on access, but the M2M_CLIENT_IDS entry is almost certainly a copy-paste mistake",
 			"clientId", cfg.CSMPortalBackendClientID)
 	}
+	// AUTH_ISSUERS is parsed after the literal so a malformed value can be
+	// surfaced through loadErr (Load has no error return); Validate reports it.
+	// An empty or unset value leaves AuthIssuers nil, and ResolvedAuthIssuers
+	// then falls back to the single AuthIssuer/AuthJWKSURL pair.
+	authIssuers, authIssuersErr := parseAuthIssuers(os.Getenv("AUTH_ISSUERS"))
+	cfg.AuthIssuers = authIssuers
+	if authIssuersErr != nil && cfg.loadErr == nil {
+		cfg.loadErr = authIssuersErr
+	}
 	// Set outside the literal so its longer key does not realign every field above.
 	cfg.CSMMigrationSalesforceOpportunityIngestEnabled = envFlagOn("CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED")
 	cfg.CSMMigrationSalesforceProjectIngestEnabled = envFlagOn("CSM_MIGRATION_SALESFORCE_PROJECT_INGEST_ENABLED")
@@ -1316,10 +1354,55 @@ func splitCommaOrDefault(s string, def []string) []string {
 	return def
 }
 
+// parseAuthIssuers parses AUTH_ISSUERS: a JSON array of {"issuer","jwksUrl"}
+// objects naming the trusted token issuers and their JWKS endpoints. An empty
+// or unset value yields no entries and no error (the single
+// AUTH_ISSUER/AUTH_JWKS_URL pair is used instead, see ResolvedAuthIssuers).
+// Malformed JSON is an error so a deployment that meant to configure several
+// issuers fails at startup rather than silently running with only the legacy
+// one.
+func parseAuthIssuers(raw string) ([]AuthIssuer, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	var entries []struct {
+		Issuer         string `json:"issuer"`
+		JWKSURL        string `json:"jwksUrl"`
+		BindByClientID bool   `json:"bindByClientId"`
+	}
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		return nil, fmt.Errorf("AUTH_ISSUERS must be a JSON array of {\"issuer\",\"jwksUrl\"} objects: %w", err)
+	}
+	issuers := make([]AuthIssuer, 0, len(entries))
+	for _, e := range entries {
+		issuers = append(issuers, AuthIssuer{
+			Issuer:         strings.TrimSpace(e.Issuer),
+			JWKSURL:        strings.TrimSpace(e.JWKSURL),
+			BindByClientID: e.BindByClientID,
+		})
+	}
+	return issuers, nil
+}
+
 // HasDatabase reports whether the DB_* settings are all set. Only tests can
 // leave them unset.
 func (c *Config) HasDatabase() bool {
 	return c.DBUser != "" && c.DBPassword != "" && c.DBName != ""
+}
+
+// ResolvedAuthIssuers is the set of trusted issuers token validation actually
+// runs with: the AUTH_ISSUERS list when it is set, otherwise the single legacy
+// AUTH_ISSUER/AUTH_JWKS_URL pair. This fallback is what keeps an existing
+// deployment behaving exactly as before until it sets AUTH_ISSUERS.
+func (c *Config) ResolvedAuthIssuers() []AuthIssuer {
+	if len(c.AuthIssuers) > 0 {
+		return c.AuthIssuers
+	}
+	// The legacy single-issuer fallback never binds by client_id (BindByClientID
+	// stays false): AUTH_ISSUER is an ordinary Asgardeo ID-token issuer whose
+	// tokens always carry an aud.
+	return []AuthIssuer{{Issuer: c.AuthIssuer, JWKSURL: c.AuthJWKSURL}}
 }
 
 // Validate checks that the configuration is self-consistent. It returns an
@@ -1431,7 +1514,18 @@ func (c *Config) Validate() error {
 	// keys to trust and which audiences make an ID token a user token, or it
 	// would either accept everything or reject everything. Reject that at
 	// startup rather than at the first request.
-	if c.AuthIssuer == "" || c.AuthJWKSURL == "" {
+	// When AUTH_ISSUERS is set, every entry must name both an issuer and its
+	// JWKS URL or that issuer's tokens could never be verified. When it is not
+	// set, token validation falls back to the single AUTH_ISSUER/AUTH_JWKS_URL
+	// pair, which stays required. A malformed AUTH_ISSUERS value was already
+	// rejected above, via loadErr.
+	if len(c.AuthIssuers) > 0 {
+		for i, iss := range c.AuthIssuers {
+			if strings.TrimSpace(iss.Issuer) == "" || strings.TrimSpace(iss.JWKSURL) == "" {
+				return fmt.Errorf("AUTH_ISSUERS[%d] must set both issuer and jwksUrl", i)
+			}
+		}
+	} else if c.AuthIssuer == "" || c.AuthJWKSURL == "" {
 		return fmt.Errorf("AUTH_ISSUER and AUTH_JWKS_URL are required")
 	}
 	if len(c.AuthUserTokenAudiences) == 0 {

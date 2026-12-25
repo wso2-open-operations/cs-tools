@@ -425,6 +425,102 @@ func TestConfig_Validate_Auth(t *testing.T) {
 	}
 }
 
+// TestParseAuthIssuers covers AUTH_ISSUERS parsing: a valid JSON array yields
+// one entry per object (trimmed), bindByClientId parses and defaults to false
+// when absent, an empty or whitespace value yields nothing and no error (the
+// single-issuer fallback is used instead), and malformed JSON is an error.
+func TestParseAuthIssuers(t *testing.T) {
+	issuers, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks"},{"issuer":" https://issuer.test/b ","jwksUrl":"https://issuer.test/b/jwks","bindByClientId":false},{"issuer":"https://issuer.test/c","jwksUrl":"https://issuer.test/c/jwks","bindByClientId":true}]`)
+	if err != nil {
+		t.Fatalf("valid AUTH_ISSUERS rejected: %v", err)
+	}
+	want := []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks", BindByClientID: false}, // absent -> false
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks", BindByClientID: false}, // explicit false
+		{Issuer: "https://issuer.test/c", JWKSURL: "https://issuer.test/c/jwks", BindByClientID: true},  // explicit true
+	}
+	if !reflect.DeepEqual(issuers, want) {
+		t.Fatalf("parsed %#v, want %#v", issuers, want)
+	}
+
+	for _, raw := range []string{"", "   "} {
+		if got, err := parseAuthIssuers(raw); err != nil || got != nil {
+			t.Fatalf("empty AUTH_ISSUERS must yield no entries and no error, got %#v, %v", got, err)
+		}
+	}
+
+	if _, err := parseAuthIssuers(`{not-json`); err == nil {
+		t.Fatal("malformed AUTH_ISSUERS JSON must be an error")
+	}
+}
+
+// TestResolvedAuthIssuers: the AUTH_ISSUERS list when set, otherwise the single
+// legacy AUTH_ISSUER/AUTH_JWKS_URL pair, which never binds by client_id.
+func TestResolvedAuthIssuers(t *testing.T) {
+	legacy := Config{AuthIssuer: "https://issuer.test/legacy", AuthJWKSURL: "https://issuer.test/legacy/jwks"}
+	got := legacy.ResolvedAuthIssuers()
+	if !reflect.DeepEqual(got, []AuthIssuer{{Issuer: "https://issuer.test/legacy", JWKSURL: "https://issuer.test/legacy/jwks"}}) {
+		t.Fatalf("empty AUTH_ISSUERS must fall back to the single AUTH_ISSUER/AUTH_JWKS_URL pair, got %#v", got)
+	}
+	if got[0].BindByClientID {
+		t.Fatal("the legacy fallback entry must never bind by client_id")
+	}
+
+	// A set AUTH_ISSUERS, including its per-entry flag, is used verbatim.
+	multi := Config{
+		AuthIssuer:  "https://issuer.test/legacy",
+		AuthJWKSURL: "https://issuer.test/legacy/jwks",
+		AuthIssuers: []AuthIssuer{
+			{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks", BindByClientID: false},
+			{Issuer: "https://issuer.test/gw", JWKSURL: "https://issuer.test/gw/jwks", BindByClientID: true},
+		},
+	}
+	if got := multi.ResolvedAuthIssuers(); !reflect.DeepEqual(got, multi.AuthIssuers) {
+		t.Fatalf("a set AUTH_ISSUERS must be used verbatim, got %#v", got)
+	}
+}
+
+// TestConfig_Validate_AuthIssuers: a valid AUTH_ISSUERS list validates and
+// frees the legacy pair; an entry missing its issuer or jwksUrl is a startup
+// error; and a malformed AUTH_ISSUERS value fails Validate via loadErr.
+func TestConfig_Validate_AuthIssuers(t *testing.T) {
+	valid := baseValidConfig()
+	valid.AuthIssuers = []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks"},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("a complete AUTH_ISSUERS list was rejected: %v", err)
+	}
+
+	// With AUTH_ISSUERS set, the legacy AUTH_ISSUER/AUTH_JWKS_URL pair is no
+	// longer required.
+	noLegacy := baseValidConfig()
+	noLegacy.AuthIssuer, noLegacy.AuthJWKSURL = "", ""
+	noLegacy.AuthIssuers = []AuthIssuer{{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"}}
+	if err := noLegacy.Validate(); err != nil {
+		t.Fatalf("AUTH_ISSUERS set must not require AUTH_ISSUER/AUTH_JWKS_URL: %v", err)
+	}
+
+	for name, mod := range map[string]func(*Config){
+		"entry missing issuer":  func(c *Config) { c.AuthIssuers = []AuthIssuer{{JWKSURL: "https://issuer.test/a/jwks"}} },
+		"entry missing jwksUrl": func(c *Config) { c.AuthIssuers = []AuthIssuer{{Issuer: "https://issuer.test/a"}} },
+	} {
+		c := baseValidConfig()
+		mod(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: want a startup error", name)
+		}
+	}
+
+	// Malformed AUTH_ISSUERS JSON is a startup error, surfaced through Load +
+	// Validate (loadErr is checked first), not silently ignored.
+	t.Setenv("AUTH_ISSUERS", `[{"issuer":`)
+	if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), "AUTH_ISSUERS") {
+		t.Fatalf("malformed AUTH_ISSUERS JSON must fail Validate with an AUTH_ISSUERS error, got %v", err)
+	}
+}
+
 // TestConfig_Validate_EscalationRecipientsOptional confirms every
 // Escalation* recipient stays optional -- a completely unset set must still
 // validate, since not every deployment configures every tier on day one.
