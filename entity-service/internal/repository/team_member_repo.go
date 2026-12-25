@@ -59,17 +59,40 @@ func NewTeamMemberRepository(db *pgxpool.Pool) TeamMemberRepository {
 // Case Alerts lead pool asked for "cre-abt", matched no team and called nobody
 // below the CRE head. Both sides are lowered here, so a caller that passes the
 // types as given still matches.
+//
+// A responder slot held for another team (migration 0391: alert_tier_team_id,
+// a person a rotation moves onto that team, picked on the Case Paging tab) is
+// reported under that team, not the person's own: the pager reads the slots of
+// the team it pages, and that person is its responder. Those rows come only
+// when the caller asks for slots ($3 not empty), so a plain member list (Rota
+// Settings) still shows the team's own members only. The person's own team
+// does not see the slot at all.
 const teamMemberQuery = `
-SELECT t.key, COALESCE(t.type, ''), m.role, COALESCE(m.alert_tier, ''), u.id::text, COALESCE(u.name, ''), COALESCE(u.email, '')
+SELECT * FROM (
+SELECT t.key, COALESCE(t.type, '') AS type, m.role, COALESCE(CASE WHEN m.alert_tier_team_id IS NULL THEN m.alert_tier END, '') AS tier,
+       u.id::text, COALESCE(u.name, ''), COALESCE(u.email, '') AS email
   FROM team_member m
   JOIN team t ON t.id = m.team_id
   JOIN "user" u ON u.id = m.user_id
  WHERE (cardinality($1::text[]) = 0 OR t.key = ANY($1))
    AND (cardinality($2::text[]) = 0 OR m.role = ANY($2))
-   AND (cardinality($3::text[]) = 0 OR m.alert_tier = ANY($3))
+   AND (cardinality($3::text[]) = 0 OR (m.alert_tier_team_id IS NULL AND m.alert_tier = ANY($3)))
    AND (cardinality($4::text[]) = 0 OR lower(t.type) = ANY(SELECT lower(x) FROM unnest($4::text[]) AS x))
    AND (cardinality($1::text[]) > 0 OR cardinality($4::text[]) > 0)
- ORDER BY t.key, m.role, COALESCE(m.alert_tier, ''), COALESCE(u.email, '')`
+UNION ALL
+SELECT lt.key, COALESCE(lt.type, ''), m.role, m.alert_tier,
+       u.id::text, COALESCE(u.name, ''), COALESCE(u.email, '')
+  FROM team_member m
+  JOIN team lt ON lt.id = m.alert_tier_team_id
+  JOIN "user" u ON u.id = m.user_id
+ WHERE cardinality($3::text[]) > 0
+   AND m.alert_tier = ANY($3)
+   AND (cardinality($1::text[]) = 0 OR lt.key = ANY($1))
+   AND (cardinality($2::text[]) = 0 OR m.role = ANY($2))
+   AND (cardinality($4::text[]) = 0 OR lower(lt.type) = ANY(SELECT lower(x) FROM unnest($4::text[]) AS x))
+   AND (cardinality($1::text[]) > 0 OR cardinality($4::text[]) > 0)
+) r
+ ORDER BY 1, 3, 4, 7`
 
 func (r *teamMemberRepository) MembersByTeamKeys(ctx context.Context, teamKeys, roles, alertTiers, teamTypes []string) ([]domain.TeamMemberEntry, error) {
 	// One of the two selectors must be present: an unfiltered read would be

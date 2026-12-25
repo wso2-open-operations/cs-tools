@@ -705,7 +705,7 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	// Watchers are persisted first (immediately above) because
 	// publishCaseCreatedEvent's own GetCaseByID re-fetch needs them already
 	// written to resolve Recipients.
-	publishCaseCreatedEvent(ctx, s.publisher, s.getCaseForSLAAndEvents, s.announcementContactEmails, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req, c.ID)
+	publishCaseCreatedEvent(ctx, s.publisher, s.getCaseForSLAAndEvents, s.announcementContactEmails, s.AccountDefaultWatcherEmails, s.AccountSRETeam, s.AccountCRETeam, req, c.ID)
 	if req.Type == "service_request" && s.srNotices != nil {
 		s.srNotices.OnCreated(ctx, c.ID)
 	}
@@ -1082,6 +1082,11 @@ func (s *caseService) AccountDefaultWatcherEmails(ctx context.Context, projectID
 // AccountSRETeam implements CaseService.
 func (s *caseService) AccountSRETeam(ctx context.Context, projectID string) (string, string, error) {
 	return s.repo.AccountSRETeam(ctx, projectID)
+}
+
+// AccountCRETeam implements CaseService.
+func (s *caseService) AccountCRETeam(ctx context.Context, projectID, viewTeam string) (string, bool, error) {
+	return s.repo.AccountCRETeam(ctx, projectID, viewTeam)
 }
 
 // ProjectOnboardingInfo implements CaseService.
@@ -1978,7 +1983,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	if req.State != nil && before != nil && derefState(before.State) != *req.State && !adminReopen {
 		if label, ok := caseStateDisplayLabel[*req.State]; ok {
 			before.WatchList = s.caseEventWatchList(ctx, *before, before.WatchList)
-			publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, req.ID, label, *before)
+			publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountCRETeam, req.ID, label, *before)
 		}
 	}
 	if req.Severity != nil && c.Severity != nil && derefSeverity(oldSeverity) != *c.Severity {
@@ -2015,7 +2020,7 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 				}
 			}
 			cv.WatchList = s.caseEventWatchList(ctx, cv, cv.WatchList)
-			publishSeverityChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req.ID, string(derefSeverity(oldSeverity)), string(*c.Severity), cv)
+			publishSeverityChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountSRETeam, s.AccountCRETeam, req.ID, string(derefSeverity(oldSeverity)), string(*c.Severity), cv)
 		}
 	}
 

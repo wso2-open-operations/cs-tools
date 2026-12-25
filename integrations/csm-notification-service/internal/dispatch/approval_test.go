@@ -52,7 +52,7 @@ func TestDispatcher_ApprovalRequested_EmailsTheApprovers(t *testing.T) {
 		t.Fatalf("emails sent = %d, want 1", len(email.calls))
 	}
 	got := email.calls[0]
-	if got.subject != "Approval requested: Planned maintenance" {
+	if got.subject != "[CSM] Banner Approval Requested: Planned maintenance" {
 		t.Errorf("subject = %q", got.subject)
 	}
 	if !reflect.DeepEqual(got.to, []string{"a1@example.com"}) {
@@ -69,7 +69,7 @@ func TestDispatcher_ApprovalRequested_EmailsTheApprovers(t *testing.T) {
 }
 
 func TestDispatcher_ApprovalDecided_EmailsTheRequester(t *testing.T) {
-	for decision, subject := range map[string]string{"approved": "Approved: Version end of life", "rejected": "Rejected: Version end of life"} {
+	for decision, subject := range map[string]string{"approved": "[CSM] Announcement Approved: Version end of life", "rejected": "[CSM] Announcement Changes Requested: Version end of life"} {
 		email := &mockEmailSender{}
 		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
 		if err := d.Handle(context.Background(), approvalDecidedRecord(decision, "Looks good")); err != nil {
@@ -79,7 +79,8 @@ func TestDispatcher_ApprovalDecided_EmailsTheRequester(t *testing.T) {
 			t.Fatalf("%s: calls = %+v", decision, email.calls)
 		}
 		body := email.calls[0].htmlBody
-		for _, want := range []string{strings.ToUpper(decision[:1]) + decision[1:], "Alex Approver", "Announcement", "Looks good", "https://csm.example/approvals/" + approvalTestID} {
+		shown := map[string]string{"approved": "Approved", "rejected": "Changes requested"}[decision]
+		for _, want := range []string{shown, "Alex Approver", "Announcement", "Looks good", "https://csm.example/approvals/" + approvalTestID} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: body does not contain %q", decision, want)
 			}
@@ -236,5 +237,59 @@ func TestDispatcher_ApprovalRequested_SampleFallsBackToTheCSMPortal(t *testing.T
 	}
 	if !strings.Contains(email.calls[0].htmlBody, "https://csm.example/cases/5a5a5a5a-0000-4000-8000-000000000003") {
 		t.Error("without the sample's project the link should fall back to the CSM portal")
+	}
+}
+
+func TestDispatcher_ApprovalRequested_DebugModeStandsInForMissingApprovers(t *testing.T) {
+	for name, recipients := range map[string]string{"no approvers": `[]`, "only outsiders": `["outsider@elsewhere.org"]`} {
+		t.Run(name, func(t *testing.T) {
+			email := &mockEmailSender{}
+			d := NewDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, true, true, []string{"debug@example.com"}, true, "", nil).
+				WithACPReactivation(nil, []string{"@example.com"})
+			if err := d.Handle(context.Background(), approvalRequestedRecord(recipients)); err != nil {
+				t.Fatal(err)
+			}
+			if len(email.calls) != 1 || !reflect.DeepEqual(email.calls[0].to, []string{"debug@example.com"}) {
+				t.Fatalf("calls = %+v, want one email to the debug inbox", email.calls)
+			}
+			if !strings.Contains(email.calls[0].htmlBody, "the approvers (none were resolved)") {
+				t.Error("the debug copy does not say it stands in for the approvers")
+			}
+		})
+	}
+	t.Run("not in debug mode nothing is sent", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+		if err := d.Handle(context.Background(), approvalRequestedRecord(`[]`)); err != nil || len(email.calls) != 0 {
+			t.Errorf("err = %v sent = %d", err, len(email.calls))
+		}
+	})
+	t.Run("a decided email is not redirected without a requester", func(t *testing.T) {
+		email := &mockEmailSender{}
+		d := NewDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, true, true, []string{"debug@example.com"}, true, "", nil).
+			WithACPReactivation(nil, []string{"@example.com"})
+		rec := approvalDecidedRecord("approved", "")
+		rec.Value = []byte(strings.Replace(string(rec.Value), `"recipients":["req@example.com"]`, `"recipients":[]`, 1))
+		if err := d.Handle(context.Background(), rec); err != nil || len(email.calls) != 0 {
+			t.Errorf("err = %v sent = %d", err, len(email.calls))
+		}
+	})
+}
+
+func TestDispatcher_ApprovalRequested_LinksTheSelectedProjects(t *testing.T) {
+	email := &mockEmailSender{}
+	d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+	rec := eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+		`"approvalId":"` + approvalTestID + `","entityType":"announcement","entityId":"c0ffee00-0000-4000-8000-000000000001",` +
+		`"title":"Maintenance","requestedBy":"req@example.com","requestedOn":"2026-12-10T09:30:00Z","recipients":["a1@example.com"],` +
+		`"audience":"Specific projects (2 selected)","projects":[{"id":"p-1","key":"ACME-1"},{"id":"p-2","key":"BETA-2"}],"projectsMore":4}}`)}
+	if err := d.Handle(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	body := email.calls[0].htmlBody
+	for _, want := range []string{">ACME-1</a>", ">BETA-2</a>", "p-1", "p-2", "Specific projects (2 selected)", " and 4 more"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body does not contain %q", want)
+		}
 	}
 }

@@ -37,6 +37,7 @@ const (
 	itSmartIncident       = "22222222-0000-4000-8000-0000000000c1"
 	itSmartMemberIncident = "22222222-0000-4000-8000-0000000000c2"
 	itSmartDefaultService = "22222222-0000-4000-8000-0000000000c3"
+	itSmartLateIncident   = "22222222-0000-4000-8000-0000000000c4"
 )
 
 var itSmartAt = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
@@ -50,8 +51,8 @@ func newSmartIntegrationPool(t *testing.T) *pgxpool.Pool {
 		for _, q := range []string{
 			`DELETE FROM smart_incident_window WHERE service LIKE 'it-smart%'`,
 			`DELETE FROM alert WHERE delivery_id LIKE 'it-alert-smart-%'`,
-			`DELETE FROM incident WHERE id IN ('` + itSmartIncident + `', '` + itSmartMemberIncident + `')`,
-			`DELETE FROM work_item WHERE id IN ('` + itSmartIncident + `', '` + itSmartMemberIncident + `')`,
+			`DELETE FROM incident WHERE id IN ('` + itSmartIncident + `', '` + itSmartMemberIncident + `', '` + itSmartLateIncident + `')`,
+			`DELETE FROM work_item WHERE id IN ('` + itSmartIncident + `', '` + itSmartMemberIncident + `', '` + itSmartLateIncident + `')`,
 		} {
 			if _, err := db.Exec(ctx, q); err != nil {
 				t.Fatalf("clean: %v", err)
@@ -286,10 +287,11 @@ func TestSmartIncidentRepositoryIntegration_ClaimReleaseAndComplete(t *testing.T
 	}
 
 	// Released with a retry time already past, it is claimed again, as attempt 2.
-	if err := repo.ReleaseWindow(ctx, windowID, time.Now().Add(-time.Second), "model_call_failed"); err != nil {
+	if err := repo.ReleaseWindow(ctx, w, time.Now().Add(-time.Second), "model_call_failed"); err != nil {
 		t.Fatal(err)
 	}
-	if w, ok, err := repo.ClaimDueWindow(ctx, closedBefore, time.Minute); err != nil || !ok || w.Attempts != 2 {
+	w, ok, err = repo.ClaimDueWindow(ctx, closedBefore, time.Minute)
+	if err != nil || !ok || w.Attempts != 2 {
 		t.Fatalf("claim after release = %+v, %v, %v; want attempt 2", w, ok, err)
 	}
 
@@ -304,15 +306,15 @@ func TestSmartIncidentRepositoryIntegration_ClaimReleaseAndComplete(t *testing.T
 		for i := range causes {
 			rec.RootCauses = append(rec.RootCauses, domain.SmartRootCause{Rank: i + 1, Description: fmt.Sprintf("cause %d", i+1), ConfidenceScore: 90 - 10*i, EvidenceAlertIDs: []string{a1}})
 		}
-		return domain.SmartWindowResult{WindowID: windowID, Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK,
+		return domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: w.ClaimedUntil, Outcome: domain.SmartOutcomeCreated, AnalysisStatus: domain.SmartAnalysisOK,
 			Mode: domain.SmartIncidentModeOn, Incidents: []domain.SmartIncidentRecord{rec}}
 	}
-	if err := repo.CompleteWindow(ctx, record(3)); err != nil {
-		t.Fatalf("CompleteWindow: %v", err)
+	if _, err := repo.RecordSmartIncidents(ctx, record(3)); err != nil {
+		t.Fatalf("RecordSmartIncidents: %v", err)
 	}
-	// Recording the group again replaces it.
+	// Recording the group again, as the close does, replaces it.
 	if err := repo.CompleteWindow(ctx, record(2)); err != nil {
-		t.Fatalf("CompleteWindow again: %v", err)
+		t.Fatalf("CompleteWindow: %v", err)
 	}
 	var state, outcome string
 	var incidents, causes, members int
@@ -459,7 +461,7 @@ func TestSmartIncidentReaderIntegration_ReadsBothSides(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.CompleteWindow(ctx, domain.SmartWindowResult{WindowID: windowID, Outcome: domain.SmartOutcomeCreated,
+	if err := repo.CompleteWindow(ctx, domain.SmartWindowResult{WindowID: windowID, ClaimedUntil: holdSmartWindow(t, ctx, db, windowID), Outcome: domain.SmartOutcomeCreated,
 		AnalysisStatus: domain.SmartAnalysisOK, Mode: domain.SmartIncidentModeOn, Incidents: []domain.SmartIncidentRecord{{
 			GroupIndex: 0, IncidentID: itSmartIncident, Title: "Payments DB saturated", Summary: "sum", Reasoning: "why", AIGenerated: true,
 			RootCauses: []domain.SmartRootCause{{Rank: 1, Description: "pool exhausted", ConfidenceScore: 85, EvidenceAlertIDs: []string{r1}}},

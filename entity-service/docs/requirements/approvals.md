@@ -42,7 +42,7 @@ The title is the caller's, or "Banner:" and the first words of the banner's text
 through the create route (which refuses it), and shall carry the subject as its title and the
 description as its summary.
 
-**APR-102** The service shall let an approver **approve** or **reject** a pending request. Rejecting needs
+**APR-102** The service shall let an approver **approve** or **reject** a pending request (the portal and the emails call rejecting "requesting changes": a rejected announcement is back in Drafted so its creator can edit it and send it for approval again). Rejecting needs
 a note. A request that is not pending is refused (409, `approval_not_pending`), and when two
 approvers answer at the same moment exactly one wins.
 
@@ -71,7 +71,7 @@ requester. A publish that fails, or no publisher at all, never fails the call.
 **APR-108** Requests shall be listed newest first, with the filters entity type, entity,
 status and requester, in pages of 20 (at most 50). One request is read with a preview of what is
 being approved (the banner's HTML and switches, or the announcement's subject and
-description); a banner's preview is left out once its request is cancelled or rejected, since the banner may then hold a draft nobody submitted. Responses are not cached.
+description, and for an announcement who it is sent to, `audience`, worded by `DescribeAnnouncementAudience`); a banner's preview is left out once its request is cancelled or rejected, since the banner may then hold a draft nobody submitted. Responses are not cached.
 
 **APR-109** Every route shall be accepted only from the CSM portal backend acting for a
 signed-in person. Whether that person is an approver or an admin is the backend's check, the

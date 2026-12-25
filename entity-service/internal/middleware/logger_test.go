@@ -73,7 +73,7 @@ func captureLog(t *testing.T, fn func()) string {
 func TestLogger_CallerID(t *testing.T) {
 	key := newTestKey(t)
 	v := auth.NewValidatorWithKeyfunc(
-		auth.Config{Issuer: testIssuer, UserTokenAudiences: []string{"spa-client-id"}, ClockSkew: 5 * time.Second},
+		auth.Config{Issuers: []auth.IssuerConfig{{Issuer: testIssuer}}, UserTokenAudiences: []string{"spa-client-id"}, ClockSkew: 5 * time.Second},
 		func(*jwt.Token) (any, error) { return &key.PublicKey, nil },
 	)
 	userToken := sign(t, key, jwt.MapClaims{

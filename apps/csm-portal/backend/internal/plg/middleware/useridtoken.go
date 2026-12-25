@@ -27,8 +27,7 @@ import (
 // entity-service.
 //
 // WHY THIS EXISTS. csm-portal's Auth middleware already puts the token in the
-// request context — it reads the incoming x-user-id-token, or falls back to the
-// bearer token when the gateway supplied none — but it stores it under
+// request context — it stores the gateway-provided x-jwt-assertion token — under
 // internal/entity's context key, which only internal/entity's own client reads.
 // PLG's client is a different package with keys of its own, so the value was
 // present on every PLG request and never looked at.

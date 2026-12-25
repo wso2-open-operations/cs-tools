@@ -149,6 +149,20 @@ and the assignable-role allow-list are organisation vocabulary and live in the C
 portal backend (`apps/csm-portal/backend`), resolved once at startup. This service
 holds no organisation vocabulary at all — do not reintroduce it.
 
+## A responder slot can be another team's (`team_member.alert_tier_team_id`, 0391)
+
+Someone a rotation moves onto a CRE team without making them a member (the Brazil rotation onto
+Americas) holds that team's responder slot on their **own** membership row: `alert_tier` plus
+`alert_tier_team_id` = the team it is for (NULL = the row's own team). So a reader of `alert_tier`
+must decide which: the slot's team is `COALESCE(alert_tier_team_id, team_id)` (the unique index,
+the team-members read the pager uses, readiness), and a row's own tier is `alert_tier` only where
+`alert_tier_team_id IS NULL` (Rota Settings, the own-team Case Paging row). Reading `alert_tier`
+alone pages the person for the wrong team. A new writer of a tier goes through
+`oneSlotWithALentOne` (locks all the person's memberships in id order): a person holds one slot
+wherever a lent one is involved, across all their teams. A new write that makes someone a team's
+lead or head calls `clearLentSlotOnPromotion`, or they stay that team's responder. Details: `docs/specs/team-schedule.md`,
+"Responders on a rotation".
+
 ## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
 
 Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE case Git issues".
@@ -297,6 +311,35 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
   away a removed day's untouched tags. **The refresh replaces only CALENDAR rows**
   (`ReplaceCountryRange`): it never deletes a manual day or retitles one, so a calendar
   configured later cannot wipe what was added by hand.
+  The portal uses these same routes in two places: Rota Settings > Public holidays (a year, a
+  paste or a file), and the Team Schedule roster's day header, which in edit mode opens that
+  day's holidays to mark one (country and name) or clear one, for a reader with `canEdit`. Both
+  the roster and This week mark a stored day's header PH (YE-VAC when every day stored there is
+  a year-end vacation day), every country, named on hover. The list carries `updatedByName`
+  (the `"user"` display name, else first and last name, for `updated_by`; absent when unknown or
+  when neither is set, never the login, which can be an email), so the portal names who added a day
+  and never shows the email.
+- **Year-end vacation** (migration 0390): a stored day has a `kind`, `PUBLIC_HOLIDAY` (default,
+  every calendar row) or `YEAR_END_VACATION` (only by hand: `POST` with `kind`). A day already
+  stored takes the kind sent; with no `kind` (the Rota Settings paste or file) it keeps its own and
+  a new day is a public holiday. One vacation add spans at most 31 days from its first day to its
+  last, `maxVacationDays`, else 400, because one save tags every CRE member of the country for each
+  weekday, and the portal's own limit is the same. The portal clears a whole vacation through the
+  same per-day `DELETE`, one day after another, with `?kind=YEAR_END_VACATION`: the delete itself
+  checks the kind, so a day that became a public holiday meanwhile is a 404 and stays. A vacation
+  day is tagged with `YE-VAC` "Year-end vacation" instead
+  of `PH`, same bucket, family, timesheet and rota rules (`HolidayTagKindCodeFor`), but its own
+  colour token `VAC` (teal; PH is `EXC`, orange), so the portal tells the two apart everywhere.
+  `team_schedule_holiday_tag_placed.kind` records which one a placement was, and a placement
+  whose day is no longer stored **with the same kind** counts as cancelled: its untouched tag is
+  removed and the next run places the other kind's (`PlaceHolidayTag` re-reads the kind under
+  `FOR SHARE` and places nothing when it changed; `PlacedBetween`, behind the availability reads and
+  the reminders, leaves such a placement out at once, before the cleanup runs). A placement whose tag
+  a lead removed or changed moves to the day's new kind instead (`RemoveCancelledHolidayTags`), so
+  whoever was made available stays available; it is forgotten only when the holiday itself is gone.
+  `DueReminders` skips vacation days: a notice
+  per team per day of a two-week break would only repeat itself. Covered by
+  `TestHolidayAvailabilityRepository_DayChangesKind` and `..._KindChangeKeepsALeadsRemoval`.
 - **Read:** `POST /team-schedule/public-holidays/search` reads only the stored copy, so the
   roster works while the services are down. A holiday is not leave and moves no shift.
 - **Working on a public holiday (CRE only)**, `service/holiday_availability_service.go`,
@@ -529,6 +572,8 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 | `0300` | `deployed_product`, `deployment`, `deployment_attachment`, `product`, `product_version`, `product_vulnerability`, `project_group`, `project_group_role`, `project_role`, `project_type` |
 | `0301`, `0302` | `case_escalation_notification_list`; `team`, `team_member` |
 | `0303` | `sf_invoice`, `sf_opportunity`, `sf_opportunity_link`, `sf_opportunity_product` (`sync_time_stamp` and `updated_on` left out), `sla_policy`, `plg_note_revision` |
+| `0325` | `wso2_cloud_request` (`apply_claimed_by` and `apply_claimed_until` left out: they only guard a double approval and are set and cleared on every attempt; `reason`, `remark`, `customer_consent` and `sf_link_error` masked: free text that can hold personal data, which the log cannot erase; the staff emails `requested_by`/`resolved_by` are kept; a skip says so with a NOTICE, or a WARNING when `audit_config` exists without `register_audit`). Its writes go through a plain pool, so the service names the person with `repository.WithAuditActor` and the repository sets `app.audit_actor` in each write's transaction (`writeAsActor`) |
+| `0390` | `abt_alert_rule`, `abt_alert_rule_option` (`abt_alert_rule_webhook` is excluded: it holds the webhook URL; 0392 stores `webhook_url` as an excluded column so turning it on still leaves the URL out; 0394's trigger on `audit_config` refuses any setting that would log it) |
 
 Other tables are added in their own migration when wanted. The Salesforce ingest writes the `sf_*` tables, so a bulk run pays the audit cost per row, and its rows name the ingest's database role. A column added to an audited table later is recorded with no change. Exclusions, masks and the binary-column rule are fixed by column name at registration: a `bytea` column added later is recorded, and renaming an excluded or masked column starts recording it, so call `register_audit` again after either.
 
@@ -870,9 +915,14 @@ from `routes.go` after the incident service is fully built, and stopped first in
   (`ALERT_SMART_GROUP_WINDOW`), except those of the Default service (a source's fill-in for no service, or
   `INCIDENT_DEFAULT_SERVICE_ID`'s service); a closed window with two or more firing alert types (fingerprints) is grouped by root
   cause by csm-ai-integration-service (cleaned fields only) and each group of two or more types gets one incident
-  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it adds the
-  analysis as a second internal note on it and a note naming it on each of its alerts' own incidents (`addNotes`; a
-  retry that finds it by its tag adds none). Resolving it resolves the open incidents its alerts raised
+  (`[smart:<window>:<group>]`), calls only with `ALERT_SMART_INCIDENT_BY_CALL`. The run that raises it records it with
+  its alerts' incidents (`RecordSmartIncidents`, so resolving it already works while the window waits for a retry; if that
+  record fails, those incidents get no note, and resolving it reaches them only once a retry or the window's close has
+  recorded it; a recorded group keeps its incident whatever a retry brings, and takes no new member incident once that one
+  has ended), then
+  adds the analysis as a second internal note on it and a note naming it on each of those incidents (`addNotes`; a
+  retry that finds it by its tag adds none). Every write for a claimed window names its claim (`ClaimedUntil`), so a worker
+  past its lease cannot overwrite the one that took over (`ErrSmartWindowClaimLost`). Resolving it resolves the open incidents its alerts raised
   (`cascadeChildIncidentResolution`). Read with `GET /incidents/{id}/smart-incident`; listed with
   `filters.smartOnly`, both from its `smart_incident` row. The groups are stored before the first create, so a retry
   raises the same ones; old windows are purged hourly (30 days). Details: `docs/specs/smart-incident-creator.md`; the
@@ -889,7 +939,7 @@ without BYPASSRLS so the RLS test runs) `alert_repo_integration_test.go`, `alert
 `sre_alert_deployment_integration_test.go` (the deployment panel).
 
 **End to end, before staging:** `scripts/csm-compose/alert-e2e.sh` runs the automated suite in
-`internal/server/alert_e2e_harness_test.go` (S1-S15, and S16-S19 for smart incidents with the real model, `alert-e2e.sh smart`; narrated step by step; `alert-e2e.sh demo` runs D1, the smart incident demo, wired to the local portal and a Chat space; `alert-e2e.sh demo-dev` runs D1 against dev, through its alert API, after `ALERT_E2E_DEV_CONFIRM=yes`) through the three flow diagrams: alerts are
+`internal/server/alert_e2e_harness_test.go` (S1-S15, and S16-S19 for smart incidents with the real model, `alert-e2e.sh smart`; narrated step by step; `alert-e2e.sh demo` lists the narrated smart incident demos D1-D7 by number and runs the one picked (Enter repeats the last one), wired to the local portal and a Chat space; `alert-e2e.sh demo-dev` does the same against dev, through its alert API, after `ALERT_E2E_DEV_CONFIRM=yes`, D5 excepted; their order is `demoScenarios`, which the script's `DEMOS` must match; how to present one: `docs/specs/smart-incident-demo-runbook.md`) through the three flow diagrams: alerts are
 POSTed to the Alert Edge (locally a stand-in, `alert_e2e_edge_test.go`, since the real edge is Cloudflare and gateway
 configuration outside cs-tools), queued, stored by the consumer and decided by the processor up to the incident. It runs
 locally (`postgres` from the base stack, LocalStack SQS, the Service Bus emulator with `ACCEPT_EULA=Y`, this build as
@@ -1243,7 +1293,7 @@ Migration `0337` adds `approval_request` (generic: `entity_type` text, `entity_i
 - **Banners are gated in `portalBannerRepo.Update`, in its transaction**: saving `published` needs an approved request whose `content_hash` equals `domain.BannerContentHash` of the content being saved (HTML after `StampBannerID`, both switches, start, end; never order or status), else 409 `approval_required`. A create as `published` is refused in the service (a new banner has no approval). A save that changes the content cancels the pending request. Approving re-reads the banner under its lock and refuses when it changed (409 `approval_content_changed`). `GET /portal-banners/manage` carries each banner's latest request as `approval` (`stale` is computed from the hash, never stored).
 - **Announcements keep their own state machine**; the approval request follows it in the same transaction: submit opens the request, approve (`POST /announcement-requests/{id}/approve` or the generic route) approves both, a reject or cancel sends the announcement back to draft, an edit of a pending announcement cancels the request. The announcement's author and submitter can never approve it. An announcement submitted before `0337` has no request: approving it creates one and approves it.
 - **Lock order is entity row first, then the request row** (banner save, announcement submit/edit and `decideApprovalTx` all follow it); reverse it and a decision and a save can deadlock.
-- **Events** `approval.requested` (to the approvers in the submit/create body's `notifyEmails`, which csm-portal-backend resolves from the `approver` role; cleaned by `cleanApprovalRecipients`) and `approval.decided` (to the requester) go on the shared `EVENT_HUB_TOPIC` via `approvalNotifier`. A nil publisher or a failed publish never fails the call. Both events carry `createdBy` (the banner's or announcement's author, read through `approvalCreatorEmail`), which the email shows and copies. `approval.requested` also carries what the email links to: `sampleCaseId` and `sampleProjectId` (an announcement's dry-run case and its project, from `ApprovalAnnouncementPreview`; the project is read as the system because a case is behind row-level security, and left out when that fails) or `visibleInCustomerPortal`/`visibleInCsmPortal` (a banner), read through `approvalPreviewForEmail`; a failed read only leaves the links out. csm-notification-service decodes both strictly: keep `events/approval.go` identical to its copy, and deploy it first.
+- **Events** `approval.requested` (to the approvers in the submit/create body's `notifyEmails`, which csm-portal-backend resolves from the `approver` role; cleaned by `cleanApprovalRecipients`) and `approval.decided` (to the requester) go on the shared `EVENT_HUB_TOPIC` via `approvalNotifier`. A nil publisher or a failed publish never fails the call. Both events carry `createdBy` (the banner's or announcement's author, read through `approvalCreatorEmail`), which the email shows and copies. `approval.requested` also carries what the email links to and, for an announcement, `audience` (who it is sent to, shown as an "Audience" row; `DescribeAnnouncementAudience`) and, for specific projects, `projects`/`projectsMore` (key and id of each, linked in a "Projects" row): `sampleCaseId` and `sampleProjectId` (an announcement's dry-run case and its project, from `ApprovalAnnouncementPreview`; the project is read as the system because a case is behind row-level security, and left out when that fails) or `visibleInCustomerPortal`/`visibleInCsmPortal` (a banner), read through `approvalPreviewForEmail`; a failed read only leaves the links out. csm-notification-service decodes both strictly: keep `events/approval.go` identical to its copy, and deploy it first.
 
 ## Account AI tool setting (`account.ai_tool_use_enabled`)
 
@@ -1370,6 +1420,15 @@ LEFT JOIN salesforce_ingest_state s ON s.entity = 'account' AND s.sf_id = a.sf_i
 WHERE a.sf_id IS NOT NULL AND a.deleted_on IS NULL
   AND (s.updated_on IS NULL OR s.updated_on < '<start>' OR s.status <> 'SUCCEEDED');
 ```
+
+### Matching a Salesforce Id
+
+`salesforceIDEqual` (`internal/salesentity/client.go`, exported as `SalesforceIDEqual`) checks that a Sales Entity
+result is the record asked for. A 15-character Id is case-sensitive (`...ab` and `...AB` are different records); an
+18-character Id is those 15 characters plus 3 that record which of their letters are upper case, so it still names its
+record when its case has been changed. Both are reduced to the record's 15 characters in their real case
+(`canonicalSalesforceID`) and compared exactly; anything else is compared as it is. It used to ignore case throughout.
+A test Id needs a real suffix: `...001AAA` with a letter in its first 15 is not a valid 18-character Id.
 
 ### One row per sf_id
 
@@ -10023,6 +10082,18 @@ support group" / "Assignment group chosen by <actor>" / "Service X has no suppor
 to the default team (G)"), after the caller's own `workNotes`.
 `GET /incidents/create-defaults` (internal only) reports the default service and its group.
 
+## ABT case alert spaces (migration 0390)
+
+`service.ABTAlertRuleService` (`abt_alert_rule_service.go`, repo `abt_alert_rule_repo.go`). Behavior and routes: `docs/specs/team-schedule.md`, "ABT case alert spaces".
+
+- **Permissions** (`whoIsAsking`): CRE's alert-settings right (admin roles, then `pagingAuthority.managesCREAlerts`, shared with `caseAlertSettingsService`), the Team lead (role `lead`) of any CRE ABT, the America lead and the Americas team's Team leads (`AmericasTeamKeys`, keys compared ignoring case). All but the ABT Team leads manage every space; an ABT's Team lead who is none of the others manages only the spaces of the ABTs they lead (PR review: a lead could otherwise repoint another ABT's space to a Chat space they control): `abtTeams` lists only their ABTs, `canManageEveryAbt` is false, other spaces have `canEdit` false, and create, change (checked in the merge callback on the row under `FOR UPDATE`, before and after the merge), delete (`DeleteRule` with an `ABTAlertRuleCheck`, which locks and checks the row in the delete's transaction, so a refusal stays a 403 and a missing space a 404) and test of any other space are a 403. `americas_team_lead` counts only on an Americas team: Case Paging can give it on any CRE team, so `leadsABTOrAmericas` does not use `authorityOf`'s `leadOf` (which treats it as a lead of whatever team holds it). Anyone else internal gets 200 from `List` with empty `rules`/`abtTeams` and `canView: false` (as Case Alerts does), and 403 from create, edit, delete and test. `canEdit`/`canManageEveryAbt` say what the caller may do, so the CRE tab shows other ABTs' spaces "View only" and offers a lead only their ABTs.
+- **`team_key` NULL is every ABT, unless `no_abt` (0393).** `Runtime` expands every ABT to each `cre-abt` team's name at read time, so csm-notification-service matches by team name. A `no_abt` space (CHECK: no team) is sent with `teams: []` and `noAbt: true` for cases with no ABT; every-ABT spaces do not get those. `noAbt` and `teamKey` are one scope: `checkABTScope` refuses `noAbt` true with a non-empty key, PATCH refuses `noAbt` false alone, and a move to or from no ABT is merged under the row lock like a team change. A space whose key is not a current CRE ABT is left out of `Runtime` (one warning with the ids) but stays in `List`. `Runtime` reads spaces, URLs and ABTs in one `RuntimeSnapshot` (Repeatable Read, read-only).
+- **Test card.** `Webhook` returns the URL with the space's `webhook_set_at`; `RecordTest` saves the result only `WHERE webhook_set_at` and `last_test_at` (the test's own claim) still match (checked on the row it updates, so a change holding the lock is seen), else `SendTestCard` answers 409 and the claim's `last_test_at` keeps the cooldown. Otherwise a URL saved mid-test was shown as tested, and a test outliving the cooldown overwrote a newer one's result.
+- **Writes.** `CreateRule`/`UpdateRule` return the space read inside their transaction, so a failed read after commit never makes a client retry a create. `UpdateRule` locks the row (`FOR UPDATE`, then a fresh read) and merges the request into it there, so a PATCH of one field keeps a concurrent change to another. A PATCH with `expectedUpdatedOn` is compared to that locked row's `updated_on` (`errABTSpaceChanged`, 409, nothing written). The change callback also gets the CRE ABTs read after that lock, so a changed team is checked against the list as it is then (an unchanged key is exempt). `CreateRule`, and `UpdateRule` for a changed key, then `lockABTTeam`: `FOR SHARE` on the team row, still `cre-abt`, held to commit, so a sync reclassifying it in between gives `ErrABTTeamNotABT` (400). A team key that trims to empty is refused; only `""` is every ABT. `fitABTWebhookHint` cuts a long space id so the hint fits `webhook_hint` (64): `parseChatWebhook` accepts space ids up to 64 characters. The test card reads the space and its URL together (`Webhook`, one read-only snapshot), so its ABT name and destination are one revision. `ClaimTest` claims only while `webhook_set_at` is still that read's (else `ABTTestWebhookChanged`: 409, nothing sent, no cooldown) and clears `last_test_status`; `RecordTest` re-checks `webhook_set_at` and `last_test_at`.
+- **Options.** One `abt_alert_rule_option` row per ticked alert. Its CHECKs mirror `normalizeOption` (severities on `case_*` only; one to three SLA levels on `*_sla` only, multiples of 5 from 10 to 100, 0391). `domain.ABTAlertKinds` is the one list of kinds and their order. `replaceABTAlertOptions` leaves unchanged rows alone so the audit log records only real changes.
+- **Audit.** The field-level log (0295) reads `app.audit_actor`, so `inTx` sets it as well as `app.actor`; `nameTheActor` alone would log the database role. `abt_alert_rule_webhook` is `exclude_from_audit`ed, since the new-table event trigger warns about a table neither registered nor excluded. 0395's `abt_alert_test_cooldown` (the test card's last time per webhook URL, by its SHA-256, never the URL; `ClaimTest` claims the space and the URL in one transaction and rolls both back when the URL had a test within two minutes) is excluded too: it holds no setting. 0390 registers or excludes each table only while it has no `audit_config` row, and 0392 only while `webhook_url` is not yet stored as excluded (an enabled row keeps its state, keys and masked columns and only gains the exclusion), so a re-run never undoes an admin's audit setting. 0394 adds a `BEFORE INSERT OR UPDATE` trigger on `audit_config` for this table's row only: `webhook_url` as key or masked, or an enabled row without it excluded, is refused; a disabled row gets it added. It refuses rather than adds on turn-on because `register_audit` builds the table trigger from its arguments, not the row. Its refusals carry `CONSTRAINT = 'abt_alert_rule_webhook_audit_guard'`: `auditChangeError` maps that (`repository.IsABTWebhookAuditGuard`) to a 409, and `planChange` refuses such a request for this table before it is filed (`checkABTWebhookAudit`). The audit admin screen lists an excluded table as stopped and its "turn on" request reuses the stored columns, so 0392 stores `webhook_url` as excluded (`register_audit` then `exclude_from_audit`) before anyone can turn it on.
+- **Event fields.** `case.status_changed` gains `team`/`severity` (via `eventSeverity`)/`caseType`/`product`/`projectName`, `case.severity_changed` gains `projectName`/`caseType`, `case.escalated` gains `team`/`projectName`/`wso2CaseId`/`productName`/`caseType`. csm-notification-service decodes strictly, so payloads go through `.ABTGated()`: the fields are off unless `CASE_EVENTS_ABT_FIELDS_ENABLED=true` (the package default is off too; tests that need them call `withABTFields`) (`events.SetABTFields`, `cmd/api/main.go`), so any deploy order is safe. Rolling csm-notification-service back is not just turning this off: events already queued keep the fields, so the new build must drain the main topic and DLQ first (`docs/specs/abt-case-alerts.md`, "Rollback of csm-notification-service"). Add any new ABT field to `ABTGated` too. `abtTeam`/`noAbt` (on those three and `case.created`) come from `caseABTTeam`: the view's CRE team, else `AccountCRETeam` (Postgres, via the project); `noAbt` only when that lookup is conclusive and finds no ABT (no CRE team, or one whose `team` row's type is not `cre-abt`: `AccountCRETeam` classifies the case view's team by name, else the account's by `cre_team_id`; `GetClockState` the same), so a failure never routes an ABT's case to no-ABT spaces. The lookup has its own `abtTeamLookupTimeout` (2 s) on the caller's parent context (`context.WithoutCancel` for `case.escalated`, whose publish already uses it), run outside the publish timeout and only after the early returns (no project, no recipients), so a slow Postgres never costs the event or its email and an unsent event costs no lookup. `team` keeps the view's value. No lookup runs while the fields are off. `GET /sla-status/clock-state` returns the same pair (`clockStateABT`).
+
 ## Case Alerts group routes reference the assignment group (migration 0243)
 
 `paging_group_route` (0233) matched an incident's assignment group by its typed name only.
@@ -10946,8 +11017,13 @@ adds it back, in entity-service (next to the data), not in each caller.
 **Token validation (`internal/auth`)** mirrors `apps/csm-portal/backend`'s
 validator (`golang-jwt/jwt/v5` + `keyfunc/v3`, same versions), against
 **Asgardeo** (not Choreo). Two tokens can arrive on the same request:
-- `x-user-id-token`: the end user's ID token. Checked for signature, issuer,
-  expiry, an `aud` among `AUTH_USER_TOKEN_AUDIENCES`, and an `email` claim.
+- `x-user-id-token`: the user token a portal backend forwards (the end user's ID
+  token, or the gateway-minted assertion during the gateway transition). Checked
+  for signature, expiry, its issuer (one entry of `AUTH_ISSUERS`, else the single
+  `AUTH_ISSUER`; each verified only against its own JWKS), a binding to
+  `AUTH_USER_TOKEN_AUDIENCES` (an `aud` among them; a token with no `aud` only
+  from an issuer entry with `bindByClientId` true, and only when its
+  `client_id`/`azp` is one of them), and an `email` claim.
 - `x-jwt-assertion`: the calling application's client-credentials assertion
   (every backend, including csm-integration-service, sends one -- it's the
   only token a pure machine-to-machine caller ever sends). **Decoded only,
@@ -10965,11 +11041,13 @@ validator (`golang-jwt/jwt/v5` + `keyfunc/v3`, same versions), against
   `CustomerPortalBackendClientID` configs, never used as a capability grant
   derived from an unproven claim. No audience check either way.
 
-**Always on -- there is no config flag to disable it.** `AUTH_ISSUER`/
-`AUTH_JWKS_URL`/`AUTH_USER_TOKEN_AUDIENCES` are required (`config.Validate`
-rejects startup without them) and govern `x-user-id-token` validation; they
-play no part in reading `x-jwt-assertion`, which is never checked against
-them. Only asymmetric algorithms are accepted for `x-user-id-token` (an
+**Always on -- there is no config flag to disable it.**
+`AUTH_USER_TOKEN_AUDIENCES` is required, and so is at least one trusted issuer:
+either the single `AUTH_ISSUER`/`AUTH_JWKS_URL` pair or the `AUTH_ISSUERS` list
+(when `AUTH_ISSUERS` is set the single pair is not required). `config.Validate`
+rejects startup otherwise, and these settings govern `x-user-id-token`
+validation; they play no part in reading `x-jwt-assertion`, which is never
+checked against them. Only asymmetric algorithms are accepted for `x-user-id-token` (an
 HS256 token "signed" with the public key is rejected -- there is a test). A
 `x-user-id-token` that is **present but invalid is always a 401 on every
 route**, never downgraded to "no token": that would turn a forged user token
@@ -13107,9 +13185,11 @@ Spec: `docs/requirements/product-led-growth.md`. Routes are wired in `internal/s
 - **Registration run.** A pairing has one attached registration run; if it ever had more, every reader (validation queue and apply, analytics, the organisation page) takes the oldest, via `registrationRunOrder`, the run the job writes to.
 - **Counting.** Each organisation is counted once, under its entry (earliest) registration (`entryRegistrationOnly`). The Overview registration trend is a daily, zero-filled "Choreo Cloud Registrations" total (first series) plus one line per region: the 5 busiest in the period, lower-cased, the rest as `OTHER (region)`. Only registrations with a region are counted, so the total is the sum of the region lines.
 - **Chart drill-down.** `POST /plg/analytics/dashboard/registrations` lists the registrations behind one chart segment (`plg_analytics_drilldown_repo.go`). It reuses the dashboard's own cohort and top-N folding (`entryRegistrationOnly`, `foldRemainder`, the region/UTM predicates), so a segment's total equals the chart's count; change a chart's counting and the drill-down's predicate together (`plg_analytics_drilldown_integration_test.go` compares every segment). The trend names its remainder line `OTHER (region)`, the bars name theirs `OTHER`, so the trend branch maps the one to the other. A drill-down is a live filter, not a snapshot: it takes the chart's start date and reads up to now, so a registration that lands after the chart loaded can change a total or move a source into or out of the remainder, and a reopened link shows the cohort as it is today. Rows carry the company id only, never a name or email: the portal's audited reveal is the only way to read identity.
+- **Weekly report table.** `POST /plg/analytics/eligible-corporate-registrations` (service credential only: a row carries the owner's Cloud user id, which the portal's drill-down never returns) lists each organisation's entry registration in the period whose owner's email is `CORPORATE` and whose registration outcome is `ELIGIBLE`, newest first, with the period's total (`limit` default 200, at most 1000). `csm-scheduled-tasks`' `plg_overview_report` reads it with `GET /plg/analytics/dashboard` and looks the owner's email up in the Cloud Directory itself, so entity-service stores and returns no email.
+- **Activation.** `plg_org_platform.activated_on` (migration 0353) is when an organisation first opened a product's console, set by the activation task's `POST /plg/registrations/ingest` events (`existingOrganizationOnly`) and only inside the organisation's trial (`activationTrialDays`, else `expired`): a product the event adds is activated from it, a pairing already there (the entry product) only has the time recorded, and the time only ever moves earlier, so a repeat or a backfill is safe (`markActivated`; status `updated` when it changed, else `unchanged`). A time before the pairing registered is held at it. The Overview's `activationsByProduct` counts pairings by `activated_on` in the period; its drill-down dimension `activatedProduct` lists the same pairings (its own cohort, not the entry registrations).
 - **Region.** A signup's region (Moesif `metadata.region`) is `plg_registration_metadata.region`, handled exactly like `preferred_language` (same cleaning and length cap, kept once known); the dashboard's `registrationsByRegion` counts entry registrations by it (a registration with no region is left out; busiest 10 and `OTHER`; a region literally named "other" is listed as `OTHER (region)`, so it never shares a label with the remainder).
 - **Search `query`** (organisation and registration lists) matches the Cloud organisation id (`moesif_company_id`) only, case-insensitive substring; name and email are the separate `organizationName` / `registeredEmail` filters. The registrations list reads it from `plg_organization` in a subquery, as the view has no company id.
-- **Health** defaults to `NONE` (migrations 0281/0282) until an engineer marks it.
+- **Health** defaults to `NONE` (migrations 0281/0282) until an engineer marks it. The subscription tier gained `ENTERPRISE` (a negotiated contract) and `SUSPENDED` (the trial ended and nothing was bought) in 0351 and 0352; neither has dates, and Suspended is a tier, not a health. Both lists, organisations and registrations, filter by `subscriptionTiers` and `healthStates`; the organisation list matches an organisation with a pairing in any of them, the registration list the row's own.
 
 ## OpenAPI spec
 
@@ -13302,6 +13382,107 @@ of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, 
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
 clause is untouched.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
+
+## WSO2 Cloud orgs' monthly active users (migration 0323)
+
+`wso2_cloud_org_mau` holds, per WSO2 Cloud org (Moesif's company id, lower-cased) and month (its first day, UTC),
+how many different people used the WSO2 Cloud console; `wso2_cloud_mau_month` records each month computed, so an org
+with no row for a computed month reads 0, and a month never computed is not listed. A month is read only once
+`complete` (migration 0391): the job's last batch of a computation sends `final: true`, which sets it; it is never
+cleared, so a month already read keeps being read while a later computation is part way through, and a month whose
+first computation stopped part way stays unknown rather than 0. The final batch also deletes the month's counts
+from older computations, so an org a newer computation left out reads 0 rather than its old count. csm-scheduled-tasks'
+`wso2_cloud_mau` job counts them from Moesif once a day and posts them in batches of at most 500 to
+`POST /wso2-cloud/monthly-active-users` (`serviceOnly`); a later computation replaces a count, an older one finishing
+late never does: a batch whose `computedAt` is before the month's latest one writes nothing (`recorded: 0`), and the
+batches of one computation share their `computedAt`, so all of them write. `items` and each `activeUsers` are required (an
+empty `items` is a computed month with no activity; a missing or null one is refused). `GET /wso2-cloud/organizations/{orgId}/monthly-active-users?months=12` (`internalOnly`,
+1 to 24) serves the CSM portal's org page. Counts only: no user id, name or email is stored. **Not audited:** both
+tables are excluded from the audit log (`exclude_from_audit`, called before the tables are created, so the new-table
+warning stays quiet): the rows are counts the job recomputes, not anyone's edits.
+
+## WSO2 Cloud requests: the Salesforce side of an upgrade (migration 0312)
+
+**Audited (migration 0325).** Every change to a request, and a cancellation (which deletes the row), is in the
+field-level audit log under the person who made it: each write method of the service passes the caller's email to
+`repository.WithAuditActor`, and the repository's `writeAsActor` sets `app.audit_actor` in the write's own transaction.
+The claim columns are left out, and the two free-text columns (`reason`, the note; `remark`, the approver's comment)
+are masked: logged as changed, by whom and when, with the value `[hidden]`, because free text can hold personal data
+and the audit log cannot be corrected or erased row by row. Both stay on the row (decided requests are never deleted),
+so only a cancelled request's note is lost. A new write must name the person too, or its change is logged under the
+database role.
+
+`wso2_cloud_request` (migration 0311) stores the CSM portal's WSO2 Cloud tab requests; the CSM backend applies an
+approved change in WSO2 Cloud. An `upgrade_organization` request now carries `upgradeKind` (required on create):
+
+- Both kinds name `region` (`us`/`eu`, the Organization__c picklist): WSO2 Cloud runs a billing API per region and
+  the CSM backend applies the upgrade through that one. The database check only forbids it outside upgrades.
+- **`internal`** never touches Salesforce: no account, no check, no link.
+- **`customer`** names `salesforceAccountId` and `salesforceProjectId` too. `Create` reads
+  the Account through Sales Entity and refuses one with no active opportunity (409 `wso2_cloud_no_subscription`;
+  "active" is Sales Entity's `isOnlyActiveOpportunities`); the project must be one of the account's (400) with no
+  other org linked to it (409 `wso2_cloud_project_taken`; read from the org records under the account), no other
+  org's customer upgrade here naming it that is pending or approved and not linked yet (409, same code; migration 0390
+  also makes a second pending one on the same project a unique-index conflict), and the org's own Organization__c
+  record must not be linked to another project, nor under another account that has an active subscription (409: the
+  link would be refused). `checkCustomerUpgradeLinkable` runs these on `Create` and again on `Claim`, so a link that
+  would fail is caught before WSO2 Cloud changes. Both Ids are
+  stored as Salesforce spells them (18 characters, `sf_account_id`, `sf_project_id`). A customer upgrade raised before
+  projects were recorded has no project and its link names the account only.
+- Upgrades raised before 0312 have a NULL kind and are treated as internal.
+- **No names are stored** (migration 0314 drops `target_label`): WSO2 Cloud's Directory API terms say not to store
+  an org's handle or a user's email, so a request keeps only `targetId` and the CSM portal looks the rest up when it
+  shows the request.
+- An upgrade may name `contractEnd` (`contract_end DATE`, migration 0312, upgrades only): the last day of the
+  customer's contract, after today and at most ten years ahead. The CSM backend sends it to WSO2 Cloud as the
+  upgrade's `contract_end`.
+- **`raise_ai_credit_limit`** (migration 0313) raises an org's monthly allowance of console agent AI credits: it
+  names `region`, `creditLimit` (the full new allowance, 1 to 100,000,000), `creditLimitExpiresOn` (today to a year
+  ahead) and a `reason`, plus, for the approver, the `previousCreditLimit` and `creditPlanCode` the requester saw.
+  Someone else approves it (no customer path); the CSM backend then creates a "replace" entitlement override in
+  WSO2 Cloud's billing. One pending raise per org, like every other type.
+- A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
+  soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
+  stay refused. "Your own" is `sameWSO2CloudPerson`: the same email, or the same name before the @ on another
+  domain (staff can hold accounts on more than one company domain), so a requester cannot approve from their other
+  address. A claim's holder is matched the same way.
+- **Only the CSM backend may decide, claim, apply or cancel** (`requireCSMPortalBackend`: `Resolve`, `Claim`,
+  `ReleaseClaim`, `SetBillingAccount`, `LinkSalesforce`, `Delete` need the caller's client id to be
+  `CSM_PORTAL_BACKEND_CLIENT_ID`, as banners and de-escalation do). The approver role (`wso2_cloud_approver` or
+  admin) and the cancel rule are checked there only; this service has no role list. Unset refuses them all, so set
+  it locally too.
+- **A claim holds a request while its approval is applied** (`apply_claimed_by` / `apply_claimed_until`, migration
+  0311): `POST /wso2-cloud-requests/{id}/claim` sets it for 5 minutes (refused, 409, when anyone, the caller
+  included, holds one that has not lapsed), `Resolve` drops it. **An approval needs the approver's own live
+  claim** (the change was applied under it; a lapsed claim may have let someone else claim and apply it again, so
+  that approver is refused with a 409 and approves again), and `Resolve` re-runs the date check below as of when the claim was taken (so a change applied just before UTC
+  midnight is still recorded after it); a rejection
+  needs no live claim, so it is refused for everyone, the holder too, while one holds,
+  `Delete` is refused while it holds, `DELETE .../claim` releases the caller's own. So an approval being applied
+  in WSO2 Cloud cannot be rejected or cancelled half-way. A claim is also refused (409) when the request's dates
+  have passed since it was raised (`checkWSO2CloudDatesStillAhead`: contract end no longer after today, AI credit
+  allowance ending before today, UTC), checked before the Salesforce reads and again as of when the claim was granted
+  (released if midnight passed in between), so nothing already over is sent to WSO2 Cloud.
+- **The link call** gets at most 20s and always leaves 5s of the request's deadline; its outcome is stored on a
+  detached context, so a slow Salesforce or a caller that gave up is recorded as a failed link (safe to retry), and
+  a late failure never overwrites a recorded `linked`.
+
+`internal/service/wso2_cloud_request_salesforce.go` holds the rest, all `internalOnly`:
+`GET /wso2-cloud/organizations/{orgId}/salesforce` (the org's record and account), `GET
+/wso2-cloud/salesforce-accounts/{accountId}` (check an id before raising; the account comes with its `projects`, at most
+100, each with the org already linked to it), `GET
+/wso2-cloud-requests/{id}/salesforce-account` (the CSM backend re-checks the subscription before applying an approval)
+and `PUT /wso2-cloud-requests/{id}/salesforce-link` (after approval: Sales Entity's `PUT /organizations/{organizationId}/link` with the
+org's UUID, handle, region, the account and the project, so the org goes under the account and is linked to the project,
+diagram steps ② and ③). The handle comes in the PUT's body (`{"handle"}`), read by the CSM backend from WSO2 Cloud's
+Directory API just before; a blank one records a failed link without calling Salesforce. `allowMove` is sent only when the org's record sits under another account with no active
+subscription (`moveAllowed`: an org is created under a default account while the customer may pay through another);
+a record under an account that has one is left there and the link fails with `ORG_OTHER_ACCOUNT`, as a wrong account id
+is more likely than a default account, and a failed read moves nothing. The link's outcome is stored
+(`sf_link_status` linked/failed, `sf_link_error`), and a refusal or an unreachable Salesforce is a failed link with a
+reason, not an error, so the same PUT retries it. The Sales Entity client is optional (`SALES_ENTITY_*`): without it
+customer upgrades are a 503 and internal ones still work. The link path is built in one function
+(`salesentity.organizationLinkPath`).
 
 ## Product discussions (internal GitHub issues raised from a case)
 

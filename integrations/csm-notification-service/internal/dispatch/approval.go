@@ -55,7 +55,12 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		Requester: firstNonBlank(p.RequestedByName, p.RequestedBy),
 		Creator:   strings.TrimSpace(p.CreatedBy),
 		Link:      d.links.ApprovalLink(p.ApprovalID),
+		Audience:  strings.TrimSpace(p.Audience),
 	}
+	for _, project := range p.Projects {
+		data.Projects = append(data.Projects, notifications.ApprovalProjectLink{Key: project.Key, URL: d.links.ProjectLink(project.ID)})
+	}
+	data.ProjectsMore = p.ProjectsMore
 	// An announcement links to its sample (the dry-run case); a banner to the
 	// start page of each portal it shows on, where the approver can see it.
 	// The customer portal's link is the one that shows it as a customer will
@@ -74,7 +79,7 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "CSM portal", URL: d.links.PortalHomeLink("csm")})
 	}
 	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
-		"Approval requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
+		approvalSubjectPrefix+approvalTypeLabel(p.EntityType)+" Approval Requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
 }
 
 // handleApprovalDecided emails the requester the outcome and the approver's
@@ -86,10 +91,10 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 	}
 	outcome := "Approved"
 	if p.Decision == events.ApprovalDecisionRejected {
-		outcome = "Rejected"
+		outcome = "Changes Requested"
 	}
 	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
-		outcome+": "+p.Title,
+		approvalSubjectPrefix+approvalTypeLabel(p.EntityType)+" "+outcome+": "+p.Title,
 		notifications.ApprovalEmailData{
 			TypeLabel: approvalTypeLabel(p.EntityType),
 			Creator:   strings.TrimSpace(p.CreatedBy),
@@ -100,6 +105,9 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 			Link:      d.links.ApprovalLink(p.ApprovalID),
 		}, notifications.RenderApprovalDecidedEmail)
 }
+
+// approvalSubjectPrefix marks an approval email as coming from the CSM portal.
+const approvalSubjectPrefix = "[CSM] "
 
 // sendApprovalEmail is the shared send: internal recipients only, honouring
 // EMAIL_SENDING_ENABLED and EMAIL_DEBUG_MODE. Nothing but the approval id and
@@ -117,7 +125,11 @@ func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalI
 			cc = kept
 		}
 	}
-	if len(to) == 0 {
+	// In debug mode an approval request nobody was resolved for still goes to
+	// the debug recipients, who stand in as the approvers, so the flow can be
+	// tried end to end without a populated approver role.
+	standInForApprovers := len(to) == 0 && eventType == string(events.TypeApprovalRequested) && d.emailDebugMode && len(d.emailDebugRecipients) > 0
+	if len(to) == 0 && !standInForApprovers {
 		slog.WarnContext(ctx, "dispatch: "+eventType+" has no internal recipient, no email sent", logAttrs...)
 		return nil
 	}
@@ -131,6 +143,9 @@ func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalI
 			return nil
 		}
 		data.IntendedFor = strings.Join(to, ", ")
+		if standInForApprovers {
+			data.IntendedFor = "the approvers (none were resolved)"
+		}
 		to = d.emailDebugRecipients
 	}
 	if err := d.email.SendEmail(ctx, to, cc, nil, nil, subject, render(data), nil); err != nil {

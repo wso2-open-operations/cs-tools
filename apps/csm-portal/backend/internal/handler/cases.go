@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
 
@@ -422,8 +423,8 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only a support case carries a watch list on create; the entity service
-	// decides who may be added. Other create types are forwarded untouched.
+	// A create may carry a watch list (every type but an announcement, which
+	// goes by contact role); the entity service decides who may be added.
 	body, err = normalizeCaseCreateWatchList(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
@@ -1332,7 +1333,7 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Case ID cannot be empty!")
 		return
 	}
-	if strings.TrimSpace(r.Header.Get("x-user-id-token")) == "" && !uuidRe.MatchString(caseID) {
+	if strings.TrimSpace(entity.UserIDTokenFromContext(r.Context())) == "" && !uuidRe.MatchString(caseID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}
@@ -1696,7 +1697,7 @@ func (h *CaseHandler) GetCase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Case ID cannot be empty!")
 		return
 	}
-	if strings.TrimSpace(r.Header.Get("x-user-id-token")) == "" && !uuidRe.MatchString(caseID) {
+	if strings.TrimSpace(entity.UserIDTokenFromContext(r.Context())) == "" && !uuidRe.MatchString(caseID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}

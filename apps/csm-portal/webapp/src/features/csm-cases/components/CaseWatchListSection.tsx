@@ -19,10 +19,12 @@ import { User, X } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, type JSX } from "react";
 import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import AsyncEntitySelect from "@components/AsyncEntitySelect";
+import TechnicalTeamBadge from "@components/TechnicalTeamBadge";
 import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
 import {
   addWatcherEdit,
   eligibleContactWatchers,
+  securityContactWatchers,
   internalUserWatcher,
   removeWatcherEdit,
   watcherKey,
@@ -37,24 +39,31 @@ import {
  * server). External users outside the project are never offered. `projectId`
  * arrives through AsyncEntitySelect's `searchExtra`.
  */
-function useSearchWatcherCandidates(
+function useWatcherCandidates(
   query: string,
   enabled: boolean,
-  projectId?: string,
+  projectId: string | undefined,
+  includeSecurityContacts: boolean,
 ): { data: WatcherCandidate[] | undefined; isFetching: boolean; isError: boolean } {
   const contacts = useSearchProjectContacts(projectId || undefined);
   const internal = useSearchInternalUsersByName(query, enabled);
   const data = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const fromContacts = eligibleContactWatchers(contacts.data).filter(
-      (c) => !q || c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q),
-    );
+    // The security report form also offers registered security-only contacts,
+    // so one removed from the pre-fill can be added back.
+    const seenContact = new Set<string>();
+    const fromContacts = [
+      ...eligibleContactWatchers(contacts.data),
+      ...(includeSecurityContacts ? securityContactWatchers(contacts.data) : []),
+    ]
+      .filter((c) => !seenContact.has(watcherKey(c.email)) && !!seenContact.add(watcherKey(c.email)))
+      .filter((c) => !q || c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q));
     const known = new Set(fromContacts.map((c) => watcherKey(c.email)));
     const fromInternal = (internal.data ?? [])
       .map(internalUserWatcher)
       .filter((c): c is WatcherCandidate => c !== null && !known.has(watcherKey(c.email)));
     return [...fromContacts, ...fromInternal];
-  }, [contacts.data, internal.data, query]);
+  }, [contacts.data, internal.data, query, includeSecurityContacts]);
   return {
     data,
     isFetching: contacts.isFetching || internal.isFetching,
@@ -62,8 +71,15 @@ function useSearchWatcherCandidates(
   };
 }
 
+const useSearchWatcherCandidates = (query: string, enabled: boolean, projectId?: string) =>
+  useWatcherCandidates(query, enabled, projectId, false);
+const useSearchSecurityWatcherCandidates = (query: string, enabled: boolean, projectId?: string) =>
+  useWatcherCandidates(query, enabled, projectId, true);
+
 const getCandidateId = (c: WatcherCandidate): string => watcherKey(c.email);
 const getCandidateLabel = (c: WatcherCandidate): string => watcherLabel(c);
+const getCandidateIcon = (c: WatcherCandidate): JSX.Element =>
+  c.kind === "internal" ? <TechnicalTeamBadge /> : <User size={14} />;
 
 export interface CaseWatchListSectionProps {
   /** Selected project id ("" when none). */
@@ -77,6 +93,10 @@ export interface CaseWatchListSectionProps {
   /** True once the contacts loaded and none of them is an eligible watcher. */
   noEligibleContacts: boolean;
   disabled?: boolean;
+  /** What is being created, for the helper text ("case", "service request", …). */
+  noun?: string;
+  /** Also offer registered security contacts in the add picker (security report form). */
+  includeSecurityContacts?: boolean;
 }
 
 /**
@@ -92,6 +112,8 @@ export default function CaseWatchListSection({
   contacts,
   noEligibleContacts,
   disabled,
+  noun = "case",
+  includeSecurityContacts = false,
 }: CaseWatchListSectionProps): JSX.Element {
   const excludeIds = useMemo(() => watchers.map(getCandidateId), [watchers]);
 
@@ -131,7 +153,7 @@ export default function CaseWatchListSection({
       >
         Watch list{" "}
         <Typography component="span" variant="caption" color="text.secondary">
-          (people notified about this case)
+          (people notified about this {noun})
         </Typography>
       </Typography>
 
@@ -141,7 +163,7 @@ export default function CaseWatchListSection({
         <Typography variant="body2" color="text.secondary">
           {noEligibleContacts
             ? "This project has no registered contacts to pre-fill. Add watchers below, or leave the list empty."
-            : "No watchers. The case will be created without a watch list."}
+            : `No watchers. The ${noun} will be created without a watch list.`}
         </Typography>
       )}
 
@@ -168,7 +190,7 @@ export default function CaseWatchListSection({
                   "&:last-of-type": { borderBottom: 0 },
                 }}
               >
-                <User size={14} />
+                {getCandidateIcon(w)}
                 <Typography
                   variant="body2"
                   component="span"
@@ -208,10 +230,13 @@ export default function CaseWatchListSection({
             if (item) onEditsChange(addWatcherEdit(edits, item));
           }}
           disabled={disabled || !projectId}
-          useSearch={useSearchWatcherCandidates}
+          useSearch={
+            includeSecurityContacts ? useSearchSecurityWatcherCandidates : useSearchWatcherCandidates
+          }
           searchExtra={projectId}
           getId={getCandidateId}
           getLabel={getCandidateLabel}
+          getOptionIcon={getCandidateIcon}
           excludeIds={excludeIds}
           helperText="Offers this project's registered contacts and internal users."
         />

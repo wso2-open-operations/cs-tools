@@ -26,9 +26,8 @@ import {
 } from "@features/csm-users/types/csmUsers";
 
 /**
- * Searches users via `POST /users/search`. The endpoint returns a `oneOf`
- * (postgres `User` vs ServiceNow `SnUser`); the result is normalized into a
- * source-agnostic {@link NormalizedUserSearchResult} so callers don't branch
+ * Searches users via `POST /users/search`. The result is normalized into a
+ * {@link NormalizedUserSearchResult} so callers don't branch
  * on the live data source.
  *
  * `enabled` (default `true`) skips the query entirely — for a caller that

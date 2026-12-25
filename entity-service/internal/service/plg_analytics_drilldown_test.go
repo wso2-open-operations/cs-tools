@@ -30,7 +30,7 @@ func TestDashboardDrilldownRefusesWhatNoChartCanSend(t *testing.T) {
 		"dimension":     {Dimension: "nope", Label: "x"},
 		"label":         {Dimension: domain.DrilldownRegion, Label: "  "},
 		"outcome":       {Dimension: domain.DrilldownRegion, Label: "us", Outcome: "ELIGIBLE"},
-		"outcome value": {Dimension: domain.DrilldownQualifiedByUTM, Label: "google", Outcome: "WON"},
+		"outcome value": {Dimension: domain.DrilldownQualifiedByCampaign, Label: "google", Outcome: "WON"},
 		"series":        {Dimension: domain.DrilldownRegion, Label: "us", Series: "eu"},
 		"day":           {Dimension: domain.DrilldownTrend, Label: "yesterday"},
 		"series length": {Dimension: domain.DrilldownTrend, Label: "2026-01-01", Series: strings.Repeat("x", 256)},
@@ -39,6 +39,37 @@ func TestDashboardDrilldownRefusesWhatNoChartCanSend(t *testing.T) {
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
 			_, err := s.DashboardDrilldown(context.Background(), req)
+			if err == nil || strings.Contains(err.Error(), "nil pointer") {
+				t.Fatalf("expected a validation error, got %v", err)
+			}
+		})
+	}
+}
+
+// Every clickable chart has a dimension the service accepts, the activations chart's included.
+func TestDrilldownDimensionsCoverEveryChart(t *testing.T) {
+	for _, d := range []string{
+		domain.DrilldownRegion, domain.DrilldownEntryProduct, domain.DrilldownActivatedProduct,
+		domain.DrilldownUTMCampaign, domain.DrilldownEmailClass, domain.DrilldownQualification,
+		domain.DrilldownQualifiedByCampaign, domain.DrilldownTrend,
+	} {
+		if !drilldownDimensions[d] {
+			t.Errorf("dimension %q is not accepted", d)
+		}
+	}
+}
+
+func TestEligibleCorporateRegistrationsRefusesABadRequest(t *testing.T) {
+	s := &analyticsService{}
+	for name, req := range map[string]domain.EligibleRegistrationsRequest{
+		"a negative limit":  {Limit: -1},
+		"too many rows":     {Limit: maxEligibleRows + 1},
+		"a malformed from":  {From: "yesterday"},
+		"a malformed to":    {To: "2026-13-01"},
+		"an inverted range": {From: "2026-02-01", To: "2026-01-01"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := s.EligibleCorporateRegistrations(context.Background(), req)
 			if err == nil || strings.Contains(err.Error(), "nil pointer") {
 				t.Fatalf("expected a validation error, got %v", err)
 			}

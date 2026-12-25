@@ -37,7 +37,7 @@ func TestRenderApprovalEmails_EscapeEveryValue(t *testing.T) {
 				t.Errorf("%s: body carries %q unescaped", name, bad)
 			}
 		}
-		for _, want := range []string{"&lt;script&gt;", "&amp;b=&#34;2&#34;", "<!DOCTYPE html>", choreoLogoLightURL, "Choreo Labs Team"} {
+		for _, want := range []string{"&lt;script&gt;", "&amp;b=&#34;2&#34;", "<!DOCTYPE html>", defaultLogoLightURL, "Choreo Labs Team"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: body does not contain %q", name, want)
 			}
@@ -56,7 +56,7 @@ func TestRenderApprovalEmails_OptionalRowsDropWhenEmpty(t *testing.T) {
 		}
 	}
 	with := RenderApprovalDecidedEmail(ApprovalEmailData{TypeLabel: "Banner", Title: "T", Note: "Please fix", Decision: "rejected", DecidedBy: "Alex", IntendedFor: "a@example.com"})
-	for _, want := range []string{"Please fix", "Expected sent to: a@example.com", "Rejected", "was not approved"} {
+	for _, want := range []string{"Please fix", "Expected sent to: a@example.com", "Changes requested", "asked for a few changes"} {
 		if !strings.Contains(with, want) {
 			t.Errorf("body does not contain %q", want)
 		}
@@ -95,5 +95,47 @@ func TestRenderApprovalRequestedEmail_ButtonIsReviewAndLeadSaysWhereToDecide(t *
 		if !strings.Contains(body, want) {
 			t.Errorf("body does not contain %q", want)
 		}
+	}
+}
+
+func TestRenderApprovalRequestedEmail_ShowsTheAudience(t *testing.T) {
+	d := ApprovalEmailData{TypeLabel: "Announcement", Title: "T", Requester: "Sam", Link: "https://csm.example/approvals/1", Audience: "All customer projects, excluding Restricted / Suspended projects (12 projects)"}
+	body := RenderApprovalRequestedEmail(d)
+	for _, want := range []string{">Audience<", "All customer projects, excluding Restricted / Suspended projects (12 projects)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body does not contain %q", want)
+		}
+	}
+	d.Audience = ""
+	if strings.Contains(RenderApprovalRequestedEmail(d), ">Audience<") {
+		t.Error("an empty audience still shows its row")
+	}
+}
+
+func TestRenderApprovalRequestedEmail_LinksTheSelectedProjects(t *testing.T) {
+	d := ApprovalEmailData{TypeLabel: "Announcement", Title: "T", Requester: "Sam", Link: "https://csm.example/approvals/1",
+		Projects:     []ApprovalProjectLink{{Key: "ACME-1", URL: "https://csm.example/customers/projects/p1"}, {Key: "B&B", URL: ""}},
+		ProjectsMore: 3}
+	body := RenderApprovalRequestedEmail(d)
+	for _, want := range []string{">Projects<", `<a href="https://csm.example/customers/projects/p1" target="_blank" style="color:#1B2A49;font-weight:700;">ACME-1</a>`, "B&amp;B", " and 3 more"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body does not contain %q", want)
+		}
+	}
+	d.Projects, d.ProjectsMore = nil, 0
+	if strings.Contains(RenderApprovalRequestedEmail(d), ">Projects<") {
+		t.Error("no projects still shows the row")
+	}
+}
+
+func TestRenderApprovalDecidedEmail_SaysReviewedByAndViewButton(t *testing.T) {
+	body := RenderApprovalDecidedEmail(ApprovalEmailData{TypeLabel: "Announcement", Title: "T", Decision: "approved", DecidedBy: "Alex", Link: "https://csm.example/approvals/1"})
+	for _, want := range []string{">Reviewed by<", ">View<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body does not contain %q", want)
+		}
+	}
+	if strings.Contains(body, ">Decided by<") || strings.Contains(body, "View request") {
+		t.Error("the old wording is still there")
 	}
 }

@@ -44,10 +44,14 @@ func TestUserIDTokenFromRequest(t *testing.T) {
 		protocols string
 		want      string
 	}{
-		"header wins when present": {
+		"subprotocol is the only source when a plain header is also sent": {
 			header:    "header-token",
 			protocols: "cs-customer-portal, protocol-token",
-			want:      "header-token",
+			want:      "protocol-token",
+		},
+		"a plain header alone carries no token": {
+			header: "header-token",
+			want:   "",
 		},
 		"via Choreo — gateway already stripped the oauth2 pair": {
 			protocols: "cs-customer-portal, user-id-token",
@@ -68,18 +72,13 @@ func TestUserIDTokenFromRequest(t *testing.T) {
 		"nothing at all": {
 			want: "",
 		},
-		"blank header falls through to the subprotocol": {
-			header:    "   ",
-			protocols: "cs-customer-portal, user-id-token",
-			want:      "user-id-token",
-		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/ws?sessionId=x", nil)
 			if tc.header != "" {
-				r.Header.Set(userIDTokenHeader, tc.header)
+				r.Header.Set("x-user-id-token", tc.header)
 			}
 			if tc.protocols != "" {
 				r.Header.Set("Sec-WebSocket-Protocol", tc.protocols)
@@ -361,6 +360,7 @@ type stubStreamer struct {
 	lastSessionID string
 	lastPayload   string
 	streamCalls   int
+	sideCalls     int
 	streamErr     error
 	result        map[string]json.RawMessage
 }
@@ -389,7 +389,16 @@ func (s *stubStreamer) StreamChat(_ context.Context, sessionID, payload string, 
 }
 
 func (s *stubStreamer) SendSideChannel(_ context.Context, _ string, _ string, _ aichatagent.BrowserConn) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sideCalls++
 	return nil
+}
+
+func (s *stubStreamer) getSideCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sideCalls
 }
 
 func (s *stubStreamer) getCalls() int {

@@ -37,9 +37,18 @@ const (
 
 // chatSpy records the ChatPayload the handler sends to the agent, so a test can
 // assert which accountId the per-account token budget would be billed to.
-type chatSpy struct{ got aichatagent.ChatPayload }
+type chatSpy struct {
+	got aichatagent.ChatPayload
+
+	// chatCalls/summaryCalls count the agent calls, so a test can assert a
+	// request was refused before the agent was reached at all.
+	chatCalls    int
+	summaryCalls int
+	summary      aichatagent.ConversationSummaryResponse
+}
 
 func (c *chatSpy) CreateChat(_ context.Context, req aichatagent.ChatPayload) (aichatagent.ChatResponse, error) {
+	c.chatCalls++
 	c.got = req
 	return aichatagent.ChatResponse{Message: "ok"}, nil
 }
@@ -53,7 +62,8 @@ func (c *chatSpy) GetRecommendations(_ context.Context, _ aichatagent.Recommenda
 }
 
 func (c *chatSpy) GetConversationSummary(_ context.Context, _, _ string) (aichatagent.ConversationSummaryResponse, error) {
-	return aichatagent.ConversationSummaryResponse{}, nil
+	c.summaryCalls++
+	return c.summary, nil
 }
 
 // convEntity is an entityConversationClient with a scripted GetProject, and a
@@ -75,6 +85,14 @@ type convEntity struct {
 	// before deciding whether to auto-activate it.
 	conversationState *string
 	conversationErr   error
+	// conversationErrFrom is the 1-based GetConversation call from which
+	// conversationErr applies; zero means every call.
+	conversationErrFrom int
+	conversationCalls   int
+	// conversationProjectID is the project GetConversation reports the
+	// conversation under; empty means testProjectID.
+	conversationProjectID string
+	commentCalls          int
 	// updatedStates records every state UpdateConversation was asked to set,
 	// in order, so a test can assert a transition happened (or didn't)
 	// without caring about its own response.
@@ -101,11 +119,24 @@ func (e *convEntity) SearchComments(_ context.Context, _ entity.SearchCommentsRe
 }
 
 func (e *convEntity) CreateComment(_ context.Context, _ entity.CreateCommentRequest) (entity.CreateCommentResponse, error) {
+	e.commentCalls++
 	return entity.CreateCommentResponse{}, nil
 }
 
 func (e *convEntity) GetConversation(_ context.Context, _ string) (entity.ConversationDetails, error) {
-	return entity.ConversationDetails{State: e.conversationState}, e.conversationErr
+	e.conversationCalls++
+	if e.conversationErr != nil && e.conversationCalls >= e.conversationErrFrom {
+		return entity.ConversationDetails{}, e.conversationErr
+	}
+	projectID := e.conversationProjectID
+	if projectID == "" {
+		projectID = testProjectID
+	}
+	return entity.ConversationDetails{
+		ID:      testConversationID,
+		Project: &entity.EntityRef{ID: projectID},
+		State:   e.conversationState,
+	}, nil
 }
 
 func (e *convEntity) UpdateConversation(_ context.Context, _ string, req entity.UpdateConversationRequest) (entity.UpdateConversationResponse, error) {

@@ -184,6 +184,17 @@ const (
 // "removed" for it and a plain "not available" for a 404.
 const CodeAttachmentRemoved = "attachment_removed"
 
+// CodeWSO2CloudNoSubscription is the 409 for a WSO2 Cloud customer upgrade
+// whose Salesforce account has no active opportunity: raising it (POST
+// /wso2-cloud-requests) is refused, and the CSM portal refuses to approve one
+// whose subscription has lapsed since.
+const CodeWSO2CloudNoSubscription = "wso2_cloud_no_subscription"
+
+// CodeWSO2CloudProjectTaken is the 409 for a WSO2 Cloud customer upgrade that
+// names a Salesforce project already linked to another organization: a project
+// has at most one org.
+const CodeWSO2CloudProjectTaken = "wso2_cloud_project_taken"
+
 // Refusals of an idempotent create (POST /cases/{id}/product-work-items).
 const (
 	// CodeIdempotencyKeyReused is the 409 for an idempotency key already used by

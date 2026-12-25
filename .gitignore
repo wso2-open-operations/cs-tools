@@ -74,6 +74,12 @@ scripts/csm-compose/out.sql
 # Per-run copies of paging-alert.yaml written by trigger-escalation.sh -c / -m.
 # They can carry your own phone number, so they are never committed.
 scripts/csm-compose/.run/
+# Binaries left behind by a bare `go build` in the local-dev Go tools. Docker
+# builds these from source; build them yourself with `go build` in each dir.
+scripts/csm-compose/gateway-shim/gateway-shim
+scripts/csm-compose/mock-oidc/mock-oidc
+scripts/csm-compose/mock-salesforce/mock-salesforce
+scripts/csm-compose/seed-generator/seed-generator
 # The SRE team's rotation workbook, and SQL generated from it.
 *ABT-Rotation*
 *sre-rotation*.sql

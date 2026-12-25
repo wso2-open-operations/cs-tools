@@ -141,7 +141,7 @@ export default function CsmInternalAccountDetailPage(): JSX.Element {
         onClick={() => navigate("/admin/internal-accounts")}
         sx={{ alignSelf: "flex-start" }}
       >
-        Internal accounts
+        Internal Accounts
       </Button>
 
       {account.isError ? (

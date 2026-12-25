@@ -73,10 +73,12 @@ function dataUriToFile(src: string): File | null {
  * pictures as `<img src="data:image/...;base64,...">`. Turning that into editor
  * content would embed the whole image in the comment, so each one is handed to
  * the editor's uploader like a pasted picture file (its `src` becomes the local
- * preview), or removed with its refusal reason when it cannot be taken: no
- * uploader, an unsupported type, over the size limit (`maxBytes`) or the draft's room.
- * Other images (https, stored, blob) are left as they are. Mutates `dom`;
- * returns the room left.
+ * preview), or replaced by its alt text with its refusal reason when it cannot be
+ * taken: no uploader, an unsupported type, over the size limit (`maxBytes`) or the
+ * draft's room. Other images (https, stored, blob) are left as they are, and so is
+ * any image `skip` accepts (one the caller keeps as it is, e.g. this app's own).
+ * `onUploaded` receives each preview address handed back by the uploader. Mutates
+ * `dom`; returns the room left.
  */
 export function uploadPastedDataImages(
   dom: Document,
@@ -84,13 +86,16 @@ export function uploadPastedDataImages(
   upload: ImageUploadHandler | undefined,
   onRefused: (reason: ImagePasteRefusal) => void,
   maxBytes: number,
+  skip?: (src: string) => boolean,
+  onUploaded?: (preview: string) => void,
 ): InlineImageRoom {
   let left = room;
   for (const img of Array.from(dom.querySelectorAll("img"))) {
     const src = img.getAttribute("src") ?? "";
     if (!/^data:/i.test(src.trim())) continue;
+    if (skip?.(src)) continue;
     const refuse = (reason: ImagePasteRefusal) => {
-      img.remove();
+      img.replaceWith(dom.createTextNode(img.getAttribute("alt") ?? ""));
       onRefused(reason);
     };
     if (!upload) {
@@ -126,6 +131,7 @@ export function uploadPastedDataImages(
     const preview = upload(file);
     rememberInlineImageSize(preview, file.size);
     img.setAttribute("src", preview);
+    onUploaded?.(preview);
     left = { count: left.count + 1, bytes: left.bytes + file.size };
   }
   return left;

@@ -14,11 +14,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { Box, Button, Divider, Paper, Skeleton, Stack, Typography } from "@wso2/oxygen-ui";
+import { Box, Button, Divider, Link, Paper, Skeleton, Stack, Typography } from "@wso2/oxygen-ui";
 import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
 import type { JSX } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
+import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import SemanticChip from "@components/SemanticChip";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { sanitizeBannerHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
@@ -49,6 +50,9 @@ function Field({ label, children }: { label: string; children: string | JSX.Elem
 
 /** The banner as the portal will draw it, or the announcement's subject and description. */
 function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element | null {
+  // A project page needs a viewing role, which an approver on their own does not
+  // hold, so for them a key is shown as text rather than a link that would 403.
+  const { canViewPlgOverview: canOpenProjects } = usePortalAccess();
   const banner = request.banner;
   const announcement = request.announcement;
   if (banner) {
@@ -84,6 +88,48 @@ function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element |
         <Typography variant="body1" sx={{ fontWeight: 600 }}>
           {announcement.subject}
         </Typography>
+        {announcement.audience && <Field label="Sent to">{announcement.audience}</Field>}
+        {announcement.projects && announcement.projects.length > 0 && (
+          <Box data-testid="approval-projects">
+            <Typography variant="caption" color="text.secondary">
+              Projects
+            </Typography>
+            <Typography variant="body2" component="div">
+              {announcement.projects.map((project, index) => (
+                <span key={project.id}>
+                  {index > 0 && ", "}
+                  {canOpenProjects ? (
+                    <Link
+                      component={RouterLink}
+                      to={`/customers/projects/${encodeURIComponent(project.id)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {project.key}
+                    </Link>
+                  ) : (
+                    project.key
+                  )}
+                </span>
+              ))}
+              {announcement.projectsMore ? ` and ${announcement.projectsMore} more` : ""}
+            </Typography>
+          </Box>
+        )}
+        {announcement.dryRunCaseId && (
+          <Typography variant="body2">
+            <Link
+              component={RouterLink}
+              to={`/cases/${encodeURIComponent(announcement.dryRunCaseId)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="approval-sample-link"
+            >
+              Open the sample announcement
+            </Link>{" "}
+            to see how it will look.
+          </Typography>
+        )}
         <Box
           sx={{ "& p": { mt: 0 } }}
           dangerouslySetInnerHTML={{ __html: sanitizeRichTextHtml(announcement.description) }}
@@ -94,7 +140,7 @@ function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element |
   return null;
 }
 
-/** One approval request: what it is for, who asked, the decision so far, and Approve / Reject. */
+/** One approval request: what it is for, who asked, the decision so far, and Approve / Request changes. */
 export default function CsmApprovalDetailPage(): JSX.Element {
   const { approvalId } = useParams();
   const navigate = useNavigate();
@@ -163,14 +209,13 @@ export default function CsmApprovalDetailPage(): JSX.Element {
             <Field label="Requested by">{request.requestedByName || request.requestedBy}</Field>
             <Field label="Requested">{when(request.requestedOn)}</Field>
             {decidedBy && (
-              <Field label={request.status === "approved" ? "Approved by" : "Rejected by"}>
+              <Field label={request.status === "approved" ? "Approved by" : "Changes requested by"}>
                 {`${decidedBy}${decidedOn ? ` · ${when(decidedOn)}` : ""}`}
               </Field>
             )}
             {request.cancelledOn && <Field label="Cancelled">{when(request.cancelledOn)}</Field>}
           </Box>
-          {request.summary && <Field label="Summary">{request.summary}</Field>}
-          {request.decisionNote && <Field label="Decision note">{request.decisionNote}</Field>}
+          {request.decisionNote && <Field label={request.status === "approved" ? "Note" : "What needs to change"}>{request.decisionNote}</Field>}
           <Divider />
           <EntityPreview request={request} />
         </Stack>

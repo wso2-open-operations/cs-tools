@@ -533,7 +533,7 @@ func (s *rotaAccessService) MoveTeamMember(ctx context.Context, teamKey, userID,
 				"change the dates of that move on the roster instead", toTeamKey, until, teamKey)}
 	case !res.Moved:
 		return domain.TeamMembership{}, teamMemberRemovalRefusal(teamKey, domain.TeamMemberRemoval{
-			Member: true, Role: res.Role, AlertTier: res.AlertTier})
+			Member: true, Role: res.Role, AlertTier: res.AlertTier, AlertTierTeam: res.AlertTierTeam})
 	}
 	return res.Membership, nil
 }
@@ -579,9 +579,13 @@ func teamMemberRemovalRefusal(teamKey string, res domain.TeamMemberRemoval) erro
 		return nil
 	}
 	if res.AlertTier != "" {
+		slotTeam := teamKey
+		if res.AlertTierTeam != "" {
+			slotTeam = res.AlertTierTeam
+		}
 		return &apierror.ConflictError{Msg: fmt.Sprintf(
 			"this person is the %s responder of %s on Case Alerts: give that tier to someone else first",
-			res.AlertTier, teamKey)}
+			res.AlertTier, slotTeam)}
 	}
 	return &apierror.ForbiddenError{Msg: fmt.Sprintf(
 		"this person is a %s of %s, which decides who Case Alerts calls: only a CSM admin can remove them",

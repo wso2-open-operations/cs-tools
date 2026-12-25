@@ -99,11 +99,22 @@ describe("top-level nav order", () => {
       "time-cards",
       "team-schedule",
       "skills",
+      "tools",
       "customer-health",
       "usage-metrics",
       "admin",
       "help",
     ]);
+  });
+});
+
+describe("Tools", () => {
+  it("is a top-level section with no access requirement, just above Customer Health", () => {
+    const tools = navNodeById("tools");
+    expect(tools).toMatchObject({ label: "Tools", href: "/tools" });
+    expect(tools?.requires).toBeUndefined();
+    const ids = CSM_NAV_ITEMS.map((section) => section.id);
+    expect(ids.indexOf("customer-health")).toBe(ids.indexOf("tools") + 1);
   });
 });
 
@@ -129,7 +140,7 @@ describe("product catalogue in Settings", () => {
       ["admin.product-catalog.products", "Products"],
       ["admin.product-catalog.services", "Services"],
       ["admin.product-catalog.apps", "Apps"],
-      ["admin.product-catalog.release-lines", "Release lines"],
+      ["admin.product-catalog.release-lines", "Release Lines"],
     ]);
   });
 
@@ -302,6 +313,29 @@ describe("navNodeMatchForPath", () => {
     expect(navNodeMatchForPath("/operations-archive")).toBeUndefined();
   });
 
+  it("matches case-insensitively and reports the canonical prefix", () => {
+    expect(navNodeMatchForPath("/OPERATIONS/Incidents/INC0001")).toMatchObject({
+      node: { id: "operations.incidents" },
+      prefix: "/operations/incidents",
+    });
+    expect(navNodeForPath("/Operations/INCIDENTS")?.id).toBe(
+      "operations.incidents",
+    );
+  });
+
+  it("ignores the case of a dynamic segment and leaves it untouched", () => {
+    const upper = "/operations/incidents/INC0001";
+    const lower = "/operations/incidents/inc0001";
+    expect(navNodeMatchForPath(upper)?.node.id).toBe("operations.incidents");
+    expect(navNodeMatchForPath(lower)?.node.id).toBe("operations.incidents");
+    expect(upper).toBe("/operations/incidents/INC0001");
+  });
+
+  it("keeps the segment boundary for a differently-cased lookalike", () => {
+    expect(navNodeMatchForPath("/OPERATIONS-archive")).toBeUndefined();
+    expect(navNodeMatchForPath("/OPERATIONS-archive/x")).toBeUndefined();
+  });
+
   it("returns undefined for an unknown route", () => {
     expect(navNodeMatchForPath("/nothing-here")).toBeUndefined();
   });
@@ -375,6 +409,15 @@ describe("navSectionForPath", () => {
       "operations",
     );
     expect(navSectionForPath("/customers/accounts/abc")?.id).toBe("customers");
+  });
+
+  it("resolves a mixed-case path to its section", () => {
+    expect(navSectionForPath("/OPERATIONS/Incidents/INC0001")?.id).toBe(
+      "operations",
+    );
+    expect(navSectionForPath("/Customers/ACCOUNTS/acct-1")?.id).toBe(
+      "customers",
+    );
   });
 });
 

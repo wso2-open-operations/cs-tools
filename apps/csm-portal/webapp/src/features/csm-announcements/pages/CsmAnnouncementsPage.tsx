@@ -21,8 +21,8 @@ import {
   IconButton,
   InputAdornment,
   LinearProgress,
+  MenuItem,
   Skeleton,
-  Tab,
   Table,
   TableBody,
   TableCell,
@@ -30,7 +30,6 @@ import {
   TableHead,
   TablePagination,
   TableRow,
-  Tabs,
   TextField,
   Typography,
 } from "@wso2/oxygen-ui";
@@ -40,7 +39,6 @@ import { Link as RouterLink, useSearchParams } from "react-router";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import ColumnCustomizerButton from "@components/column-customizer/ColumnCustomizerButton";
-import MultiSelectField from "@components/MultiSelectField";
 import QueryErrorState from "@components/QueryErrorState";
 import SemanticChip, { type SemanticRole } from "@components/SemanticChip";
 import AsyncProjectMultiSelect from "@features/csm-cases/components/AsyncProjectMultiSelect";
@@ -114,20 +112,46 @@ const DEFAULT_ANNOUNCEMENT_COLUMN_IDS: AnnouncementColumnId[] = [
   "updatedAt",
 ];
 
-// `reopened` is intentionally excluded — it only appears as a `nextStates`
-// signal, never as a case's own state (see CaseState's doc).
-const STATE_OPTIONS: { value: CaseState; label: string }[] = (
-  [
-    "open",
-    "work_in_progress",
-    "solution_proposed",
-    "awaiting_info",
-    "waiting_on_wso2",
-    "closed",
-  ] as CaseState[]
-).map((s) => ({ value: s, label: STATE_LABEL[s] }));
+// The registry's own (case) states, grouped the way the State filter offers them:
+// "Open" is every state a live announcement can be in short of closed. `reopened`
+// is intentionally left out: it only appears as a `nextStates` signal, never as a
+// case's own state (see CaseState's doc).
+const OPEN_CASE_STATES: CaseState[] = [
+  "open",
+  "work_in_progress",
+  "solution_proposed",
+  "awaiting_info",
+  "waiting_on_wso2",
+];
 
-type RegistryTabId = "announcements" | "pending";
+/**
+ * Two filters, for two different things. State is the customer-facing state of an
+ * announcement that has been sent to projects (Open or Closed). Stage is where an
+ * announcement is in being created: drafted, waiting for approval, approved or
+ * published. Stage is the creators' workspace, none of it customer-facing yet, so
+ * only someone who can create announcements sees it.
+ */
+type StateChoice = "" | "open" | "closed";
+type StageChoice = "" | AnnouncementRequestState;
+
+const STATE_CHOICE_LABEL: Record<Exclude<StateChoice, "">, string> = { open: "Open", closed: "Closed" };
+
+const STAGE_LABEL: Record<AnnouncementRequestState, string> = {
+  draft: "Drafted",
+  pending_approval: "Pending Approval",
+  approved: "Approved",
+  published: "Published",
+};
+
+/** The order the Stage filter lists its choices in. */
+const STAGES: AnnouncementRequestState[] = ["draft", "pending_approval", "approved", "published"];
+
+/** The case states a State choice filters the published announcements by. */
+function caseStatesFor(choice: StateChoice): CaseState[] {
+  if (choice === "open") return OPEN_CASE_STATES;
+  if (choice === "closed") return ["closed"];
+  return [];
+}
 
 /**
  * The "Pending" tab's own state sub-filter. `published` was originally
@@ -144,16 +168,7 @@ type RegistryTabId = "announcements" | "pending";
  * matching requests as one merged, paginated list. Like the Announcements
  * tab's own state filter, an empty selection means every state.
  */
-const PENDING_STATE_OPTIONS: { value: AnnouncementRequestState; label: string }[] = [
-  { value: "draft", label: "Draft" },
-  { value: "pending_approval", label: "Pending approval" },
-  { value: "approved", label: "Approved" },
-  { value: "published", label: "Published" },
-];
-
-const REQUEST_STATE_LABEL: Record<AnnouncementRequestState, string> = Object.fromEntries(
-  PENDING_STATE_OPTIONS.map((o) => [o.value, o.label]),
-) as Record<AnnouncementRequestState, string>;
+const REQUEST_STATE_LABEL = STAGE_LABEL;
 
 /** Chip colour per request lifecycle state: draft grey, awaiting review amber, approved blue, published green. */
 const REQUEST_STATE_ROLE: Record<AnnouncementRequestState, SemanticRole> = {
@@ -166,7 +181,7 @@ const REQUEST_STATE_ROLE: Record<AnnouncementRequestState, SemanticRole> = {
 const PENDING_ROWS_PER_PAGE = 10;
 const PENDING_COLUMN_COUNT = 8;
 
-/** Empty-table copy for the Requests tab, worded for however many states are selected. */
+/** Empty-table copy for the request stages, worded for however many states are selected. */
 function emptyRequestsMessage(states: AnnouncementRequestState[]): string {
   if (states.length === 0) return "No requests.";
   if (states.length === 1) return `No ${REQUEST_STATE_LABEL[states[0]].toLowerCase()} requests.`;
@@ -270,32 +285,27 @@ export default function CsmAnnouncementsPage(): JSX.Element {
   const navigate = useNavTransition();
   const { canCreateAnnouncement } = usePortalAccess();
   const [searchParams] = useSearchParams();
-  // Seeded once from `?tab=pending` (e.g. the create form's post-save
-  // redirect landing straight on the request just saved), not kept in sync
-  // afterward — clicking the tabs below only updates local state, matching
-  // this page's existing non-URL-driven tab pattern (see PENDING_STATE_OPTIONS'
-  // own doc comment on why this page doesn't use the nav-tree tab system).
-  const [tab, setTab] = useState<RegistryTabId>(
-    searchParams.get("tab") === "pending" ? "pending" : "announcements",
-  );
-  // The Requests tab is the creators' workspace (drafts and requests awaiting
-  // approval, none of it customer-facing yet): only a caller who can create
-  // announcements sees it. Derived rather than stored so a `?tab=pending` link
-  // still lands on it once the caller's roles have loaded, and a caller without
-  // the capability is never left on a tab that is not shown.
-  const activeTab: RegistryTabId = canCreateAnnouncement ? tab : "announcements";
+  // Seeded once from `?tab=pending` (the create form's post-save redirect, which
+  // lands on the request just saved), not kept in sync afterward.
+  const [stateChoice, setStateChoice] = useState<StateChoice>("");
+  const [stage, setStage] = useState<StageChoice>(searchParams.get("tab") === "pending" ? "pending_approval" : "");
+  // Derived rather than stored so a `?tab=pending` link still lands on its stage
+  // once the caller's roles have loaded, and a caller without the capability is
+  // never left on a stage that is not offered.
+  const activeStage: StageChoice = canCreateAnnouncement ? stage : "";
+  const showRequests = activeStage !== "";
   const [filters, setFilters] = useState<AnnouncementFilters>(DEFAULT_ANNOUNCEMENT_FILTERS);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_ROWS_PER_PAGE);
   const debouncedSearch = useDebouncedValue(filters.search.trim(), 300);
 
   const { data, isLoading, isFetching, isError, error, refetch, dataUpdatedAt } =
-    useSearchAnnouncementRegistry({ ...filters, search: debouncedSearch }, page, rowsPerPage);
+    useSearchAnnouncementRegistry({ ...filters, states: caseStatesFor(stateChoice), search: debouncedSearch }, page, rowsPerPage);
 
   const registryRows = data?.rows ?? [];
   const total = data?.total ?? 0;
 
-  const [pendingStates, setPendingStates] = useState<AnnouncementRequestState[]>(["pending_approval"]);
+  const pendingStates: AnnouncementRequestState[] = activeStage !== "" ? [activeStage] : [];
   const [pendingPage, setPendingPage] = useState(0);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   // Only ever populated by clicking a batch row below — the registry search
@@ -305,9 +315,12 @@ export default function CsmAnnouncementsPage(): JSX.Element {
   // show" the same way it already does for a legacy published request with
   // no publishedCaseIds at all.
   const [selectedCaseMembers, setSelectedCaseMembers] = useState<AnnouncementRegistryCaseMember[]>([]);
-  const pendingSearch = useSearchAnnouncementRequests(pendingStates, pendingPage, PENDING_ROWS_PER_PAGE, {
-    enabled: canCreateAnnouncement,
-  });
+  const pendingSearch = useSearchAnnouncementRequests(
+    pendingStates.length > 0 ? pendingStates : ["pending_approval"],
+    pendingPage,
+    PENDING_ROWS_PER_PAGE,
+    { enabled: canCreateAnnouncement && showRequests },
+  );
   const pendingRequests = pendingSearch.data?.requests ?? [];
   const pendingTotal = pendingSearch.data?.total ?? 0;
 
@@ -341,7 +354,16 @@ export default function CsmAnnouncementsPage(): JSX.Element {
     setPage(0);
   };
 
-  const activeFilterCount = filters.states.length + filters.projectIds.length;
+  const activeFilterCount = (stateChoice === "" ? 0 : 1) + (activeStage === "" ? 0 : 1) + filters.projectIds.length;
+
+  const chooseState = (choice: StateChoice): void => {
+    setStateChoice(choice);
+    setPage(0);
+  };
+  const chooseStage = (choice: StageChoice): void => {
+    setStage(choice);
+    setPendingPage(0);
+  };
 
   const handleChangeRowsPerPage = (e: ChangeEvent<HTMLInputElement>): void => {
     setRowsPerPage(parseInt(e.target.value, 10));
@@ -387,21 +409,9 @@ export default function CsmAnnouncementsPage(): JSX.Element {
         </Box>
       </Box>
 
-      {canCreateAnnouncement && (
-        <Tabs
-          value={activeTab}
-          onChange={(_, v) => setTab(v as RegistryTabId)}
-          sx={{ borderBottom: 1, borderColor: "divider" }}
-        >
-          <Tab value="announcements" label="Announcements" />
-          <Tab value="pending" label="Requests" />
-        </Tabs>
-      )}
-
-      {activeTab === "announcements" && (
-        <>
       {/* Filters — search + state + project, all "show all" by default */}
       <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "center" }}>
+        {!showRequests && (
         <Box sx={{ flex: "1 1 260px", minWidth: 220 }}>
           <TextField
             fullWidth
@@ -433,15 +443,49 @@ export default function CsmAnnouncementsPage(): JSX.Element {
             }}
           />
         </Box>
+        )}
         <Box sx={{ flex: "1 1 160px", minWidth: 150 }}>
-          <MultiSelectField
+          <TextField
+            select
+            fullWidth
+            size="small"
             id="announcements-filter-state"
             label="State"
-            values={filters.states}
-            options={STATE_OPTIONS}
-            onChange={(next) => patchFilters({ states: next })}
-          />
+            value={stateChoice}
+            // State is about announcements already sent; a stage in the making has none.
+            disabled={showRequests}
+            onChange={(e) => chooseState(e.target.value as StateChoice)}
+            slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? STATE_CHOICE_LABEL[v as Exclude<StateChoice, "">] : "All") } }}
+            InputLabelProps={{ shrink: true }}
+          >
+            <MenuItem value="">All</MenuItem>
+            <MenuItem value="open">{STATE_CHOICE_LABEL.open}</MenuItem>
+            <MenuItem value="closed">{STATE_CHOICE_LABEL.closed}</MenuItem>
+          </TextField>
         </Box>
+        {canCreateAnnouncement && (
+          <Box sx={{ flex: "1 1 180px", minWidth: 160 }}>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              id="announcements-filter-stage"
+              label="Stage"
+              value={activeStage}
+              onChange={(e) => chooseStage(e.target.value as StageChoice)}
+              slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? STAGE_LABEL[v as AnnouncementRequestState] : "All") } }}
+              InputLabelProps={{ shrink: true }}
+            >
+              <MenuItem value="">All</MenuItem>
+              {STAGES.map((st) => (
+                <MenuItem key={st} value={st}>
+                  {STAGE_LABEL[st]}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Box>
+        )}
+        {!showRequests && (
         <Box sx={{ flex: "1 1 220px", minWidth: 200 }}>
           <AsyncProjectMultiSelect
             id="announcements-filter-project"
@@ -450,19 +494,25 @@ export default function CsmAnnouncementsPage(): JSX.Element {
             onChange={(next) => patchFilters({ projectIds: next })}
           />
         </Box>
+        )}
         {activeFilterCount > 0 && (
           <Button
             variant="text"
             size="small"
             color="primary"
             startIcon={<X size={16} />}
-            onClick={() => patchFilters({ states: [], projectIds: [] })}
+            onClick={() => {
+              chooseState("");
+              chooseStage("");
+              patchFilters({ states: [], projectIds: [] });
+            }}
           >
             Clear filters
           </Button>
         )}
       </Box>
 
+      {!showRequests && (
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
         {/* Thin bar during a background refetch (page / filter change) so the
             table isn't blanked to skeletons — cached rows stay visible. */}
@@ -603,28 +653,10 @@ export default function CsmAnnouncementsPage(): JSX.Element {
           rowsPerPageOptions={ROWS_PER_PAGE_OPTIONS}
         />
       </Box>
-        </>
       )}
 
-      {activeTab === "pending" && (
+      {showRequests && (
         <>
-          <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "center" }}>
-            <Box sx={{ flex: "1 1 220px", minWidth: 200 }}>
-              <MultiSelectField
-                id="pending-announcement-requests-filter-state"
-                label="State"
-                values={pendingStates}
-                options={PENDING_STATE_OPTIONS}
-                // Empty selection = every state, same as the Announcements
-                // tab's filter. A new selection always restarts at page one.
-                onChange={(next) => {
-                  setPendingStates(next);
-                  setPendingPage(0);
-                }}
-              />
-            </Box>
-          </Box>
-
           <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
             <Box sx={{ height: 2 }}>
               {pendingSearch.isFetching && !pendingSearch.isLoading && (

@@ -50,7 +50,7 @@ import type { Account } from "@features/csm-accounts/types/csmAccounts";
 import AccountPreviewDrawer from "@features/csm-accounts/components/AccountPreviewDrawer";
 import type { Project } from "@features/csm-projects/types/csmProjects";
 import ProjectPreviewDrawer from "@features/csm-projects/components/ProjectPreviewDrawer";
-import { normalizeUser, type SnUser, type User } from "@features/csm-users/types/csmUsers";
+import { normalizeUser, type User } from "@features/csm-users/types/csmUsers";
 import UserPreviewDrawer from "@features/csm-users/components/UserPreviewDrawer";
 import ProductVulnerabilityPreviewDrawer from "@features/csm-security-center/components/ProductVulnerabilityPreviewDrawer";
 
@@ -279,7 +279,7 @@ function renderPreview(
     case "project":
       return <ProjectPreviewDrawer project={item as unknown as Project | null} onClose={onClose} />;
     case "user": {
-      const user = item ? normalizeUser(item as unknown as User | SnUser) : null;
+      const user = item ? normalizeUser(item as unknown as User) : null;
       return <UserPreviewDrawer user={user} onClose={onClose} />;
     }
     case "product_vulnerability":

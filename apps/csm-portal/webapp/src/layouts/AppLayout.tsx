@@ -15,7 +15,7 @@
 // under the License.
 
 import { notificationBannerConfig } from "@config/notificationBannerConfig";
-import { Box, useAppShell, LinearProgress, Typography } from "@wso2/oxygen-ui";
+import { Box, useAppShell, LinearProgress } from "@wso2/oxygen-ui";
 import {
   type JSX,
   type ReactNode,
@@ -30,6 +30,7 @@ import { useLoader } from "@context/linear-loader/LoaderContext";
 import { useErrorPageContext } from "@context/error-page/ErrorPageContext";
 import { useLocation, Outlet } from "react-router";
 import IdleTimeoutProvider from "@providers/IdleTimeoutProvider";
+import ProactiveTokenRefresh from "@components/ProactiveTokenRefresh";
 import { CaseTabsProvider } from "@context/case-tabs/CaseTabsContext";
 import {
   CaseTabsContentHost,
@@ -146,15 +147,7 @@ export default function AppLayout({
   });
 
   const { isVisible } = useLoader();
-  const isLoginCallback =
-    new URLSearchParams(location.search).has("code") &&
-    new URLSearchParams(location.search).has("state");
-
   const [hasInitialized, setHasInitialized] = useState(false);
-  const [loadingMessage, setLoadingMessage] = useState<string>(
-    isLoginCallback ? "Authenticating…" : "Loading…",
-  );
-
   useEffect(() => {
     if (!isAuthLoading) {
       // One-way init latch: flips to true once auth settles and stays there.
@@ -165,26 +158,12 @@ export default function AppLayout({
   }, [isAuthLoading]);
 
   useEffect(() => {
-    if (!isAuthLoading || !isLoginCallback) return;
-
-    // Re-asserts the message when the callback effect (re)runs; the staged
-    // timers below legitimately setState from async callbacks.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncs message to auth/callback state
-    setLoadingMessage("Authenticating…");
-    const t1 = setTimeout(() => setLoadingMessage("Fetching user info…"), 1500);
-    const t2 = setTimeout(() => setLoadingMessage("Please wait…"), 3000);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    };
-  }, [isAuthLoading, isLoginCallback]);
-
-  useEffect(() => {
     setSidebarCollapsed(shellState.sidebarCollapsed);
   }, [shellState.sidebarCollapsed]);
 
   return (
     <IdleTimeoutProvider>
+      <ProactiveTokenRefresh />
       <CaseTabsProvider>
         <Box
           className="csm-print-expand"
@@ -291,25 +270,7 @@ export default function AppLayout({
                 }}
               >
                 {!hasInitialized ? (
-                  <Box
-                    sx={{
-                      flex: 1,
-                      minHeight: 0,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 2,
-                    }}
-                  >
-                    <LinearProgress
-                      color="inherit"
-                      sx={{ color: "primary.main", width: "80%", maxWidth: 400, height: 4 }}
-                    />
-                    <Typography variant="body2" color="text.secondary">
-                      {loadingMessage}
-                    </Typography>
-                  </Box>
+                  <RouteSuspenseFallback centerOnWindow />
                 ) : (
                   <Suspense fallback={<RouteSuspenseFallback />}>
                     {/* Every open case tab's page, kept alive and hidden via

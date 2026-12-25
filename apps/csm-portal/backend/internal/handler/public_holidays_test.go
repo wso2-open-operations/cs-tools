@@ -110,11 +110,11 @@ func TestPublicHolidayEditor(t *testing.T) {
 		})
 	}
 
-	t.Run("delete reads the path", func(t *testing.T) {
+	t.Run("delete reads the path and the kind", func(t *testing.T) {
 		var got string
 		h := NewScheduleHandler(&mockEntityScheduleClient{
-			deleteHolidayFn: func(_ context.Context, country, date string) ([]byte, error) {
-				got = country + "|" + date
+			deleteHolidayFn: func(_ context.Context, country, date, kind string) ([]byte, error) {
+				got = country + "|" + date + "|" + kind
 				return nil, nil
 			},
 		})
@@ -125,15 +125,37 @@ func TestPublicHolidayEditor(t *testing.T) {
 		if w.Code != http.StatusNoContent {
 			t.Fatalf("status %d: %s", w.Code, w.Body.String())
 		}
-		if got != "Sri Lanka|2026-12-25" {
+		if got != "Sri Lanka|2026-12-25|" {
 			t.Fatalf("path = %q", got)
+		}
+		mux.ServeHTTP(httptest.NewRecorder(), withUser(httptest.NewRequest(http.MethodDelete,
+			"/team-schedule/public-holidays/Sri%20Lanka/2026-12-24?kind=YEAR_END_VACATION", nil)))
+		if got != "Sri Lanka|2026-12-24|YEAR_END_VACATION" {
+			t.Fatalf("kind not passed on: %q", got)
+		}
+	})
+
+	// The portal clears a vacation day by day and reads a 404 as "not one of
+	// its days any more", so the status must come through.
+	t.Run("delete of a day that is another kind now stays a 404", func(t *testing.T) {
+		h := NewScheduleHandler(&mockEntityScheduleClient{
+			deleteHolidayFn: func(context.Context, string, string, string) ([]byte, error) {
+				return nil, &apierror.Error{StatusCode: http.StatusNotFound, Body: `{"message":"no year-end vacation day is stored for India on 2026-12-24"}`}
+			},
+		})
+		mux := http.NewServeMux()
+		mux.HandleFunc("DELETE /team-schedule/public-holidays/{country}/{date}", h.DeletePublicHoliday)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, withUser(httptest.NewRequest(http.MethodDelete, "/team-schedule/public-holidays/India/2026-12-24?kind=YEAR_END_VACATION", nil)))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("status %d: %s", w.Code, w.Body.String())
 		}
 	})
 
 	t.Run("delete refuses a bad date without calling upstream", func(t *testing.T) {
 		called := false
 		h := NewScheduleHandler(&mockEntityScheduleClient{
-			deleteHolidayFn: func(context.Context, string, string) ([]byte, error) { called = true; return nil, nil },
+			deleteHolidayFn: func(context.Context, string, string, string) ([]byte, error) { called = true; return nil, nil },
 		})
 		mux := http.NewServeMux()
 		mux.HandleFunc("DELETE /team-schedule/public-holidays/{country}/{date}", h.DeletePublicHoliday)

@@ -51,8 +51,8 @@ const (
 
 // Limits the service applies before a request is stored.
 const (
-	MaxApprovalTitleRunes       = 200
-	MaxApprovalSummaryRunes     = 2000
+	MaxApprovalTitleRunes   = 200
+	MaxApprovalSummaryRunes = 2000
 	// MaxApprovalNotifyRecipients covers the portal's approvers (50) plus the
 	// people a requester adds (20), so a merged list is never cut silently.
 	MaxApprovalNotifyRecipients = 70
@@ -115,6 +115,20 @@ type ApprovalAnnouncementPreview struct {
 	DryRunProjectID string `json:"dryRunProjectId,omitempty"`
 	// CreatedBy is the email of whoever wrote the announcement.
 	CreatedBy string `json:"createdBy,omitempty"`
+	// Audience words who it is sent to: the criteria chosen and how many projects
+	// they resolve to (see DescribeAnnouncementAudience).
+	Audience string `json:"audience,omitempty"`
+	// Projects are, for an audience of specific projects, the ones chosen (key
+	// and id, so each can be opened); ProjectsMore counts any beyond the first
+	// ones named.
+	Projects     []ApprovalProjectRef `json:"projects,omitempty"`
+	ProjectsMore int                  `json:"projectsMore,omitempty"`
+}
+
+// ApprovalProjectRef names a project by key, with the id to open it.
+type ApprovalProjectRef struct {
+	ID  string `json:"id"`
+	Key string `json:"key"`
 }
 
 // ApprovalBannerSummary is a banner's latest approval request, carried on the

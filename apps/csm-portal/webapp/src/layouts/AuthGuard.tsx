@@ -20,6 +20,7 @@ import { useAsgardeo } from "@asgardeo/react";
 import { ProtectedRoute } from "@asgardeo/react-router";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import AppLayout from "@layouts/AppLayout";
+import ProactiveTokenRefresh from "@components/ProactiveTokenRefresh";
 import BareAuthLoader from "@layouts/BareAuthLoader";
 import { POST_LOGIN_REDIRECT_KEY } from "@layouts/postLoginRedirect";
 import { isTopLevelWindow } from "@utils/isTopLevelWindow";
@@ -58,7 +59,7 @@ function AuthPendingShell(): JSX.Element {
     // throws outside the provider. Same crash the children-suppression above
     // already guards against, just via a different render path.
     <AppLayout showCaseTabs={false}>
-      <RouteSuspenseFallback />
+      <RouteSuspenseFallback centerOnWindow />
     </AppLayout>
   );
 }
@@ -199,7 +200,7 @@ function AuthorizedAppShell(): JSX.Element {
   if (isLoading) {
     return (
       <AppLayout minimalHeader>
-        <RouteSuspenseFallback />
+        <RouteSuspenseFallback centerOnWindow />
       </AppLayout>
     );
   }
@@ -285,9 +286,14 @@ function BareAuthorizedContent(): JSX.Element {
   }
 
   return (
-    <Suspense fallback={<BareAuthLoader />}>
-      <Outlet />
-    </Suspense>
+    <>
+      {/* No idle-timeout provider on a kiosk route, so no idle gating either:
+          an unattended screen is exactly where a stale token piles up. */}
+      <ProactiveTokenRefresh />
+      <Suspense fallback={<BareAuthLoader />}>
+        <Outlet />
+      </Suspense>
+    </>
   );
 }
 
@@ -420,6 +426,11 @@ export default function AuthGuard({ bare = false }: AuthGuardProps): JSX.Element
   // already recovers correctly on any actual 401 from real use — once
   // signed in, that is the ONLY recovery trigger this app needs; a token
   // expiring while the user does nothing at all needs no proactive fix.
+  // (`ProactiveTokenRefresh`, mounted in the authenticated shells, does not
+  // revisit that: before expiry it only asks the token source to renew,
+  // never silent sign-in. Silent sign-in is started only for a token whose
+  // `exp` has already passed, and then through the same shared single-flight
+  // recovery a request would use, so it never adds a second, racing attempt.)
   //
   // In `bare` mode the authenticated content is `BareAuthorizedContent`
   // rather than `AuthorizedAppShell` — the same `/users/me` entitlement

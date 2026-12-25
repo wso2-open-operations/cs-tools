@@ -24,6 +24,7 @@ package repository_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ func TestPublicHolidayManual_SurvivesTheCalendarRefresh(t *testing.T) {
 		t.Fatalf("ReplaceCountryRange: %v", err)
 	}
 	// By hand: a day the calendar lacks, and a calendar day retitled.
-	n, err := repo.UpsertManualHolidays(ctx, manualCountry, []domain.PublicHolidayDay{
+	n, err := repo.UpsertManualHolidays(ctx, manualCountry, domain.PublicHolidayKindPublicHoliday, []domain.PublicHolidayDay{
 		{Country: manualCountry, Date: "2027-02-04", Title: "Independence Day"},
 		{Country: manualCountry, Date: "2027-01-14", Title: "Thai Pongal"},
 	}, "admin@example.com", at)
@@ -111,11 +112,11 @@ func TestPublicHolidayManual_SurvivesTheCalendarRefresh(t *testing.T) {
 		t.Errorf("StoredCountries = %v, missing %q", countries, manualCountry)
 	}
 
-	removed, err := repo.DeleteHoliday(ctx, manualCountry, "2027-02-04")
+	removed, err := repo.DeleteHoliday(ctx, manualCountry, "2027-02-04", "")
 	if err != nil || !removed {
 		t.Fatalf("DeleteHoliday = %v, %v; want true", removed, err)
 	}
-	removed, err = repo.DeleteHoliday(ctx, manualCountry, "2027-02-04")
+	removed, err = repo.DeleteHoliday(ctx, manualCountry, "2027-02-04", "")
 	if err != nil || removed {
 		t.Fatalf("DeleteHoliday again = %v, %v; want false", removed, err)
 	}
@@ -124,4 +125,64 @@ func TestPublicHolidayManual_SurvivesTheCalendarRefresh(t *testing.T) {
 	if err != nil || len(days) != 1 || days[0].Title != "Thai Pongal" {
 		t.Fatalf("HolidaysBetween = %+v, %v; want the manual Thai Pongal only", days, err)
 	}
+}
+
+// TestPublicHolidayManual_KindIsKeptAndChecked covers the two places a day's kind
+// matters to a write by hand: storing days with no kind keeps a vacation day a
+// vacation day (a pasted list only renames it), and a delete that names a kind
+// leaves a day of another kind alone.
+func TestPublicHolidayManual_KindIsKeptAndChecked(t *testing.T) {
+	pool := phPool(t)
+	ctx := context.Background()
+	cleanup := func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM team_schedule_public_holiday WHERE country = $1`, manualCountry)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	repo := repository.NewPublicHolidayRepository(pool)
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	day := func(date, title string) domain.PublicHolidayDay {
+		return domain.PublicHolidayDay{Country: manualCountry, Date: date, Title: title}
+	}
+	store := func(kind string, days ...domain.PublicHolidayDay) {
+		t.Helper()
+		if _, err := repo.UpsertManualHolidays(ctx, manualCountry, kind, days, "admin@example.com", at); err != nil {
+			t.Fatalf("UpsertManualHolidays(%q): %v", kind, err)
+		}
+	}
+	check := func(when string, want map[string]string) {
+		t.Helper()
+		got, err := repo.StoredHolidays(ctx, manualCountry, time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatalf("StoredHolidays: %v", err)
+		}
+		have := map[string]string{}
+		for _, d := range got {
+			have[d.Date] = d.Title + "/" + d.Kind
+		}
+		if !reflect.DeepEqual(have, want) {
+			t.Errorf("%s: stored %v, want %v", when, have, want)
+		}
+	}
+
+	store(domain.PublicHolidayKindYearEndVacation, day("2027-12-23", "Year-end vacation"), day("2027-12-24", "Year-end vacation"))
+	store("", day("2027-12-24", "Office closed"), day("2027-12-25", "Christmas Day"))
+	check("no kind sent", map[string]string{
+		"2027-12-23": "Year-end vacation/YEAR_END_VACATION",
+		"2027-12-24": "Office closed/YEAR_END_VACATION",
+		"2027-12-25": "Christmas Day/PUBLIC_HOLIDAY",
+	})
+
+	// A kind that is sent still changes the day.
+	store(domain.PublicHolidayKindPublicHoliday, day("2027-12-24", "Christmas Eve"))
+	if ok, err := repo.DeleteHoliday(ctx, manualCountry, "2027-12-24", domain.PublicHolidayKindYearEndVacation); err != nil || ok {
+		t.Fatalf("delete a public holiday as a vacation day = %v, %v; want false", ok, err)
+	}
+	if ok, err := repo.DeleteHoliday(ctx, manualCountry, "2027-12-23", domain.PublicHolidayKindYearEndVacation); err != nil || !ok {
+		t.Fatalf("delete a vacation day as one = %v, %v; want true", ok, err)
+	}
+	check("vacation cleared", map[string]string{
+		"2027-12-24": "Christmas Eve/PUBLIC_HOLIDAY",
+		"2027-12-25": "Christmas Day/PUBLIC_HOLIDAY",
+	})
 }

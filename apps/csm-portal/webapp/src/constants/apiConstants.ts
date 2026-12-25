@@ -63,6 +63,7 @@ export const ApiQueryKeys = {
   SMART_ALERT_DETAILS: "smart-alert-details",
   PROJECT_CONTACTS: "project-contacts",
   PROJECT_ONBOARDING_STEPS: "project-onboarding-steps",
+  PROJECT_REGISTRY_TOKENS: "project-registry-tokens",
   ACCOUNT_REGIONS: "account-regions",
   TIME_TRACKING_DETAILS: "time-tracking-details",
   TIME_CARDS_SEARCH: "time-cards-search",

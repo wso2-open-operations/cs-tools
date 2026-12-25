@@ -59,19 +59,27 @@ describe("PublicHolidaysEditor", () => {
 
   it("lists the chosen country's stored days, with where each came from", () => {
     list.data = editable([
-      { country: "Sri Lanka", date: "2027-02-04", title: "Independence Day", source: "MANUAL", updatedBy: "admin@x.test" },
+      {
+        country: "Sri Lanka",
+        date: "2027-02-04",
+        title: "Independence Day",
+        source: "MANUAL",
+        updatedBy: "admin@x.test",
+        updatedByName: "Ada Admin",
+      },
       { country: "India", date: "2027-01-26", title: "Republic Day", source: "CALENDAR" },
     ]);
     render(<PublicHolidaysEditor />);
     const table = screen.getByRole("table", { name: /Sri Lanka public holidays/ });
     expect(within(table).getByText("Independence Day")).toBeInTheDocument();
-    expect(within(table).getByText("By hand (admin@x.test)")).toBeInTheDocument();
+    expect(within(table).getByText("Added by Ada Admin")).toBeInTheDocument();
+    expect(table).not.toHaveTextContent("admin@x.test");
     expect(within(table).queryByText("Republic Day")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Country"), { target: { value: "India" } });
     const india = screen.getByRole("table", { name: /India public holidays/ });
     expect(within(india).getByText("Republic Day")).toBeInTheDocument();
-    expect(within(india).getByText("From the calendar")).toBeInTheDocument();
+    expect(within(india).getByText("From the holiday calendar")).toBeInTheDocument();
   });
 
   it("adds the pasted days for the country and says how many", () => {

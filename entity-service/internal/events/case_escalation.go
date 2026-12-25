@@ -44,6 +44,19 @@ type CaseEscalatedPayload struct {
 	// "Production".
 	Environment           string `json:"environment,omitempty"`
 	AssignedEngineerEmail string `json:"assignedEngineerEmail,omitempty"`
+	// Team (the CRE team's display name, as on CaseCreatedPayload.Team),
+	// ProjectName, WSO2CaseID, ProductName and CaseType route and label ABT
+	// case alert cards. ProductName is the catalog product's name, as on
+	// case.created; Product above stays the deployed product's display name
+	// the email shows. Deploy order: see abtFieldsOn.
+	Team        string `json:"team,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
+	WSO2CaseID  string `json:"wso2CaseId,omitempty"`
+	ProductName string `json:"productName,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	// ABTTeam and NoABT: see CaseCreatedPayload's own doc comment.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 
 	EscalationID string `json:"escalationId"`
 	// PreviousLevel/CurrentLevel are the level the case left (0..4) and the

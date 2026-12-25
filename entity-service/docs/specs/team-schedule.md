@@ -521,6 +521,9 @@ and `sme_rota_admin`. No schema change: the family of a team is read from
   appoint the head above them. Neither runs an SRE or SME rota by being a head.
 - **Reads are not limited by family**, for anyone: the catalogue, turns, leave,
   on-duty, edit markers and every Case Paging chain.
+  The one exception is in the CSM portal backend, not here: a caller holding only
+  `product_team` reads the catalogue, turns, leave, allocations, public holidays
+  and edit markers of the SME teams they belong to, and nothing else.
 - **Writes** go through `requireRotaWriter`: a lead edits their own team, a rota
   admin the teams of their family, a rota manager their own team.
 - **A rota manager is not a lead.** The tags, Generate month, Case Paging and
@@ -566,6 +569,41 @@ admins and rota managers are granted and taken back.
 - `GET /team-schedule/my-lead-teams` also returns `markerOnlyTeamKeys`, the
   teams held only as marker, so the page offers Generate month, the tags and
   Case Paging only where the reader leads the team or runs its family.
+
+## Responders on a rotation (0391)
+
+A Brazil rotation (`ALLO_BR`, or any kind whose `moves_to_team_key` names a CRE
+team on the chain) moves someone onto Americas for a span without making them a
+member. Case Paging still offers them as an Americas L0 responder:
+
+- **Listed** under Americas on their own membership (`homeTeamKey`/`homeTeamName`
+  on the row; `rotationMembers`): an engineer or sub lead of a CRE team with a
+  current or coming span onto it (not a member of it), or holding its slot
+  already (so a slot stays visible and clearable after the span ends or after
+  they are made a member). Never one of its leads. Picking checks the home team
+  is a CRE ABT or CRE team too.
+- **Picked** with `PATCH .../members/{id}` `{responderRank, teamKey}`: the slot
+  is held on the home row, `team_member.alert_tier` with `alert_tier_team_id` =
+  that team. The unique index is on `COALESCE(alert_tier_team_id, team_id)`, so
+  the home team's own slot of the same rank is a different one. Who may pick is
+  that team's rule (`canSetResponders`).
+- **Paged** as that team's: the team-members read reports the slot under that
+  team when tiers are asked for (as csm-notification-service asks), and the
+  readiness check counts it there. A plain member list (Rota Settings) is
+  unchanged.
+- **One slot per person**: their own team's or the rotation team's, never both
+  (409 naming the other), across all their memberships: a lent slot needs every
+  other membership free, an own slot (Case Paging or Rota Settings) needs none
+  holding a lent one. Both writes lock all the person's memberships first, in
+  id order (`oneSlotWithALentOne`), so two at once cannot both pass. Two
+  people's slots swapped at once can still deadlock; the write is retried
+  (3 tries, then a 409). Being made a lead or head of the team (Case Paging's
+  role change or the team's assign lead) clears the lent slot for it; assign
+  lead also clears the promoted row's own slots (a lead holds none) and is
+  retried on a deadlock like the paging writes. A lend checks again, under the
+  person's lock, that they are not a member of the team. Own slots on two
+  teams are left as before. A promotion clears it; Rota Settings keeps it on a
+  role change. Memberships, rotas and the worklog are untouched.
 
 ## Case Alerts settings (0233)
 
@@ -636,6 +674,115 @@ Settings on entity-service, all optional: `CASE_ALERTS_ENVIRONMENT` (a label
 such as `staging`), `CASE_ALERTS_RUNTIME_CLIENT_IDS` (narrows who may read the
 URLs), and `CASE_ALERTS_SECRET_KEY` / `_KEY_ID` (only to open a URL sealed
 before 0237).
+
+## ABT case alert spaces (0390)
+
+Part of CRE's alert settings (Alert Settings, CRE, "ABT case alerts"). A
+space is a Google Chat webhook that gets one CRE ABT's cases, every ABT's,
+or the cases whose account has no ABT ("No ABT assigned", `noAbt`, 0393;
+every-ABT spaces do not get those), for the alerts it ticks. An ABT may have
+any number of spaces.
+
+- **Cases:** `case_new`, `case_wow`, `case_severity_changed`, `case_sla`, each
+  with its own S0–S4 filter (none means every severity). A severity change
+  matches when its old or its new severity is in the filter. A case with no
+  (or an unknown) severity passes any filter, as does a severity change
+  with neither severity known, so no card is dropped for a missing value.
+- **Security reports:** `security_report_new`, `security_report_wow`,
+  `security_report_sla`. They carry no severity, so no filter.
+- **Escalations:** `escalation`, every level and severity.
+
+An SLA alert (`*_sla`) names one to three checkpoints, multiples of 5 from 10
+to 100% (0391). csm-notification-service's SLA engine posts 50, 75 and 100%;
+it posts any other level from the clock's live elapsed percentage. WoW is a
+case entering Waiting on WSO2 or Reopened (neither portal sets Reopened
+today). csm-notification-service posts one card per matching space, on top
+of Incident Monitor and the team spaces (its spec, §2.1.9).
+
+- **Who** (`whoIsAsking`). Whoever manages CRE's alert settings (the rule
+  `case_alert_settings_service.go` shares: an admin, `AUTH_ADMIN_ROLES` or the
+  portal admin role, a CRE rota admin, the CRE and CS heads), the Team lead of
+  any CRE ABT (role `lead` in `team_member`), the America lead
+  (`americas_team_lead` on the Americas team; Case Paging can give that role
+  on any CRE team, where it grants nothing here) and the Americas team's Team
+  leads (team found by name or key, `AmericasTeamKeys`, ignoring case). All but
+  the ABT Team leads manage every space. An ABT's Team lead who is none of the
+  others manages only the spaces of the ABTs they lead: `abtTeams` lists only
+  those, `canManageEveryAbt` is false, other spaces come back with `canEdit`
+  false, and creating, changing, moving, removing or testing any other space
+  (every-ABT and No ABT included) is a 403. A change is checked on the space as
+  read under its row lock, before and after the merge; a delete locks and checks
+  the space in its own transaction. Anyone else
+  may not change a space (403); their list is empty with `canView` false (200,
+  as Case Alerts answers), so the CRE tab logs no refusal.
+- **Routes.** `GET`/`POST /team-schedule/abt-alerts/rules`,
+  `PATCH`/`DELETE .../rules/{ruleId}`, `POST .../rules/{ruleId}/test` (one per
+  space every two minutes, as for rooms, and one per webhook URL, by its
+  SHA-256 in `abt_alert_test_cooldown` (0395), so spaces sharing a URL, or a
+  space added again, share the wait; the claim clears the last result and
+  needs the URL it read still saved, else 409 with nothing sent and no wait;
+  when a new URL is saved while the card is sending, 409: the result is not
+  saved, but `last_test_at` is, so the two-minute wait applies, and the card
+  may have reached the old space), and `GET
+  /team-schedule/abt-alerts/runtime` for csm-notification-service only: its
+  client must be in `CASE_ALERTS_RUNTIME_CLIENT_IDS`; unset, no client may
+  read the URLs (unlike Case Alerts' read). The runtime read expands an
+  every-ABT space when read, so a new ABT is included.
+- **Storage.** `abt_alert_rule` and `abt_alert_rule_option` (one row per
+  ticked alert) are in the field-level audit log (0295); `team_key` NULL is
+  every ABT, or no ABT when `no_abt` is set (a CHECK keeps a no-ABT space
+  teamless). The URL is in `abt_alert_rule_webhook`, excluded from the log
+  and never returned by the management API (a hint instead); only the
+  restricted runtime read returns it, to the client named in
+  `CASE_ALERTS_RUNTIME_CLIENT_IDS`. The ABT is referenced by key, so an
+  ABT the ServiceNow sync removes takes its spaces with it.
+- **Matching** is by the case's CRE team name (`account.cre_team_id` → the
+  group's name, the same as `team.name` for an ABT). `case.status_changed`
+  carries `team`, `severity` (none for a service request), `caseType`,
+  `product` and `projectName`; `case.severity_changed` carries `projectName`
+  and `caseType`; `case.escalated` carries `team`, `projectName`,
+  `wso2CaseId`, `productName` and `caseType` (its `product` is the deployed
+  product's display name, for the email). These events are still published
+  only when the case has email recipients (`case.escalated`: a WSO2
+  recipient on the notification list), so without them there is no ABT card.
+  Those three and `case.created` also carry `abtTeam` and `noAbt` for
+  routing: `abtTeam` is the case view's CRE team, else the account's from
+  Postgres (`AccountCRETeam`, via the project; ServiceNow's case view may omit
+  it), and `noAbt` is true only when that lookup worked and the account has no
+  ABT: no CRE team, or a CRE team that is not a CRE ABT (its `team` row's type
+  is not `cre-abt`; the case view's team is classified by name, the account's
+  by `cre_team_id`). A failed lookup is unknown (`abtTeam` "", no `noAbt`, one warning),
+  so the case reaches neither an ABT's nor a no-ABT space; `team` is
+  unchanged. The lookup runs only for an event that is sent.
+  `GET /sla-status/clock-state` returns the same two for SLA cards.
+- **Turning it on.** csm-notification-service decodes these events
+  strictly, and an older build dead-letters them with their emails. So the
+  fields are off until `CASE_EVENTS_ABT_FIELDS_ENABLED=true`
+  (`events.ABTGated`): deploy in any order, then turn them on once
+  csm-notification-service is live. To roll that service back, turn them off,
+  let the new build drain the main topic and DLQ, then roll it back
+  (`docs/specs/abt-case-alerts.md`).
+- **Editing.** A change with none of `teamKey`, `noAbt`, `options` or a
+  non-empty `webhookUrl` is refused (400), as are `noAbt` true with a
+  non-empty `teamKey` and `noAbt` false with no `teamKey`; CSM Portal sends no change when the dialog
+  matches the saved space. A space whose ABT the sync reclassifies keeps its
+  team and can still be edited, but cannot be moved to another non-ABT team;
+  a new team is checked against the ABTs read after the space's row lock.
+  A create, or a change of team, then holds that team's row (`FOR SHARE`)
+  and checks it is still `cre-abt` in the write's transaction, so a sync
+  reclassifying it meanwhile gives 400, not a space on a non-ABT team.
+  A change and a new webhook URL are saved in one transaction. A PATCH with
+  `expectedUpdatedOn` (the `updatedOn` the editor opened) that no longer
+  matches the space under its row lock is refused (409) with nothing written.
+  A DELETE takes no `expectedUpdatedOn`; a space already gone is a 404.
+- **Audit guard (0394).** A trigger on `audit_config` keeps `webhook_url`
+  excluded for `abt_alert_rule_webhook`: it refuses it as a key or masked
+  column, refuses turning auditing on without it excluded (`register_audit`
+  builds the table's trigger from its arguments, so adding it to the row then
+  would not stop the logging), and adds it back to a row that is off. Its
+  refusals name the constraint `abt_alert_rule_webhook_audit_guard`; the audit
+  admin screen refuses such a request when it is filed (400) and answers the
+  guard's refusal at approval with a plain 409.
 
 ## Rota import (SRE and SME)
 
@@ -773,6 +920,51 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **0391 Responders on a rotation.** `team_member.alert_tier_team_id` (nullable,
+  references `team`), a check that it is never the row's own team and needs a
+  tier, and `team_member_alert_tier_unique` rebuilt on
+  `(COALESCE(alert_tier_team_id, team_id), alert_tier)`. Re-runnable; no row
+  changes. See "Responders on a rotation".
+
+- **Catalogue says who is active (no migration).** Each catalogue `members` and
+  `heads` entry carries `isActive` (`"user".is_active`; no recorded state counts
+  as active). Nobody is dropped, so the roster still shows somebody who left;
+  csm-scheduled-tasks leaves inactive leads off the rota-not-complete emails.
+  Each team also carries `leads`: every `lead` and `americas_team_lead` holder,
+  with no management filter, because somebody who leads one team and holds a
+  management role on another is in neither its `members` nor its `heads`.
+- **Product SME roster: access and board ties (no migration).** Product SME
+  leads lead their team and members' Rota Manager grants work; only active
+  internal members are on the roster or called; turn writes hold the member
+  row against a removal; a new team's type may not be taken; the team member
+  writes refuse these teams. Board events at the same second fail toward the
+  calls going on, held events past 3 days are not applied, a renamed Status
+  field stops counting, and a draft's Status carries over on conversion.
+- **0322 SME Git issue board events held.** `sme_git_issue_board_pending` (one
+  row per board event whose issue is not recorded yet; deleted when applied or
+  after 3 days), written only by GitHub's webhooks, so not audited. Additive
+  and re-runnable; see "What stops the calls, from the webhook".
+- **0321 SME Git issue team rotas.** The function
+  `team_schedule_ensure_sme_git_issue_rota` and, for every team in
+  `sme_git_issue_team`, a rota with a Day and a Night window. Additive and
+  re-runnable; see "The SME roster" under "SME leads for CRE case Git issues".
+- **0315 SME Git issue state from the webhook.** `sme_git_issue_state` (one row
+  per lower-case repository and issue number, with its node id),
+  `sme_git_issue_board_item` (one row per board item of such an issue) and
+  `sme_git_issue_board_value` (one row per item and single-select field),
+  written only by GitHub's webhooks, so not audited. Additive and re-runnable; see "What stops the calls,
+  from the webhook".
+- **0313 SME team members.** `sme_git_issue_member` (team, user, unique
+  together, audited), with every existing lead added as a member. Additive and
+  re-runnable.
+- **0312 Git issues filed from a case.** `case_github_issue` (one row per
+  repository and number, audited), recorded by the CSM portal backend; a new
+  row publishes `case.github_issue_opened` on the operations topic, queued in
+  `event_outbox` so a failed publish is retried. Additive and re-runnable.
+- **0311 SME leads for CRE case Git issues.** Adds the three `sme-*` product teams (`sme-integration`, `sme-apim`, `sme-iam`)
+  (only when no team holds the key), `sme_git_issue_team` (seeded with the three
+  repositories), `sme_git_issue_lead` and the one-row `sme_git_issue_setting`,
+  all audited. Re-runnable; see "SME leads for CRE case Git issues".
 - **Rota import: replace cuts leave, template from the catalogue (no migration).** A `replace` also cuts the time away of each person in the file on the days their entries are worked (never a move); the response counts it as `leaveWrittenOver` and lists each cut in `leaveCuts`. `merge` is unchanged. The downloadable template is built from the catalogue for the rota on screen. `cutAbsencesTx` is the absence-cutting core `ApplyAbsence` and the import share.
 - **Rota import (no migration).** `POST /team-schedule/rotas/{code}/import` writes a whole SRE rota for a period from one JSON file (schema version 1, people by email), all or nothing, `?dryRun=true` to preview; see "Rota import (SRE)". `ApplyRange` / `ApplyAbsence` were split into a transaction-taking core and a begin/commit wrapper so the import reuses their rules unchanged.
 - **0238 Case Alerts: SME ladder values.** `paging_ladder_value` takes ladder
@@ -800,8 +992,8 @@ download the template from the environment you import into):
 - **Rota reminder settings (0242).** `team_schedule_reminder_setting` holds one row per family for the rota reminders: weekday and weekend on/off, calendar invites on/off, how many people each weekend shift needs per day (`weekend_required`, JSONB by shift code), a rotation's hours on its own clock (`windows`, e.g. the Americas Weekend and Americas On-call at 08:00-18:00 America/Los_Angeles), and addresses copied on every reminder. Saved on the Rota Access tab and read by csm-scheduled-tasks at every run; a family with no row keeps the task's own configuration. `GET /team-schedule/reminder-settings/{family}` (any internal caller, 404 when none saved) and `PUT` (a CSM admin or the family's rota admin, with a user token; recorded in `team_schedule_audit`, which is why the table has an `id`). Additive: one new table, created only if missing; safe to re-run.
 - **Rota reminder invitation Cc (0284).** `team_schedule_reminder_setting.invite_copy_to` (TEXT[], default empty; `inviteCopyTo` on the wire) is copied (Cc) on the emails that carry a calendar invitation or its cancellation, and on no other, never as a guest. `copy_to` ("Cc on reminder emails") now covers the weekday reminders and the weekend summary only, without the invitation: a weekday reminder that carries one goes to its people with the invitation, and its `copy_to` addresses get a separate copy without it. `weekend_copy_to` is unchanged. A card that does not send `inviteCopyTo` keeps what is stored. Additive: one column, added only if missing; safe to re-run.
 - **One migration for the rota reminders, renamed before release.** All three reminder tables are in `0242_team_schedule_rota_reminders.sql`. They were written as separate files (0240, then 0241 and 0242/0243) and combined when `dev-app-csm-portal` took 0240 (`0240_team_chat_webhook_url`) and 0241 (`0241_runbook`); `first_sent_at` / `last_sent_at` became `first_sent_on` / `last_sent_on` (and `firstSentOn` / `lastSentOn` on the wire) to follow the `_on` convention. None had been released. A local database that applied an earlier name runs the combined file again harmlessly (every statement creates only what is missing); one that applied the `_at` text needs `DROP TABLE team_schedule_reminder_sent` first.
-- **Rota reminder "Send now" (0242).** `team_schedule_reminder_request` queues rota reminders asked for by hand on the Rota Access tab, for csm-scheduled-tasks (which has no address to call): `POST /team-schedule/reminder-requests/{family}` `{kind: morning|evening|weekend|weekday}` (`morning` / `evening` since 0270; `weekday`, both together, is what the card sent before) (a CSM admin or the family's rota admin; 409 while one that sends any of the same emails is waiting, 429 within 10 minutes of the last that did not fail -- `weekday` overlaps `morning` and `evening` since 0270; checked and written under one advisory lock), `GET` the latest 5 for the card, and, for the task's service credential only, `POST .../claim` (the oldest QUEUED, or a SENDING one not reported within 2 hours) and `PUT .../{id}/result` (`SENT` / `FAILED` with a short result). `test: true` ("Send a test to me") is a request sent only to the person asking: its own queue per person, 2 minutes apart, never held up by a real request. Audited through `team_schedule_audit` (hence the `id`). Additive: one new table and index, created only if missing; safe to re-run. 
-- **`excludeAbsent` on the rota search.** `POST /team-schedule/assignments/search` takes `excludeAbsent: true` to leave out anyone away on the assignment's rota day: leave, excluded from the rota, or an allocation that moves them to another team (a span that moves somebody to another team does not count against that team's shifts). An allocation that moves nobody (Allo-INT, Allo-EXT, ENG, ...) does not count, since it does not hide a turn on the same day (`reminderAbsenceOn` in `schedule_repo.go`). `/team-schedule/on-duty` (both its modes) still counts every allocation (`absenceOn`), so for a person with such an allocation on a turn day the reminder and the pager differ until the on-duty rule is changed too. Off by default: the rota views draw leave over the rota. No schema change. Its caller is csm-scheduled-tasks' rota reminders (`rota_weekday_reminder`, `rota_weekend_notice`); an entity-service without the field refuses it (unknown field, 400), so deploy entity-service first.
+- **Rota reminder "Send now" (0242).** `team_schedule_reminder_request` queues rota reminders asked for by hand on the Rota Settings tab, for csm-scheduled-tasks (which has no address to call): `POST /team-schedule/reminder-requests/{family}` `{kind: morning|evening|weekend|weekday}` (`morning` / `evening` since 0270; `weekday`, both together, is what the card sent before) (a CSM admin or the family's rota admin; 409 while one that sends any of the same emails is waiting, 429 within 10 minutes of the last that did not fail -- `weekday` overlaps `morning` and `evening` since 0270; checked and written under one advisory lock), `GET` the latest 5 for the card, and, for the task's service credential only, `POST .../claim` (the oldest QUEUED, or a SENDING one not reported within 2 hours) and `PUT .../{id}/result` (`SENT` / `FAILED` with a short result). `test: true` ("Send a test to me") is a request sent only to the person asking: its own queue per person, 2 minutes apart, never held up by a real request. The card's "Who gets it" preview reads the rota with `excludeAbsent`, and for the weekend also the SRE family's weekend turns (`SRE_WE_TZ1` / `SRE_WE_DAY` as "SRE Weekend", `SRE_TZ3` / `SRE_WE_NIGHT` as "SRE Night"), since the weekend summary goes to them too. Audited through `team_schedule_audit` (hence the `id`). Additive: one new table and index, created only if missing; safe to re-run. 
+- **`excludeAbsent` on the rota search.** `POST /team-schedule/assignments/search` takes `excludeAbsent: true` to leave out anyone away on the assignment's rota day: leave, excluded from the rota, or an allocation that moves them to another team (a span that moves somebody to another team does not count against that team's shifts). An allocation that moves nobody (Allo-INT, Allo-EXT, ENG, ...) does not count, since it does not hide a turn on the same day (`reminderAbsenceOn` in `schedule_repo.go`); the holiday tags (`PH`, `YE-VAC`) do count, as they take their person off the rota that day. `/team-schedule/on-duty` (both its modes) still counts every allocation (`absenceOn`), so for a person with such an allocation on a turn day the reminder and the pager differ until the on-duty rule is changed too. Off by default: the rota views draw leave over the rota. No schema change. Its caller is csm-scheduled-tasks' rota reminders (`rota_weekday_reminder`, `rota_weekend_notice`); an entity-service without the field refuses it (unknown field, 400), so deploy entity-service first.
 
 - **0199–0200 rotas.** The SME family; `team_schedule_rota`; `zone.rota_id` (TZ1–TZ3 on `SRE_SAAS`); the zone-family check widened from SRE to SRE or SME; IaaS and seven SME rotas, each with a Day and a Night zone and window; the `sme_rota_admin` role. Nothing is removed, renamed or re-typed, but existing objects do change: 0199 adds a value to `team_schedule_shift_family_enum`; 0200 adds the nullable column `team_schedule_zone.rota_id` and sets it on the existing TZ1–TZ3 rows, and replaces the zone-family CHECK with a wider one (every existing row satisfies it). IaaS's two windows are seeded inactive until the new webapp is deployed.
 - **0223 shared windows.** `team_schedule_shift.shared_across_teams` (BOOLEAN, default FALSE), TRUE for `SRE_TZ3` only: its tiers are one crew for the whole SaaS rota. `POST /team-schedule/assignments/apply` refuses (409, naming the holder) an SRE tier somebody else already holds on that zone and day -- per team, or across the rota on a shared window. Additive only; no constraint is added, since data written before it may already hold two people on one tier.

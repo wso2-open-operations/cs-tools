@@ -203,6 +203,8 @@ func (f *fakeSLAEngineService) RecalculateCasePauseTotals(_ context.Context, _ s
 type mockEventPublisher struct {
 	calls []mockPublishCall
 	err   error
+	// onPublish, when set, sees each Publish call's context.
+	onPublish func(ctx context.Context)
 }
 
 type mockPublishCall struct {
@@ -211,7 +213,10 @@ type mockPublishCall struct {
 	payload   json.RawMessage
 }
 
-func (m *mockEventPublisher) Publish(_ context.Context, eventType events.Type, entityID string, payload json.RawMessage) error {
+func (m *mockEventPublisher) Publish(ctx context.Context, eventType events.Type, entityID string, payload json.RawMessage) error {
+	if m.onPublish != nil {
+		m.onPublish(ctx)
+	}
 	m.calls = append(m.calls, mockPublishCall{eventType, entityID, payload})
 	return m.err
 }

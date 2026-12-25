@@ -332,6 +332,11 @@ func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalReq
 	if announcement != nil {
 		payload.SampleCaseID = announcement.DryRunCaseID
 		payload.SampleProjectID = announcement.DryRunProjectID
+		payload.Audience = announcement.Audience
+		for _, p := range announcement.Projects {
+			payload.Projects = append(payload.Projects, events.ApprovalProject{ID: p.ID, Key: p.Key})
+		}
+		payload.ProjectsMore = announcement.ProjectsMore
 		payload.CreatedBy = announcement.CreatedBy
 	}
 	n.publish(ctx, events.TypeApprovalRequested, row.ID, payload)

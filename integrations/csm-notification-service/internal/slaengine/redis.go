@@ -382,8 +382,16 @@ func (s *Store) GetClock(ctx context.Context, caseID, clockType string) (meta Cl
 	if err != nil {
 		return ClockMeta{}, false, err
 	}
+	meta, found = clockMetaFromHash(res)
+	return meta, found, nil
+}
+
+// clockMetaFromHash parses one clock hash as HGETALL returns it; an empty
+// hash is found=false. Shared by GetClock and GetClocks so both read a
+// clock identically.
+func clockMetaFromHash(res map[string]string) (meta ClockMeta, found bool) {
 	if len(res) == 0 {
-		return ClockMeta{}, false, nil
+		return ClockMeta{}, false
 	}
 	meta = ClockMeta{
 		CaseNumber:     res["caseNumber"],
@@ -408,7 +416,50 @@ func (s *Store) GetClock(ctx context.Context, caseID, clockType string) (meta Cl
 	if v, err := strconv.ParseInt(res["shiftedPauseSeconds"], 10, 64); err == nil {
 		meta.ShiftedPauseSeconds = v
 	}
-	return meta, true, nil
+	return meta, true
+}
+
+// ClockRead is one clock's result from GetClocks: the same (meta, found,
+// err) GetClock returns for it.
+type ClockRead struct {
+	Meta  ClockMeta
+	Found bool
+	Err   error
+}
+
+// getClocksChunk is how many clock hashes GetClocks reads per pipeline: one
+// round trip each, without one huge reply buffered at once.
+const getClocksChunk = 500
+
+// GetClocks reads many clocks, given as ListClockKeys identifiers
+// ("<caseID>|<clockType>"), with one pipelined round trip per
+// getClocksChunk keys instead of one per clock (the ABT custom-level
+// checker reads every clock each run). out[i] is ids[i]'s result, parsed
+// exactly as GetClock parses it; a failed read sets that entry's Err only,
+// so a pipeline that fails outright marks each of its keys failed and the
+// other chunks still return.
+func (s *Store) GetClocks(ctx context.Context, ids []string) []ClockRead {
+	out := make([]ClockRead, len(ids))
+	for start := 0; start < len(ids); start += getClocksChunk {
+		end := min(start+getClocksChunk, len(ids))
+		pipe := s.rdb.Pipeline()
+		cmds := make([]*redis.MapStringStringCmd, 0, end-start)
+		for _, id := range ids[start:end] {
+			cmds = append(cmds, pipe.HGetAll(ctx, clockKeyPrefix+id))
+		}
+		// Exec's own error is the first failed command's; each command
+		// carries its own, read below.
+		_, _ = pipe.Exec(ctx)
+		for i, cmd := range cmds {
+			res, err := cmd.Result()
+			if err != nil {
+				out[start+i].Err = err
+				continue
+			}
+			out[start+i].Meta, out[start+i].Found = clockMetaFromHash(res)
+		}
+	}
+	return out
 }
 
 // setPausedIfMatchScript is SetPaused's own compare-and-write -- a

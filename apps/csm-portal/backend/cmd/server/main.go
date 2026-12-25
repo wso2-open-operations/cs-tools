@@ -46,6 +46,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/notifications"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg"
 	plgconfig "github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/config"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/registry"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/risk"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/updates"
@@ -208,6 +209,26 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
+	// Optional: the container registry (robot-account) service, which backs the
+	// read-only GET /projects/{id}/registry-tokens. It authenticates as the same
+	// shared OAuth2 app as every other upstream; only its base URL and scopes are
+	// its own. Unset leaves the route answering 503. Must be https.
+	var registryClient *registry.Client
+	if registryBaseURL := strings.TrimSpace(os.Getenv("REGISTRY_BASE_URL")); registryBaseURL != "" {
+		registryBaseURL = mustHTTPSBaseURL("REGISTRY_BASE_URL", registryBaseURL)
+		c, err := registry.NewClient(registry.Config{
+			BaseURL:      registryBaseURL,
+			TokenURL:     oauth2TokenURL,
+			ClientID:     oauth2ClientID,
+			ClientSecret: oauth2ClientSecret,
+			Scopes:       splitComma(os.Getenv("REGISTRY_SCOPES")),
+		})
+		if err != nil {
+			slog.Error("invalid environment variable", "key", "REGISTRY_BASE_URL", "err", err)
+			os.Exit(1)
+		}
+		registryClient = c
+	}
 	// Optional: a Component Log Request starts the log collection pipeline.
 	logCollectionCfg, logCollectionEnabled, err := loadLogCollectionConfig(os.Getenv)
 	if err != nil {
@@ -228,6 +249,15 @@ func main() {
 	}
 	accountHandler := handler.NewAccountHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	// A nil *registry.Client must not become a non-nil interface: the handler
+	// checks for nil to answer 503 when REGISTRY_BASE_URL is unset.
+	var registrySearcher interface {
+		SearchTokens(ctx context.Context, req registry.SearchPayload) ([]registry.Token, error)
+	}
+	if registryClient != nil {
+		registrySearcher = registryClient
+	}
+	registryTokenHandler := handler.NewRegistryTokenHandler(customerEntityClient, registrySearcher)
 	internalAccountHandler := handler.NewInternalAccountHandler(customerEntityClient)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	salesforceResyncHandler := handler.NewSalesforceResyncHandler(customerEntityClient)
@@ -438,7 +468,8 @@ func main() {
 		aiPinger = aiClient
 	}
 	healthHandler := handler.NewHealthHandler(scimClient, updatesClient, notificationPinger, integrationPinger, engineeringPinger).
-		WithAIIntegration(aiPinger)
+		WithAIIntegration(aiPinger).
+		WithEntityService(customerEntityClient)
 
 	// timecardApproverRoleIDs is optional: empty means none of
 	// AUTH_TIMECARD_APPROVER_ROLES' real role names has a configured ID, in
@@ -769,6 +800,10 @@ func main() {
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)
 	route("GET /projects/{id}/metadata", handler.PermView, projectHandler.GetProjectMetadata)
+	// Read-only list of a project's registry tokens, for staff who cannot hold
+	// the project's admin contact role. PermView, the same floor as the project
+	// metadata and onboarding-status reads; nothing here creates or revokes one.
+	route("GET /projects/{id}/registry-tokens", handler.PermView, registryTokenHandler.GetProjectRegistryTokens)
 	route("POST /projects/search", handler.PermViewSharedEntity, projectHandler.SearchProjects)
 	route("POST /projects/aggregate", handler.PermViewSharedEntity, projectHandler.AggregateProjects)
 	route("POST /announcements/audience/search", handler.PermView, announcementHandler.SearchCustomerAnnouncementAudience)
@@ -888,10 +923,11 @@ func main() {
 	route("GET /engagement-allocations/{id}/updates", handler.PermView, engagementAllocationHandler.ListEngagementAllocationUpdates)
 	route("POST /engagement-allocations/{id}/updates", handler.PermWrite, engagementAllocationHandler.CreateEngagementAllocationUpdate)
 
-	// Team Schedule. Reads only for now, so everything sits under view: any
-	// role that can see the portal can see who is on the rota. Editing the
-	// rota is a lead's job and will need a permission of its own when the
-	// write routes land -- see the plan's Phase 2b.
+	// Team Schedule. Most routes sit under view: any role that can see the
+	// portal can see who is on the rota. The six rota reads use
+	// PermViewSmeSchedule instead, which also admits product_team, narrowed
+	// to its own SME teams by ScheduleHandler.WithSmeScope. Editing the rota
+	// is a lead's job and has its own permissions.
 	// One SCIM phone cache for the Case Paging reads: the paging chain and the
 	// readiness strip ask about the same people.
 	// Case Paging reads a person's profile number from entity-service
@@ -900,13 +936,13 @@ func main() {
 	// PAGING_PHONE_SCIM_FALLBACK=false turns that off.
 	pagingPhones := handler.NewPagingPhoneChecker(scimClient).
 		WithSCIMFallback(strings.TrimSpace(os.Getenv("PAGING_PHONE_SCIM_FALLBACK")) != "false")
-	scheduleHandler := handler.NewScheduleHandler(customerEntityClient).WithPagingPhones(pagingPhones)
+	scheduleHandler := handler.NewScheduleHandler(customerEntityClient).WithPagingPhones(pagingPhones).WithSmeScope(accessGuard, customerEntityClient)
 	rotaGenerateHandler := handler.NewRotaGenerateHandler(customerEntityClient)
-	route("GET /team-schedule/catalogue", handler.PermView, scheduleHandler.GetScheduleCatalogue)
-	route("POST /team-schedule/assignments/search", handler.PermView, scheduleHandler.SearchScheduleAssignments)
-	route("POST /team-schedule/absences/search", handler.PermView, scheduleHandler.SearchScheduleAbsences)
-	route("POST /team-schedule/engagement-allocations/search", handler.PermView, scheduleHandler.SearchScheduleEngagementAllocations)
-	route("POST /team-schedule/public-holidays/search", handler.PermView, scheduleHandler.SearchSchedulePublicHolidays)
+	route("GET /team-schedule/catalogue", handler.PermViewSmeSchedule, scheduleHandler.GetScheduleCatalogue)
+	route("POST /team-schedule/assignments/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleAssignments)
+	route("POST /team-schedule/absences/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleAbsences)
+	route("POST /team-schedule/engagement-allocations/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleEngagementAllocations)
+	route("POST /team-schedule/public-holidays/search", handler.PermViewSmeSchedule, scheduleHandler.SearchSchedulePublicHolidays)
 	// The holiday editor: anyone may read it; adding and removing a day is for a
 	// portal or rota admin, which entity-service decides (403 with its reason).
 	route("GET /team-schedule/public-holidays", handler.PermView, scheduleHandler.ListPublicHolidays)
@@ -926,7 +962,7 @@ func main() {
 	route("PATCH /team-schedule/assignments/{id}", handler.PermWrite, scheduleHandler.UpdateScheduleAssignment)
 	route("DELETE /team-schedule/assignments/{id}", handler.PermWrite, scheduleHandler.DeleteScheduleAssignment)
 	route("GET /team-schedule/activity", handler.PermView, scheduleHandler.GetScheduleActivity)
-	route("GET /team-schedule/edit-markers", handler.PermView, scheduleHandler.GetScheduleEditMarkers)
+	route("GET /team-schedule/edit-markers", handler.PermViewSmeSchedule, scheduleHandler.GetScheduleEditMarkers)
 	route("GET /team-schedule/my-lead-teams", handler.PermView, scheduleHandler.GetMyLeadTeams)
 	// Case Paging tab: who is on each tier of the paging chain, one change to
 	// it, and whether every chain has someone to page over the coming days.
@@ -1052,6 +1088,15 @@ func main() {
 	route("DELETE /team-schedule/case-alerts/settings/routes/{routeId}", handler.PermWrite, caseAlertSettingsHandler.DeleteCaseAlertRoute)
 	route("PUT /team-schedule/case-alerts/settings/values", handler.PermWrite, caseAlertSettingsHandler.PutCaseAlertValues)
 	route("DELETE /team-schedule/case-alerts/settings/values/{valueId}", handler.PermWrite, caseAlertSettingsHandler.DeleteCaseAlertValue)
+	// ABT case alert spaces: Chat spaces for one CRE ABT's cases or every ABT's.
+	// entity-service decides who may; its runtime read with the webhook URLs is
+	// csm-notification-service's and is not proxied.
+	abtAlertRulesHandler := handler.NewABTAlertRulesHandler(customerEntityClient)
+	route("GET /team-schedule/abt-alerts/rules", handler.PermView, abtAlertRulesHandler.ListABTAlertRules)
+	route("POST /team-schedule/abt-alerts/rules", handler.PermWrite, abtAlertRulesHandler.CreateABTAlertRule)
+	route("PATCH /team-schedule/abt-alerts/rules/{ruleId}", handler.PermWrite, abtAlertRulesHandler.UpdateABTAlertRule)
+	route("DELETE /team-schedule/abt-alerts/rules/{ruleId}", handler.PermWrite, abtAlertRulesHandler.DeleteABTAlertRule)
+	route("POST /team-schedule/abt-alerts/rules/{ruleId}/test", handler.PermWrite, abtAlertRulesHandler.TestABTAlertRule)
 	// Operations > Change requests > Standard changes: the CAB-approved standard change templates and the
 	// proposals that create, revise or retire them. Reading is for whoever sees
 	// Operations; every write is checked again by entity-service (the proposer edits

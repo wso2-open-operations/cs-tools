@@ -690,6 +690,9 @@ export default function AnnouncementRequestDialog({
                   maxHeight: 220,
                   overflowY: "auto",
                   p: 1.5,
+                  // A scrollable box in this column would otherwise be squeezed to a
+                  // sliver by the longer published-state content instead of scrolling.
+                  flexShrink: 0,
                 }}
               >
                 {audiencePreview.isLoading ? (
@@ -1023,6 +1026,7 @@ export default function AnnouncementRequestDialog({
                     border: 1,
                     borderColor: "divider",
                     borderRadius: 1,
+                    flexShrink: 0,
                   }}
                 >
                   {caseMembers.map((m) => (

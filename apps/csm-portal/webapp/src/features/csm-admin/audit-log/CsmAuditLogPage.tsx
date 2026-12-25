@@ -55,7 +55,7 @@ export default function CsmAuditLogPage(): JSX.Element {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <Box>
-        <Typography variant="h6">Audit log</Typography>
+        <Typography variant="h6">Audit Log</Typography>
         <Typography variant="body2" color="text.secondary">
           See who changed what, and when. Updates and deletes on audited tables are recorded with the old and new values
           and kept for about 18 months.
@@ -66,7 +66,7 @@ export default function CsmAuditLogPage(): JSX.Element {
           The audit log is not available. It may not be switched on in this environment yet.
         </Alert>
       )}
-      <Tabs value={view} onChange={(_, next: AuditLogView) => setView(next)} aria-label="Audit log views">
+      <Tabs value={view} onChange={(_, next: AuditLogView) => setView(next)} aria-label="Audit Log views">
         <Tab value="log" label="Log" id="audit-tab-log" aria-controls={view === "log" ? "audit-panel" : undefined} />
         <Tab value="tables" label="Audit settings" id="audit-tab-tables" aria-controls={view === "tables" ? "audit-panel" : undefined} />
         <Tab

@@ -182,6 +182,14 @@ describe("featureStateForPath", () => {
     expect(featureStateForPath("/customers/accounts")).toBe("enabled");
   });
 
+  it("gates a differently-cased URL the same as the lower-case one", () => {
+    setOverrides({ "customers.projects": "hidden" });
+    expect(featureStateForPath("/customers/projects")).toBe("hidden");
+    expect(featureStateForPath("/CUSTOMERS/Projects")).toBe("hidden");
+    expect(featureStateForPath("/CUSTOMERS/PROJECTS/acct-1")).toBe("hidden");
+    expect(featureStateForPath("/CUSTOMERS/Accounts")).toBe("enabled");
+  });
+
   it("leaves an unrecognised route alone for the 404 handler", () => {
     expect(featureStateForPath("/nothing-here")).toBe("enabled");
   });
@@ -232,7 +240,7 @@ describe("navigation helpers", () => {
       (node) => node.id === "admin.user-management.users",
     );
     expect(users?.label).toBe("Users");
-    expect(users?.sublabel).toBe("User management");
+    expect(users?.sublabel).toBe("User Management");
     expect(users?.href).toBe("/admin/user-management/users");
 
     const userManagement = navigableNavNodes().find(

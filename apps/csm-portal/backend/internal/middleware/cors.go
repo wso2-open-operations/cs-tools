@@ -28,6 +28,11 @@ import "net/http"
 // defense-in-depth. Content-Type is required for JSON request bodies:
 // application/json is not a CORS-safelisted value, so a POST/PATCH preflight
 // fails without it.
+//
+// x-user-id-token is kept allow-listed until the browser webapps stop sending
+// this header (tracked in the webapp change); the backend already ignores its
+// value, so dropping it here before the clients stop sending it would only
+// break the browser preflight.
 const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user-id-token, X-CSM-Correlation-ID, Range, Idempotency-Key"
 
 // corsExposedHeaders lists response headers the browser's fetch API hides from
@@ -36,7 +41,7 @@ const corsAllowedHeaders = "Content-Type, Authorization, x-jwt-assertion, x-user
 // from Content-Disposition; without them the webapp cannot tell a good range
 // from a broken one, fetches it again until it gives up, and reports "Could not
 // download". Same list as apps/customer-portal/backend.
-const corsExposedHeaders = "X-CSM-Correlation-ID, Content-Range, Content-Disposition, Accept-Ranges, Retry-After"
+const corsExposedHeaders = "X-CSM-Correlation-ID, CF-Ray, Content-Range, Content-Disposition, Accept-Ranges, Retry-After"
 
 // corsAllowedMethods covers both listeners: the main REST API's full verb set
 // (PUT included: the Team Schedule's paging contacts, rota access and Alert

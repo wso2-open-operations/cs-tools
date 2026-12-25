@@ -158,5 +158,7 @@ func registerPLGRoutesWith(handle func(pattern string, guard routeGuard, h http.
 	// dimensions; the dashboard is a GET because it takes two optional dates.
 	internal("GET /plg/analytics/dashboard", analyticsHandler.Dashboard)
 	internal("POST /plg/analytics/dashboard/registrations", analyticsHandler.DashboardDrilldown)
+	// The weekly report's table: owner user ids, so a service credential only.
+	serviceRoute("POST /plg/analytics/eligible-corporate-registrations", analyticsHandler.EligibleCorporateRegistrations)
 	internal("POST /plg/work-queue/search", analyticsHandler.SearchWorkQueue)
 }

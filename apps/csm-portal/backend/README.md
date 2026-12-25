@@ -144,14 +144,14 @@ The handler chain is assembled in `cmd/server/main.go`, outermost first:
 4. **Auth** validates the `x-jwt-assertion` token (signature through the JWKS endpoint, issuer,
    expiry, audience), requires `email` and `userid` claims, and puts a `UserInfo` (email, user id,
    names, roles) in the context. `GET /health` and `GET /health/dependencies` skip it. It also
-   stores the `x-user-id-token` header (falling back to the assertion itself) for forwarding.
+   stores that same assertion as the caller token for forwarding; no other request header supplies it.
 5. **Logger** writes one `request completed` line per request (method, path, status, elapsed).
 6. **ServeMux** (Go 1.22 method-prefixed patterns such as `GET /cases/{id}`) dispatches to the
    route, which `route(pattern, permission, handler)` has wrapped in **AccessGuard.Require**: it
    returns `401` with no user, `403` when the token roles do not satisfy the permission.
 7. **The handler** guards the request, calls the upstream client, and writes JSON.
 8. **The upstream client** (`CustomerEntityClient.do`) obtains and refreshes an OAuth2 token
-   automatically, forwards `x-user-id-token` and `X-CSM-Correlation-ID`, and returns the raw
+   automatically, forwards the caller token (as `x-user-id-token`, always the validated assertion) and `X-CSM-Correlation-ID`, and returns the raw
    response body or an `*apierror.Error` for any non-2xx.
 
 Shutdown is graceful (15 s) on `SIGINT`/`SIGTERM`.
@@ -488,6 +488,8 @@ differ.
 | `SCIM_SCOPES` | No | none | Comma list of OAuth2 scopes for the SCIM service. Each SCIM service resource has its own scope at the gateway, so granting a role and revoking one (both through `PATCH /users/{id}/roles`) each need theirs | `scim.read` |
 | `ENGINEERING_ENTITY_BASE_URL` | No | unset | Base URL of the engineering entity service. When set, `POST /cases/{id}/github-issues` files issues through it instead of the entity-service, and `GET /health/dependencies` checks it. Must be `https` (a path is allowed; userinfo, query and fragment are not), else startup fails | `https://engineering.example.com/v1` |
 | `ENGINEERING_ENTITY_SCOPES` | No | none | Comma list of OAuth2 scopes for it | `engineering.write` |
+| `REGISTRY_BASE_URL` | No | unset | Base URL of the container registry (robot-account) service. When set, `GET /projects/{id}/registry-tokens` lists a project's registry tokens (read-only); unset, that route answers 503. Must be `https` (a path is allowed; userinfo, query and fragment are not), else startup fails. Authenticates with the shared `OAUTH2_*` client credentials | `https://registry.example.com/v1` |
+| `REGISTRY_SCOPES` | No | none | Comma list of OAuth2 scopes for it | `registry.read` |
 | `LOG_COLLECTION_CATALOG_ITEM_ID` | No | unset | The "Component Log Request" catalog item id. When set, creating a service request from it starts the log collection pipeline (see notes). Must be a UUID, else startup fails. The pipeline's repository is the entity service's `LOG_COLLECTION_REPO` | `9d48f18f-0ae3-466b-b0ab-fdd14038864b` |
 | `CSM_NOTIFICATION_SERVICE_BASE_URL` | No | unset | Notification service, used only by `GET /health/dependencies` today. `https` base URL; unset reports `not_configured` | `https://notify.example.com` |
 | `CSM_NOTIFICATION_SERVICE_SCOPES` | No | none | Comma list of scopes | `notify.read` |

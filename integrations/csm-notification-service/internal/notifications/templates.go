@@ -81,39 +81,24 @@ var approvalRequestedTemplateRaw string
 //go:embed templates/approval_decided.html
 var approvalDecidedTemplateRaw string
 
-// wso2LogoURL is WSO2's own official logo asset, served from wso2.cachefly.net
-// (WSO2's public CDN for site assets — not third-party hosting). An earlier
-// version embedded the logo as an inline base64 data: URI instead, avoiding
-// any external fetch — but Gmail (and most major webmail clients) strip
-// data: URI images from received HTML mail as a security measure, which is
-// why the logo showed as a broken image regardless of how it was encoded.
-// A cid:-referenced inline MIME attachment would avoid the external fetch
-// too, but the internal email-sending service this client calls only
-// supports plain Content-Disposition: attachment, not inline/Content-ID —
-// so a real, fetchable URL is the only option that actually renders today.
-// This CDN URL, not a self-hosted endpoint, was the explicit choice made
-// over hosting the same bytes from this service's own endpoint, which
-// isn't reachable from outside WSO2's network.
-const wso2LogoURL = "https://wso2.cachefly.net/wso2/sites/all/image_resources/logos/WSO2-Logo-Black.png"
+// defaultLogoURL is the dark-coloured logo used on the light header of most
+// emails when EMAIL_LOGO_DARK_URL is unset. It must be a real, publicly
+// fetchable https URL: Gmail (and most major webmail clients) strip data: URI
+// images, and the internal email-sending service this client calls only
+// supports plain Content-Disposition: attachment, not inline/Content-ID, so a
+// cid: reference is not an option either.
+const defaultLogoURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-navy-400px.png"
 
-// wso2LogoLightURL is the same logo for the dark header band of the
-// onboarding emails, written straight into those templates' HTML. The
-// identifier says "Light" (the logo's own color, for the EMAIL_LOGO_LIGHT_URL
-// override below) even though the actual CDN asset's own filename says
-// "White" — that's WSO2's own naming for the file, not a convention this
-// service controls.
-const wso2LogoLightURL = "https://wso2.cachefly.net/wso2/sites/all/image_resources/logos/WSO2-Logo-White.png"
+// defaultLogoLightURL is the light-coloured logo for the dark header band of
+// the onboarding and approval emails (EMAIL_LOGO_LIGHT_URL overrides it),
+// written straight into those templates' HTML.
+const defaultLogoLightURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-light-400px.png"
 
-// choreoLogoLightURL is the Choreo Labs logo for a dark header band (the one
-// csm-scheduled-tasks' reports use). The approval emails carry it; the
-// EMAIL_LOGO_LIGHT_URL override replaces it like the onboarding emails' logo.
-const choreoLogoLightURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-light-400px.png"
-
-// bakeLogo substitutes wso2LogoURL into raw's <!-- [LOGO_SRC] --> placeholder.
+// bakeLogo substitutes defaultLogoURL into raw's <!-- [LOGO_SRC] --> placeholder.
 // Done once per template at package init rather than on every Render* call,
 // since the logo never varies between emails.
 func bakeLogo(raw string) string {
-	return strings.Replace(raw, "<!-- [LOGO_SRC] -->", wso2LogoURL, 1)
+	return strings.Replace(raw, "<!-- [LOGO_SRC] -->", defaultLogoURL, 1)
 }
 
 var (
@@ -160,11 +145,10 @@ func SetLogoURLs(logo, logoLight string) {
 	logo, logoLight = strings.TrimSpace(logo), strings.TrimSpace(logoLight)
 	for _, t := range logoTemplates() {
 		if logo != "" {
-			*t = strings.ReplaceAll(*t, wso2LogoURL, html.EscapeString(logo))
+			*t = strings.ReplaceAll(*t, defaultLogoURL, html.EscapeString(logo))
 		}
 		if logoLight != "" {
-			*t = strings.ReplaceAll(*t, wso2LogoLightURL, html.EscapeString(logoLight))
-			*t = strings.ReplaceAll(*t, choreoLogoLightURL, html.EscapeString(logoLight))
+			*t = strings.ReplaceAll(*t, defaultLogoLightURL, html.EscapeString(logoLight))
 		}
 	}
 }
@@ -489,7 +473,7 @@ func (b *inlineImageBudget) allow(size int) bool {
 // URI. This exists because Gmail (and most major webmail clients) strip a
 // data: image src from received HTML on render, regardless of how
 // correctly it's encoded — the same reason internal/notifications' own
-// wso2LogoURL switched the WSO2 logo off a baked-in data: URI. A proper
+// defaultLogoURL switched the logo off a baked-in data: URI. A proper
 // cid:-referenced MIME part is the universally-supported way any mail
 // client renders an inline image; entity-service has no way to produce
 // one, hence this extraction step. See ServiceNow's own outbound mail (a
