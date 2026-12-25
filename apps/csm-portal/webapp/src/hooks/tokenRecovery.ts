@@ -30,6 +30,12 @@
 const SILENT_RECOVERY_POLL_INTERVAL_MS = 700;
 const SILENT_RECOVERY_POLL_BUDGET_MS = 8_000;
 
+// The direct token-source read at the start of a recovery (and a joiner's own
+// read) gets this long; every later read is bounded by what is left of the
+// poll budget. A source that never answers must not hold `inFlight`, because
+// every new request waits on it.
+const DIRECT_READ_TIMEOUT_MS = 3_000;
+
 // After a failed recovery the session is presumed dead. New requests holding
 // the same rejected token fail fast (no network) for this long, the same order
 // as the forced sign-in loop guard, so a redirect that is pending or
@@ -57,7 +63,12 @@ export interface RecoveryOptions {
   proactive?: boolean;
 }
 
-let inFlight: Promise<RecoveryResult> | null = null;
+interface InFlightRecovery {
+  promise: Promise<RecoveryResult>;
+  /** The token source the recovery reads from, to tell joiners from other mounts. */
+  owner: RecoveryDeps["getAccessToken"];
+}
+let inFlight: InFlightRecovery | null = null;
 // Set when a recovery produced a token that the local clock already calls
 // expired: the device clock is off by more than a token lifetime, so local
 // expiry checks would flag every token and trigger a recovery per request.
@@ -111,7 +122,8 @@ export function isLocalClockUntrusted(): boolean {
 
 /** Resolves once any recovery in flight has settled; immediately when none is. */
 export async function whenRecoverySettled(): Promise<void> {
-  if (inFlight) await inFlight;
+  // A recovery's reads are all bounded, so this always ends.
+  if (inFlight) await inFlight.promise.catch(() => undefined);
 }
 
 /**
@@ -132,16 +144,36 @@ function clearCooldown(): void {
   cooldownToken = undefined;
 }
 
+// Resolves with `undefined` when the promise does not settle within `ms`.
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise<T | undefined>((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), Math.max(ms, 1));
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      },
+    );
+  });
+}
+
+// One bounded read of the caller's own token source.
 async function readToken(
   deps: RecoveryDeps,
   rejectedToken: string | undefined,
+  boundMs: number,
 ): Promise<string | undefined> {
+  let pending: Promise<string>;
   try {
-    const token = await deps.getAccessToken(rejectedToken);
-    return token || undefined;
+    pending = Promise.resolve(deps.getAccessToken(rejectedToken));
   } catch {
     return undefined;
   }
+  return (await withTimeout(pending, boundMs)) || undefined;
 }
 
 async function runRecovery(
@@ -150,7 +182,7 @@ async function runRecovery(
 ): Promise<RecoveryResult> {
   // First ask the token source again, naming the rejected token: in a host
   // that alone re-exchanges, and the SDK may already have renewed by itself.
-  const direct = await readToken(deps, rejectedToken);
+  const direct = await readToken(deps, rejectedToken, DIRECT_READ_TIMEOUT_MS);
   if (direct && direct !== rejectedToken) return { ok: true, token: direct };
 
   let silentSettled = false;
@@ -171,13 +203,40 @@ async function runRecovery(
       ? sleep(SILENT_RECOVERY_POLL_INTERVAL_MS)
       : Promise.race([sleep(SILENT_RECOVERY_POLL_INTERVAL_MS), silent]));
     const settledBeforeRead = silentSettled;
-    const token = await readToken(deps, undefined);
+    const token = await readToken(deps, undefined, deadline - Date.now());
     if (token && token !== rejectedToken) return { ok: true, token };
     // Silent sign-in definitively failed and the token source still yields the
     // rejected token (or nothing): the session is dead.
     if (settledBeforeRead && !(await silent)) break;
   }
   deps.log?.("token recovery failed");
+  return { ok: false };
+}
+
+// What a caller that joined someone else's recovery may use. The shared result
+// was minted for the owner's token source, so it is only handed over when it
+// is not the token this caller was just refused and the caller reads from the
+// same source. Otherwise the caller asks its own source once, locally.
+async function settleForJoiner(
+  shared: RecoveryResult,
+  owner: RecoveryDeps["getAccessToken"],
+  rejectedToken: string | undefined,
+  deps: RecoveryDeps,
+): Promise<RecoveryResult> {
+  const own = await readToken(deps, rejectedToken, DIRECT_READ_TIMEOUT_MS);
+  if (own && own !== rejectedToken) return { ok: true, token: own };
+  // `getAccessToken` is the identity: it is rebuilt when the host or the
+  // sign-in session changes (a remount for another person), which is exactly
+  // when the shared result must not be reused. It is also per hook instance,
+  // so a joiner from another component usually skips this fallback and relies
+  // on its own read above.
+  if (
+    shared.ok &&
+    shared.token !== rejectedToken &&
+    owner === deps.getAccessToken
+  ) {
+    return shared;
+  }
   return { ok: false };
 }
 
@@ -193,7 +252,10 @@ export function recoverToken(
   deps: RecoveryDeps,
   options: RecoveryOptions = {},
 ): Promise<RecoveryResult> {
-  if (inFlight) return inFlight;
+  if (inFlight) {
+    const { promise, owner } = inFlight;
+    return promise.then((shared) => settleForJoiner(shared, owner, rejectedToken, deps));
+  }
   if (!options.proactive) {
     if (isInFailedRecoveryCooldown(rejectedToken)) {
       return Promise.resolve({ ok: false });
@@ -213,9 +275,9 @@ export function recoverToken(
       return result;
     })
     .finally(() => {
-      if (inFlight === attempt) inFlight = null;
+      if (inFlight?.promise === attempt) inFlight = null;
     });
-  inFlight = attempt;
+  inFlight = { promise: attempt, owner: deps.getAccessToken };
   return attempt;
 }
 

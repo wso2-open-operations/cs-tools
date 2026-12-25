@@ -88,9 +88,9 @@ describe("useProactiveTokenRefresh", () => {
     vi.restoreAllMocks();
   });
 
-  // Reads that name a token are the light tier's (and a host's re-exchange).
+  // Reads that name a rejected token belong to the full recovery only.
   const namedReads = (): unknown[][] =>
-    getAccessTokenMock.mock.calls.filter(([rejected]) => rejected !== undefined);
+    getAccessTokenMock.mock.calls.filter((args) => args.length > 0);
 
   it("timer with a healthy token the SDK already rotated triggers nothing", async () => {
     currentToken = fakeJwt(inSeconds(120), "short");
@@ -104,18 +104,33 @@ describe("useProactiveTokenRefresh", () => {
     expect(signInSilentlyMock).not.toHaveBeenCalled();
   });
 
-  it("inside the margin, one token-source read names the current token and silent sign-in never runs", async () => {
-    const token = fakeJwt(inSeconds(120), "short");
-    currentToken = token;
+  it("inside the margin, the light tier does one plain token-source read with no rejected-token hint and never runs silent sign-in", async () => {
+    currentToken = fakeJwt(inSeconds(120), "short");
     renderHook(() => useProactiveTokenRefresh());
     await vi.advanceTimersByTimeAsync(0);
-
     await vi.advanceTimersByTimeAsync(55_000);
-    expect(namedReads()).toHaveLength(0);
+    const before = getAccessTokenMock.mock.calls.length;
 
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(namedReads()).toEqual([[token]]);
+    // The check's own read, the light read and the re-arm read.
+    expect(getAccessTokenMock.mock.calls.length - before).toBe(3);
+    expect(namedReads()).toHaveLength(0);
     expect(signInSilentlyMock).not.toHaveBeenCalled();
+  });
+
+  it("a wake-up 3 s before exp runs the light tier only and arms the after-expiry check; at exp one full recovery runs", async () => {
+    currentToken = fakeJwt(inSeconds(3), "closing");
+    renderHook(() => useProactiveTokenRefresh());
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(signInSilentlyMock).not.toHaveBeenCalled();
+    expect(namedReads()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(4_000 + POLL_INTERVAL_MS);
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
   });
 
   it("a token that outlives the light read gets one full recovery just after exp", async () => {
@@ -152,12 +167,14 @@ describe("useProactiveTokenRefresh", () => {
     await vi.advanceTimersByTimeAsync(0);
     // The mount check already did the light read; wait out the throttle.
     await vi.advanceTimersByTimeAsync(16_000);
-    const before = namedReads().length;
+    const before = getAccessTokenMock.mock.calls.length;
 
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(namedReads().length).toBe(before + 1);
+    // The check's own read, the light read and the re-arm read, none naming a token.
+    expect(getAccessTokenMock.mock.calls.length - before).toBe(3);
+    expect(namedReads()).toHaveLength(0);
     expect(signInSilentlyMock).not.toHaveBeenCalled();
   });
 

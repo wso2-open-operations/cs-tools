@@ -159,8 +159,44 @@ interface AttemptResult {
 interface AttemptOptions {
   /** Use this access token instead of asking the token source (the retry after a recovery). */
   accessToken?: string;
-  /** Skip the local expiry and cool-down checks (the single retry is always sent). */
+  /** Skip the local expiry and cool-down checks: the single retry is always
+   * sent, and so is a call that opted out of the sign-in redirect (the access
+   * check), which only the backend may answer 401 to. */
   forceSend?: boolean;
+}
+
+// The signal that cancels this call: the explicit option, else the Request's own.
+function effectiveSignal(
+  input: RequestInfo | URL,
+  options: RequestInit | undefined,
+): AbortSignal | undefined {
+  return options?.signal ?? (input instanceof Request ? input.signal : undefined);
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
+// Waits for `promise`, but rejects this caller as soon as its signal aborts.
+// The promise itself is left running, so a shared recovery is not cancelled
+// for everyone else.
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(abortReason(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 // Stands in for a response the server never got to give, so callers that
@@ -455,15 +491,25 @@ export function useAuthApiClient() {
         return redirectToSignIn();
       };
 
+      const signal = effectiveSignal(input, options);
+      if (signal?.aborted) throw abortReason(signal);
+      // The access check (`skipSignInRedirect`) is never answered locally:
+      // its 401 decides whether the person has portal access at all, so only
+      // the backend may say so.
+      const attemptBase: AttemptOptions = authFetchOptions?.skipSignInRedirect
+        ? { forceSend: true }
+        : {};
+
       // A recovery already running means every token in hand is suspect: wait
-      // for it instead of sending with a token about to be replaced.
-      await whenRecoverySettled();
+      // for it instead of sending with a token about to be replaced. An abort
+      // ends this caller's wait only.
+      await raceAbort(whenRecoverySettled(), signal);
 
       // First attempt. Only a recoverable outcome (thrown token-expiry, or a
       // resolved genuine HTTP 401, or a token known to be dead) continues
       // below; a success, a non-401 error response, or a non-auth thrown error
       // return/throw here.
-      const first = await runAttempt(input, options);
+      const first = await runAttempt(input, options, attemptBase);
       if (!first.recoverable) return first.response;
 
       // Auth was already declared dead moments ago: no recovery, no network.
@@ -472,12 +518,16 @@ export function useAuthApiClient() {
       // One recovery is shared by every request that failed on this token;
       // the first caller starts it, the rest await the same promise. It talks
       // to the token source only, never the backend.
-      const recovery = await recoverToken(first.rejectedToken, {
-        getAccessToken,
-        trySilentSignIn,
-        log: (message) => logger.debug(`[auth] ${message}`),
-      });
+      const recovery = await raceAbort(
+        recoverToken(first.rejectedToken, {
+          getAccessToken,
+          trySilentSignIn,
+          log: (message) => logger.debug(`[auth] ${message}`),
+        }),
+        signal,
+      );
       if (!recovery.ok) return terminal(first);
+      if (signal?.aborted) throw abortReason(signal);
 
       // Exactly one retry with the recovered token. A second recoverable
       // failure goes straight to the terminal handling: recovering again for

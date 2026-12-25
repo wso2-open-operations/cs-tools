@@ -144,10 +144,12 @@ describe("useAuthApiClient single-flight token recovery", () => {
 
   it("refreshes through the token source alone in a host, once, without silent sign-in", async () => {
     let hostToken = "stale-token";
+    let exchanges = 0;
     getTokensMock.mockImplementation(
       async ({ rejectedToken }: { rejectedToken?: string }) => {
         if (rejectedToken !== undefined && rejectedToken === hostToken) {
           hostToken = "fresh-token";
+          exchanges += 1;
         }
         return { accessToken: hostToken, idToken: "id-token" };
       },
@@ -162,10 +164,9 @@ describe("useAuthApiClient single-flight token recovery", () => {
     const responses = await Promise.all(promises);
 
     expect(responses.map((r) => r.status)).toEqual(Array(N).fill(200));
-    const refreshCalls = getTokensMock.mock.calls.filter(
-      ([arg]) => (arg as { rejectedToken?: string }).rejectedToken !== undefined,
-    );
-    expect(refreshCalls).toHaveLength(1);
+    // Each joiner reads its own source naming its rejected token; the host
+    // only re-exchanges for the one that is still current.
+    expect(exchanges).toBe(1);
     expect(signInSilentlyMock).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(2 * N);
   });
@@ -298,16 +299,17 @@ describe("useAuthApiClient single-flight token recovery", () => {
     const nearExpiry = fakeJwt(nowSeconds() + 30, "near");
     acceptedTokens = new Set([nearExpiry]);
     let releaseLightRead: (() => void) | undefined;
-    getTokensMock.mockImplementation(
-      async ({ rejectedToken }: { rejectedToken?: string }) => {
-        if (rejectedToken !== undefined) {
-          await new Promise<void>((resolve) => {
-            releaseLightRead = resolve;
-          });
-        }
-        return { accessToken: nearExpiry, idToken: "id-token" };
-      },
-    );
+    let tokenCalls = 0;
+    getTokensMock.mockImplementation(async () => {
+      tokenCalls += 1;
+      // Call 1 is the hook's own check read, call 2 is its light refresh.
+      if (tokenCalls === 2) {
+        await new Promise<void>((resolve) => {
+          releaseLightRead = resolve;
+        });
+      }
+      return { accessToken: nearExpiry, idToken: "id-token" };
+    });
     hostValue = { getTokens: getTokensMock };
 
     const { result } = renderHook(() => {
@@ -444,19 +446,160 @@ describe("useAuthApiClient single-flight token recovery", () => {
     expect((await first).status).toBe(401);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    const during = await result.current(`${URL_BASE}/second`, undefined, {
-      skipSignInRedirect: true,
-    });
+    // A normal call goes to the terminal handling without touching the network;
+    // the loop guard keeps it from redirecting again.
+    sessionStorage.setItem("csm.auth.lastForcedSignInAt", String(Date.now()));
+    const during = await result.current(`${URL_BASE}/second`);
     expect(during.status).toBe(401);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
 
     // A different token appears (e.g. the user signed in elsewhere): sent again.
     currentToken = "fresh-token";
-    const after = await result.current(`${URL_BASE}/third`, undefined, {
-      skipSignInRedirect: true,
-    });
+    const after = await result.current(`${URL_BASE}/third`);
     expect(after.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("skipSignInRedirect: a call during the failed-recovery cool-down is still sent, and gets the real 401 without another recovery", async () => {
+    signInSilentlyMock.mockResolvedValue(false);
+
+    const { result } = renderHook(() => useAuthApiClient());
+    const first = result.current(`${URL_BASE}/first`, undefined, {
+      skipSignInRedirect: true,
+    });
+    await vi.advanceTimersByTimeAsync(POLL_BUDGET_MS + POLL_INTERVAL_MS);
+    expect((await first).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const during = await result.current(`${URL_BASE}/profile`, undefined, {
+      skipSignInRedirect: true,
+    });
+    expect(during.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("skipSignInRedirect: a token inside the expiry skew margin is sent, not refused locally", async () => {
+    const nearExpiry = fakeJwt(nowSeconds() + 3, "near");
+    currentToken = nearExpiry;
+    acceptedTokens = new Set([nearExpiry]);
+
+    const { result } = renderHook(() => useAuthApiClient());
+    const response = await result.current(`${URL_BASE}/profile`, undefined, {
+      skipSignInRedirect: true,
+    });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(signInSilentlyMock).not.toHaveBeenCalled();
+  });
+
+  it("an already-aborted signal makes zero fetches and rejects with the abort reason", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const { result } = renderHook(() => useAuthApiClient());
+    await expect(
+      result.current(`${URL_BASE}/thing`, { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    // The same through a Request's own signal.
+    await expect(
+      result.current(new Request(`${URL_BASE}/thing`, { signal: controller.signal })),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("aborting while a recovery is in flight rejects that caller promptly and leaves the recovery to the others", async () => {
+    let finishSilentSignIn: (() => void) | undefined;
+    signInSilentlyMock.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishSilentSignIn = () => {
+            currentToken = "fresh-token";
+            resolve(true);
+          };
+        }),
+    );
+
+    const { result } = renderHook(() => useAuthApiClient());
+    const kept = result.current(`${URL_BASE}/kept`);
+    const controller = new AbortController();
+    const joined = result.current(`${URL_BASE}/joined`, { signal: controller.signal });
+    const joinedOutcome = joined.then(
+      () => "resolved",
+      (error: Error) => error.name,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    // A caller that only arrives during the recovery is held on the wait.
+    const controllerHeld = new AbortController();
+    const held = result.current(`${URL_BASE}/held`, { signal: controllerHeld.signal });
+    const heldOutcome = held.then(
+      () => "resolved",
+      (error: Error) => error.name,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    controller.abort();
+    controllerHeld.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await joinedOutcome).toBe("AbortError");
+    expect(await heldOutcome).toBe("AbortError");
+    // Recovery is still running for everyone else.
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+
+    finishSilentSignIn?.();
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect((await kept).status).toBe(200);
+    const keptCalls = fetchMock.mock.calls.filter(([i]) => String(i) === `${URL_BASE}/kept`);
+    expect(keptCalls).toHaveLength(2);
+    expect(
+      fetchMock.mock.calls.filter(([i]) => String(i) === `${URL_BASE}/held`),
+    ).toHaveLength(0);
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a token source that never answers fails the recovery within its budget, releases waiters and then applies the cool-down", async () => {
+    // The request's own first read answers; every read after that hangs until
+    // 7 s in, so recovery's reads are stuck but a later request's read is not.
+    const startedAt = Date.now();
+    let reads = 0;
+    getAccessTokenMock.mockImplementation(async () => {
+      reads += 1;
+      return reads > 1 && Date.now() - startedAt < 7_000
+        ? new Promise<string>(() => {})
+        : "stale-token";
+    });
+    signInSilentlyMock.mockReturnValue(new Promise<boolean>(() => {}));
+
+    const { result } = renderHook(() => useAuthApiClient());
+    const first = result.current(`${URL_BASE}/first`, undefined, {
+      skipSignInRedirect: true,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const second = result.current(`${URL_BASE}/second`, undefined, {
+      skipSignInRedirect: true,
+    });
+    let secondDone = false;
+    void second.then(() => {
+      secondDone = true;
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(secondDone).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(POLL_BUDGET_MS + 10_000);
+    expect((await first).status).toBe(401);
+
+    // The waiter was released once the recovery gave up.
+    expect((await second).status).toBe(401);
+    expect(secondDone).toBe(true);
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+
+    // The failed-recovery cool-down now applies to a normal call: no network.
+    const fetchesSoFar = fetchMock.mock.calls.length;
+    sessionStorage.setItem("csm.auth.lastForcedSignInAt", String(Date.now()));
+    expect((await result.current(`${URL_BASE}/third`)).status).toBe(401);
+    expect(fetchMock.mock.calls.length).toBe(fetchesSoFar);
   });
 });

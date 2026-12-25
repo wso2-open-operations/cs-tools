@@ -21,7 +21,6 @@ import { trySilentSignInOnce } from "@hooks/silentSignIn";
 import {
   getTokenExpiryMs,
   isLocalClockUntrusted,
-  isTokenKnownExpired,
   recoverToken,
   whenRecoverySettled,
   type RecoveryDeps,
@@ -51,12 +50,12 @@ const RETRY_AFTER_FAILED_REFRESH_MS = 15_000;
  * must not run while a token still works (back-to-back attempts have left an
  * in-flight mutation stuck):
  * - LIGHT: the token is inside the refresh margin but not expired. Wait for
- *   any recovery in flight, then ask the token source once, naming the current
- *   token. A host re-exchanges; on its own the SDK gets a chance to renew and
- *   otherwise nothing happens. Never silent sign-in, and never the shared
- *   recovery promise, so a request that overlaps it is not told a recovery
- *   failed.
- * - FULL: the token's `exp` has already passed. This runs the shared
+ *   any recovery in flight, then read the token source once with no argument,
+ *   which lets the SDK or host renew on its own and otherwise does nothing.
+ *   No rejected-token hint is passed, since nothing has refused the token.
+ *   Never silent sign-in, and never the shared recovery promise, so a request
+ *   that overlaps it is not told a recovery failed.
+ * - FULL: the token's exact `exp` has already passed. This runs the shared
  *   single-flight recovery, the same one any request would start for that
  *   token anyway; it only moves it ahead of the wake-up fan-out.
  *
@@ -128,8 +127,8 @@ export function useProactiveTokenRefresh(): void {
       timer = undefined;
       const expiryMs = getTokenExpiryMs(token);
       if (expiryMs === undefined || isLocalClockUntrusted()) return;
-      if (isTokenKnownExpired(token)) return;
       const remaining = expiryMs - Date.now();
+      if (remaining <= 0) return;
       // Healthy: check when the margin starts. Inside the margin: one check
       // just after `exp`, so the full tier runs if the light read did not
       // rotate the token.
@@ -152,7 +151,9 @@ export function useProactiveTokenRefresh(): void {
       if (expiryMs === undefined) return;
 
       const deps = depsRef.current;
-      if (deps && isTokenKnownExpired(token)) {
+      // The exact `exp`, not the request path's skewed predicate: a token that
+      // still works must never reach silent sign-in.
+      if (deps && expiryMs <= Date.now()) {
         if (!throttled("full", token)) {
           await recoverToken(token, deps, { proactive: true });
         }
@@ -160,7 +161,10 @@ export function useProactiveTokenRefresh(): void {
         if (!throttled("light", token)) {
           await whenRecoverySettled();
           try {
-            await deps.getAccessToken(token);
+            // A plain read: the light tier has no refusal evidence, so it must
+            // not oblige a host to drop the token. This only lets the SDK or
+            // host renew on its own.
+            await deps.getAccessToken();
           } catch {
             // The next request recovers if the token really is dead.
           }
