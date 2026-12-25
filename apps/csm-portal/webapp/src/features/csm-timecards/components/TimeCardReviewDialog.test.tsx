@@ -67,6 +67,21 @@ describe("TimeCardReviewDialog", () => {
     expect(document.querySelector("img")).toBeNull();
   });
 
+  it("renders no image from the work-log comment, since nothing resolves attachments here", () => {
+    const IMGS = '<p>hi</p><img src="/0123456789abcdef0123456789abcdef.iix" alt="a"><img src="0123456789abcdef0123456789abcdef" alt="b"><img src="https://files.example.com/a/0123456789abcdef0123456789abcdef.iix?x=1" alt="c">';
+    render(
+      <TimeCardReviewDialog
+        card={card({ workLogComment: IMGS })}
+        isDeciding={false}
+        onClose={vi.fn()}
+        onDecide={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("hi")).toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
   it("renders no comment section when the card has none", () => {
     render(
       <TimeCardReviewDialog

@@ -362,7 +362,6 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
     "blob:https://example.com/00000000-0000-0000-0000-000000000000",
     "//example.com/p.png",
     "/other/path.png",
-    "https://example.com/00000000000000000000000000000000.iix?x=1",
   ])("strips an <img> whose src is not an attachment reference: %s", (src) => {
     expect(sanitizeCommentHtml(`<p>a<img src="${src}" alt="x">b</p>`)).toBe("<p>ab</p>");
   });
@@ -378,6 +377,30 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
     "/ABCDEF00000000000000000000000000.IIX",
   ])("keeps an attachment-reference <img>: %s", (src) => {
     expect(sanitizeCommentHtml(`<img src="${src}" alt="x">`)).toContain(`src="${src}"`);
+  });
+
+  it.each([
+    ["a query", "https://files.example.com/0123456789abcdef0123456789abcdef.iix?x=1"],
+    ["a fragment", "https://files.example.com/0123456789abcdef0123456789abcdef.iix#f"],
+    ["a path prefix", "https://files.example.com/a/b/0123456789abcdef0123456789abcdef.iix"],
+    ["a path prefix and a query", "https://files.example.com/a/b/0123456789abcdef0123456789abcdef.iix?x=1&y=2"],
+    ["a path prefix and a fragment", "https://files.example.com/a/0123456789abcdef0123456789abcdef.iix#f"],
+  ])("rewrites a legacy absolute .iix image URL with %s to the bare reference", (_label, src) => {
+    const out = sanitizeCommentHtml(`<img src="${src}" alt="x">`);
+    expect(out).toContain('src="/0123456789abcdef0123456789abcdef.iix"');
+    expect(out).not.toContain("files.example.com");
+  });
+
+  it.each([
+    "https://files.example.com/0123456789abcdef0123456789abcdef.iix/extra",
+    "https://files.example.com/0123456789abcdef0123456789abcdef.iix.png",
+    "https://files.example.com/0123456789abcdef0123456789abcdefx.iix",
+    "https://files.example.com/a/0123456789abcdef0123456789abcde.iix",
+    "https://files.example.com/?p=/0123456789abcdef0123456789abcdef.iix",
+    "https://files.example.com/#/0123456789abcdef0123456789abcdef.iix",
+    "https://files.example.com/a b/0123456789abcdef0123456789abcdef.iix",
+  ])("still removes a legacy-looking image URL that does not end in an id: %s", (src) => {
+    expect(sanitizeCommentHtml(`<p>a<img src="${src}" alt="x">b</p>`)).toBe("<p>ab</p>");
   });
 
   it("rewrites a legacy absolute .iix image URL to its attachment reference", () => {
@@ -958,5 +981,34 @@ describe("getCallRequestStatusColor", () => {
   it("keeps a call request shown as In Progress in the pending colour", () => {
     expect(getCallRequestStatusColor("In Progress")).toBe("warning.main");
     expect(getCallRequestStatusColor("Pending on WSO2")).toBe("warning.main");
+  });
+});
+
+describe("sanitizeCommentHtml onlyResolvedImages", () => {
+  const resolved = "https://files.example.com/download/00000000-0000-0000-0000-000000000000?v=1";
+
+  it("keeps an allowlisted resolved image and drops every other image", () => {
+    const html =
+      `<p>a<img src="${resolved}" alt="r"><img src="/0123456789abcdef0123456789abcdef.iix" alt="b">` +
+      `<img src="0123456789abcdef0123456789abcdef" alt="c"><img src="https://files.example.com/x/0123456789abcdef0123456789abcdef.iix?x=1" alt="l">` +
+      '<img src="data:image/png;base64,iVBORw0KGgo=" alt="d">b</p>';
+    const out = sanitizeCommentHtml(html, {
+      allowedImageSrcs: new Set([resolved]),
+      allowDataImages: true,
+      onlyResolvedImages: true,
+    });
+    expect(out).toContain(`src="${resolved}"`);
+    expect(out.match(/<img/g)).toHaveLength(1);
+    expect(out).not.toContain(".iix");
+  });
+
+  it("drops every image when nothing is allowlisted", () => {
+    expect(
+      sanitizeCommentHtml(`<p>a<img src="/0123456789abcdef0123456789abcdef.iix" alt="x">b</p>`, { onlyResolvedImages: true }),
+    ).toBe("<p>ab</p>");
+  });
+
+  it("still keeps a bare reference without the option", () => {
+    expect(sanitizeCommentHtml(`<img src="/0123456789abcdef0123456789abcdef.iix" alt="x">`)).toContain(`src="/0123456789abcdef0123456789abcdef.iix"`);
   });
 });

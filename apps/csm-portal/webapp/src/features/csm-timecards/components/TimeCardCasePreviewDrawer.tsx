@@ -25,7 +25,7 @@ import { QUICK_PREVIEW_EYE_SELECTOR } from "@features/csm-cases/utils/quickPrevi
 import TimeCardStatusChip from "@features/csm-timecards/components/TimeCardStatusChip";
 import { billableLabel } from "@features/csm-timecards/constants/timeCardConstants";
 import { decisionSummary } from "@features/csm-timecards/utils/timeCardDecision";
-import { isBlankHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { isBlankHtml, sanitizeRichTextHtmlWithoutImages } from "@utils/sanitizeHtml";
 import { useCloseOnOutsideClick } from "@hooks/useCloseOnOutsideClick";
 import type { TimecardAction } from "@features/csm-timecards/utils/timeSheetState";
 import type { CsmTimeCard } from "@features/csm-timecards/types/timeCards";
@@ -61,7 +61,7 @@ function Field({ label, value }: { label: string; value: ReactNode }): JSX.Eleme
 
 function WorkLogComment({ html }: { html?: string }): JSX.Element | null {
   if (!html || isBlankHtml(html)) return null;
-  const safeHtml = sanitizeRichTextHtml(html);
+  const safeHtml = sanitizeRichTextHtmlWithoutImages(html);
   return (
     <Field
       label="Engineer's comment"

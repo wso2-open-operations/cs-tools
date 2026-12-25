@@ -20,7 +20,7 @@ import RelativeDate from "@components/RelativeDate";
 import TimeCardStatusChip from "@features/csm-timecards/components/TimeCardStatusChip";
 import { ACTIVITY_BUCKETS, billableLabel } from "@features/csm-timecards/constants/timeCardConstants";
 import { decisionSummary } from "@features/csm-timecards/utils/timeCardDecision";
-import { isBlankHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { isBlankHtml, sanitizeRichTextHtmlWithoutImages } from "@utils/sanitizeHtml";
 import type { CsmTimeCard } from "@features/csm-timecards/types/timeCards";
 
 interface TimeCardDetailsDialogProps {
@@ -47,7 +47,7 @@ function Field({ label, value }: { label: string; value: ReactNode }): JSX.Eleme
  */
 function WorkLogComment({ html }: { html?: string }): JSX.Element | null {
   if (!html || isBlankHtml(html)) return null;
-  const safeHtml = sanitizeRichTextHtml(html);
+  const safeHtml = sanitizeRichTextHtmlWithoutImages(html);
   return (
     <Field
       label="Engineer's comment"

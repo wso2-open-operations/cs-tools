@@ -73,8 +73,12 @@ const STRICT_HREF_PATTERN = /^(?:https?|mailto):/i;
 const BARE_ATTACHMENT_SRC =
   /^\/?([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[a-f0-9]{32})(?:\.iix)?$/i;
 
-/** A legacy absolute `https://<host>/<32 hex>.iix` image URL (no query or fragment). */
-const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+\/([a-f0-9]{32})\.iix$/i;
+/**
+ * A legacy absolute `https://<host>[/<path>]/<32 hex>.iix` image URL, optionally with a
+ * query or fragment (the attachment resolver reads the id the same way). Only the id
+ * is kept; the host and path are never loaded.
+ */
+const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+(?:\/[^?#\s]*)?\/([a-f0-9]{32})\.iix(?:[?#]\S*)?$/i;
 
 /**
  * What DOMPurify itself lets through for `href` and `src` before the per-element
@@ -145,6 +149,18 @@ commentPurify.addHook("afterSanitizeAttributes", (node) => {
  */
 export function sanitizeRichTextHtml(html: string): string {
   return commentPurify.sanitize(html, STRICT_COMMENT_PURIFY_CONFIG) as string;
+}
+
+/**
+ * The comment profile with every image dropped, for a view that renders the
+ * sanitised HTML directly with no attachment resolver after it: an attachment
+ * reference would otherwise be requested from the portal's own origin.
+ */
+export function sanitizeRichTextHtmlWithoutImages(html: string): string {
+  return commentPurify.sanitize(html, {
+    ...STRICT_COMMENT_PURIFY_CONFIG,
+    FORBID_TAGS: [...STRICT_FORBID_TAGS, "img"],
+  }) as string;
 }
 
 /**

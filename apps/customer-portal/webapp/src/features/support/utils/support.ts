@@ -1503,7 +1503,9 @@ const STRICT_HREF_PATTERN = /^(?:https?|mailto):/i;
  * and, for the final pass over resolved content, inline raster `data:` images
  * (`allowDataImages`).
  */
-const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+\/([a-f0-9]{32})\.iix$/i;
+// A legacy absolute `https://<host>[/<path>]/<32 hex>.iix` URL, optionally with a query or
+// fragment. Only the id is kept; the host and path are never loaded.
+const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+(?:\/[^?#\s]*)?\/([a-f0-9]{32})\.iix(?:[?#]\S*)?$/i;
 const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp);base64,/i;
 
 /** What DOMPurify itself lets through for `href`/`src` before {@link tightenCommentFragment} narrows it per element. */
@@ -1534,6 +1536,12 @@ export interface CommentSanitizeOptions {
   allowedImageSrcs?: ReadonlySet<string>;
   /** Keep inline raster `data:` images (the output of resolving attachment references). */
   allowDataImages?: boolean;
+  /**
+   * For a view that renders the sanitised HTML directly, with no attachment
+   * resolver after it: keep only the images in `allowedImageSrcs` and drop every
+   * other image, so nothing is requested from the portal's own origin.
+   */
+  onlyResolvedImages?: boolean;
 }
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1562,7 +1570,7 @@ export function inlineAttachmentImageSrcs(
  */
 function tightenCommentFragment(
   fragment: DocumentFragment,
-  { allowedImageSrcs, allowDataImages }: CommentSanitizeOptions,
+  { allowedImageSrcs, allowDataImages, onlyResolvedImages }: CommentSanitizeOptions,
 ): void {
   for (const node of Array.from(fragment.querySelectorAll("*"))) {
     if (node.hasAttribute("class")) {
@@ -1584,7 +1592,11 @@ function tightenCommentFragment(
     } else if (node.tagName === "IMG") {
       const src = (node.getAttribute("src") ?? "").trim();
       const legacy = LEGACY_ABSOLUTE_IIX_SRC.exec(src);
-      if (allowedImageSrcs?.has(src) || BARE_ATTACHMENT_SRC.test(src)) {
+      if (allowedImageSrcs?.has(src)) {
+        continue;
+      } else if (onlyResolvedImages) {
+        node.remove();
+      } else if (BARE_ATTACHMENT_SRC.test(src)) {
         continue;
       } else if (legacy) {
         // The host is never loaded: the reference is resolved by id.

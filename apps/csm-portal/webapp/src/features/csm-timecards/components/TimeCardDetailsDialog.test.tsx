@@ -72,6 +72,19 @@ describe("TimeCardDetailsDialog", () => {
     expect(document.querySelector("img")).toBeNull();
   });
 
+  it("renders no image from the work-log comment, since nothing resolves attachments here", () => {
+    const IMGS = '<p>hi</p><img src="/0123456789abcdef0123456789abcdef.iix" alt="a"><img src="0123456789abcdef0123456789abcdef" alt="b"><img src="https://files.example.com/a/0123456789abcdef0123456789abcdef.iix?x=1" alt="c">';
+    render(
+      <TimeCardDetailsDialog
+        card={card({ workLogComment: IMGS })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("hi")).toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
   it("renders no comment section when the card has none", () => {
     render(<TimeCardDetailsDialog card={card()} onClose={vi.fn()} />);
     expect(screen.queryByText("Engineer's comment")).not.toBeInTheDocument();

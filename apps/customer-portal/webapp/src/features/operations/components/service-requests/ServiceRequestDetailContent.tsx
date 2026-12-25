@@ -652,10 +652,13 @@ export default function ServiceRequestDetailContent({
                                   withoutLabel,
                                   comment.inlineAttachments,
                                 );
+                                // Rendered directly, with no attachment resolver
+                                // after it: only the resolved attachment images stay.
                                 return sanitizeCommentHtml(withImages, {
                                   allowedImageSrcs: inlineAttachmentImageSrcs(
                                     comment.inlineAttachments,
                                   ),
+                                  onlyResolvedImages: true,
                                 });
                               })(),
                             }}

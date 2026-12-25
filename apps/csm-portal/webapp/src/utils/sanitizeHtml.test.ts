@@ -26,6 +26,7 @@ import {
   sanitizeDescriptionHtml,
   sanitizeEditorHtml,
   sanitizeRichTextHtml,
+  sanitizeRichTextHtmlWithoutImages,
   sanitizeStructuredHtml,
   stripLightModeInlineStyles,
 } from "./sanitizeHtml";
@@ -136,7 +137,6 @@ describe("sanitizeRichTextHtml strict comment profile", () => {
     "blob:https://example.com/00000000-0000-0000-0000-000000000000",
     "//example.com/p.png",
     "/other/path.png",
-    "https://example.com/00000000000000000000000000000000.iix?x=1",
   ])("strips an <img> whose src is not an attachment reference: %s", (src) => {
     const out = sanitizeRichTextHtml(`<p>a<img src="${src}" alt="x">b</p>`);
     expect(out).toBe("<p>ab</p>");
@@ -153,6 +153,30 @@ describe("sanitizeRichTextHtml strict comment profile", () => {
     "/ABCDEF00000000000000000000000000.IIX",
   ])("keeps an attachment-reference <img>: %s", (src) => {
     expect(sanitizeRichTextHtml(`<img src="${src}" alt="x">`)).toContain(`src="${src}"`);
+  });
+
+  it.each([
+    ["a query", "https://files.example.com/0123456789abcdef0123456789abcdef.iix?x=1"],
+    ["a fragment", "https://files.example.com/0123456789abcdef0123456789abcdef.iix#f"],
+    ["a path prefix", "https://files.example.com/a/b/0123456789abcdef0123456789abcdef.iix"],
+    ["a path prefix and a query", "https://files.example.com/a/b/0123456789abcdef0123456789abcdef.iix?x=1&y=2"],
+    ["a path prefix and a fragment", "https://files.example.com/a/0123456789abcdef0123456789abcdef.iix#f"],
+  ])("rewrites a legacy absolute .iix image URL with %s to the bare reference", (_label, src) => {
+    const out = sanitizeRichTextHtml(`<img src="${src}" alt="x">`);
+    expect(out).toContain('src="/0123456789abcdef0123456789abcdef.iix"');
+    expect(out).not.toContain("files.example.com");
+  });
+
+  it.each([
+    "https://files.example.com/0123456789abcdef0123456789abcdef.iix/extra",
+    "https://files.example.com/0123456789abcdef0123456789abcdef.iix.png",
+    "https://files.example.com/0123456789abcdef0123456789abcdefx.iix",
+    "https://files.example.com/a/0123456789abcdef0123456789abcde.iix",
+    "https://files.example.com/?p=/0123456789abcdef0123456789abcdef.iix",
+    "https://files.example.com/#/0123456789abcdef0123456789abcdef.iix",
+    "https://files.example.com/a b/0123456789abcdef0123456789abcdef.iix",
+  ])("still removes a legacy-looking image URL that does not end in an id: %s", (src) => {
+    expect(sanitizeRichTextHtml(`<p>a<img src="${src}" alt="x">b</p>`)).toBe("<p>ab</p>");
   });
 
   it("rewrites a legacy absolute .iix image URL to its attachment reference", () => {
@@ -519,5 +543,32 @@ describe("sanitizeBannerHtml", () => {
     expect(out).not.toMatch(/<style|<form|<input/i);
     expect(out).toContain('target="_blank"');
     expect(out).toContain('rel="noopener noreferrer"');
+  });
+});
+
+describe("sanitizeRichTextHtmlWithoutImages", () => {
+  it.each([
+    "/0123456789abcdef0123456789abcdef.iix",
+    "0123456789abcdef0123456789abcdef",
+    "/00000000-0000-0000-0000-000000000000",
+    "https://files.example.com/0123456789abcdef0123456789abcdef.iix",
+    "https://files.example.com/a/b/0123456789abcdef0123456789abcdef.iix?x=1",
+    "https://example.com/p.png",
+  ])("drops every image, whatever its source: %s", (src) => {
+    expect(sanitizeRichTextHtmlWithoutImages(`<p>a<img src="${src}" alt="x">b</p>`)).toBe("<p>ab</p>");
+  });
+
+  it("keeps the rest of the comment profile", () => {
+    const out = sanitizeRichTextHtmlWithoutImages(
+      '<p><strong>bold</strong> <a href="https://example.com/a">link</a></p><ul><li>one</li></ul><script>window.x=1</script>',
+    );
+    expect(out).toContain("<strong>bold</strong>");
+    expect(out).toContain('href="https://example.com/a"');
+    expect(out).toContain("<li>one</li>");
+    expect(out).not.toContain("script");
+  });
+
+  it("leaves the image-keeping sanitiser unchanged", () => {
+    expect(sanitizeRichTextHtml(`<img src="/0123456789abcdef0123456789abcdef.iix" alt="x">`)).toContain(`src="/0123456789abcdef0123456789abcdef.iix"`);
   });
 });
