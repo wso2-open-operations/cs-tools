@@ -184,7 +184,7 @@ func regionMessage(err error, regions []string) string {
 
 // lookupRegionOK refuses (400) a lookup whose ?region= this deployment does not
 // reach, before it is counted against the person's Directory budget: a request
-// refused for bad input must not use it up. No region is fine (every region is asked).
+// refused for bad input must not use it up. No region is fine (the regions are asked in turn).
 func (h *Wso2CloudRequestHandler) lookupRegionOK(w http.ResponseWriter, r *http.Request) bool {
 	region := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("region")))
 	if region == "" {
@@ -764,7 +764,8 @@ func (h *Wso2CloudRequestHandler) linkBody(ctx context.Context, stored storedWso
 
 // GetOrganization handles GET /wso2-cloud/organizations/{orgId}: the
 // organization's name and handle, read from WSO2 Cloud's Directory each time
-// (never stored). ?region= names the region; without it every region is asked.
+// (never stored). ?region= names the region; without it the regions
+// are asked in turn, US first, until one knows the id.
 func (h *Wso2CloudRequestHandler) GetOrganization(w http.ResponseWriter, r *http.Request) {
 	h.directoryLookup(w, r, "orgId", func(ctx context.Context, region, id string) (any, error) {
 		return h.directory.Organization(ctx, region, id)
@@ -776,7 +777,8 @@ func (h *Wso2CloudRequestHandler) GetOrganization(w http.ResponseWriter, r *http
 // ignored), read from WSO2 Cloud's Directory each time (never stored). The
 // Directory API has no partial, name or email search. The handle is in the
 // body, not the URL, and is never logged: handles are personal data.
-// ?region= names the region; without it every region is asked, US first.
+// ?region= names the region; without it the regions are asked in
+// turn, US first, until one knows the handle.
 func (h *Wso2CloudRequestHandler) LookupOrganization(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {

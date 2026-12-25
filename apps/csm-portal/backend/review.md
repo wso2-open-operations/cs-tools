@@ -80,7 +80,7 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A body rewrite or check keyed on an exact JSON key (`filters`, `searchQuery`) also covers the other casings the upstream decoder accepts, and a key spelled twice is refused: `{"Filters":{...}}` skipped the user-search email drop (caught in review on the Asgardeo ID search).
 - [ ] A failed SCIM call logs `scimFailureCause(err)`, never the raw `err`: its text carries up to 256 bytes of the response body (missed on the Asgardeo ID lookup, caught in review).
 - [ ] A failed WSO2 Cloud Directory call logs `directoryCause`, never the transport error: its text carries the request URL and the token endpoint's answer (caught in review).
-- [ ] A per-user limit counts the upstream calls a request makes, not the request: a WSO2 Cloud lookup with no `?region=` asks every region (it was counted once; caught in review), and never less than that to fit a low limit: a setting that cannot hold one request fails startup.
+- [ ] A per-user limit counts the upstream calls a request makes, not the request: a WSO2 Cloud lookup with no `?region=` can ask every region (it was counted once; caught in review), and never less than that to fit a low limit: a setting that cannot hold one request fails startup.
 - [ ] A route that applies something without waiting for approval checks the permission approving needs, not only the one for raising it: a customer upgrade was applied for anyone with `PermWrite` (caught in review).
 - [ ] A retried write that is refused with a 409 is read again before it is called a failure: the first attempt may have been recorded and only its answer lost (caught in review on `/resolve`).
 

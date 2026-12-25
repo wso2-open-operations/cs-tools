@@ -20832,7 +20832,8 @@ paths:
         Read from WSO2 Cloud's Directory API each time and sent with
         Cache-Control no-store: the API's terms say not to store names,
         handles or emails, so WSO2 Cloud requests keep only ids. Without a
-        region every region this deployment reaches is asked, US first.
+        region, the regions this deployment reaches are asked in turn, US
+        first, until one knows the id.
         For whoever may use PLG (cs_engineer, admin).
       parameters:
         - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
@@ -20914,9 +20915,9 @@ paths:
         Read from WSO2 Cloud's Directory API each time and sent with
         Cache-Control no-store. The handle is matched exactly, case ignored;
         the API has no partial, name or email search. The handle is sent in
-        the body, never the URL, and is never logged. Without a region every
-        region this deployment reaches is asked, US first. For whoever may
-        use PLG (cs_engineer, admin).
+        the body, never the URL, and is never logged. Without a region, the
+        regions this deployment reaches are asked in turn, US first, until one
+        knows the handle. For whoever may use PLG (cs_engineer, admin).
       parameters:
         - name: region
           in: query
@@ -21008,7 +21009,8 @@ paths:
         Read from WSO2 Cloud's Directory API each time and sent with
         Cache-Control no-store: the API's terms say not to store names,
         handles or emails, so WSO2 Cloud requests keep only ids. Without a
-        region every region this deployment reaches is asked, US first.
+        region, the regions this deployment reaches are asked in turn, US
+        first, until one knows the id.
         For whoever may use PLG (cs_engineer, admin).
       parameters:
         - {name: userId, in: path, required: true, schema: {type: string, format: uuid}}

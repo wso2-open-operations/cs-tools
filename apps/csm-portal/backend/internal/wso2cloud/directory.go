@@ -76,8 +76,8 @@ type DirectoryUser struct {
 }
 
 // Directory reads organizations and users from WSO2 Cloud. An empty region
-// asks every region this deployment reaches, US first, and answers with the
-// first that knows the id.
+// asks the regions this deployment reaches in turn, US first, and answers with
+// the first that knows the id.
 type Directory interface {
 	Organization(ctx context.Context, region, orgID string) (DirectoryOrg, error)
 	// OrganizationByHandle finds the one organization with this exact handle
