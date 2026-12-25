@@ -172,7 +172,23 @@ export function useProactiveTokenRefresh(): void {
       }
       if (cancelled) return;
       token = await readToken();
-      if (!cancelled) arm(token);
+      if (cancelled) return;
+      // A light read can outlast `exp`. Give the full tier its chance once
+      // here, since the timer for it would otherwise never be set.
+      const expiryNow = getTokenExpiryMs(token);
+      if (
+        deps &&
+        expiryNow !== undefined &&
+        expiryNow <= Date.now() &&
+        !isLocalClockUntrusted() &&
+        !throttled("full", token)
+      ) {
+        await recoverToken(token, deps, { proactive: true });
+        if (cancelled) return;
+        token = await readToken();
+        if (cancelled) return;
+      }
+      arm(token);
     };
 
     const onVisibilityChange = (): void => {

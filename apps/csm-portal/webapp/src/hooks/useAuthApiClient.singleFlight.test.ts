@@ -511,6 +511,45 @@ describe("useAuthApiClient single-flight token recovery", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("an explicit signal: null in the options disables the Request's own aborted signal, as fetch does", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    acceptedTokens = new Set(["stale-token"]);
+
+    const { result } = renderHook(() => useAuthApiClient());
+    const response = await result.current(
+      new Request(`${URL_BASE}/thing`, { signal: controller.signal }),
+      { signal: null },
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The same null reaches fetch, so the aborted signal is not re-applied there.
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal).toBeNull();
+  });
+
+  it("an aborted Request signal with no signal option still rejects with zero fetches", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const { result } = renderHook(() => useAuthApiClient());
+    await expect(
+      result.current(new Request(`${URL_BASE}/thing`, { signal: controller.signal }), {}),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("an explicit aborted AbortSignal in the options still rejects with zero fetches", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const { result } = renderHook(() => useAuthApiClient());
+    await expect(
+      result.current(new Request(`${URL_BASE}/thing`), { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("aborting while a recovery is in flight rejects that caller promptly and leaves the recovery to the others", async () => {
     let finishSilentSignIn: (() => void) | undefined;
     signInSilentlyMock.mockImplementation(

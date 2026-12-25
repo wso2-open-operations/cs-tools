@@ -165,12 +165,15 @@ interface AttemptOptions {
   forceSend?: boolean;
 }
 
-// The signal that cancels this call: the explicit option, else the Request's own.
+// The signal that cancels this call, with fetch's own rules: an explicit
+// `signal` in the options wins, and `null` there disables the Request's signal;
+// only an omitted (undefined) option inherits the Request's.
 function effectiveSignal(
   input: RequestInfo | URL,
   options: RequestInit | undefined,
 ): AbortSignal | undefined {
-  return options?.signal ?? (input instanceof Request ? input.signal : undefined);
+  if (options?.signal !== undefined) return options.signal ?? undefined;
+  return input instanceof Request ? input.signal : undefined;
 }
 
 function abortReason(signal: AbortSignal): unknown {

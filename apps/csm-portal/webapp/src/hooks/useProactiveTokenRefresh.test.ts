@@ -178,6 +178,62 @@ describe("useProactiveTokenRefresh", () => {
     expect(signInSilentlyMock).not.toHaveBeenCalled();
   });
 
+  it("a light read that outlasts exp and returns the same token still gets the full tier once, then re-arms", async () => {
+    const closing = fakeJwt(inSeconds(3), "closing");
+    currentToken = closing;
+    let reads = 0;
+    let releaseLightRead: (() => void) | undefined;
+    getAccessTokenMock.mockImplementation(async () => {
+      reads += 1;
+      // Read 1 is the check's own, read 2 is the light read.
+      if (reads === 2) {
+        await new Promise<void>((resolve) => {
+          releaseLightRead = resolve;
+        });
+      }
+      return currentToken;
+    });
+    renderHook(() => useProactiveTokenRefresh());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(releaseLightRead).toBeDefined();
+
+    // The read stays pending past exp, then answers with the same token.
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(signInSilentlyMock).not.toHaveBeenCalled();
+    releaseLightRead?.();
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+    // The refreshed token lasts an hour, so the hook armed a timer for it.
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("the full tier after a light read is not repeated for a token it already tried", async () => {
+    signInSilentlyMock.mockResolvedValue(false);
+    currentToken = fakeJwt(inSeconds(3), "closing");
+    let reads = 0;
+    let releaseLightRead: (() => void) | undefined;
+    getAccessTokenMock.mockImplementation(async () => {
+      reads += 1;
+      if (reads === 2) {
+        await new Promise<void>((resolve) => {
+          releaseLightRead = resolve;
+        });
+      }
+      return currentToken;
+    });
+    renderHook(() => useProactiveTokenRefresh());
+    await vi.advanceTimersByTimeAsync(4_000);
+    releaseLightRead?.();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+
+    // Within the throttle window a wake-up does not start it again.
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does nothing once a recovery showed the device clock is wrong", async () => {
     const { recoverToken } = await import("@hooks/tokenRecovery");
     // Both the rejected and the replacement token look expired locally.
