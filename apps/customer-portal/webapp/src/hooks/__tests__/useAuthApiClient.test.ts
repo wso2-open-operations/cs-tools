@@ -69,6 +69,7 @@ describe("useAuthApiClient", () => {
       .headers as Headers;
     expect(headers.get("Authorization")).toBe("Bearer token-abc");
     expect(headers.get("Content-Type")).toBe("application/json");
+    expect(headers.has("x-user-id-token")).toBe(false);
   });
 
   it("throws when ID token is missing", async () => {

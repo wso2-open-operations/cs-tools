@@ -25,7 +25,7 @@ if (!BACKEND_BASE_URL) {
 
 /**
  * Rejects a stream URL that isn't safe to send credentials to.
- * useCaseActivityStream puts the caller's ID token in three request headers,
+ * useCaseActivityStream puts the caller's ID token in the Authorization header,
  * so a `http://` URL would carry it across the network in cleartext — and
  * this value is deployment config rather than something the app controls, so
  * a typo is the realistic way that happens.

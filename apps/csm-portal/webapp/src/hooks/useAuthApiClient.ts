@@ -231,7 +231,6 @@ function buildRequestHeaders(
   input: RequestInfo | URL,
   options: RequestInit | undefined,
   token: string,
-  idToken: string,
   correlationId: string,
 ): Headers {
   // When `input` is a Request, `init.headers` on the outer fetch call REPLACES
@@ -246,10 +245,6 @@ function buildRequestHeaders(
   }
 
   headers.set("Authorization", `Bearer ${token}`);
-  // The ID token travels alongside the access token (same convention as the
-  // customer portal): the gateway validates the bearer, while the backend
-  // reads the user's identity claims from `x-user-id-token`.
-  headers.set("x-user-id-token", idToken);
   // Correlation ID for end-to-end tracing. The backend honours an inbound value
   // and only generates its own when absent, so a caller-supplied header (rare:
   // a retry that wants to reuse an ID) is preserved; otherwise we stamp a fresh
@@ -285,17 +280,15 @@ function buildRequestHeaders(
   return headers;
 }
 
-// Fetch wrapper that attaches a fresh IdP access token as the bearer and the
-// ID token as `x-user-id-token` (the customer portal's convention). The
-// Choreo gateway validates the access token and forwards it upstream as
-// `x-jwt-assertion`, which csm-portal-backend reads in its auth middleware;
-// `x-user-id-token` passes through to the backend untouched.
-// The tokens are only attached when the request origin matches the configured
+// Fetch wrapper that attaches a fresh IdP access token as the bearer. The
+// gateway validates the access token and forwards it upstream as
+// `x-jwt-assertion`, which csm-portal-backend reads in its auth middleware.
+// The token is only attached when the request origin matches the configured
 // backend; calls to any other origin are refused so credentials can't be
 // leaked to third-party hosts.
 export function useAuthApiClient() {
   const { signIn, signInSilently } = useAsgardeo();
-  const { getAccessToken, getIdToken } = useTokenSource();
+  const { getAccessToken } = useTokenSource();
   const logger = useLogger();
 
   // Redirect to a full sign-in, single-flighted so concurrent auth failures
@@ -340,12 +333,8 @@ export function useAuthApiClient() {
       }
 
       let token: string | undefined;
-      let idToken: string | undefined;
       try {
-        [token, idToken] = await Promise.all([
-          attemptOptions.accessToken ?? getAccessToken(),
-          getIdToken(),
-        ]);
+        token = await (attemptOptions.accessToken ?? getAccessToken());
       } catch (error) {
         // Normalise the SDK-not-initialized race into the shared "auth not
         // ready" signal so callers warn-and-retry instead of surfacing a raw
@@ -357,9 +346,6 @@ export function useAuthApiClient() {
       }
       if (!token) {
         throw new Error("Unable to retrieve access token");
-      }
-      if (!idToken) {
-        throw new Error("Unable to retrieve ID token");
       }
 
       // Auth is known dead for this token: a recovery just failed, or the
@@ -381,7 +367,6 @@ export function useAuthApiClient() {
         input,
         options,
         token,
-        idToken,
         newCorrelationId(),
       );
       const correlationId = headers.get(CORRELATION_ID_HEADER) ?? "";
@@ -418,7 +403,7 @@ export function useAuthApiClient() {
         throw error;
       }
     },
-    [getAccessToken, getIdToken, logger],
+    [getAccessToken, logger],
   );
 
   const runAttempt = useCallback(

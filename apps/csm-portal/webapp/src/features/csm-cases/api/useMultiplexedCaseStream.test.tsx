@@ -155,7 +155,7 @@ describe("useMultiplexedCaseStream", () => {
     invalidateQueriesMock.mockReset().mockImplementation(() => Promise.resolve());
     queryClient.clear();
     debugMock.mockReset();
-    getTokensMock.mockReset().mockResolvedValue({ token: "access-token", idToken: "id-token" });
+    getTokensMock.mockReset().mockResolvedValue({ token: "access-token" });
     apiConfigMock.streamUrl = "https://stream.example.test";
     apiConfigMock.streamEnabled = true;
     idleValue = false;
@@ -188,14 +188,13 @@ describe("useMultiplexedCaseStream", () => {
     });
   });
 
-  it("opens one connection to the multiplexed URL with every id and the auth headers", async () => {
+  it("opens one connection to the multiplexed URL with every id and the bearer header", async () => {
     renderStream([ID_B, ID_A]);
     await waitFor(() => expect(mockInstances).toHaveLength(1));
     const source = mockInstances[0];
     expect(source.url).toBe(`https://stream.example.test/cases/activities/stream?ids=${ID_A},${ID_B}`);
     expect(source.headers).toEqual({
       Authorization: "Bearer access-token",
-      "x-user-id-token": "id-token",
     });
   });
 
@@ -282,7 +281,7 @@ describe("useMultiplexedCaseStream", () => {
       const first = mockInstances[0];
       expect(getTokensMock).toHaveBeenCalledTimes(1);
 
-      getTokensMock.mockResolvedValue({ token: "fresh-token", idToken: "id-token" });
+      getTokensMock.mockResolvedValue({ token: "fresh-token" });
       // A burst of changes inside the debounce window.
       rerender({ ids: [ID_A, ID_B] });
       await act(async () => {
@@ -344,7 +343,7 @@ describe("useMultiplexedCaseStream", () => {
       await waitFor(() => expect(mockInstances).toHaveLength(1));
       const first = mockInstances[0];
 
-      getTokensMock.mockResolvedValue({ token: "fresh-access-token", idToken: "id-token" });
+      getTokensMock.mockResolvedValue({ token: "fresh-access-token" });
       emitError(first, 500);
       expect(first.closed).toBe(true);
 
@@ -465,7 +464,7 @@ describe("useMultiplexedCaseStream", () => {
     it("retries when no tokens could be obtained instead of connecting without auth", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const randomSpy = vi.spyOn(Math, "random").mockReturnValue(1);
-      getTokensMock.mockResolvedValueOnce({ token: undefined, idToken: undefined });
+      getTokensMock.mockResolvedValueOnce({ token: undefined });
 
       renderStream([ID_A]);
       await act(async () => {

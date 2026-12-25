@@ -68,7 +68,7 @@ export function parseCaseUpdatedCaseId(data: unknown): string | undefined {
  *     case tab that is not on screen).
  *
  * Auth, backoff and gating follow the conventions of the earlier per-case
- * stream: `Authorization: Bearer <access token>` plus `x-user-id-token`, fetched
+ * stream: `Authorization: Bearer <access token>`, fetched
  * through `useAuthTokens` afresh on every (re)connect because EventSource
  * headers are fixed at construction time; exponential backoff with full jitter
  * (`reconnectDelay`); and a no-op when `apiConfig.streamEnabled` is off or
@@ -177,9 +177,8 @@ export function useMultiplexedCaseStream(
 
     const connect = async (): Promise<void> => {
       let token: string | undefined;
-      let idToken: string | undefined;
       try {
-        ({ token, idToken } = await getTokensRef.current());
+        ({ token } = await getTokensRef.current());
       } catch (error) {
         loggerRef.current.debug(
           "[case-stream] failed to get tokens",
@@ -187,7 +186,7 @@ export function useMultiplexedCaseStream(
         );
       }
       if (cancelled) return;
-      if (!token || !idToken) {
+      if (!token) {
         scheduleReconnect();
         return;
       }
@@ -198,7 +197,6 @@ export function useMultiplexedCaseStream(
       const current = new EventSourcePolyfill(url, {
         headers: {
           Authorization: `Bearer ${token}`,
-          "x-user-id-token": idToken,
         },
       });
       source = current;
