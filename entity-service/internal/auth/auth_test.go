@@ -462,6 +462,62 @@ func TestValidateUserToken_MultipleIssuers(t *testing.T) {
 	}
 }
 
+// TestValidateUserToken_IssuerMatchedExactly verifies the iss claim is matched
+// against the configured issuers verbatim, with no trimming. A configured
+// issuer that carries surrounding spaces is matched only by a token whose iss
+// is the identical padded string; the unpadded form is rejected, and an
+// ordinary unpadded issuer still validates.
+func TestValidateUserToken_IssuerMatchedExactly(t *testing.T) {
+	const (
+		paddedIssuer = "  https://issuer.test/padded  "
+		plainIssuer  = "https://issuer.test/plain"
+	)
+	paddedKey, plainKey := newKey(t), newKey(t)
+	cfg := Config{
+		Issuers: []IssuerConfig{
+			{Issuer: paddedIssuer, JWKSURL: "https://jwks.test/padded"},
+			{Issuer: plainIssuer, JWKSURL: "https://jwks.test/plain"},
+		},
+		UserTokenAudiences: []string{testSPA},
+		ClockSkew:          5 * time.Second,
+	}
+	v := NewValidatorWithKeyfuncs(cfg, map[string]jwt.Keyfunc{
+		paddedIssuer: func(*jwt.Token) (any, error) { return &paddedKey.PublicKey, nil },
+		plainIssuer:  func(*jwt.Token) (any, error) { return &plainKey.PublicKey, nil },
+	})
+
+	// iss equals the padded configured issuer exactly: matches.
+	matched := sign(t, paddedKey, jwt.MapClaims{
+		"iss": paddedIssuer, "aud": []string{testSPA},
+		"userid": "asgardeo-uuid-1", "email": "jane.doe@example.com",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(matched); err != nil {
+		t.Fatalf("a token whose iss equals the padded configured issuer must validate: %v", err)
+	}
+
+	// The unpadded form is a different, unconfigured issuer and is rejected,
+	// even though it is signed by the padded issuer's key.
+	trimmed := sign(t, paddedKey, jwt.MapClaims{
+		"iss": strings.TrimSpace(paddedIssuer), "aud": []string{testSPA},
+		"userid": "asgardeo-uuid-1", "email": "jane.doe@example.com",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(trimmed); err == nil {
+		t.Fatal("the unpadded form of a padded configured issuer must be rejected (exact match)")
+	}
+
+	// An ordinary unpadded issuer still validates normally.
+	plain := sign(t, plainKey, jwt.MapClaims{
+		"iss": plainIssuer, "aud": []string{testSPA},
+		"userid": "asgardeo-uuid-1", "email": "jane.doe@example.com",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(plain); err != nil {
+		t.Fatalf("an ordinary unpadded issuer must validate: %v", err)
+	}
+}
+
 // TestValidateUserToken_AudienceBinding is the recipient-vs-application binding
 // matrix. aud is a recipient binding and decides outright; client_id/azp is
 // only an application binding, consulted solely for a no-aud token from an

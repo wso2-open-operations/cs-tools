@@ -1374,6 +1374,12 @@ func parseAuthIssuers(raw string) ([]AuthIssuer, error) {
 	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 		return nil, fmt.Errorf("AUTH_ISSUERS must be a JSON array of {\"issuer\",\"jwksUrl\"} objects: %w", err)
 	}
+	if entries == nil {
+		// JSON "null" unmarshals to a nil slice without error. Reject it so it
+		// cannot silently fall back to the legacy AUTH_ISSUER pair. An empty
+		// list "[]" unmarshals to a non-nil slice and is kept as unset.
+		return nil, fmt.Errorf("AUTH_ISSUERS must be a JSON array, not null")
+	}
 	issuers := make([]AuthIssuer, 0, len(entries))
 	for _, e := range entries {
 		issuers = append(issuers, AuthIssuer{

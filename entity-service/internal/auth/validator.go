@@ -236,7 +236,11 @@ func (v *Validator) parse(raw string) (*tokenClaims, string, error) {
 	if _, _, err := new(jwt.Parser).ParseUnverified(raw, &probe); err != nil {
 		return nil, "", fmt.Errorf("validate token: %w", err)
 	}
-	issuer := strings.TrimSpace(probe.Issuer)
+	// Use the raw iss claim verbatim, with no trimming, for both the lookup and
+	// the WithIssuer re-pin below: the configured issuer strings are the trusted
+	// values and a token's iss must match one of them exactly (the single-issuer
+	// path has always required an exact match).
+	issuer := probe.Issuer
 	entry, ok := v.issuers[issuer]
 	if !ok {
 		return nil, "", fmt.Errorf("validate token: issuer %q is not configured", issuer)

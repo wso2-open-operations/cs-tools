@@ -11041,11 +11041,13 @@ validator (`golang-jwt/jwt/v5` + `keyfunc/v3`, same versions), against
   `CustomerPortalBackendClientID` configs, never used as a capability grant
   derived from an unproven claim. No audience check either way.
 
-**Always on -- there is no config flag to disable it.** `AUTH_ISSUER`/
-`AUTH_JWKS_URL`/`AUTH_USER_TOKEN_AUDIENCES` are required (`config.Validate`
-rejects startup without them) and govern `x-user-id-token` validation; they
-play no part in reading `x-jwt-assertion`, which is never checked against
-them. Only asymmetric algorithms are accepted for `x-user-id-token` (an
+**Always on -- there is no config flag to disable it.**
+`AUTH_USER_TOKEN_AUDIENCES` is required, and so is at least one trusted issuer:
+either the single `AUTH_ISSUER`/`AUTH_JWKS_URL` pair or the `AUTH_ISSUERS` list
+(when `AUTH_ISSUERS` is set the single pair is not required). `config.Validate`
+rejects startup otherwise, and these settings govern `x-user-id-token`
+validation; they play no part in reading `x-jwt-assertion`, which is never
+checked against them. Only asymmetric algorithms are accepted for `x-user-id-token` (an
 HS256 token "signed" with the public key is rejected -- there is a test). A
 `x-user-id-token` that is **present but invalid is always a 401 on every
 route**, never downgraded to "no token": that would turn a forged user token

@@ -440,8 +440,8 @@ does not read.
 
 | Variable | Required | Default | Description | Example |
 | -------- | -------- | ------- | ----------- | ------- |
-| `AUTH_ISSUER` | Yes | none | Issuer URL tokens must carry. | `https://idp.example.com/oauth2/token` |
-| `AUTH_JWKS_URL` | Yes | none | JWKS endpoint for signature verification. It must load at startup or the process exits. | `https://idp.example.com/oauth2/jwks` |
+| `AUTH_ISSUER` | Yes, unless `AUTH_ISSUERS` is set | none | Issuer URL tokens must carry. | `https://idp.example.com/oauth2/token` |
+| `AUTH_JWKS_URL` | Yes, unless `AUTH_ISSUERS` is set | none | JWKS endpoint for signature verification. It must load at startup or the process exits. | `https://idp.example.com/oauth2/jwks` |
 | `AUTH_ISSUERS` | No | none | JSON array of `{"issuer","jwksUrl","bindByClientId"}` objects naming every trusted token issuer; each is verified only against its own JWKS and every JWKS must load at startup. When unset, the single `AUTH_ISSUER`/`AUTH_JWKS_URL` pair is used. A token with an `aud` must name one of `AUTH_USER_TOKEN_AUDIENCES`. A token with no `aud` is accepted only from an entry with `bindByClientId` true, and only when its `client_id` or `azp` is one of them. List each issuer once; put every accepted client id (for example both webapps) in `AUTH_USER_TOKEN_AUDIENCES` rather than repeating an issuer, which is rejected at startup. | `[{"issuer":"<issuer>","jwksUrl":"<jwks-url>"}]` |
 | `AUTH_USER_TOKEN_AUDIENCES` | Yes | none | Comma-separated client ids an ID token's `aud` must contain to count as a user token. | `<webapp-client-id>` |
 | `AUTH_CLOCK_SKEW` | No | `30s` | Leeway when checking token expiry. An invalid or non-positive value falls back to the default. | `30s` |

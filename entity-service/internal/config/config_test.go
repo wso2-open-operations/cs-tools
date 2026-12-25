@@ -452,6 +452,17 @@ func TestParseAuthIssuers(t *testing.T) {
 	if _, err := parseAuthIssuers(`{not-json`); err == nil {
 		t.Fatal("malformed AUTH_ISSUERS JSON must be an error")
 	}
+
+	// "null" unmarshals to a nil slice without error; it must be rejected so it
+	// cannot silently fall back to the legacy AUTH_ISSUER pair.
+	if _, err := parseAuthIssuers("null"); err == nil {
+		t.Fatal("AUTH_ISSUERS=null must be an error")
+	}
+
+	// "[]" is a valid empty list: no error, no entries (treated as unset).
+	if got, err := parseAuthIssuers("[]"); err != nil || len(got) != 0 {
+		t.Fatalf("AUTH_ISSUERS=[] must be accepted as an empty list, got %#v, %v", got, err)
+	}
 }
 
 // TestResolvedAuthIssuers: the AUTH_ISSUERS list when set, otherwise the single
